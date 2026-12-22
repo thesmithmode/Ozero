@@ -23,6 +23,21 @@ import ru.ozero.desktop.vpn.core.SocksCredentials
 
 class GfVpnTrafficProbeTest {
     @Test
+    fun `invalid proxy parameters and unsafe targets fail without a connection`() {
+        val credentials = SocksCredentials("user", "password")
+        val targets = listOf(
+            "not a url",
+            "http://1.1.1.1/trace",
+            "https://example.com/trace",
+            "https://256.1.1.1/trace",
+        ).map { GfVpnTrafficProbe.Endpoint(it, GfVpnTrafficProbe.Format.TRACE) }
+        assertFalse(GfVpnTrafficProbe.verify(0, credentials, targets))
+        assertFalse(GfVpnTrafficProbe.verify(12345, SocksCredentials("bad user", "password"), targets))
+        assertFalse(GfVpnTrafficProbe.verify(12345, credentials, targets))
+        assertFalse(GfVpnTrafficProbe.verify(12345, credentials, emptyList()))
+    }
+
+    @Test
     fun `requires authenticated SOCKS and verifies TLS and response`() {
         val tls = localTls
         MockWebServer().use { server ->

@@ -13,6 +13,20 @@ STOP_ID = "87654321-1234-4234-8234-123456789abc"
 
 
 class BrokerCleanupRetryTest(unittest.TestCase):
+    def test_explicit_yield_also_relinquishes_an_orphaned_lease(self):
+        stop = mock.Mock()
+        broker = helper.SessionBroker(
+            1000, 1000, 0, io.StringIO(), error_output=io.StringIO(),
+            stop_handler=stop, persistent_recovery=False,
+        )
+        with (
+            mock.patch.object(helper, "relinquish_handoff") as relinquish,
+            mock.patch.object(broker, "_manifest_stopped"),
+        ):
+            broker._stop_worker(STOP_ID, LEASE_ID, None, yield_to_other_vpn=True)
+        relinquish.assert_called_once_with(LEASE_ID, 1000)
+        stop.assert_called_once_with(LEASE_ID, 1000, None)
+
     def test_cancelled_start_retains_lease_until_stop_retry_succeeds(self):
         cleanup = mock.Mock(side_effect=[helper.HelperError("stop failed"), None])
         lease = helper.SessionBrokerLease({"ready": "READY"}, cleanup)

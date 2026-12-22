@@ -122,4 +122,46 @@ class SingboxPolicyDnsQueryGuardsTest {
             }
         }
     }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `both policy formats reject missing or bypassed DNS guards`() {
+        val target = object : PolicyTunTarget by DesktopPolicyRuntimeTestTarget("singbox", 24010, mutableListOf()) {
+            override val supportsIpv6 = true
+        }
+        for (host in listOf("Windows 11", "Linux")) {
+            withRoutingHost(host) {
+                for (ipv6 in listOf(true, false)) {
+                    val sources = listOf(
+                        SingboxPolicyTunConfig.build(
+                            DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()),
+                            target,
+                            ipv6Enabled = ipv6,
+                        ),
+                        SingboxPolicyTunConfig.build(
+                            RoutingConfig(privateDirect = false),
+                            target,
+                            ipv6Enabled = ipv6,
+                        ),
+                    )
+                    for (source in sources) {
+                        SingboxPolicyTunConfig.parse(source, target, ipv6Enabled = ipv6)
+                        for (mutation in 0..2) {
+                            val root = JSONObject(source)
+                            val rules = root.getJSONObject("dns").getJSONArray("rules")
+                            val offset = if (ipv6) 0 else 1
+                            when (mutation) {
+                                0 -> rules.remove(offset)
+                                1 -> rules.getJSONObject(offset).put("rcode", "NXDOMAIN")
+                                else -> rules.getJSONObject(offset + 1).put("invert", false)
+                            }
+                            assertThrows(IllegalArgumentException::class.java) {
+                                SingboxPolicyTunConfig.parse(root.toString(), target, ipv6Enabled = ipv6)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

@@ -108,11 +108,11 @@ class OperaDesktopEngine internal constructor(
             addAll(listOf("-server-selection", selection.argument))
             addAll(listOf("-server-selection-timeout", "15s", "-server-selection-dl-limit", "65536"))
             addAll(listOf("-timeout", "10s", "-init-retries", "1", "-verbosity", "40"))
+            // Upstream races all bootstrap resolvers; hostname URLs invoke the system resolver.
+            addAll(listOf("-bootstrap-dns", "https://1.1.1.1/dns-query,https://1.0.0.1/dns-query"))
             if (config.alternateBootstrap) {
                 addAll(
                     listOf(
-                        "-bootstrap-dns",
-                        "https://1.1.1.1/dns-query,https://8.8.8.8/dns-query,https://dns.quad9.net/dns-query",
                         "-server-selection-test-url",
                         "https://example.com/",
                     )

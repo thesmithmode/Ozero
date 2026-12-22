@@ -34,7 +34,7 @@ class RoutingGroupDraftDesktopCasesTest {
     }
 
     @Test
-    fun `text fields become canonical sources and an empty group turns on once it has sources`() {
+    fun `text fields become canonical sources and a new group with sources turns on`() {
         val group = RoutingGroupDraft(empty).copy(
             name = "  Работа ",
             actionKind = RoutingGroupActionKind.ENGINE,
@@ -49,7 +49,7 @@ class RoutingGroupDraftDesktopCasesTest {
             processNames = "ssh",
             processPaths = "/usr/bin/ssh",
             userIds = "1000",
-        ).toggleRuleSet("geosite:telegram").toGroup()
+        ).toggleRuleSet("geosite:telegram").toGroup(creating = true)
         assertEquals("Работа", group.name)
         assertTrue(group.enabled)
         assertEquals(RoutingGroupAction.engine("warp"), group.action)

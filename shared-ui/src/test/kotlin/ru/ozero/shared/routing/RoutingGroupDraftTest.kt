@@ -58,7 +58,9 @@ class RoutingGroupDraftTest {
         val empty = RoutingGroup("group", "Group", false, RoutingGroupAction.Auto)
         val draft = RoutingGroupDraft(empty)
         assertFalse(draft.toGroup().enabled)
-        assertTrue(draft.copy(domains = "EXAMPLE.ORG.").toGroup().enabled)
+        assertFalse(draft.copy(domains = "EXAMPLE.ORG.").toGroup().enabled)
+        assertTrue(draft.copy(domains = "EXAMPLE.ORG.").toGroup(creating = true).enabled)
+        assertFalse(draft.toGroup(creating = true).enabled)
         assertEquals(listOf("example.org"), draft.copy(domains = "EXAMPLE.ORG.").toGroup().sources.domains)
         for (invalid in listOf(
             draft.copy(name = " "),

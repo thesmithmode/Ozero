@@ -69,6 +69,9 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
                 .performSemanticsAction(SemanticsActions.OnClick)
             settle()
             onNodeWithText("Некорректный JSON. Проверьте синтаксис и повторите импорт.").assertDoesNotExist()
+            onNodeWithText("Заменить текущую политику?").assertIsDisplayed()
+            onNodeWithText("Заменить").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
         }
 
         assertEquals(DesktopRoutingConfigJson.fromJson(validPolicyJson), DesktopRoutingPolicyStore().loadConfig())

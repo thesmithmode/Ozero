@@ -61,7 +61,7 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
         app(SettingsDestination.Singbox) {
             blockWrites(DesktopPaths.current.preferences()) {
                 click(onAllNodesWithText("Выбрать")[0])
-                onNodeWithText("Не удалось сохранить выбор сервера подписки.").assertExists()
+                onNodeWithText("Не удалось сохранить выбор профиля в настройках ПК.").assertExists()
             }
             assertEquals(initial, preferences.load())
             click(onAllNodesWithText("Выбрать")[0])

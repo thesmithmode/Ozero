@@ -1,5 +1,7 @@
 package ru.ozero.desktop.engines.urnetwork
 
+import java.io.IOException
+import java.util.concurrent.CancellationException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -53,5 +55,47 @@ class UrnetworkDesktopEndpointIpv6Test {
                 }
             }
         }
+    }
+
+    @Test
+    fun `interruption while resolving an optional endpoint aborts startup`() {
+        val visited = mutableListOf<String>()
+        try {
+            assertThrows(InterruptedException::class.java) {
+                UrnetworkDesktopHostAdapter.resolveControlPlaneEndpoints(ipv6Enabled = false) { host ->
+                    visited += host
+                    if (host == "api.ur.network") throw InterruptedException("cancelled")
+                    listOf("198.51.100.1")
+                }
+            }
+            assertTrue(Thread.currentThread().isInterrupted)
+            assertEquals(listOf("api.bringyour.com", "connect.bringyour.com", "api.ur.network"), visited)
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
+    fun `optional DNS failure retains required endpoints`() {
+        val endpoints = UrnetworkDesktopHostAdapter.resolveControlPlaneEndpoints(ipv6Enabled = false) { host ->
+            when (host) {
+                "api.bringyour.com", "connect.bringyour.com" -> listOf("198.51.100.1")
+                else -> throw IOException("unavailable")
+            }
+        }
+        assertEquals(setOf("api.bringyour.com", "connect.bringyour.com"), endpoints.map { it.hostname }.toSet())
+    }
+
+    @Test
+    fun `cancellation while resolving an optional endpoint aborts startup`() {
+        val visited = mutableListOf<String>()
+        assertThrows(CancellationException::class.java) {
+            UrnetworkDesktopHostAdapter.resolveControlPlaneEndpoints(ipv6Enabled = false) { host ->
+                visited += host
+                if (host == "api.ur.network") throw CancellationException("cancelled")
+                listOf("198.51.100.1")
+            }
+        }
+        assertEquals(listOf("api.bringyour.com", "connect.bringyour.com", "api.ur.network"), visited)
     }
 }

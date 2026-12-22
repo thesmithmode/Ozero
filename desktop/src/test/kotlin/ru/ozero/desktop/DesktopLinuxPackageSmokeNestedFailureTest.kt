@@ -11,6 +11,7 @@ class DesktopLinuxPackageSmokeNestedFailureTest {
         val failure = IllegalStateException("DNS restoration failed token=outer-private")
         failure.initCause(IOException("resolver rejected authorization=Bearer cause-private"))
         failure.addSuppressed(IOException("route cleanup failed password=suppressed-private"))
+        failure.stackTrace = Array(200) { StackTraceElement("SmokeFixture", "start", "SmokeFixture.kt", it) }
 
         val diagnostic = DesktopLinuxPackageSmoke.failureDiagnostic(failure, listOf("ERROR [Helper] cleanup started"))
 

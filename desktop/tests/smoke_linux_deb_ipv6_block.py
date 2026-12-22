@@ -106,6 +106,15 @@ def start_peer(stack, namespace, user):
     return process
 
 
+def wait_lab_ipv6_ready(client, server):
+    for namespace, device in ((client, "lab0"), (server, "lab1")):
+        policy.wait_ipv6_ready(namespace)
+        failed = lab.deb.run_ip(namespace, "-6", "addr", "show", "dadfailed")
+        require(not failed, "IPv6 address duplicate detection failed")
+        link_local = lab.deb.run_ip(namespace, "-6", "-o", "addr", "show", "dev", device, "scope", "link")
+        require(link_local, "IPv6 link-local address is missing")
+
+
 def exercise(uid, launcher):
     user = pwd.getpwuid(uid)
     client, server = lab.create_pair()
@@ -113,6 +122,7 @@ def exercise(uid, launcher):
         lab.deb.run_ip(namespace, "-6", "address", "add", address + "/64", "dev", device, "nodad")
     lab.deb.run_ip(server, "-6", "address", "add", IPV6 + "/128", "dev", "lo", "nodad")
     lab.deb.run_ip(client, "-6", "route", "add", IPV6 + "/128", "via", PEER6, "dev", "lab0")
+    wait_lab_ipv6_ready(client, server)
     policy.LAB.mkdir()
     namespace = lab.command(*lab.netns(client), "/usr/bin/readlink", "/proc/self/ns/net")
     (policy.LAB / "client-netns").write_text(namespace)

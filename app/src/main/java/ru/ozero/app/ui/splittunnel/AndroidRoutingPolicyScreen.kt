@@ -412,7 +412,7 @@ private fun AndroidRoutingDefaults(config: RoutingConfig, enabled: Boolean, onCh
 }
 
 private fun androidDraftUpdate(config: RoutingConfig, draft: RoutingGroupDraft, creating: Boolean): RoutingConfig {
-    val group = draft.toGroup().also { validateAndroidGroup(it, Build.VERSION.SDK_INT) }
+    val group = draft.toGroup(creating = creating).also { validateAndroidGroup(it, Build.VERSION.SDK_INT) }
     if (creating) return config.copy(groups = config.groups + group)
     if (config.groups.firstOrNull { it.id == draft.original.id } != draft.original) {
         throw RoutingDraftFailure("Группа была изменена. Откройте её заново.")

@@ -8,9 +8,12 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -27,6 +30,27 @@ import ru.ozero.desktop.vpn.core.KaringHandover
 
 internal class MainWarpRegistrationActionsTest : MainDesktopActionFixture() {
     private val starts = AtomicInteger()
+
+    @Test
+    fun `cancellation on either side of registration publication prevents registration`() = runBlocking {
+        for (cancelBeforePublication in listOf(true, false)) {
+            val cancelled = AtomicBoolean(false)
+            val ran = AtomicBoolean(false)
+            val registration = async(start = CoroutineStart.LAZY) { ran.set(true) }
+            desktop.warpFirstConnectCancellation.set(cancelled)
+            try {
+                if (cancelBeforePublication) assertTrue(desktop.cancelWarpConnect())
+                publishWarpRegistration(registration, cancelled, desktop.warpFirstConnectRegistration)
+                if (!cancelBeforePublication) assertTrue(desktop.cancelWarpConnect())
+                registration.join()
+                assertTrue(registration.isCancelled)
+                assertFalse(ran.get())
+            } finally {
+                desktop.warpFirstConnectRegistration.compareAndSet(registration, null)
+                desktop.warpFirstConnectCancellation.compareAndSet(cancelled, null)
+            }
+        }
+    }
 
     override fun createWarpConnection() = DesktopWarpConnection(egressStartupOutcomeProvider = { _, _ ->
         starts.incrementAndGet()
@@ -281,7 +305,7 @@ internal class MainWarpRegistrationActionsTest : MainDesktopActionFixture() {
                     if (remove) {
                         warpProfiles = emptyList()
                     } else {
-                        warpFirstConnectCancellation.get()?.set(true)
+                        check(cancelWarpConnect())
                     }
                 }
                 response.complete(Result.success(offlineWarpIni))

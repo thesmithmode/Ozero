@@ -35,7 +35,7 @@ internal class DesktopBackupNetworkSettingsTest : MainDesktopActionFixture() {
         val archive = DesktopBackupArchive.encrypt(data, password)
         val restored = DesktopBackupArchive.decrypt(archive, password)
 
-        assertEquals(8, archive[4].toInt() and 0xff)
+        assertEquals(10, archive[4].toInt() and 0xff)
         assertEquals(setOf(BackupCategory.CORE), restored.categories)
         assertEquals(preferences, restored.preferences)
         assertFalse(restored.preferences.autoConnect)

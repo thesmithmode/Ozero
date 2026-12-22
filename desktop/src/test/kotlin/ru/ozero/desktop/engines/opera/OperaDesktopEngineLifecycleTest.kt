@@ -205,7 +205,10 @@ class OperaDesktopEngineLifecycleTest {
         val arguments = requireNotNull(command)
         assertTrue(arguments.containsAll(listOf("-bind-address", "127.0.0.1:43123", "-socks-mode")))
         assertTrue(arguments.containsAll(listOf("-country", "EU", "-server-selection", "fastest")))
-        assertFalse(arguments.contains("-bootstrap-dns"))
+        assertEquals(
+            "https://1.1.1.1/dns-query,https://1.0.0.1/dns-query",
+            arguments[arguments.indexOf("-bootstrap-dns") + 1],
+        )
         assertFalse(arguments.contains("-discover-csv"))
     }
 
@@ -230,7 +233,10 @@ class OperaDesktopEngineLifecycleTest {
 
         val arguments = requireNotNull(command)
         assertTrue(arguments.containsAll(listOf("-country", "AS", "-server-selection", "first")))
-        assertTrue(arguments.contains("-bootstrap-dns"))
+        assertEquals(
+            "https://1.1.1.1/dns-query,https://1.0.0.1/dns-query",
+            arguments[arguments.indexOf("-bootstrap-dns") + 1],
+        )
         assertTrue(arguments.contains("https://example.com/"))
         val csvPath = Path.of(arguments[arguments.indexOf("-discover-csv") + 1])
         assertEquals(workingRoot(), csvPath.parent.parent)

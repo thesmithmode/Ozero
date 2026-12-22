@@ -1,5 +1,6 @@
 import importlib.machinery
 import importlib.util
+import contextlib
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -53,6 +54,167 @@ class LiveVpnRestoreTest(unittest.TestCase):
             helper.restore_managed_vpns(state)
         selected.assert_called_once_with(1000)
         restore.assert_not_called()
+        self.assertEqual([], state["handoffConnections"])
+        write.assert_called_once_with(state)
+
+    def test_failed_preflight_preserves_journal_when_another_tunnel_is_active(self):
+        connections = (
+            CONNECTION.copy(),
+            {"unit": "wg-quick@wg0.service", "device": "wg0"},
+            {"unit": "openvpn-client@work.service", "device": "tun9"},
+        )
+        for connection in connections:
+            state = {"uid": 1000, "handoffConnections": [connection]}
+            with (
+                self.subTest(connection=connection),
+                mock.patch.object(helper, "selected_full_tunnel_devices", return_value={"wg7"}),
+                mock.patch.object(helper, "network_manager_vpn_for_device", return_value=None),
+                mock.patch.object(helper, "restore_network_manager_vpns") as restore,
+                mock.patch.object(helper, "run_systemctl") as systemctl,
+                mock.patch.object(helper, "write_state") as write,
+            ):
+                with self.assertRaisesRegex(helper.HelperError, "blocked by an active tunnel"):
+                    helper.restore_managed_vpns(state, preserve_on_conflict=True)
+                self.assertEqual([connection], state["handoffConnections"])
+                restore.assert_not_called()
+                systemctl.assert_not_called()
+                write.assert_not_called()
+
+    def test_failed_warp_start_preserves_journal_until_cleanup_is_resolved(self):
+        state = {"uuid": "lease", "uid": 1000, "phase": "starting", "interfaceName": "ozero0",
+                 "dnsApplied": False, "handoffConnections": [CONNECTION.copy()]}
+        with (
+            mock.patch.object(helper, "selected_full_tunnel_devices", side_effect=[{"wg7"}, {"wg7"}, set()]),
+            mock.patch.object(helper, "network_manager_vpn_for_device", return_value=None),
+            mock.patch.object(helper, "write_state"),
+            mock.patch.object(helper, "terminate_owned_process"),
+            mock.patch.object(helper, "rollback_warp_routes"),
+            mock.patch.object(helper, "remove_awg_socket"),
+            mock.patch.object(helper, "restore_network_manager_vpns") as restore,
+            mock.patch.object(helper, "remove_state") as remove,
+        ):
+            with self.assertRaisesRegex(helper.HelperError, "blocked by an active tunnel"):
+                helper.cleanup_warp_state(state)
+            with self.assertRaisesRegex(helper.HelperError, "blocked by an active tunnel"):
+                helper.cleanup_warp_state(state)
+            self.assertEqual([CONNECTION], state["handoffConnections"])
+            restore.assert_not_called()
+            remove.assert_not_called()
+            helper.cleanup_warp_state(state)
+        restore.assert_called_once_with(state)
+        remove.assert_called_once_with("lease")
+
+    def test_active_session_still_yields_to_new_full_tunnel(self):
+        state = {"uuid": "lease", "uid": 1000, "phase": "active", "applied": [],
+                 "handoffConnections": [CONNECTION.copy()]}
+        with (
+            mock.patch.object(helper, "selected_full_tunnel_devices", return_value={"wg7"}),
+            mock.patch.object(helper, "write_state"),
+            mock.patch.object(helper, "restore_network_manager_vpns") as restore,
+            mock.patch.object(helper, "remove_state") as remove,
+        ):
+            helper.rollback_routes(state)
+        self.assertEqual([], state["handoffConnections"])
+        restore.assert_not_called()
+        remove.assert_called_once_with("lease")
+
+    def test_active_warp_cleanup_yields_to_new_full_tunnel(self):
+        state = {"uuid": "lease", "uid": 1000, "phase": "active", "interfaceName": "ozero0",
+                 "dnsApplied": False, "handoffConnections": [CONNECTION.copy()]}
+        with (
+            mock.patch.object(helper, "selected_full_tunnel_devices", return_value={"wg7"}),
+            mock.patch.object(helper, "write_state"),
+            mock.patch.object(helper, "terminate_owned_process"),
+            mock.patch.object(helper, "rollback_warp_routes"),
+            mock.patch.object(helper, "remove_awg_socket"),
+            mock.patch.object(helper, "restore_network_manager_vpns") as restore,
+            mock.patch.object(helper, "remove_state") as remove,
+        ):
+            helper.cleanup_warp_state(state)
+        self.assertEqual([], state["handoffConnections"])
+        restore.assert_not_called()
+        remove.assert_called_once_with("lease")
+
+    def test_already_restored_vpn_clears_journal_only_with_matching_owner(self):
+        wg = {"unit": "wg-quick@wg0.service", "device": "wg0"}
+        openvpn = {"unit": "openvpn-client@work.service", "device": "tun9"}
+        cases = (
+            (CONNECTION, "network_manager_vpn_for_device", (UUID, "vpn", "tun0")),
+            (wg, "wgquick_unit_for_device", wg),
+            (openvpn, "openvpn_unit_for_device", (openvpn, (1, 0, "openvpn", 2))),
+        )
+        for connection, inspector, matched in cases:
+            for identity in (matched, None):
+                state = {"uid": 1000, "phase": "stopping", "handoffConnections": [connection.copy()]}
+                with (
+                    self.subTest(connection=connection, identity=identity),
+                    mock.patch.object(helper, "selected_full_tunnel_devices", return_value={connection["device"]}),
+                    mock.patch.object(helper, inspector, return_value=identity),
+                    mock.patch.object(helper, "write_state") as write,
+                ):
+                    if identity is None:
+                        with self.assertRaisesRegex(helper.HelperError, "blocked by an active tunnel"):
+                            helper.restore_managed_vpns(state)
+                        self.assertEqual([connection], state["handoffConnections"])
+                        write.assert_not_called()
+                    else:
+                        helper.restore_managed_vpns(state)
+                        self.assertEqual([], state["handoffConnections"])
+                        write.assert_called_once_with(state)
+
+    def test_interrupted_legacy_rollback_retries_without_discarding_handoff(self):
+        state = {"uuid": "lease", "uid": 1000, "phase": "stopping", "applied": [],
+                 "handoffConnections": [CONNECTION.copy()]}
+        with (
+            mock.patch.object(helper, "selected_full_tunnel_devices", side_effect=[{"wg7"}, {"wg7"}, set()]),
+            mock.patch.object(helper, "network_manager_vpn_for_device", return_value=None),
+            mock.patch.object(helper, "write_state"),
+            mock.patch.object(helper, "restore_network_manager_vpns") as restore,
+            mock.patch.object(helper, "remove_state") as remove,
+        ):
+            for _ in range(2):
+                with self.assertRaisesRegex(helper.HelperError, "blocked by an active tunnel"):
+                    helper.rollback_routes(state)
+                self.assertEqual([CONNECTION], state["handoffConnections"])
+                remove.assert_not_called()
+            helper.rollback_routes(state)
+        restore.assert_called_once_with(state)
+        remove.assert_called_once_with("lease")
+
+    def test_restored_identity_requires_matching_profile_and_device(self):
+        wg = {"unit": "wg-quick@wg0.service", "device": "wg0"}
+        openvpn = {"unit": "openvpn-client@work.service", "device": "tun9"}
+        with mock.patch.object(helper, "network_manager_vpn_for_device") as inspect:
+            inspect.return_value = (UUID, "vpn", "tun7")
+            self.assertTrue(helper.handoff_already_restored(CONNECTION, "tun7"))
+            for identity in (("other", "vpn", "tun7"), (UUID, "wireguard", "tun7"),
+                             (UUID, "vpn", "tun0"), None):
+                inspect.return_value = identity
+                self.assertFalse(helper.handoff_already_restored(CONNECTION, "tun7"))
+        with (
+            mock.patch.object(helper, "wgquick_unit_for_device") as inspect_wg,
+            mock.patch.object(helper, "openvpn_unit_for_device") as inspect_openvpn,
+        ):
+            self.assertFalse(helper.handoff_already_restored(wg, "wg7"))
+            self.assertFalse(helper.handoff_already_restored(openvpn, "tun7"))
+            inspect_wg.assert_not_called()
+            inspect_openvpn.assert_not_called()
+            inspect_openvpn.return_value = ({"unit": "openvpn-client@other.service", "device": "tun9"},
+                                            (1, 0, "openvpn", 2))
+            self.assertFalse(helper.handoff_already_restored(openvpn, "tun9"))
+
+    def test_explicit_yield_relinquishes_stopping_handoff_only_for_owner(self):
+        state = {"uid": 1000, "mode": "routes", "phase": "stopping",
+                 "handoffConnections": [CONNECTION.copy()]}
+        with (
+            mock.patch.object(helper, "lease_lock", return_value=contextlib.nullcontext()),
+            mock.patch.object(helper, "read_state", return_value=state),
+            mock.patch.object(helper, "write_state") as write,
+        ):
+            with self.assertRaisesRegex(helper.HelperError, "belongs to another user"):
+                helper.relinquish_handoff("lease", 1001)
+            self.assertEqual([CONNECTION], state["handoffConnections"])
+            helper.relinquish_handoff("lease", 1000)
         self.assertEqual([], state["handoffConnections"])
         write.assert_called_once_with(state)
 

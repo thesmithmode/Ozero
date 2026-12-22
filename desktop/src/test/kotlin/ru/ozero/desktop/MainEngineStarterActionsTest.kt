@@ -12,6 +12,7 @@ import org.junit.jupiter.params.provider.EnumSource
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopByeDpiHostsMode
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.settings.DesktopEngineOption
@@ -42,7 +43,7 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
             DesktopEngineOption.OPERA -> "Закрепите сервер Opera перед подключением."
             DesktopEngineOption.MASQUE -> "Зарегистрируйте MASQUE-профиль перед подключением."
             DesktopEngineOption.BYEDPI -> "Offline ByeDPI"
-            DesktopEngineOption.TGWSS -> "Для этого движка на ПК ещё не подключён runtime."
+            DesktopEngineOption.TGWSS -> DESKTOP_TGWSS_BLOCKER_UI
             DesktopEngineOption.GFVPN -> if (desktop.gfVpnController.supported) {
                 DesktopGfVpnController.MISSING_NODES_MESSAGE
             } else {
@@ -82,7 +83,7 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
             DesktopEngineStartOutcome.Failed(true, message),
             desktop.startDesktopEngine("FPTN").get(5, TimeUnit.SECONDS),
         )
-        assertEquals("Offline ByeDPI", failure("BYEDPI"))
+        assertEquals(message, failure("BYEDPI"))
         assertEquals("{broken", Files.readString(file))
     }
 
@@ -110,7 +111,11 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
         with(desktop) {
             assertTrue(routingEditor.setFinal(RoutingGroupAction.engine("warp")))
             userPreferences = userPreferences.copy(splitTunnelMode = mode)
-            assertEquals("Offline ByeDPI", failure("BYEDPI"))
+            assertEquals(
+                "Полный туннель ByeDPI требует DNS движка и изменения правил. " +
+                    "Чтобы сохранить правила, включите цепочку с профилем sing-box.",
+                failure("BYEDPI"),
+            )
             if (gfVpnController.supported) {
                 gfVpnSettings = GfVpnV2Settings(manualLinks = "trojan://pw@192.0.2.1:443#Manual")
                 assertTrue(failure("GFVPN").contains("unavailable live targets: warp"))

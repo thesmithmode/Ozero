@@ -104,6 +104,19 @@ class AndroidRoutingPolicyTransferTest {
     }
 
     @Test
+    fun `import size boundary is measured in UTF-8 bytes`() {
+        val limit = RoutingConfigCodec.MAX_JSON_BYTES
+        assertEquals(
+            RoutingImportResult.Rejected(RoutingImportError.INVALID),
+            parseAndroidRoutingImport(" ".repeat(limit), 35),
+        )
+        assertEquals(
+            RoutingImportResult.Rejected(RoutingImportError.TOO_LARGE),
+            parseAndroidRoutingImport(" ".repeat(limit - 1) + "я", 35),
+        )
+    }
+
+    @Test
     fun `confirmation cannot replace a changed policy or run during a session`() {
         val previous = RoutingConfig(groups = listOf(group))
         val changed = previous.copy(dnsProvider = DnsProvider.GOOGLE)

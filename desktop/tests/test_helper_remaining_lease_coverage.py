@@ -150,7 +150,7 @@ class HelperStartRoutesCoverageTest(unittest.TestCase):
             plan(consentHandover=True), network=handoff_then_fail,
         )
         self.assertRegex(str(failure), "network conflict")
-        calls[10].assert_called_once_with(mock.ANY)
+        calls[10].assert_called_once_with(mock.ANY, preserve_on_conflict=True)
         calls[11].assert_called_once_with(LEASE_ID)
 
         failure, _ = self.start(

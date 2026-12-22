@@ -60,7 +60,7 @@ class DesktopSplitTunnelScreenTest {
         fontScale: Float = 1f,
     ) {
         val ruleSets = DesktopRuleSetStore(
-            root.resolve("rulesets"),
+            root.resolve("ozero/rulesets"),
             null,
             RuleSetFetcher { _, _ -> "SRS".toByteArray() + ByteArray(64) },
             { ru.ozero.desktop.vpn.routing.RuleSetValidator {} },

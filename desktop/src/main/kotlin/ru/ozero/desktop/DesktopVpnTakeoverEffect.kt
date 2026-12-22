@@ -3,6 +3,7 @@ package ru.ozero.desktop
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,12 +37,15 @@ internal fun policyTakeoverOwner(
     snapshot: DesktopProxyConnection.Snapshot,
     session: PolicySession?,
     verifiedSession: PolicySession?,
+    baseline: DesktopTakeoverBaseline? = null,
 ): String? {
     if (session == null || snapshot.engineId != session.engineId) return null
     if (snapshot.operationPending || snapshot.disconnecting) return null
     val verified = snapshot.state == DesktopVpnController.State.VERIFIED
     val retained = snapshot.state == DesktopVpnController.State.ACTIVE_UNVERIFIED && session === verifiedSession
-    return if (verified || retained) "policy:${session.engineId}" else null
+    val baselineMatches = baseline?.session === session && baseline?.owner == "policy:${session.engineId}"
+    val started = snapshot.state == DesktopVpnController.State.ACTIVE_UNVERIFIED && baselineMatches
+    return if (verified || retained || started) "policy:${session.engineId}" else null
 }
 
 internal class DesktopTakeoverBaseline(
@@ -82,11 +86,16 @@ internal fun DesktopAppState.DesktopVpnTakeoverEffect() {
     val policySnapshot = policyRuntime.snapshot()
     val stableSession = session?.takeIf { it === policyRuntime.currentPolicySession }
     var verifiedSession by remember { mutableStateOf<PolicySession?>(null) }
-    val policyOwner = policyTakeoverOwner(policySnapshot, stableSession, verifiedSession)
-    SideEffect { verifiedSession = stableSession.takeIf { policyOwner != null } }
+    val baseline by takeoverBaseline.collectAsState()
+    val policyOwner = policyTakeoverOwner(policySnapshot, stableSession, verifiedSession, baseline)
+    SideEffect {
+        verifiedSession = stableSession.takeIf {
+            policyOwner != null &&
+                (policySnapshot.state == DesktopVpnController.State.VERIFIED || it === verifiedSession)
+        }
+    }
     val owner = takeoverOwner(verifiedOwner, policyOwner)
     val ownerSession = stableSession.takeIf { policyOwner != null && owner == policyOwner }
-    val baseline = takeoverBaseline.get()
     val currentOwner by rememberUpdatedState(owner)
     LaunchedEffect(owner, ownerSession, baseline) {
         if (owner == null) return@LaunchedEffect
@@ -95,10 +104,10 @@ internal fun DesktopAppState.DesktopVpnTakeoverEffect() {
             pause = { delay(2_000) },
             isCurrentOwner = {
                 currentOwner == owner &&
-                    isCurrentTakeoverGeneration(baseline, takeoverBaseline.get()) &&
+                    isCurrentTakeoverGeneration(baseline, takeoverBaseline.value) &&
                     isCurrentTakeoverOwner(owner, ownerSession)
             },
-            onTakeover = { yieldToExternalVpn(owner, ownerSession) },
+            onTakeover = { yieldToExternalVpn(owner, ownerSession, baseline) },
             baseline = baseline?.takeIf { it.owner == owner && it.session === ownerSession }?.routes,
         )
         monitor.onNetworkChange()
@@ -144,16 +153,28 @@ private fun DesktopAppState.isCurrentTakeoverOwner(owner: String, session: Polic
     )
 }
 
-private fun DesktopAppState.yieldToExternalVpn(owner: String, session: PolicySession?) {
-    if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
-        LinuxHelperSessionBroker.markYieldForActiveLeases()
-    }
+private fun DesktopAppState.yieldToExternalVpn(
+    owner: String,
+    session: PolicySession?,
+    baseline: DesktopTakeoverBaseline?,
+) {
     when {
         session != null -> {
-            cancelHomeSwitch()
-            disconnectPolicyForTakeover(session)
+            disconnectPolicyForTakeover(session) {
+                if (!isCurrentTakeoverGeneration(baseline, takeoverBaseline.value)) {
+                    return@disconnectPolicyForTakeover false
+                }
+                if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+                    LinuxHelperSessionBroker.markYieldForActiveLeases()
+                }
+                true
+            }
         }
-        owner == "singbox" -> connection.disconnect()
-        else -> disconnectHomeOther()
+        else -> {
+            if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+                LinuxHelperSessionBroker.markYieldForActiveLeases()
+            }
+            if (owner == "singbox") connection.disconnect() else disconnectHomeOther()
+        }
     }
 }

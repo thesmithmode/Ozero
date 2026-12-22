@@ -21,6 +21,9 @@ class WindowsWfpEngineNativeBoundaryTest {
         }
         val api = FakeApi()
         val spec = guard.differentialBlockSpec("149.154.175.50")
+        val address = spec.conditions.single { it.type == 0x100 }.value.pointer!!
+        assertEquals(0x959AAF32.toInt(), address.getInt(0L))
+        assertEquals(-1, address.getInt(4L))
         val engine = WindowsEgressGuard.WfpEngine(dynamicSession = true, api = api)
         guard.installTemporaryFilter(spec, engine).use {
             assertEquals(spec.key.toString(), it.filterKey)

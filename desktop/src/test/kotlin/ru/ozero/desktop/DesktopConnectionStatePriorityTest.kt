@@ -20,6 +20,10 @@ class DesktopConnectionStatePriorityTest {
         assertEquals(OzeroDesktopBackdropState.Connected, result)
         assertEquals(
             DesktopPowerDiscState.Connected,
+            DesktopVpnController.State.VERIFIED.toDesktopPowerDiscState(operationPending = true),
+        )
+        assertEquals(
+            DesktopPowerDiscState.Off,
             DesktopVpnController.State.VERIFIED.toDesktopPowerDiscState(operationPending = true, disconnecting = true),
         )
     }

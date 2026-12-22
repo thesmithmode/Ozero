@@ -20,10 +20,12 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -53,6 +55,53 @@ import ru.ozero.shared.routingui.RoutingGroupSources
 class AndroidRoutingPolicyScreenComposeTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private lateinit var view: View
+
+    @Test
+    fun previewFollowsChangedPriorityAndDisabledGroups() {
+        val first = RoutingGroup(
+            "first", "Первая", true, RoutingGroupAction.Direct,
+            RoutingGroupSources(domains = listOf("example.org")),
+        )
+        val second = first.copy(id = "second", name = "Вторая", action = RoutingGroupAction.Block)
+        val config = mutableStateOf(
+            RoutingConfig(groups = listOf(first, second), finalAction = RoutingGroupAction.Auto, privateDirect = false),
+        )
+        compose.setContent {
+            OzeroTheme {
+                AndroidRoutingPolicyScreen(
+                    AndroidRoutingPolicyState(config = config.value, loaded = true),
+                    apps = emptyList(),
+                    editable = true,
+                    onBack = {},
+                    onChange = { config.value = it },
+                    onReset = {},
+                )
+            }
+        }
+        fun preview(expected: String) {
+            compose.onNodeWithText("Проверить").performScrollTo().performClick()
+            compose.waitUntil(5_000) { compose.onAllNodesWithText(expected).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(expected).performScrollTo().assertExists()
+        }
+        compose.onNodeWithTag("routing_rule_preview_domain").performScrollTo().performTextInput("example.org")
+        preview("Первое совпадение: 1. Первая → Напрямую")
+        compose.onNode(
+            hasContentDescription("Повысить приоритет") and hasAnyAncestor(hasTestTag("android_routing_group_second")),
+        ).performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf(second, first), config.value.groups) }
+        compose.onNodeWithTag("routing_rule_preview_result").assertDoesNotExist()
+        preview("Первое совпадение: 1. Вторая → Блокировать")
+        compose.onNodeWithText("Поиск групп правил").performScrollTo().performTextInput("Первая")
+        compose.onNode(
+            hasContentDescription("Повысить приоритет") and hasAnyAncestor(hasTestTag("android_routing_group_first")),
+        ).performScrollTo().assertIsNotEnabled()
+        compose.runOnIdle { assertEquals(listOf(second, first), config.value.groups) }
+        compose.onNodeWithText("Очистить поиск").performScrollTo().performClick()
+        compose.onNodeWithTag("android_routing_switch_second").performScrollTo().performClick()
+        preview("Первое совпадение: 2. Первая → Напрямую")
+        compose.onNodeWithTag("android_routing_switch_first").performScrollTo().performClick()
+        preview("Группы не совпали → Текущий движок")
+    }
 
     @Test
     fun matchModesRoundTripWithoutChangingOtherGroups() {
@@ -324,6 +373,7 @@ class AndroidRoutingPolicyScreenComposeTest {
         compose.runOnIdle {
             assertEquals("Рабочие сайты", config.value.groups.single().name)
             assertEquals(listOf("example.org"), config.value.groups.single().sources.domains)
+            assertTrue(config.value.groups.single().enabled)
         }
         val group = hasAnyAncestor(hasTestTag("android_routing_group_group-1"))
         compose.onNode(hasText("Редактировать") and group).performScrollTo().performClick()

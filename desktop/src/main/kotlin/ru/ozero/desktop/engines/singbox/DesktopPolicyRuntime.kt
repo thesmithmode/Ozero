@@ -440,20 +440,32 @@ internal class DesktopPolicyRuntime(
     fun disconnectSession(expected: PolicySession?): CompletableFuture<Boolean> =
         checkNotNull(beginDisconnect(expected, null))
 
+    /** Claims this exact session before marking its leases for takeover. The callback must not perform IO. */
+    fun disconnectSessionForTakeover(
+        expected: PolicySession,
+        prepare: () -> Boolean,
+    ): CompletableFuture<Boolean>? = beginDisconnect(expected, null, prepare)
+
     // A settings screen can still show the previous monitor tick. Decide ownership and claim
     // cleanup under the same lock. Only a non-owner should disconnect its standalone engine.
     fun disconnectIfOwnedBy(owner: String): CompletableFuture<Boolean>? = beginDisconnect(null, owner)
 
-    private fun beginDisconnect(expected: PolicySession?, owner: String?): CompletableFuture<Boolean>? {
+    private fun beginDisconnect(
+        expected: PolicySession?,
+        owner: String?,
+        prepareTakeover: (() -> Boolean)? = null,
+    ): CompletableFuture<Boolean>? {
         val result = CompletableFuture<Boolean>()
         val pendingProbe: Job?
         synchronized(lock) {
             if (owner != null && engineId != owner) return null
             if (operationPending || (expected != null && expected !== policySession)) {
+                if (prepareTakeover != null) return null
                 result.complete(false)
                 return result
             }
             if (runner == null && pendingTargets.isEmpty()) {
+                if (prepareTakeover != null) return null
                 engineId = null
                 liveEngineIds = emptyList()
                 activeProxyEndpoint = null
@@ -461,6 +473,8 @@ internal class DesktopPolicyRuntime(
                 result.complete(true)
                 return result
             }
+            if (prepareTakeover != null && runner?.state() != SingboxPolicyTunRunner.State.Active) return null
+            if (prepareTakeover != null && !runCatching(prepareTakeover).getOrDefault(false)) return null
             pendingProbe = policySession?.probe
             policySession = null
             operationPending = true

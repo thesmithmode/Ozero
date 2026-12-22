@@ -9,6 +9,7 @@ import java.nio.file.attribute.PosixFilePermissions
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
 
 class DesktopPathsTest {
     @TempDir
@@ -100,6 +101,8 @@ class DesktopPathsTest {
         assertEquals(home.resolve("roaming/Ozero/desktop/desktop-subscriptions.json"), paths.subscriptions())
         assertEquals(Files.readString(legacy), Files.readString(paths.subscriptions()))
         assertEquals(home.resolve("local/Ozero/traffic-history.json"), paths.trafficHistory())
+        assertEquals(home.resolve("local/ozero/rulesets"), paths.ruleSets())
+        assertEquals(paths.ruleSets(), DesktopRuleSetStore(paths.ruleSets()).cacheDirectory)
     }
 
     @Test

@@ -589,7 +589,7 @@ class AndroidRuleSetStoreTest {
             ipv4 = DohResult.Failure("no A")
             ipv6 = DohResult.Ok(listOf("2001:db8::1"))
             assertTrue(resolver.lookup("example.org").single() is Inet6Address)
-            ipv6 = DohResult.Ok(listOf("1.2.3", "256.1.2.3"))
+            ipv6 = DohResult.Ok(listOf("1.2.3", "256.1.2.3", "2001:db8::invalid"))
             assertFailsWith<UnknownHostException> { resolver.lookup("example.org") }
             ipv6 = DohResult.Failure("no AAAA")
             assertFailsWith<UnknownHostException> { resolver.lookup("example.org") }

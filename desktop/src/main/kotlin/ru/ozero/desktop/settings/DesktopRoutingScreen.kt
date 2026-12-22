@@ -187,6 +187,8 @@ internal fun DesktopRoutingScreen(
                     canMoveDown = item.canMoveDown,
                     showDetails = item.showDetails,
                     directAllowed = state.directAllowed,
+                    showDirectWarning = editing?.original?.id != group.id ||
+                        editingError != DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE,
                     onToggle = { state.setEnabled(group.id, it) },
                     onMove = { state.move(group.id, it) },
                     onEdit = {
@@ -401,6 +403,7 @@ private fun GroupRow(
     canMoveDown: Boolean,
     showDetails: Boolean,
     directAllowed: Boolean,
+    showDirectWarning: Boolean,
     onToggle: (Boolean) -> Unit,
     onMove: (Int) -> Unit,
     onEdit: () -> Unit,
@@ -411,7 +414,7 @@ private fun GroupRow(
         name = group.name,
         priority = desktopString("desktop_route_priority", priority),
         summary = when {
-            !directAllowed && group.action.kind == RoutingGroupActionKind.DIRECT ->
+            !directAllowed && group.action.kind == RoutingGroupActionKind.DIRECT && showDirectWarning ->
                 DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE
             showDetails -> routingGroupSummary(group, languageTag)
             else -> ""
@@ -607,7 +610,7 @@ private fun saveDraft(
     if (!creating && state.config.groups.firstOrNull { it.id == draft.original.id } != draft.original) {
         return "Группа была изменена. Откройте её заново."
     }
-    val group = runCatching { draft.toGroup() }.getOrElse {
+    val group = runCatching { draft.toGroup(creating = creating) }.getOrElse {
         return if (it is RoutingDraftFailure) {
             it.message ?: DesktopRoutingEditorState.INVALID_CHANGE
         } else {

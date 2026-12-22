@@ -436,8 +436,13 @@ internal class KaringHandover(
         val failure = initial as? DesktopEngineStartOutcome.Failed ?: return initial
         if (!canHandover(failure, consent, systemVpn)) return initial
         if (!onWaiting() || isCancelled()) return DesktopEngineStartOutcome.Cancelled
-        validateBeforeHandover()?.let { return DesktopEngineStartOutcome.Failed(true, it) }
-        if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
+        val validationFailure = validateBeforeHandover()
+        val blocked = when {
+            validationFailure != null -> DesktopEngineStartOutcome.Failed(true, validationFailure)
+            isCancelled() -> DesktopEngineStartOutcome.Cancelled
+            else -> null
+        }
+        if (blocked != null) return blocked
         return performHandover(
             failure, preflightObserved, preflightOwner, isCancelled, onRestoreFailed, onStarting,
             onHandoverReleased, validateBeforeHandover, start,
@@ -519,7 +524,9 @@ internal class KaringHandover(
             } catch (failure: Exception) {
                 return preflightFailure(failure)
             }
-        } else null
+        } else {
+            null
+        }
         if (windows() && (preflightOwner == null || !isVerifiedKaring(preflightOwner))) return failure
         val route = routes()?.singleOrNull() ?: return failure
         if (!route.interfaceName.equals(failure.conflictInterface, true)) return failure

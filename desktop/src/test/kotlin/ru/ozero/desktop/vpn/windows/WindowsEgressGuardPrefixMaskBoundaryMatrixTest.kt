@@ -1,13 +1,14 @@
 package ru.ozero.desktop.vpn.windows
 
 import java.net.InetAddress
+import java.nio.ByteBuffer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class WindowsEgressGuardPrefixMaskBoundaryMatrixTest {
     @Test
-    fun `IPv4 protected network boundaries marshal exact network and mask bytes`() {
+    fun `IPv4 protected network boundaries marshal host order address and mask`() {
         ipv4Prefixes.forEach { prefix ->
             val filter = protectedNetworkFilter(prefix)
             val condition = remoteAddressCondition(filter)
@@ -16,8 +17,8 @@ class WindowsEgressGuardPrefixMaskBoundaryMatrixTest {
             val expectedMask = expectedIpv4Mask(prefix.substringAfter('/').toInt())
 
             assertEquals(0x100, condition.type, prefix)
-            assertEquals(networkBytes.toList(), pointer.getByteArray(0L, 4).toList(), prefix)
-            assertEquals(expectedMask.toList(), pointer.getByteArray(4L, 4).toList(), prefix)
+            assertEquals(ByteBuffer.wrap(networkBytes).int, pointer.getInt(0L), prefix)
+            assertEquals(ByteBuffer.wrap(expectedMask).int, pointer.getInt(4L), prefix)
             assertTrue(filter.label.endsWith("$prefix outside tunnel"), prefix)
         }
     }

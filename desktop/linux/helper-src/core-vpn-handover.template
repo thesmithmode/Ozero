@@ -704,7 +704,20 @@ def disconnect_wgquick_unit(connection):
         raise HelperError("The systemd WireGuard interface is still present")
 
 
-def restore_managed_vpns(state):
+def handoff_already_restored(connection, device):
+    if "uuid" in connection:
+        return network_manager_vpn_for_device(device) == (connection["uuid"], connection["type"], device)
+    if device != connection["device"]:
+        return False
+    if WGQUICK_UNIT.fullmatch(connection["unit"]):
+        return wgquick_unit_for_device(device) == connection
+    current = openvpn_unit_for_device(device)
+    return current is not None and current[0] == connection
+
+
+def restore_managed_vpns(state, preserve_on_conflict=None):
+    if preserve_on_conflict is None:
+        preserve_on_conflict = state.get("phase") in {"starting", "stopping", "failed"}
     connections = validate_handoff_connections(state.get("handoffConnections", []))
     if connections:
         uid = state.get("uid")
@@ -716,6 +729,13 @@ def restore_managed_vpns(state):
             devices.discard(interface_name)
         # A newer full tunnel owns the route. Do not bring an older VPN up over it.
         if devices:
+            if preserve_on_conflict:
+                if (len(connections) == 1 and len(devices) == 1
+                        and handoff_already_restored(connections[0], next(iter(devices)))):
+                    state["handoffConnections"] = []
+                    write_state(state)
+                    return
+                raise HelperError("VPN restoration is blocked by an active tunnel")
             state["handoffConnections"] = []
             write_state(state)
             return

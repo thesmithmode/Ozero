@@ -425,7 +425,9 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
                     if (egress) host.prepareEgressTarget(true) else host.start(true)
                 }
                 assertSame(cause, error.cause?.cause)
-                assertEquals("still busy", error.cause?.suppressed?.single()?.message)
+                val cleanupFailure = error.cause?.suppressed?.single()
+                assertEquals("URnetwork startup cleanup is still pending", cleanupFailure?.message)
+                assertEquals("still busy", cleanupFailure?.cause?.message)
                 assertEquals(listOf("start", "stop"), requests(process).map { it.getString("operation") })
                 error.pendingCleanup.close()
                 error.pendingCleanup.close()

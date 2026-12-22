@@ -21,7 +21,7 @@ class GfVpnIpv4ValidationTest {
             val failure = assertThrows(IllegalArgumentException::class.java) {
                 engine(mapOf("server" to listOf("192.0.2.1", invalid)))
             }
-            assertEquals("Invalid gfVPN IPv4 endpoint", failure.message)
+            assertEquals("Invalid gfVPN endpoint address", failure.message)
         }
     }
 }

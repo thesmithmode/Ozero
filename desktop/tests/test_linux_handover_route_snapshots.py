@@ -127,6 +127,25 @@ class HandoverRouteSnapshotTest(unittest.TestCase):
             policy.wait_ipv6_ready("client")
         sleep.assert_not_called()
 
+    def test_ipv6_block_lab_waits_for_both_links_and_rejects_failed_dad(self):
+        ipv6 = runpy.run_path(str(SCRIPT.with_name("smoke_linux_deb_ipv6_block.py")))
+        wait = ipv6["wait_lab_ipv6_ready"]
+        policy = wait.__globals__["policy"]
+        with (
+            mock.patch.object(policy, "wait_ipv6_ready") as ready,
+            mock.patch.object(policy.lab.deb, "run_ip", side_effect=["", "scope link", "", "scope link"]),
+        ):
+            wait("client", "server")
+        self.assertEqual([mock.call("client"), mock.call("server")], ready.call_args_list)
+        for responses in (("dadfailed",), ("", "")):
+            with (
+                self.subTest(responses=responses),
+                mock.patch.object(policy, "wait_ipv6_ready"),
+                mock.patch.object(policy.lab.deb, "run_ip", side_effect=responses),
+                self.assertRaises(RuntimeError),
+            ):
+                wait("client", "server")
+
     def test_order_does_not_change_the_snapshot_but_duplicates_do(self):
         routes = [{"dst": "default", "dev": "lab0"}, {"dst": "fe80::/64", "dev": "lab0"}]
         reordered = [{"dev": "lab0", "dst": "fe80::/64"}, {"dev": "lab0", "dst": "default"}]

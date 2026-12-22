@@ -499,6 +499,47 @@ class RoutingConfigSingboxCompilerTest {
     }
 
     @Test
+    fun `same rule set tag cannot resolve to different files during compilation`() {
+        val remote = RemoteRuleSet("common", "https://example.org/common.srs", RuleSetKind.DOMAIN)
+        val first = RoutingGroup(
+            "one", "One", true, RoutingGroupAction.Block,
+            RoutingGroupSources(remoteRuleSets = listOf(remote)),
+        )
+        val config = RoutingConfig(listOf(first, first.copy(id = "two")), privateDirect = false)
+        val stable = compile(config)
+        assertEquals(1, stable.ruleSets.length())
+        var calls = 0
+        val changing = object : RoutingRuleSetFiles {
+            override fun catalogPath(entry: RuleSetEntry): String? = null
+            override fun remotePath(remote: RemoteRuleSet): String = "/rules/${calls++}.srs"
+        }
+        assertThrows(IllegalArgumentException::class.java) { compile(config, files = changing) }
+    }
+
+    @Test
+    fun `explicit tunnel DNS requires a protected resolver even without IP selectors`() {
+        val group = RoutingGroup(
+            "domain", "Domain", true, RoutingGroupAction.Auto,
+            RoutingGroupSources(domains = listOf("example.org")),
+            dnsMode = RoutingDnsMode.TUNNEL,
+        )
+        val config = RoutingConfig(listOf(group), privateDirect = false)
+        for (invalid in listOf(null, "", "bad tag")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                RoutingConfigSingboxCompiler.compile(
+                    config, engine, fakeipServerTag = "fake", directDnsServerTag = "direct-dns",
+                    resolveServerTag = invalid, android = true,
+                )
+            }
+        }
+        val valid = RoutingConfigSingboxCompiler.compile(
+            config, engine, fakeipServerTag = "fake", directDnsServerTag = "direct-dns",
+            resolveServerTag = "resolve", android = true,
+        )
+        assertEquals(listOf("resolve", "fake"), valid.dnsRules.objects().map { it.getString("server") })
+    }
+
+    @Test
     fun `rule explosion is bounded`() {
         val groups = (0 until 100).map { i ->
             RoutingGroup(

@@ -32,6 +32,16 @@ class InstalledLinuxPolicySessionTest {
     }
 
     @Test
+    fun `network difference reports changed categories without route values`() {
+        val before = listOf("[]", "[]", "[{\"dst\":\"secret\",\"metric\":1}]", "[]", "[]")
+        val after = listOf("[]", "[]", "[{\"dst\":\"other\",\"metric\":2}]", "[]", "[]")
+        assertEquals(
+            "ipv6-routes (entries=1->1, fields=dst,metric)",
+            networkSnapshotDifference(before, after),
+        )
+    }
+
+    @Test
     fun `group preflight accepts the exact default route with a newline and rejects other routes`() {
         val lab = Lab().apply { defaultRoute = "default via 192.0.2.2 dev lab0\n" }
         InstalledLinuxPolicyTunSmoke.requireLabNetwork(lab, physicalDefault = true)

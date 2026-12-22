@@ -170,6 +170,7 @@ internal class DesktopAppHomeProjectionTest : MainDesktopActionFixture() {
         with(desktop) {
             connectionSnapshot = connectionSnapshot.copy(state = State.FAILED, errorMessage = "offline")
             homeDismissedFailure = true
+            homeFailureCleanupComplete = true
             var model = homeModel(DesktopHomeAccess.Standard, null)
             assertEquals(State.STOPPED, model.session.connection.snapshot.state)
             assertNull(model.session.connection.snapshot.errorMessage)
@@ -227,10 +228,38 @@ internal class DesktopAppHomeProjectionTest : MainDesktopActionFixture() {
                 homeModel(DesktopHomeAccess.Standard, null).session.warpSnapshot.errorMessage,
             )
             homeDismissedFailure = true
+            assertEquals(
+                "handshake failed",
+                homeModel(DesktopHomeAccess.Standard, null).session.warpSnapshot.errorMessage,
+            )
+            homeFailureCleanupComplete = true
             assertNull(homeModel(DesktopHomeAccess.Standard, null).session.warpSnapshot.errorMessage)
             homeDismissedFailure = false
             warpConnectionSnapshot = warpConnectionSnapshot.copy(state = DesktopWarpConnection.State.STOPPED)
             assertNull(homeModel(DesktopHomeAccess.Standard, null).session.warpSnapshot.errorMessage)
+        }
+    }
+
+    @Test
+    fun `changing selection keeps failed session available for cleanup before retry`() {
+        with(desktop) {
+            userPreferences = userPreferences.copy(manualEngineId = "OPERA")
+            homeDismissedFailure = true
+            connectionSnapshot = connectionSnapshot.copy(state = State.FAILED)
+            var model = homeModel(DesktopHomeAccess.Standard, null)
+            assertEquals("OPERA", model.controls.uiSelectedEngineId)
+            assertEquals(State.FAILED, model.session.connection.snapshot.state)
+            assertEquals(DesktopPowerAction.STOP, model.powerAction())
+
+            connectionSnapshot = connectionSnapshot.copy(state = State.STOPPED)
+            fptnSnapshot = fptnSnapshot.copy(state = State.FAILED)
+            model = homeModel(DesktopHomeAccess.Failed, null)
+            assertEquals("OPERA", model.controls.uiSelectedEngineId)
+            assertEquals(DesktopPowerAction.STOP_OTHER, model.powerAction())
+
+            homeFailureCleanupComplete = true
+            model = homeModel(DesktopHomeAccess.Standard, null)
+            assertEquals(DesktopPowerAction.START, model.powerAction())
         }
     }
 }

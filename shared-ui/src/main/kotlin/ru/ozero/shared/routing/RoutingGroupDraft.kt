@@ -104,7 +104,7 @@ data class RoutingGroupDraft(
     }
 
     /** Builds the group; throws [IllegalArgumentException] with a Russian message identifying the field. */
-    fun toGroup(): RoutingGroup {
+    fun toGroup(creating: Boolean = false): RoutingGroup {
         val trimmedName = validatedName()
         val action = routingAction()
         val portLines = RoutingGroupOps.lines(ports)
@@ -139,8 +139,7 @@ data class RoutingGroupDraft(
         val group = RoutingGroup(
             id = original.id,
             name = trimmedName,
-            // A group that was empty becomes active once it has sources; others keep their switch.
-            enabled = !sources.isEmpty() && (original.enabled || original.sources.isEmpty()),
+            enabled = !sources.isEmpty() && (original.enabled || creating),
             action = action,
             sources = sources,
             dnsMode = dnsMode,

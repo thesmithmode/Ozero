@@ -119,7 +119,7 @@ class DesktopSettingsRecompositionTest {
         var modeError by mutableStateOf<String?>("Mode failure")
         val state = DesktopRoutingEditorState(DesktopRoutingPolicyStore(dir.resolve("routing.json")), "Linux")
         val ruleSets = DesktopRuleSetStore(
-            dir.resolve("rulesets"),
+            dir.resolve("ozero/rulesets"),
             null,
             RuleSetFetcher { _, _ -> "SRS".toByteArray() + ByteArray(64) },
             { ru.ozero.desktop.vpn.routing.RuleSetValidator {} },

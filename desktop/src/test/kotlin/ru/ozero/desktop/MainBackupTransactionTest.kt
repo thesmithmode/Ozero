@@ -30,7 +30,7 @@ import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileStore
 
 @OptIn(ExperimentalTestApi::class)
-internal class MainBackupTransactionTest : MainOrchestrationFixture() {
+internal class MainBackupTransactionTest : MainAppContentFixture() {
     private class Dialogs(var path: Path?, var providePassword: Boolean = true) : DesktopBackupDialogLauncher {
         val operations = mutableListOf<String>()
         val passwords = mutableListOf<CharArray>()
@@ -463,9 +463,8 @@ internal class MainBackupTransactionTest : MainOrchestrationFixture() {
         DesktopSingboxProfileStore().save(saved)
         val warp = DesktopUserPreferences(lastEngineId = "warp", selectedServerId = "warp-profile-selected")
         DesktopPreferencesStore().save(warp)
-        app(SettingsDestination.Singbox) { fixture ->
+        content(SettingsDestination.Singbox) { state ->
             awaitMessage("Импортированный профиль")
-            val state = fixture.contentState()
             assertNull(state.profile)
             assertEquals(warp, state.userPreferences)
             blockWrites(DesktopPaths.current.preferences()) {

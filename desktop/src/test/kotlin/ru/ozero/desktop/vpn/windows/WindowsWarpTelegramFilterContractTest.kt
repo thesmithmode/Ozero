@@ -2,7 +2,6 @@ package ru.ozero.desktop.vpn.windows
 
 import java.net.InetAddress
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -154,7 +153,7 @@ class WindowsWarpTelegramFilterContractTest {
         val address = filter.conditions.single { it.fieldKey.toString() == field }
             .retained.single() as WindowsEgressGuard.V4AddressMask
         val expectedBytes = InetAddress.getByName(expectedAddress).address
-        assertEquals(ByteBuffer.wrap(expectedBytes).order(ByteOrder.LITTLE_ENDIAN).int, address.address)
+        assertEquals(ByteBuffer.wrap(expectedBytes).int, address.address)
         assertEquals(-1, address.mask)
     }
 

@@ -4,6 +4,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import javax.swing.JOptionPane
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.CancellationException
@@ -39,6 +40,11 @@ internal fun desktopHandoverCleanupComplete(
 ): Boolean =
     (outcome as? DesktopEngineStartOutcome.Failed)?.cleanupComplete == true ||
         (outcome == DesktopEngineStartOutcome.Cancelled && ownedCleanupComplete)
+
+internal fun publishWarpRegistration(job: Job, cancelled: AtomicBoolean, published: AtomicReference<Job?>) {
+    published.set(job)
+    if (cancelled.get()) job.cancel() else job.start()
+}
 
 internal fun desktopConsentAfterRegistration(
     requested: Boolean,
@@ -99,12 +105,17 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                                 runInterruptible(Dispatchers.IO) { takeoverRouteSnapshot() }
                             }
                         }
+                        if (cancellation.isCancelled) return@connect DesktopEngineStartOutcome.Cancelled
                         withContext(Dispatchers.Main) {
                             beginWarpRegistration()
                         }
+                        if (cancellation.isCancelled) {
+                            withContext(Dispatchers.Main) { finishWarpRegistration() }
+                            return@connect DesktopEngineStartOutcome.Cancelled
+                        }
                         try {
                             supervisorScope {
-                                val registration = async {
+                                val registration = async(start = CoroutineStart.LAZY) {
                                     warpFirstConnect.resolve(
                                         selectedProfile = {
                                             resolveDesktopWarpProfile(warpProfiles, preferredWarpProfileId)
@@ -113,7 +124,16 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                                     ) { progress -> updateWarpRegistration(progress) }
                                 }
                                 warpRegistrationJob = registration
-                                registration.await()
+                                publishWarpRegistration(
+                                    registration,
+                                    checkNotNull(warpCancellation),
+                                    warpFirstConnectRegistration,
+                                )
+                                try {
+                                    registration.await()
+                                } finally {
+                                    warpFirstConnectRegistration.compareAndSet(registration, null)
+                                }
                             }
                         } catch (cancelled: CancellationException) {
                             if (warpRegistrationJob?.isCancelled == true) {
@@ -230,7 +250,9 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                         val session = if (expectedPolicyEngineId != null) policyRuntime.currentPolicySession else null
                         val owner = session?.let { "policy:${it.engineId}" }
                             ?: "byedpi".takeIf { engineId == DesktopEngineOption.BYEDPI.name }
-                        if (owner != null) takeoverBaseline.set(DesktopTakeoverBaseline(owner, session, takeoverRoutes))
+                        if (owner != null) {
+                            takeoverBaseline.value = DesktopTakeoverBaseline(owner, session, takeoverRoutes)
+                        }
                     }
 
                     var ownedCleanupComplete = false

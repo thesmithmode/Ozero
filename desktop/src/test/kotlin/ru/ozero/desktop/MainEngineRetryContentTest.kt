@@ -4,6 +4,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.onNodeWithText
+import javax.swing.SwingUtilities
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -41,11 +42,18 @@ internal class MainEngineRetryContentTest : MainAppContentFixture() {
             val dismiss = queued("Оставить как есть")
             val generation = state.desktopIpMetadataRequestGeneration.get()
             runOnIdle {
-                retry()
-                retry()
-                dismiss()
-                assertSame(prompt, state.handoverPrompt)
-                assertEquals(generation + 1, state.desktopIpMetadataRequestGeneration.get())
+                val queuedClicks = {
+                    retry()
+                    retry()
+                    dismiss()
+                    assertSame(prompt, state.handoverPrompt)
+                    assertEquals(generation + 1, state.desktopIpMetadataRequestGeneration.get())
+                }
+                if (SwingUtilities.isEventDispatchThread()) {
+                    queuedClicks()
+                } else {
+                    SwingUtilities.invokeAndWait(queuedClicks)
+                }
             }
             awaitMessage("Подключение отменено.")
             val replacement = prompt.copy(engineId = "WARP")

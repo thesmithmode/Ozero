@@ -105,4 +105,21 @@ internal class MainCancelPolicyActionsTest : MainDesktopActionFixture() {
             assertTrue(warpProfiles.isEmpty())
         }
     }
+
+    @Test
+    fun `WARP cancellation during route snapshot prevents registration`() {
+        with(desktop) {
+            warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true)
+            val cancelled = AtomicBoolean()
+            takeoverRouteSnapshot = {
+                cancelled.set(cancelWarpConnect())
+                emptySet()
+            }
+            assertEquals(DesktopEngineStartOutcome.Cancelled, startDesktopEngine("WARP").get(5, TimeUnit.SECONDS))
+            assertTrue(cancelled.get())
+            assertNull(warpRegistrationJob)
+            assertFalse(warpRegistrationInProgress)
+            assertTrue(warpProfiles.isEmpty())
+        }
+    }
 }

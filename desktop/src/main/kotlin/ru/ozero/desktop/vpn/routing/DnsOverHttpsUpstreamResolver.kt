@@ -46,11 +46,13 @@ internal class DnsOverHttpsUpstreamResolver(
     ): Dns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
             try {
-                return (if (ipv6Enabled) {
-                    this@DnsOverHttpsUpstreamResolver.lookup(hostname, cancellation)
-                } else {
-                    this@DnsOverHttpsUpstreamResolver.lookupIpv4(hostname, cancellation)
-                })
+                return (
+                    if (ipv6Enabled) {
+                        this@DnsOverHttpsUpstreamResolver.lookup(hostname, cancellation)
+                    } else {
+                        this@DnsOverHttpsUpstreamResolver.lookupIpv4(hostname, cancellation)
+                    }
+                )
                     .toList()
                     .takeIf { it.isNotEmpty() }
                     ?: throw UnknownHostException("Secure upstream DNS returned no addresses")

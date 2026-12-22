@@ -2,7 +2,6 @@ package ru.ozero.desktop.vpn.windows
 
 import java.net.InetAddress
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -212,7 +211,7 @@ class WindowsUnderlayFlowFilterTest {
         val addressBytes = InetAddress.getByName(networkAddress).address
         if (addressBytes.size == 4) {
             assertEquals(0x100, condition.type)
-            assertEquals(addressBytes.toList(), condition.value.pointer!!.getByteArray(0L, 4).toList())
+            assertEquals(ByteBuffer.wrap(addressBytes).int, condition.value.pointer!!.getInt(0L))
             val maskBytes = ByteArray(4) { index ->
                 val remaining = prefix.substringAfterLast('/').toInt() - index * 8
                 when {
@@ -222,7 +221,7 @@ class WindowsUnderlayFlowFilterTest {
                 }
             }
             assertEquals(
-                ByteBuffer.wrap(maskBytes).order(ByteOrder.LITTLE_ENDIAN).int,
+                ByteBuffer.wrap(maskBytes).int,
                 condition.value.pointer!!.getInt(4L),
             )
         } else {

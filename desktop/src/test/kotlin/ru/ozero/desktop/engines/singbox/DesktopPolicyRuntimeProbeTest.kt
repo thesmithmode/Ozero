@@ -88,6 +88,40 @@ class DesktopPolicyRuntimeProbeTest {
     }
 
     @Test
+    fun `takeover preparation claims only the active session and can refuse cleanup`() {
+        runtime().use { runtime ->
+            val previous = runtime.startSession()
+            assertTrue(runtime.disconnectSession(previous).get(5, TimeUnit.SECONDS))
+            val current = runtime.startSession()
+            var prepared = 0
+
+            assertNull(runtime.disconnectSessionForTakeover(previous) {
+                prepared += 1
+                true
+            })
+            assertNull(runtime.disconnectSessionForTakeover(current) {
+                prepared += 1
+                false
+            })
+            assertNull(runtime.disconnectSessionForTakeover(current) {
+                prepared += 1
+                error("preparation failed")
+            })
+            assertEquals(2, prepared)
+            assertSame(current, runtime.currentPolicySession)
+
+            val stopped = runtime.disconnectSessionForTakeover(current) {
+                prepared += 1
+                true
+            }
+            assertTrue(checkNotNull(stopped).get(5, TimeUnit.SECONDS))
+            assertEquals(3, prepared)
+            assertNull(runtime.currentPolicySession)
+            assertNull(runtime.disconnectSessionForTakeover(current) { error("stale session") })
+        }
+    }
+
+    @Test
     fun `disconnect keeps routes until the cancelled probe finishes cleanup`() = runBlocking {
         runtime().use { runtime ->
             val session = runtime.startSession()
@@ -108,6 +142,7 @@ class DesktopPolicyRuntimeProbeTest {
                 assertEquals(DesktopVpnController.State.STOPPING, runtime.snapshot().state)
                 assertFalse(runtime.markVerified())
                 assertFalse(runtime.disconnect().get(5, TimeUnit.SECONDS))
+                assertNull(runtime.disconnectSessionForTakeover(session) { error("disconnect already pending") })
                 assertFalse(runtime.attachProbe(session, probe))
                 assertNull(runtime.currentPolicySession)
 

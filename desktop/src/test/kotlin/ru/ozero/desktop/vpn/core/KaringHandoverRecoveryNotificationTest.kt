@@ -27,7 +27,7 @@ class KaringHandoverRecoveryNotificationTest {
                 },
                 snapshot = {
                     when (commands.lastOrNull()) {
-                        null -> if (starts == 0) emptySet() else setOf(route)
+                        null -> setOf(route)
                         false -> emptySet()
                         true -> when (recovery) {
                             Recovery.ROUTES_UNAVAILABLE -> null
@@ -46,14 +46,11 @@ class KaringHandoverRecoveryNotificationTest {
             )
             val failure = DesktopEngineStartOutcome.Failed(true, "retry failed")
             val result = handover.start(true, true, onRestoreFailed = { notifications++ }) {
-                if (starts++ == 0) {
-                    DesktopEngineStartOutcome.Failed(true, "conflict", "ROUTE_CONFLICT", "tun0", "karing")
-                } else {
-                    failure
-                }
+                starts++
+                failure
             }
             assertEquals(failure, result)
-            assertEquals(2, starts)
+            assertEquals(1, starts)
             assertEquals(listOf(false, true), commands)
             assertEquals(if (recovery == Recovery.RESTORED) 0 else 1, notifications)
             assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))

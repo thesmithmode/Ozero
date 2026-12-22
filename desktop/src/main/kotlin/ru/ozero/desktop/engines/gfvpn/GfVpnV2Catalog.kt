@@ -54,8 +54,9 @@ class GfVpnV2Catalog(
                 fetch(source, settings, ipv6Enabled).map { node ->
                     GfVpnCachedLink(node.link, source, node.countryCode)
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (failure: Exception) {
-                if (failure is CancellationException) throw failure
                 checkRefreshCancelled()
                 val label = if (source == BACKEND) "get_config" else "Подписка ${index + 1}"
                 errors += "$label: не удалось загрузить серверы"

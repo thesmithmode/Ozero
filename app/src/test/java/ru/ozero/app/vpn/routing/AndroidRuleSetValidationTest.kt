@@ -252,6 +252,35 @@ class AndroidRuleSetValidationTest {
     }
 
     @Test
+    fun `validation rejects a file that disappears or becomes inaccessible after metadata checks`() {
+        val missing = File(directory, "removed.srs")
+        val candidate = mockk<File>()
+        every { candidate.isFile } returns true
+        every { candidate.absoluteFile } returns missing
+        every { candidate.length() } returns 16L
+        every { candidate.path } returns missing.path
+        assertFalse(isValidRuleSet(candidate))
+        assertFalse(RuleSetValidationCache().isValid(candidate))
+
+        every { candidate.length() } throws SecurityException("access revoked")
+        assertFalse(isValidRuleSet(candidate))
+        assertFalse(RuleSetValidationCache().isValid(candidate))
+    }
+
+    @Test
+    fun `IPv6 address ranges compare every unsigned byte and reject reversed bounds`() {
+        val start = ByteArray(16).also { it[14] = 0x7f; it[15] = 0xff.toByte() }
+        val end = ByteArray(16).also { it[14] = 0x80.toByte() }
+        fun range(from: ByteArray, to: ByteArray): ByteArray =
+            itemPayload(5, octets(1, 0, 0, 0, 0, 0, 0, 0, 1, 16) + from + octets(16) + to)
+
+        for ((from, to, accepted) in listOf(Triple(start, end, true), Triple(end, start, false))) {
+            file.writeBytes(testRuleSetBytes(4, range(from, to)))
+            if (accepted) assertTrue(isValidRuleSet(file)) else assertFalse(isValidRuleSet(file))
+        }
+    }
+
+    @Test
     fun `prefix and address boundaries are validated for both address families`() {
         val valid = listOf(
             itemPayload(22, octets(1, 4, 192, 0, 2, 1, 0)),

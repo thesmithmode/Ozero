@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
@@ -88,7 +89,7 @@ internal class DesktopAppState(
     val telegramWssRuntime: TelegramWssRuntime = TelegramWssRuntime(warpConnection),
 ) {
     var karingHandover = defaultKaringHandover
-    val takeoverBaseline = AtomicReference<DesktopTakeoverBaseline?>(null)
+    val takeoverBaseline = MutableStateFlow<DesktopTakeoverBaseline?>(null)
     var takeoverRouteSnapshot: () -> Set<DesktopVpnRouteOwner>? = DesktopVpnRoutes::snapshot
     private val uiState = mutableStateOf<DesktopAppUiOverrides?>(null)
     var ui: DesktopAppUiOverrides
@@ -219,6 +220,7 @@ internal class DesktopAppState(
     var warpCooldownRemainingMs by run { mutableStateOf(warpAutoConfig.remainingCooldownMs()) }
     var warpRegistrationJob by run { mutableStateOf<Job?>(null) }
     val warpFirstConnectCancellation = run { AtomicReference<AtomicBoolean?>(null) }
+    val warpFirstConnectRegistration = run { AtomicReference<Job?>(null) }
     var profileSaveError by run { mutableStateOf<String?>(null) }
     var ipv6SaveError by run { mutableStateOf<String?>(null) }
     var operaServerList by run { mutableStateOf(OperaDesktopServerListState()) }

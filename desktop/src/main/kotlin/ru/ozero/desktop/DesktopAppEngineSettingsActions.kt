@@ -126,12 +126,12 @@ private fun DesktopAppState.refreshFptnAfterDisconnect(disconnect: CompletableFu
     }
 }
 
-internal fun DesktopAppState.disconnectPolicyForTakeover(session: PolicySession) {
-    if (policyRuntime.currentPolicySession !== session) return
+internal fun DesktopAppState.disconnectPolicyForTakeover(session: PolicySession, prepare: () -> Boolean) {
+    val disconnect = policyRuntime.disconnectSessionForTakeover(session, prepare) ?: return
     val isFptn = session.engineId == "fptn"
     if (isFptn) fptnConnectionError = null
     cancelDesktopIpMetadataLookup()
-    val disconnect = policyRuntime.disconnectSession(session)
+    cancelHomeSwitch()
     if (isFptn) refreshFptnAfterDisconnect(disconnect)
 }
 

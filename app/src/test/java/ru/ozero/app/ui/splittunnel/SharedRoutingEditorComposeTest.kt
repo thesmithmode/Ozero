@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -313,5 +314,41 @@ class SharedRoutingEditorComposeTest {
         compose.onNodeWithText("Группа 1: Списки. Результат не определён", substring = true).performScrollTo()
         compose.onNodeWithTag("routing_rule_preview_domain").performScrollTo().performTextClearance()
         compose.onNodeWithTag("routing_rule_preview_result").assertDoesNotExist()
+    }
+
+    @Test
+    fun previewUsesInstalledListAndExplainsPrivateNetworkUncertainty() {
+        val listGroup = RoutingGroup(
+            id = "lists",
+            name = "Списки",
+            enabled = true,
+            action = RoutingGroupAction.Direct,
+            sources = RoutingGroupSources(ruleSets = listOf("geosite:telegram")),
+        )
+        val config = mutableStateOf(RoutingConfig(groups = listOf(listGroup), privateDirect = false))
+        compose.setContent {
+            OzeroTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    RoutingRulePreviewCard(config.value, matchRuleSets = { _, domain -> domain == "example.org" })
+                }
+            }
+        }
+        fun preview(expected: String) {
+            compose.onNodeWithText("Проверить").performScrollTo().performClick()
+            compose.waitUntil(5_000) { compose.onAllNodesWithText(expected).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(expected).performScrollTo().assertExists()
+        }
+        val input = compose.onNodeWithTag("routing_rule_preview_domain")
+        input.performTextInput("example.org")
+        preview("Первое совпадение: 1. Списки → Напрямую")
+        input.performScrollTo().performTextClearance()
+        input.performTextInput("other.org")
+        preview("Группы не совпали → Текущий движок")
+        compose.runOnIdle { config.value = config.value.copy(privateDirect = true) }
+        compose.onNodeWithTag("routing_rule_preview_result").assertDoesNotExist()
+        preview(
+            "Результат не определён по одному домену. Нужны данные: адрес назначения и доступ к локальной сети. " +
+                "Маршрут по умолчанию: Текущий движок.",
+        )
     }
 }

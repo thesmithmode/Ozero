@@ -70,6 +70,6 @@ class KaringHandoverRevalidationFailureTest {
         val failure = handover.start(true, true) { error("Unexpected start") } as DesktopEngineStartOutcome.Failed
         assertEquals("ROUTE_CONFLICT", failure.errorCode)
         assertEquals("tun0", failure.conflictInterface)
-        assertEquals(1, checks)
+        assertEquals(2, checks)
     }
 }

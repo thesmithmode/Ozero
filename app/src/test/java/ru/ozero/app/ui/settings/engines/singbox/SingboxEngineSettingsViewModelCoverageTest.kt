@@ -144,6 +144,7 @@ class SingboxEngineSettingsViewModelCoverageTest {
         assertEquals(SortOrder.BY_NAME, inProgress.sortOrder)
         assertEquals(setOf(2L), inProgress.testingProfileIds)
         assertEquals(setOf(3L, 4L), inProgress.pendingProfileIds)
+        assertEquals(setOf(1L), inProgress.isPinging)
         assertEquals(listOf(1L, 2L, 3L, 4L), inProgress.groupProfiles.getValue(1L).map { it.id })
 
         probe.releaseSecondTarget.complete(Unit)
@@ -151,6 +152,7 @@ class SingboxEngineSettingsViewModelCoverageTest {
 
         assertTrue(harness.viewModel.state.value.testingProfileIds.isEmpty())
         assertTrue(harness.viewModel.state.value.pendingProfileIds.isEmpty())
+        assertTrue(harness.viewModel.state.value.isPinging.isEmpty())
     }
 
     @Test
@@ -1007,6 +1009,28 @@ class SingboxEngineSettingsViewModelCoverageTest {
         harness.viewModel.onRefresh(1L)
         advanceUntilIdle()
         assertEquals(mapOf(2L to "offline"), harness.viewModel.state.value.groupRefreshErrors)
+        assertTrue(harness.viewModel.state.value.isRefreshing.isEmpty())
+    }
+
+    @Test
+    fun `refresh prefers stored error code and falls back when failure has no message`() = runTest {
+        val harness = Harness(
+            initialGroups = listOf(
+                group(id = 1L, userOrder = 0).copy(lastRefreshErrorCode = "stored error"),
+                group(id = 2L, userOrder = 1),
+            ),
+        )
+        coEvery { harness.rawUpdater.refresh(any()) } returns Result.failure(IllegalStateException())
+        harness.startStateCollection(backgroundScope)
+        advanceUntilIdle()
+
+        harness.viewModel.onRefresh()
+        advanceUntilIdle()
+
+        assertEquals(
+            mapOf(1L to "stored error", 2L to "refresh failed"),
+            harness.viewModel.state.value.groupRefreshErrors,
+        )
         assertTrue(harness.viewModel.state.value.isRefreshing.isEmpty())
     }
 

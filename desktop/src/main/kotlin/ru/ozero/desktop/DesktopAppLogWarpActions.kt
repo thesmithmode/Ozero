@@ -90,12 +90,13 @@ internal val DesktopAppState.cancelDesktopIpMetadataLookup get() = {
 }
 
 internal val DesktopAppState.cancelWarpConnect: () -> Boolean get() = {
-    cancelWarpConnectAttempt(
+    val attemptCancelled = engineSwitch.cancelAttempt("WARP") == true
+    val engineCancelled = cancelWarpConnectAttempt(
         cancelFirstConnect = {
             warpFirstConnectCancellation.get()?.compareAndSet(false, true) ?: false
         },
         cancelRegistration = {
-            warpRegistrationJob?.takeIf(Job::isActive)?.let { job ->
+            (warpFirstConnectRegistration.get() ?: warpRegistrationJob)?.takeIf { !it.isCompleted }?.let { job ->
                 job.cancel()
                 true
             } ?: false
@@ -103,6 +104,7 @@ internal val DesktopAppState.cancelWarpConnect: () -> Boolean get() = {
         cancelConnection = warpConnection::cancelConnect,
         cancelPolicyRuntime = policyRuntime::cancelConnect,
     )
+    attemptCancelled || engineCancelled
 }
 
 internal val DesktopAppState.savedProfileId get() = userPreferences.selectedServerId?.takeIf {

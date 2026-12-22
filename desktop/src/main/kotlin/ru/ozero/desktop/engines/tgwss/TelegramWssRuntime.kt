@@ -271,14 +271,16 @@ internal class TelegramWssRuntime internal constructor(
 
         override fun start(config: String): ProxyEngineSession {
             val settings = JSONObject(config)
-            val dns = DnsOverHttpsUpstreamResolver(
-                socketFactory = WarpSocksSocketFactory(
-                    settings.getInt("warpSocksPort"),
-                    settings.getString("warpSocksUsername"),
-                    settings.getString("warpSocksPassword"),
+            val dns = telegramWssDns(
+                DnsOverHttpsUpstreamResolver(
+                    socketFactory = WarpSocksSocketFactory(
+                        settings.getInt("warpSocksPort"),
+                        settings.getString("warpSocksUsername"),
+                        settings.getString("warpSocksPassword"),
+                    ),
+                    ipv4Only = true,
                 ),
-                ipv4Only = true,
-            ).asOkHttpDns()
+            )
             verifyTelegramWssDns(dns)
             val current = TelegramWssDesktopEngine(directSocketGuard = { false }, dns = dns)
             engine = current

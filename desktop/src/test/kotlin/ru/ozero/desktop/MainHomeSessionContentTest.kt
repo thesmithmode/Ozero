@@ -28,6 +28,7 @@ internal class MainHomeSessionContentTest : MainAppContentFixture() {
         content(configure = {
             userPreferences = userPreferences.copy(manualEngineId = "SINGBOX")
             connectionSnapshot = connectionSnapshot.copy(state = State.FAILED, errorMessage = "route busy")
+            homeFailureCleanupComplete = true
             profileError = "route busy"
         }) { state ->
             onNodeWithText("Ошибка").assertExists()
@@ -46,12 +47,28 @@ internal class MainHomeSessionContentTest : MainAppContentFixture() {
         content(configure = {
             userPreferences = userPreferences.copy(manualEngineId = "SINGBOX", operaServerAddress = null)
             connectionSnapshot = connectionSnapshot.copy(state = State.FAILED, errorMessage = "route busy")
+            homeFailureCleanupComplete = true
             profileError = "route busy"
         }) { state ->
             click(onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}OPERA"))
             assertEquals("OPERA", state.userPreferences.manualEngineId)
             assertNull(state.profileError)
             onNodeWithText("Отключено").assertExists()
+            click("Параметры")
+            assertEquals(SettingsDestination.Opera, state.settingsDestination)
+        }
+    }
+
+    @Test
+    fun `changing engine after incomplete cleanup retains failure and opens the new parameters`() {
+        content(configure = {
+            userPreferences = userPreferences.copy(manualEngineId = "SINGBOX")
+            connectionSnapshot = connectionSnapshot.copy(state = State.FAILED, errorMessage = "route busy")
+        }) { state ->
+            click(onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}OPERA"))
+            assertEquals("OPERA", state.userPreferences.manualEngineId)
+            onNodeWithText("Ошибка").assertExists()
+            assertEquals(DesktopPowerAction.STOP, state.homeModel(DesktopHomeAccess.Standard, null).powerAction())
             click("Параметры")
             assertEquals(SettingsDestination.Opera, state.settingsDestination)
         }

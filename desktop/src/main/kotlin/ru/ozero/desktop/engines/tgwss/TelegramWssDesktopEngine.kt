@@ -71,14 +71,16 @@ class TelegramWssDesktopEngine(
                 warpPort = warpPort,
                 warpUsername = warpUsername,
                 warpPassword = warpPassword,
-                dns = suppliedDns ?: DnsOverHttpsUpstreamResolver(
-                    socketFactory = WarpSocksSocketFactory(
-                        warpPort,
-                        checkNotNull(warpUsername),
-                        checkNotNull(warpPassword),
+                dns = suppliedDns ?: telegramWssDns(
+                    DnsOverHttpsUpstreamResolver(
+                        socketFactory = WarpSocksSocketFactory(
+                            warpPort,
+                            checkNotNull(warpUsername),
+                            checkNotNull(warpPassword),
+                        ),
+                        ipv4Only = true,
                     ),
-                    ipv4Only = true,
-                ).asOkHttpDns(),
+                ),
                 protectSocket = directSocketGuard,
                 directSocketFactory = directSocketFactory,
             ).also { owned.proxy = it }
@@ -130,6 +132,10 @@ class TelegramWssDesktopEngine(
         const val MAX_CONFIG_LENGTH = 16_384
     }
 }
+
+/** Telegram underlay destinations and their WARP DNS bootstrap use IPv4. */
+internal fun telegramWssDns(resolver: DnsOverHttpsUpstreamResolver): Dns =
+    resolver.asOkHttpDns(ipv6Enabled = false)
 
 /** Close the proxy before its physical underlay, retaining failed resources for a retry. */
 internal class TelegramWssOwnedResources : AutoCloseable {

@@ -105,6 +105,14 @@ internal object DesktopLinuxPackageSmoke {
         val details = buildString {
             append(failure.javaClass.name)
             failure.message?.let { append(": ").append(it) }
+            failure.cause?.let { cause ->
+                append("\nCaused by: ").append(cause.javaClass.name)
+                cause.message?.let { append(": ").append(it.take(512)) }
+            }
+            failure.suppressed.take(8).forEach { suppressed ->
+                append("\nSuppressed: ").append(suppressed.javaClass.name)
+                suppressed.message?.let { append(": ").append(it.take(512)) }
+            }
             if (logEntries.isNotEmpty()) append("\n").append(logEntries.takeLast(48).joinToString("\n"))
             append("\n").append(trace)
         }

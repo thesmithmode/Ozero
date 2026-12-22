@@ -174,7 +174,8 @@ class AggregateTest(unittest.TestCase):
 
         self.assertEqual(overrides, {
             "ru.ozero.desktop.settings.WarpProfileSettingsDraftAndRuntimeTest": "remaining-tests-3",
-            "ru.ozero.desktop.SharedUiContractTest": "remaining-tests-5",
+            "ru.ozero.desktop.SharedUiContractTest": "remaining-tests-3",
+            "ru.ozero.desktop.DesktopDnsSettingsScreenMatrixTest": "remaining-tests-4",
             "ru.ozero.desktop.settings.DesktopBackupScreenTest": "remaining-tests-5",
         })
         for owner, target in overrides.items():
@@ -185,7 +186,10 @@ class AggregateTest(unittest.TestCase):
             self.assertEqual(shard_for(path + ".class"), target)
             self.assertEqual(shard_for(path + "$Nested.class"), target)
             original = shards[hashlib.sha256(path.encode()).digest()[0] % len(shards)]
-            self.assertEqual(original, "remaining-tests-6")
+            expected_original = (
+                "remaining-tests-5" if owner.endswith("DesktopDnsSettingsScreenMatrixTest") else "remaining-tests-6"
+            )
+            self.assertEqual(original, expected_original)
 
         assignments = set()
         for i in range(100):

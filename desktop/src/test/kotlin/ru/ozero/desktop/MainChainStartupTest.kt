@@ -44,7 +44,13 @@ internal class MainChainStartupTest : MainDesktopActionFixture() {
                 userPreferences = userPreferences.copy(desktopProxyChainEnabled = true)
                 assertStartFailure("SINGBOX", "Bundled ByeDPI supports x86_64 only")
                 val linux = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
-                assertStartFailure("BYEDPI", if (linux) "Bundled ByeDPI supports x86_64 only" else "Offline ByeDPI")
+                val byeDpiFailure = when {
+                    linux -> "Bundled ByeDPI supports x86_64 only"
+                    splitMode == DesktopSplitTunnelMode.BYPASS_LAN ->
+                        "Обход локальной сети несовместим с запретом прямого доступа к ней."
+                    else -> "Offline ByeDPI"
+                }
+                assertStartFailure("BYEDPI", byeDpiFailure)
             } finally {
                 if (previous == null) System.clearProperty("os.arch") else System.setProperty("os.arch", previous)
             }

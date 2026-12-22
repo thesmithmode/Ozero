@@ -56,7 +56,7 @@ class HandoverRollbackTest(unittest.TestCase):
             mock.patch.object(helper, "write_state", side_effect=persist),
             mock.patch.object(helper, "revert_warp_dns", side_effect=lambda *args: events.append(("dns", args))),
             mock.patch.object(helper, "run_ip", side_effect=route),
-            mock.patch.object(helper, "restore_managed_vpns", side_effect=lambda _: events.append(("restore",))),
+            mock.patch.object(helper, "restore_managed_vpns", side_effect=lambda _, **_kwargs: events.append(("restore",))),
             mock.patch.object(helper, "remove_state", side_effect=lambda _: events.append(("remove",))),
         ):
             with self.assertRaisesRegex(helper.HelperError, "route failed"):

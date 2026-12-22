@@ -69,7 +69,7 @@ internal class DesktopPaths(
     fun trafficHistory(): Path = stateFile("traffic-history.json")
 
     /** Cache of refreshed sing-box rule-sets; the root helper accepts only a directory ending in ozero/rulesets. */
-    fun ruleSets(): Path = state.resolve("rulesets")
+    fun ruleSets(): Path = stateHome.resolve("ozero/rulesets")
 
     fun log(): Path {
         stateFile("logs/desktop.log.1")

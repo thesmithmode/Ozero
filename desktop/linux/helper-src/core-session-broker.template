@@ -507,7 +507,7 @@ class SessionBroker:
     def _stop_worker(self, request_id, lease_id, lease, yield_to_other_vpn=False):
         current_thread = threading.current_thread()
         try:
-            if yield_to_other_vpn and lease is not None:
+            if yield_to_other_vpn:
                 relinquish_handoff(lease_id, self.uid)
             self.stop_handler(lease_id, self.uid, lease)
             self._manifest_stopped(lease_id)

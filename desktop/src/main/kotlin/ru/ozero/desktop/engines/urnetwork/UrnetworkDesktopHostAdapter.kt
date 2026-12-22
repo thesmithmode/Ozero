@@ -8,6 +8,7 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.util.Comparator
 import java.util.EnumSet
 import java.util.Locale
+import java.util.concurrent.CancellationException
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 import ru.ozero.desktop.vpn.core.TunnelOptions
 import ru.ozero.desktop.vpn.routing.DnsOverHttpsUpstreamResolver
@@ -216,7 +217,13 @@ internal class UrnetworkDesktopHostAdapter(
                 (REQUIRED_CONTROL_PLANE_HOSTS + OPTIONAL_CONTROL_PLANE_HOSTS).distinct().forEach { hostname ->
                     val addresses = try {
                         resolve(hostname)
-                    } catch (failure: Throwable) {
+                    } catch (failure: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw failure
+                    } catch (failure: Exception) {
+                        if (Thread.currentThread().isInterrupted || failure is CancellationException) {
+                            throw failure
+                        }
                         if (hostname in required) throw failure
                         emptyList()
                     }

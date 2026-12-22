@@ -1,5 +1,6 @@
 {
   "ru.ozero.desktop.settings.WarpProfileSettingsDraftAndRuntimeTest": "remaining-tests-3",
-  "ru.ozero.desktop.SharedUiContractTest": "remaining-tests-5",
+  "ru.ozero.desktop.SharedUiContractTest": "remaining-tests-3",
+  "ru.ozero.desktop.DesktopDnsSettingsScreenMatrixTest": "remaining-tests-4",
   "ru.ozero.desktop.settings.DesktopBackupScreenTest": "remaining-tests-5"
 }

@@ -7,6 +7,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -78,8 +79,10 @@ class DesktopRoutingCatalogTest {
             }
         }
         onNodeWithTag("routing_catalog_search").performScrollTo().performTextInput("Google")
-        onNodeWithTag("routing_catalog_geosite:telegram").performScrollTo().assertIsOn().performClick().assertIsOff()
-        onNodeWithTag("routing_catalog_geoip:telegram").performScrollTo().assertIsOn().performClick().assertIsOff()
+        onNodeWithTag("routing_catalog_geosite:telegram")
+            .performScrollTo().assertIsOn().performClick().assertDoesNotExist()
+        onNodeWithTag("routing_catalog_geoip:telegram")
+            .performScrollTo().assertIsOn().performClick().assertDoesNotExist()
         onNodeWithTag("routing_remote_list_work-list").performScrollTo().assertIsOn().performClick().assertIsOff()
         assertEquals(emptySet<String>(), draft.value.ruleSets)
         assertEquals(emptySet<String>(), draft.value.remoteRuleSetIds)

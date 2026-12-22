@@ -64,15 +64,8 @@ internal class GfVpnSecureHttp(
             val requestClient = client.newBuilder().dns(dnsFactory(ipv6Enabled, cancellation)).build()
             val response = execute(requestClient.newCall(request), cancellation, startedAtNanos)
             if (response.code in REDIRECT_CODES) {
-                if (redirects == MAX_REDIRECTS) throw IOException("Слишком много перенаправлений")
-                val location = response.location
-                    ?: throw IOException("Нет адреса перенаправления")
-                val nextUrl = response.url.resolve(location)
-                    ?: throw IOException("Некорректное перенаправление")
+                val nextUrl = redirectUrl(target, response, redirects)
                 val next = GfVpnSources.requireHttpUri(nextUrl.toString())
-                if (target.scheme.equals("https", true) && !next.scheme.equals("https", true)) {
-                    throw IOException("Небезопасное перенаправление")
-                }
                 if (
                     request.url.scheme != nextUrl.scheme ||
                     request.url.host != nextUrl.host ||
@@ -89,6 +82,21 @@ internal class GfVpnSecureHttp(
     }
 
     private data class HttpResult(val code: Int, val url: HttpUrl, val location: String?, val body: String?)
+
+    private fun redirectUrl(target: URI, response: HttpResult, redirects: Int): HttpUrl {
+        if (redirects == MAX_REDIRECTS) throw IOException("Слишком много перенаправлений")
+        val location = response.location ?: throw IOException("Нет адреса перенаправления")
+        val nextUrl = response.url.resolve(location) ?: throw IOException("Некорректное перенаправление")
+        val next = GfVpnSources.requireHttpUri(nextUrl.toString())
+        checkRedirectScheme(target, next)
+        return nextUrl
+    }
+
+    private fun checkRedirectScheme(target: URI, next: URI) {
+        if (target.scheme.equals("https", true) && !next.scheme.equals("https", true)) {
+            throw IOException("Небезопасное перенаправление")
+        }
+    }
 
     private fun execute(call: Call, cancellation: UpstreamDnsCancellation, startedAtNanos: Long): HttpResult {
         if (Thread.currentThread().isInterrupted) throw IOException("Запрос прерван")
@@ -109,27 +117,42 @@ internal class GfVpnSecureHttp(
                 }
             }
         })
-        return try {
-            val remaining = remainingNanos(startedAtNanos)
-            if (remaining <= 0) throw TimeoutException()
-            result.get(remaining, TimeUnit.NANOSECONDS).also {
-                if (Thread.currentThread().isInterrupted) throw IOException("Запрос прерван")
-            }
-        } catch (failure: InterruptedException) {
-            result.cancel(false)
-            cancellation.cancel()
-            call.cancel()
-            Thread.currentThread().interrupt()
-            throw IOException("Запрос прерван", failure)
-        } catch (failure: TimeoutException) {
-            result.cancel(false)
-            cancellation.cancel()
-            call.cancel()
-            throw IOException("Время загрузки источника истекло", failure)
-        } catch (failure: ExecutionException) {
-            cancellation.cancel()
-            throw IOException("Не удалось загрузить источник", failure.cause)
+        return awaitResponse(result, call, cancellation, startedAtNanos)
+    }
+
+    private fun awaitResponse(
+        result: CompletableFuture<HttpResult>,
+        call: Call,
+        cancellation: UpstreamDnsCancellation,
+        startedAtNanos: Long,
+    ): HttpResult = try {
+        val remaining = remainingNanos(startedAtNanos)
+        requireRemainingTime(remaining)
+        result.get(remaining, TimeUnit.NANOSECONDS).also {
+            checkInterrupted()
         }
+    } catch (failure: InterruptedException) {
+        result.cancel(false)
+        cancellation.cancel()
+        call.cancel()
+        Thread.currentThread().interrupt()
+        throw IOException("Запрос прерван", failure)
+    } catch (failure: TimeoutException) {
+        result.cancel(false)
+        cancellation.cancel()
+        call.cancel()
+        throw IOException("Время загрузки источника истекло", failure)
+    } catch (failure: ExecutionException) {
+        cancellation.cancel()
+        throw IOException("Не удалось загрузить источник", failure.cause ?: failure)
+    }
+
+    private fun requireRemainingTime(remaining: Long) {
+        if (remaining <= 0) throw TimeoutException()
+    }
+
+    private fun checkInterrupted() {
+        if (Thread.currentThread().isInterrupted) throw IOException("Запрос прерван")
     }
 
     private fun remainingNanos(startedAtNanos: Long): Long =

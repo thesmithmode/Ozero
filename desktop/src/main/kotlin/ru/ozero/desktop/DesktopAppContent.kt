@@ -279,13 +279,15 @@ internal fun DesktopAppState.homeModel(
     val connection = connectionSnapshot.copy(errorMessage = null)
     val warp = warpConnectionSnapshot.copy(
         errorMessage = warpConnectionSnapshot.errorMessage.takeIf {
-            warpConnectionSnapshot.state == DesktopWarpConnection.State.FAILED && !homeDismissedFailure
+            warpConnectionSnapshot.state == DesktopWarpConnection.State.FAILED &&
+                !(homeDismissedFailure && homeFailureCleanupComplete)
         },
     )
     val rawOther = homeOtherSession()
-    val dismissedFailure = homeDismissedFailure &&
+    val selectionChangedAfterFailure = homeDismissedFailure &&
         (if (rawOther.active) rawOther.state else connection.state) == DesktopVpnController.State.FAILED &&
         !(if (rawOther.active) rawOther.operationPending else connection.operationPending)
+    val dismissedFailure = selectionChangedAfterFailure && homeFailureCleanupComplete
     val other = rawOther.let {
         val dismissed = dismissedFailure && it.state == DesktopVpnController.State.FAILED
         val warpStopped = warp.state == DesktopWarpConnection.State.STOPPED &&
@@ -304,7 +306,7 @@ internal fun DesktopAppState.homeModel(
     } else {
         connection
     }
-    val runtime = activeEngineId.takeUnless { dismissedFailure }
+    val runtime = activeEngineId.takeUnless { selectionChangedAfterFailure }
     return DesktopHomePageModel(
         profileError = profileError,
         session = DesktopHomePageSession(
@@ -407,7 +409,13 @@ internal fun DesktopAppState.DesktopAppContent() {
                 if (!failed) homeDismissedFailure = false
             }
             val access = desktopHomeAccess(proxyConnectionSnapshot, byeDpiState, policyProbe != null, policyResult)
-                .let { if (homeDismissedFailure && it == DesktopHomeAccess.Failed) DesktopHomeAccess.Standard else it }
+                .let {
+                    if (homeDismissedFailure && homeFailureCleanupComplete && it == DesktopHomeAccess.Failed) {
+                        DesktopHomeAccess.Standard
+                    } else {
+                        it
+                    }
+                }
             val home = homeModel(access, policyResult)
             val actions = homePageActions(access)
             LocalDesktopTray.current?.let { host ->

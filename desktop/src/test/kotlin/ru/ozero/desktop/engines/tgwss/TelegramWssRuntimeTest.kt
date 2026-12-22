@@ -92,6 +92,38 @@ class TelegramWssRuntimeTest {
     }
 
     @Test
+    fun `cancelled and failed egress never acquire proxy or close unowned lease`() {
+        for ((lease, expected) in listOf(
+            TelegramWssRuntime.LeaseResult.CANCELLED to TelegramWssRuntime.Result.Cancelled,
+            TelegramWssRuntime.LeaseResult.FAILED to TelegramWssRuntime.Result.Failed(true),
+        )) {
+            val events = Collections.synchronizedList(mutableListOf<String>())
+            val runtime = TelegramWssRuntime(FakeEgress(events).apply { result = lease }, FakeProxy(events))
+            try {
+                assertEquals(expected, runtime.start(profile, "test", false, false).get(5, TimeUnit.SECONDS))
+                assertEquals(listOf("egress.start"), events.toList())
+                assertTrue(runtime.stop().get(5, TimeUnit.SECONDS))
+            } finally {
+                assertTrue(runtime.stopAndClose())
+            }
+        }
+    }
+
+    @Test
+    fun `active runtime rejects a second start without disturbing its lease`() {
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val runtime = TelegramWssRuntime(FakeEgress(events), FakeProxy(events))
+        try {
+            assertEquals(TelegramWssRuntime.Result.Active, runtime.start(profile, "test", false, false).get())
+            assertEquals(TelegramWssRuntime.Result.Rejected, runtime.start(profile, "again", true, true).get())
+            assertEquals(12345, runtime.listenPort)
+            assertEquals(listOf("egress.start", "egress.config", "proxy.start", "watch"), events.toList())
+        } finally {
+            assertTrue(runtime.stopAndClose())
+        }
+    }
+
+    @Test
     fun `unused runtime closes without starting dependencies`() {
         val events = Collections.synchronizedList(mutableListOf<String>())
         val runtime = TelegramWssRuntime(FakeEgress(events), FakeProxy(events))

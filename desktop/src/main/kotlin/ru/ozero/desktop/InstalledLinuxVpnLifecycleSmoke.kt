@@ -5,6 +5,7 @@ import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import org.json.JSONArray
 import ru.ozero.desktop.InstalledLinuxVpnLifecycleSmoke.CommandResult
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
@@ -32,7 +33,10 @@ internal object InstalledLinuxVpnLifecycleSmoke {
         val before = networkSnapshot(dependencies::ip)
         val helper = exercisePolicy(dependencies, dependencies.pkexecAuthorizationAvailable())
         check(helper?.waitFor(10, TimeUnit.SECONDS) == true) { "IPv6 smoke helper broker did not exit" }
-        check(networkSnapshot(dependencies::ip) == before) { "IPv6 smoke did not restore the isolated network" }
+        val after = networkSnapshot(dependencies::ip)
+        check(after == before) {
+            "IPv6 smoke did not restore the isolated network: ${networkSnapshotDifference(before, after)}"
+        }
         println("OZERO_INSTALLED_LINUX_IPV6_BLOCK_OK")
     }
 
@@ -470,6 +474,28 @@ private fun networkSnapshot(ip: (Array<out String>) -> CommandResult): List<Stri
     ip(arrayOf("-4", "-j", "rule", "show")).requireSuccess(),
     ip(arrayOf("-6", "-j", "rule", "show")).requireSuccess(),
 )
+
+internal fun networkSnapshotDifference(before: List<String>, after: List<String>): String {
+    val names = listOf("links", "ipv4-routes", "ipv6-routes", "ipv4-rules", "ipv6-rules")
+    return names.indices.filter { before[it] != after[it] }.joinToString("; ") { index ->
+        val detail = runCatching {
+            val old = JSONArray(before[index])
+            val new = JSONArray(after[index])
+            val fields = mutableSetOf<String>()
+            for (row in 0 until maxOf(old.length(), new.length())) {
+                val left = old.optJSONObject(row)
+                val right = new.optJSONObject(row)
+                val keys = left?.keySet().orEmpty() + right?.keySet().orEmpty()
+                for (key in keys) {
+                    if (left?.opt(key)?.toString() != right?.opt(key)?.toString()) fields.add(key)
+                }
+            }
+            val safeFields = fields.filter { it.matches(Regex("[a-zA-Z0-9_]{1,40}")) }.sorted()
+            "entries=${old.length()}->${new.length()}, fields=${safeFields.joinToString(",")}"
+        }.getOrDefault("unavailable")
+        "${names[index]} ($detail)"
+    }
+}
 
 private fun CommandResult.requireSuccess(): String {
     check(exitCode == 0) { "Isolated ip inspection failed: ${stdout.take(500)}" }

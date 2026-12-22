@@ -35,6 +35,7 @@ def remove_awg_socket(interface_name):
 
 
 def cleanup_warp_state(state):
+    preserve_on_conflict = state.get("phase") in {"starting", "stopping", "failed"}
     state["phase"] = "stopping"
     write_state(state)
     # Stop the tunnel while its policy routes still point at the TUN interface. Removing
@@ -46,7 +47,7 @@ def cleanup_warp_state(state):
         state["dnsApplied"] = False
         write_state(state)
     remove_awg_socket(state["interfaceName"])
-    restore_managed_vpns(state)
+    restore_managed_vpns(state, preserve_on_conflict=preserve_on_conflict)
     remove_state(state["uuid"])
 
 

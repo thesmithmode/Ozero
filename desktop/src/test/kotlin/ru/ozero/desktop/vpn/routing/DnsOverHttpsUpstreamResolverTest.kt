@@ -15,6 +15,7 @@ import okio.Buffer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.tgwss.telegramWssDns
 
 class DnsOverHttpsUpstreamResolverTest {
     @Test
@@ -46,6 +47,20 @@ class DnsOverHttpsUpstreamResolverTest {
             }
             server.start()
             val addresses = resolver(server).asOkHttpDns(ipv6Enabled = false).lookup("proxy.example")
+            assertEquals(listOf("192.0.2.19"), addresses.map(InetAddress::getHostAddress))
+            assertEquals(A_TYPE, queryType(server.takeRequest().body.readByteArray()))
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test
+    fun `Telegram DNS queries only IPv4 over the injected resolver`() {
+        MockWebServer().use { server ->
+            server.dispatcher = dnsDispatcher { query, type ->
+                validResponse(query, type, byteArrayOf(192.toByte(), 0, 2, 19))
+            }
+            server.start()
+            val addresses = telegramWssDns(resolver(server)).lookup("telegram.example")
             assertEquals(listOf("192.0.2.19"), addresses.map(InetAddress::getHostAddress))
             assertEquals(A_TYPE, queryType(server.takeRequest().body.readByteArray()))
             assertEquals(1, server.requestCount)

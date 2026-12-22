@@ -830,6 +830,59 @@ class MainViewModelTest {
     }
 
     @Test
+    fun missingEnginePluginReportsUnavailableWithoutDirectLookup() = runTest {
+        val vm = newViewModel(plugins = emptySet())
+        backgroundScope.launch { vm.ipInfo.collect {} }
+        tunnelController.onProbing(EngineId.WARP)
+        tunnelController.onConnecting(EngineId.WARP)
+        tunnelController.onEngineStarted(EngineId.WARP, 0)
+        runCurrent()
+        advanceTimeBy(10_000)
+        runCurrent()
+
+        val error = assertIs<IpInfoState.Error>(vm.ipInfo.value)
+        assertEquals("engine plugin unavailable", error.message)
+        assertEquals(0, ipInfoProvider.calls)
+    }
+
+    @Test
+    fun autoSelectedExitDoesNotProbeDirectConnection() = runTest {
+        val autoWarp = FakeEnginePlugin(EngineId.WARP, route = { IpProbeRoute.AutoSelected })
+        val vm = newViewModel(plugins = setOf(autoWarp))
+        backgroundScope.launch { vm.ipInfo.collect {} }
+        tunnelController.onProbing(EngineId.WARP)
+        tunnelController.onConnecting(EngineId.WARP)
+        tunnelController.onEngineStarted(EngineId.WARP, 0)
+        runCurrent()
+        advanceTimeBy(10_000)
+        runCurrent()
+
+        assertEquals(IpInfoState.AutoSelected, vm.ipInfo.value)
+        assertEquals(0, ipInfoProvider.calls)
+    }
+
+    @Test
+    fun exitStrategyFailureIsReportedWithoutDirectLookup() = runTest {
+        val failingWarp = FakeEnginePlugin(
+            id = EngineId.WARP,
+            route = { IpProbeRoute.Default },
+            strategy = { throw IllegalStateException("route unavailable") },
+        )
+        val vm = newViewModel(plugins = setOf(failingWarp))
+        backgroundScope.launch { vm.ipInfo.collect {} }
+        tunnelController.onProbing(EngineId.WARP)
+        tunnelController.onConnecting(EngineId.WARP)
+        tunnelController.onEngineStarted(EngineId.WARP, 0)
+        runCurrent()
+        advanceTimeBy(10_000)
+        runCurrent()
+
+        val error = assertIs<IpInfoState.Error>(vm.ipInfo.value)
+        assertEquals("exit route discovery failed (IllegalStateException)", error.message)
+        assertEquals(0, ipInfoProvider.calls)
+    }
+
+    @Test
     fun ipInfoNotRefetchedOnSameSession() = runTest {
         val directWarp = FakeEnginePlugin(EngineId.WARP, route = { IpProbeRoute.Default })
         val vm = newViewModel(plugins = setOf(byedpiPlugin, directWarp, urnetworkPlugin))

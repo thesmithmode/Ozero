@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
+import ru.ozero.shared.routing.SingboxPolicyDnsRules
 import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingDnsMode
@@ -48,8 +49,15 @@ class SingboxPolicyDnsOwnershipTest {
             ),
         )
 
-    private fun JSONObject.dnsRules(): List<JSONObject> = getJSONObject("dns").getJSONArray("rules").let { rules ->
-        (0 until rules.length()).map(rules::getJSONObject).filter { it.optString("action") == "route" }
+    private fun JSONObject.dnsRules(): List<JSONObject> {
+        val dns = getJSONObject("dns")
+        val rules = dns.getJSONArray("rules")
+        SingboxPolicyDnsRules.requireQueryTypeGuards(
+            rules,
+            "ozero-engine-dns",
+            if (dns.optString("strategy") == "ipv4_only") 1 else 0,
+        )
+        return (0 until rules.length()).map(rules::getJSONObject).filter { it.optString("action") == "route" }
     }
 
     @Test
@@ -67,7 +75,7 @@ class SingboxPolicyDnsOwnershipTest {
         assertFalse(servers.getJSONObject(2).has("detour"))
         assertEquals("cloudflare-dns.com", servers.getJSONObject(2).getJSONObject("tls").getString("server_name"))
         assertEquals(
-            listOf("ozero-engine-dns", "ozero-direct-dns", "ozero-direct-dns"),
+            listOf("ozero-engine-dns", "ozero-engine-dns", "ozero-direct-dns", "ozero-direct-dns"),
             root.dnsRules().map { it.getString("server") },
         )
         val route = root.getJSONObject("route")
@@ -91,7 +99,7 @@ class SingboxPolicyDnsOwnershipTest {
                 ),
             )
             assertEquals(2, root.getJSONObject("dns").getJSONArray("servers").length())
-            assertEquals(listOf("ozero-fakeip"), root.dnsRules().map { it.getString("server") })
+            assertEquals(listOf("ozero-engine-dns", "ozero-fakeip"), root.dnsRules().map { it.getString("server") })
             assertEquals("direct", root.getJSONObject("route").getString("final"))
         }
     }
@@ -105,7 +113,9 @@ class SingboxPolicyDnsOwnershipTest {
         assertEquals("predefined", guard.getString("action"))
         assertEquals("NOERROR", guard.getString("rcode"))
         assertEquals("ipv4_only", dns.getString("strategy"))
-        assertEquals("ozero-direct-dns", root.dnsRules().first().getString("server"))
+        val dnsRoutes = root.dnsRules()
+        assertEquals("ozero-engine-dns", dnsRoutes[0].getString("server"))
+        assertEquals("ozero-direct-dns", dnsRoutes[1].getString("server"))
         SingboxPolicyTunConfig.parse(root.toString(), target, ipv6Enabled = false)
     }
 

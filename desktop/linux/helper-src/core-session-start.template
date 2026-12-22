@@ -69,7 +69,7 @@ def relinquish_handoff(lease_id, uid):
             return
         if state["uid"] != uid:
             raise HelperError("The route lease belongs to another user")
-        if state["mode"] in {"routes", "warp"} and state["phase"] == "active" and state.get("handoffConnections"):
+        if state["mode"] in {"routes", "warp"} and state.get("handoffConnections"):
             state["handoffConnections"] = []
             write_state(state)
 

@@ -349,6 +349,54 @@ module files: sdk/go.mod, sdk/cgo/go.mod, connect/go.mod
 source trees: sdk, connect
 """
 
+BOOTSTRAP_DNS_CONNECT_COMMIT = "1520fafe560adc96264cf8e237ee886169a87eec"
+BOOTSTRAP_DNS_ORIGINAL = '''func bootstrapPlainDnsName(settings *DohSettings, name string) bool {
+	name = normalizeInternalDohName(name)
+	if name == "" {
+		return false
+	}
+	for _, domain := range settings.BootstrapPlainDnsDomains {
+		domain = normalizeInternalDohName(domain)
+		if domain == "" {
+			continue
+		}
+		if name == domain || strings.HasSuffix(name, "."+domain) {
+			return true
+		}
+	}
+	return false
+}'''
+BOOTSTRAP_DNS_REPLACEMENT = '''func bootstrapPlainDnsName(_ *DohSettings, _ string) bool {
+	return false
+}'''
+
+
+def disable_bootstrap_plain_dns(sources: dict[str, Path], lock: dict) -> str:
+    """Disable only the pinned SDK's host-side bootstrap plain DNS fallback."""
+    revision = lock.get("upstream", {}).get("buildSourceLock", {}).get(
+        "sdkLocalReplacementOverrides", {}
+    ).get("connect", {}).get("commit")
+    if revision != BOOTSTRAP_DNS_CONNECT_COMMIT:
+        fail("URnetwork bootstrap DNS patch requires the reviewed connect revision")
+    path = sources["connect"] / "net_http_doh_bootstrap.go"
+    if not path.is_file():
+        fail("Pinned URnetwork bootstrap DNS source is missing")
+    original = path.read_text(encoding="utf-8")
+    if original.count(BOOTSTRAP_DNS_ORIGINAL) != 1 or original.count('\t"strings"\n') != 1:
+        fail("Pinned URnetwork bootstrap DNS source does not match the reviewed patch")
+    if original.count("strings.") != 1:
+        fail("Pinned URnetwork bootstrap DNS source has unexpected strings use")
+    caller_path = sources["connect"] / "net_http_doh.go"
+    if not caller_path.is_file():
+        fail("Pinned URnetwork DoH source is missing")
+    caller = caller_path.read_text(encoding="utf-8")
+    if caller.count("bootstrapPlainDnsName(") != 2 or caller.count("self.bootstrapLookupIP(") != 1:
+        fail("Pinned URnetwork bootstrap DNS callers do not match the reviewed source")
+    patched = original.replace(BOOTSTRAP_DNS_ORIGINAL, BOOTSTRAP_DNS_REPLACEMENT)
+    patched = patched.replace('\t"strings"\n', "")
+    path.write_text(patched, encoding="utf-8", newline="\n")
+    return hashlib.sha256(patched.encode("utf-8")).hexdigest()
+
 
 def canonicalize_urnetwork_module_paths(contents: str, *, go_mod: bool) -> str:
     """Rewrite the old SDK paths to match the pinned modules' /v2026 module paths."""
@@ -426,6 +474,23 @@ def apply_sdk_module_path_compatibility_patch(sources: dict[str, Path], lock: di
     return hashlib.sha256(patch_description.encode("utf-8")).hexdigest()
 
 
+def dns_test_overlay(connect: Path, temp: Path, native_test: Path) -> Path:
+    target = connect / native_test.name
+    if target.exists():
+        fail("Pinned connect source already contains the Ozero DNS test")
+    shutil.copyfile(native_test, target)
+    empty = temp / "ozero-empty-test.go"
+    empty.write_text("package connect\n", encoding="utf-8")
+    replacements = {
+        str(path.resolve()): str(empty.resolve())
+        for path in connect.glob("*_test.go")
+        if path != target
+    }
+    overlay = temp / "ozero-dns-test-overlay.json"
+    overlay.write_text(json.dumps({"Replace": replacements}), encoding="utf-8")
+    return overlay
+
+
 def build_linux(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Path, dict]:
     tools = lock["toolchains"]
     go_pin = tools["go"]["linuxX64"]
@@ -446,6 +511,7 @@ def build_linux(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Path,
     cgo = sources["sdk"] / lock["upstream"]["sdk"]["cgoModulePath"]
     go_mod_path = cgo / "go.mod"
     module_path_patch_sha256 = apply_sdk_module_path_compatibility_patch(sources, lock)
+    bootstrap_dns_sha256 = disable_bootstrap_plain_dns(sources, lock)
     match = re.search(r"(?m)^go\s+([0-9]+\.[0-9]+\.[0-9]+)\s*$", go_mod_path.read_text(encoding="utf-8"))
     if match is None or match.group(1) != tools["go"]["version"]:
         fail("Pinned SDK cgo module Go directive does not match the locked Go toolchain")
@@ -465,6 +531,15 @@ def build_linux(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Path,
     run([str(go_binary), "version"], cwd=cgo, env=env)
     run(["make", "build_linux_amd64"], cwd=cgo, env=env)
 
+    native_test = Path(__file__).with_name("ozero_bootstrap_dns_test.go")
+    overlay = dns_test_overlay(sources["connect"], temp, native_test)
+    env["CC"] = env["LINUX_AMD64_CC"]
+    run(
+        [str(go_binary), "test", "-overlay", str(overlay), "-count=1", "-run", "^TestOzeroBootstrapDns$", "."],
+        cwd=sources["connect"],
+        env=env,
+    )
+
     output = cgo / "build/linux/amd64/libURnetworkSdk.so"
     if not output.is_file() or output.stat().st_size == 0:
         fail("Pinned URnetwork SDK build did not produce libURnetworkSdk.so")
@@ -473,6 +548,7 @@ def build_linux(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Path,
         "go": {"version": tools["go"]["version"], **go_pin},
         "zig": {"version": zig_pin["version"], "url": zig_pin["url"], "sha256": zig_pin["sha256"]},
         "modulePathCompatibilitySha256": module_path_patch_sha256,
+        "bootstrapDnsSourceSha256": bootstrap_dns_sha256,
     }
 
 
@@ -496,6 +572,7 @@ def build_windows(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Pat
     cgo = sources["sdk"] / lock["upstream"]["sdk"]["cgoModulePath"]
     go_mod_path = cgo / "go.mod"
     module_path_patch_sha256 = apply_sdk_module_path_compatibility_patch(sources, lock)
+    bootstrap_dns_sha256 = disable_bootstrap_plain_dns(sources, lock)
     match = re.search(r"(?m)^go\s+([0-9]+\.[0-9]+\.[0-9]+)\s*$", go_mod_path.read_text(encoding="utf-8"))
     if match is None or match.group(1) != tools["go"]["version"]:
         fail("Pinned SDK cgo module Go directive does not match the locked Go toolchain")
@@ -544,6 +621,7 @@ def build_windows(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Pat
             "sha256": llvm_pin["sha256"],
         },
         "modulePathCompatibilitySha256": module_path_patch_sha256,
+        "bootstrapDnsSourceSha256": bootstrap_dns_sha256,
     }
 
 
@@ -603,6 +681,8 @@ def main() -> int:
         source_lock_modules = source_lock_root / ".gitmodules"
         source_files = {
             "urnetworkModulePathCompatibilityPatchSha256": toolchain["modulePathCompatibilitySha256"],
+            "urnetworkBootstrapDnsSourceSha256": toolchain["bootstrapDnsSourceSha256"],
+            "urnetworkBootstrapDnsTestSha256": sha256_file(Path(__file__).with_name("ozero_bootstrap_dns_test.go")),
             "cgoMakefileSha256": sha256_file(module_dir / "Makefile"),
             "cgoHeaderSha256": sha256_file(module_dir / "include/urnetwork_sdk.h"),
             "sdkGoModSha256": sha256_file(sdk_root / "go.mod"),

@@ -204,7 +204,7 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
     except HelperError as failure:
         if state_created:
             try:
-                restore_managed_vpns(state)
+                restore_managed_vpns(state, preserve_on_conflict=True)
                 remove_state(lease_id)
             except HelperError:
                 raise HelperError(
@@ -355,6 +355,7 @@ def start_singbox_tun(lease_id, uid, gid, request):
 
 
 def rollback_routes(state):
+    preserve_on_conflict = state.get("phase") != "active"
     state["phase"] = "stopping"
     write_state(state)
     while state["applied"]:
@@ -362,7 +363,7 @@ def rollback_routes(state):
         remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
         state["applied"].pop()
         write_state(state)
-    restore_managed_vpns(state)
+    restore_managed_vpns(state, preserve_on_conflict=preserve_on_conflict)
     remove_state(state["uuid"])
 
 

@@ -224,7 +224,7 @@ class UrnetworkLocalRecoveryTest {
             events.clear()
             val failure = assertThrows(Exception::class.java) { start().close() }
             when (stage) {
-                "device" -> assertTrue(failure.message.orEmpty().endsWith(": offline"))
+                "device" -> assertEquals("URnetwork device could not be created", failure.message)
                 "connect" -> assertTrue(failure is InterruptedException)
                 "pump" -> assertTrue(failure.cause is IOException)
                 "controller" -> assertTrue(failure.message.orEmpty().contains("could not be opened"))

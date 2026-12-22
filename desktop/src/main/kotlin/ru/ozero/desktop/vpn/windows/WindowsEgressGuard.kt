@@ -14,7 +14,6 @@ import ru.ozero.desktop.vpn.routing.RouteInputs
 import ru.ozero.desktop.vpn.routing.WindowsEgressGuardRequest
 import java.lang.ref.Reference
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import java.util.UUID
@@ -770,7 +769,7 @@ internal object WindowsEgressGuard {
         val bytes = RouteInputs.ip(value).let { java.net.InetAddress.getByName(it.literal).address }
         return if (bytes.size == 4) {
             val address = V4AddressMask()
-            address.address = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).int
+            address.address = ipv4HostOrder(bytes)
             address.mask = -1
             address.write()
             ConditionSpec(
@@ -961,8 +960,8 @@ internal object WindowsEgressGuard {
                 }
             }
             val spec = V4AddressMask()
-            spec.address = ByteBuffer.wrap(address).order(ByteOrder.LITTLE_ENDIAN).int
-            spec.mask = ByteBuffer.wrap(maskBytes).order(ByteOrder.LITTLE_ENDIAN).int
+            spec.address = ipv4HostOrder(address)
+            spec.mask = ipv4HostOrder(maskBytes)
             spec.write()
             ConditionSpec(
                 conditionRemoteAddress,
@@ -985,6 +984,9 @@ internal object WindowsEgressGuard {
             )
         }
     }
+
+    // FWP_V4_ADDR_AND_MASK stores numeric IPv4 addresses and masks in host order.
+    private fun ipv4HostOrder(bytes: ByteArray): Int = ByteBuffer.wrap(bytes).int
 
     private fun pointerValue(pointer: Pointer): ConditionUnion = ConditionUnion().apply {
         setType("pointer")

@@ -3,12 +3,58 @@ package ru.ozero.desktop.vpn.core
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.DesktopVpnRouteOwner
 import ru.ozero.desktop.DesktopVpnTakeoverDetector
 import ru.ozero.desktop.desktopTakeoverBaseline
 
 class KaringHandoverValidationTest {
     private val route = DesktopVpnRouteOwner("tun0", "Karing")
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `failed revalidation restores only if another VPN has not taken ownership`(foreignOwner: Boolean) =
+        runBlocking {
+            val foreign = DesktopVpnRouteOwner("tun1", "Office")
+            var routes = setOf(route)
+            var validations = 0
+            var starts = 0
+            val commands = mutableListOf<Boolean>()
+            val handover = KaringHandover(
+                linuxPreflight = { route },
+                snapshot = { routes },
+                send = { connect ->
+                    commands += connect
+                    routes = if (connect) setOf(route) else emptySet()
+                    true
+                },
+                windows = { false },
+                pause = {},
+                restorePause = {},
+            )
+            val result = handover.start(
+                true,
+                true,
+                validateBeforeHandover = {
+                    if (++validations == 2) {
+                        if (foreignOwner) routes = setOf(foreign)
+                        "invalid setup"
+                    } else {
+                        null
+                    }
+                },
+            ) {
+                starts++
+                DesktopEngineStartOutcome.Started
+            }
+            assertEquals(DesktopEngineStartOutcome.Failed(true, "invalid setup"), result)
+            assertEquals(2, validations)
+            assertEquals(0, starts)
+            assertEquals(if (foreignOwner) listOf(false) else listOf(false, true), commands)
+            assertEquals(if (foreignOwner) setOf(foreign) else setOf(route), routes)
+            assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        }
 
     @Test
     fun `released handover cannot adopt an early external owner as baseline`() = runBlocking<Unit> {

@@ -69,7 +69,19 @@ internal class MainSingboxHandoverRevalidationTest : MainDesktopActionFixture() 
 
     @Test
     fun `chain removed after disconnect fails before launch and restores the verified owner`() = runBlocking {
-        val group = cachedSource("Chain")
+        val source = cachedSource("Chain")
+        val group = source.copy(
+            profiles = source.profiles.mapIndexed { index, server ->
+                server.copy(
+                    profileJson = """
+                        {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":10818}],
+                         "outbounds":[{"type":"socks","tag":"proxy","server":"node$index.example","server_port":443},
+                                      {"type":"direct","tag":"direct"}],
+                         "route":{"final":"proxy"}}
+                    """.trimIndent(),
+                )
+            },
+        )
         val (selected, wrapper) = group.profiles
         val owner = DesktopVpnRouteOwner("tun0", "karing")
         val active = AtomicBoolean(true)
@@ -82,6 +94,7 @@ internal class MainSingboxHandoverRevalidationTest : MainDesktopActionFixture() 
                 selectedServerId = "sb-${selected.id}",
                 singboxChainProfileIds = listOf(wrapper.id),
             )
+            assertNull(karingStartupSetupFailure("SINGBOX"))
             val handover = KaringHandover(
                 linuxPreflight = { owner.takeIf { active.get() } },
                 snapshot = { if (active.get()) setOf(owner) else emptySet() },

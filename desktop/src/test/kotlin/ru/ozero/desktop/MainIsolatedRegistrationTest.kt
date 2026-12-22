@@ -117,8 +117,9 @@ internal class MainIsolatedRegistrationTest : MainOrchestrationFixture() {
     fun firstConnectPersistsBeforeEgressAndReusesSelectionAfterEgressFailure() {
         val starts = AtomicInteger()
         val requests = AtomicInteger()
+        val consents = java.util.concurrent.CopyOnWriteArrayList<Boolean>()
         val connection = DesktopWarpConnection(egressStartupOutcomeProvider = { profile, consent ->
-            check(consent)
+            consents += consent
             val slot = store.load().single()
             check(slot.profile.runtimeConfig() == profile.runtimeConfig())
             check(preferences.load().selectedServerId == "warp-profile-${slot.id}")
@@ -137,6 +138,7 @@ internal class MainIsolatedRegistrationTest : MainOrchestrationFixture() {
             awaitState { onAllNodesWithContentDescription("Подключить VPN").fetchSemanticsNodes().size == 1 }
             click(onNodeWithContentDescription("Подключить VPN"))
             awaitState { starts.get() == 2 }
+            assertEquals(listOf(false, true), consents.toList())
             assertEquals(first, requests.get())
             assertEquals(1, store.load().size)
         }

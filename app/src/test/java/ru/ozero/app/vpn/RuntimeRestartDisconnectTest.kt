@@ -133,4 +133,20 @@ class RuntimeRestartDisconnectTest {
         assertNull(tunnel.switching.value)
         assertEquals(TunnelState.Connected(EngineId.FPTN, 1082), tunnel.state.value)
     }
+
+    @Test
+    fun failedAutoRestartDropsQueuedRequest() = runTest {
+        beginSwitch()
+        assertTrue(coordinator.restartVpnIfRunning("profile changed during fallback"))
+        tunnel.reset()
+        tunnel.onProbing(EngineId.WARP)
+        tunnel.onConnecting(EngineId.WARP)
+        runCurrent()
+        tunnel.onEngineDied(EngineId.WARP, "fallback failed")
+        runCurrent()
+
+        assertNull(tunnel.switching.value)
+        assertTrue(tunnel.state.value is TunnelState.Failed)
+        assertEquals(1, actions.size)
+    }
 }
