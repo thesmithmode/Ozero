@@ -22,7 +22,6 @@ fun coverageThresholdsFor(projectPath: String): CoverageThresholds = when (proje
     ":engine-fptn" -> CoverageThresholds(BigDecimal("0.95"), BigDecimal("0.95"))
     ":engine-warp" -> CoverageThresholds(BigDecimal("0.95"), BigDecimal("0.95"))
     ":common-net" -> CoverageThresholds(BigDecimal("0.95"), BigDecimal("0.95"))
-    ":engine-masterdns" -> CoverageThresholds(BigDecimal("0.95"), BigDecimal("0.95"))
     ":engine-singbox" -> CoverageThresholds(BigDecimal("0.95"), BigDecimal("0.95"))
     ":singbox-subscription" -> CoverageThresholds(BigDecimal("0.95"), BigDecimal("0.95"))
     ":shared-warp-settings" -> CoverageThresholds(BigDecimal("0.95"), BigDecimal("0.95"))

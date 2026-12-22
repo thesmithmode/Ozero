@@ -27,4 +27,3 @@ class GradleCacheOwnershipTest(unittest.TestCase):
         style_job = source.split("  kotlin-style:", 1)[1].split("\n  test-singbox:", 1)[0]
 
         self.assertIn(":engine-byedpi:downloadBinaries", style_job)
-        self.assertIn(":engine-masterdns:downloadBinaries", style_job)

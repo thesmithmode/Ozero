@@ -31,7 +31,6 @@ ANDROID_MODULES = (
     "common-crypto",
     "common-net",
     "engine-tgwss",
-    "engine-masterdns",
     "engine-singbox",
     "singbox-process",
     "singbox-core",

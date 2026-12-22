@@ -36,10 +36,6 @@ snakeyaml = "2.6"
 
 relinker = "1.4.5"
 
-# SSH
-sshj = "0.40.0"
-slf4j = "2.0.16"
-
 # Crypto
 bouncycastle = "1.87"
 
@@ -129,10 +125,6 @@ bouncycastle-util = { module = "org.bouncycastle:bcutil-jdk18on", version.ref = 
 relinker = { module = "com.getkeepsafe.relinker:relinker", version.ref = "relinker" }
 
 kryo = { module = "com.esotericsoftware:kryo", version.ref = "kryo" }
-
-# SSH
-sshj = { module = "com.hierynomus:sshj", version.ref = "sshj" }
-slf4j-nop = { module = "org.slf4j:slf4j-nop", version.ref = "slf4j" }
 
 # Testing — JUnit 5
 junit-jupiter-api = { module = "org.junit.jupiter:junit-jupiter-api", version.ref = "junitJupiter" }

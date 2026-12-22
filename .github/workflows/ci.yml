@@ -130,7 +130,6 @@ jobs:
         run: |
           bash .github/scripts/gradle-retry.sh ./gradlew \
             :engine-byedpi:downloadBinaries \
-            :engine-masterdns:downloadBinaries \
             ktlintCheck detekt \
             --stacktrace --continue
 
@@ -239,7 +238,6 @@ jobs:
       - test-engine-fptn
       - test-engines-urnetwork-byedpi
       - test-core-modules
-      - test-engine-masterdns
       - test-engine-singbox
       - test-singbox-process
       - test-singbox-core
@@ -423,26 +421,6 @@ jobs:
           set -euo pipefail
           APK=$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)
           bash scripts/verify-gfvpn-hev-apk.sh "$APK"
-
-      - name: Assert APK contains MasterDNS subprocess binary
-        run: |
-          set -euo pipefail
-          APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -n1)
-          if [ -z "$APK" ]; then
-            echo "::error::Debug APK was not produced"
-            exit 1
-          fi
-          if ! unzip -l "$APK" | grep -q "lib/arm64-v8a/libmdnsvpn.so"; then
-            echo "::error::APK is missing lib/arm64-v8a/libmdnsvpn.so"
-            unzip -l "$APK" | grep -E "lib/arm64-v8a/" || true
-            exit 1
-          fi
-          SIZE=$(unzip -l "$APK" "lib/arm64-v8a/libmdnsvpn.so" | awk 'NR==4{print $1}')
-          if [ "$SIZE" -lt 1000000 ]; then
-            echo "::error::libmdnsvpn.so is suspiciously small ($SIZE bytes)"
-            exit 1
-          fi
-          echo "APK contains MasterDNS subprocess binary"
 
       - name: Verify APK Opera Proxy binary matches pinned ARM64 release
         run: |
@@ -1071,72 +1049,6 @@ jobs:
         with:
           name: coverage-ci-android-test-core-modules
           path: ${{ runner.temp }}/coverage-ci-android-test-core-modules/
-          if-no-files-found: error
-          retention-days: 7
-
-  test-engine-masterdns:
-    name: Tests — engine-masterdns
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
-    permissions:
-      contents: read
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Setup JDK 17
-        uses: actions/setup-java@v6
-        with:
-          java-version: '17'
-          distribution: 'temurin'
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          # Google removed the legacy `tools` package; default install would fail CI.
-          packages: 'platform-tools'
-
-      - name: Setup Gradle with caching
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          cache-read-only: ${{ github.event_name == 'pull_request' }}
-
-      - name: testDebugUnitTest + coverage
-        run: bash .github/scripts/gradle-retry.sh ./gradlew --no-configuration-cache --max-workers=3 --console=plain --build-cache --init-script .github/scripts/android-coverage.init.gradle :engine-masterdns:testDebugUnitTest :engine-masterdns:jacocoTestReport :engine-masterdns:jacocoTestCoverageVerification --stacktrace --continue
-
-      - name: Verify tests were discovered
-        if: always()
-        run: |
-          python3 -m pip install --quiet defusedxml
-          python3 scripts/verify-junit-nonzero.py engine-masterdns
-
-      - name: Upload test reports
-        if: always()
-        uses: actions/upload-artifact@v6
-        continue-on-error: true
-        with:
-          name: test-reports-engine-masterdns
-          path: engine-masterdns/build/reports/tests/**
-          retention-days: 14
-
-      - name: Summarize coverage
-        if: always()
-        run: python3 -m scripts.coverage.android_shards summary test-engine-masterdns
-
-      - name: Stage fresh coverage data
-        id: stage-coverage
-        if: ${{ !cancelled() }}
-        run: python3 -m scripts.coverage.android_shards stage test-engine-masterdns "$RUNNER_TEMP/coverage-ci-android-test-engine-masterdns"
-
-      - name: Upload fresh coverage data
-        if: ${{ !cancelled() && steps.stage-coverage.outcome == 'success' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: coverage-ci-android-test-engine-masterdns
-          path: ${{ runner.temp }}/coverage-ci-android-test-engine-masterdns/
           if-no-files-found: error
           retention-days: 7
 
@@ -1977,7 +1889,6 @@ jobs:
     timeout-minutes: 5
     needs:
       - detect-open-pr-for-same-sha
-      - test-engine-masterdns
       - test-engine-masque
       - test-engine-singbox
       - test-singbox-process

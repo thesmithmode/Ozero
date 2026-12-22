@@ -17,7 +17,6 @@ JOBS = {
     "test-engine-fptn": ("engine-fptn", "engine-opera"),
     "test-core-modules": ("core-storage", "core-backup", "engines-core", "common-dns",
                           "common-crypto", "common-net", "engine-tgwss"),
-    "test-engine-masterdns": ("engine-masterdns",),
     "test-engine-singbox": ("engine-singbox",),
     "test-singbox-process": ("singbox-process",),
     "test-singbox-core": ("singbox-core",),

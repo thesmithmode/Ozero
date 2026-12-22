@@ -154,11 +154,11 @@ class BinaryDownloaderTest {
 
     @Test
     fun `three retry delays allow success on fourth attempt`() {
-        val data = "masterdns-binary".toByteArray()
+        val data = "sample-binary".toByteArray()
         repeat(3) { server.enqueue(MockResponse().setResponseCode(503)) }
         server.enqueue(bodyResponse(data))
         val cache = tmp.resolve("cache")
-        val dst = tmp.resolve("out/libmdnsvpn.so")
+        val dst = tmp.resolve("out/libsample.so")
         val downloader = BinaryDownloader(cacheDir = cache, retryDelaysMs = listOf(0, 0, 0))
 
         downloader.download(server.url("/x.so").toString(), sha256(data), dst)
@@ -232,7 +232,7 @@ class BinaryDownloaderTest {
         server.enqueue(MockResponse().setResponseCode(618))
         server.enqueue(bodyResponse(data))
         val cache = tmp.resolve("cache")
-        val dst = tmp.resolve("out/libmdnsvpn.so")
+        val dst = tmp.resolve("out/libsample.so")
         val downloader = BinaryDownloader(cacheDir = cache, retryDelaysMs = listOf(0))
 
         downloader.download(server.url("/x.so").toString(), sha256(data), dst)
