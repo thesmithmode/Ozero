@@ -1,5 +1,6 @@
 package ru.ozero.shared.routing
 
+import ru.ozero.shared.routingui.RemoteRuleSet
 import ru.ozero.shared.routingui.RoutingDnsMode
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
@@ -7,6 +8,8 @@ import ru.ozero.shared.routingui.RoutingGroupActionKind
 import ru.ozero.shared.routingui.RoutingGroupOps
 import ru.ozero.shared.routingui.RoutingNetwork
 import ru.ozero.shared.routingui.RoutingModelRules
+import ru.ozero.shared.routingui.RuleSetKind
+import java.net.URI
 
 class RoutingDraftFailure(message: String) : IllegalArgumentException(message)
 
@@ -17,7 +20,9 @@ data class RoutingGroupDraft(
     val actionKind: RoutingGroupActionKind = original.action.kind,
     val engineId: String? = original.action.engineId,
     val dnsMode: RoutingDnsMode = original.dnsMode,
+    val matchAll: Boolean = original.matchAll,
     val ruleSets: Set<String> = original.sources.ruleSets.toSet(),
+    val remoteRuleSets: List<RemoteRuleSet> = original.sources.remoteRuleSets,
     val remoteRuleSetIds: Set<String> = original.sources.remoteRuleSets.map { it.id }.toSet(),
     val domains: String = original.sources.domains.joinToString("\n"),
     val domainSuffixes: String = original.sources.domainSuffixes.joinToString("\n"),
@@ -36,6 +41,57 @@ data class RoutingGroupDraft(
     fun toggleRuleSet(id: String): RoutingGroupDraft =
         copy(ruleSets = if (id in ruleSets) ruleSets - id else ruleSets + id)
 
+    fun saveRemoteRuleSet(previousId: String?, id: String, url: String, kind: RuleSetKind): RoutingGroupDraft {
+        val cleanId = id.trim()
+        val cleanUrl = url.trim()
+        if (!RoutingModelRules.isIdentifier(cleanId)) {
+            throw RoutingDraftFailure(
+                "ID должен содержать до 128 букв латиницы, цифр, точек, дефисов или подчёркиваний.",
+            )
+        }
+        if (!isSafeRuleSetUrl(cleanUrl)) {
+            throw RoutingDraftFailure("Укажите HTTPS URL без учётных данных и фрагмента.")
+        }
+        val index = remoteRuleSets.indexOfFirst { it.id == previousId }
+        if (previousId != null && index < 0) throw RoutingDraftFailure("Список правил больше не существует.")
+        if (remoteRuleSets.any { it.id == cleanId && it.id != previousId }) {
+            throw RoutingDraftFailure("Список с таким ID уже существует.")
+        }
+        if (previousId == null && remoteRuleSets.size >= RoutingModelRules.MAX_VALUES) {
+            throw RoutingDraftFailure("Достигнут предел числа списков правил.")
+        }
+        val entry = RemoteRuleSet(cleanId, cleanUrl, kind)
+        val entries = remoteRuleSets.toMutableList()
+        if (index < 0) entries.add(entry) else entries[index] = entry
+        val selected = if (previousId == null || previousId in remoteRuleSetIds) {
+            (remoteRuleSetIds - setOfNotNull(previousId)) + cleanId
+        } else {
+            remoteRuleSetIds
+        }
+        return copy(remoteRuleSets = entries, remoteRuleSetIds = selected)
+    }
+
+    fun removeRemoteRuleSet(id: String): RoutingGroupDraft = copy(
+        remoteRuleSets = remoteRuleSets.filterNot { it.id == id },
+        remoteRuleSetIds = remoteRuleSetIds - id,
+    )
+
+    fun toggleRemoteRuleSet(id: String): RoutingGroupDraft {
+        if (remoteRuleSets.none { it.id == id }) return this
+        return copy(remoteRuleSetIds = if (id in remoteRuleSetIds) remoteRuleSetIds - id else remoteRuleSetIds + id)
+    }
+
+    private fun isSafeRuleSetUrl(value: String): Boolean {
+        if (!RoutingModelRules.isHttpsUrl(value)) return false
+        val uri = try {
+            URI(value)
+        } catch (_: java.net.URISyntaxException) {
+            return false
+        }
+        return uri.host != null && uri.rawUserInfo == null && uri.rawFragment == null &&
+            (uri.port == -1 || uri.port in 1..65535)
+    }
+
     /** Builds the group; throws [IllegalArgumentException] with a Russian message identifying the field. */
     fun toGroup(): RoutingGroup {
         val trimmedName = validatedName()
@@ -45,7 +101,7 @@ data class RoutingGroupDraft(
         val sources = original.sources.copy(
             ruleSets = original.sources.ruleSets.filter { it in ruleSets } +
                 (ruleSets - original.sources.ruleSets.toSet()).sorted(),
-            remoteRuleSets = original.sources.remoteRuleSets.filter { it.id in remoteRuleSetIds },
+            remoteRuleSets = remoteRuleSets.filter { it.id in remoteRuleSetIds },
             domains = canonical(domains, "домен", RoutingConfigCodec::canonicalDomain),
             domainSuffixes = canonical(
                 domainSuffixes,
@@ -77,7 +133,7 @@ data class RoutingGroupDraft(
             action = action,
             sources = sources,
             dnsMode = dnsMode,
-            matchAll = original.matchAll,
+            matchAll = matchAll,
         )
         RoutingConfigCodec.validateGroup(group)
         return group

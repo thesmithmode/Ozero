@@ -123,15 +123,25 @@ fun RoutingGroupEditor(
     platformFields: @Composable () -> Unit = {},
 ) {
     var catalogQuery by remember { mutableStateOf("") }
+    var ruleSetForm by remember(draft.original.id) { mutableStateOf<RemoteRuleSetForm?>(null) }
     Card(modifier = Modifier.fillMaxWidth().testTag(tags.editor)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
-            if (draft.original.matchAll) {
-                Text(
-                    "Для этой группы должны совпасть все виды условий.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
+            Text("Совпадение условий")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(false to "Любое условие", true to "Все типы условий").forEach { (all, label) ->
+                    FilterChip(
+                        selected = draft.matchAll == all,
+                        onClick = { onDraftChange(draft.copy(matchAll = all)) },
+                        label = { Text(label) },
+                    )
+                }
             }
+            Text(
+                "Значения одного типа объединяются по ИЛИ. Порты и диапазоны составляют один тип, " +
+                    "как и списки правил. В режиме «Все типы» должны совпасть все заполненные типы.",
+                style = MaterialTheme.typography.bodySmall,
+            )
             OutlinedTextField(
                 value = draft.name,
                 onValueChange = { onDraftChange(draft.copy(name = it)) },
@@ -186,7 +196,7 @@ fun RoutingGroupEditor(
             if (matches.size > shown.size) {
                 Text("Ещё ${matches.size - shown.size} — уточните поиск", style = MaterialTheme.typography.bodySmall)
             }
-            ImportedRuleSets(draft, onDraftChange)
+            RemoteRuleSetsEditor(draft, ruleSetForm, { ruleSetForm = it }, onDraftChange)
             RoutingListField("Домены (точное совпадение)", draft.domains) {
                 onDraftChange(draft.copy(domains = it))
             }
@@ -236,31 +246,9 @@ fun RoutingGroupEditor(
             platformFields()
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onSave) { Text("Сохранить") }
+                Button(onClick = onSave, enabled = ruleSetForm == null) { Text("Сохранить") }
                 TextButton(onClick = onCancel) { Text("Отмена") }
             }
-        }
-    }
-}
-
-@Composable
-private fun ImportedRuleSets(draft: RoutingGroupDraft, onDraftChange: (RoutingGroupDraft) -> Unit) {
-    if (draft.original.sources.remoteRuleSets.isEmpty()) return
-    Text("Импортированные внешние списки")
-    draft.original.sources.remoteRuleSets.forEach { ruleSet ->
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(
-                checked = ruleSet.id in draft.remoteRuleSetIds,
-                onCheckedChange = { checked ->
-                    val ids = if (checked) {
-                        draft.remoteRuleSetIds + ruleSet.id
-                    } else {
-                        draft.remoteRuleSetIds - ruleSet.id
-                    }
-                    onDraftChange(draft.copy(remoteRuleSetIds = ids))
-                },
-            )
-            Text("${ruleSet.id} · ${ruleSet.kind.name}")
         }
     }
 }
