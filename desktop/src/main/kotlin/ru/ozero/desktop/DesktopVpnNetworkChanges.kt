@@ -41,20 +41,21 @@ internal object DesktopVpnNetworkChanges {
     fun events(): Flow<Unit> = shared.map { Unit }
 
     /** Polling remains useful to takeover detection. Recheck traffic only when local interfaces change. */
-    fun policyEvents(): Flow<Unit> = flow {
+    fun policyEvents(): Flow<Unit> = policyChanges(shared, ::interfaceFingerprint)
+
+    internal fun policyChanges(changes: Flow<Boolean>, fingerprint: () -> List<String>?): Flow<Unit> = flow {
         var lastFingerprint: List<String>? = null
         var initialized = false
-        shared.collect { native ->
+        changes.collect { native ->
             if (native) {
                 initialized = true
                 emit(Unit)
             } else {
-                val fingerprint = interfaceFingerprint()
-                if (!initialized || (fingerprint != null && fingerprint != lastFingerprint)) {
-                    initialized = true
-                    lastFingerprint = fingerprint
-                    emit(Unit)
-                }
+                val current = fingerprint()
+                val changed = !initialized || current != lastFingerprint
+                initialized = true
+                lastFingerprint = current
+                if (changed) emit(Unit)
             }
         }
     }

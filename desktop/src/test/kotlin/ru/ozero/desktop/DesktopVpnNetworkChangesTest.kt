@@ -8,8 +8,10 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -17,6 +19,35 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class DesktopVpnNetworkChangesTest {
+    @Test
+    fun `polling rechecks on interface loss and recovery but not on unchanged snapshots`() = runBlocking {
+        val snapshots = listOf(
+            listOf("eth0:up"),
+            listOf("eth0:up"),
+            null,
+            null,
+            listOf("eth0:up"),
+            listOf("wlan0:up"),
+            listOf("wlan0:up"),
+        ).iterator()
+        val changes = flowOf(false, false, false, false, false, false, false)
+        val events = DesktopVpnNetworkChanges.policyChanges(changes) {
+            snapshots.next()
+        }.toList()
+        assertEquals(4, events.size)
+    }
+
+    @Test
+    fun `native notifications always recheck even when interface addresses are unchanged`() = runBlocking {
+        var polls = 0
+        val events = DesktopVpnNetworkChanges.policyChanges(flowOf(false, true, true, false)) {
+            polls++
+            listOf("eth0:up")
+        }.toList()
+        assertEquals(3, events.size)
+        assertEquals(2, polls)
+    }
+
     @Test
     fun `linux monitor observes policy rules and address changes`() {
         assertEquals(
