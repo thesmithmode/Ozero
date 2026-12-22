@@ -806,21 +806,31 @@ internal class LinuxHelperSessionBrokerClient(
             request("stop", leaseId, yieldPayload, timeoutMillis)
             completeLeaseStop(leaseId, leaseState, stopFuture)
         } catch (stopFailure: Throwable) {
-            val recovery = recoverOrphanedLease
-            if (failure.get() != null && recovery != null) {
-                try {
-                    recovery(leaseId, timeoutMillis)
-                    completeLeaseStop(leaseId, leaseState, stopFuture)
-                    return
-                } catch (recoveryFailure: Throwable) {
-                    if (recoveryFailure !== stopFailure) stopFailure.addSuppressed(recoveryFailure)
-                }
-            }
+            if (recoverAfterStopFailure(leaseId, timeoutMillis, leaseState, stopFuture, stopFailure)) return
             synchronized(stateLock) {
                 if (leaseState.stopFuture === stopFuture) leaseState.stopFuture = null
             }
             stopFuture.completeExceptionally(stopFailure)
             throw stopFailure
+        }
+    }
+
+    private fun recoverAfterStopFailure(
+        leaseId: String,
+        timeoutMillis: Long,
+        leaseState: LeaseState,
+        stopFuture: CompletableFuture<Unit>,
+        stopFailure: Throwable,
+    ): Boolean {
+        val recovery = recoverOrphanedLease
+        if (failure.get() == null || recovery == null) return false
+        return try {
+            recovery(leaseId, timeoutMillis)
+            completeLeaseStop(leaseId, leaseState, stopFuture)
+            true
+        } catch (recoveryFailure: Throwable) {
+            if (recoveryFailure !== stopFailure) stopFailure.addSuppressed(recoveryFailure)
+            false
         }
     }
 

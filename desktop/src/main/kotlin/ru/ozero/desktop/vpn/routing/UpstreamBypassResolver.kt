@@ -110,7 +110,9 @@ class UpstreamBypassResolver private constructor(
             if (required) throw failure else return
         }
         if (!ipv6Enabled && numericAddress.family == 6) {
-            if (required) throw RouteConfigurationException("A required upstream endpoint needs IPv6, which is disabled")
+            if (required) {
+                throw RouteConfigurationException("A required upstream endpoint needs IPv6, which is disabled")
+            }
             return
         }
         val route = routeFor(numericAddress)

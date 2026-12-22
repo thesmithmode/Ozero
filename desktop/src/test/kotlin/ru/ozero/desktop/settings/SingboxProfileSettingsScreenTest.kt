@@ -37,7 +37,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 @OptIn(ExperimentalTestApi::class)
-class SingboxProfileSettingsScreenTest {
+class SingboxProfileSummaryScreenTest {
     @TempDir
     lateinit var exportDir: Path
 
@@ -109,7 +109,10 @@ class SingboxProfileSettingsScreenTest {
         onNodeWithText("Не удалось экспортировать профиль.", substring = true).assertDoesNotExist()
         assertEquals(json, Files.readString(exportDir.resolve("profile.json")))
     }
+}
 
+@OptIn(ExperimentalTestApi::class)
+class SingboxProfileSettingsScreenTest {
     @Test
     fun `incomplete profile identity and other sessions never enable saving or importing`() = runComposeUiTest {
         val events = mutableListOf<String>()
@@ -324,7 +327,10 @@ class SingboxProfileSettingsScreenTest {
         onNodeWithText(expected).assertExists()
         onNodeWithText("Подписка до: ${java.time.Instant.ofEpochSecond(expiryDate)}").assertDoesNotExist()
     }
+}
 
+@OptIn(ExperimentalTestApi::class)
+class SingboxSubscriptionSettingsScreenTest {
     @Test
     fun `subscriptions can be added, edited, refreshed, reordered, removed, and chained`() = runComposeUiTest {
         val events = mutableListOf<String>()
