@@ -60,6 +60,30 @@ class DesktopVpnTakeoverRouteScenarioTest {
     }
 
     @Test
+    fun `complete address ranges can use smaller or mixed prefixes`() {
+        val cases = listOf(
+            setOf("0.0.0.0/2", "64.0.0.0/2", "128.0.0.0/2", "192.0.0.0/2") to true,
+            setOf("0.0.0.0/1", "128.0.0.0/2", "192.0.0.0/2") to true,
+            setOf("::/2", "4000::/2", "8000::/2", "c000::/2") to true,
+            setOf("::/2", "4000::/2", "c000::/2") to false,
+            setOf("0.0.0.0/2", "64.0.0.0/2", "128.0.0.0/2") to false,
+            setOf("example.com/0", "300.0.0.0/0", ":::/0") to false,
+        )
+        for ((prefixes, expected) in cases) {
+            assertEquals(expected, DesktopVpnRoutes.coversDefault(prefixes), prefixes.toString())
+        }
+        val rows = """[{"dst":"0.0.0.0/2","dev":"wg0"},
+            {"dst":"64.0.0.0/2","dev":"wg0"}, {"dst":"128.0.0.0/2","dev":"wg0"},
+            {"dst":"192.0.0.0/2","dev":"wg0"}]"""
+        assertEquals(setOf(wireguard), linux(rows) { """[{"dev":"wg0"}]""" })
+        val windowsRows = """[{"name":"VPN","description":"Wintun","family":"IPv4","prefix":"0.0.0.0/2"},
+            {"name":"VPN","description":"Wintun","family":"IPv4","prefix":"64.0.0.0/2"},
+            {"name":"VPN","description":"Wintun","family":"IPv4","prefix":"128.0.0.0/2"},
+            {"name":"VPN","description":"Wintun","family":"IPv4","prefix":"192.0.0.0/2"}]"""
+        assertEquals(setOf(DesktopVpnRouteOwner("VPN", "Wintun")), DesktopVpnRoutes.windows { windowsRows })
+    }
+
+    @Test
     fun splitRoutingAndFailedLookupsBreakCaptureConfirmation() {
         val detector = DesktopVpnTakeoverDetector()
         detector.observe(emptySet())

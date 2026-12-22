@@ -37,8 +37,21 @@ def lifecycle_failure_diagnostics(status, output):
     stages = [line[len(prefix):] for line in output.splitlines()
               if line.startswith(prefix) and line[len(prefix):] in LIFECYCLE_STAGES]
     marker = "present" if replay.VPN_MARKER in output.splitlines() else "missing"
-    return "exit={} marker={} stage={}".format(
-        "zero" if status == 0 else "nonzero", marker, stages[-1] if stages else "unavailable"
+    codes = frozenset((
+        "ROUTING_POLICY_UNVERIFIED", "SESSION_ACTIVE", "STALE_SESSION", "INSTALLATION_INVALID",
+        "ENGINE_START_FAILED", "VPN_HANDOVER_FAILED", "ROUTE_SETUP_FAILED", "TUN_UNAVAILABLE",
+        "ROUTES_UNAVAILABLE", "STATE_UNAVAILABLE", "DNS_SETUP_FAILED", "START_CANCELLED",
+        "ROUTE_CONFLICT", "RESOLVER_ACCESS_DENIED", "RESOLVER_UNAVAILABLE", "TOOL_UNSUPPORTED",
+        "WORKER_START_FAILED", "DNS_REVERSE_MAPPING_INVALID", "SYSTEM_DIRECTORY_UNAVAILABLE",
+        "SYSTEM_COMPONENT_UNTRUSTED", "SYSTEM_COMPONENT_UNAVAILABLE", "ROUTE_TABLE_IN_USE",
+        "PORT_IN_USE", "DEPENDENCY_MISSING", "DNS_REDIRECT_FAILED", "HELPER_FAILED", "WARP_HANDSHAKE_TIMEOUT",
+    ))
+    prefix = "OZERO_INSTALLED_VPN_CODE "
+    reported_codes = [line[len(prefix):] for line in output.splitlines()
+                      if line.startswith(prefix) and line[len(prefix):] in codes]
+    return "exit={} marker={} stage={} code={}".format(
+        "zero" if status == 0 else "nonzero", marker, stages[-1] if stages else "unavailable",
+        reported_codes[-1] if reported_codes else "unavailable",
     )
 
 

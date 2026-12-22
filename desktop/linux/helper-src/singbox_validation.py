@@ -177,6 +177,7 @@ def materialize_singbox_rule_sets(config_json, uid):
     config = json.loads(config_json)
     rule_sets = config.get("route", {}).get("rule_set", [])
     descriptors = []
+    total_bytes = 0
     try:
         for rule_set in rule_sets:
             path = rule_set["path"]
@@ -190,17 +191,20 @@ def materialize_singbox_rule_sets(config_json, uid):
                 status = os.fstat(source)
                 if not stat.S_ISREG(status.st_mode) or status.st_uid != uid:
                     raise HelperError("A cached sing-box rule-set is not a file of this user")
-                if status.st_size > SINGBOX_MAX_RULE_SET_BYTES:
+                limit = min(SINGBOX_MAX_RULE_SET_BYTES, SINGBOX_MAX_RULE_SETS_TOTAL_BYTES - total_bytes)
+                if status.st_size > limit:
                     raise HelperError("A cached sing-box rule-set exceeds the size limit")
-                data = os.read(source, SINGBOX_MAX_RULE_SET_BYTES + 1)
-                chunk = data
-                while chunk and len(data) <= SINGBOX_MAX_RULE_SET_BYTES:
-                    chunk = os.read(source, SINGBOX_MAX_RULE_SET_BYTES + 1 - len(data))
-                    data += chunk
+                data = bytearray()
+                while len(data) <= limit:
+                    chunk = os.read(source, min(65536, limit + 1 - len(data)))
+                    if not chunk:
+                        break
+                    data.extend(chunk)
             finally:
                 os.close(source)
-            if len(data) > SINGBOX_MAX_RULE_SET_BYTES or not data.startswith(b"SRS"):
+            if len(data) > limit or not data.startswith(b"SRS"):
                 raise HelperError("A cached sing-box rule-set is invalid")
+            total_bytes += len(data)
             descriptor = os.memfd_create("ozero-singbox-rule-set", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
             descriptors.append(descriptor)
             view = memoryview(data)

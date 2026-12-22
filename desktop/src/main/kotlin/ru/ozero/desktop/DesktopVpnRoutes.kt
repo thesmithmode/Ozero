@@ -1,5 +1,7 @@
 package ru.ozero.desktop
 
+import java.math.BigInteger
+import java.net.InetAddress
 import org.json.JSONArray
 import org.json.JSONObject
 import ru.ozero.desktop.vpn.windows.BoundedProcessOutput
@@ -182,8 +184,7 @@ internal object DesktopVpnRoutes {
             foreach (${'$'}family in @('IPv4', 'IPv6')) {
                 ${'$'}possible = @(${'$'}routes | Where-Object {
                     ${'$'}adapters.ContainsKey([int]${'$'}_.InterfaceIndex) -and
-                    ${'$'}_.AddressFamily.ToString() -eq ${'$'}family -and
-                    ${'$'}_.DestinationPrefix -in @('0.0.0.0/0', '::/0', '0.0.0.0/1', '128.0.0.0/1', '::/1', '8000::/1')
+                    ${'$'}_.AddressFamily.ToString() -eq ${'$'}family
                 })
                 if (${'$'}possible.Count -eq 0) { continue }
                 ${'$'}addresses = if (${'$'}family -eq 'IPv4') {
@@ -235,16 +236,41 @@ internal object DesktopVpnRoutes {
         }.keys.map { it.first }.toSet()
     }
 
-    private fun coversDefault(prefixes: Set<String>, family: String): Boolean = when (family) {
-        "-4" ->
-            "default" in prefixes ||
-                "0.0.0.0/0" in prefixes ||
-                ("0.0.0.0/1" in prefixes && "128.0.0.0/1" in prefixes)
-        "-6" ->
-            "default" in prefixes ||
-                "::/0" in prefixes ||
-                ("::/1" in prefixes && "8000::/1" in prefixes)
-        else -> false
+    private fun coversDefault(prefixes: Set<String>, family: String): Boolean {
+        val bits = when (family) {
+            "-4" -> 32
+            "-6" -> 128
+            else -> return false
+        }
+        if ("default" in prefixes) return true
+        val ranges = prefixes.mapNotNull { prefixRange(it, bits) }.sortedBy { it.first }
+        var next = BigInteger.ZERO
+        for ((start, end) in ranges) {
+            if (start > next) return false
+            if (end >= next) next = end + BigInteger.ONE
+            if (next >= BigInteger.ONE.shiftLeft(bits)) return true
+        }
+        return false
+    }
+
+    private fun prefixRange(prefix: String, bits: Int): Pair<BigInteger, BigInteger>? {
+        val parts = prefix.split('/')
+        if (parts.size != 2) return null
+        val length = parts[1].toIntOrNull()?.takeIf { it in 0..bits } ?: return null
+        val address = parts[0]
+        val bytes = if (bits == 32) {
+            val octets = address.split('.')
+            if (octets.size != 4 || octets.any { !it.matches(Regex("[0-9]{1,3}")) }) return null
+            val values = octets.map { it.toIntOrNull()?.takeIf { octet -> octet in 0..255 } ?: return null }
+            ByteArray(4) { values[it].toByte() }
+        } else {
+            if (!address.contains(':') || !address.matches(Regex("[0-9a-fA-F:.]+"))) return null
+            runCatching { InetAddress.getByName(address).address }.getOrNull()?.takeIf { it.size == 16 }
+                ?: return null
+        }
+        val hostBits = bits - length
+        val start = BigInteger(1, bytes).shiftRight(hostBits).shiftLeft(hostBits)
+        return start to start + BigInteger.ONE.shiftLeft(hostBits) - BigInteger.ONE
     }
 
     internal fun coversDefault(prefixes: Set<String>): Boolean =

@@ -40,7 +40,10 @@ class SingboxPolicyTunRunnerDeferredHandoffTest {
             },
             routeFactory = PolicyTunRouteLeaseFactory { _, _ ->
                 events += "routes.activate"
-                AutoCloseable { events += "routes.close" }
+                ResolvedPolicyTunRouteLease(
+                    AutoCloseable { events += "routes.close" },
+                    listOf("198.51.100.7/32"),
+                )
             },
             privateDataDirectory = Path.of("/private"),
             interfaceProbe = object : PolicyTunInterfaceProbe {
@@ -56,7 +59,8 @@ class SingboxPolicyTunRunnerDeferredHandoffTest {
         val failure = runner.start(config, listOf(target)) as SingboxPolicyTunRunner.State.Failed
 
         assertSame(handoffFailure, failure.failure)
-        assertTrue(bypassRoutes.contains("203.0.113.4/32"))
+        // The target must use the route lease's snapshot, even if another lookup differs.
+        assertEquals(listOf("198.51.100.7/32"), bypassRoutes)
         assertEquals(listOf("device.create", "routes.activate", "target.start"), events)
         assertEquals(0, process.startCalls)
         assertTrue(runner.hasPendingCleanup())

@@ -28,7 +28,7 @@ internal class DesktopTakeoverActionRevalidationTest : MainDesktopActionFixture(
                     owner = owner,
                     session = null,
                     isLinux = linux,
-                    isCurrentGeneration = { error("Policy-only generation check") },
+                    isCurrentGeneration = { true },
                     markYield = { calls += "mark" },
                     disconnectPolicy = { _, _ -> error("Unexpected policy disconnect") },
                     disconnectSingbox = { calls += "singbox" },
@@ -38,6 +38,22 @@ internal class DesktopTakeoverActionRevalidationTest : MainDesktopActionFixture(
                 val expected = (if (linux) listOf("mark") else emptyList()) + target
                 assertEquals(expected, calls)
             }
+        }
+    }
+
+    @Test
+    fun `stale generation cannot yield a non policy connection`() {
+        for (owner in listOf("singbox", "warp")) {
+            dispatchExternalVpnTakeover(
+                owner = owner,
+                session = null,
+                isLinux = true,
+                isCurrentGeneration = { false },
+                markYield = { error("Unexpected lease mark") },
+                disconnectPolicy = { _, _ -> error("Unexpected policy disconnect") },
+                disconnectSingbox = { error("Unexpected sing-box disconnect") },
+                disconnectOther = { error("Unexpected disconnect") },
+            )
         }
     }
 

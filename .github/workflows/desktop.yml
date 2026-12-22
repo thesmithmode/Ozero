@@ -345,7 +345,11 @@ jobs:
           mkdir -p desktop/build/jacoco
           printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > desktop/build/jacoco/linux-origin.txt
           paths=(desktop/build/jacoco/linux-origin.txt)
-          if [[ "${{ steps.desktop-coverage.outcome }}" == success && "${{ steps.linux-test-completeness.outcome }}" == success ]] && \
+          if [[ "${{ steps.linux-test-completeness.outcome }}" == success ]]; then
+            printf 'linux\n' > desktop/build/jacoco/linux-tests-completed.txt
+            paths+=(desktop/build/jacoco/linux-tests-completed.txt)
+          fi
+          if [[ "${{ steps.linux-test-completeness.outcome }}" == success ]] && \
              [[ -s desktop/build/jacoco/test.exec && -s shared-routing-ui/build/jacoco/jvmTest.exec ]] && \
              [[ -d desktop/build/classes/kotlin/main && -d shared-routing-ui/build/classes/kotlin/jvm/main ]]; then
             printf 'linux\n' > desktop/build/jacoco/linux-completed.txt
@@ -3387,8 +3391,8 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Download JaCoCo CLI for execution-data merge
-        run: curl --fail --silent --show-error --location https://repo.maven.apache.org/maven2/org/jacoco/org.jacoco.cli/0.8.14/org.jacoco.cli-0.8.14-nodeps.jar --output /tmp/jacococli.jar || echo 'JaCoCo CLI download failed; aggregate will be marked incomplete'
+        run: bash .github/scripts/download-jacoco-cli.sh /tmp/jacococli.jar
       - name: Test coverage collector
-        run: python3 -m unittest -b scripts.coverage.test_aggregate_coverage scripts.coverage.test_android_shards
+        run: python3 -m unittest -b scripts.coverage.test_aggregate_coverage scripts.coverage.test_android_shards scripts.coverage.test_jacoco_download
       - name: Print whole-repository coverage or an explicit incomplete status
         run: python3 scripts/coverage/aggregate_coverage.py coverage-artifacts --android-shards --jacoco-cli /tmp/jacococli.jar

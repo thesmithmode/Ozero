@@ -159,7 +159,8 @@ internal class SingboxPolicyTunRunner(
                     return failStartup("The helper-owned policy TUN interface did not become ready.")
                 }
                 routeLease = routeFactory.activate(config, consentHandover)
-                val bypassRoutes = UpstreamBypassResolver().resolve(config.upstreamHosts, config.upstreamIpv6Enabled)
+                val bypassRoutes = (routeLease as? ResolvedPolicyTunRouteLease)?.bypassRoutes
+                    ?: error("Protected routes did not provide their resolved upstream addresses.")
                 deferredTargets.forEach { it.startAfterProtectedRoutes(bypassRoutes) }
                 checkStartupInterrupted()
                 if (this.targets.any(PolicyTunTarget::isExited)) {
@@ -482,7 +483,8 @@ internal class SingboxPolicyTunRunner(
                 val routeFactory = PolicyTunRouteLeaseFactory { config, consentHandover ->
                     val hosts = UpstreamBypassResolver().resolve(config.upstreamHosts, config.upstreamIpv6Enabled)
                     val plan = policyRoutePlan(config, hosts, linux, consentHandover)
-                    (if (linux) LinuxRouteConfigurator() else WindowsRouteConfigurator()).activate(plan)
+                    val lease = (if (linux) LinuxRouteConfigurator() else WindowsRouteConfigurator()).activate(plan)
+                    ResolvedPolicyTunRouteLease(lease, hosts)
                 }
                 return SingboxPolicyTunRunner(
                     process = processFactory(linux, runtime),
@@ -634,6 +636,13 @@ internal fun interface PolicyTunDeviceLeaseFactory {
 
 internal fun interface PolicyTunRouteLeaseFactory {
     fun activate(config: SingboxPolicyTunConfig, consentHandover: Boolean): AutoCloseable
+}
+
+internal class ResolvedPolicyTunRouteLease(
+    private val lease: AutoCloseable,
+    val bypassRoutes: List<String>,
+) : AutoCloseable {
+    override fun close() = lease.close()
 }
 
 internal fun interface PolicyTunInterfaceProbe {

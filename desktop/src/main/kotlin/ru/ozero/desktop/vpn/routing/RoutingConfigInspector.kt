@@ -53,6 +53,7 @@ data class RoutingCheckResult(
     val action: RoutingGroupAction,
     /** Catalog or remote lists that were skipped because they are not downloaded yet. */
     val missingRuleSets: List<String> = emptyList(),
+    val uncertainGroup: RoutingGroup? = null,
 )
 
 /** Read-only questions about a v3 routing config that the UI and connection planning need. */
@@ -98,11 +99,26 @@ object RoutingConfigInspector {
         val isPath = value.startsWith("/") || Regex("[A-Za-z]:\\\\.*").matches(value)
         config.enabledGroups.forEach { group ->
             val sources = group.sources
-            val kinds = listOf(
-                sources.processNames.takeIf { it.isNotEmpty() }?.let { name in it },
-                sources.processPaths.takeIf { it.isNotEmpty() }?.let { isPath && value in it },
-            )
-            if (matches(group, kinds)) return RoutingCheckResult(group, group.action)
+            val names = sources.processNames.takeIf { it.isNotEmpty() }?.let { name in it }
+            val paths = sources.processPaths.takeIf { it.isNotEmpty() }?.let { candidates ->
+                when {
+                    isPath -> value in candidates
+                    candidates.none { it.substringAfterLast('/').substringAfterLast('\\') == name } -> false
+                    else -> null
+                }
+            }
+            val processKinds = listOf(names, paths)
+            val processCount = listOf(sources.processNames, sources.processPaths).count { it.isNotEmpty() }
+            val unknown = sources.matcherCount() > processCount ||
+                (sources.processPaths.isNotEmpty() && paths == null)
+            val matched = if (group.matchAll) {
+                !unknown && processCount > 0 && processKinds.filterNotNull().all { it }
+            } else {
+                processKinds.any { it == true }
+            }
+            if (matched) return RoutingCheckResult(group, group.action)
+            val indeterminate = unknown && (!group.matchAll || processKinds.none { it == false })
+            if (indeterminate) return RoutingCheckResult(null, config.finalAction, uncertainGroup = group)
         }
         return RoutingCheckResult(null, config.finalAction)
     }

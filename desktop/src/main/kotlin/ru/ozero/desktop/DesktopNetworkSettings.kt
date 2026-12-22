@@ -58,6 +58,7 @@ internal data class DesktopIpv6Settings(
     val available: Boolean,
     val onToggle: (Boolean) -> Unit,
     val saveError: String? = null,
+    val editable: Boolean = true,
 )
 
 internal data class DesktopDnsSettings(

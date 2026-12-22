@@ -231,13 +231,15 @@ private fun SettingsNetworkAndSecuritySection(
     SectionHeader(desktopString("settings_section_network"))
     SwitchRow(
         title = desktopString("settings_ipv6_title"),
-        summary = if (networkSettings.ipv6.available) {
+        summary = if (!networkSettings.ipv6.editable) {
+            "Отключите VPN, чтобы изменить настройку IPv6."
+        } else if (networkSettings.ipv6.available) {
             desktopString("settings_ipv6_summary")
         } else {
             desktopIpv6Summary(available = false)
         },
         checked = networkSettings.ipv6.enabled,
-        enabled = true,
+        enabled = networkSettings.ipv6.editable,
         onCheckedChange = networkSettings.ipv6.onToggle,
         switchTestTag = "desktop-ipv6-toggle",
     )

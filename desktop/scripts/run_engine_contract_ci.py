@@ -121,7 +121,7 @@ def restore_junit(archive_path, destination, run_id, sha):
     if not re.fullmatch(r"[0-9]+", run_id or "") or not re.fullmatch(r"[0-9a-f]{40}", sha or ""):
         raise ValueError("Missing or invalid GitHub run ID or SHA")
     origin_name = "desktop/build/jacoco/linux-origin.txt"
-    completed_name = "desktop/build/jacoco/linux-completed.txt"
+    completed_name = "desktop/build/jacoco/linux-tests-completed.txt"
     report_dir = PurePosixPath("desktop/build/test-results/test")
     origin = None
     completed = None

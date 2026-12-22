@@ -34,12 +34,12 @@ import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
 import ru.ozero.desktop.vpn.routing.RoutingCheckResult
+import ru.ozero.desktop.vpn.routing.RuleSetDomainMatcher
 import ru.ozero.desktop.vpn.routing.RuleSetFetcher
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupSources
-import ru.ozero.shared.routingui.RuleSetCatalog
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopRoutingScreenTest {
@@ -279,14 +279,8 @@ class DesktopRoutingScreenTest {
         show(
             DesktopRoutingEditorState(store(), "Linux"),
             ruleSets = ruleStore,
-            checker = DesktopRoutingChecker { config, value ->
-                if (value == "client.exe") {
-                    RoutingCheckResult(config.groups.first { it.id == "process" }, RoutingGroupAction.Block)
-                } else if (ruleStore.catalogPath(checkNotNull(RuleSetCatalog.find("geosite:telegram"))) != null) {
-                    RoutingCheckResult(config.groups.first { it.id == "lists" }, RoutingGroupAction.Auto)
-                } else {
-                    RoutingCheckResult(null, RoutingGroupAction.Auto, listOf("geosite:telegram"))
-                }
+            checker = DesktopRoutingValueChecker(ruleStore) { check ->
+                check(RuleSetDomainMatcher { _, _ -> true })
             },
         )
         val input = onNodeWithTag(DesktopRoutingScreenTags.CHECK_INPUT)
@@ -330,7 +324,7 @@ class DesktopRoutingScreenTest {
         waitUntil(timeoutMillis = 5_000) {
             onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
         }
-        result.assertTextContains("Группа «Процесс» → Блокировать\nПервое совпадение, приоритет 3")
+        result.assertTextContains("Группа 1: Домен. Результат не определён по одному процессу.", substring = true)
     }
 
     @Test

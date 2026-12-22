@@ -50,9 +50,34 @@ internal fun desktopHandoverCleanupComplete(
     (outcome as? DesktopEngineStartOutcome.Failed)?.cleanupComplete == true ||
         (outcome == DesktopEngineStartOutcome.Cancelled && ownedCleanupComplete)
 
-internal fun publishWarpRegistration(job: Job, cancelled: AtomicBoolean, published: AtomicReference<Job?>) {
+internal fun publishWarpRegistration(
+    job: Job,
+    cancelled: AtomicBoolean,
+    published: AtomicReference<Job?>,
+    attemptCancelled: () -> Boolean = { false },
+) {
     published.set(job)
-    if (cancelled.get()) job.cancel() else job.start()
+    if (cancelled.get() || attemptCancelled()) job.cancel() else job.start()
+}
+
+internal fun publishDesktopIpLookup(
+    job: Job,
+    published: AtomicReference<Job?>,
+    isCurrent: () -> Boolean,
+    onPublished: () -> Unit,
+): Boolean {
+    if (!isCurrent() || !published.compareAndSet(null, job)) {
+        job.cancel()
+        return false
+    }
+    onPublished()
+    if (!isCurrent()) {
+        published.compareAndSet(job, null)
+        job.cancel()
+        return false
+    }
+    job.start()
+    return true
 }
 
 internal fun desktopConsentAfterRegistration(
@@ -137,6 +162,7 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                                     registration,
                                     checkNotNull(warpCancellation),
                                     warpFirstConnectRegistration,
+                                    { cancellation.isCancelled },
                                 )
                                 try {
                                     registration.await()
@@ -209,6 +235,7 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                             return@connect DesktopEngineStartOutcome.Failed(true, it)
                         }
                     }
+                    var cancelledWithoutStart = false
                     val started = startWithKaringHandover(
                         effectiveConsent,
                         systemVpn = systemVpn,
@@ -217,6 +244,7 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                         expectedRoute = observed?.singleOrNull().takeIf { registrationRequired && effectiveConsent },
                         onHandoverReleased = { takeoverRoutes = emptySet() },
                         isCancelled = { cancellation.isCancelled },
+                        retryCancelledWithoutStart = { cancelledWithoutStart },
                         validateBeforeHandover = {
                             karingStartupSetupFailure(engineId)
                                 ?: expectedPolicyEngineId?.let { karingPolicySetupFailure(it) }
@@ -228,22 +256,14 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                         },
                     ) {
                         val start = if (cancellation.isCancelled) {
+                            cancelledWithoutStart = true
                             null
                         } else if (engineId == DesktopEngineOption.GFVPN.name) {
                             startGfVpnEngine(effectiveConsent, cancellation)
                         } else {
                             startIdleDesktopEngineAttempt(engineId, effectiveConsent, currentWarpProfile, cancellation)
-                                .also {
-                                    if (cancellation.isCancelled) {
-                                        when (engineId) {
-                                            DesktopEngineOption.WARP.name -> cancelWarpConnect()
-                                            DesktopEngineOption.FPTN.name -> fptnConnection.cancelConnect()
-                                            DesktopEngineOption.URNETWORK.name -> urNetworkConnection.cancelConnect()
-                                            else -> Unit
-                                        }
-                                    }
-                                }
                         }
+                        if (start != null && cancellation.isCancelled) cancelDesktopEngineOwner(engineId)
                         start?.await() ?: DesktopEngineStartOutcome.Cancelled
                     }
                     if (started != DesktopEngineStartOutcome.Started) {
@@ -351,9 +371,15 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                                     }
                                 }
                             }
-                            desktopIpMetadataLookupEngineId.set(engineId)
-                            desktopIpMetadataLookupJob.set(lookupJob)
-                            lookupJob.start()
+                            publishDesktopIpLookup(
+                                lookupJob,
+                                desktopIpMetadataLookupJob,
+                                isCurrent = {
+                                    !cancellation.isCancelled &&
+                                        desktopIpMetadataRequestGeneration.get() == metadataRequestGeneration
+                                },
+                                onPublished = { desktopIpMetadataLookupEngineId.set(engineId) },
+                            )
                         },
                     )
                     handoverCleanupComplete = desktopHandoverCleanupComplete(finalized, ownedCleanupComplete)
@@ -453,8 +479,13 @@ internal val DesktopAppState.connectGfVpn: () -> Unit get() = {
 
 internal val DesktopAppState.connectByeDpi: () -> Unit get() = {
     byeDpiFailure = null
-    val start = startDesktopEngine(DesktopEngineOption.BYEDPI.name)
     byeDpiOperationPending = true
+    val start = try {
+        startDesktopEngine(DesktopEngineOption.BYEDPI.name)
+    } catch (failure: Exception) {
+        byeDpiOperationPending = false
+        throw failure
+    }
     start.whenComplete { result, failure ->
         SwingUtilities.invokeLater {
             byeDpiOperationPending = false
@@ -526,8 +557,10 @@ internal val DesktopAppState.connectDesktopEngine: () -> Unit get() = connectDes
 
 internal val DesktopAppState.autoConnectDesktopEngine: () -> Unit get() = connectDesktopEngineWithConsent(false)
 
-internal class DesktopHandoverConsent(private var available: Boolean) {
-    fun consume(): Boolean = available.also { available = false }
+internal class DesktopHandoverConsent(available: Boolean) {
+    private val available = AtomicBoolean(available)
+
+    fun consume(): Boolean = available.getAndSet(false)
 }
 
 private fun DesktopAppState.connectDesktopEngineWithConsent(
@@ -662,7 +695,12 @@ internal fun DesktopAppState.cancelEngineStart(engineId: String): Boolean {
     val attemptCancelled = engineSwitch.cancelAttempt(engineId)
     if (attemptCancelled == false) return false
     val handoverCancelled = cancelKaringHandover(engineId)
-    val engineCancelled = when (engineId) {
+    val engineCancelled = cancelDesktopEngineOwner(engineId)
+    return attemptCancelled == true || handoverCancelled || engineCancelled
+}
+
+private fun DesktopAppState.cancelDesktopEngineOwner(engineId: String): Boolean =
+    when (engineId) {
         DesktopEngineOption.WARP.name -> cancelWarpConnect()
         DesktopEngineOption.FPTN.name ->
             cancelDesktopStarts(fptnConnection::cancelConnect, policyRuntime::cancelConnect)
@@ -674,8 +712,6 @@ internal fun DesktopAppState.cancelEngineStart(engineId: String): Boolean {
             cancelDesktopStarts(policyRuntime::cancelConnect, connection::cancelConnect)
         else -> policyRuntime.cancelConnect()
     }
-    return attemptCancelled == true || handoverCancelled || engineCancelled
-}
 
 // A prepared egress and its policy can both still be starting. Always signal both owners.
 internal fun cancelDesktopStarts(vararg cancel: () -> Boolean): Boolean {

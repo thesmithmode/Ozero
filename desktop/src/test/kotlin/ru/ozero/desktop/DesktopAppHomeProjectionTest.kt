@@ -45,6 +45,23 @@ internal class DesktopAppHomeProjectionTest : MainDesktopActionFixture() {
     }
 
     @Test
+    fun `IPv6 preference cannot change during a VPN session or pending operation`() {
+        with(desktop) {
+            userPreferences = userPreferences.copy(ipv6Enabled = true)
+            connectionSnapshot = connectionSnapshot.copy(state = State.VERIFIED)
+            saveIpv6Preference(false)
+            assertTrue(userPreferences.ipv6Enabled)
+            connectionSnapshot = connectionSnapshot.copy(state = State.STOPPED, operationPending = true)
+            saveIpv6Preference(false)
+            assertTrue(userPreferences.ipv6Enabled)
+            connectionSnapshot = connectionSnapshot.copy(operationPending = false)
+            saveIpv6Preference(false)
+            assertFalse(userPreferences.ipv6Enabled)
+            assertFalse(DesktopPreferencesStore().load().ipv6Enabled)
+        }
+    }
+
+    @Test
     fun `home projects the highest priority session and preserves pending state`() {
         with(desktop) {
             assertFalse(homeOtherSession().active)

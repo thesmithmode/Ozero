@@ -136,11 +136,16 @@ class DesktopBackupRestoreValidationTest {
             JSONArray(),
             JSONArray().put("CORE").put("CORE"),
             JSONArray().put("UNKNOWN"),
+            JSONArray().put(17),
             JSONArray().put("MASTER_DNS"),
             JSONArray().apply { repeat(BackupCategory.entries.size + 2) { put("CORE") } },
         )
         invalid.forEach { categories ->
-            assertThrows(IllegalArgumentException::class.java) { restore(10, categories) }
+            assertThrows(IOException::class.java) { restore(10, categories) }
+        }
+        val malformed = document(10, JSONArray().put("CORE")).put("categories", "CORE")
+        assertThrows(IOException::class.java) {
+            DesktopBackupArchive.decrypt(legacyArchive(malformed.toString(), 10, password), password)
         }
         val restored = restore(8, JSONArray().put("CORE").put("MASTER_DNS"))
         assertEquals(setOf(BackupCategory.CORE), restored.categories)

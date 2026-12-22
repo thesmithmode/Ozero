@@ -7,9 +7,12 @@ import java.util.concurrent.CompletionException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -34,6 +37,28 @@ internal class DesktopConnectActionsBoundaryTest : MainDesktopActionFixture() {
     private val fptnEntered = CountDownLatch(1)
     private val fptnRelease = CountDownLatch(1)
     private val urEntered = CountDownLatch(1)
+
+    @Test
+    fun `metadata publication rejects cancelled generations and never replaces another lookup`() = runBlocking {
+        val published = AtomicReference<Job?>(null)
+        var launched = 0
+        val stale = launch(start = CoroutineStart.LAZY) { launched++ }
+        assertFalse(publishDesktopIpLookup(stale, published, { false }, {}))
+        assertTrue(stale.isCancelled)
+        var current = true
+        val cancelledDuringPublication = launch(start = CoroutineStart.LAZY) { launched++ }
+        assertFalse(publishDesktopIpLookup(cancelledDuringPublication, published, { current }) { current = false })
+        assertTrue(cancelledDuringPublication.isCancelled)
+        assertNull(published.get())
+        val existing = launch(start = CoroutineStart.LAZY) { launched++ }
+        published.set(existing)
+        val competing = launch(start = CoroutineStart.LAZY) { launched++ }
+        assertFalse(publishDesktopIpLookup(competing, published, { true }, {}))
+        assertTrue(published.get() === existing)
+        assertTrue(competing.isCancelled)
+        assertEquals(0, launched)
+        existing.cancel()
+    }
 
     override fun createFptnConnection() = FptnDesktopConnection(resolveServerIpv4 = {
         fptnEntered.countDown()

@@ -51,7 +51,6 @@ internal object WindowsEgressGuard {
     private const val FWPM_SUBLAYER_FLAG_PERSISTENT = 1
     private const val FWPM_FILTER_FLAG_PERSISTENT = 1
     internal const val FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT = 8
-    private const val FWPM_FILTER_FLAG_DISABLED = 0x20
     private const val FWPM_SESSION_FLAG_DYNAMIC = 1
 
     private const val PROCESS_GUARD_MUTEX_NAME = "Global\\Ozero.FullTunnel.WfpGuard.v1"
@@ -247,11 +246,12 @@ internal object WindowsEgressGuard {
                         warpTelegramEndpoints,
                         luidFor,
                     )
-                    require(filters.size + 1 <= MAX_FILTERS) { "Windows WFP guard has too many filters" }
-                    val allKeys = filters.map { it.key.toString() } + markerFilterKey.toString()
+                    require(filters.isNotEmpty() && filters.size <= MAX_FILTERS) {
+                        "Windows WFP guard has an invalid number of filters"
+                    }
+                    val allKeys = filters.dropLast(1).map { it.key.toString() } + markerFilterKey.toString()
                     val recovery = RecoveryRecord(owner, allKeys, ownedRoutes).encode()
-                    val marker = markerFilter(recovery)
-                    engine.addFilters(filters + marker)
+                    engine.addFilters(attachRecoveryMarker(filters, recovery))
                 }
                 val removeFilters = {
                     openEngine().use { engine ->
@@ -705,19 +705,14 @@ internal object WindowsEgressGuard {
         interfaceLuidResolver,
     )
 
-    private fun markerFilter(recovery: String): FilterSpec = FilterSpec(
-        markerFilterKey.asUuid(),
-        layerOutboundV4,
-        "Ozero persistent full-tunnel guard recovery marker",
-        FWP_ACTION_BLOCK,
-        FWP_UINT8,
-        1,
-        FWPM_FILTER_FLAG_PERSISTENT or FWPM_FILTER_FLAG_DISABLED,
-        emptyList(),
-        descriptionOverride = RECOVERY_PREFIX + recovery,
-    )
-
-    internal fun markerFilterForTest(recovery: String): FilterSpec = markerFilter(recovery)
+    internal fun attachRecoveryMarker(filters: List<FilterSpec>, recovery: String): List<FilterSpec> {
+        require(filters.isNotEmpty()) { "Windows WFP guard needs a filter for recovery metadata" }
+        val marker = filters.last().copy(
+            key = markerFilterKey.asUuid(),
+            descriptionOverride = RECOVERY_PREFIX + recovery,
+        )
+        return filters.dropLast(1) + marker
+    }
 
     internal fun filterStructureForTest(
         spec: FilterSpec,

@@ -198,6 +198,35 @@ class RoutingConfigInspectorTest {
     }
 
     @Test
+    fun `process check keeps uncertainty from earlier selectors and AND OR conditions`() {
+        val domain = group("domain", RoutingGroupAction.Direct, RoutingGroupSources(domains = listOf("a.example")))
+        val process = group("process", RoutingGroupAction.Block, RoutingGroupSources(processNames = listOf("curl")))
+        val config = RoutingConfig(groups = listOf(domain, process), privateDirect = false)
+        assertEquals("domain", RoutingConfigInspector.checkProcess(config, "curl").uncertainGroup?.id)
+        assertEquals(
+            "process", RoutingConfigInspector.checkProcess(config.copy(groups = listOf(process)), "curl").group?.id,
+        )
+        val mixed = group(
+            "mixed", RoutingGroupAction.Direct,
+            RoutingGroupSources(domains = listOf("a.example"), processNames = listOf("curl")),
+        )
+        assertEquals(
+            "mixed", RoutingConfigInspector.checkProcess(config.copy(groups = listOf(mixed)), "curl").group?.id,
+        )
+        val all = mixed.copy(matchAll = true)
+        assertEquals(
+            "mixed", RoutingConfigInspector.checkProcess(config.copy(groups = listOf(all)), "curl").uncertainGroup?.id,
+        )
+        assertNull(RoutingConfigInspector.checkProcess(config.copy(groups = listOf(all)), "wget").uncertainGroup)
+        val paths = group("paths", RoutingGroupAction.Direct, RoutingGroupSources(processPaths = listOf("/bin/curl")))
+        assertEquals(
+            "paths",
+            RoutingConfigInspector.checkProcess(config.copy(groups = listOf(paths)), "curl").uncertainGroup?.id,
+        )
+        assertNull(RoutingConfigInspector.checkProcess(config.copy(groups = listOf(paths)), "wget").uncertainGroup)
+    }
+
+    @Test
     fun `unavailable matcher never matches`() {
         assertFalse(RuleSetDomainMatcher.Unavailable.matches("/x.srs", "a.example"))
     }

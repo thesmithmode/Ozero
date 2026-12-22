@@ -98,24 +98,32 @@ class AcceptanceContractTest(unittest.TestCase):
             "OZERO_INSTALLED_LINUX_VPN_STAGE=connect-failed secret=private",
         ))
         self.assertEqual(acceptance.lifecycle_failure_diagnostics(1, output),
-                         "exit=nonzero marker=missing stage=connect-failed")
+                         "exit=nonzero marker=missing stage=connect-failed code=unavailable")
         self.assertEqual(acceptance.lifecycle_failure_diagnostics(0, acceptance.replay.VPN_MARKER),
-                         "exit=zero marker=present stage=unavailable")
+                         "exit=zero marker=present stage=unavailable code=unavailable")
         self.assertEqual(acceptance.lifecycle_failure_diagnostics(1, "OZERO_INSTALLED_LINUX_VPN_STAGE=secret"),
-                         "exit=nonzero marker=missing stage=unavailable")
+                         "exit=nonzero marker=missing stage=unavailable code=unavailable")
         for category in ("links", "ipv4-routes", "ipv6-routes", "ipv4-rules", "ipv6-rules"):
             stage = f"network-mismatch-{category}"
             with self.subTest(stage=stage):
                 self.assertEqual(
                     acceptance.lifecycle_failure_diagnostics(1, f"OZERO_INSTALLED_LINUX_VPN_STAGE={stage}"),
-                    f"exit=nonzero marker=missing stage={stage}",
+                    f"exit=nonzero marker=missing stage={stage} code=unavailable",
                 )
                 self.assertEqual(
                     acceptance.lifecycle_failure_diagnostics(
                         1, f"OZERO_INSTALLED_LINUX_VPN_STAGE={stage} secret=private"
                     ),
-                    "exit=nonzero marker=missing stage=unavailable",
+                    "exit=nonzero marker=missing stage=unavailable code=unavailable",
                 )
+        self.assertEqual(
+            acceptance.lifecycle_failure_diagnostics(1, "OZERO_INSTALLED_VPN_CODE STATE_UNAVAILABLE"),
+            "exit=nonzero marker=missing stage=unavailable code=STATE_UNAVAILABLE",
+        )
+        self.assertEqual(
+            acceptance.lifecycle_failure_diagnostics(1, "OZERO_INSTALLED_VPN_CODE STATE_UNAVAILABLE secret=private"),
+            "exit=nonzero marker=missing stage=unavailable code=unavailable",
+        )
 
     def test_retry_failure_is_separate_from_refusal_evidence(self):
         owner = SimpleNamespace(pw_name="runner")

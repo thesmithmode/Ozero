@@ -140,6 +140,7 @@ private fun DesktopAppState.saveManualEngine(engineId: String?) = savePreference
 )
 
 internal fun DesktopAppState.saveIpv6Preference(enabled: Boolean) {
+    if (backupImportBlocked) return
     savePreferenceChange(
         userPreferences.copy(ipv6Enabled = enabled),
         "Не удалось сохранить настройку IPv6.",

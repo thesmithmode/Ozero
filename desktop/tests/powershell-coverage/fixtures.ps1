@@ -78,6 +78,7 @@ function global:Mock-Remove-Item($LiteralPath,[switch]$Recurse,[switch]$Force) {
     foreach ($path in $LiteralPath) {
         $leaf = Split-Path $path -Leaf
         $global:ozFake.log.Add("remove $leaf")
+        if ($leaf -eq $global:ozFake.failRemove) { throw 'partial cleanup failed' }
         $global:ozFake.paths[$leaf] = $false
     }
 }

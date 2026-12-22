@@ -111,7 +111,7 @@ class DesktopRuleSetStore(
         val fileName = remoteFileName(remote)
         val metadata = readState().optJSONObject(FILES)?.optJSONObject(fileName)
         if (metadata?.optString("url") != remote.url) return null
-        return validFile(cacheDirectory.resolve(fileName))
+        return remoteCachePath(fileName, metadata)
     }
 
     /** Time of the last refresh that downloaded at least one list, or null if none did (a failed refresh is retried). */
@@ -123,9 +123,9 @@ class DesktopRuleSetStore(
 
     /** Lists a refresh downloads: every packaged list plus any other list or remote URL used by [config]. */
     fun wanted(config: RoutingConfig): List<Pair<String, String>> {
-        val used = config.groups.flatMap { it.sources.ruleSets }.toSet()
+        val used = config.enabledGroups.flatMap { it.sources.ruleSets }.toSet()
         val catalog = RuleSetCatalog.entries.filter { it.bundled || it.id in used }.map { it.cacheFileName to it.url }
-        val remote = config.groups.flatMap { it.sources.remoteRuleSets }.distinctBy { it.id }.map {
+        val remote = config.enabledGroups.flatMap { it.sources.remoteRuleSets }.distinctBy { it.id }.map {
             remoteFileName(it) to
                 it.url
         }
@@ -178,7 +178,9 @@ class DesktopRuleSetStore(
             if (bytes.size > MAX_BYTES) throw IOException("список больше ${MAX_BYTES / 1024 / 1024} МБ")
             if (!isRuleSet(bytes)) throw IOException("файл не является списком правил sing-box")
             val sha256 = sha256(bytes)
-            val target = cacheDirectory.resolve(fileName)
+            val target = cacheDirectory.resolve(
+                if (fileName.startsWith("remote-")) versionedRemoteName(fileName, sha256) else fileName
+            )
             val previous = files.optJSONObject(fileName)
             val unchanged = previous?.optBoolean("validated", false) == true &&
                 previous.optString("sha256") == sha256 &&
@@ -233,8 +235,16 @@ class DesktopRuleSetStore(
         packaged: Path?,
         cacheMatchesSource: Boolean = true,
     ): RuleSetStatus {
-        val cached = if (cacheMatchesSource) validFile(cacheDirectory.resolve(fileName)) else null
         val meta = files.optJSONObject(fileName)
+        val cached = if (cacheMatchesSource) {
+            if (fileName.startsWith("remote-")) {
+                remoteCachePath(fileName, meta)
+            } else {
+                validFile(cacheDirectory.resolve(fileName))
+            }
+        } else {
+            null
+        }
         return when {
             cached != null -> RuleSetStatus(
                 fileName, title, RuleSetStatus.Source.CACHE,
@@ -246,6 +256,13 @@ class DesktopRuleSetStore(
                 RuleSetStatus(fileName, title, RuleSetStatus.Source.PACKAGE, null, Files.size(packaged), null)
             else -> RuleSetStatus(fileName, title, RuleSetStatus.Source.MISSING, null, null, null)
         }
+    }
+
+    private fun remoteCachePath(fileName: String, metadata: JSONObject?): String? {
+        val hash = metadata?.optString("sha256") ?: return null
+        if (!hash.matches(Regex("[0-9a-f]{64}"))) return null
+        return validRemoteFile(cacheDirectory.resolve(versionedRemoteName(fileName, hash)), metadata)
+            ?: validRemoteFile(cacheDirectory.resolve(fileName), metadata)
     }
 
     private fun readState(): JSONObject = try {
@@ -294,6 +311,9 @@ class DesktopRuleSetStore(
 
         fun remoteFileName(remote: RemoteRuleSet): String = "remote-${remote.id}.srs"
 
+        private fun versionedRemoteName(fileName: String, hash: String): String =
+            "${fileName.removeSuffix(".srs")}-$hash.srs"
+
         fun defaultBundledDirectory(osName: String = System.getProperty("os.name").orEmpty()): Path? =
             if (osName.startsWith("Linux", ignoreCase = true)) Path.of(LINUX_BUNDLED_DIRECTORY) else null
 
@@ -312,6 +332,17 @@ class DesktopRuleSetStore(
             }
         } catch (_: IOException) {
             null
+        }
+
+        private fun validRemoteFile(path: Path, metadata: JSONObject?): String? {
+            return try {
+                val valid = validFile(path) ?: return null
+                val expected = metadata?.optString("sha256")?.takeIf { it.isNotEmpty() } ?: return null
+                val bytes = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { it.readNBytes(MAX_BYTES + 1) }
+                valid.takeIf { bytes.size <= MAX_BYTES && sha256(bytes) == expected }
+            } catch (_: IOException) {
+                null
+            }
         }
 
         private fun sha256(bytes: ByteArray): String =

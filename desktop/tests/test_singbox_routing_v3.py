@@ -444,6 +444,27 @@ class MaterializeRuleSetsTest(unittest.TestCase):
         with self.assertRaises(OSError):
             os.fstat(opened[0])
 
+    def test_total_rule_set_limit_closes_previously_created_memfds(self):
+        first = self.cache / "first.srs"
+        second = self.cache / "second.srs"
+        first.write_bytes(b"SRS-1")
+        second.write_bytes(b"SRS-2")
+        created = []
+        create = os.memfd_create
+
+        def track(*args):
+            descriptor = create(*args)
+            created.append(descriptor)
+            return descriptor
+
+        with mock.patch.object(self.helper, "SINGBOX_MAX_RULE_SETS_TOTAL_BYTES", 9), \
+                mock.patch.object(self.helper.os, "memfd_create", side_effect=track), \
+                self.assertRaises(self.helper.HelperError):
+            self.helper.materialize_singbox_rule_sets(self.config_with(first, second), os.getuid())
+        self.assertEqual(1, len(created))
+        with self.assertRaises(OSError):
+            os.fstat(created[0])
+
     def test_sealing_failure_closes_all_opened_descriptors(self):
         first = self.cache / "first.srs"
         second = self.cache / "second.srs"

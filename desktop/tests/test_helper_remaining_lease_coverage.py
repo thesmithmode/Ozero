@@ -227,7 +227,7 @@ class HelperWarpLeaseCoverageTest(unittest.TestCase):
                 self.assertEqual((process, 12), result)
                 self.assertEqual("active", write.call_args.args[0]["phase"])
                 tun.assert_called_once_with("ozero0")
-                configure.assert_called_once_with("ozero0", self.request(egress_only)["profile"], process)
+                configure.assert_called_once_with("ozero0", self.request(egress_only)["profile"], process, None)
                 self.assertEqual(3, run_ip.call_count)
                 validate.assert_called_once_with("ozero0", allow_managed_vpn_handover=True, on_handoff=mock.ANY)
                 routes.assert_called_once()

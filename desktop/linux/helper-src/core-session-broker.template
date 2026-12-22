@@ -255,7 +255,7 @@ class SessionBroker:
             return "DEPENDENCY_MISSING", {"dependency": "network-manager"}
         if message == "resolvectl is unavailable":
             return "DEPENDENCY_MISSING", {"dependency": "systemd-resolved"}
-        if message == "nft is unavailable":
+        if message in ("nft is unavailable", "nft is unavailable; legacy DNS redirect cannot be inspected"):
             return "DEPENDENCY_MISSING", {"dependency": "nftables"}
         if message == "iproute2 is unavailable":
             return "DEPENDENCY_MISSING", {"dependency": "iproute2"}

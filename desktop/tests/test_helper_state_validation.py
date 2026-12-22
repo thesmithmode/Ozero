@@ -81,6 +81,11 @@ class HelperStateValidationTest(unittest.TestCase):
         )["dnsBackend"])
         self.assertEqual("active", active_result["phase"])
         self.assertEqual("tun0", active_result["handoffConnections"][0]["device"])
+        stopping = dict(state, phase="stopping", preserveOnConflict=False)
+        self.assertIs(False, self.helper.validate_warp_state(stopping, self.lease_id)["preserveOnConflict"])
+        for invalid in (dict(stopping, preserveOnConflict=1), dict(state, preserveOnConflict=True)):
+            with self.assertRaises(self.helper.HelperError):
+                self.helper.validate_warp_state(invalid, self.lease_id)
 
     def test_rejects_inconsistent_warp_lease_fields_and_route_progress(self):
         state = self.warp_state(self.warp_plan())
@@ -244,6 +249,11 @@ class HelperStateValidationTest(unittest.TestCase):
             "applied": [],
         }
         self.assertEqual([], self.helper.validate_route_state(state, self.lease_id)["handoffConnections"])
+        stopping = dict(state, phase="stopping", preserveOnConflict=False)
+        self.assertIs(False, self.helper.validate_route_state(stopping, self.lease_id)["preserveOnConflict"])
+        for invalid in (dict(stopping, preserveOnConflict=1), dict(state, preserveOnConflict=True)):
+            with self.assertRaises(self.helper.HelperError):
+                self.helper.validate_route_state(invalid, self.lease_id)
         self.assertIsNone(self.helper.validate_route_state(state, self.lease_id)["dnsBackend"])
         journaled = dict(state, dnsBackend="nftables", applied=expected[:])
         self.assertEqual("nftables", self.helper.validate_route_state(journaled, self.lease_id)["dnsBackend"])

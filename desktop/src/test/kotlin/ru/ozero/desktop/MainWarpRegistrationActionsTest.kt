@@ -32,6 +32,17 @@ internal class MainWarpRegistrationActionsTest : MainDesktopActionFixture() {
     private val starts = AtomicInteger()
 
     @Test
+    fun `attempt cancellation before registration publication prevents work`() = runBlocking {
+        val ran = AtomicBoolean(false)
+        val registration = async(start = CoroutineStart.LAZY) { ran.set(true) }
+        val published = AtomicReference<Job?>(null)
+        publishWarpRegistration(registration, AtomicBoolean(false), published) { true }
+        registration.join()
+        assertTrue(registration.isCancelled)
+        assertFalse(ran.get())
+    }
+
+    @Test
     fun `cancellation on either side of registration publication prevents registration`() = runBlocking {
         for (cancelBeforePublication in listOf(true, false)) {
             val cancelled = AtomicBoolean(false)

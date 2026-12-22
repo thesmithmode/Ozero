@@ -486,13 +486,20 @@ internal object DesktopBackupArchive {
             )
         }
         val categories = if (version == PARTIAL_VERSION || version == LOCAL_PROFILE_PARTIAL_VERSION) {
-            val names = root.getJSONArray("categories")
-            require(names.length() in 1..BackupCategory.entries.size + 1)
-            val requested = (0 until names.length()).map { names.getString(it) }
-            require(requested.distinct().size == requested.size)
-            require(requested.all { name -> name == "MASTER_DNS" || BackupCategory.entries.any { it.name == name } })
+            val names = root.optJSONArray("categories") ?: throw IOException("Backup categories are invalid")
+            val requested = (0 until names.length()).map { names.opt(it) }
+            val invalidCount = requested.size !in 1..BackupCategory.entries.size + 1
+            val invalidTypes = requested.any { it !is String }
+            val duplicateNames = requested.distinct().size != requested.size
+            val unknownNames = requested.any { name ->
+                name != "MASTER_DNS" && BackupCategory.entries.none { it.name == name }
+            }
+            val invalidShape = invalidCount || invalidTypes || duplicateNames
+            if (invalidShape || unknownNames) {
+                throw IOException("Backup categories are invalid")
+            }
             requested.mapNotNull { name -> BackupCategory.entries.firstOrNull { it.name == name } }.toSet()
-                .also { require(it.isNotEmpty()) }
+                .also { if (it.isEmpty()) throw IOException("Backup categories are invalid") }
         } else {
             BackupCategory.entries.toSet()
         }

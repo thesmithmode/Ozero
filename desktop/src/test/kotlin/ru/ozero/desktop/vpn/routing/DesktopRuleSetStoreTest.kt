@@ -60,6 +60,23 @@ class DesktopRuleSetStoreTest {
     }
 
     @Test
+    fun `scheduled refresh skips lists used only by disabled groups`() {
+        val downloads = mutableListOf<String>()
+        val store = store({ url, _ ->
+            downloads += url
+            "SRSdata".toByteArray()
+        })
+        val disabled = config.copy(groups = config.groups.map { it.copy(enabled = false) })
+
+        store.update(disabled)
+
+        assertFalse(downloads.contains(remote.url))
+        assertFalse(downloads.contains(checkNotNull(RuleSetCatalog.find("karing:geosite:malware")).url))
+        assertEquals(RuleSetCatalog.bundled.size, downloads.size)
+        assertTrue(store.status(disabled).any { it.title == remote.url && it.source == RuleSetStatus.Source.MISSING })
+    }
+
+    @Test
     fun `packaged lists are used until a refresh succeeds and cached lists win afterwards`() {
         val bundled = Files.createDirectories(root.resolve("pkg"))
         val telegram = RuleSetCatalog.find("geosite:telegram")!!
@@ -88,7 +105,7 @@ class DesktopRuleSetStoreTest {
         assertTrue(downloads.contains("https://example.com/mine.srs"))
         assertTrue(downloads.contains(RuleSetCatalog.find("karing:geosite:malware")!!.url))
         assertEquals(store.cacheDirectory.resolve(telegram.cacheFileName).toString(), store.catalogPath(telegram))
-        assertEquals(store.cacheDirectory.resolve("remote-mine.srs").toString(), store.remotePath(remote))
+        assertTrue(Files.isRegularFile(Path.of(checkNotNull(store.remotePath(remote)))))
         assertEquals(now, store.lastUpdate())
         assertFalse(store.isUpdateDue())
         now = now.plus(Duration.ofHours(25))
@@ -114,7 +131,7 @@ class DesktopRuleSetStoreTest {
             }
         })
         store.update(config)
-        val target = store.cacheDirectory.resolve("remote-mine.srs")
+        val target = Path.of(checkNotNull(store.remotePath(remote)))
         for (failure in listOf("io", "html", "huge", "arg")) {
             mode = failure
             val report = store.update(config)
@@ -131,7 +148,7 @@ class DesktopRuleSetStoreTest {
     fun `decoder rejection preserves the previous file and metadata and removes staging files`() {
         val initial = store({ _, _ -> "SRSold".toByteArray() })
         initial.updateMissingRemote(listOf(remote))
-        val target = initial.cacheDirectory.resolve("remote-mine.srs")
+        val target = Path.of(checkNotNull(initial.remotePath(remote)))
         val state = initial.cacheDirectory.resolve("state.json")
         val oldState = Files.readString(state)
         var closed = false
@@ -195,7 +212,7 @@ class DesktopRuleSetStoreTest {
         var bytes = Files.readAllBytes(compiled)
         val store = DesktopRuleSetStore(root.resolve("ozero/rulesets"), fetcher = { _, _ -> bytes })
         assertTrue(store.updateMissingRemote(listOf(remote)).failed.isEmpty())
-        val target = store.cacheDirectory.resolve("remote-mine.srs")
+        val target = Path.of(checkNotNull(store.remotePath(remote)))
         val previous = Files.readAllBytes(target)
         bytes = byteArrayOf('S'.code.toByte(), 'R'.code.toByte(), 'S'.code.toByte(), 0)
         assertTrue(store.updateMissingRemote(listOf(remote)).failed.containsKey("remote-mine.srs"))
@@ -223,7 +240,7 @@ class DesktopRuleSetStoreTest {
 
         store.update(configFor(oldRemote))
         val oldPath = store.remotePath(oldRemote)
-        assertEquals(store.cacheDirectory.resolve("remote-mine.srs").toString(), oldPath)
+        assertTrue(Files.isRegularFile(Path.of(checkNotNull(oldPath))))
         assertEquals(
             RuleSetStatus.Source.CACHE,
             store.status(configFor(oldRemote)).single { it.fileName == "remote-mine.srs" }.source,
@@ -243,11 +260,64 @@ class DesktopRuleSetStoreTest {
         content = "SRS-new"
         store.update(configFor(newRemote))
         assertNull(store.remotePath(oldRemote))
-        assertEquals(oldPath, store.remotePath(newRemote))
+        val newPath = checkNotNull(store.remotePath(newRemote))
+        assertTrue(newPath != oldPath)
         val updatedStatus = store.status(configFor(newRemote)).single { it.fileName == "remote-mine.srs" }
         assertEquals(RuleSetStatus.Source.CACHE, updatedStatus.source)
         assertEquals("https://example.com/new.srs", updatedStatus.title)
-        assertEquals("SRS-new", Files.readString(Path.of(checkNotNull(oldPath))))
+        assertEquals("SRS-new", Files.readString(Path.of(newPath)))
+        assertEquals("SRS-old", Files.readString(Path.of(checkNotNull(oldPath))))
+    }
+
+    @Test
+    fun `legacy remote cache remains usable until a new version is published`() {
+        var fail = false
+        val store = store({ _, _ -> if (fail) throw IOException("offline") else "SRS-old".toByteArray() })
+        store.updateMissingRemote(listOf(remote))
+        val versioned = Path.of(checkNotNull(store.remotePath(remote)))
+        val legacy = store.cacheDirectory.resolve("remote-mine.srs")
+        Files.move(versioned, legacy)
+        assertEquals(legacy.toString(), store.remotePath(remote))
+        fail = true
+        assertTrue(store.updateMissingRemote(listOf(remote)).failed.isNotEmpty())
+        assertEquals(legacy.toString(), store.remotePath(remote))
+        fail = false
+        store.updateMissingRemote(listOf(remote))
+        assertEquals(versioned.toString(), store.remotePath(remote))
+        assertEquals("SRS-old", Files.readString(legacy))
+    }
+
+    @Test
+    fun `an interrupted URL update keeps the prior cache and metadata consistent`() {
+        var content = "SRS-old"
+        val store = store({ _, _ -> content.toByteArray() })
+        val oldRemote = remote
+        val newRemote = remote.copy(url = "https://example.com/new.srs")
+        store.updateMissingRemote(listOf(oldRemote))
+        val oldPath = checkNotNull(store.remotePath(oldRemote))
+        val state = store.cacheDirectory.resolve("state.json")
+        val priorState = Files.readString(state)
+        content = "SRS-new"
+        store.updateMissingRemote(listOf(newRemote))
+        Files.writeString(state, priorState)
+
+        assertEquals(oldPath, store.remotePath(oldRemote))
+        assertEquals("SRS-old", Files.readString(Path.of(oldPath)))
+        assertNull(store.remotePath(newRemote))
+    }
+
+    @Test
+    fun `remote cache is rejected when file replacement precedes metadata publication`() {
+        val store = store({ _, _ -> "SRS-old".toByteArray() })
+        store.update(config)
+        val target = Path.of(checkNotNull(store.remotePath(remote)))
+        Files.writeString(target, "SRS-new")
+
+        assertNull(store.remotePath(remote))
+        assertEquals(RuleSetStatus.Source.MISSING, store.status(config).last().source)
+
+        store.updateMissingRemote(listOf(remote))
+        assertEquals("SRS-old", Files.readString(Path.of(checkNotNull(store.remotePath(remote)))))
     }
 
     @Test
@@ -271,7 +341,7 @@ class DesktopRuleSetStoreTest {
     fun `unchanged downloads do not rewrite files and corrupt files are ignored`() {
         val store = store({ _, _ -> "SRSsame".toByteArray() })
         store.update(config)
-        val target = store.cacheDirectory.resolve("remote-mine.srs")
+        val target = Path.of(checkNotNull(store.remotePath(remote)))
         val before = Files.getLastModifiedTime(target)
         Thread.sleep(20)
         store.update(config)

@@ -86,6 +86,7 @@ class HandoverRollbackTest(unittest.TestCase):
             remove.assert_not_called()
             helper.rollback_routes(state)
             self.assertEqual(2, restore.call_count)
+            self.assertEqual([False, False], [call.kwargs["preserve_on_conflict"] for call in restore.call_args_list])
             dns.assert_called_once_with("ozero-sbox", "resolved", 42, "lease")
             route.assert_called_once()
             remove.assert_called_once_with("lease")

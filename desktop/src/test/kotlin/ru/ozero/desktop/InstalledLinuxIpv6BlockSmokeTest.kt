@@ -64,7 +64,9 @@ class InstalledLinuxIpv6BlockSmokeTest {
             return witness + if (fault == phase) 1 else 0
         }
 
-        override fun physicalPath() { physicalPaths++ }
+        override fun physicalPath() {
+            physicalPaths++
+        }
 
         override fun request(address: String, port: Int): String {
             if (address == "203.0.113.7") return if (fault == "ipv4") "wrong" else "policy-ipv4"
@@ -101,7 +103,9 @@ class InstalledLinuxIpv6BlockSmokeTest {
 
         override fun ipv4Route() = Unit
         override fun ipv6RouteBlocked() = fault != "ipv6 route"
-        override fun requireBlocked() { check(fault != "blocked tcp") }
+        override fun requireBlocked() {
+            check(fault != "blocked tcp")
+        }
         override fun disconnect(): Boolean {
             disconnects++
             active = false

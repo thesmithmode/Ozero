@@ -7,6 +7,7 @@ import java.io.InputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onEach
@@ -46,6 +47,14 @@ class DesktopVpnNetworkChangesTest {
         }.toList()
         assertEquals(3, events.size)
         assertEquals(2, polls)
+    }
+
+    @Test
+    fun `polling continues after the last native network notification`() = runBlocking {
+        val events = DesktopVpnNetworkChanges.withSafetyPolling(flowOf(Unit), flowOf(false)).toList()
+        assertEquals(setOf(true, false), events.toSet())
+        assertEquals(2, events.size)
+        assertEquals(listOf(false), DesktopVpnNetworkChanges.withSafetyPolling(emptyFlow(), flowOf(false)).toList())
     }
 
     @Test

@@ -68,4 +68,19 @@ class DesktopTakeoverOwnerRevalidationTest {
             assertFalse(isCurrentTakeoverOwner("policy:opera", session, null, { session }, { snapshot }))
         }
     }
+
+    @Test
+    fun `unverified policy needs a verified session or matching startup baseline`() {
+        val unverified = verified.copy(state = State.ACTIVE_UNVERIFIED)
+        val baseline = DesktopTakeoverBaseline("policy:opera", session, emptySet())
+        fun check(verifiedSession: PolicySession?, currentBaseline: DesktopTakeoverBaseline?) =
+            isCurrentTakeoverOwner(
+                "policy:opera", session, null, { session }, { unverified }, verifiedSession, currentBaseline,
+            )
+        assertFalse(check(null, null))
+        assertFalse(check(replacement, null))
+        assertTrue(check(session, null))
+        assertTrue(check(null, baseline))
+        assertFalse(check(null, DesktopTakeoverBaseline("policy:opera", replacement, emptySet())))
+    }
 }

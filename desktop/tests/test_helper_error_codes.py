@@ -63,6 +63,10 @@ class HelperFailureCodeTest(unittest.TestCase):
     def test_dns_redirect_failure_has_its_own_code(self):
         self.assertEqual(("DNS_REDIRECT_FAILED", {}), self.payload(helper.DnsRedirectError("nft exited")))
 
+    def test_missing_nft_during_legacy_inspection_has_dependency_code(self):
+        failure = helper.MissingHelperDependency("nft is unavailable; legacy DNS redirect cannot be inspected")
+        self.assertEqual(("DEPENDENCY_MISSING", {"dependency": "nftables"}), self.payload(failure))
+
     def test_non_helper_failures_stay_generic(self):
         self.assertEqual(("HELPER_FAILED", {}), self.payload(ValueError("A network operation failed")))
 

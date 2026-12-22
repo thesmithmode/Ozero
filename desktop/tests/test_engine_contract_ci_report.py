@@ -93,7 +93,7 @@ class EngineContractCiReportTest(unittest.TestCase):
             with tarfile.open(archive, "w") as tar:
                 for name, data in (
                     ("desktop/build/jacoco/linux-origin.txt", f"123 {sha}\n".encode()),
-                    ("desktop/build/jacoco/linux-completed.txt", b"linux\n"),
+                    ("desktop/build/jacoco/linux-tests-completed.txt", b"linux\n"),
                     ("desktop/build/test-results/test/TEST-example.xml", b"<testsuite/>"),
                 ):
                     member = tarfile.TarInfo(name)

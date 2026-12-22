@@ -287,7 +287,7 @@ private fun DesktopAppState.startUrnetworkEngine(
                     ipv6Enabled = ipv6Enabled,
                 )
                 prepared = true
-                urNetworkSnapshot = urNetworkConnection.snapshot()
+                refreshUrNetworkSnapshot()
                 target.exitSignal()?.whenComplete { failure, _ ->
                     if (failure != null) {
                         SwingUtilities.invokeLater {
@@ -305,7 +305,7 @@ private fun DesktopAppState.startUrnetworkEngine(
                         try {
                             urNetworkConnection.disconnect()
                         } finally {
-                            urNetworkSnapshot = urNetworkConnection.snapshot()
+                            refreshUrNetworkSnapshot()
                         }
                     },
                 )
@@ -316,7 +316,7 @@ private fun DesktopAppState.startUrnetworkEngine(
                 } else {
                     urNetworkConnection.startupCleanupComplete()
                 }
-                urNetworkSnapshot = urNetworkConnection.snapshot()
+                refreshUrNetworkSnapshot()
                 CompletableFuture.completedFuture(
                     if (cancellation?.isCancelled == true && cleaned) {
                         DesktopEngineStartOutcome.Cancelled
@@ -334,6 +334,15 @@ private fun DesktopAppState.startUrnetworkEngine(
     }.thenCompose { it }
 }
 
+private fun DesktopAppState.refreshUrNetworkSnapshot() {
+    SwingUtilities.invokeLater { urNetworkSnapshot = urNetworkConnection.snapshot() }
+}
+
+internal fun missingEgressTargetOutcome(engine: String, cleanup: () -> Boolean): DesktopEngineStartOutcome.Failed {
+    val cleaned = runCatching { cleanup() }.getOrDefault(false)
+    return DesktopEngineStartOutcome.Failed(cleaned, "$engine egress target is not ready.")
+}
+
 private fun DesktopAppState.startWarpEngine(
     consentHandover: Boolean,
     warpProfileForAttempt: DesktopWarpProfileSlot?,
@@ -348,16 +357,16 @@ private fun DesktopAppState.startWarpEngine(
             slot.name,
             consentHandover = consentHandover,
             ipv6Enabled = userPreferences.ipv6Enabled,
-        ).thenCompose { result ->
+        ).thenComposeAsync { result ->
             when (result) {
                 DesktopWarpConnection.StartupAttemptResult.Active -> {
                     val target = warpConnection.egressTarget()
                     if (target == null) {
                         CompletableFuture.completedFuture(
-                            DesktopEngineStartOutcome.Failed(
-                                false,
-                                "WARP egress interface is not ready; cleanup is retained.",
-                            ),
+                            missingEgressTargetOutcome("WARP") {
+                                warpConnection.closeEgressSession()
+                                true
+                            },
                         )
                     } else {
                         val policyTarget = PolicyTunTargetBridge.fromWarp(
@@ -420,10 +429,7 @@ private fun DesktopAppState.startFptnEngine(
                     val target = fptnConnection.activeEgressTarget()
                     if (target == null) {
                         CompletableFuture.completedFuture(
-                            DesktopEngineStartOutcome.Failed(
-                                false,
-                                "FPTN egress target is not ready; cleanup is retained.",
-                            ),
+                            missingEgressTargetOutcome("FPTN") { fptnConnection.disconnectAndWait() },
                         )
                     } else {
                         val policyTarget = PolicyTunTargetBridge.fromFptn(

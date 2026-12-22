@@ -256,6 +256,18 @@ class HelperRuntimePreflightTest(unittest.TestCase):
         with mock.patch.object(helper, "STOP_REQUESTED", True), \
                 self.assertRaisesRegex(helper.HelperError, "startup was interrupted"):
             helper.configure_awg("awg0", "profile", running)
+        cancelled = mock.Mock()
+        cancelled.is_set.return_value = True
+        with mock.patch.object(helper, "STOP_REQUESTED", False), \
+                mock.patch.object(helper.subprocess, "run") as run, \
+                self.assertRaisesRegex(helper.HelperError, "startup was interrupted"):
+            helper.configure_awg("awg0", "profile", running, cancelled)
+        run.assert_not_called()
+        cancelled.is_set.side_effect = [False, True]
+        with mock.patch.object(helper, "STOP_REQUESTED", False), \
+                mock.patch.object(helper.subprocess, "run", return_value=success), \
+                self.assertRaisesRegex(helper.HelperError, "startup was interrupted"):
+            helper.configure_awg("awg0", "profile", running, cancelled)
         exited = mock.Mock()
         exited.poll.return_value = 1
         with mock.patch.object(helper, "STOP_REQUESTED", False), \

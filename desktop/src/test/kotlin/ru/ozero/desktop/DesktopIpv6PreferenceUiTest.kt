@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -63,5 +64,41 @@ class DesktopIpv6PreferenceUiTest {
             assertEquals(listOf(false, true), toggledValues)
             assertEquals(true, savedPreference)
         }
+    }
+
+    @Test
+    fun `IPv6 control stays fixed while VPN is active and unlocks after disconnect`() = runComposeUiTest {
+        var active by mutableStateOf(true)
+        var enabled by mutableStateOf(true)
+        setContent {
+            SettingsPage(
+                scrollState = rememberScrollState(),
+                appearance = DesktopSettingsAppearance(),
+                manualEngineId = null,
+                onManualEngineSelect = {},
+                autoStartEnabled = false,
+                autoStartUnavailableReason = null,
+                autoStartError = null,
+                onAutoStartToggle = {},
+                networkSettings = DesktopNetworkSettings(
+                    ipv6 = DesktopIpv6Settings(
+                        enabled = enabled,
+                        available = true,
+                        onToggle = { enabled = it },
+                        editable = !active,
+                    ),
+                    dnsPresetId = "google",
+                ),
+                preferencesError = null,
+                onOpenServers = {},
+                onOpenSplitTunnel = {},
+                onNavigate = {},
+            )
+        }
+        val toggle = onNodeWithTag("desktop-ipv6-toggle").performScrollTo()
+        toggle.assertIsOn().assertIsNotEnabled()
+        onNodeWithText("Отключите VPN, чтобы изменить настройку IPv6.").assertExists()
+        runOnIdle { active = false }
+        toggle.assertIsEnabled().performClick().assertIsOff()
     }
 }

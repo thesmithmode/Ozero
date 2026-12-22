@@ -58,5 +58,4 @@ class ConfigBuilderLocalSocksBridgeTest {
             assertEquals(port, config.getJSONArray("inbounds").getJSONObject(0).getInt("listen_port"))
         }
     }
-
 }

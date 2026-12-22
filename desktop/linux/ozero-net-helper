@@ -1901,6 +1901,13 @@ def planned_tgwss_route_operations(interface_name):
 
 
 def validate_route_state(value, lease_id):
+    if isinstance(value, dict) and "preserveOnConflict" in value:
+        preserve = value["preserveOnConflict"]
+        if type(preserve) is not bool or value.get("phase") != "stopping":
+            raise HelperError("The route lease state is invalid")
+        state = validate_route_state({key: item for key, item in value.items() if key != "preserveOnConflict"}, lease_id)
+        state["preserveOnConflict"] = preserve
+        return state
     if isinstance(value, dict) and "linkIndex" in value:
         index = value["linkIndex"]
         if type(index) is not int or not 0 < index <= 2147483647:
@@ -2131,6 +2138,13 @@ def validate_hev_state(value, lease_id):
 
 
 def validate_warp_state(value, lease_id):
+    if isinstance(value, dict) and "preserveOnConflict" in value:
+        preserve = value["preserveOnConflict"]
+        if type(preserve) is not bool or value.get("phase") != "stopping":
+            raise HelperError("The WARP lease state is invalid")
+        state = validate_warp_state({key: item for key, item in value.items() if key != "preserveOnConflict"}, lease_id)
+        state["preserveOnConflict"] = preserve
+        return state
     if isinstance(value, dict) and "linkIndex" in value:
         index = value["linkIndex"]
         if type(index) is not int or not 0 < index <= 2147483647:
@@ -4942,7 +4956,8 @@ def start_singbox_tun(lease_id, uid, gid, request):
 
 
 def rollback_routes(state):
-    preserve_on_conflict = state.get("phase") != "active"
+    preserve_on_conflict = state.get("preserveOnConflict", state.get("phase") != "active")
+    state["preserveOnConflict"] = preserve_on_conflict
     state["phase"] = "stopping"
     write_state(state)
     while state["applied"]:
@@ -5413,7 +5428,8 @@ def remove_awg_socket(interface_name):
 
 
 def cleanup_warp_state(state):
-    preserve_on_conflict = state.get("phase") in {"starting", "stopping", "failed"}
+    preserve_on_conflict = state.get("preserveOnConflict", state.get("phase") != "active")
+    state["preserveOnConflict"] = preserve_on_conflict
     state["phase"] = "stopping"
     write_state(state)
     # Stop the tunnel while its policy routes still point at the TUN interface. Removing
@@ -5492,11 +5508,11 @@ def start_warp_process(uid, gid, interface_name, tun_descriptor, uapi_listener):
     return process, start_ticks
 
 
-def configure_awg(interface_name, runtime_profile, process):
+def configure_awg(interface_name, runtime_profile, process, cancel_event=None):
     deadline = time.monotonic() + AWG_STARTUP_TIMEOUT_SECONDS
     last_error = ""
     while time.monotonic() < deadline:
-        if STOP_REQUESTED:
+        if STOP_REQUESTED or (cancel_event is not None and cancel_event.is_set()):
             raise HelperError("AmneziaWG startup was interrupted")
         if process.poll() is not None:
             detail = engine_log_detail(process)
@@ -5516,10 +5532,15 @@ def configure_awg(interface_name, runtime_profile, process):
         except (OSError, subprocess.TimeoutExpired):
             result = None
         if result is not None and result.returncode == 0:
+            if STOP_REQUESTED or (cancel_event is not None and cancel_event.is_set()):
+                raise HelperError("AmneziaWG startup was interrupted")
             return
         if result is not None and isinstance(getattr(result, "stderr", None), bytes):
             last_error = " ".join(result.stderr[:512].decode("utf-8", "replace").split())[:160]
-        time.sleep(0.1)
+        if cancel_event is None:
+            time.sleep(0.1)
+        else:
+            cancel_event.wait(0.1)
     raise HelperError("The AmneziaWG UAPI did not become ready" + (": awg setconf: " + last_error if last_error else ""))
 
 
@@ -5637,7 +5658,7 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
         if not wait_for_warp_process_privileges(process, start_ticks, uid, gid, cancel_event):
             raise HelperError("AmneziaWG startup could not be verified")
 
-        configure_awg(interface_name, request["profile"], process)
+        configure_awg(interface_name, request["profile"], process, cancel_event)
         run_ip(["link", "set", "dev", interface_name, "mtu", str(plan["mtu"])])
         for address in plan["addresses"]:
             run_ip(["address", "add", address, "dev", interface_name])
@@ -7124,6 +7145,7 @@ SINGBOX_USER_RULE_SET_SUFFIX = "/ozero/rulesets"
 SINGBOX_RULE_SET_FILE_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._!@-]{0,126}\.srs")
 SINGBOX_MAX_RULE_SETS = 128
 SINGBOX_MAX_RULE_SET_BYTES = 32 * 1024 * 1024
+SINGBOX_MAX_RULE_SETS_TOTAL_BYTES = 128 * 1024 * 1024
 SINGBOX_BRIDGE_ENGINE_MODES = {"warp", "fptn-tun", "urnetwork-tun"}
 
 
@@ -7306,6 +7328,7 @@ def materialize_singbox_rule_sets(config_json, uid):
     config = json.loads(config_json)
     rule_sets = config.get("route", {}).get("rule_set", [])
     descriptors = []
+    total_bytes = 0
     try:
         for rule_set in rule_sets:
             path = rule_set["path"]
@@ -7319,17 +7342,20 @@ def materialize_singbox_rule_sets(config_json, uid):
                 status = os.fstat(source)
                 if not stat.S_ISREG(status.st_mode) or status.st_uid != uid:
                     raise HelperError("A cached sing-box rule-set is not a file of this user")
-                if status.st_size > SINGBOX_MAX_RULE_SET_BYTES:
+                limit = min(SINGBOX_MAX_RULE_SET_BYTES, SINGBOX_MAX_RULE_SETS_TOTAL_BYTES - total_bytes)
+                if status.st_size > limit:
                     raise HelperError("A cached sing-box rule-set exceeds the size limit")
-                data = os.read(source, SINGBOX_MAX_RULE_SET_BYTES + 1)
-                chunk = data
-                while chunk and len(data) <= SINGBOX_MAX_RULE_SET_BYTES:
-                    chunk = os.read(source, SINGBOX_MAX_RULE_SET_BYTES + 1 - len(data))
-                    data += chunk
+                data = bytearray()
+                while len(data) <= limit:
+                    chunk = os.read(source, min(65536, limit + 1 - len(data)))
+                    if not chunk:
+                        break
+                    data.extend(chunk)
             finally:
                 os.close(source)
-            if len(data) > SINGBOX_MAX_RULE_SET_BYTES or not data.startswith(b"SRS"):
+            if len(data) > limit or not data.startswith(b"SRS"):
                 raise HelperError("A cached sing-box rule-set is invalid")
+            total_bytes += len(data)
             descriptor = os.memfd_create("ozero-singbox-rule-set", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
             descriptors.append(descriptor)
             view = memoryview(data)
@@ -7876,7 +7902,7 @@ class SessionBroker:
             return "DEPENDENCY_MISSING", {"dependency": "network-manager"}
         if message == "resolvectl is unavailable":
             return "DEPENDENCY_MISSING", {"dependency": "systemd-resolved"}
-        if message == "nft is unavailable":
+        if message in ("nft is unavailable", "nft is unavailable; legacy DNS redirect cannot be inspected"):
             return "DEPENDENCY_MISSING", {"dependency": "nftables"}
         if message == "iproute2 is unavailable":
             return "DEPENDENCY_MISSING", {"dependency": "iproute2"}

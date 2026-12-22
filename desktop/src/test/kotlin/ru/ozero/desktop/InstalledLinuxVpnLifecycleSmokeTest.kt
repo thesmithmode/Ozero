@@ -28,6 +28,10 @@ class InstalledLinuxVpnLifecycleSmokeTest {
             "OZERO_INSTALLED_VPN_CODE ROUTING_POLICY_UNVERIFIED",
             InstalledLinuxVpnLifecycleSmoke.typedFailureCodeMarker(failure),
         )
+        assertEquals(
+            "OZERO_INSTALLED_VPN_CODE STATE_UNAVAILABLE",
+            InstalledLinuxVpnLifecycleSmoke.typedFailureCodeMarker(failure.copy(errorCode = "STATE_UNAVAILABLE")),
+        )
         assertNull(
             InstalledLinuxVpnLifecycleSmoke.typedFailureCodeMarker(
                 failure.copy(errorCode = "secret-token-value"),

@@ -147,6 +147,33 @@ class KaringHandoverRevalidationMatrixTest {
     }
 
     @Test
+    fun `retry cancelled before startup restores disconnected owner`() = runBlocking {
+        var routePresent = true
+        var attempts = 0
+        val commands = mutableListOf<Boolean>()
+        val handover = KaringHandover(
+            linuxPreflight = null,
+            snapshot = { if (routePresent) setOf(route) else emptySet() },
+            send = { connect ->
+                commands += connect
+                routePresent = connect
+                true
+            },
+            windows = { false },
+            pause = {},
+            restorePause = {},
+        )
+
+        val result = handover.start(true, true, retryCancelledWithoutStart = { true }) {
+            if (attempts++ == 0) conflict else DesktopEngineStartOutcome.Cancelled
+        }
+        assertEquals(DesktopEngineStartOutcome.Cancelled, result)
+        assertEquals(2, attempts)
+        assertEquals(listOf(false, true), commands)
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+    }
+
+    @Test
     fun `cancelled or rejected retry cannot reconnect while cleanup is unknown`() = runBlocking {
         for (retry in listOf(DesktopEngineStartOutcome.Cancelled, DesktopEngineStartOutcome.Rejected)) {
             var routePresent = true

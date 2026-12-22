@@ -37,6 +37,8 @@ internal const val KARING_DISPATCH_FAILURE_MESSAGE =
 internal const val KARING_DISCONNECT_TIMEOUT_MESSAGE =
     "Не удалось подтвердить отключение VPN Karing. Проверьте System Scheme Call и ассоциацию karing://."
 
+private fun isLocalWindowsPath(path: String): Boolean = Regex("""^[A-Za-z]:[\\/].+""").matches(path)
+
 internal object KaringScheme {
     private const val DISCONNECT = "karing://disconnect?background=true"
     private const val CONNECT = "karing://connect?background=true"
@@ -172,9 +174,6 @@ internal object KaringScheme {
             null
         }
     }
-
-    private fun isLocalWindowsPath(path: String): Boolean =
-        Regex("""^[A-Za-z]:[\\/].+""").matches(path)
 
     internal fun matchesWindowsProcess(expected: Path, command: () -> String?): Boolean = runCatching {
         val path = command() ?: return@runCatching false
@@ -423,6 +422,7 @@ internal class KaringHandover(
         onHandoverReleased: () -> Unit = {},
         validateBeforeHandover: () -> String? = { null },
         expectedRoute: DesktopVpnRouteOwner? = null,
+        retryCancelledWithoutStart: () -> Boolean = { false },
         start: suspend () -> DesktopEngineStartOutcome,
     ): DesktopEngineStartOutcome {
         startGuard(isCancelled)?.let { return it }
@@ -452,7 +452,7 @@ internal class KaringHandover(
         if (blocked != null) return blocked
         return performHandover(
             failure, preflightObserved, preflightOwner, isCancelled, onRestoreFailed, onStarting,
-            onHandoverReleased, validateBeforeHandover, start,
+            onHandoverReleased, validateBeforeHandover, retryCancelledWithoutStart, start,
         )
     }
 
@@ -559,6 +559,7 @@ internal class KaringHandover(
         onStarting: () -> Unit,
         onHandoverReleased: () -> Unit,
         validateBeforeHandover: () -> String?,
+        retryCancelledWithoutStart: () -> Boolean,
         start: suspend () -> DesktopEngineStartOutcome,
     ): DesktopEngineStartOutcome {
         val job = currentCoroutineContext()[Job] ?: return failure
@@ -590,7 +591,7 @@ internal class KaringHandover(
                 failure, progress, isCancelled, onStarting, onHandoverReleased, validateBeforeHandover, start,
             )
         } finally {
-            releaseHandover(job, progress, failure, onRestoreFailed)
+            releaseHandover(job, progress, failure, onRestoreFailed, retryCancelledWithoutStart)
         }
     }
 
@@ -634,6 +635,7 @@ internal class KaringHandover(
         progress: HandoverProgress,
         failure: DesktopEngineStartOutcome.Failed,
         onRestoreFailed: () -> Unit,
+        retryCancelledWithoutStart: () -> Boolean,
     ) {
         if (progress.retryResult == DesktopEngineStartOutcome.Started) return
         if (!progress.dispatched) {
@@ -641,7 +643,8 @@ internal class KaringHandover(
             return
         }
         val cleaned = !progress.retryInvoked ||
-            (progress.retryResult as? DesktopEngineStartOutcome.Failed)?.cleanupComplete == true
+            (progress.retryResult as? DesktopEngineStartOutcome.Failed)?.cleanupComplete == true ||
+            (progress.retryResult == DesktopEngineStartOutcome.Cancelled && retryCancelledWithoutStart())
         val pending = failure.conflictInterface.takeIf { !progress.retryInvoked }
         if (finishOwned(job, false, cleaned, pending) == KaringRestoreResult.FAILED) onRestoreFailed()
     }
@@ -781,6 +784,7 @@ internal suspend fun startWithKaringHandover(
     onHandoverReleased: () -> Unit = {},
     validateBeforeHandover: () -> String? = { null },
     expectedRoute: DesktopVpnRouteOwner? = null,
+    retryCancelledWithoutStart: () -> Boolean = { false },
     start: suspend () -> DesktopEngineStartOutcome,
 ): DesktopEngineStartOutcome {
     val attempt = KaringCancellationRegistry.Attempt(engineId)
@@ -795,6 +799,7 @@ internal suspend fun startWithKaringHandover(
             onHandoverReleased = onHandoverReleased,
             validateBeforeHandover = validateBeforeHandover,
             expectedRoute = expectedRoute,
+            retryCancelledWithoutStart = retryCancelledWithoutStart,
             start = start,
         )
     } finally {

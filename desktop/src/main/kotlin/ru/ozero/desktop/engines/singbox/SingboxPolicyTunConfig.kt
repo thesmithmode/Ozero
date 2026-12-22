@@ -927,6 +927,7 @@ private fun requirePolicyDnsHijack(rules: JSONArray?) {
             port?.length() == 2 &&
             port.optString("action") == "hijack-dns" &&
             ports?.length() == 1 &&
-            (ports.opt(0) as? Number)?.exactSingboxInt() == 53,
+            (ports.opt(0) as? Number)?.toString()?.toBigDecimalOrNull()?.compareTo(java.math.BigDecimal.valueOf(53)) ==
+            0,
     ) { "Policy DNS interception must precede all routing rules." }
 }

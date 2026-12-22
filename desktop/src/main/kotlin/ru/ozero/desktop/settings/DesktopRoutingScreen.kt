@@ -105,6 +105,11 @@ internal fun desktopEngineLabel(id: String): String = when (id) {
 }
 
 internal fun routingCheckMessage(result: RoutingCheckResult, config: RoutingConfig? = null): String {
+    result.uncertainGroup?.let { group ->
+        val index = config?.groups?.indexOfFirst { it.id == group.id } ?: -1
+        val label = if (index >= 0) "Группа ${index + 1}: ${group.name}" else "Группа «${group.name}»"
+        return "$label. Результат не определён по одному процессу. Нужны данные о соединении."
+    }
     val target = routingActionLabel(result.action)
     val head =
         result.group?.let { "Группа «${it.name}» → $target" }

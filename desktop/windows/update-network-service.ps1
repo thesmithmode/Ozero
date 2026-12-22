@@ -26,19 +26,26 @@ $target = Join-Path $env:ProgramFiles 'Ozero'
 if (-not (Test-Path -LiteralPath (Join-Path $target 'Ozero.exe') -PathType Leaf)) {
     throw 'The installed Ozero service runtime is missing.'
 }
-$service = Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop
-if ($service.Status -ne 'Stopped') {
-    Stop-OzeroService -Name 'OzeroNetworkBroker'
-}
 $staged = Join-Path $env:ProgramFiles 'Ozero.update-staged'
 $backup = Join-Path $env:ProgramFiles 'Ozero.update-backup'
-Remove-Item -LiteralPath $staged, $backup -Recurse -Force -ErrorAction SilentlyContinue
+if (Test-Path -LiteralPath $backup) {
+    throw 'A previous service update backup exists; resolve it before retrying.'
+}
+if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $staged | Out-Null
+$targetMoved = $false
+$serviceStopped = $false
 try {
     Get-ChildItem -LiteralPath $packageRoot -Force | Copy-Item -Destination $staged -Recurse -Force
     Set-OzeroInstallAcl -InstallDirectory $staged
     Test-OzeroPackage -Root $staged -ExpectedManifestSha256 $ExpectedPackageManifestSha256 -ExpectedThumbprint $ExpectedThumbprint
+    $service = Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop
+    if ($service.Status -ne 'Stopped') {
+        Stop-OzeroService -Name 'OzeroNetworkBroker'
+        $serviceStopped = $true
+    }
     Move-Item -LiteralPath $target -Destination $backup
+    $targetMoved = $true
     Move-Item -LiteralPath $staged -Destination $target
     & sc.exe sdset OzeroNetworkBroker 'D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x5;;;AU)' | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not restrict service control to LocalSystem and Administrators.' }
@@ -50,15 +57,16 @@ try {
         -ExpectedStatus 'Running' `
         -TimeoutSeconds 60 `
         -ExpectedImagePath (Join-Path $target 'Ozero.exe') | Out-Null
-    Remove-Item -LiteralPath $backup -Recurse -Force
 } catch {
-    if (Test-Path -LiteralPath $backup) {
-        Stop-Service -Name 'OzeroNetworkBroker' -Force -ErrorAction SilentlyContinue
+    if ($targetMoved) {
+        Stop-OzeroService -Name 'OzeroNetworkBroker'
         if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
         Move-Item -LiteralPath $backup -Destination $target
     }
-    Start-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue
+    if ($targetMoved -or $serviceStopped) { Start-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue }
     throw
 } finally {
     Remove-Item -LiteralPath $staged -Recurse -Force -ErrorAction SilentlyContinue
 }
+# A cleanup failure must never roll back a running, verified installation.
+Remove-Item -LiteralPath $backup -Recurse -Force

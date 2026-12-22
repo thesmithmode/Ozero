@@ -355,7 +355,8 @@ def start_singbox_tun(lease_id, uid, gid, request):
 
 
 def rollback_routes(state):
-    preserve_on_conflict = state.get("phase") != "active"
+    preserve_on_conflict = state.get("preserveOnConflict", state.get("phase") != "active")
+    state["preserveOnConflict"] = preserve_on_conflict
     state["phase"] = "stopping"
     write_state(state)
     while state["applied"]:

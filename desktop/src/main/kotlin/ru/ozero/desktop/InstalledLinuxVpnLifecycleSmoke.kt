@@ -112,18 +112,7 @@ internal object InstalledLinuxVpnLifecycleSmoke {
                 reportStage("connect-started")
                 val outcome = session.connect()
                 if (outcome != DesktopEngineStartOutcome.Started) {
-                    typedFailureCodeMarker(outcome)?.let(::println)
-                    System.out.flush()
-                    reportStage("connect-failed")
-                    if (session.awaitHelperDiagnostic()) {
-                        reportStage("helper-diagnostic-captured")
-                    } else {
-                        reportStage("helper-diagnostic-unavailable")
-                    }
-                    throw IllegalStateException(
-                        "Installed app did not complete its normal VPN connect path: $outcome",
-                        session.snapshot().diagnosticFailure,
-                    )
+                    failConnection(outcome, session)
                 }
                 connected = true
                 reportStage("connect-completed")
@@ -332,19 +321,34 @@ internal object InstalledLinuxVpnLifecycleSmoke {
         }
     }
 
-    private fun reportStage(stage: String) {
-        println("OZERO_INSTALLED_LINUX_VPN_STAGE=$stage")
+    private fun failConnection(outcome: DesktopEngineStartOutcome, session: LifecycleSession): Nothing {
+        typedFailureCodeMarker(outcome)?.let(::println)
         System.out.flush()
-    }
-
-    private fun reportNetworkMismatch(before: List<String>, after: List<String>) {
-        networkMismatchStages(before, after).forEach(::reportStage)
+        reportStage("connect-failed")
+        reportStage(
+            if (session.awaitHelperDiagnostic()) "helper-diagnostic-captured" else "helper-diagnostic-unavailable",
+        )
+        throw IllegalStateException(
+            "Installed app did not complete its normal VPN connect path: $outcome",
+            session.snapshot().diagnosticFailure,
+        )
     }
 
     internal fun typedFailureCodeMarker(outcome: DesktopEngineStartOutcome): String? {
         val errorCode = (outcome as? DesktopEngineStartOutcome.Failed)?.errorCode
         return errorCode
-            ?.takeIf { it == "ROUTING_POLICY_UNVERIFIED" }
+            ?.takeIf {
+                it in setOf(
+                    "ROUTING_POLICY_UNVERIFIED", "SESSION_ACTIVE", "STALE_SESSION", "INSTALLATION_INVALID",
+                    "ENGINE_START_FAILED", "VPN_HANDOVER_FAILED", "ROUTE_SETUP_FAILED", "TUN_UNAVAILABLE",
+                    "ROUTES_UNAVAILABLE", "STATE_UNAVAILABLE", "DNS_SETUP_FAILED", "START_CANCELLED",
+                    "ROUTE_CONFLICT", "RESOLVER_ACCESS_DENIED", "RESOLVER_UNAVAILABLE", "TOOL_UNSUPPORTED",
+                    "WORKER_START_FAILED", "DNS_REVERSE_MAPPING_INVALID", "SYSTEM_DIRECTORY_UNAVAILABLE",
+                    "SYSTEM_COMPONENT_UNTRUSTED", "SYSTEM_COMPONENT_UNAVAILABLE", "ROUTE_TABLE_IN_USE",
+                    "PORT_IN_USE", "DEPENDENCY_MISSING", "DNS_REDIRECT_FAILED", "HELPER_FAILED",
+                    "WARP_HANDSHAKE_TIMEOUT",
+                )
+            }
             ?.let { "OZERO_INSTALLED_VPN_CODE $it" }
     }
 
@@ -482,6 +486,15 @@ internal object InstalledLinuxVpnLifecycleSmoke {
     internal data class CommandResult(val exitCode: Int, val stdout: String)
 }
 
+private fun reportStage(stage: String) {
+    println("OZERO_INSTALLED_LINUX_VPN_STAGE=$stage")
+    System.out.flush()
+}
+
+private fun reportNetworkMismatch(before: List<String>, after: List<String>) {
+    networkMismatchStages(before, after).forEach(::reportStage)
+}
+
 internal fun networkSnapshot(ip: (Array<out String>) -> CommandResult): List<String> = listOf(
     canonicalNetworkEntries(ip(arrayOf("-j", "link", "show")).requireSuccess(), false),
     canonicalNetworkEntries(ip(arrayOf("-4", "-j", "route", "show", "table", "all")).requireSuccess(), true),
@@ -510,9 +523,15 @@ internal fun canonicalNetworkEntries(json: String, routes: Boolean): String {
         entries.opt(index) as? JSONObject ?: error("Invalid network snapshot entry")
     }
     val ordered = if (routes) {
+        objects.forEach { entry ->
+            check(!entry.has("dst") || entry.opt("dst") is String) { "Invalid network snapshot route destination" }
+        }
         objects.sortedBy { entry ->
-            if (!entry.has("dst")) "default" else entry.opt("dst") as? String
-                ?: error("Invalid network snapshot route destination")
+            if (!entry.has("dst")) {
+                "default"
+            } else {
+                entry.opt("dst") as? String ?: error("Invalid network snapshot route destination")
+            }
         }
     } else {
         objects

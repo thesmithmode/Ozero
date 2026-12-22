@@ -12,9 +12,12 @@ class InstalledLinuxNetworkSnapshotTest {
         assertEquals(emptyList<String>(), networkMismatchStages(before, before))
         assertEquals(
             listOf("network-mismatch-ipv4-routes", "network-mismatch-ipv6-rules"),
-            networkMismatchStages(before, before.mapIndexed { index, value ->
-                if (index == 1 || index == 4) "private-after" else value
-            }),
+            networkMismatchStages(
+                before,
+                before.mapIndexed { index, value ->
+                    if (index == 1 || index == 4) "private-after" else value
+                },
+            ),
         )
         assertEquals(5, networkMismatchStages(before, List(5) { "changed" }).size)
         assertThrows(IllegalArgumentException::class.java) { networkMismatchStages(before, emptyList()) }
@@ -61,6 +64,13 @@ class InstalledLinuxNetworkSnapshotTest {
         for (input in invalid) {
             assertThrows(RuntimeException::class.java) { routes(input) }
         }
+    }
+
+    @Test
+    fun `single route still requires a string destination`() {
+        assertThrows(RuntimeException::class.java) { routes("""[{"dst":1}]""") }
+        assertThrows(RuntimeException::class.java) { routes("""[{"dst":null}]""") }
+        assertEquals("[{\"dev\":\"lo\"}]", routes("""[{"dev":"lo"}]"""))
     }
 
     private fun routes(json: String) = canonicalNetworkEntries(json, true)

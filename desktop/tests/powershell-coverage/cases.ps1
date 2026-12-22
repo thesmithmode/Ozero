@@ -157,24 +157,40 @@ foreach ($mode in 'sdset','failure','move','acl','success') {
         success {
             $f.status = 'Running'
             & $update $pin $hash
-            Check-Log 'stop,remove Ozero.update-staged,remove Ozero.update-backup,copy.*sdset,failure,restart,remove Ozero.update-backup,remove Ozero.update-staged$'
+            Check-Log 'copy.*stop,move Ozero Ozero.update-backup,move Ozero.update-staged Ozero,sdset,failure,restart,remove Ozero.update-staged,remove Ozero.update-backup$'
         }
         acl {
             $f.failAcl = '/grant:r'
             Expect-Error 'secure' { & $update $pin $hash }
-            Check-Log '/grant:r,restart,remove Ozero.update-staged$'
+            Check-Log '/grant:r,remove Ozero.update-staged$'
         }
         move {
             $f.failMove = 'Ozero.update-staged'
             Expect-Error 'move failed' { & $update $pin $hash }
-            Check-Log 'stop,move Ozero.update-backup Ozero,restart,remove Ozero.update-staged$'
+            Check-Log 'move Ozero.update-backup Ozero,restart,remove Ozero.update-staged$'
         }
         default {
             Expect-Error $failures[$mode] { & $update $pin $hash }
-            Check-Log 'stop,remove Ozero,move Ozero.update-backup Ozero,restart,remove Ozero.update-staged$'
+            Check-Log 'remove Ozero,move Ozero.update-backup Ozero,restart,remove Ozero.update-staged$'
         }
     }
 }
+Reset-Fixture
+$f = $global:ozFake
+$f.paths['Ozero.exe'] = $f.paths.Ozero = $true
+$f.status = 'Running'
+$f.failRemove = 'Ozero.update-backup'
+Expect-Error 'partial cleanup failed' { & $update $pin $hash }
+if (!$f.paths.Ozero -or !$f.paths['Ozero.update-backup']) { throw 'Cleanup damaged the running installation' }
+Check-Log 'restart,remove Ozero.update-staged,remove Ozero.update-backup$'
+
+Reset-Fixture
+$f = $global:ozFake
+$f.paths['Ozero.exe'] = $f.paths.Ozero = $f.paths['Ozero.update-backup'] = $true
+$f.status = 'Running'
+Expect-Error 'previous service update backup' { & $update $pin $hash }
+Check-Log '^$'
+
 foreach ($leaf in 'network-lease.bin','dns-recovery.bin','warp-lease.bin','HevRuntime') {
     Reset-Fixture
     $global:ozFake.paths[$leaf] = $true

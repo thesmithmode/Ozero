@@ -18,13 +18,14 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.shareIn
 
 internal object DesktopVpnNetworkChanges {
@@ -84,10 +85,20 @@ internal object DesktopVpnNetworkChanges {
                 delay(30_000)
             }
         }
-        return (changes?.map { true } ?: polling).catch { failure ->
-            if (failure is CancellationException || (failure !is Exception && failure !is LinkageError)) throw failure
+        if (changes == null) return polling.buffer(Channel.CONFLATED)
+        val delayedPolling = flow {
+            delay(30_000)
             emitAll(polling)
-        }.buffer(Channel.CONFLATED)
+        }
+        return withSafetyPolling(changes, delayedPolling).buffer(Channel.CONFLATED)
+    }
+
+    internal fun withSafetyPolling(native: Flow<Unit>, polling: Flow<Boolean>): Flow<Boolean> {
+        val guarded = native.map { true }.catch { failure ->
+            if (failure is CancellationException || (failure !is Exception && failure !is LinkageError)) throw failure
+            emit(false)
+        }
+        return merge(guarded, polling)
     }
 
     private fun startLinuxMonitor(): Process = ProcessBuilder(linuxMonitorCommand)

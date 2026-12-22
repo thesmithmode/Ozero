@@ -35,7 +35,8 @@ def remove_awg_socket(interface_name):
 
 
 def cleanup_warp_state(state):
-    preserve_on_conflict = state.get("phase") in {"starting", "stopping", "failed"}
+    preserve_on_conflict = state.get("preserveOnConflict", state.get("phase") != "active")
+    state["preserveOnConflict"] = preserve_on_conflict
     state["phase"] = "stopping"
     write_state(state)
     # Stop the tunnel while its policy routes still point at the TUN interface. Removing
@@ -114,11 +115,11 @@ def start_warp_process(uid, gid, interface_name, tun_descriptor, uapi_listener):
     return process, start_ticks
 
 
-def configure_awg(interface_name, runtime_profile, process):
+def configure_awg(interface_name, runtime_profile, process, cancel_event=None):
     deadline = time.monotonic() + AWG_STARTUP_TIMEOUT_SECONDS
     last_error = ""
     while time.monotonic() < deadline:
-        if STOP_REQUESTED:
+        if STOP_REQUESTED or (cancel_event is not None and cancel_event.is_set()):
             raise HelperError("AmneziaWG startup was interrupted")
         if process.poll() is not None:
             detail = engine_log_detail(process)
@@ -138,10 +139,15 @@ def configure_awg(interface_name, runtime_profile, process):
         except (OSError, subprocess.TimeoutExpired):
             result = None
         if result is not None and result.returncode == 0:
+            if STOP_REQUESTED or (cancel_event is not None and cancel_event.is_set()):
+                raise HelperError("AmneziaWG startup was interrupted")
             return
         if result is not None and isinstance(getattr(result, "stderr", None), bytes):
             last_error = " ".join(result.stderr[:512].decode("utf-8", "replace").split())[:160]
-        time.sleep(0.1)
+        if cancel_event is None:
+            time.sleep(0.1)
+        else:
+            cancel_event.wait(0.1)
     raise HelperError("The AmneziaWG UAPI did not become ready" + (": awg setconf: " + last_error if last_error else ""))
 
 
@@ -259,7 +265,7 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
         if not wait_for_warp_process_privileges(process, start_ticks, uid, gid, cancel_event):
             raise HelperError("AmneziaWG startup could not be verified")
 
-        configure_awg(interface_name, request["profile"], process)
+        configure_awg(interface_name, request["profile"], process, cancel_event)
         run_ip(["link", "set", "dev", interface_name, "mtu", str(plan["mtu"])])
         for address in plan["addresses"]:
             run_ip(["address", "add", address, "dev", interface_name])

@@ -61,16 +61,21 @@ class WindowsEgressGuardPortableBoundaryMatrixTest {
 
     @Test
     fun `marker filter carries recovery payload and filter marshaler covers empty and populated conditions`() {
-        val marker = WindowsEgressGuard.markerFilterForTest("recovery-payload")
-        assertEquals("Ozero persistent full-tunnel guard recovery marker", marker.label)
+        val original = WindowsEgressGuard.buildUnderlayFlowPermit(
+            tunnelInterfaceIndex = 7,
+            flow = underlayFlow(),
+            interfaceLuid = 0x1234,
+        )
+        val marker = WindowsEgressGuard.attachRecoveryMarker(listOf(original), "recovery-payload").single()
+        assertEquals(original.copy(key = marker.key, descriptionOverride = marker.descriptionOverride), marker)
+        assertEquals(WindowsEgressGuard.MARKER_FILTER_KEY, marker.key.toString())
         assertTrue(marker.descriptionOverride.orEmpty().startsWith(WindowsEgressGuard.RECOVERY_PREFIX))
         assertTrue(marker.descriptionOverride.orEmpty().endsWith("recovery-payload"))
-        assertEquals(WindowsEgressGuard.FWP_ACTION_BLOCK, marker.action)
-        assertTrue(marker.flags and 0x20 != 0)
-        assertTrue(marker.conditions.isEmpty())
+        assertEquals(0, marker.flags and 0x20)
+        assertTrue(marker.conditions.isNotEmpty())
 
         val emptyStructure = WindowsEgressGuard.filterStructureForTest(
-            marker,
+            marker.copy(conditions = emptyList()),
             filterProvider = null,
             filterSubLayer = WindowsEgressGuard.Guid.from("11111111-2222-4333-8444-555555555555"),
         ).first

@@ -46,6 +46,13 @@ def planned_tgwss_route_operations(interface_name):
 
 
 def validate_route_state(value, lease_id):
+    if isinstance(value, dict) and "preserveOnConflict" in value:
+        preserve = value["preserveOnConflict"]
+        if type(preserve) is not bool or value.get("phase") != "stopping":
+            raise HelperError("The route lease state is invalid")
+        state = validate_route_state({key: item for key, item in value.items() if key != "preserveOnConflict"}, lease_id)
+        state["preserveOnConflict"] = preserve
+        return state
     if isinstance(value, dict) and "linkIndex" in value:
         index = value["linkIndex"]
         if type(index) is not int or not 0 < index <= 2147483647:
@@ -276,6 +283,13 @@ def validate_hev_state(value, lease_id):
 
 
 def validate_warp_state(value, lease_id):
+    if isinstance(value, dict) and "preserveOnConflict" in value:
+        preserve = value["preserveOnConflict"]
+        if type(preserve) is not bool or value.get("phase") != "stopping":
+            raise HelperError("The WARP lease state is invalid")
+        state = validate_warp_state({key: item for key, item in value.items() if key != "preserveOnConflict"}, lease_id)
+        state["preserveOnConflict"] = preserve
+        return state
     if isinstance(value, dict) and "linkIndex" in value:
         index = value["linkIndex"]
         if type(index) is not int or not 0 < index <= 2147483647:

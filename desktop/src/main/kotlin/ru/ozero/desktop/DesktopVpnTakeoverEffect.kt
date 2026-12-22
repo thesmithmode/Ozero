@@ -71,12 +71,14 @@ internal fun isCurrentTakeoverOwner(
     verified: String?,
     currentSession: () -> PolicySession?,
     snapshot: () -> DesktopProxyConnection.Snapshot,
+    verifiedSession: PolicySession? = null,
+    baseline: DesktopTakeoverBaseline? = null,
 ): Boolean {
     if (session == null) return verified == owner
     if (verified != null && verified != owner) return false
     val current = currentSession()
     if (current !== session) return false
-    return policyTakeoverOwner(snapshot(), current, session) == owner && currentSession() === session
+    return policyTakeoverOwner(snapshot(), current, verifiedSession, baseline) == owner && currentSession() === session
 }
 
 @Composable
@@ -105,7 +107,7 @@ internal fun DesktopAppState.DesktopVpnTakeoverEffect() {
             isCurrentOwner = {
                 currentOwner == owner &&
                     isCurrentTakeoverGeneration(baseline, takeoverBaseline.value) &&
-                    isCurrentTakeoverOwner(owner, ownerSession)
+                    isCurrentTakeoverOwner(owner, ownerSession, verifiedSession, baseline)
             },
             onTakeover = { yieldToExternalVpn(owner, ownerSession, baseline) },
             baseline = baseline?.takeIf { it.owner == owner && it.session === ownerSession }?.routes,
@@ -144,12 +146,19 @@ internal class DesktopVpnTakeoverMonitor(
     }
 }
 
-private fun DesktopAppState.isCurrentTakeoverOwner(owner: String, session: PolicySession?): Boolean {
+private fun DesktopAppState.isCurrentTakeoverOwner(
+    owner: String,
+    session: PolicySession?,
+    verifiedSession: PolicySession?,
+    baseline: DesktopTakeoverBaseline?,
+): Boolean {
     val verified = verifiedConnectionOwner()
     return isCurrentTakeoverOwner(
         owner, session, verified,
         currentSession = { policyRuntime.currentPolicySession },
         snapshot = { policyRuntime.snapshot() },
+        verifiedSession = verifiedSession,
+        baseline = baseline,
     )
 }
 
@@ -189,6 +198,7 @@ internal fun dispatchExternalVpnTakeover(
             }
         }
         else -> {
+            if (!isCurrentGeneration()) return
             if (isLinux) markYield()
             if (owner == "singbox") disconnectSingbox() else disconnectOther()
         }

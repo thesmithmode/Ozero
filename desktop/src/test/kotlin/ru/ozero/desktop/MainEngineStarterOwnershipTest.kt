@@ -19,6 +19,29 @@ import ru.ozero.desktop.vpn.routing.RoutePlan
 
 internal class MainEngineStarterOwnershipTest : MainOrchestrationFixture() {
     @Test
+    fun `missing egress target reports only confirmed cleanup`() {
+        for (engine in listOf("WARP", "FPTN")) {
+            var calls = 0
+            val cleaned = missingEgressTargetOutcome(engine) {
+                calls++
+                true
+            }
+            val retained = missingEgressTargetOutcome(engine) {
+                calls++
+                false
+            }
+            val failed = missingEgressTargetOutcome(engine) {
+                calls++
+                throw IOException("cleanup failed")
+            }
+            assertEquals(3, calls)
+            assertTrue(cleaned.cleanupComplete)
+            assertFalse(retained.cleanupComplete)
+            assertFalse(failed.cleanupComplete)
+        }
+    }
+
+    @Test
     fun `prepared target transfers ownership only while the attempt remains active`() {
         val active = DesktopEngineSwitch.Cancellation("WARP")
         var closed = 0
