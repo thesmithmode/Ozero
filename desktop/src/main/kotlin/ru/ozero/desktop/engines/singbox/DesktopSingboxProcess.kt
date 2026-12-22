@@ -89,7 +89,7 @@ class DesktopSingboxProcess(
     private val startupCoordinator = StartupCoordinator()
 
     private inner class StartupCoordinator {
-        private fun currentStateSnapshot(): State = synchronized(lock) {
+        private fun cancelledStartupSnapshot(): State = synchronized(lock) {
             if (stopping && !stopCleanupComplete) State.Stopped else currentState
         }
 
@@ -99,7 +99,7 @@ class DesktopSingboxProcess(
             readinessProbe: (() -> Boolean)?,
             readinessTimeoutMillis: Long,
         ): State {
-            val reservation = reserveStart() ?: return currentStateSnapshot()
+            val reservation = reserveStart() ?: return state()
             reservation.staleExitSignal?.cancel(false)
             reservation.staleConfigs.forEach(::deleteConfig)
             return startReserved(
@@ -141,9 +141,9 @@ class DesktopSingboxProcess(
         ): State {
             val availability = availability()
             if (!availability.canStart) return failStartup(operation, availability.reason ?: "sing-box is unavailable.")
-            val config = prepareConfig(operation, configJson, privateDataDirectory) ?: return currentStateSnapshot()
-            if (!validateConfig(operation, config)) return currentStateSnapshot()
-            val process = launchProcess(operation, config, privateDataDirectory) ?: return currentStateSnapshot()
+            val config = prepareConfig(operation, configJson, privateDataDirectory) ?: return cancelledStartupSnapshot()
+            if (!validateConfig(operation, config)) return cancelledStartupSnapshot()
+            val process = launchProcess(operation, config, privateDataDirectory) ?: return cancelledStartupSnapshot()
             return activateProcess(operation, process, config, readinessProbe, readinessTimeoutMillis)
         }
 
@@ -192,6 +192,7 @@ class DesktopSingboxProcess(
             val process = try {
                 processStarter(
                     configuredProcessBuilder(
+                        executable,
                         privateDataDirectory,
                         executable.toString(),
                         "run",
@@ -260,10 +261,10 @@ class DesktopSingboxProcess(
             }
             if (!started) {
                 if (terminateProcess(process, config)) deleteConfig(config)
-                return currentStateSnapshot()
+                return cancelledStartupSnapshot()
             }
             watchExit(process, observer, exitSignal)
-            return currentStateSnapshot()
+            return cancelledStartupSnapshot()
         }
 
         private fun awaitReadiness(
@@ -392,6 +393,7 @@ class DesktopSingboxProcess(
     private fun runCheck(config: Path, operation: StartupOperation): CheckResult? {
         val process = processStarter(
             configuredProcessBuilder(
+                executable,
                 config.parent,
                 executable.toString(),
                 "check",
@@ -444,10 +446,6 @@ class DesktopSingboxProcess(
 
     private fun isCurrentLocked(operation: StartupOperation): Boolean =
         startupOperation === operation && generation == operation.generation && !stopping
-
-    private fun throwIfInterrupted() {
-        if (Thread.currentThread().isInterrupted) throw InterruptedException("sing-box startup interrupted")
-    }
 
     private fun failStartup(operation: StartupOperation, message: String, config: Path? = null): State {
         val (failedState, configToDelete) = synchronized(lock) {
@@ -527,29 +525,6 @@ class DesktopSingboxProcess(
 
     private data class ProcessCleanup(val process: Process, val config: Path?)
 
-    private fun captureOutput(process: Process) {
-        DesktopEngineOutputLogger("sing-box").drain(process.inputStream)
-    }
-
-    private fun configuredProcessBuilder(workingDirectory: Path, vararg command: String): ProcessBuilder {
-        val builder = ProcessBuilder(*parentBoundCommand(command.toList()).toTypedArray())
-            .directory(workingDirectory.toAbsolutePath().normalize().toFile())
-            .redirectErrorStream(true)
-        if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
-            val libraryDirectory = executable.parent?.toAbsolutePath()?.normalize()?.toString()
-            if (libraryDirectory != null) {
-                val environment = builder.environment()
-                val previous = environment["LD_LIBRARY_PATH"].orEmpty()
-                    .split(File.pathSeparatorChar)
-                    .filter(String::isNotBlank)
-                environment["LD_LIBRARY_PATH"] = (listOf(libraryDirectory) + previous)
-                    .distinct()
-                    .joinToString(File.pathSeparator)
-            }
-        }
-        return builder
-    }
-
     private data class CheckResult(val timedOut: Boolean, val exitCode: Int?)
 
     data class Availability(
@@ -567,6 +542,32 @@ class DesktopSingboxProcess(
     }
 }
 
+private fun captureOutput(process: Process) {
+    DesktopEngineOutputLogger("sing-box").drain(process.inputStream)
+}
+
+private fun configuredProcessBuilder(executable: Path, workingDirectory: Path, vararg command: String): ProcessBuilder {
+    val builder = ProcessBuilder(*parentBoundCommand(command.toList()).toTypedArray())
+        .directory(workingDirectory.toAbsolutePath().normalize().toFile())
+        .redirectErrorStream(true)
+    if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+        val libraryDirectory = executable.parent?.toAbsolutePath()?.normalize()?.toString()
+        if (libraryDirectory != null) {
+            val environment = builder.environment()
+            val previous = environment["LD_LIBRARY_PATH"].orEmpty()
+                .split(File.pathSeparatorChar)
+                .filter(String::isNotBlank)
+            environment["LD_LIBRARY_PATH"] = (listOf(libraryDirectory) + previous)
+                .distinct()
+                .joinToString(File.pathSeparator)
+        }
+    }
+    return builder
+}
+
+private fun throwIfInterrupted() {
+    if (Thread.currentThread().isInterrupted) throw InterruptedException("sing-box startup interrupted")
+}
 private fun writePrivateConfig(json: String, directory: Path): Path {
     val privateDirectory = directory.toAbsolutePath().normalize()
     Files.createDirectories(privateDirectory)
