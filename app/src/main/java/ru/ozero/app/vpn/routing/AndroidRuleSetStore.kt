@@ -1,0 +1,198 @@
+package ru.ozero.app.vpn.routing
+
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runBlocking
+import okhttp3.Dns
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import ru.ozero.commondns.DohResolver
+import ru.ozero.commondns.DohResult
+import ru.ozero.enginescore.VpnSocketProtectorHolder
+import ru.ozero.shared.routing.RoutingRuleSetFiles
+import ru.ozero.shared.routingui.RemoteRuleSet
+import ru.ozero.shared.routingui.RoutingConfig
+import ru.ozero.shared.routingui.RuleSetCatalog
+import ru.ozero.shared.routingui.RuleSetEntry
+import java.io.File
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.UnknownHostException
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
+
+/** Private, bounded cache. A policy never starts with a missing or invalid rule-set. */
+internal class AndroidRuleSetStore(
+    private val directory: File,
+    private val fetch: (String, File, Long) -> Unit = ::downloadRuleSet,
+) : RoutingRuleSetFiles {
+    override fun catalogPath(entry: RuleSetEntry): String? =
+        fileFor(entry.url).takeIf(::isValidRuleSet)?.absolutePath
+
+    override fun remotePath(remote: RemoteRuleSet): String? =
+        fileFor(remote.url).takeIf(::isValidRuleSet)?.absolutePath
+
+    suspend fun prepare(config: RoutingConfig) {
+        val urls = config.enabledGroups.flatMap { group ->
+            group.sources.ruleSets.map { id -> requireNotNull(RuleSetCatalog.find(id)).url } +
+                group.sources.remoteRuleSets.map(RemoteRuleSet::url)
+        }.distinct()
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(BOOTSTRAP_TIMEOUT_MS)
+        for (url in urls) {
+            currentCoroutineContext().ensureActive()
+            val destination = fileFor(url)
+            if (isValidRuleSet(destination)) continue
+            val remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+            check(remaining > 0) { "Rule-set preparation timed out" }
+            check(directory.isDirectory || directory.mkdirs()) { "Rule-set storage unavailable" }
+            val temporary = File.createTempFile("rules-", ".tmp", directory)
+            try {
+                fetch(url, temporary, minOf(remaining, DOWNLOAD_TIMEOUT_MS))
+                check(isValidRuleSet(temporary)) { "Invalid rule-set" }
+                check(temporary.renameTo(destination)) { "Rule-set storage unavailable" }
+            } finally {
+                temporary.delete()
+            }
+        }
+    }
+
+    private fun fileFor(url: String): File {
+        val hash = MessageDigest.getInstance("SHA-256").digest(url.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return File(directory, "$hash.srs")
+    }
+
+    companion object {
+        internal const val MAX_RULE_SET_BYTES = 32 * 1024 * 1024
+        private const val BOOTSTRAP_TIMEOUT_MS = 60_000L
+        private const val DOWNLOAD_TIMEOUT_MS = 30_000L
+    }
+}
+
+private fun isValidRuleSet(file: File): Boolean {
+    if (!file.isFile || file.length() !in 4L..AndroidRuleSetStore.MAX_RULE_SET_BYTES.toLong()) return false
+    return try {
+        file.inputStream().use { it.read() == 'S'.code && it.read() == 'R'.code && it.read() == 'S'.code }
+    } catch (_: java.io.IOException) {
+        false
+    }
+}
+
+/** Protect only the asset download socket while the startup lockdown is active. */
+private object RuleSetSocketFactory : SocketFactory() {
+    override fun createSocket(): Socket {
+        val socket = Socket()
+        if (VpnSocketProtectorHolder.isBound() && !VpnSocketProtectorHolder.protectSocket(socket)) {
+            socket.close()
+            throw java.io.IOException("Rule-set socket protection failed")
+        }
+        return socket
+    }
+
+    override fun createSocket(host: String, port: Int): Socket = throw java.io.IOException("Numeric address required")
+    override fun createSocket(host: InetAddress, port: Int): Socket = connect(InetSocketAddress(host, port))
+    override fun createSocket(host: String, port: Int, local: InetAddress, localPort: Int): Socket =
+        throw java.io.IOException("Numeric address required")
+    override fun createSocket(host: InetAddress, port: Int, local: InetAddress, localPort: Int): Socket =
+        connect(InetSocketAddress(host, port), InetSocketAddress(local, localPort))
+
+    private fun connect(remote: InetSocketAddress, local: InetSocketAddress? = null): Socket {
+        val socket = createSocket()
+        try {
+            if (local != null) socket.bind(local)
+            socket.connect(remote, 10_000)
+            return socket
+        } catch (failure: Exception) {
+            socket.close()
+            throw failure
+        }
+    }
+}
+
+/** Bootstrap the pinned DoH endpoint by address. No platform DNS is used for rule downloads. */
+private val bootstrapDns = object : Dns {
+    override fun lookup(hostname: String): List<InetAddress> {
+        if (hostname != "cloudflare-dns.com") throw UnknownHostException("Unexpected resolver")
+        return listOf(
+            InetAddress.getByAddress(byteArrayOf(1, 1, 1, 1)),
+            InetAddress.getByAddress(byteArrayOf(1, 0, 0, 1)),
+        )
+    }
+}
+
+private val bootstrapClient = OkHttpClient.Builder()
+    .proxy(java.net.Proxy.NO_PROXY)
+    .dns(bootstrapDns)
+    .socketFactory(RuleSetSocketFactory)
+    .certificatePinner(DohResolver.defaultPinner())
+    .callTimeout(5, TimeUnit.SECONDS)
+    .followRedirects(false)
+    .followSslRedirects(false)
+    .retryOnConnectionFailure(false)
+    .build()
+
+private val ruleSetDns = object : Dns {
+    override fun lookup(hostname: String): List<InetAddress> {
+        val answer = runBlocking {
+            val resolver = DohResolver(client = bootstrapClient)
+            val ipv4 = resolver.resolve(hostname)
+            if (ipv4 is DohResult.Ok) ipv4 else resolver.resolveAAAA(hostname)
+        }
+        val addresses = (answer as? DohResult.Ok)?.addresses.orEmpty().mapNotNull { address ->
+            try {
+                // The DNS parser emits only numeric IPv4 or IPv6 addresses.
+                if (address.contains(':')) {
+                    InetAddress.getByName(address)
+                } else {
+                    val parts = address.split('.')
+                    if (parts.size != 4) null else InetAddress.getByAddress(
+                        parts.map { it.toInt().also { octet -> require(octet in 0..255) }.toByte() }.toByteArray(),
+                    )
+                }
+            } catch (_: IllegalArgumentException) {
+                null
+            } catch (_: UnknownHostException) {
+                null
+            }
+        }
+        if (addresses.isEmpty()) throw UnknownHostException("Rule-set resolution failed")
+        return addresses
+    }
+}
+
+private val ruleSetClient = OkHttpClient.Builder()
+    .dns(ruleSetDns)
+    .proxy(java.net.Proxy.NO_PROXY)
+    .socketFactory(RuleSetSocketFactory)
+    .connectTimeout(10, TimeUnit.SECONDS)
+    .readTimeout(10, TimeUnit.SECONDS)
+    .followRedirects(false)
+    .followSslRedirects(false)
+    .retryOnConnectionFailure(false)
+    .build()
+
+private fun downloadRuleSet(url: String, destination: File, timeoutMs: Long) {
+    require(url.startsWith("https://")) { "Rule-set URL must use HTTPS" }
+    val call = ruleSetClient.newCall(Request.Builder().url(url).build())
+    call.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS)
+    call.execute().use { response ->
+        check(response.isSuccessful) { "Rule-set download failed" }
+        val body = checkNotNull(response.body)
+        check(body.contentLength() <= AndroidRuleSetStore.MAX_RULE_SET_BYTES) { "Rule-set is too large" }
+        destination.outputStream().use { output ->
+            body.byteStream().use { input ->
+                val buffer = ByteArray(8192)
+                var total = 0L
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    check(total <= AndroidRuleSetStore.MAX_RULE_SET_BYTES) { "Rule-set is too large" }
+                    output.write(buffer, 0, count)
+                }
+            }
+        }
+    }
+}

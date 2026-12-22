@@ -37,6 +37,7 @@ class EngineSettingsRestartObserver(
         val operaSelection: String = "fastest",
         val operaServerAddress: String? = null,
         val gfVpnOptions: GfVpnOptions = GfVpnOptions(),
+        val routingConfigJson: String? = null,
     )
 
     data class Trigger(val previous: Snapshot, val snapshot: Snapshot)
@@ -63,6 +64,7 @@ class EngineSettingsRestartObserver(
                     operaSelection = it.operaSelection,
                     operaServerAddress = it.operaServerAddress,
                     gfVpnOptions = it.gfVpnOptions,
+                    routingConfigJson = it.routingConfigJson,
                 )
             }
             .distinctUntilChanged()
@@ -147,7 +149,8 @@ class EngineSettingsRestartObserver(
 
     private fun Snapshot.sameRuntimeFor(engineId: EngineId, other: Snapshot): Boolean {
         val transportMatches = ipv6Enabled == other.ipv6Enabled && trafficMode == other.trafficMode
-        val commonRuntimeMatches = transportMatches && customDnsServers == other.customDnsServers
+        val commonRuntimeMatches = transportMatches && customDnsServers == other.customDnsServers &&
+            routingConfigJson == other.routingConfigJson
         return when (engineId) {
             EngineId.BYEDPI ->
                 byedpiWinningArgs == other.byedpiWinningArgs &&
@@ -158,7 +161,7 @@ class EngineSettingsRestartObserver(
                 operaRegion == other.operaRegion &&
                     operaSelection == other.operaSelection &&
                     operaServerAddress == other.operaServerAddress &&
-                    transportMatches
+                    transportMatches && routingConfigJson == other.routingConfigJson
             EngineId.GFVPN -> gfVpnOptions == other.gfVpnOptions && commonRuntimeMatches
             else -> commonRuntimeMatches
         }

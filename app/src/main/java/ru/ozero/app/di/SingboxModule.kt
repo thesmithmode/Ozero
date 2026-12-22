@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import ru.ozero.app.ui.settings.engines.singbox.SingboxProbeService
 import ru.ozero.app.vpn.singboxRuntimeFingerprint
+import ru.ozero.app.vpn.routing.AndroidSingboxRoutingAdapter
 import ru.ozero.commonvpn.RuntimeFailureRouter
 import ru.ozero.commonvpn.TunnelController
 import ru.ozero.enginesingbox.SingboxEngine
@@ -125,11 +126,13 @@ object SingboxModule {
         profileDao: ProxyProfileDao,
         proxyChainDao: ProxyChainDao,
         runtimeFailureRouter: RuntimeFailureRouter,
+        routingAdapter: AndroidSingboxRoutingAdapter,
     ): EnginePlugin = SingboxEngine(
         context = context,
         dataStore = dataStore,
         profileDao = profileDao,
         proxyChainDao = proxyChainDao,
+        routingAdapter = routingAdapter,
         onProcessDied = { runtimeFailureRouter.handleEngineFailure(EngineId.SINGBOX, "binder-died") },
     )
 

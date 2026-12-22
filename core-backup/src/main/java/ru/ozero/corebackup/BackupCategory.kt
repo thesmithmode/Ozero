@@ -19,7 +19,8 @@ enum class BackupCategory {
         MASQUE -> data.masque != null
         URNETWORK -> data.settings.hasUrnPrefs() || data.urnetwork.hasAny()
         STRATEGY -> data.strategy != null
-        SPLIT_TUNNEL -> data.settings.splitMode != null || data.splitRules.isNotEmpty()
+        SPLIT_TUNNEL -> data.settings.splitMode != null ||
+            data.settings.routingConfigJson != null || data.splitRules.isNotEmpty()
     }
 
     companion object {

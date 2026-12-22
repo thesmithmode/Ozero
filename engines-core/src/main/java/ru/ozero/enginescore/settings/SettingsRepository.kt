@@ -9,6 +9,8 @@ interface SettingsRepository {
 
     suspend fun setSplitMode(mode: SplitTunnelMode)
 
+    suspend fun setRoutingConfigJson(json: String?) = Unit
+
     suspend fun setIpv6Enabled(enabled: Boolean)
 
     suspend fun setAutoStart(enabled: Boolean)

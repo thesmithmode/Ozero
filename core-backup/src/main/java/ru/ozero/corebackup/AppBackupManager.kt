@@ -117,6 +117,9 @@ class AppBackupManager(
             gfVpnOptions = fromCategory(
                 BackupCategory.GENERAL_SETTINGS in categories,
             ) { prefs[SettingsKeys.GFVPN_OPTIONS] },
+            routingConfigJson = fromCategory(
+                BackupCategory.SPLIT_TUNNEL in categories,
+            ) { prefs[SettingsKeys.ROUTING_CONFIG_JSON] ?: "" },
             operaAutoEnabled = fromCategory(
                 BackupCategory.GENERAL_SETTINGS in categories,
             ) { prefs[SettingsKeys.OPERA_AUTO_ENABLED] },
@@ -176,6 +179,9 @@ class AppBackupManager(
         val masqueProfile = masque?.profileJson?.let(MasqueProfile::parse)
         val masqueTransport = masque?.transport?.let(MasqueTransport::valueOf)
         val importedSettings = data.settings
+        if (BackupCategory.SPLIT_TUNNEL in categories) {
+            require((importedSettings.routingConfigJson?.toByteArray(Charsets.UTF_8)?.size ?: 0) <= 524288)
+        }
         ozeroSettings.edit { prefs ->
             if (BackupCategory.GENERAL_SETTINGS in categories) importGeneral(prefs, importedSettings)
             if (BackupCategory.BYEDPI in categories) importByedpi(prefs, importedSettings)
@@ -216,8 +222,12 @@ class AppBackupManager(
 
     private suspend fun importSplitTunnel(data: AppBackupData) {
         splitRuleDao.replaceAll(data.splitRules.map { AppSplitRule(it.packageName, it.isExcluded) })
-        data.settings.splitMode?.let { mode ->
-            ozeroSettings.edit { prefs -> prefs[SettingsKeys.SPLIT_MODE] = mode }
+        ozeroSettings.edit { prefs ->
+            data.settings.splitMode?.let { prefs[SettingsKeys.SPLIT_MODE] = it }
+            data.settings.routingConfigJson?.let { json ->
+                if (json.isEmpty()) prefs.remove(SettingsKeys.ROUTING_CONFIG_JSON)
+                else prefs[SettingsKeys.ROUTING_CONFIG_JSON] = json
+            }
         }
     }
 

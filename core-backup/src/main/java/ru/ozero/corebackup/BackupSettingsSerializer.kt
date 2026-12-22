@@ -31,6 +31,7 @@ internal object BackupSettingsSerializer {
         s.operaServerAddress?.let { obj.put("operaServerAddress", it) }
         s.operaAutoEnabled?.let { obj.put("operaAutoEnabled", it) }
         s.gfVpnOptions?.let { obj.put("gfVpnOptions", it) }
+        s.routingConfigJson?.let { obj.put("routingConfigJson", it) }
         return obj
     }
 
@@ -60,5 +61,8 @@ internal object BackupSettingsSerializer {
             operaServerAddress = s.optString("operaServerAddress").takeIf(OperaServerAddress::isValid),
             operaAutoEnabled = s.booleanOrNull("operaAutoEnabled"),
             gfVpnOptions = s.optString("gfVpnOptions").takeIf { it.isNotEmpty() },
+            routingConfigJson = if (s.has("routingConfigJson") && !s.isNull("routingConfigJson")) {
+                s.optString("routingConfigJson")
+            } else null,
         )
 }

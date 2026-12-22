@@ -18,6 +18,7 @@ object SettingsKeys {
     val OPERA_SELECTION = stringPreferencesKey("opera_selection")
     val OPERA_SERVER_ADDRESS = stringPreferencesKey("opera_server_address")
     val GFVPN_OPTIONS = stringPreferencesKey("gfvpn_options")
+    val ROUTING_CONFIG_JSON = stringPreferencesKey("routing_config_json")
 
     val BATTERY_PROMPT_SHOWN = booleanPreferencesKey("battery_prompt_shown")
 

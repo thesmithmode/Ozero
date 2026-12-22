@@ -33,6 +33,14 @@ class SettingsRepositoryImpl @Inject constructor(
         dataStore.edit { it[SettingsKeys.SPLIT_MODE] = mode.name }
     }
 
+    override suspend fun setRoutingConfigJson(json: String?) {
+        require(json == null || json.toByteArray(Charsets.UTF_8).size <= MAX_ROUTING_CONFIG_BYTES)
+        dataStore.edit { prefs ->
+            if (json == null) prefs.remove(SettingsKeys.ROUTING_CONFIG_JSON)
+            else prefs[SettingsKeys.ROUTING_CONFIG_JSON] = json
+        }
+    }
+
     override suspend fun setIpv6Enabled(enabled: Boolean) {
         dataStore.edit { it[SettingsKeys.IPV6_ENABLED] = enabled }
     }
@@ -228,6 +236,7 @@ class SettingsRepositoryImpl @Inject constructor(
         operaServerAddress = this[SettingsKeys.OPERA_SERVER_ADDRESS]
             ?.takeIf(OperaServerAddress::isValid),
         gfVpnOptions = GfVpnOptions.decode(this[SettingsKeys.GFVPN_OPTIONS]),
+        routingConfigJson = this[SettingsKeys.ROUTING_CONFIG_JSON],
         engineAutoPriority = readEngineAutoPriority(),
         urnetworkEnabled = this[SettingsKeys.URNETWORK_ENABLED] ?: SettingsModel.DEFAULT_URNETWORK_ENABLED,
         urnetworkJwt = this[SettingsKeys.URNETWORK_JWT],
@@ -313,6 +322,7 @@ class SettingsRepositoryImpl @Inject constructor(
     }
 
     private companion object {
+        const val MAX_ROUTING_CONFIG_BYTES = 524288
         private val HOSTNAME_REGEX = Regex("^[a-zA-Z0-9.\\-_:]+$")
         private const val IPV4_OCTET = "(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)"
         private val IPV4_REGEX = Regex("^(?:$IPV4_OCTET\\.){3}$IPV4_OCTET$")

@@ -79,7 +79,11 @@ class StartSequenceCoordinator(
         if (state.stopping.get()) return
         val settings = readStartupSetting { deps.settingsRepository.settings.first() }
         if (state.stopping.get()) return
-        val effectiveSettings = settings ?: SettingsModel()
+        val effectiveSettings = settings ?: run {
+            PersistentLoggers.error(TAG, "Settings unavailable; startup aborted")
+            stopVpnRequest()
+            return
+        }
         val splitConfig = readSplitConfig(effectiveSettings.splitMode)
         if (state.stopping.get()) return
         val trafficMode = effectiveSettings.trafficMode
@@ -399,6 +403,7 @@ class StartSequenceCoordinator(
         settings: SettingsModel,
         trafficMode: TrafficMode = TrafficMode.TUN,
     ): EngineConfig? {
+        if (settings.routingConfigJson != null && engineId != EngineId.SINGBOX) return null
         val plugin = deps.enginePlugins.firstOrNull { it.id == engineId } ?: return null
         return if (trafficMode == TrafficMode.PROXY) {
             plugin.buildProxyConfigAwaitingStorage(settings)

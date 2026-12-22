@@ -36,10 +36,20 @@ class TunBuilderHelper(
             .setBlocking(spec.blocking)
             .addAddress(spec.ipv4Address, spec.ipv4PrefixLength)
         applyLockdown(builder, "applyEngineTunSpec", applyUnderlying = true)
-        spec.dnsServers.filter { dns -> useIpv6 || ':' !in dns }.forEach { dns ->
-            runCatching { builder.addDnsServer(dns) }
-                .onFailure { PersistentLoggers.warn(TAG, "spec addDnsServer rejected '$dns': ${it.message}") }
+        val dnsServers = spec.dnsServers.ifEmpty { TUN_DNS_SERVERS }
+            .filter { dns -> useIpv6 || ':' !in dns }
+        // Android uses the underlying network DNS when no VPN DNS was added.
+        // Abort construction if every configured server was rejected.
+        var addedDns = 0
+        dnsServers.forEach { dns ->
+            try {
+                builder.addDnsServer(dns)
+                addedDns++
+            } catch (_: IllegalArgumentException) {
+                PersistentLoggers.warn(TAG, "Engine DNS rejected")
+            }
         }
+        check(addedDns > 0) { "No VPN DNS server could be configured" }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             runCatching { builder.setMetered(false) }
         }
@@ -91,8 +101,8 @@ class TunBuilderHelper(
         // Ровно один DNS — паритет с upstream ByeByeDPI.
         // Множественные DNS дублируют lookup через TUN и тормозят resolve.
         val dns = customDnsServers.firstOrNull { ipv6Enabled || ':' !in it } ?: TUN_DNS_SERVERS.first()
-        runCatching { builder.addDnsServer(dns) }
-            .onFailure { PersistentLoggers.warn(TAG, "addDnsServer rejected '$dns': ${it.message}") }
+        // A missing VPN DNS configuration falls back to the underlying network.
+        builder.addDnsServer(dns)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             runCatching { builder.setMetered(false) }
         }
@@ -129,12 +139,8 @@ class TunBuilderHelper(
         cidrs.forEach { cidr ->
             val address = cidr.substringBefore('/').trim()
             val prefix = cidr.substringAfter('/', missingDelimiterValue = "").trim().toIntOrNull()
-            if (address.isBlank() || prefix == null) {
-                PersistentLoggers.warn(TAG, "skip invalid $familyTag route")
-                return@forEach
-            }
-            runCatching { builder.addRoute(address, prefix) }
-                .onFailure { PersistentLoggers.warn(TAG, "addRoute $familyTag failed: ${it.message}") }
+            require(address.isNotBlank() && prefix != null) { "Invalid required $familyTag route" }
+            builder.addRoute(address, prefix)
         }
     }
 

@@ -143,6 +143,7 @@ class SingboxEngine @Inject constructor(
     private val profileDao: ProxyProfileDao,
     private val proxyChainDao: ProxyChainDao,
     private val onProcessDied: () -> Unit = {},
+    private val routingAdapter: SingboxRoutingAdapter? = null,
 ) : EnginePlugin, TunFdAcceptor {
 
     private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -253,7 +254,7 @@ class SingboxEngine @Inject constructor(
             pendingSocksPort = 0
             pendingConfig = null
             val probePort = allocateChainPort()
-            val json = when (val result = buildPendingConfig(config, probePort)) {
+            val rawJson = when (val result = buildPendingConfig(config, probePort)) {
                 is BuildConfigResult.Success -> result.json
                 is BuildConfigResult.Failure -> {
                     activeAutoSelect = false
@@ -266,6 +267,10 @@ class SingboxEngine @Inject constructor(
                     )
                     return@withLock StartResult.Failure(result.stableReason())
                 }
+            }
+            val json = routingAdapter.applyPolicy(rawJson, config) ?: run {
+                clearPendingStart()
+                return@withLock StartResult.Failure("routing policy unavailable")
             }
             PersistentLoggers.debug(
                 TAG,
@@ -398,6 +403,9 @@ class SingboxEngine @Inject constructor(
         config: EngineConfig.Singbox,
         upstream: ConfigBuilder.Upstream?,
     ): StartResult {
+        if (upstream != null && config.routingConfigJson != null) {
+            return StartResult.Failure("routing policy unavailable for chained upstream")
+        }
         val generation = lifecycleGeneration.get()
         activeSocksPort = 0
         activeAutoSelect = false
@@ -406,7 +414,7 @@ class SingboxEngine @Inject constructor(
         pendingConfig = null
         val port = allocateChainPort()
         val proxyAutoSelect = config.autoSelectBeanBlobs.isNotEmpty()
-        val json = if (proxyAutoSelect) {
+        val rawJson = if (proxyAutoSelect) {
             val decoded = decodeProfiles(
                 config.autoSelectBeanBlobs,
                 config.autoSelectProfileIds,
@@ -491,6 +499,8 @@ class SingboxEngine @Inject constructor(
                     }
             }
         }
+        val json = routingAdapter.applyPolicy(rawJson, config, proxyMode = true)
+            ?: return StartResult.Failure("routing policy unavailable")
         PersistentLoggers.debug(
             TAG,
             "startProxyMode config built port=$port upstream=${upstream != null} " +
@@ -840,6 +850,7 @@ class SingboxEngine @Inject constructor(
                 autoSelectProfileIds = profiles.map { it.id },
                 dnsServers = snapshot.dnsServers,
                 ipv6Enabled = ipv6Enabled,
+                routingConfigJson = settings?.routingConfigJson,
             )
         }
         val selectedProfile = snapshot.selectedProfileId
@@ -874,6 +885,7 @@ class SingboxEngine @Inject constructor(
                 .toSet(),
             dnsServers = snapshot.dnsServers,
             ipv6Enabled = ipv6Enabled,
+            routingConfigJson = settings?.routingConfigJson,
         )
     }
 

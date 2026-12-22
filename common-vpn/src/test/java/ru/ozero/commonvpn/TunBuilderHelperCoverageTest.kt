@@ -9,6 +9,7 @@ import ru.ozero.commonvpn.split.SplitTunnelConfig
 import ru.ozero.enginescore.TunSpec
 import ru.ozero.enginescore.settings.SplitTunnelMode
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -124,14 +125,14 @@ class TunBuilderHelperCoverageTest {
     }
 
     @Test
-    fun `applyEngineTunSpec uses explicit v4 cidr routes and skips invalid cidrs`() {
+    fun `applyEngineTunSpec uses explicit v4 cidr routes`() {
         val builder = builder()
         val helper = helper(builder)
 
         helper.applyEngineTunSpec(
             spec = baseSpec(
                 routeAllV4 = false,
-                routeCidrsV4 = listOf("8.8.8.0/24", "bad", " /32", "9.9.9.9/not-number"),
+                routeCidrsV4 = listOf("8.8.8.0/24"),
             ),
             ipv6Enabled = false,
         )
@@ -143,16 +144,38 @@ class TunBuilderHelperCoverageTest {
     }
 
     @Test
-    fun `applyEngineTunSpec continues when a valid cidr route is rejected`() {
+    fun `applyEngineTunSpec aborts when a required cidr route is rejected`() {
         val builder = builder()
         every { builder.addRoute("8.8.8.0", 24) } throws IllegalArgumentException("bad route")
 
-        helper(builder).applyEngineTunSpec(
-            spec = baseSpec(routeAllV4 = false, routeCidrsV4 = listOf("8.8.8.0/24")),
-            ipv6Enabled = false,
-        )
+        assertFailsWith<IllegalArgumentException> {
+            helper(builder).applyEngineTunSpec(
+                spec = baseSpec(routeAllV4 = false, routeCidrsV4 = listOf("8.8.8.0/24")),
+                ipv6Enabled = false,
+            )
+        }
 
         verify(exactly = 1) { builder.addRoute("8.8.8.0", 24) }
+    }
+
+    @Test
+    fun `invalid required route aborts configuration`() {
+        assertFailsWith<IllegalArgumentException> {
+            helper(builder()).applyEngineTunSpec(
+                spec = baseSpec(routeAllV4 = false, routeCidrsV4 = listOf("bad")),
+                ipv6Enabled = false,
+            )
+        }
+    }
+
+    @Test
+    fun `all rejected engine DNS servers abort configuration`() {
+        val builder = builder()
+        every { builder.addDnsServer(any<String>()) } throws IllegalArgumentException("dns")
+        assertFailsWith<IllegalStateException> {
+            helper(builder).applyEngineTunSpec(baseSpec(dnsServers = listOf("1.1.1.1")), false)
+        }
+        verify(exactly = 0) { builder.addRoute(any<String>(), any()) }
     }
 
     @Test
@@ -204,7 +227,7 @@ class TunBuilderHelperCoverageTest {
                 ipv6Address = "fd00::3",
                 ipv6PrefixLength = 64,
                 routeAllV6 = false,
-                routeCidrsV6 = listOf("2001:db8::/32", "bad-v6"),
+                routeCidrsV6 = listOf("2001:db8::/32"),
             ),
             ipv6Enabled = true,
         )
@@ -351,17 +374,18 @@ class TunBuilderHelperCoverageTest {
     }
 
     @Test
-    fun `buildTunBuilder continues when dns fails and excludes self`() {
+    fun `buildTunBuilder aborts when dns fails`() {
         val builder = builder()
         every { builder.addDnsServer("9.9.9.9") } throws IllegalArgumentException("bad dns")
-        helper(builder, packageName = "ru.ozero.app").buildTunBuilder(
-            splitConfig = SplitTunnelConfig(mode = SplitTunnelMode.BYPASS_LAN),
-            customDnsServers = listOf("9.9.9.9"),
-        )
+        assertFailsWith<IllegalArgumentException> {
+            helper(builder, packageName = "ru.ozero.app").buildTunBuilder(
+                splitConfig = SplitTunnelConfig(mode = SplitTunnelMode.BYPASS_LAN),
+                customDnsServers = listOf("9.9.9.9"),
+            )
+        }
 
         verify(exactly = 1) { builder.addDnsServer("9.9.9.9") }
-        verify(exactly = 1) { builder.addDisallowedApplication("ru.ozero.app") }
-        verify(exactly = 1) { builder.addRoute("8.0.0.0", 7) }
+        verify(exactly = 0) { builder.addDisallowedApplication("ru.ozero.app") }
     }
 
     @Test

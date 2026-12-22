@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import ru.ozero.enginescore.UNKNOWN_ANDROID_PACKAGE
 import ru.ozero.enginescore.LogSanitizer
 import ru.ozero.enginescore.PersistentLoggers
 import ru.ozero.enginesingbox.SingboxRuntimeCheckpointStore
@@ -350,7 +351,7 @@ internal object SingboxRuntime {
     }
 
     private class OzeroPlatformInterface(
-        context: Context,
+        private val context: Context,
         private val tunFd: Int,
         private val protector: SingboxProtectorBridge,
         private val detachedTunFd: DetachedTunFd?,
@@ -394,6 +395,10 @@ internal object SingboxRuntime {
             val owner = ConnectionOwner()
             owner.userId = -1
             owner.userName = ""
+            val packages = connectionOwnerPackages(
+                context, connectivity, ipProtocol, sourceAddress, sourcePort, destinationAddress, destinationPort,
+            )
+            owner.setAndroidPackageNames(stringIterator(packages.ifEmpty { listOf(UNKNOWN_ANDROID_PACKAGE) }))
             return owner
         }
 

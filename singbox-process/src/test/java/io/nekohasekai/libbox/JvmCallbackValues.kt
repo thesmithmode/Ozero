@@ -50,6 +50,11 @@ class NetworkInterface {
 class ConnectionOwner {
     var userId = 0
     var userName = "unset"
+    var packageNames: StringIterator? = null
+
+    fun setAndroidPackageNames(names: StringIterator) {
+        packageNames = names
+    }
 }
 
 class SystemProxyStatus {

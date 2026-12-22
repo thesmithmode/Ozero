@@ -84,6 +84,7 @@ data class BackupSettings(
     val operaServerAddress: String? = null,
     val operaAutoEnabled: Boolean? = null,
     val gfVpnOptions: String? = null,
+    val routingConfigJson: String? = null,
 )
 
 data class BackupUrnetwork(
