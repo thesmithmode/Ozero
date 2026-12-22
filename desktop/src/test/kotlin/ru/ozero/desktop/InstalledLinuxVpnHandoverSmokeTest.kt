@@ -1,0 +1,264 @@
+package ru.ozero.desktop
+
+import java.util.Collections
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.KaringHandover
+import ru.ozero.desktop.vpn.routing.RoutePlan
+
+class InstalledLinuxVpnHandoverSmokeTest {
+    private class Ports : InstalledLinuxHandoverPorts {
+        private val foreign = DesktopVpnRouteOwner("foreign0", "Fixture")
+        @Volatile var owner: DesktopVpnRouteOwner? = foreign
+        @Volatile var active = false
+        @Volatile var current = true
+        var failDns = false
+        var failConnectCommand = 0
+        var replacePreflight = false
+        var cancelConfirmation = false
+        var policyChanged = false
+        var replaceSessionOnDnsFailure = false
+        var rejectDisconnectCommand = false
+        var retainForeignOnDisconnect = false
+        private var preflights = 0
+        private var connects = 0
+        val events: MutableList<String> = Collections.synchronizedList(mutableListOf())
+
+        override val handover = KaringHandover(
+            linuxPreflight = {
+                preflights++
+                if (replacePreflight && preflights == 2) null else owner?.copy(displayName = "karing")
+            },
+            snapshot = ::snapshot,
+            send = ::send,
+            windows = { false },
+            pause = {},
+            restorePause = {},
+        )
+
+        override suspend fun connect(): DesktopEngineStartOutcome {
+            check(owner == null)
+            events += "start"
+            active = true
+            return DesktopEngineStartOutcome.Started
+        }
+
+        override fun disconnect(): Boolean {
+            events += "stop"
+            check(current && active)
+            active = false
+            return true
+        }
+
+        override fun stopped() = !active
+        override fun currentOwner() = active && current
+        override fun snapshot(): Set<DesktopVpnRouteOwner> = owner?.let { setOf(it) } ?: emptySet()
+
+        override fun send(connect: Boolean): Boolean {
+            events += if (connect) "foreign-start" else "foreign-stop"
+            if (!connect) {
+                if (rejectDisconnectCommand) return false
+                if (!retainForeignOnDisconnect) owner = null
+                return true
+            }
+            connects++
+            if (connects == failConnectCommand) return false
+            owner = foreign
+            return true
+        }
+
+        override fun markYield() { events += "yield" }
+        override fun route(address: String, device: String) {
+            val actual = when {
+                address == "192.0.2.2" -> "lab0"
+                owner != null -> "foreign0"
+                active -> RoutePlan.SINGBOX_LINUX_INTERFACE
+                else -> "lab0"
+            }
+            check(device == actual) { "Unexpected route for $address" }
+        }
+
+        override fun request(address: String): String = when {
+            owner != null -> "foreign"
+            active && address == InstalledLinuxVpnHandoverSmoke.SPLIT -> "split"
+            active -> "ozero"
+            else -> error("No request expected")
+        }
+
+        override fun policyUnchanged() = !policyChanged
+        override fun verifyDns() {
+            if (failDns && replaceSessionOnDnsFailure) current = false
+            check(!failDns) { "DNS failed" }
+        }
+        override fun verifyIpv6Uplink() { check(!active) }
+        override fun verifyIpv6Blocked() { check(active) }
+        override fun stage(name: String) { events += name }
+        override suspend fun pause(millis: Long) {
+            if (cancelConfirmation && active && owner != null) throw CancellationException("Cancelled")
+        }
+    }
+
+    @Test
+    fun `handover uses production switching and confirms both directions`() = runBlocking {
+        val ports = Ports()
+        InstalledLinuxHandoverScenario(ports).runScenarios()
+        assertEquals(
+            listOf(
+                "competitor-active", "foreign-stop", "start", "handover", "traffic-dns-split",
+                "stop", "foreign-start", "stop-restore", "foreign-stop", "foreign-start", "rollback",
+                "foreign-stop", "start", "foreign-start", "yield", "stop", "takeover", "foreign-stop",
+            ),
+            ports.events,
+        )
+        assertFalse(ports.active)
+        assertEquals(null, ports.owner)
+    }
+
+    @Test
+    fun `DNS failure stops only the owned session and restores competitor`() {
+        val ports = Ports().apply { failDns = true }
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+        }
+        assertEquals(listOf("competitor-active", "foreign-stop", "start", "handover", "stop", "foreign-start"),
+            ports.events)
+        assertFalse(ports.active)
+        assertEquals("foreign0", ports.owner?.interfaceName)
+    }
+
+    @Test
+    fun `changed preflight owner is never disconnected`() {
+        val ports = Ports().apply { replacePreflight = true }
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+        }
+        assertEquals(listOf("competitor-active"), ports.events)
+        assertEquals("foreign0", ports.owner?.interfaceName)
+    }
+
+    @Test
+    fun `failed or unconfirmed foreign stop never starts Ozero`() {
+        for (ports in listOf(
+            Ports().apply { rejectDisconnectCommand = true },
+            Ports().apply { retainForeignOnDisconnect = true },
+        )) {
+            assertThrows(IllegalStateException::class.java) {
+                runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+            }
+            assertEquals(1, ports.events.count { it == "foreign-stop" })
+            assertFalse(ports.events.contains("start"))
+            assertFalse(ports.events.contains("foreign-start"))
+            assertEquals("foreign0", ports.owner?.interfaceName)
+        }
+    }
+
+    @Test
+    fun `cleanup cannot disconnect a replacement session or restore over it`() {
+        val ports = Ports().apply {
+            failDns = true
+            replaceSessionOnDnsFailure = true
+        }
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+        }
+        assertFalse(ports.events.contains("stop"))
+        assertFalse(ports.events.contains("foreign-start"))
+    }
+
+    @Test
+    fun `failed restoration is reported without repeating the command`() {
+        val ports = Ports().apply { failConnectCommand = 1 }
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+        }
+        assertEquals(1, ports.events.count { it == "foreign-start" })
+        assertFalse(ports.active)
+        assertEquals(null, ports.owner)
+    }
+
+    @Test
+    fun `cancelled takeover cleans up without changing the new owner`() {
+        val ports = Ports().apply { cancelConfirmation = true }
+        assertThrows(CancellationException::class.java) {
+            runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+        }
+        assertFalse(ports.events.contains("yield"))
+        assertEquals(2, ports.events.count { it == "stop" })
+        assertEquals("foreign0", ports.owner?.interfaceName)
+        assertFalse(ports.active)
+    }
+
+    @Test
+    fun `changed policy fails without modifying policy`() {
+        val ports = Ports().apply { policyChanged = true }
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+        }
+        assertTrue(ports.policyChanged)
+        assertFalse(ports.active)
+        assertEquals("foreign0", ports.owner?.interfaceName)
+    }
+
+    private data class Files(
+        override val markerOwner: String = "root",
+        override val markerWritable: Boolean = false,
+        override val markedNamespace: String = "net:[1]\n",
+        override val currentNamespace: String = "net:[1]",
+        override val resolverLines: List<String> = listOf("nameserver 127.0.0.53"),
+    ) : InstalledLinuxPolicyTunSmoke.LabFiles
+
+    private class Dependencies : InstalledLinuxVpnLifecycleSmoke.RunDependencies {
+        override var osName = "Linux"
+        override var helperAvailable = true
+        override var labFiles: InstalledLinuxPolicyTunSmoke.LabFiles = Files()
+        var links = "1: lo: <UP>\n2: lab0@if5: <UP>\n3: foreign0: <UP>"
+        var code = 0
+        override fun ip(vararg arguments: String): InstalledLinuxVpnLifecycleSmoke.CommandResult {
+            assertEquals(listOf("-o", "link", "show"), arguments.toList())
+            return InstalledLinuxVpnLifecycleSmoke.CommandResult(code, links)
+        }
+        override fun pkexecAuthorizationAvailable(): Boolean = error("Unexpected authorization")
+        override fun openSession(initialNetwork: List<String>, pkexecAuthorized: Boolean):
+            InstalledLinuxVpnLifecycleSmoke.LifecycleSession = error("Unexpected session")
+    }
+
+    @Test
+    fun `private lab guard rejects unsafe environments and namespaces`() {
+        val dependencies = Dependencies()
+        InstalledLinuxVpnHandoverSmoke.requirePrivateLab(dependencies, "1")
+        fun rejected(flag: String? = "1") {
+            assertThrows(IllegalStateException::class.java) {
+                InstalledLinuxVpnHandoverSmoke.requirePrivateLab(dependencies, flag)
+            }
+        }
+        rejected(null)
+        dependencies.osName = "Windows"
+        rejected()
+        dependencies.osName = "Linux"
+        dependencies.helperAvailable = false
+        rejected()
+        dependencies.helperAvailable = true
+        for (files in listOf(
+            Files(markerOwner = "user"), Files(markerWritable = true),
+            Files(currentNamespace = "net:[2]"), Files(resolverLines = emptyList()),
+            Files(resolverLines = listOf("nameserver 1.1.1.1")),
+        )) {
+            dependencies.labFiles = files
+            rejected()
+        }
+        dependencies.labFiles = Files()
+        dependencies.code = 1
+        rejected()
+        dependencies.code = 0
+        dependencies.links += "\n4: eth0: <UP>"
+        rejected()
+        dependencies.links = "invalid"
+        rejected()
+    }
+}

@@ -39,6 +39,10 @@ class Server(socketserver.ThreadingTCPServer):
     daemon_threads = True
 
 
+class Server6(Server):
+    address_family = socket.AF_INET6
+
+
 class Http(socketserver.StreamRequestHandler):
     def handle(self):
         self.connection.settimeout(8)
@@ -50,12 +54,14 @@ class Http(socketserver.StreamRequestHandler):
         else:
             return
         source = self.client_address[0]
-        if source == "127.0.0.1":
+        if source == "192.0.2.2":
             body = b"ozero"
         elif source == "192.0.2.10":
             body = b"foreign"
         elif source == "192.0.2.1" and self.server.server_address[0] == "203.0.113.8":
             body = b"split"
+        elif source == "2001:db8:1::1" and self.server.server_address[0] == "2001:db8:2::7":
+            body = b"ipv6-uplink"
         else:
             body = b"unexpected"
         self.wfile.write(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s"
@@ -72,7 +78,7 @@ class Socks(socketserver.StreamRequestHandler):
         require(destination == "203.0.113.7", "Unexpected SOCKS destination")
         with socket.socket() as upstream:
             upstream.settimeout(8)
-            upstream.bind(("127.0.0.1", 0))
+            upstream.bind(("192.0.2.2", 0))
             upstream.connect((destination, 18080))
             self.connection.sendall(bytes.fromhex("05000001c00002020439"))
             while True:
@@ -89,11 +95,12 @@ class Socks(socketserver.StreamRequestHandler):
 def peer(uid):
     with Server(("192.0.2.2", 1081), Socks) as socks, \
          Server(("203.0.113.7", 18080), Http) as http, \
-         Server(("203.0.113.8", 18080), Http) as split:
+         Server(("203.0.113.8", 18080), Http) as split, \
+         Server6(("2001:db8:2::7", 18080), Http) as ipv6:
         os.setgroups([])
         os.setgid(pwd.getpwuid(uid).pw_gid)
         os.setuid(uid)
-        for server in (socks, http, split):
+        for server in (socks, http, split, ipv6):
             threading.Thread(target=server.serve_forever, daemon=True).start()
         print("ready", flush=True)
         signal.pause()

@@ -1,12 +1,15 @@
 package ru.ozero.desktop
 
+import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
@@ -14,7 +17,9 @@ import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.core.KaringHandover
 import ru.ozero.desktop.vpn.core.KaringScheme
+import ru.ozero.desktop.vpn.core.defaultKaringHandover
 import ru.ozero.desktop.vpn.core.finishKaringHandover
 import ru.ozero.desktop.vpn.core.startWithKaringHandover
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
@@ -27,14 +32,15 @@ import ru.ozero.shared.routingui.RoutingGroupSources
 
 /** Runs only in the private Debian lab. The competitor is a fixture, not Karing. */
 internal object InstalledLinuxVpnHandoverSmoke {
-    private const val FOREIGN = "foreign0"
-    private const val DESTINATION = "203.0.113.7"
-    private const val SPLIT = "203.0.113.8"
-    private const val DNS = "1.1.1.1"
+    internal const val FOREIGN = "foreign0"
+    internal const val DESTINATION = "203.0.113.7"
+    internal const val SPLIT = "203.0.113.8"
+    internal const val DNS = "1.1.1.1"
+    internal const val IPV6_PEER = "2001:db8:2::7"
 
     fun run(): Unit = runBlocking {
         val dependencies = InstalledLinuxVpnLifecycleSmoke.RealRunDependencies()
-        requirePrivateLab(dependencies)
+        handoverStep("guard") { requirePrivateLab(dependencies) }
         val helper = AtomicReference<Process?>()
         val uid = currentLinuxUid()
         val broker = LinuxHelperSessionBroker.createClient(
@@ -48,18 +54,21 @@ internal object InstalledLinuxVpnHandoverSmoke {
             },
         )
         LinuxHelperSessionBroker.installClientForPackageSmoke(broker).use {
-            broker.use { runWithBundle(dependencies) }
+            broker.use { handoverStep("runtime") { runWithBundle(dependencies) } }
         }
         check(helper.get()?.waitFor(10, TimeUnit.SECONDS) == true)
     }
 
-    private fun requirePrivateLab(dependencies: InstalledLinuxVpnLifecycleSmoke.RunDependencies) {
-        check(System.getenv("OZERO_INSTALLED_POLICY_LAB") == "1")
+    internal fun requirePrivateLab(
+        dependencies: InstalledLinuxVpnLifecycleSmoke.RunDependencies,
+        flag: String? = System.getenv("OZERO_INSTALLED_POLICY_LAB"),
+    ) {
+        check(flag == "1")
         check(dependencies.osName.startsWith("Linux") && dependencies.helperAvailable)
         val files = dependencies.labFiles
         check(files.markerOwner == "root" && !files.markerWritable)
         check(files.markedNamespace.trim() == files.currentNamespace)
-        check(files.resolverLines.first() == "nameserver 127.0.0.53")
+        check(files.resolverLines.firstOrNull() == "nameserver 127.0.0.53")
         val links = dependencies.ip("-o", "link", "show")
         check(links.exitCode == 0)
         val names = links.stdout.lineSequence().filter(String::isNotBlank).map {
@@ -69,7 +78,7 @@ internal object InstalledLinuxVpnHandoverSmoke {
     }
 
     private suspend fun runWithBundle(dependencies: InstalledLinuxVpnLifecycleSmoke.RunDependencies) {
-        BundledSingboxRuntime.extract().use { bundle ->
+        handoverStep("bundle") { BundledSingboxRuntime.extract() }.use { bundle ->
             val store = DesktopRoutingPolicyStore(bundle.runtimeDirectory.resolve("handover-policy.json"))
             val config = labConfig()
             store.saveConfig(config)
@@ -79,8 +88,8 @@ internal object InstalledLinuxVpnHandoverSmoke {
                     "route":{"final":"peer"}}""",
             )
             DesktopPolicyRuntime(store).use { runtime ->
-                val lab = Lab(dependencies, store, config, profile, runtime) { bundle.createEngine(profile) }
-                lab.runScenarios()
+                val ports = RealPorts(dependencies, store, config, profile, runtime) { bundle.createEngine(profile) }
+                InstalledLinuxHandoverScenario(ports).runScenarios()
             }
         }
     }
@@ -98,127 +107,253 @@ internal object InstalledLinuxVpnHandoverSmoke {
         privateDirect = false,
     )
 
-    private class Lab(
+    private class RealPorts(
         private val dependencies: InstalledLinuxVpnLifecycleSmoke.RunDependencies,
         private val store: DesktopRoutingPolicyStore,
         private val config: RoutingConfig,
         private val profile: SingboxDesktopProfile,
         private val runtime: DesktopPolicyRuntime,
         private val engine: () -> DesktopProxyEngine,
-    ) {
-        suspend fun runScenarios() {
-            verifyForeign()
-            stage("competitor-active")
-            startOzero()
-            stage("handover")
-            verifyTraffic()
-            stage("traffic-dns-split")
-            stopAndRestore()
-            stage("stop-restore")
-            verifyRollback()
-            stage("rollback")
-            verifyTakeover()
-            stage("takeover")
-            check(KaringScheme.send(false))
-            awaitOwner(null)
-            route(dependencies, DESTINATION, "lab0")
-            check(store.loadConfig() == config)
+    ) : InstalledLinuxHandoverPorts {
+        override val handover: KaringHandover get() = defaultKaringHandover
+        private var session: DesktopPolicyRuntime.PolicySession? = null
+
+        override suspend fun connect(): DesktopEngineStartOutcome {
+            val result = runtime.connectWithOutcome(
+                engine(), profile.sourceJson, profile.upstreamHosts,
+                bypassLan = false, consentHandover = true, ipv6Enabled = false, dnsServerAddress = DNS,
+            ).get(100, TimeUnit.SECONDS).toPolicyOutcome(emptyList(), "Policy cleanup failed")
+            if (result == DesktopEngineStartOutcome.Started) session = checkNotNull(runtime.currentPolicySession)
+            return result
         }
 
-        private suspend fun connect(): DesktopEngineStartOutcome = runtime.connectWithOutcome(
-            engine(), profile.sourceJson, profile.upstreamHosts,
-            bypassLan = false, ipv6Enabled = false, dnsServerAddress = DNS,
-        ).get(100, TimeUnit.SECONDS).toPolicyOutcome(emptyList(), "Policy cleanup failed")
-
-        private suspend fun startOzero() {
-            val result = startWithKaringHandover(
-                consent = true, systemVpn = true, engineId = "singbox", start = ::connect,
-            )
-            check(result == DesktopEngineStartOutcome.Started) { "Handover failed" }
-            finishKaringHandover(success = true)
-            check(DesktopVpnRoutes.snapshot()?.isEmpty() == true)
-            route(dependencies, DESTINATION, RoutePlan.SINGBOX_LINUX_INTERFACE)
+        override fun disconnect(): Boolean {
+            val expected = session ?: return false
+            val stopped = runtime.disconnectSession(expected).get(60, TimeUnit.SECONDS)
+            if (stopped) session = null
+            return stopped
         }
+        override fun stopped(): Boolean = runtime.snapshot().state == DesktopVpnController.State.STOPPED
+        override fun currentOwner(): Boolean = session != null && runtime.currentPolicySession === session
+        override fun snapshot(): Set<DesktopVpnRouteOwner>? = DesktopVpnRoutes.snapshot()
+        override fun send(connect: Boolean): Boolean = KaringScheme.send(connect)
+        override fun markYield() = LinuxHelperSessionBroker.markYieldForActiveLeases()
+        override fun route(address: String, device: String) =
+            InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, address, device)
+        override fun request(address: String): String = requestInstalledHttpMarker(address, 18080)
+        override fun policyUnchanged(): Boolean = store.loadConfig() == config
 
-        private fun verifyForeign() {
-            route(dependencies, DESTINATION, FOREIGN)
-            check(requestInstalledHttpMarker(DESTINATION, 18080) == "foreign")
-        }
-
-        private suspend fun stopAndRestore() {
-            check(runtime.disconnect().get(60, TimeUnit.SECONDS))
-            check(runtime.snapshot().state == DesktopVpnController.State.STOPPED)
-            route(dependencies, DESTINATION, "lab0")
-            check(KaringScheme.send(true))
-            awaitOwner(FOREIGN)
-            verifyForeign()
-        }
-
-        private suspend fun verifyRollback() {
-            // Inject a failed start after the real competitor has disconnected.
-            val failed = startWithKaringHandover(consent = true, systemVpn = true, engineId = "singbox") {
-                check(DesktopVpnRoutes.snapshot()?.isEmpty() == true)
-                DesktopEngineStartOutcome.Failed(true, "Injected lab startup failure")
-            }
-            check(failed is DesktopEngineStartOutcome.Failed)
-            awaitOwner(FOREIGN)
-            verifyForeign()
-            check(store.loadConfig() == config)
-        }
-
-        private suspend fun verifyTakeover() {
-            startOzero()
-            verifyTraffic()
-            val detector = DesktopVpnTakeoverDetector()
-            detector.observe(DesktopVpnRoutes.snapshot())
-            check(KaringScheme.send(true))
-            var takeover: DesktopVpnRouteOwner? = null
-            repeat(20) {
-                if (takeover == null) {
-                    takeover = detector.observe(DesktopVpnRoutes.snapshot())
-                    if (takeover == null) delay(250)
-                }
-            }
-            check(takeover?.interfaceName == FOREIGN) { "External VPN takeover was not confirmed" }
-            LinuxHelperSessionBroker.markYieldForActiveLeases()
-            check(runtime.disconnect().get(60, TimeUnit.SECONDS))
-            awaitOwner(FOREIGN)
-            verifyForeign()
-            check(store.loadConfig() == config)
-        }
-
-        private fun verifyTraffic() {
-            route(dependencies, "192.0.2.2", "lab0")
-            route(dependencies, DESTINATION, RoutePlan.SINGBOX_LINUX_INTERFACE)
-            route(dependencies, DNS, RoutePlan.SINGBOX_LINUX_INTERFACE)
+        override fun verifyDns() {
             val fakeIp = InstalledLinuxPolicyTunSmoke.queryFakeIp(InetSocketAddress(DNS, InstalledDnsProbe.PORT))
             check(fakeIp in InetAddress.getAllByName("ozero.test").map { it.hostAddress })
-            check(requestInstalledHttpMarker(DESTINATION, 18080) == "ozero")
-            check(requestInstalledHttpMarker(SPLIT, 18080) == "split")
-            check(store.loadConfig() == config)
+        }
+
+        override fun verifyIpv6Uplink() {
+            InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, IPV6_PEER, "lab0")
+            check(request(IPV6_PEER) == "ipv6-uplink")
+        }
+
+        override fun verifyIpv6Blocked() {
+            check(dependencies.ip("-6", "route", "get", IPV6_PEER).exitCode != 0)
+            val blocked = try {
+                request(IPV6_PEER)
+                false
+            } catch (_: IOException) {
+                true
+            }
+            check(blocked) { "IPv6 traffic escaped the disabled tunnel" }
+        }
+
+        override fun stage(name: String) {
+            println("OZERO_HANDOVER_STAGE $name")
+            System.out.flush()
+        }
+    }
+}
+
+internal interface InstalledLinuxHandoverPorts {
+    val handover: KaringHandover
+    suspend fun connect(): DesktopEngineStartOutcome
+    fun disconnect(): Boolean
+    fun stopped(): Boolean
+    fun currentOwner(): Boolean
+    fun snapshot(): Set<DesktopVpnRouteOwner>?
+    fun send(connect: Boolean): Boolean
+    fun markYield()
+    fun route(address: String, device: String)
+    fun request(address: String): String
+    fun policyUnchanged(): Boolean
+    fun verifyDns()
+    fun verifyIpv6Uplink()
+    fun verifyIpv6Blocked()
+    fun stage(name: String)
+    suspend fun pause(millis: Long) = delay(millis)
+}
+
+/** The installed adapter and unit tests share the same switching and cleanup decisions. */
+internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxHandoverPorts) {
+    private val foreign = InstalledLinuxVpnHandoverSmoke.FOREIGN
+    private val destination = InstalledLinuxVpnHandoverSmoke.DESTINATION
+    private val split = InstalledLinuxVpnHandoverSmoke.SPLIT
+    private val dns = InstalledLinuxVpnHandoverSmoke.DNS
+    private val tunnel = RoutePlan.SINGBOX_LINUX_INTERFACE
+    private var running = false
+    private var restoreNeeded = false
+
+    suspend fun runScenarios() {
+        try {
+            exercise()
+        } finally {
+            withContext(NonCancellable) { cleanup() }
         }
     }
 
-    private fun route(dependencies: InstalledLinuxVpnLifecycleSmoke.RunDependencies, address: String, device: String) {
-        InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, address, device)
+    private suspend fun exercise() {
+        handoverStep("baseline") { verifyForeign() }
+        ports.stage("competitor-active")
+        handoverStep("start") { startOzero() }
+        ports.stage("handover")
+        handoverStep("traffic") { verifyTraffic() }
+        ports.stage("traffic-dns-split")
+        handoverStep("restore") { stopAndRestore() }
+        ports.stage("stop-restore")
+        handoverStep("rollback") { verifyRollback() }
+        ports.stage("rollback")
+        handoverStep("takeover") { verifyTakeover() }
+        ports.stage("takeover")
+        check(ports.send(false))
+        awaitOwner(null)
+        ports.route(destination, "lab0")
+        ports.verifyIpv6Uplink()
+        check(ports.policyUnchanged())
+    }
+
+    private suspend fun startOzero() {
+        var success = false
+        var cleanupComplete = false
+        try {
+            val result = startWithKaringHandover(
+                consent = true, systemVpn = true, engineId = "singbox",
+                handover = ports.handover, start = ports::connect,
+            )
+            success = result == DesktopEngineStartOutcome.Started
+            if (success) {
+                running = true
+                restoreNeeded = true
+            }
+            cleanupComplete = (result as? DesktopEngineStartOutcome.Failed)?.cleanupComplete == true
+            check(success) { "Handover failed" }
+        } finally {
+            finishKaringHandover(success, cleanupComplete, ports.handover)
+        }
+        check(ports.snapshot()?.isEmpty() == true)
+        ports.route(destination, tunnel)
+    }
+
+    private fun verifyForeign() {
+        ports.route(destination, foreign)
+        check(ports.request(destination) == "foreign")
+        ports.verifyIpv6Uplink()
+    }
+
+    private suspend fun stopAndRestore() {
+        check(ports.disconnect())
+        running = false
+        check(ports.stopped())
+        ports.route(destination, "lab0")
+        restoreNeeded = false
+        check(ports.send(true))
+        awaitOwner(foreign)
+        verifyForeign()
+    }
+
+    private suspend fun verifyRollback() {
+        // Inject a failed start after the real competitor has disconnected.
+        val failed = startWithKaringHandover(
+            consent = true, systemVpn = true, engineId = "singbox", handover = ports.handover,
+        ) {
+            check(ports.snapshot()?.isEmpty() == true)
+            DesktopEngineStartOutcome.Failed(true, "Injected lab startup failure")
+        }
+        check(failed is DesktopEngineStartOutcome.Failed)
+        awaitOwner(foreign)
+        verifyForeign()
+        check(ports.policyUnchanged())
+    }
+
+    private suspend fun verifyTakeover() {
+        startOzero()
+        verifyTraffic()
+        var observed: Set<DesktopVpnRouteOwner>? = null
+        var yielded = false
+        val monitor = DesktopVpnTakeoverMonitor(
+            snapshot = { ports.snapshot().also { observed = it } },
+            pause = { ports.pause(2_000) },
+            isCurrentOwner = { ports.currentOwner() && observed?.singleOrNull()?.interfaceName == foreign },
+            onTakeover = { ports.markYield(); yielded = true },
+        )
+        monitor.onNetworkChange()
+        check(ports.send(true))
+        repeat(20) {
+            if (!yielded) {
+                monitor.onNetworkChange()
+                if (!yielded) ports.pause(250)
+            }
+        }
+        check(yielded) { "External VPN takeover was not confirmed" }
+        check(ports.disconnect())
+        running = false
+        restoreNeeded = false
+        awaitOwner(foreign)
+        verifyForeign()
+        check(ports.policyUnchanged())
+    }
+
+    private fun verifyTraffic() {
+        ports.route("192.0.2.2", "lab0")
+        ports.route(destination, tunnel)
+        // The /32 split is selected by sing-box after the kernel sends it to the TUN.
+        ports.route(split, tunnel)
+        ports.route(dns, tunnel)
+        ports.verifyIpv6Blocked()
+        ports.verifyDns()
+        check(ports.request(destination) == "ozero")
+        check(ports.request(split) == "split")
+        check(ports.policyUnchanged())
     }
 
     private suspend fun awaitOwner(device: String?) {
         repeat(60) {
-            val owners = DesktopVpnRoutes.snapshot()
+            val owners = ports.snapshot()
             val matches = if (device == null) {
                 owners?.isEmpty() == true
             } else {
                 owners?.singleOrNull()?.interfaceName == device
             }
             if (matches) return
-            delay(100)
+            ports.pause(100)
         }
         error("Unexpected external VPN route owner")
     }
 
-    private fun stage(name: String) {
-        println("OZERO_HANDOVER_STAGE $name")
-        System.out.flush()
+    private suspend fun cleanup() {
+        if (running && ports.currentOwner()) {
+            check(ports.disconnect())
+            running = false
+        }
+        if (!running && restoreNeeded && ports.snapshot()?.isEmpty() == true) {
+            restoreNeeded = false
+            check(ports.send(true))
+            awaitOwner(foreign)
+        }
     }
+}
+
+/** Emit only fixed phase names; exception messages may contain private system details. */
+private inline fun <T> handoverStep(name: String, block: () -> T): T = try {
+    block()
+} catch (failure: Throwable) {
+    println("OZERO_HANDOVER_APP_ERROR $name")
+    System.out.flush()
+    throw failure
 }

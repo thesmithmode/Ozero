@@ -5,7 +5,7 @@ The competitor is a local sing-box TUN fixture. Its desktop URI handler and
 process name model Karing's integration boundary; no Karing client is installed.
 """
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import json
 import os
 from pathlib import Path
@@ -29,6 +29,35 @@ RUN = ("/usr/bin/python3", "-I", "-B")
 LAUNCHER = "/opt/ozero/bin/Ozero"
 STAGES = ("competitor-active", "handover", "traffic-dns-split", "stop-restore",
           "rollback", "takeover", "final-cleanup")
+PHASES = ("isolation", "scripts", "topology", "bundle", "handler", "resolver-setup",
+          "addresses", "peer", "supervisor", "resolver", "competitor-start", "application", "cleanup")
+ERROR_CODES = ("os", "process", "archive", "missing", "invalid", "runtime", "unexpected")
+APP_ERRORS = ("guard", "runtime", "bundle", "baseline", "start", "traffic", "restore", "rollback", "takeover")
+
+
+@contextmanager
+def phase(name):
+    # Only fixed identifiers leave the private process. Exceptions may contain paths or IPs.
+    require(name in PHASES, "Unknown phase")
+    try:
+        yield
+    except Exception as error:
+        if isinstance(error, subprocess.SubprocessError):
+            code = "process"
+        elif isinstance(error, zipfile.BadZipFile):
+            code = "archive"
+        elif isinstance(error, FileNotFoundError) or isinstance(error, KeyError):
+            code = "missing"
+        elif isinstance(error, OSError):
+            code = "os"
+        elif isinstance(error, (ValueError, TypeError)):
+            code = "invalid"
+        elif isinstance(error, RuntimeError):
+            code = "runtime"
+        else:
+            code = "unexpected"
+        print(f"OZERO_HANDOVER_ERROR {name} {code}", flush=True)
+        raise
 
 
 def extract_fixture():
@@ -101,35 +130,50 @@ def control(command):
 
 def exercise(uid):
     user = pwd.getpwuid(uid)
-    client, peer = lab.create_pair()
-    ROOT.mkdir(mode=0o755)
-    executable = extract_fixture()
-    install_handler()
-    policy.LAB.mkdir()
-    namespace = lab.command(*lab.netns(client), "/usr/bin/readlink", "/proc/self/ns/net")
-    (policy.LAB / "client-netns").write_text(namespace)
-    calls, state = policy.install_private_resolver()
+    with phase("topology"):
+        client, peer = lab.create_pair()
+        ROOT.mkdir(mode=0o755)
+    with phase("bundle"):
+        executable = extract_fixture()
+    with phase("handler"):
+        install_handler()
+    with phase("resolver-setup"):
+        policy.LAB.mkdir()
+        namespace = lab.command(*lab.netns(client), "/usr/bin/readlink", "/proc/self/ns/net")
+        (policy.LAB / "client-netns").write_text(namespace)
+        calls, state = policy.install_private_resolver()
     for path in (ROOT / "home", ROOT / "session"):
         os.chown(path, uid, user.pw_gid)
         path.chmod(0o700)
-    for address in ("203.0.113.7", "203.0.113.8"):
-        lab.deb.run_ip(peer, "address", "add", address + "/32", "dev", "lo")
-        lab.deb.run_ip(client, "route", "add", address + "/32", "via", "192.0.2.2", "dev", "lab0")
-    # Distinguish the fixture's tunnel egress from Ozero's direct split traffic.
-    lab.deb.run_ip(client, "address", "add", "192.0.2.10/32", "dev", "lab0")
-    lab.deb.run_ip(peer, "route", "add", "192.0.2.10/32", "dev", "lab1")
+    with phase("addresses"):
+        for address in ("203.0.113.7", "203.0.113.8"):
+            lab.deb.run_ip(peer, "address", "add", address + "/32", "dev", "lo")
+        # A normal underlay default leaves tunnel policy routing in control.
+        lab.deb.run_ip(client, "route", "add", "default", "via", "192.0.2.2", "dev", "lab0")
+        for namespace, device, address in ((client, "lab0", "2001:db8:1::1/64"),
+                                           (peer, "lab1", "2001:db8:1::2/64"),
+                                           (peer, "lo", "2001:db8:2::7/128")):
+            lab.deb.run_ip(namespace, "-6", "address", "add", address, "dev", device, "nodad")
+        lab.deb.run_ip(client, "-6", "route", "add", "default", "via", "2001:db8:1::2", "dev", "lab0")
+        # Distinguish the fixture's tunnel egress from Ozero's direct split traffic.
+        lab.deb.run_ip(client, "address", "add", "192.0.2.10/32", "dev", "lab0")
+        lab.deb.run_ip(peer, "route", "add", "192.0.2.10/32", "dev", "lab1")
     script = str(Path(__file__).with_name("smoke_linux_handover_fixture.py").resolve())
     with ExitStack() as stack:
-        start(stack, [*lab.netns(peer), *RUN, script, "peer", str(uid)])
-        start(stack, [*lab.netns(client), *RUN, script, "supervisor", str(executable)])
-        resolver = start(stack, [
-            *lab.netns(client), *RUN, "-c",
-            'import runpy,sys; runpy.run_path(sys.argv[1])["stub"](int(sys.argv[2]))',
-            str(Path(__file__).with_name("smoke_linux_deb_policy.py")), str(uid),
-        ])
+        with phase("peer"):
+            start(stack, [*lab.netns(peer), *RUN, script, "peer", str(uid)])
+        with phase("supervisor"):
+            start(stack, [*lab.netns(client), *RUN, script, "supervisor", str(executable)])
+        with phase("resolver"):
+            resolver = start(stack, [
+                *lab.netns(client), *RUN, "-c",
+                'import runpy,sys; runpy.run_path(sys.argv[1])["stub"](int(sys.argv[2]))',
+                str(Path(__file__).with_name("smoke_linux_deb_policy.py")), str(uid),
+            ])
         baseline = lab.deb.network_policy_state(client)
         routes = json.loads(lab.deb.run_ip(client, "-j", "-4", "route", "show", "table", "all"))
-        control("connect")
+        with phase("competitor-start"):
+            control("connect")
         stack.callback(control, "disconnect")
         environment = {
             "PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8",
@@ -150,12 +194,17 @@ def exercise(uid):
             process.communicate(timeout=70)
             raise RuntimeError("Installed handover smoke timed out")
         lines = output.splitlines()
+        for line in lines:
+            fields = line.split()
+            if len(fields) == 2 and fields[0] == "OZERO_HANDOVER_APP_ERROR" and fields[1] in APP_ERRORS:
+                print(" ".join(fields), flush=True)
         observed = [line.removeprefix("OZERO_HANDOVER_STAGE ") for line in lines
                     if line.startswith("OZERO_HANDOVER_STAGE ")]
         require(observed == list(STAGES[:len(observed)]), "Invalid stage sequence")
         for stage in observed:
             print("OZERO_HANDOVER_STAGE " + stage, flush=True)
-        require(process.returncode == 0 and observed == list(STAGES[:-1]), "Installed handover smoke failed")
+        with phase("application"):
+            require(process.returncode == 0 and observed == list(STAGES[:-1]), "Installed handover smoke failed")
         journal = lab.deb.read_dns_calls(calls)
         expected = [["dns", policy.TUN, policy.DNS], ["domain", policy.TUN, "~."],
                     ["default-route", policy.TUN, "yes"], ["revert", policy.TUN]]
@@ -175,22 +224,24 @@ def exercise(uid):
 
 
 def isolated(uid, descriptors):
-    require(os.getpid() == 1 and len(descriptors) == len(lab.NS_TYPES), "Missing private PID namespace")
-    for kind, fd in zip(lab.NS_TYPES, descriptors):
-        require(os.fstat(fd).st_ino != os.stat("/proc/self/ns/" + kind).st_ino, "Missing private " + kind)
-        os.close(fd)
-    require(socket_names() == {"lo"}, "Unexpected external network interface")
-    for line in Path("/proc/self/mountinfo").read_text().splitlines():
-        tags = line.split(" - ", 1)[0].split()[6:]
-        require(not any(tag.startswith("shared:") for tag in tags), "Mount propagation is not private")
-    lab.command("/usr/bin/mount", "-n", "-t", "tmpfs", "-o", "mode=1777,nosuid,nodev", "tmpfs", "/run")
-    scripts = Path("/run/ozero-handover-scripts")
-    scripts.mkdir()
-    for name in ("smoke_linux_deb_handover.py", "smoke_linux_handover_fixture.py",
-                 "smoke_linux_deb_policy.py", "smoke_linux_deb_warp.py",
-                 "smoke_linux_deb_helper_cleanup.py"):
-        shutil.copyfile(Path(__file__).with_name(name), scripts / name)
-    lab.command("/usr/bin/mount", "-n", "-t", "tmpfs", "-o", "mode=1777,nosuid,nodev", "tmpfs", "/tmp")
+    with phase("isolation"):
+        require(os.getpid() == 1 and len(descriptors) == len(lab.NS_TYPES), "Missing private PID namespace")
+        for kind, fd in zip(lab.NS_TYPES, descriptors):
+            require(os.fstat(fd).st_ino != os.stat("/proc/self/ns/" + kind).st_ino, "Missing private " + kind)
+            os.close(fd)
+        require(socket_names() == {"lo"}, "Unexpected external network interface")
+        for line in Path("/proc/self/mountinfo").read_text().splitlines():
+            tags = line.split(" - ", 1)[0].split()[6:]
+            require(not any(tag.startswith("shared:") for tag in tags), "Mount propagation is not private")
+        lab.command("/usr/bin/mount", "-n", "-t", "tmpfs", "-o", "mode=1777,nosuid,nodev", "tmpfs", "/run")
+    with phase("scripts"):
+        scripts = Path("/run/ozero-handover-scripts")
+        scripts.mkdir()
+        for name in ("smoke_linux_deb_handover.py", "smoke_linux_handover_fixture.py",
+                     "smoke_linux_deb_policy.py", "smoke_linux_deb_warp.py",
+                     "smoke_linux_deb_helper_cleanup.py"):
+            shutil.copyfile(Path(__file__).with_name(name), scripts / name)
+        lab.command("/usr/bin/mount", "-n", "-t", "tmpfs", "-o", "mode=1777,nosuid,nodev", "tmpfs", "/tmp")
     runpy.run_path(str(scripts / Path(__file__).name))["exercise"](uid)
 
 
@@ -227,6 +278,13 @@ def main():
                 env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8", "HOME": "/"},
             )
             output, _ = process.communicate()
+            for line in output.splitlines():
+                fields = line.split()
+                if (len(fields) == 3 and fields[0] == "OZERO_HANDOVER_ERROR"
+                        and fields[1] in PHASES and fields[2] in ERROR_CODES):
+                    print(" ".join(fields), flush=True)
+            if process.returncode != 0 and not output.strip():
+                print("OZERO_HANDOVER_ERROR isolation process", flush=True)
             observed = [line.removeprefix("OZERO_HANDOVER_STAGE ") for line in output.splitlines()
                         if line.startswith("OZERO_HANDOVER_STAGE ")]
             require(observed == list(STAGES[:len(observed)]), "Invalid private lab stage sequence")
