@@ -18,7 +18,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -47,13 +46,17 @@ import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
 import ru.ozero.desktop.vpn.routing.RoutingCheckResult
 import ru.ozero.desktop.vpn.routing.RuleSetStatus
+import ru.ozero.shared.routing.RoutingActionSelector
+import ru.ozero.shared.routing.RoutingDnsProviderSelector
+import ru.ozero.shared.routing.RoutingGroupEditor
+import ru.ozero.shared.routing.RoutingGroupEditorTags
+import ru.ozero.shared.routing.RoutingGroupRow
+import ru.ozero.shared.routing.RoutingListField
 import ru.ozero.shared.routingui.RoutingConfig
-import ru.ozero.shared.routingui.RoutingDnsMode
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupActionKind
 import ru.ozero.shared.routingui.RoutingPolicyEditorTags
-import ru.ozero.shared.routingui.RuleSetCatalog
 
 internal object DesktopRoutingScreenTags {
     const val SCREEN = "desktop_routing_screen"
@@ -92,7 +95,6 @@ internal fun desktopEngineLabel(id: String): String = when (id) {
     "singbox" -> "Sing-box"
     "opera" -> "Opera"
     "masque" -> "MASQUE"
-    "masterdns" -> "MasterDNS"
     "warp" -> "WARP"
     "fptn" -> "FPTN"
     "urnetwork" -> "URnetwork"
@@ -290,6 +292,7 @@ private fun DefaultRouteCard(state: DesktopRoutingEditorState, availableEngineId
         ) {
             state.setFinal(it)
         }
+        RoutingDnsProviderSelector(state.config.dnsProvider, { state.setDnsProvider(it) })
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(desktopString("desktop_route_private"), modifier = Modifier.weight(1f))
             Switch(
@@ -374,7 +377,6 @@ private fun SectionCard(title: String, content: @Composable () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ActionChips(
     selected: RoutingGroupAction,
@@ -383,36 +385,19 @@ private fun ActionChips(
     tagPrefix: String? = null,
     onSelect: (RoutingGroupAction) -> Unit,
 ) {
-    val choices = buildList {
-        add(RoutingGroupAction.Auto)
-        engines.distinct().forEach { add(RoutingGroupAction.engine(it)) }
-        if (selected.kind == RoutingGroupActionKind.ENGINE && selected !in this) add(selected)
-        if (directAllowed || selected.kind == RoutingGroupActionKind.DIRECT) add(RoutingGroupAction.Direct)
-        add(RoutingGroupAction.Block)
-    }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        choices.forEach { action ->
-            FilterChip(
-                selected = action == selected,
-                onClick = { onSelect(action) },
-                label = {
-                    val label = when (action.kind) {
-                        RoutingGroupActionKind.AUTO -> desktopString("desktop_route_auto")
-                        RoutingGroupActionKind.ENGINE ->
-                            "${desktopString("desktop_route_engine")} ${desktopEngineLabel(action.engineId.orEmpty())}"
-                        RoutingGroupActionKind.DIRECT -> desktopString("desktop_route_direct")
-                        RoutingGroupActionKind.BLOCK -> desktopString("desktop_route_block")
-                    }
-                    Text(label)
-                },
-                modifier =
-                tagPrefix?.let { Modifier.testTag(it + DesktopRoutingScreenTags.actionKey(action)) } ?: Modifier,
-            )
-        }
-    }
+    val languageTag = LocalDesktopLanguageTag.current
+    RoutingActionSelector(
+        selected = selected,
+        engines = engines,
+        directAllowed = directAllowed,
+        label = { routingActionLabel(it, languageTag) },
+        modifierFor = { action ->
+            tagPrefix?.let { Modifier.testTag(it + DesktopRoutingScreenTags.actionKey(action)) } ?: Modifier
+        },
+        onSelect = onSelect,
+    )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GroupRow(
     group: RoutingGroup,
@@ -423,39 +408,26 @@ private fun GroupRow(
     onEdit: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier.fillMaxWidth().testTag(DesktopRoutingScreenTags.GROUP + group.id),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                Text(desktopString("desktop_route_priority", priority), style = MaterialTheme.typography.labelSmall)
-                Text(group.name, fontWeight = FontWeight.Medium)
-                Text(
-                    routingGroupSummary(group, LocalDesktopLanguageTag.current),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = OzeroDesktopPalette.Text2,
-                )
-            }
-            Switch(
-                checked = group.enabled,
-                onCheckedChange = onToggle,
-                modifier = Modifier.testTag(DesktopRoutingScreenTags.GROUP_SWITCH + group.id),
-            )
-        }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = { onMove(-1) }, enabled = priority > 1) { Text("↑") }
-            TextButton(onClick = { onMove(1) }, enabled = !last) { Text("↓") }
-            TextButton(onClick = onEdit) { Text(desktopString("desktop_route_edit")) }
-            TextButton(onClick = onRemove) { Text(desktopString("domain_list_delete")) }
-        }
-    }
+    val languageTag = LocalDesktopLanguageTag.current
+    RoutingGroupRow(
+        name = group.name,
+        priority = desktopString("desktop_route_priority", priority),
+        summary = routingGroupSummary(group, languageTag),
+        enabled = group.enabled,
+        canMoveUp = priority > 1,
+        canMoveDown = !last,
+        editable = true,
+        onToggle = onToggle,
+        onMove = onMove,
+        onEdit = onEdit,
+        onRemove = onRemove,
+        modifier = Modifier.testTag(DesktopRoutingScreenTags.GROUP + group.id),
+        switchModifier = Modifier.testTag(DesktopRoutingScreenTags.GROUP_SWITCH + group.id),
+        editLabel = desktopString("desktop_route_edit"),
+        removeLabel = desktopString("domain_list_delete"),
+    )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GroupEditor(
     draft: DesktopRoutingGroupDraft,
@@ -468,109 +440,37 @@ private fun GroupEditor(
     onCancel: () -> Unit,
     onSave: () -> Unit,
 ) {
-    var catalogQuery by remember { mutableStateOf("") }
-    Card(modifier = Modifier.fillMaxWidth().testTag(DesktopRoutingScreenTags.EDITOR)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                desktopString("desktop_route_group"),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-            OutlinedTextField(
-                value = draft.name,
-                onValueChange = { onDraftChange(draft.copy(name = it)) },
-                label = { Text(desktopString("desktop_route_name")) },
-                singleLine = true,
-                modifier = nameFieldModifier.fillMaxWidth(),
-            )
-            Text(desktopString("desktop_route_action"))
-            ActionChips(
-                RoutingGroupAction(draft.actionKind, draft.engineId),
-                availableEngineIds,
-                directAllowed,
-            ) { onDraftChange(draft.copy(actionKind = it.kind, engineId = it.engineId)) }
-            Text("DNS для доменов группы")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(
-                    RoutingDnsMode.AUTO to "Автоматически",
-                    RoutingDnsMode.DIRECT to "Прямой DNS",
-                    RoutingDnsMode.TUNNEL to "Через VPN",
-                ).forEach { (mode, title) ->
-                    FilterChip(
-                        selected = draft.dnsMode == mode,
-                        onClick = { onDraftChange(draft.copy(dnsMode = mode)) },
-                        label = { Text(title) },
-                    )
-                }
-            }
-            Text("Списки правил")
-            OutlinedTextField(
-                value = catalogQuery,
-                onValueChange = { catalogQuery = it },
-                label = { Text("Поиск по каталогу") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag(DesktopRoutingScreenTags.CATALOG_SEARCH),
-            )
-            val matches = RuleSetCatalog.search(catalogQuery)
-            val shown = (
-                matches.filter {
-                    it.id in draft.ruleSets
-                } + matches.filterNot { it.id in draft.ruleSets }
-                ).take(MAX_CATALOG_ROWS)
-            shown.forEach { entry ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(
-                        checked = entry.id in draft.ruleSets,
-                        onCheckedChange = { onDraftChange(draft.toggleRuleSet(entry.id)) },
-                        modifier = Modifier.testTag(DesktopRoutingScreenTags.CATALOG_ENTRY + entry.id),
-                    )
-                    Text("${entry.title} (${entry.id})", style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-            if (matches.size > shown.size) {
-                Text(
-                    "Ещё ${matches.size - shown.size} — уточните поиск",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = OzeroDesktopPalette.Text2,
-                )
-            }
-            ListField("Домены (точное совпадение)", draft.domains) { onDraftChange(draft.copy(domains = it)) }
-            ListField("Домены с поддоменами", draft.domainSuffixes) { onDraftChange(draft.copy(domainSuffixes = it)) }
-            ListField("Ключевые слова в домене", draft.domainKeywords) {
-                onDraftChange(draft.copy(domainKeywords = it))
-            }
-            ListField("Регулярные выражения", draft.domainRegexes) { onDraftChange(draft.copy(domainRegexes = it)) }
-            ListField("IP-адреса и подсети", draft.ipCidrs) { onDraftChange(draft.copy(ipCidrs = it)) }
-            ListField("Порты (443 или 1000:2000)", draft.ports) { onDraftChange(draft.copy(ports = it)) }
-            ListField("Процессы (имя файла)", draft.processNames) { onDraftChange(draft.copy(processNames = it)) }
-            ListField("Процессы (полный путь)", draft.processPaths) { onDraftChange(draft.copy(processPaths = it)) }
-            ListField("UID пользователей Linux", draft.userIds) { onDraftChange(draft.copy(userIds = it)) }
-            ProcessPicker(draft, runningProcesses, onDraftChange)
-            Text(
-                "Правила по процессам работают для программ текущего пользователя; службы других пользователей " +
-                    "выбирайте по UID.",
-                style = MaterialTheme.typography.bodySmall,
-                color = OzeroDesktopPalette.Text2,
-            )
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onSave) { Text("Сохранить") }
-                TextButton(onClick = onCancel) { Text("Отмена") }
-            }
-        }
+    val languageTag = LocalDesktopLanguageTag.current
+    RoutingGroupEditor(
+        draft = draft,
+        availableEngineIds = availableEngineIds,
+        directAllowed = directAllowed,
+        onDraftChange = onDraftChange,
+        onCancel = onCancel,
+        onSave = onSave,
+        error = error,
+        tags = RoutingGroupEditorTags(
+            DesktopRoutingScreenTags.EDITOR,
+            DesktopRoutingScreenTags.CATALOG_SEARCH,
+            DesktopRoutingScreenTags.CATALOG_ENTRY,
+        ),
+        nameFieldModifier = nameFieldModifier,
+        title = desktopString("desktop_route_group"),
+        nameLabel = desktopString("desktop_route_name"),
+        actionLabel = desktopString("desktop_route_action"),
+        actionText = { routingActionLabel(it, languageTag) },
+    ) {
+        RoutingListField("Процессы (имя файла)", draft.processNames) { onDraftChange(draft.copy(processNames = it)) }
+        RoutingListField("Процессы (полный путь)", draft.processPaths) { onDraftChange(draft.copy(processPaths = it)) }
+        RoutingListField("UID пользователей Linux", draft.userIds) { onDraftChange(draft.copy(userIds = it)) }
+        ProcessPicker(draft, runningProcesses, onDraftChange)
+        Text(
+            "Правила по процессам работают для программ текущего пользователя; службы других пользователей " +
+                "выбирайте по UID.",
+            style = MaterialTheme.typography.bodySmall,
+            color = OzeroDesktopPalette.Text2,
+        )
     }
-}
-
-@Composable
-private fun ListField(label: String, value: String, onChange: (String) -> Unit) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        label = { Text(label) },
-        minLines = 1,
-        maxLines = 6,
-        modifier = Modifier.fillMaxWidth(),
-    )
 }
 
 @Composable
@@ -692,7 +592,6 @@ internal fun ruleSetStatusLine(status: RuleSetStatus): String {
     return "${status.title}: $source$size"
 }
 
-private const val MAX_CATALOG_ROWS = 12
 private const val MAX_PROCESS_ROWS = 30
 
 private fun saveDraft(

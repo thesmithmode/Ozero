@@ -7,18 +7,22 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import ru.ozero.commonvpn.TunnelController
 import ru.ozero.commonvpn.TunnelState
 import ru.ozero.corestorage.dao.AppSplitRuleDao
 import ru.ozero.corestorage.entity.AppSplitRule
 import ru.ozero.enginescore.settings.SettingsRepository
 import ru.ozero.enginescore.settings.SplitTunnelMode
+import ru.ozero.shared.routing.RoutingConfigCodec
+import ru.ozero.shared.routingui.RoutingConfig
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 
@@ -35,9 +39,21 @@ class SplitTunnelViewModel @Inject constructor(
 
     private val query = MutableStateFlow("")
     private val apps = MutableStateFlow<List<InstalledApp>?>(null)
+    val routingApps: StateFlow<List<InstalledApp>?> = apps.asStateFlow()
+    private val _routingPolicy = MutableStateFlow(AndroidRoutingPolicyState())
+    val routingPolicy: StateFlow<AndroidRoutingPolicyState> = _routingPolicy.asStateFlow()
+    private var pendingRoutingWrite: PendingRoutingWrite? = null
     private val appLoadGeneration = AtomicInteger()
 
     init {
+        settingsRepository.settings.map { it.routingConfigJson }.distinctUntilChanged()
+            .onEach { json ->
+                val pending = pendingRoutingWrite
+                if (pending == null || pending.json == json) {
+                    pendingRoutingWrite = null
+                    _routingPolicy.value = decodeRoutingPolicy(json)
+                }
+            }.launchIn(viewModelScope)
         loadApps(refresh = false)
         appListProvider.packageChanges
             .onEach { refreshApps() }
@@ -79,6 +95,45 @@ class SplitTunnelViewModel @Inject constructor(
                 editable = editable,
             )
         }.onEach { _uiState.value = it }.launchIn(viewModelScope)
+    }
+
+    fun onRoutingConfigChange(config: RoutingConfig) {
+        if (config == _routingPolicy.value.config) return
+        val json = try {
+            if (config == RoutingConfig()) null else RoutingConfigCodec.toJson(config)
+        } catch (_: IllegalArgumentException) {
+            _routingPolicy.value = _routingPolicy.value.copy(error = "Проверьте правила маршрутизации.")
+            return
+        }
+        writeRoutingPolicy(json)
+    }
+
+    /** Explicit recovery for an unreadable saved policy. */
+    fun resetRoutingPolicy() = writeRoutingPolicy(null)
+
+    private fun writeRoutingPolicy(json: String?) {
+        if (pendingRoutingWrite != null) return
+        if (tunnelController.state.value !is TunnelState.Idle) {
+            _routingPolicy.value = _routingPolicy.value.copy(error = "Остановите VPN для изменения правил.")
+            return
+        }
+        pendingRoutingWrite = PendingRoutingWrite(json)
+        _routingPolicy.value = _routingPolicy.value.copy(saving = true, error = null)
+        viewModelScope.launch {
+            try {
+                if (tunnelController.state.value !is TunnelState.Idle) {
+                    pendingRoutingWrite = null
+                    _routingPolicy.value = _routingPolicy.value.copy(saving = false, error = "Остановите VPN для изменения правил.")
+                    return@launch
+                }
+                settingsRepository.setRoutingConfigJson(json)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                pendingRoutingWrite = null
+                _routingPolicy.value = _routingPolicy.value.copy(saving = false, error = "Не удалось сохранить правила.")
+            }
+        }
     }
 
     fun onModeChange(mode: SplitTunnelMode) {
@@ -148,3 +203,5 @@ class SplitTunnelViewModel @Inject constructor(
         return label.lowercase().contains(needle) || packageName.lowercase().contains(needle)
     }
 }
+
+private data class PendingRoutingWrite(val json: String?)

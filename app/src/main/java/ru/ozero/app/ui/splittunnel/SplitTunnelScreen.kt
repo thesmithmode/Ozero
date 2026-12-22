@@ -35,6 +35,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,7 +59,10 @@ fun SplitTunnelScreen(
     viewModel: SplitTunnelViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    BackHandler(onBack = onBack)
+    val policy by viewModel.routingPolicy.collectAsStateWithLifecycle()
+    val apps by viewModel.routingApps.collectAsStateWithLifecycle()
+    var routingOpen by rememberSaveable { mutableStateOf(false) }
+    BackHandler { if (routingOpen) routingOpen = false else onBack() }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.onResume()
@@ -66,6 +72,17 @@ fun SplitTunnelScreen(
         viewModel.onQuery("")
     }
 
+    if (routingOpen) {
+        AndroidRoutingPolicyScreen(
+            state = policy,
+            apps = apps.orEmpty(),
+            editable = (state as? SplitTunnelUiState.Content)?.editable == true,
+            onBack = { routingOpen = false },
+            onChange = viewModel::onRoutingConfigChange,
+            onReset = viewModel::resetRoutingPolicy,
+        )
+        return
+    }
     SplitTunnelScreenContent(
         state = state,
         onBack = onBack,
@@ -74,6 +91,7 @@ fun SplitTunnelScreen(
         onQuery = viewModel::onQuery,
         onClearAll = viewModel::onClearAll,
         iconLoader = viewModel::loadIcon,
+        onOpenRouting = { routingOpen = true },
     )
 }
 
@@ -87,6 +105,7 @@ fun SplitTunnelScreenContent(
     onQuery: (String) -> Unit,
     onClearAll: () -> Unit = {},
     iconLoader: suspend (String) -> ImageBitmap? = { null },
+    onOpenRouting: (() -> Unit)? = null,
 ) {
     Scaffold(
         modifier = Modifier.testTag(SplitTunnelTestTags.SCREEN),
@@ -142,6 +161,7 @@ fun SplitTunnelScreenContent(
                     onToggleApp = onToggleApp,
                     onQuery = onQuery,
                     iconLoader = iconLoader,
+                    onOpenRouting = onOpenRouting,
                 )
         }
     }
@@ -167,6 +187,7 @@ private fun ContentBody(
     onToggleApp: (String, Boolean) -> Unit,
     onQuery: (String) -> Unit,
     iconLoader: suspend (String) -> ImageBitmap?,
+    onOpenRouting: (() -> Unit)?,
 ) {
     Column(
         modifier = Modifier
@@ -175,6 +196,12 @@ private fun ContentBody(
     ) {
         if (!state.editable) {
             DisabledBanner()
+        }
+        if (onOpenRouting != null) {
+            TextButton(
+                onClick = onOpenRouting,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            ) { Text("Правила маршрутизации и DNS") }
         }
         ModeSegment(
             mode = state.mode,

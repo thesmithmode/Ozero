@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import ru.ozero.desktop.vpn.routing.DesktopRoutingConfigJson
 import ru.ozero.desktop.vpn.routing.RoutingConfigSingboxCompiler
 import ru.ozero.shared.routingui.RoutingConfig
+import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupActionKind
@@ -79,9 +80,11 @@ internal class DesktopRoutingEditorState(
 
     fun setPrivateDirect(enabled: Boolean): Boolean = commit { config.copy(privateDirect = enabled) }
 
-    fun applyRussiaPreset(): Boolean = commit { RoutingPresets.russia() }
+    fun setDnsProvider(provider: DnsProvider): Boolean = commit { config.copy(dnsProvider = provider) }
 
-    fun applyFullTunnelPreset(): Boolean = commit { RoutingPresets.fullTunnel() }
+    fun applyRussiaPreset(): Boolean = commit { RoutingPresets.russia().copy(dnsProvider = config.dnsProvider) }
+
+    fun applyFullTunnelPreset(): Boolean = commit { RoutingPresets.fullTunnel().copy(dnsProvider = config.dnsProvider) }
 
     fun showMessage(message: String?) {
         actionError = message

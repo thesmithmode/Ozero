@@ -1,4 +1,4 @@
-﻿package ru.ozero.app.ui.splittunnel
+package ru.ozero.app.ui.splittunnel
 
 import androidx.compose.ui.graphics.ImageBitmap
 import io.mockk.mockk
@@ -27,7 +27,9 @@ import ru.ozero.commonvpn.TunnelController
 import ru.ozero.corestorage.dao.AppSplitRuleDao
 import ru.ozero.corestorage.entity.AppSplitRule
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -106,6 +108,58 @@ class SplitTunnelViewModelTest {
         val state = viewModel.uiState.value as SplitTunnelUiState.Content
         assertTrue(state.apps.first { it.packageName == "com.user.foo" }.included)
         assertTrue(state.apps.none { it.packageName == "com.user.bar" && it.included })
+    }
+
+    @Test
+    fun `routing changes persist DNS and reset to the engine default`() = runTest {
+        advanceUntilIdle()
+        val policy = ru.ozero.shared.routingui.RoutingConfig(
+            dnsProvider = ru.ozero.shared.routingui.DnsProvider.QUAD9,
+        )
+        viewModel.onRoutingConfigChange(policy)
+        advanceUntilIdle()
+        assertEquals(policy, viewModel.routingPolicy.value.config)
+        assertFalse(viewModel.routingPolicy.value.saving)
+        assertTrue(settings.routingJson != null)
+
+        viewModel.resetRoutingPolicy()
+        advanceUntilIdle()
+        assertNull(settings.routingJson)
+        assertEquals(ru.ozero.shared.routingui.RoutingConfig(), viewModel.routingPolicy.value.config)
+    }
+
+    @Test
+    fun `routing write failure keeps previous policy and permits retry`() = runTest {
+        advanceUntilIdle()
+        val before = viewModel.routingPolicy.value.config
+        val policy = ru.ozero.shared.routingui.RoutingConfig(
+            dnsProvider = ru.ozero.shared.routingui.DnsProvider.GOOGLE,
+        )
+        settings.failRoutingWrite = true
+        viewModel.onRoutingConfigChange(policy)
+        advanceUntilIdle()
+        assertEquals(before, viewModel.routingPolicy.value.config)
+        assertFalse(viewModel.routingPolicy.value.saving)
+        assertTrue(viewModel.routingPolicy.value.error != null)
+
+        settings.failRoutingWrite = false
+        viewModel.onRoutingConfigChange(policy)
+        advanceUntilIdle()
+        assertEquals(policy, viewModel.routingPolicy.value.config)
+    }
+
+    @Test
+    fun `routing changes are rejected while the tunnel is active`() = runTest {
+        advanceUntilIdle()
+        tunnelController.onProbing(EngineId.BYEDPI)
+        tunnelController.onConnecting(EngineId.BYEDPI)
+        tunnelController.onEngineStarted(EngineId.BYEDPI, socksPort = 1080)
+        viewModel.onRoutingConfigChange(
+            ru.ozero.shared.routingui.RoutingConfig(dnsProvider = ru.ozero.shared.routingui.DnsProvider.GOOGLE),
+        )
+        advanceUntilIdle()
+        assertNull(settings.routingJson)
+        assertTrue(viewModel.routingPolicy.value.error != null)
     }
 
     @Test
@@ -695,12 +749,19 @@ class SplitTunnelViewModelTest {
 
     private class FakeSettingsRepository : SettingsRepository {
         val modeUpdates = mutableListOf<SplitTunnelMode>()
+        var failRoutingWrite = false
+        val routingJson: String? get() = state.value.routingConfigJson
         private val state = MutableStateFlow(SettingsModel.DEFAULT)
         override val settings: Flow<SettingsModel> = state.asStateFlow()
 
         override suspend fun setSplitMode(mode: SplitTunnelMode) {
             modeUpdates += mode
             state.value = state.value.copy(splitMode = mode)
+        }
+
+        override suspend fun setRoutingConfigJson(json: String?) {
+            if (failRoutingWrite) throw IllegalStateException("write failed")
+            state.value = state.value.copy(routingConfigJson = json)
         }
 
         override suspend fun setIpv6Enabled(enabled: Boolean) = Unit

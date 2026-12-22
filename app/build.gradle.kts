@@ -57,7 +57,10 @@ plugins {
 
 android {
     namespace = "ru.ozero.app"
-    sourceSets.named("main") { java.srcDir("../shared-ui/src/main/kotlin") }
+    sourceSets.named("main") {
+        java.srcDir("../shared-ui/src/main/kotlin")
+        java.srcDir("../shared-routing-ui/src/commonMain/kotlin")
+    }
     sourceSets.named("test") { java.srcDir("../shared-ui/src/test/kotlin") }
 
     buildFeatures {
@@ -127,6 +130,7 @@ dependencies {
     implementation(project(":core-storage"))
     implementation(project(":common-vpn"))
     implementation(project(":common-net"))
+    implementation(project(":common-dns"))
     implementation(project(":common-crypto"))
     implementation(project(":engine-byedpi"))
     implementation(project(":engine-urnetwork"))

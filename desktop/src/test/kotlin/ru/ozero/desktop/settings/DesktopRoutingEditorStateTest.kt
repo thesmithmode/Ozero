@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.vpn.routing.DesktopRoutingConfigJson
+import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
@@ -91,6 +92,22 @@ class DesktopRoutingEditorStateTest {
         assertEquals(RoutingPresets.fullTunnel(), store().loadConfig())
         assertTrue(state.applyRussiaPreset())
         assertEquals(RoutingPresets.russia(), store().loadConfig())
+    }
+
+    @Test
+    fun `encrypted DNS survives preset changes and import export`() {
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        assertTrue(state.setDnsProvider(DnsProvider.CLOUDFLARE))
+        assertEquals(DnsProvider.CLOUDFLARE, store().loadConfig().dnsProvider)
+        assertTrue(state.applyFullTunnelPreset())
+        assertEquals(DnsProvider.CLOUDFLARE, state.config.dnsProvider)
+        assertTrue(state.applyRussiaPreset())
+        assertEquals(DnsProvider.CLOUDFLARE, state.config.dnsProvider)
+        val exported = state.exportJson()
+        assertTrue(state.setDnsProvider(DnsProvider.GOOGLE))
+        assertTrue(state.importJson(exported))
+        assertEquals(DnsProvider.CLOUDFLARE, state.config.dnsProvider)
+        assertEquals(state.config, store().loadConfig())
     }
 
     @Test

@@ -99,6 +99,16 @@ class DesktopRoutingScreenTest {
         onNode(hasText(text) and hasClickAction() and hasAnyAncestor(hasTestTag(tag)))
 
     @Test
+    fun `encrypted DNS selection is persisted by the routing screen`() = runComposeUiTest {
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        show(state)
+        onNodeWithTag("routing_dns_provider_google").performScrollTo().performClick()
+        waitForIdle()
+        onNodeWithTag("routing_dns_provider_google").assertIsSelected()
+        assertEquals(ru.ozero.shared.routingui.DnsProvider.GOOGLE, store().loadConfig().dnsProvider)
+    }
+
+    @Test
     fun `check summary reports priority only for a group still in the current policy`() {
         val sources = RoutingGroupSources(domains = listOf("example.org"))
         val first = RoutingGroup("first", "First", true, RoutingGroupAction.Auto, sources)
