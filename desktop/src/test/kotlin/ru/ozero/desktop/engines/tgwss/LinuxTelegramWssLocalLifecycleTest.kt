@@ -36,6 +36,7 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerClient
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
 import ru.ozero.desktop.vpn.linux.LinuxHelperReady
+import ru.ozero.desktop.vpn.linux.LinuxTelegramUnderlayRelay
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
 import ru.ozero.desktop.vpn.linux.currentLinuxUid
@@ -43,7 +44,7 @@ import ru.ozero.desktop.vpn.linux.currentLinuxUid
 /**
  * Exercises the production client, SOCKS and helper protocols against a local helper and peer.
  * The helper records requested route ownership. This does not install or verify OS routes,
- * perform a WARP handshake, or establish a Telegram WebSocket.
+ * perform a WARP handshake, or contact Telegram. The controlled peer uses local TLS.
  */
 class LinuxTelegramWssLocalLifecycleTest {
     private val loopback = InetAddress.getByName("127.0.0.1")
@@ -64,22 +65,179 @@ class LinuxTelegramWssLocalLifecycleTest {
         LinuxHelperSessionBrokerClient(launchBroker = { process }, expectedUid = { 1000L }).use { broker ->
             LinuxHelperSessionBroker.installClientForPackageSmoke(broker).use {
                 val parentStops = AtomicInteger()
-                val connection = DesktopWarpConnection(
-                    egressStartupOutcomeProvider = { _, _ ->
-                        val lease = LinuxHelperSessionLease(
-                            parentId, LinuxHelperReady("READY"), CompletableFuture(),
-                        ) { parentStops.incrementAndGet() }
-                        DesktopWarpConnection.StartupOutcome.Started(
-                            LinuxWarpSessionProvider.LinuxWarpSession(lease),
-                            "ozero-warp0",
-                            listOf("198.51.100.1"),
-                        )
-                    },
-                )
+                val connection = connection(parentStops)
                 connection.use {
                     repeat(2) { cycle -> verifyCycle(connection, helper, parentStops, cycle) }
                 }
             }
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `controlled TLS websocket uses owned routes and reconnects after both fail`() {
+        assumeTrue(currentLinuxUid() > 0)
+        LocalTelegramWssPeer().use { peer ->
+            LocalHelper(peer.port).use { helper ->
+                withControlledBroker(peer, helper)
+            }
+        }
+    }
+
+    private fun withControlledBroker(peer: LocalTelegramWssPeer, helper: LocalHelper) {
+        val process = FakeBrokerProcess(responseOverride = helper::brokerResponse)
+        LinuxHelperSessionBrokerClient(launchBroker = { process }, expectedUid = { 1000L }).use { broker ->
+            LinuxHelperSessionBroker.installClientForPackageSmoke(broker).use {
+                exerciseControlledWss(peer, helper)
+            }
+        }
+    }
+
+    private fun connection(parentStops: AtomicInteger) = DesktopWarpConnection(
+        egressStartupOutcomeProvider = { _, _ ->
+            val lease = LinuxHelperSessionLease(
+                parentId, LinuxHelperReady("READY"), CompletableFuture(),
+            ) { parentStops.incrementAndGet() }
+            DesktopWarpConnection.StartupOutcome.Started(
+                LinuxWarpSessionProvider.LinuxWarpSession(lease),
+                "ozero-warp0",
+                listOf("198.51.100.1"),
+            )
+        },
+    )
+
+    private fun exerciseControlledWss(peer: LocalTelegramWssPeer, helper: LocalHelper) {
+        val parentStops = AtomicInteger()
+        connection(parentStops).use { connection ->
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connectEgressOnly(profile(), "Local").get(5, TimeUnit.SECONDS),
+            )
+            val config = JSONObject(connection.createTelegramWssEngineConfig("{}"))
+            LinuxTelegramUnderlayRelay().start().use { underlay ->
+                val underlayLease = helper.currentLease("tgwss-underlay")
+                val warpLease = helper.currentLease("tgwss-warp-egress")
+                controlledProxy(peer, config, underlay).use { proxy ->
+                    verifyControlledRoutes(proxy, peer, helper, underlayLease, warpLease)
+                }
+            }
+            connection.closeEgressSession()
+            assertFalse(connection.snapshot().sessionPresent)
+            assertEquals(1, parentStops.get())
+            helper.assertLeaseCycle()
+        }
+    }
+
+    private fun verifyControlledRoutes(
+        proxy: TelegramWssProxy,
+        peer: LocalTelegramWssPeer,
+        helper: LocalHelper,
+        underlayLease: String,
+        warpLease: String,
+    ) {
+        val port = proxy.start()
+        helper.rejectWarp.set(true)
+        exchangeWss(port, peer)
+        helper.awaitRequest(underlayLease)
+
+        helper.rejectUnderlay.set(true)
+        helper.rejectWarp.set(false)
+        exchangeWss(port, peer)
+        helper.awaitRequest(warpLease)
+
+        helper.rejectedUnderlay.clear()
+        helper.rejectedWarp.clear()
+        helper.rejectWarp.set(true)
+        assertFailedWss(port)
+        assertTrue(helper.rejectedUnderlay.poll(5, TimeUnit.SECONDS) != null)
+        assertTrue(helper.rejectedWarp.poll(5, TimeUnit.SECONDS) != null)
+
+        helper.rejectUnderlay.set(false)
+        exchangeWss(port, peer)
+        helper.awaitRequest(underlayLease)
+        assertTrue(proxy.bytesOut >= 3 * TelegramInit.SIZE)
+        assertTrue(proxy.bytesIn >= 3 * TelegramInit.SIZE)
+        assertTrue(peer.requests.isNotEmpty())
+        peer.requests.forEach { request ->
+            assertEquals("/apiws", request.path)
+            assertEquals("https://web.telegram.org", request.getHeader("Origin"))
+            assertEquals("binary", request.getHeader("Sec-WebSocket-Protocol"))
+        }
+    }
+
+    private fun controlledProxy(
+        peer: LocalTelegramWssPeer,
+        config: JSONObject,
+        underlay: LinuxTelegramUnderlayRelay.Session,
+    ): TelegramWssProxy {
+        val clients = createTelegramWssTransportClients(
+            warpPort = config.getInt("warpSocksPort"),
+            warpUsername = config.getString("warpSocksUsername"),
+            warpPassword = config.getString("warpSocksPassword"),
+            dns = object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> {
+                    require(hostname.endsWith(".web.telegram.org"))
+                    return listOf(telegram)
+                }
+            },
+            protectSocket = { error("Unprotected socket") },
+            directSocketFactory = underlay.socketFactory(),
+        )
+        val primary = clients.primary.newBuilder()
+            .sslSocketFactory(peer.clientSocketFactory, peer.trustManager).build()
+        val fallback = requireNotNull(clients.fallback).newBuilder()
+            .sslSocketFactory(peer.clientSocketFactory, peer.trustManager).build()
+        return TelegramWssProxy(primary, clients.warpRelay, fallbackWebSockets = fallback) {
+            listOf(primary, fallback).forEach {
+                it.dispatcher.cancelAll()
+                it.connectionPool.evictAll()
+                it.dispatcher.executorService.shutdownNow()
+            }
+        }
+    }
+
+    private fun exchangeWss(port: Int, peer: LocalTelegramWssPeer) {
+        withTelegramClient(port) { socket, header ->
+            val input = DataInputStream(socket.getInputStream())
+            val output = socket.getOutputStream()
+            val expectedInit = checkNotNull(TelegramInit.prepare(header, TelegramDestination(1, false)))
+            assertArrayEquals(expectedInit, ByteArray(expectedInit.size).also(input::readFully))
+            assertArrayEquals(expectedInit, checkNotNull(peer.messages.poll(5, TimeUnit.SECONDS)))
+
+            val cipher = Cipher.getInstance("AES/CTR/NoPadding")
+            cipher.init(
+                Cipher.ENCRYPT_MODE,
+                SecretKeySpec(header.copyOfRange(8, 40), "AES"),
+                IvParameterSpec(header.copyOfRange(40, 56)),
+            )
+            cipher.update(header)
+            val packet = cipher.update(byteArrayOf(1, 11, 22, 33, 44))
+            output.write(packet)
+            output.flush()
+            assertArrayEquals(packet, ByteArray(packet.size).also(input::readFully))
+            assertArrayEquals(packet, checkNotNull(peer.messages.poll(5, TimeUnit.SECONDS)))
+        }
+    }
+
+    private fun assertFailedWss(port: Int) {
+        withTelegramClient(port) { socket, _ ->
+            assertEquals(-1, socket.getInputStream().read())
+        }
+    }
+
+    private fun withTelegramClient(port: Int, block: (Socket, ByteArray) -> Unit) {
+        Socket(loopback, port).use { socket ->
+            socket.soTimeout = 15_000
+            val input = DataInputStream(socket.getInputStream())
+            val output = socket.getOutputStream()
+            output.write(byteArrayOf(5, 1, 0))
+            assertArrayEquals(byteArrayOf(5, 0), ByteArray(2).also(input::readFully))
+            output.write(byteArrayOf(5, 1, 0, 1) + telegram.address + byteArrayOf(1, 187.toByte()))
+            assertArrayEquals(byteArrayOf(5, 0, 0, 1) + ByteArray(6), ByteArray(10).also(input::readFully))
+            val header = telegramInit()
+            output.write(header)
+            output.flush()
+            block(socket, header)
         }
     }
 
@@ -201,7 +359,7 @@ class LinuxTelegramWssLocalLifecycleTest {
 
     private data class Route(val mode: String, val requests: LinkedBlockingQueue<Unit> = LinkedBlockingQueue())
 
-    private inner class LocalHelper : AutoCloseable {
+    private inner class LocalHelper(private val tlsPeerPort: Int? = null) : AutoCloseable {
         private val helper = ServerSocket(0, 50, loopback)
         private val peer = ServerSocket(0, 50, loopback)
         private val sockets = ConcurrentHashMap.newKeySet<Socket>()
@@ -212,6 +370,10 @@ class LinuxTelegramWssLocalLifecycleTest {
         private val leases = ConcurrentHashMap<String, Route>()
         private val frames = LinkedBlockingQueue<JSONObject>()
         val failNextWarp = AtomicBoolean()
+        val rejectUnderlay = AtomicBoolean()
+        val rejectWarp = AtomicBoolean()
+        val rejectedUnderlay = LinkedBlockingQueue<Unit>()
+        val rejectedWarp = LinkedBlockingQueue<Unit>()
 
         init {
             accept(helper, ::serveHelper)
@@ -289,6 +451,10 @@ class LinuxTelegramWssLocalLifecycleTest {
             check(ByteArray(4).also(input::readFully).contentEquals(byteArrayOf(5, 1, 0, 1)))
             check(ByteArray(4).also(input::readFully).contentEquals(telegram.address))
             check(input.readUnsignedShort() == 443)
+            if (tlsPeerPort != null) {
+                serveTlsRoute(socket, route, tlsPeerPort)
+                return
+            }
             if (route.mode == "tgwss-warp-egress" && failNextWarp.compareAndSet(true, false)) {
                 route.requests.offer(Unit)
                 output.write(byteArrayOf(5, 4, 0, 1, 0, 0, 0, 0, 0, 0))
@@ -306,6 +472,32 @@ class LinuxTelegramWssLocalLifecycleTest {
                 check(response == marker + 1)
                 route.requests.offer(Unit)
                 if (marker == 0x42) output.write(response)
+            }
+        }
+
+        private fun serveTlsRoute(socket: Socket, route: Route, peerPort: Int) {
+            val isWarp = route.mode == "tgwss-warp-egress"
+            val rejected = if (isWarp) rejectWarp.get() else rejectUnderlay.get()
+            if (rejected) {
+                (if (isWarp) rejectedWarp else rejectedUnderlay).offer(Unit)
+                socket.getOutputStream().write(byteArrayOf(5, 4, 0, 1, 0, 0, 0, 0, 0, 0))
+                return
+            }
+            Socket().use { localPeer ->
+                localPeer.connect(InetSocketAddress(loopback, peerPort), 5_000)
+                socket.soTimeout = 0
+                route.requests.offer(Unit)
+                socket.getOutputStream().write(byteArrayOf(5, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+                workers.execute {
+                    try {
+                        socket.getInputStream().copyTo(localPeer.getOutputStream())
+                    } catch (_: IOException) {
+                        Unit
+                    } finally {
+                        runCatching { localPeer.shutdownOutput() }
+                    }
+                }
+                localPeer.getInputStream().copyTo(socket.getOutputStream())
             }
         }
 
