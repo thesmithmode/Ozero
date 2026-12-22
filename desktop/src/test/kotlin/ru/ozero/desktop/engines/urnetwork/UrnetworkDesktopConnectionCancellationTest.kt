@@ -78,7 +78,9 @@ class UrnetworkDesktopConnectionCancellationTest {
         val session = object : UrnetworkDesktopRuntimeSession {
             override fun isReady() = true
             override fun exitSignal() = CompletableFuture<Throwable>()
-            override fun close() { closed++ }
+            override fun close() {
+                closed++
+            }
         }
         val connection = UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(directory, "test")) {
             entered.countDown()

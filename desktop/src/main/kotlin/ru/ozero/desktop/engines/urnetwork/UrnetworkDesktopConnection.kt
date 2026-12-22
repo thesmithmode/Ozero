@@ -93,7 +93,9 @@ internal class UrnetworkDesktopConnection(
             state.set(State.FAILED)
             throw failure
         } finally {
-            synchronized(startupLock) { startupThread = null }
+            synchronized(startupLock) {
+                if (startupThread === Thread.currentThread()) startupThread = null
+            }
         }
     }
 
