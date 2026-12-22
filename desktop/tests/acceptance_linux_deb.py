@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Exercise the installed DEB in disposable Linux network namespaces."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import shutil
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import smoke_linux_deb_replay as replay
+
+
+def sha_argument(value):
+    if not re.fullmatch(r"[0-9a-f]{40}", value):
+        raise argparse.ArgumentTypeError("Expected a full lowercase Git SHA")
+    return value
+
+
+def resolver_snapshot():
+    path = Path("/etc/resolv.conf")
+    return str(path.resolve()), hashlib.sha256(path.read_bytes()).digest()
+
+
+def package_owner():
+    uid = os.getuid()
+    if uid == 0:
+        uid = int(os.environ.get("SUDO_UID", "0"))
+    if uid == 0:
+        raise ValueError("Run as a normal user or through sudo from a normal user")
+    return pwd.getpwuid(uid)
+
+
+def desktop_errors(home):
+    directory = home / "state" / "ozero" / "logs"
+    return [
+        line
+        for suffix in ("", ".1")
+        for path in [directory / ("desktop.log" + suffix)]
+        if path.is_file()
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines()
+        if "ERROR" in line
+    ]
+
+
+def namespace_resources(namespace):
+    links = json.loads(replay.managed_ip(namespace, "-j", "link", "show"))
+    return {
+        "links": sorted((link["ifname"], link.get("mtu"), tuple(sorted(link.get("flags", []))))
+                        for link in links),
+        "listeners": replay.run_privileged(
+            replay.IP, "netns", "exec", namespace, "ss", "-H", "-lntu"
+        ).strip(),
+    }
+
+
+def await_namespace_exit(namespace):
+    deadline = time.monotonic() + 5
+    while True:
+        pids = replay.run_privileged(replay.IP, "netns", "pids", namespace).split()
+        if not pids:
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Namespace processes remained after the launcher exited")
+        time.sleep(0.1)
+
+
+def remove_policy_fixture(namespace, fixture):
+    if fixture == "effective-ipv4":
+        family, prefix = "-4", replay.POLICY_PREFIX
+    elif fixture == "effective-ipv6":
+        family, prefix = "-6", "2001:db8:ffff::/48"
+    else:
+        raise ValueError("Unknown policy fixture")
+    replay.managed_ip(namespace, family, "route", "del", prefix, "dev", "lo", "table", replay.POLICY_TABLE)
+    replay.managed_ip(namespace, family, "rule", "del", "priority", replay.POLICY_PRIORITY, "table", replay.POLICY_TABLE)
+
+
+def verify_restored(namespace, baseline, resources, dns_before, leases_before):
+    await_namespace_exit(namespace)
+    if replay.routing_policy_snapshot(namespace) != baseline:
+        raise RuntimeError("IPv4 or IPv6 routing policy was not restored")
+    if namespace_resources(namespace) != resources:
+        raise RuntimeError("Namespace interfaces or listeners were not restored")
+    if resolver_snapshot() != dns_before:
+        raise RuntimeError("System resolver configuration changed")
+    if replay.lease_snapshot() != leases_before:
+        raise RuntimeError("Installed helper lease state changed")
+
+
+def run_phase(namespace, launcher, owner, home, fixture, steps):
+    command = replay.launcher_command(namespace, launcher, home, owner.pw_name)
+    status, output, timeout = replay.run_capture(command, timeout=180)
+    if timeout:
+        raise RuntimeError("Installed launcher timed out")
+    lines = desktop_errors(home)
+    if fixture:
+        replay.assess_policy_refusal(
+            status, output, lines,
+            expected_detail=("No active tunnel was identified for IPv6 priority 9000"
+                             if fixture == "effective-ipv6" else None),
+        )
+        steps.append({"name": "expected-refusal", "status": "passed"})
+        return
+    if status != 0 or replay.VPN_MARKER not in output:
+        raise RuntimeError("Installed VPN lifecycle did not complete")
+    if any(label != "expected_loopback_baseline" for label, _ in replay.classify_logged_errors(lines)):
+        raise RuntimeError("Unexpected installed application errors")
+    steps.append({"name": "installed-client", "status": "passed"})
+    for stage in (
+        "ipv4-marker-response-verified", "ipv6-marker-response-verified",
+        "dns-tcp-through-tunnel-verified", "network-restoration-verified",
+    ):
+        marker = "OZERO_INSTALLED_LINUX_VPN_STAGE=" + stage
+        if output.splitlines().count(marker) < 2:
+            raise RuntimeError("Missing repeated lifecycle evidence: " + stage)
+        steps.append({"name": stage, "status": "passed"})
+    steps.append({"name": "local-traffic", "status": "passed"})
+    steps.append({"name": "helper-exit-verified", "status": "passed"})
+
+
+def exercise(launcher, owner, root, fixture, steps, retry_steps=None):
+    home = root / "home"
+    home.mkdir(mode=0o700)
+    (home / "tmp").mkdir(mode=0o700)
+    if os.geteuid() == 0:
+        os.chown(home, owner.pw_uid, owner.pw_gid)
+        os.chown(home / "tmp", owner.pw_uid, owner.pw_gid)
+    dns_before = resolver_snapshot()
+    leases_before = replay.lease_snapshot()
+    namespace = replay.create_namespace()
+    try:
+        replay.setup_loopback_namespace(namespace)
+        clean = replay.routing_policy_snapshot(namespace)
+        clean_resources = namespace_resources(namespace)
+        if fixture:
+            replay.install_policy_fixture(namespace, fixture)
+        baseline = replay.routing_policy_snapshot(namespace)
+        resources = namespace_resources(namespace)
+        run_phase(namespace, launcher, owner, home, fixture, steps)
+        verify_restored(namespace, baseline, resources, dns_before, leases_before)
+        steps.append({"name": "routing-interfaces-ports-processes-restored", "status": "passed"})
+        steps.append({"name": "resolver-and-leases-restored", "status": "passed"})
+        if fixture:
+            remove_policy_fixture(namespace, fixture)
+            verify_restored(namespace, clean, clean_resources, dns_before, leases_before)
+            steps.append({"name": "fixture-removed", "status": "passed"})
+            logs = home / "state" / "ozero" / "logs"
+            if logs.exists():
+                logs.rename(home / "refusal-logs")
+            run_phase(namespace, launcher, owner, home, None, retry_steps)
+            verify_restored(namespace, clean, clean_resources, dns_before, leases_before)
+            retry_steps.append({"name": "same-namespace-home-restored", "status": "passed"})
+    finally:
+        replay.cleanup_namespace(namespace)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--launcher", type=Path, required=True)
+    parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--sha", type=sha_argument, required=True)
+    parser.add_argument("--cycles", type=int, default=2,
+                        help="Even number of connections, using two per isolated lifecycle run")
+    args = parser.parse_args()
+    if args.cycles < 2 or args.cycles > 30 or args.cycles % 2:
+        parser.error("--cycles must be even and between 2 and 30")
+    launcher = args.launcher.resolve(strict=True)
+    if not launcher.is_file() or not os.access(launcher, os.X_OK):
+        parser.error("--launcher must be an executable installed package launcher")
+    if not shutil.which("sudo") or not shutil.which("runuser"):
+        parser.error("sudo and runuser are required")
+    owner = package_owner()
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    scenarios = []
+    cases = [("sing-box-lifecycle", None, None)] * (args.cycles // 2) + [
+        ("ipv4-policy-refusal", "effective-ipv4", "sing-box-retry-ipv4"),
+        ("ipv6-policy-refusal", "effective-ipv6", "sing-box-retry-ipv6"),
+    ]
+    with tempfile.TemporaryDirectory(prefix="ozero-deb-acceptance-") as temporary:
+        root = Path(temporary)
+        root.chmod(0o755)
+        for index, (name, fixture, retry_name) in enumerate(cases):
+            result = {"name": name, "engine": "sing-box", "status": "failed", "steps": []}
+            if name == "sing-box-lifecycle":
+                result["iteration"] = index + 1
+            retry = {"name": retry_name, "engine": "sing-box", "status": "failed", "steps": []} if retry_name else None
+            stage = root / str(index)
+            stage.mkdir(mode=0o755)
+            try:
+                exercise(launcher, owner, stage, fixture, result["steps"], retry["steps"] if retry else None)
+                result["status"] = "passed"
+                if retry:
+                    retry["status"] = "passed"
+            except Exception as error:
+                result["steps"].append({"name": "scenario-failure", "status": "failed",
+                                        "type": type(error).__name__})
+            scenarios.append(result)
+            if retry:
+                scenarios.append(retry)
+            print(name + ": " + result["status"], flush=True)
+    passed = all(item["status"] == "passed" for item in scenarios)
+    report = {"schemaVersion": 1, "sha": args.sha,
+              "mode": "installed-deb", "status": "passed" if passed else "failed",
+              "scenarios": scenarios}
+    (args.output_dir / "linux-deb-acceptance.json").write_text(
+        json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
