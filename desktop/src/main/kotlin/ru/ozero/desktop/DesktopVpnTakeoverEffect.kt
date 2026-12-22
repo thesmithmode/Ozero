@@ -58,23 +58,40 @@ internal fun DesktopAppState.DesktopVpnTakeoverEffect() {
     val currentOwner by rememberUpdatedState(owner)
     LaunchedEffect(owner, ownerSession) {
         if (owner == null) return@LaunchedEffect
-        val detector = DesktopVpnTakeoverDetector()
-        var yielded = false
+        val monitor = DesktopVpnTakeoverMonitor(
+            snapshot = { runInterruptible(Dispatchers.IO) { DesktopVpnRoutes.snapshot() } },
+            pause = { delay(2_000) },
+            isCurrentOwner = { currentOwner == owner && isCurrentTakeoverOwner(owner, ownerSession) },
+            onTakeover = { yieldToExternalVpn(owner, ownerSession) },
+        )
         DesktopVpnNetworkChanges.events().collect {
-            if (yielded) return@collect
-            val snapshot = runInterruptible(Dispatchers.IO) { DesktopVpnRoutes.snapshot() }
-            var takeover = detector.observe(snapshot)
-            var remainingConfirmations = 2
-            while (takeover == null && detector.needsConfirmation && remainingConfirmations > 0) {
-                remainingConfirmations--
-                delay(2_000)
-                val confirmation = runInterruptible(Dispatchers.IO) { DesktopVpnRoutes.snapshot() }
-                takeover = detector.observe(confirmation)
-            }
-            if (takeover != null && currentOwner == owner && isCurrentTakeoverOwner(owner, ownerSession)) {
-                yielded = true
-                yieldToExternalVpn(owner, ownerSession)
-            }
+            monitor.onNetworkChange()
+        }
+    }
+}
+
+/** Confirms a route change before yielding the still-current connection once. */
+internal class DesktopVpnTakeoverMonitor(
+    private val snapshot: suspend () -> Set<DesktopVpnRouteOwner>?,
+    private val pause: suspend () -> Unit,
+    private val isCurrentOwner: () -> Boolean,
+    private val onTakeover: () -> Unit,
+) {
+    private val detector = DesktopVpnTakeoverDetector()
+    private var yielded = false
+
+    suspend fun onNetworkChange() {
+        if (yielded) return
+        var takeover = detector.observe(snapshot())
+        var remainingConfirmations = 2
+        while (takeover == null && detector.needsConfirmation && remainingConfirmations > 0) {
+            remainingConfirmations--
+            pause()
+            takeover = detector.observe(snapshot())
+        }
+        if (takeover != null && isCurrentOwner()) {
+            yielded = true
+            onTakeover()
         }
     }
 }

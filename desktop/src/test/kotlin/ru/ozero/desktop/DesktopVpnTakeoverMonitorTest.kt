@@ -1,0 +1,88 @@
+package ru.ozero.desktop
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Test
+
+class DesktopVpnTakeoverMonitorTest {
+    private val first = DesktopVpnRouteOwner("tun1", "First VPN")
+    private val second = DesktopVpnRouteOwner("tun2", "Second VPN")
+    private val third = DesktopVpnRouteOwner("tun3", "Third VPN")
+
+    @Test
+    fun `confirmed takeover yields only once`() = runBlocking {
+        val snapshots = ArrayDeque(listOf(emptySet(), setOf(first), setOf(first)))
+        var pauses = 0
+        var yields = 0
+        val monitor = DesktopVpnTakeoverMonitor(
+            snapshot = { snapshots.removeFirst() },
+            pause = { pauses++ },
+            isCurrentOwner = { true },
+            onTakeover = { yields++ },
+        )
+        monitor.onNetworkChange()
+        monitor.onNetworkChange()
+        monitor.onNetworkChange()
+        assertEquals(1, pauses)
+        assertEquals(1, yields)
+        assertEquals(0, snapshots.size)
+    }
+
+    @Test
+    fun `unavailable confirmation and changing routes never yield`() = runBlocking {
+        val snapshots = ArrayDeque<Set<DesktopVpnRouteOwner>?>(
+            listOf(null, emptySet(), setOf(first), null, setOf(first), setOf(second), setOf(third)),
+        )
+        var pauses = 0
+        val monitor = DesktopVpnTakeoverMonitor(
+            snapshot = { snapshots.removeFirst() },
+            pause = { pauses++ },
+            isCurrentOwner = { true },
+            onTakeover = { error("Unconfirmed route must not be yielded") },
+        )
+        repeat(4) { monitor.onNetworkChange() }
+        assertEquals(3, pauses)
+        assertEquals(0, snapshots.size)
+    }
+
+    @Test
+    fun `replacement connection cannot be disconnected by stale confirmation`() = runBlocking {
+        val snapshots = ArrayDeque(listOf(emptySet(), setOf(first), setOf(first), setOf(first)))
+        var current = true
+        var yields = 0
+        val monitor = DesktopVpnTakeoverMonitor(
+            snapshot = { snapshots.removeFirst() },
+            pause = { current = false },
+            isCurrentOwner = { current },
+            onTakeover = { yields++ },
+        )
+        monitor.onNetworkChange()
+        monitor.onNetworkChange()
+        assertEquals(0, yields)
+        current = true
+        monitor.onNetworkChange()
+        assertEquals(1, yields)
+    }
+
+    @Test
+    fun `cancelled confirmation never yields`() {
+        var reads = 0
+        var yields = 0
+        val monitor = DesktopVpnTakeoverMonitor(
+            snapshot = { if (reads++ == 0) emptySet() else setOf(first) },
+            pause = { throw CancellationException("Monitor stopped") },
+            isCurrentOwner = { true },
+            onTakeover = { yields++ },
+        )
+        assertThrows(CancellationException::class.java) {
+            runBlocking {
+                monitor.onNetworkChange()
+                monitor.onNetworkChange()
+            }
+        }
+        assertEquals(2, reads)
+        assertEquals(0, yields)
+    }
+}
