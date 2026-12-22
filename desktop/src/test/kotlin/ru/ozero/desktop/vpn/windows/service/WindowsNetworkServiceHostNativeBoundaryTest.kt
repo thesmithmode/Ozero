@@ -12,6 +12,25 @@ import org.junit.jupiter.api.Test
 
 class WindowsNetworkServiceHostNativeBoundaryTest {
     @Test
+    fun `shutdown disconnects only a currently open handle`() {
+        val guard = WindowsActivePipeGuard()
+        val first = Pointer(101)
+        val replacement = Pointer(102)
+        val events = mutableListOf<String>()
+        guard.publish(first)
+        guard.disconnectCurrent { events += "disconnect-first" }
+        guard.close(first) { events += "close-first" }
+        guard.disconnectCurrent { events += "stale-disconnect" }
+        guard.publish(replacement)
+        guard.disconnectCurrent { events += "disconnect-current" }
+        guard.close(replacement) { events += "close-current" }
+        assertEquals(
+            listOf("disconnect-first", "close-first", "disconnect-current", "close-current"),
+            events,
+        )
+    }
+
+    @Test
     fun `handshake polling stops without probing absent or cancelled pipes`() {
         val calls = FakeNativeCalls()
         val host = WindowsNetworkServiceHost.WinApi(calls)

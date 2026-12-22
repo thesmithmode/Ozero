@@ -1103,7 +1103,7 @@ internal class LinuxHelperSessionBrokerClient(
         process = launched
         launchFinished.complete(Unit)
         if (closed.get()) {
-            runCatching { launched.outputStream.close() }
+            terminateUnreadyBroker()
             // No request can be written before ensureReady returns.
             throw LinuxHelperBrokerException(
                 "Linux helper session broker is closed",
@@ -1157,8 +1157,8 @@ internal class LinuxHelperSessionBrokerClient(
     private fun terminateUnreadyBroker() {
         val launched = process ?: return
         if (!unreadyTerminationStarted.compareAndSet(false, true)) return
-        runCatching { launched.outputStream.close() }
         runCatching { launched.destroy() }
+        signalBrokerShutdown()
         val interrupted = try {
             if (launched.waitFor(STARTUP_TERMINATION_GRACE_MILLIS, TimeUnit.MILLISECONDS)) return
             false
@@ -1474,7 +1474,12 @@ internal class LinuxHelperSessionBrokerClient(
         }
         if (launching) awaitLaunchForShutdown()
         process?.let { launched ->
-            signalBrokerShutdown()
+            if (readyReceived) {
+                signalBrokerShutdown()
+            } else {
+                failBroker(LinuxHelperBrokerException("Linux helper session broker closed"), recordDiagnostic = false)
+                terminateUnreadyBroker()
+            }
             awaitProcessShutdown(launched)
         }
         failBroker(LinuxHelperBrokerException("Linux helper session broker closed"), recordDiagnostic = false)
@@ -1649,7 +1654,7 @@ internal class LinuxHelperLeaseRecoveryRegistry {
         if (active == null || orphaned) {
             if (!contains(leaseId)) return
             validateLinuxHelperLeaseId(leaseId)
-            (active ?: replacement()).stopOrphanedLease(leaseId, timeoutMillis, isYielding(leaseId))
+            replacement().stopOrphanedLease(leaseId, timeoutMillis, isYielding(leaseId))
         } else {
             active.stop(leaseId, timeoutMillis)
         }
@@ -1836,8 +1841,10 @@ internal object LinuxHelperSessionBroker {
             onLeaseStopped = { leaseId -> recoveryRegistry.stopped(leaseId) },
             onLeaseYielded = { leaseId -> recoveryRegistry.yielded(leaseId) },
             onBrokerFailure = { helperMayHaveOwnedLeases ->
-                recoveryRegistry.brokerFailed(helperMayHaveOwnedLeases)
-                discardClient(created)
+                synchronized(lock) {
+                    recoveryRegistry.brokerFailed(helperMayHaveOwnedLeases)
+                    discardClient(created)
+                }
             },
         )
         return created

@@ -97,12 +97,15 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                         val state = runOnIdle { data.rememberedAppState() }
                         val old = runOnIdle {
                             state.desktopIpMetadataRequestGeneration.incrementAndGet()
-                            checkNotNull(state.desktopIpMetadataLookupJob.getAndSet(replacement))
+                            checkNotNull(
+                                state.desktopIpMetadataLookup
+                                    .getAndSet(DesktopIpMetadataLookup(replacement, "FPTN"))?.job,
+                            )
                         }
                         release.countDown()
                         awaitState { old.isCompleted }
-                        assertSame(replacement, state.desktopIpMetadataLookupJob.get())
-                        assertEquals("FPTN", state.desktopIpMetadataLookupEngineId.get())
+                        assertSame(replacement, state.desktopIpMetadataLookup.get()?.job)
+                        assertEquals("FPTN", state.desktopIpMetadataLookup.get()?.engineId)
                         assertNull(state.desktopConnectionIpMetadata)
                     } else if (expected != "cancelled") {
                         awaitState { fixture.logStore.readRecent().any { "Connection IP metadata $expected" in it } }

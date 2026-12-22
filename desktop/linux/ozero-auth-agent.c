@@ -196,7 +196,6 @@ static void dialog_response(GtkDialog *dialog, gint response, gpointer data) {
     clear_entry(self);
     gtk_widget_hide(GTK_WIDGET(dialog));
     self->submitted = TRUE;
-    self->attempts++;
     OZERO_SESSION_RESPONSE(self->session, answer);
     clear_secret(answer);
 }
@@ -242,7 +241,7 @@ static void attach_to_broker_window(GtkWidget *dialog) {
 
 static void request(PolkitAgentSession *session, const gchar *prompt, gboolean echo, gpointer data) {
     OzeroListener *self = data;
-    (void)session;
+    if (!self->task || session != self->session) return;
     self->echo = echo;
     if (self->dialog) {
         GtkWidget *old = self->dialog;
@@ -291,7 +290,7 @@ static void request(PolkitAgentSession *session, const gchar *prompt, gboolean e
 
 static void message(PolkitAgentSession *session, const gchar *text, gpointer data) {
     OzeroListener *self = data;
-    (void)session;
+    if (!self->task || session != self->session) return;
     g_free(self->notice);
     self->notice = g_strdup(text);
 }
@@ -307,6 +306,7 @@ static void start_session(OzeroListener *self) {
     g_signal_connect(self->session, "show-info", G_CALLBACK(message), self);
     g_signal_connect(self->session, "show-error", G_CALLBACK(message), self);
     g_signal_connect(self->session, "completed", G_CALLBACK(completed), self);
+    self->attempts++;
     OZERO_SESSION_INITIATE(self->session);
 }
 

@@ -243,7 +243,7 @@ def selected_full_tunnel_devices(uid, exclude_ozero=False):
         if isinstance(link, dict)
         and isinstance(link.get("ifname"), str)
         and re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", link["ifname"])
-        and (not exclude_ozero or not link["ifname"].lower().startswith("ozero"))
+        and (not exclude_ozero or link["ifname"] not in {"ozero0", "ozero-fptn", "ozero-urnet", "ozero-sbox"})
         and "UP" in link.get("flags", [])
         and isinstance(link.get("linkinfo"), dict)
         and link["linkinfo"].get("info_kind") in {"tun", "wireguard", "vti", "vti6", "xfrm", "ovpn"}

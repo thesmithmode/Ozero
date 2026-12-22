@@ -39,6 +39,7 @@ try {
     Get-ChildItem -LiteralPath $packageRoot -Force | Copy-Item -Destination $staged -Recurse -Force
     Set-OzeroInstallAcl -InstallDirectory $staged
     Test-OzeroPackage -Root $staged -ExpectedManifestSha256 $ExpectedPackageManifestSha256 -ExpectedThumbprint $ExpectedThumbprint
+    Set-OzeroServiceDataAcl -DataDirectory (Join-Path $env:ProgramData 'Ozero\NetworkService')
     $service = Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop
     if ($service.Status -ne 'Stopped') {
         Stop-OzeroService -Name 'OzeroNetworkBroker'
@@ -63,7 +64,7 @@ try {
         if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
         Move-Item -LiteralPath $backup -Destination $target
     }
-    if ($targetMoved -or $serviceStopped) { Start-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue }
+    if ($serviceStopped) { Start-Service -Name 'OzeroNetworkBroker' }
     throw
 } finally {
     Remove-Item -LiteralPath $staged -Recurse -Force -ErrorAction SilentlyContinue

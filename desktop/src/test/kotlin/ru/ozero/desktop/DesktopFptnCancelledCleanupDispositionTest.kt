@@ -12,7 +12,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
@@ -87,8 +86,10 @@ internal class DesktopFptnCancelledCleanupDispositionTest : MainDesktopActionFix
         assertFalse(desktop.cancelEngineStart("FPTN"))
     }
 
-    @Test
-    fun `a missing egress target retains ownership until explicitly stopped`() {
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `a missing egress target is cleaned or retained for retry`(retainRoute: Boolean) {
+        failRouteClose = retainRoute
         release.countDown()
         val server = FptnDesktopServer("test", "server.example", 443, "fingerprint", null)
         with(desktop) {
@@ -97,15 +98,16 @@ internal class DesktopFptnCancelledCleanupDispositionTest : MainDesktopActionFix
             fptnSni = "example.org"
         }
         assertEquals(
-            DesktopEngineStartOutcome.Failed(false, "FPTN egress target is not ready; cleanup is retained."),
+            DesktopEngineStartOutcome.Failed(!retainRoute, "FPTN egress target is not ready."),
             desktop.startDesktopEngineAttempt("FPTN", false).get(5, TimeUnit.SECONDS),
         )
-        assertEquals(State.ACTIVE_UNVERIFIED, desktop.fptnConnection.snapshot().state)
+        assertEquals(if (retainRoute) State.FAILED else State.STOPPED, desktop.fptnConnection.snapshot().state)
         assertNull(desktop.policyRuntime.currentPolicySession)
-        assertEquals(0, routeCloses.get())
+        assertEquals(1, routeCloses.get())
+        assertEquals(if (retainRoute) 0 else 1, tunCloses.get())
         assertTrue(desktop.fptnConnection.stopAndClose())
         assertEquals(State.STOPPED, desktop.fptnConnection.snapshot().state)
-        assertEquals(1, routeCloses.get())
+        assertEquals(if (retainRoute) 2 else 1, routeCloses.get())
         assertEquals(1, tunCloses.get())
     }
 

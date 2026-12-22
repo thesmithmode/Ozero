@@ -123,10 +123,18 @@ static void check_gtk_form(void) {
     g_assert_cmpuint(responses, ==, 1);
     g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(listener->entry)), ==, "");
     g_assert_false(gtk_widget_get_visible(listener->dialog));
+    request(listener->session, "Second factor:", FALSE, listener);
+    gtk_entry_set_text(GTK_ENTRY(listener->entry), "test-input");
+    gtk_dialog_response(GTK_DIALOG(listener->dialog), GTK_RESPONSE_OK);
+    g_assert_cmpuint(listener->attempts, ==, 1);
+    PolkitAgentSession *old_session = g_object_ref(listener->session);
     unsigned previous_starts = starts;
     completed(listener->session, FALSE, listener);
     while (starts == previous_starts) g_main_context_iteration(NULL, TRUE);
     g_assert_nonnull(listener->notice);
+    message(old_session, "stale", listener);
+    g_assert_cmpstr(listener->notice, !=, "stale");
+    g_object_unref(old_session);
     request(listener->session, "Password:", FALSE, listener);
     g_assert_null(listener->notice);
     g_assert_false(gtk_entry_get_visibility(GTK_ENTRY(listener->entry)));
@@ -136,7 +144,7 @@ static void check_gtk_form(void) {
     g_assert_cmpstr(gtk_entry_buffer_get_text(buffer), ==, "");
     g_object_unref(buffer);
     assert_error(&result, POLKIT_ERROR_CANCELLED);
-    g_assert_cmpuint(responses, ==, 1);
+    g_assert_cmpuint(responses, ==, 2);
     g_object_unref(listener);
 
     PolkitIdentity *own = polkit_unix_user_new(getuid());

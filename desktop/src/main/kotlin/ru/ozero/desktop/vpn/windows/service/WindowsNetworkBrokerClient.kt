@@ -349,7 +349,8 @@ class WindowsNetworkBrokerClient internal constructor(
         val warpEgressOnly: Boolean = false,
         private val reconnect: () -> WindowsBrokerPipe = { PipeConnection.open() },
     ) : AutoCloseable {
-        private var cleanupComplete = false
+        // A failed stop may have already removed part of the service-owned network state.
+        private var closing = false
         private var stopOutcomeUnknown = false
         private var stopConfirmed = false
         private val flows = linkedMapOf<UUID, FlowLease>()
@@ -357,7 +358,7 @@ class WindowsNetworkBrokerClient internal constructor(
 
         @Synchronized
         fun attachWarpPolicy(plan: RoutePlan): AutoCloseable {
-            check(!cleanupComplete) { "Windows network service lease is closing" }
+            check(!closing) { "Windows network service lease is closing" }
             check(policyAttachment == null) { "A WARP policy route is already attached" }
             val attachmentId = UUID.randomUUID()
             connection.exchange(
@@ -387,7 +388,7 @@ class WindowsNetworkBrokerClient internal constructor(
 
         @Synchronized
         fun permitWarpTelegramFlow(flow: WindowsEgressGuard.WarpTelegramFlow): AutoCloseable {
-            check(!cleanupComplete) { "Windows network service lease is closing" }
+            check(!closing) { "Windows network service lease is closing" }
             val id = UUID.randomUUID()
             connection.exchange(
                 WindowsNetworkBrokerProtocol.Request.PermitWarpFlow(
@@ -406,14 +407,14 @@ class WindowsNetworkBrokerClient internal constructor(
 
         @Synchronized
         fun healthCheck(): WindowsNetworkBrokerProtocol.Response {
-            check(!cleanupComplete) { "Windows network service lease is closed" }
+            check(!closing) { "Windows network service lease is closed" }
             return connection.exchange(WindowsNetworkBrokerProtocol.Request.Health(UUID.randomUUID(), leaseId))
         }
 
         @Synchronized
         override fun close() {
             if (stopConfirmed) return
-            cleanupComplete = true
+            closing = true
             if (stopOutcomeUnknown) {
                 connection = reconnect()
                 stopOutcomeUnknown = false

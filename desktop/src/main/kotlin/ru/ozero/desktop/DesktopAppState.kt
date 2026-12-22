@@ -90,7 +90,7 @@ internal class DesktopAppState(
 ) {
     var karingHandover = defaultKaringHandover
     val takeoverBaseline = MutableStateFlow<DesktopTakeoverBaseline?>(null)
-    var takeoverRouteSnapshot: () -> Set<DesktopVpnRouteOwner>? = DesktopVpnRoutes::snapshot
+    var takeoverRouteSnapshot: () -> Set<DesktopVpnRouteOwner>? = DesktopVpnRoutes::preflightSnapshot
     private val uiState = mutableStateOf<DesktopAppUiOverrides?>(null)
     var ui: DesktopAppUiOverrides
         get() = checkNotNull(uiState.value)
@@ -230,8 +230,7 @@ internal class DesktopAppState(
     var warpConnectionSnapshot by run { mutableStateOf(warpConnection.snapshot()) }
     var desktopConnectionIpMetadata by run { mutableStateOf<DesktopConnectionIpMetadata?>(null) }
     val desktopIpMetadataRequestGeneration = run { AtomicLong() }
-    val desktopIpMetadataLookupJob = run { AtomicReference<Job?>(null) }
-    val desktopIpMetadataLookupEngineId = run { AtomicReference<String?>(null) }
+    val desktopIpMetadataLookup = run { AtomicReference<DesktopIpMetadataLookup?>(null) }
     var proxyConnectionSnapshot by run { mutableStateOf(policyRuntime.snapshot()) }
     var byeDpiState by run { mutableStateOf(byeDpiRuntime.state) }
     var byeDpiFailure by run { mutableStateOf<String?>(byeDpiRuntime.failure?.message) }

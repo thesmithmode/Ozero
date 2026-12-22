@@ -9,6 +9,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -39,25 +40,91 @@ internal class DesktopConnectActionsBoundaryTest : MainDesktopActionFixture() {
     private val urEntered = CountDownLatch(1)
 
     @Test
+    fun `handover consent is consumed only once across competing attempts`() {
+        val consent = DesktopHandoverConsent(true)
+        val gate = CountDownLatch(1)
+        val attempts = List(8) {
+            CompletableFuture.supplyAsync {
+                gate.await()
+                consent.consume()
+            }
+        }
+        gate.countDown()
+        assertEquals(1, attempts.count { it.get(5, TimeUnit.SECONDS) })
+        assertFalse(consent.consume())
+        assertFalse(DesktopHandoverConsent(false).consume())
+    }
+
+    @Test
     fun `metadata publication rejects cancelled generations and never replaces another lookup`() = runBlocking {
-        val published = AtomicReference<Job?>(null)
+        val published = AtomicReference<DesktopIpMetadataLookup?>(null)
         var launched = 0
         val stale = launch(start = CoroutineStart.LAZY) { launched++ }
-        assertFalse(publishDesktopIpLookup(stale, published, { false }, {}))
+        assertFalse(publishDesktopIpLookup(DesktopIpMetadataLookup(stale, "old"), published, { false }))
         assertTrue(stale.isCancelled)
         var current = true
         val cancelledDuringPublication = launch(start = CoroutineStart.LAZY) { launched++ }
-        assertFalse(publishDesktopIpLookup(cancelledDuringPublication, published, { current }) { current = false })
+        val cancelledLookup = DesktopIpMetadataLookup(cancelledDuringPublication, "old")
+        assertFalse(publishDesktopIpLookup(cancelledLookup, published, { current }) { current = false })
         assertTrue(cancelledDuringPublication.isCancelled)
         assertNull(published.get())
+        val replaced = launch(start = CoroutineStart.LAZY) { launched++ }
+        val replacementJob = launch(start = CoroutineStart.LAZY) { launched++ }
+        val replacementLookup = DesktopIpMetadataLookup(replacementJob, "same")
+        current = true
+        assertFalse(
+            publishDesktopIpLookup(DesktopIpMetadataLookup(replaced, "same"), published, { current }) {
+                published.getAndSet(null)?.job?.cancel()
+                published.set(replacementLookup)
+                current = false
+            },
+        )
+        assertTrue(published.get() === replacementLookup)
+        replacementJob.cancel()
+        published.set(null)
         val existing = launch(start = CoroutineStart.LAZY) { launched++ }
-        published.set(existing)
+        val existingLookup = DesktopIpMetadataLookup(existing, "new")
+        published.set(existingLookup)
         val competing = launch(start = CoroutineStart.LAZY) { launched++ }
-        assertFalse(publishDesktopIpLookup(competing, published, { true }, {}))
-        assertTrue(published.get() === existing)
+        assertFalse(publishDesktopIpLookup(DesktopIpMetadataLookup(competing, "old"), published, { true }))
+        assertTrue(published.get() === existingLookup)
         assertTrue(competing.isCancelled)
         assertEquals(0, launched)
         existing.cancel()
+    }
+
+    @Test
+    fun `cancelled lazy metadata jobs release only their own publication`() = runBlocking {
+        val published = AtomicReference<DesktopIpMetadataLookup?>(null)
+        val parent = Job().also { it.cancel() }
+        val closed = CoroutineScope(coroutineContext + parent).launch(start = CoroutineStart.LAZY) {
+            error("cancelled scope ran lookup")
+        }
+        var notified = false
+        assertFalse(
+            publishDesktopIpLookup(DesktopIpMetadataLookup(closed, "old"), published, { true }) {
+                notified = true
+            },
+        )
+        assertFalse(notified)
+        assertNull(published.get())
+
+        val cancelled = launch(start = CoroutineStart.LAZY) { error("cancelled before dispatch") }
+        assertTrue(publishDesktopIpLookup(DesktopIpMetadataLookup(cancelled, "old"), published, { true }))
+        cancelled.cancel()
+        cancelled.join()
+        assertNull(published.get())
+
+        val first = launch(start = CoroutineStart.LAZY) { error("cancelled before dispatch") }
+        val oldLookup = DesktopIpMetadataLookup(first, "old")
+        assertTrue(publishDesktopIpLookup(oldLookup, published, { true }))
+        val next = launch(start = CoroutineStart.LAZY) { }
+        val nextLookup = DesktopIpMetadataLookup(next, "new")
+        published.set(nextLookup)
+        first.cancel()
+        first.join()
+        assertTrue(published.get() === nextLookup)
+        next.cancel()
     }
 
     override fun createFptnConnection() = FptnDesktopConnection(resolveServerIpv4 = {

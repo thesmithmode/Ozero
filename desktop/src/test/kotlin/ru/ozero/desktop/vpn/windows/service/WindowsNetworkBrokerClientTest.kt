@@ -56,6 +56,7 @@ class WindowsNetworkBrokerClientTest {
         val rejection = assertThrows(RouteConfigurationException::class.java) { lease.close() }
         assertTrue(rejection.cause is DefinitiveWindowsBrokerStopRejection)
         assertEquals(0, closeCount)
+        assertThrows(IllegalStateException::class.java) { lease.healthCheck() }
         lease.close()
         lease.close()
 

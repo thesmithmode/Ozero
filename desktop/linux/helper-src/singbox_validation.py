@@ -417,6 +417,8 @@ def validate_singbox_policy_config(config):
         if rule == {"action": "sniff"}:
             continue
         if rule in ({"action": "hijack-dns", "protocol": ["dns"]}, {"action": "hijack-dns", "port": [53]}):
+            if seen_route:
+                raise HelperError("sing-box policy DNS hijack rule is out of order")
             continue
         if rule == {"action": "resolve", "server": real_dns_tag}:
             if resolved or seen_route:

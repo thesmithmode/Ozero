@@ -30,7 +30,7 @@ class LinuxHelperRecoveryAuthorizationRetryTest {
 
         try {
             assertThrows(LinuxHelperBrokerException::class.java) {
-                registry.stop(leaseId, 2_000, denied) { error("Unexpected replacement") }
+                registry.stop(leaseId, 2_000, denied) { denied }
             }
             assertTrue(registry.contains(leaseId))
             assertEquals(listOf(leaseId), registry.orphanedInCleanupOrder())
@@ -42,7 +42,7 @@ class LinuxHelperRecoveryAuthorizationRetryTest {
                 startupTimeoutMillis = 2_000,
                 defaultRequestTimeoutMillis = 2_000,
             ).use { replacement ->
-                registry.stop(leaseId, 2_000, replacement) { error("Unexpected replacement") }
+                registry.stop(leaseId, 2_000, replacement) { replacement }
                 val requests = process.requestBytes.toByteArray().toString(Charsets.UTF_8)
                     .lineSequence().filter { it.isNotBlank() }.map(::JSONObject).toList()
                 assertEquals(listOf("stop"), requests.map { it.getString("operation") })

@@ -232,7 +232,7 @@ private fun SettingsNetworkAndSecuritySection(
     SwitchRow(
         title = desktopString("settings_ipv6_title"),
         summary = if (!networkSettings.ipv6.editable) {
-            "Отключите VPN, чтобы изменить настройку IPv6."
+            "Изменение доступно после остановки VPN и завершения операций."
         } else if (networkSettings.ipv6.available) {
             desktopString("settings_ipv6_summary")
         } else {

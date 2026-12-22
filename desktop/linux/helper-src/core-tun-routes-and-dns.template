@@ -204,6 +204,7 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
     except HelperError as failure:
         if state_created:
             try:
+                prepare_start_handoff_rollback(state, cancel_event)
                 restore_managed_vpns(state, preserve_on_conflict=True)
                 remove_state(lease_id)
             except HelperError:
@@ -230,6 +231,7 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
         write_state(state)
     except HelperError as failure:
         try:
+            prepare_start_handoff_rollback(state, cancel_event)
             rollback_routes(state)
         except HelperError:
             raise HelperError("Route setup failed; rollback is incomplete and stop must be retried") from None

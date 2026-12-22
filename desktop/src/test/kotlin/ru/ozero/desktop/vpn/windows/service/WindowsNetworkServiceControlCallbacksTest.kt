@@ -15,8 +15,7 @@ class WindowsNetworkServiceControlCallbacksTest {
             val events = mutableListOf<String>()
             val callbacks = WindowsServiceControlCallbacks(
                 requestStop = { events += "stop" },
-                activePipe = { pipe },
-                disconnectPipe = { events += "disconnect:${Pointer.nativeValue(it)}" },
+                disconnectActivePipe = { events += "disconnect:${Pointer.nativeValue(pipe)}" },
                 reportStopPending = { events += "pending" },
             )
 
@@ -29,8 +28,7 @@ class WindowsNetworkServiceControlCallbacksTest {
     fun `unrelated control leaves service state untouched`() {
         val callbacks = WindowsServiceControlCallbacks(
             requestStop = { error("unexpected stop request") },
-            activePipe = { error("unexpected active-pipe query") },
-            disconnectPipe = { error("unexpected pipe disconnect") },
+            disconnectActivePipe = { error("unexpected pipe disconnect") },
             reportStopPending = { error("unexpected status update") },
         )
 
@@ -42,8 +40,7 @@ class WindowsNetworkServiceControlCallbacksTest {
         val events = mutableListOf<String>()
         val callbacks = WindowsServiceControlCallbacks(
             requestStop = { events += "stop" },
-            activePipe = { null },
-            disconnectPipe = { events += "disconnect" },
+            disconnectActivePipe = {},
             reportStopPending = { events += "pending" },
         )
 

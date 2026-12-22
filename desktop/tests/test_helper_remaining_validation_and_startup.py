@@ -240,9 +240,11 @@ class HelperRemainingStartupTest(unittest.TestCase):
         terminate.assert_called_once_with(process)
 
     def test_cleanup_warp_delegates_dns_identity_check_for_legacy_journals(self):
-        for link_exists in (True, False):
+        for link_exists, phase, preserve in ((True, None, True), (False, None, True), (True, "active", False)):
             state = {"uuid": LEASE_ID, "interfaceName": "ozero0", "dnsApplied": True, "applied": []}
-            with self.subTest(link_exists=link_exists), \
+            if phase is not None:
+                state["phase"] = phase
+            with self.subTest(link_exists=link_exists, phase=phase), \
                     mock.patch.object(helper, "write_state") as write, \
                     mock.patch.object(helper, "terminate_owned_process") as terminate, \
                     mock.patch.object(helper, "rollback_warp_routes") as rollback, \
@@ -258,7 +260,7 @@ class HelperRemainingStartupTest(unittest.TestCase):
             rollback.assert_called_once_with(state)
             revert.assert_called_once_with("ozero0", None, None, LEASE_ID)
             remove_socket.assert_called_once_with("ozero0")
-            restore.assert_called_once_with(state, preserve_on_conflict=False)
+            restore.assert_called_once_with(state, preserve_on_conflict=preserve)
             remove.assert_called_once_with(LEASE_ID)
             self.assertGreaterEqual(write.call_count, 2)
 

@@ -145,7 +145,7 @@ internal class TelegramWssRuntime internal constructor(
         cancelled || closed || generation != attempt
     }
 
-    fun cancelStart() {
+    fun cancelStart(): Boolean {
         val cancel = synchronized(lock) {
             if (state != State.STARTING) {
                 false
@@ -156,6 +156,7 @@ internal class TelegramWssRuntime internal constructor(
             }
         }
         if (cancel) requestEgressCancellation()
+        return cancel
     }
 
     fun stop(): CompletableFuture<Boolean> {

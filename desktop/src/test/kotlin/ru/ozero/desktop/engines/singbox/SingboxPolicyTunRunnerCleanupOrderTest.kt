@@ -116,7 +116,9 @@ internal class SingboxPolicyTunRunnerCleanupOrderTest : SingboxPolicyTunRunnerTe
             val runner = SingboxPolicyTunRunner(
                 process,
                 PolicyTunDeviceLeaseFactory { AutoCloseable {} },
-                PolicyTunRouteLeaseFactory { _, _ -> AutoCloseable {} },
+                PolicyTunRouteLeaseFactory { _, _ ->
+                    ResolvedPolicyTunRouteLease(AutoCloseable {}, listOf("203.0.113.4/32"))
+                },
                 java.nio.file.Path.of("/private"),
                 interfaceProbe = object : PolicyTunInterfaceProbe {
                     override fun isReady(interfaceName: String): Boolean {

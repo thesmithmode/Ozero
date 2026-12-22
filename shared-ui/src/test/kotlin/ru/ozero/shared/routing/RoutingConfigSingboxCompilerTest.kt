@@ -117,6 +117,79 @@ class RoutingConfigSingboxCompilerTest {
     }
 
     @Test
+    fun `probe exceptions follow all user rules and never override a blocked final action`() {
+        val groups = listOf(
+            RoutingGroup(
+                "domain", "Domain", true, RoutingGroupAction.Block,
+                RoutingGroupSources(domains = listOf("probe.example")),
+            ),
+            RoutingGroup(
+                "process", "Process", true, RoutingGroupAction.Block,
+                RoutingGroupSources(processPaths = listOf("/usr/bin/python3")),
+            ),
+            RoutingGroup(
+                "ip", "IP", true, RoutingGroupAction.Block,
+                RoutingGroupSources(ipCidrs = listOf("203.0.113.0/24")),
+            ),
+        )
+        val direct = compile(
+            RoutingConfig(groups, RoutingGroupAction.Direct, privateDirect = false),
+            probe = listOf("probe.example"),
+        )
+        val routes = direct.routeRules.objects()
+        assertEquals(
+            listOf("resolve", "route", "route", "route", "route", "route"),
+            routes.map { it.getString("action") },
+        )
+        assertEquals(
+            listOf("block", "block", "block", "engine", "direct"),
+            routes.drop(1).map { it.getString("outbound") },
+        )
+        assertTrue(routes[1].getJSONArray("domain").toList().contains("probe.example"))
+        assertTrue(routes[4].getJSONArray("domain").toList().contains("probe.example"))
+        assertEquals("fake", direct.dnsRules.objects().first().getString("server"))
+
+        for (finalAction in listOf(RoutingGroupAction.Block, RoutingGroupAction.Auto)) {
+            val compiled = compile(
+                RoutingConfig(emptyList(), finalAction, privateDirect = false),
+                probe = listOf("probe.example"),
+            )
+            assertTrue(compiled.routeRules.objects().none { it.has("domain") })
+            assertTrue(compiled.dnsRules.objects().none { it.has("domain") })
+        }
+    }
+
+    @Test
+    fun `blocked final action keeps ordered domain rules for routes and DNS`() {
+        val config = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    "blocked", "Blocked", true, RoutingGroupAction.Block,
+                    RoutingGroupSources(domains = listOf("probe.example")),
+                ),
+                RoutingGroup(
+                    "direct", "Direct", true, RoutingGroupAction.Direct,
+                    RoutingGroupSources(domains = listOf("other.example")),
+                ),
+            ),
+            finalAction = RoutingGroupAction.Block,
+            privateDirect = false,
+        )
+        val compiled = compile(config, probe = listOf("probe.example"))
+        val routes = compiled.routeRules.objects()
+        val dns = compiled.dnsRules.objects()
+
+        assertEquals(listOf("block", "direct", "block"), routes.map { it.getString("outbound") })
+        assertEquals(listOf("fake", "direct-dns", "fake"), dns.map { it.getString("server") })
+        assertEquals(listOf("probe.example"), routes[0].getJSONArray("domain").toList())
+        assertEquals(listOf("other.example"), routes[1].getJSONArray("domain").toList())
+        assertEquals(listOf("probe.example"), dns[0].getJSONArray("domain").toList())
+        assertEquals(listOf("other.example"), dns[1].getJSONArray("domain").toList())
+        assertFalse(routes.last().has("domain"))
+        assertFalse(dns.last().has("domain"))
+    }
+
+    @Test
     fun `missing remote AND predicate skips direct group and an IP list never decides DNS`() {
         val remote = RemoteRuleSet("mine", "https://e.com/m.srs", RuleSetKind.IP)
         val group = RoutingGroup(
@@ -166,8 +239,8 @@ class RoutingConfigSingboxCompilerTest {
     fun `russia preset routes blocked lists through the engine and the rest direct with direct DNS`() {
         val out = compile(RoutingPresets.russia(), probe = listOf("ipapi.co"))
         val rules = out.routeRules.objects().drop(1)
-        assertEquals(JSONArray().put("ipapi.co").toString(), rules.first().getJSONArray("domain").toString())
-        assertEquals("engine", rules.first().getString("outbound"))
+        val probe = rules.single { it.optJSONArray("domain")?.toList() == listOf("ipapi.co") }
+        assertEquals("engine", probe.getString("outbound"))
         val blocked = rules.single {
             it.optJSONArray("rule_set")?.toString() ==
                 JSONArray(
@@ -186,9 +259,10 @@ class RoutingConfigSingboxCompilerTest {
             },
             "disabled groups are not compiled"
         )
-        val private = rules[rules.size - 2]
+        val private = rules[rules.size - 3]
         assertTrue(private.getBoolean("ip_is_private"))
         assertEquals("direct", private.getString("outbound"))
+        assertEquals(probe.toString(), rules[rules.size - 2].toString())
         assertEquals(JSONObject().put("action", "route").put("outbound", "direct").toString(), rules.last().toString())
         assertEquals("direct", out.finalTag)
         assertFalse(out.finalIsBridge)

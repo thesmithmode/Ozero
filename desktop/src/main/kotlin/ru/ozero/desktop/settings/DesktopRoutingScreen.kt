@@ -535,8 +535,20 @@ private fun RuleSetsCard(
     onRefresh: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var statuses by remember(config) { mutableStateOf(runCatching { store.status(config) }.getOrDefault(emptyList())) }
-    var lastUpdate by remember { mutableStateOf(runCatching { store.lastUpdate() }.getOrNull()) }
+    var statuses by remember(config, store) { mutableStateOf(emptyList<RuleSetStatus>()) }
+    var lastUpdate by remember(store) { mutableStateOf<java.time.Instant?>(null) }
+    var revision by remember { mutableStateOf(0) }
+    LaunchedEffect(config, store) {
+        val startedAt = revision
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching { store.status(config) }.getOrDefault(emptyList()) to
+                runCatching { store.lastUpdate() }.getOrNull()
+        }
+        if (revision == startedAt) {
+            statuses = loaded.first
+            lastUpdate = loaded.second
+        }
+    }
     var message by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
@@ -557,22 +569,36 @@ private fun RuleSetsCard(
             enabled = !busy,
             onClick = {
                 busy = true
+                revision++
                 scope.launch {
-                    val outcome = withContext(Dispatchers.IO) { runCatching { store.update(config) } }
+                    val (outcome, loadedStatuses, loadedLastUpdate) = withContext(Dispatchers.IO) {
+                        Triple(
+                            runCatching { store.update(config) },
+                            runCatching { store.status(config) },
+                            runCatching { store.lastUpdate() },
+                        )
+                    }
+                    statuses = loadedStatuses.getOrDefault(statuses)
+                    lastUpdate = loadedLastUpdate.getOrNull()
                     message = outcome.fold(
                         onSuccess = { report ->
                             if (report.failed.isEmpty()) {
                                 "Обновлено списков: ${report.updated.size}"
                             } else {
-                                "Обновлено: ${report.updated.size}, не удалось: ${report.failed.keys.joinToString(", ")}. Используются прежние версии."
+                                val cacheIsFull = DesktopRuleSetStore.REMOTE_CACHE_FULL_MESSAGE in report.failed.values
+                                val fullCache = if (cacheIsFull) {
+                                    " ${DesktopRuleSetStore.REMOTE_CACHE_FULL_MESSAGE}"
+                                } else {
+                                    ""
+                                }
+                                "Обновлено: ${report.updated.size}, не удалось: " +
+                                    "${report.failed.keys.joinToString(", ")}. Используются прежние версии.$fullCache"
                             }
                         },
                         onFailure = {
                             "Не удалось обновить списки. Проверьте доступ к каталогу списков правил."
                         },
                     )
-                    statuses = runCatching { store.status(config) }.getOrDefault(statuses)
-                    lastUpdate = runCatching { store.lastUpdate() }.getOrNull()
                     onRefresh()
                     busy = false
                 }

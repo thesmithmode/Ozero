@@ -80,8 +80,7 @@ internal val DesktopAppState.checkOperaServers: (String) -> Unit get() = { regio
 
 internal val DesktopAppState.cancelDesktopIpMetadataLookup get() = {
     val generation = desktopIpMetadataRequestGeneration.incrementAndGet()
-    desktopIpMetadataLookupJob.getAndSet(null)?.cancel()
-    desktopIpMetadataLookupEngineId.set(null)
+    desktopIpMetadataLookup.getAndSet(null)?.job?.cancel()
     SwingUtilities.invokeLater {
         if (desktopIpMetadataRequestGeneration.get() == generation) desktopConnectionIpMetadata = null
     }

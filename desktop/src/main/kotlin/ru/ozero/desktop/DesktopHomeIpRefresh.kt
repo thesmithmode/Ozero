@@ -17,13 +17,14 @@ internal val DesktopAppState.refreshDesktopHomeIp: () -> Unit get() = refresh@{
     val evidence = session.evidence
     if (policyRuntime.snapshot().state != DesktopVpnController.State.VERIFIED ||
         evidence.result !is LinuxPolicyProbeResult.Verified ||
-        desktopIpMetadataLookupJob.get()?.isActive == true
+        desktopIpMetadataLookup.get() != null
     ) {
         return@refresh
     }
 
     val generation = desktopIpMetadataRequestGeneration.incrementAndGet()
     lateinit var lookup: Job
+    lateinit var published: DesktopIpMetadataLookup
     lookup = coroutineScope.launch(start = CoroutineStart.LAZY) {
         try {
             refreshDesktopHomeIpSession(
@@ -39,21 +40,27 @@ internal val DesktopAppState.refreshDesktopHomeIp: () -> Unit get() = refresh@{
                 publish = { desktopConnectionIpMetadata = it },
             )
         } finally {
-            if (desktopIpMetadataLookupJob.compareAndSet(lookup, null)) {
-                desktopIpMetadataLookupEngineId.compareAndSet(session.engineId, null)
-            }
+            desktopIpMetadataLookup.compareAndSet(published, null)
         }
     }
-    desktopIpMetadataLookupEngineId.set(session.engineId)
-    desktopIpMetadataLookupJob.set(lookup)
-    desktopConnectionIpMetadata = DesktopConnectionIpMetadata(
-        session.engineId,
-        null,
-        loading = true,
-        session = session,
-        proofGeneration = evidence.generation.takeIf { session.proof.hasReaders() },
+    published = DesktopIpMetadataLookup(lookup, session.engineId)
+    publishDesktopIpLookup(
+        published,
+        desktopIpMetadataLookup,
+        isCurrent = {
+            desktopIpMetadataRequestGeneration.get() == generation &&
+                policyRuntime.currentPolicySession === session
+        },
+        onPublished = {
+            desktopConnectionIpMetadata = DesktopConnectionIpMetadata(
+                session.engineId,
+                null,
+                loading = true,
+                session = session,
+                proofGeneration = evidence.generation.takeIf { session.proof.hasReaders() },
+            )
+        },
     )
-    lookup.start()
 }
 
 /** Discard a result when the connection changed while the route-bound probe was running. */

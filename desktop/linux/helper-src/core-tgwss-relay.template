@@ -187,8 +187,18 @@ def supervise_tgwss_underlay(socket_mark, control_fd=None):
                         workers.discard(threading.current_thread())
             worker = threading.Thread(target=serve_client, args=(client,), daemon=True)
             with upstream_lock:
+                if closing.is_set():
+                    connections.discard(client)
+                    client.close()
+                    continue
                 workers.add(worker)
-            worker.start()
+                try:
+                    worker.start()
+                except Exception:
+                    workers.discard(worker)
+                    connections.discard(client)
+                    client.close()
+                    raise
         return 0
     finally:
         close_tgwss_underlay_resources(listener, closing, connections, workers)
@@ -206,7 +216,8 @@ def close_tgwss_underlay_resources(listener, closing, connections, workers):
             with contextlib.suppress(OSError):
                 connection.close()
         connections.clear()
-    for worker in tuple(workers):
+        worker_snapshot = tuple(workers)
+    for worker in worker_snapshot:
         worker.join(timeout=1)
 
 
@@ -278,8 +289,18 @@ class TgwssRelaySession:
 
                 worker = threading.Thread(target=serve_client, args=(client,), daemon=True)
                 with upstream_lock:
+                    if self.closing.is_set() or stop_requested.is_set():
+                        self.connections.discard(client)
+                        client.close()
+                        continue
                     self.workers.add(worker)
-                worker.start()
+                    try:
+                        worker.start()
+                    except Exception:
+                        self.workers.discard(worker)
+                        self.connections.discard(client)
+                        client.close()
+                        raise
         except Exception:
             exit_code = 1
         finally:

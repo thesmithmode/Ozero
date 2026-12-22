@@ -27,6 +27,7 @@ import java.util.Comparator
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -83,6 +84,8 @@ class FptnDesktopConnection private constructor(
 
     @Volatile private var cancelConnectRequested = false
 
+    @Volatile private var disconnectQueued = false
+
     @Volatile
     private var state = DesktopVpnController.State.STOPPED
 
@@ -104,6 +107,8 @@ class FptnDesktopConnection private constructor(
     @Volatile
     private var closed = false
 
+    private var closeTask: Future<Boolean>? = null
+
     private val _observedState = MutableStateFlow(VersionedSnapshot(0, snapshot()))
     val observedState: StateFlow<VersionedSnapshot> = _observedState.asStateFlow()
 
@@ -116,7 +121,7 @@ class FptnDesktopConnection private constructor(
 
     fun snapshot(): Snapshot = Snapshot(
         state = state,
-        operationPending = operation != null,
+        operationPending = operation != null || disconnectQueued,
         errorMessage = errorMessage,
         diagnosticFailure = diagnosticFailure,
     )
@@ -166,6 +171,10 @@ class FptnDesktopConnection private constructor(
         true
     }
 
+    private fun isIdle() = state == DesktopVpnController.State.STOPPED && runner == null
+
+    private fun isBusy() = disconnectQueued || operation != null
+
     private fun scheduleConnect(
         token: FptnDesktopToken,
         server: FptnDesktopServer,
@@ -180,7 +189,11 @@ class FptnDesktopConnection private constructor(
             return
         }
         val accepted = synchronized(lock) {
-            if (closed || operation != null || state != DesktopVpnController.State.STOPPED || runner != null) {
+            if (
+                closed ||
+                isBusy() ||
+                !isIdle()
+            ) {
                 false
             } else {
                 operation = Operation.CONNECT
@@ -224,9 +237,11 @@ class FptnDesktopConnection private constructor(
                             attemptResult = classifyFptnStartupFailure(cleanupLeaseRetained)
                         }
                     } finally {
-                        operation = null
-                        cancelConnectRequested = false
-                        publishSnapshot()
+                        synchronized(lock) {
+                            operation = null
+                            cancelConnectRequested = false
+                            publishSnapshot()
+                        }
                     }
                     if (attemptResult == StartAttemptResult.ACTIVE) {
                         completion?.active()
@@ -263,12 +278,24 @@ class FptnDesktopConnection private constructor(
 
     fun disconnect() {
         synchronized(lock) {
-            if (closed || operation != null || (runner == null && state == DesktopVpnController.State.STOPPED)) return
-            operation = Operation.DISCONNECT
-            state = DesktopVpnController.State.STOPPING
-            errorMessage = null
+            if (closed || disconnectQueued || operation == Operation.DISCONNECT) return
+            if (operation == null && runner == null && state == DesktopVpnController.State.STOPPED) return
+            disconnectQueued = true
+            if (operation == Operation.CONNECT) {
+                cancelConnectRequested = true
+                LinuxHelperSessionBroker.cancelPendingStartsAsync(setOf("fptn-tun", "routes"))
+            } else {
+                operation = Operation.DISCONNECT
+                state = DesktopVpnController.State.STOPPING
+                errorMessage = null
+            }
             publishSnapshot()
             executor.execute {
+                synchronized(lock) {
+                    operation = Operation.DISCONNECT
+                    state = DesktopVpnController.State.STOPPING
+                    publishSnapshot()
+                }
                 try {
                     stopRunner()
                     diagnosticFailure = null
@@ -277,8 +304,11 @@ class FptnDesktopConnection private constructor(
                     errorMessage = CLEANUP_FAILED
                     diagnosticFailure = failure
                 } finally {
-                    operation = null
-                    publishSnapshot()
+                    synchronized(lock) {
+                        operation = null
+                        disconnectQueued = false
+                        publishSnapshot()
+                    }
                 }
             }
         }
@@ -313,10 +343,20 @@ class FptnDesktopConnection private constructor(
 
     fun stopAndClose(): Boolean {
         val task = synchronized(lock) {
-            if (closed && !hasPendingCleanup()) return true
+            closeTask?.let { return@synchronized it }
+            if (closed) return true
             closed = true
+            if (operation == Operation.CONNECT) {
+                cancelConnectRequested = true
+                LinuxHelperSessionBroker.cancelPendingStartsAsync(setOf("fptn-tun", "routes"))
+                state = DesktopVpnController.State.STOPPING
+                publishSnapshot()
+            }
             executor.submit<Boolean> {
-                operation = Operation.DISCONNECT
+                synchronized(lock) {
+                    operation = Operation.DISCONNECT
+                    publishSnapshot()
+                }
                 try {
                     stopRunner()
                     true
@@ -327,13 +367,16 @@ class FptnDesktopConnection private constructor(
                     diagnosticFailure = failure
                     false
                 } finally {
-                    operation = null
-                    publishSnapshot()
+                    synchronized(lock) {
+                        operation = null
+                        publishSnapshot()
+                    }
                 }
-            }
+            }.also { closeTask = it }
         }
+        var completed = false
         val stopped = try {
-            task.get(STOP_TIMEOUT_SECONDS + 5L, TimeUnit.SECONDS)
+            task.get(STOP_TIMEOUT_SECONDS + 5L, TimeUnit.SECONDS).also { completed = true }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             false
@@ -344,8 +387,13 @@ class FptnDesktopConnection private constructor(
         if (stopped) {
             executor.shutdown()
             tunMonitorExecutor.shutdownNow()
-        } else {
-            synchronized(lock) { closed = false }
+        } else if (completed) {
+            synchronized(lock) {
+                if (closeTask === task) {
+                    closeTask = null
+                    closed = false
+                }
+            }
         }
         return stopped
     }

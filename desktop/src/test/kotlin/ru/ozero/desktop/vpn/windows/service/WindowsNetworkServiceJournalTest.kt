@@ -18,6 +18,25 @@ class WindowsNetworkServiceJournalTest {
     lateinit var temp: Path
 
     @Test
+    fun `failed journal flush keeps previous record and removes temporary file`() {
+        var failFlush = false
+        val journal = WindowsNetworkServiceJournal(temp) { channel ->
+            if (failFlush) throw java.io.IOException("flush failed")
+            channel.force(true)
+        }
+        val leaseId = UUID.randomUUID()
+        journal.persistWarpPending(leaseId, "S-1-5-21-1-2-3-1001", "ozero123456789")
+        val path = temp.resolve("warp-lease.bin")
+        val before = Files.readAllBytes(path).toList()
+        failFlush = true
+        assertThrows(java.io.IOException::class.java) { journal.markWarpActive(leaseId) }
+        assertEquals(before, Files.readAllBytes(path).toList())
+        Files.list(temp).use { entries ->
+            assertFalse(entries.anyMatch { it.fileName.toString().endsWith(".tmp") })
+        }
+    }
+
+    @Test
     fun `startup recovery stage is bounded to one validated protected marker`() {
         val journal = WindowsNetworkServiceJournal(temp)
         val marker = temp.resolve("startup-stage.txt")

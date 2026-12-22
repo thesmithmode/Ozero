@@ -1,11 +1,13 @@
 package ru.ozero.desktop.engines.urnetwork
 
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicReference
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 
 internal class UrnetworkDesktopConnection(
     private val hostAdapter: UrnetworkDesktopHostAdapter,
+    private val prepareTarget: (Boolean, Boolean) -> UrnetworkDesktopEgressTarget = hostAdapter::prepareEgressTarget,
     private val startSession: (Boolean) -> UrnetworkDesktopRuntimeSession = hostAdapter::start,
 ) {
     enum class State { STOPPED, STARTING, CONNECTED, VERIFIED, STOPPING, FAILED }
@@ -110,6 +112,7 @@ internal class UrnetworkDesktopConnection(
 
     @Synchronized
     fun disconnect() {
+        if (startupThread != null && cancelConnect()) return
         val active = session
         val egress = egressTarget
         if (active == null && egress == null && pendingStartupCleanup == null) {
@@ -150,7 +153,7 @@ internal class UrnetworkDesktopConnection(
             state = visibleState,
             failure = failureMessage,
             diagnosticFailure = diagnosticFailure,
-            cleanupPending = session != null || egress != null || pendingStartupCleanup != null,
+            cleanupPending = session != null || egress != null || startupCleanupPending(),
         )
     }
 
@@ -161,32 +164,69 @@ internal class UrnetworkDesktopConnection(
         return true
     }
 
-    @Synchronized
     fun prepareEgressTarget(termsAccepted: Boolean, ipv6Enabled: Boolean = true): UrnetworkDesktopEgressTarget {
-        check(session == null && egressTarget == null && pendingStartupCleanup == null) {
-            "URnetwork full-tunnel session must stop before preparing an egress target"
+        synchronized(this) {
+            check(session == null && egressTarget == null && pendingStartupCleanup == null) {
+                "URnetwork full-tunnel session must stop before preparing an egress target"
+            }
+            synchronized(startupLock) {
+                check(
+                    state.compareAndSet(State.STOPPED, State.STARTING) ||
+                        state.compareAndSet(State.FAILED, State.STARTING),
+                ) {
+                    "URnetwork is already starting or connected"
+                }
+                cancelConnectRequested = false
+                startupThread = Thread.currentThread()
+            }
+            verified = false
+            failureMessage = null
+            diagnosticFailure = null
         }
-        verified = false
-        failureMessage = null
-        diagnosticFailure = null
-        return try {
-            hostAdapter.prepareEgressTarget(termsAccepted, ipv6Enabled).also { egressTarget = it }
+        val target = try {
+            prepareTarget(termsAccepted, ipv6Enabled)
         } catch (failure: Throwable) {
-            pendingStartupCleanup = (failure as? UrnetworkStartupCleanupException)?.pendingCleanup
-            diagnosticFailure = failure
-            failureMessage = failure.message ?: "URnetwork egress preparation failed"
-            state.set(if (pendingStartupCleanup == null) State.STOPPED else State.FAILED)
+            synchronized(this) {
+                pendingStartupCleanup = (failure as? UrnetworkStartupCleanupException)?.pendingCleanup
+                val cancelled = cancelConnectRequested && pendingStartupCleanup == null
+                diagnosticFailure = failure.takeUnless { cancelled }
+                failureMessage = if (cancelled) null else failure.message ?: "URnetwork egress preparation failed"
+                state.set(if (pendingStartupCleanup == null) State.STOPPED else State.FAILED)
+                synchronized(startupLock) { startupThread = null }
+            }
             throw failure
+        }
+        synchronized(this) {
+            val cancelled = synchronized(startupLock) {
+                egressTarget = target
+                if (!cancelConnectRequested) state.set(State.STOPPED)
+                startupThread = null
+                cancelConnectRequested
+            }
+            if (!cancelled) return target
+            try {
+                target.close()
+                egressTarget = null
+                state.set(State.STOPPED)
+            } catch (failure: Throwable) {
+                diagnosticFailure = failure
+                failureMessage = failure.message ?: "URnetwork cancellation cleanup failed"
+                state.set(State.FAILED)
+                throw failure
+            }
+            throw CancellationException("URnetwork egress preparation cancelled")
         }
     }
 
-    fun startupCleanupComplete() = pendingStartupCleanup == null
+    private fun startupCleanupPending() = pendingStartupCleanup != null || startupThread != null
+
+    fun startupCleanupComplete() = pendingStartupCleanup == null && startupThread == null
 
     fun exitSignal(): CompletableFuture<Throwable>? = egressTarget?.exitSignal() ?: session?.exitSignal()
 
     fun stopAndClose(): Boolean = try {
         disconnect()
-        true
+        startupCleanupComplete()
     } catch (_: InterruptedException) {
         Thread.currentThread().interrupt()
         false

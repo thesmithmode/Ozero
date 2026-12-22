@@ -316,6 +316,15 @@ class SingboxPolicyTunConfigAdmissionTest {
             mutate(valid) { remove("dns") },
             mutate(valid) { getJSONObject("dns").remove("servers") },
             mutate(valid) { getJSONObject("dns").put("servers", "bad") },
+            mutate(valid) { getJSONObject("dns").put("servers", JSONArray()) },
+            mutate(valid) { getJSONObject("dns").getJSONArray("servers").put("bad-server") },
+            mutate(valid) { getJSONObject("dns").getJSONArray("servers").remove(0) },
+            mutate(valid) { getJSONObject("dns").getJSONArray("servers").getJSONObject(0).put("tag", "unknown") },
+            mutate(valid) {
+                val servers = getJSONObject("dns").getJSONArray("servers")
+                servers.put(JSONObject(servers.getJSONObject(0).toString()))
+            },
+            mutate(valid) { getJSONObject("dns").getJSONArray("servers").put(JSONObject().put("tag", "unknown")) },
             mutate(valid) { getJSONObject("dns").getJSONArray("servers").getJSONObject(1).put("type", "tcp") },
             mutate(valid) {
                 getJSONObject("dns").getJSONArray("servers").getJSONObject(1).put("server", "not-ip")

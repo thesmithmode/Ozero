@@ -88,7 +88,10 @@ class SingboxDesktopConnectionPublicLifecycleMatrixTest {
 
         try {
             connection.connect(profile())
-            await { connection.snapshot().state == DesktopVpnController.State.ACTIVE_UNVERIFIED }
+            await {
+                val snapshot = connection.snapshot()
+                snapshot.state == DesktopVpnController.State.ACTIVE_UNVERIFIED && !snapshot.operationPending
+            }
             val beforeVerify = connection.observedState.value.version
             assertTrue(connection.markVerified())
             assertEquals(DesktopVpnController.State.VERIFIED, connection.snapshot().state)
@@ -114,7 +117,10 @@ class SingboxDesktopConnectionPublicLifecycleMatrixTest {
 
         try {
             connection.connect(profile())
-            await { connection.snapshot().state == DesktopVpnController.State.ACTIVE_UNVERIFIED }
+            await {
+                val snapshot = connection.snapshot()
+                snapshot.state == DesktopVpnController.State.ACTIVE_UNVERIFIED && !snapshot.operationPending
+            }
             controller.simulateExit()
 
             val failed = connection.refreshSnapshot()
@@ -139,7 +145,10 @@ class SingboxDesktopConnectionPublicLifecycleMatrixTest {
         try {
             System.setProperty("os.name", "Windows 11")
             connection.connect(profile())
-            await { connection.snapshot().state == DesktopVpnController.State.ACTIVE_UNVERIFIED }
+            await {
+                val snapshot = connection.snapshot()
+                snapshot.state == DesktopVpnController.State.ACTIVE_UNVERIFIED && !snapshot.operationPending
+            }
             assertTrue(controller.lastProvider is WindowsHevPrivilegedProvider)
 
             connection.disconnect()

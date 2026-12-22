@@ -25,12 +25,16 @@ import ru.ozero.shared.routingui.RoutingConfig
 internal class DesktopPolicyRuntime(
     private val policyStore: DesktopRoutingPolicyStore,
     private val ruleSetFiles: RoutingRuleSetFiles,
+    private val cancelPendingStarts: (Set<String>) -> Unit = {
+        LinuxHelperSessionBroker.cancelPendingStartsAsync(it)
+    },
     private val runnerFactory: () -> SingboxPolicyTunRunner = SingboxPolicyTunRunner::extractBundled,
 ) : AutoCloseable {
     constructor(
         policyStore: DesktopRoutingPolicyStore,
+        cancelPendingStarts: (Set<String>) -> Unit = { LinuxHelperSessionBroker.cancelPendingStartsAsync(it) },
         runnerFactory: () -> SingboxPolicyTunRunner = SingboxPolicyTunRunner::extractBundled,
-    ) : this(policyStore, DesktopRuleSetStore(DesktopPaths.current.ruleSets()), runnerFactory)
+    ) : this(policyStore, DesktopRuleSetStore(DesktopPaths.current.ruleSets()), cancelPendingStarts, runnerFactory)
 
     private val lock = Any()
     private val closeLock = Any()
@@ -298,7 +302,7 @@ internal class DesktopPolicyRuntime(
                 val startedRunner = runnerFactory()
                 activeRunner = startedRunner
                 val routing = policyStore.loadConfig()
-                // Verification runs on the legacy view; v3 configs pin the probe hosts to the active engine.
+                // V3 probe routing follows user rules and only overrides a final Direct action.
                 val policy = policyStore.legacyProbePolicy()
                 val config = SingboxPolicyTunConfig.build(
                     routing,
@@ -434,7 +438,7 @@ internal class DesktopPolicyRuntime(
         if (!operationPending || disconnecting || startupCommitted) return@synchronized false
         cancelStartRequested = true
         startupThread?.interrupt()
-        LinuxHelperSessionBroker.cancelPendingStartsAsync(setOf("singbox-tun", "routes"))
+        cancelPendingStarts(setOf("singbox-tun", "singbox-run", "routes"))
         true
     }
 
@@ -658,7 +662,7 @@ private fun closeUnownedTargets(
 private fun DesktopVpnController.State.isActive(): Boolean =
     this == DesktopVpnController.State.ACTIVE_UNVERIFIED || this == DesktopVpnController.State.VERIFIED
 
-/** Connectivity-probe hosts; every routing config sends them through the active engine. */
+/** Connectivity-probe hosts used when the configured final action permits the override. */
 internal val PROBE_HOSTS: List<String> =
     DesktopInternetVerifier.DEFAULT_ENDPOINTS.map { java.net.URI(it).host }.distinct()
 

@@ -763,7 +763,7 @@ internal fun parseKaringPreflight(result: JSONObject): DesktopVpnRouteOwner? {
 }
 
 internal val defaultKaringHandover = KaringHandover(
-    snapshot = DesktopVpnRoutes::snapshot,
+    snapshot = DesktopVpnRoutes::preflightSnapshot,
     send = KaringScheme::send,
     windows = { System.getProperty("os.name").startsWith("Windows", true) },
     windowsOwnerVerified = KaringScheme::windowsReady,

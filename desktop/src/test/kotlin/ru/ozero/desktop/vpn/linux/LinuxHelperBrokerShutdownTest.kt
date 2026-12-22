@@ -4,6 +4,7 @@ import java.io.IOException
 import java.io.OutputStream
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONObject
@@ -16,6 +17,37 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
 
 @Timeout(15)
 class LinuxHelperBrokerShutdownTest {
+    @Test
+    fun `close terminates an unready authorization agent without waiting for stdin`() {
+        val process = FakeBrokerProcess(authorizationEvent = null, sendReady = false, stayAliveOnClose = true)
+        val launched = CountDownLatch(1)
+        val releaseClose = CountDownLatch(1)
+        val wrapped = CloseControlledProcess(process) { input ->
+            check(releaseClose.await(5, TimeUnit.SECONDS))
+            input.close()
+        }
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = { wrapped.also { launched.countDown() } },
+            expectedUid = { 1000L },
+            shutdownTimeoutMillis = 2_000,
+        )
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val start = executor.submit<Result<LinuxHelperSessionLease>> {
+                runCatching { client.start(UUID.randomUUID().toString(), JSONObject().put("mode", "hev")) }
+            }
+            assertTrue(launched.await(2, TimeUnit.SECONDS))
+            client.close()
+            assertTrue(start.get(2, TimeUnit.SECONDS).isFailure)
+            assertEquals(1, process.destroyCalls.get())
+            assertEquals(0, process.requestCount.get())
+        } finally {
+            releaseClose.countDown()
+            executor.shutdownNow()
+            process.destroy()
+        }
+    }
+
     @Test
     fun `blocked stdin close does not kill the authorization agent or block shutdown`() {
         val process = FakeBrokerProcess()

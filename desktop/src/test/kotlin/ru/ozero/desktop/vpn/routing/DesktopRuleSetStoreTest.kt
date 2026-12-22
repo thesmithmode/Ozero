@@ -77,6 +77,35 @@ class DesktopRuleSetStoreTest {
     }
 
     @Test
+    fun `full remote cache rejects refresh and preserves the previously published list`() {
+        var payload = "SRSold".toByteArray()
+        val store = DesktopRuleSetStore(
+            cacheDirectory = root.resolve("ozero/rulesets"),
+            fetcher = { _, _ -> payload },
+            validatorFactory = { RuleSetValidator {} },
+            remoteCacheLimit = 6,
+        )
+        assertTrue(store.updateMissingRemote(listOf(remote)).failed.isEmpty())
+        val original = checkNotNull(store.remotePath(remote))
+        payload = "SRSnew".toByteArray()
+
+        val result = store.updateMissingRemote(listOf(remote))
+
+        assertTrue(result.failed.getValue("remote-mine.srs").contains("Кэш удалённых списков заполнен"))
+        assertEquals(original, store.remotePath(remote))
+        assertEquals("SRSold", Files.readString(Path.of(original)))
+    }
+
+    @Test
+    fun `remote cache filename fits the Linux helper even for a maximum length ID`() {
+        val store = store({ _, _ -> "SRSdata".toByteArray() })
+        val longId = remote.copy(id = "a".repeat(128))
+        assertTrue(store.updateMissingRemote(listOf(longId)).failed.isEmpty())
+        val name = Path.of(checkNotNull(store.remotePath(longId))).fileName.toString()
+        assertTrue(Regex("[A-Za-z0-9][A-Za-z0-9._!@-]{0,126}\\.srs").matches(name))
+    }
+
+    @Test
     fun `packaged lists are used until a refresh succeeds and cached lists win afterwards`() {
         val bundled = Files.createDirectories(root.resolve("pkg"))
         val telegram = RuleSetCatalog.find("geosite:telegram")!!
@@ -357,7 +386,18 @@ class DesktopRuleSetStoreTest {
 
     @Test
     fun `wanted covers packaged lists and lists used by the config only`() {
-        val wanted = store({ _, _ -> ByteArray(0) }).wanted(RoutingPresets.russia()).map { it.first }
+        val store = store({ _, _ -> ByteArray(0) })
+        val preset = RoutingPresets.russia()
+        val disabled = store.wanted(preset).map { it.first }
+        assertEquals(RuleSetCatalog.bundled.size, disabled.size)
+        assertFalse("karing-geosite-malware.srs" in disabled)
+
+        val enabled = preset.copy(
+            groups = preset.groups.map {
+                if (it.id == "ru-malware") it.copy(enabled = true) else it
+            },
+        )
+        val wanted = store.wanted(enabled).map { it.first }
         assertEquals(RuleSetCatalog.bundled.size + 5, wanted.size, "packaged + five Karing malware lists")
         assertTrue("karing-geosite-malware.srs" in wanted)
         assertFalse("geosite-ru-blocked-all.srs" in wanted)

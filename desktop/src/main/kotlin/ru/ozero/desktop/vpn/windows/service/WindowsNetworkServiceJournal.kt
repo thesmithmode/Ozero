@@ -12,6 +12,8 @@ import ru.ozero.desktop.vpn.routing.validate
 import java.io.ByteArrayInputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.nio.channels.Channels
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.FileSystems
 import java.nio.file.Path
@@ -164,6 +166,7 @@ internal class WindowsNetworkServiceJournal private constructor(
     private val directory: Path,
     private val enforceWindowsAcl: Boolean,
     private val security: WindowsNetworkServiceJournalSecurity,
+    private val forceJournal: (FileChannel) -> Unit = { it.force(true) },
 ) :
     WindowsRecoverableNetworkLeaseJournal,
     WindowsDnsRecoveryJournal,
@@ -174,6 +177,8 @@ internal class WindowsNetworkServiceJournal private constructor(
     private constructor(native: NativeWindowsNetworkServiceJournalSecurity) :
         this(native.serviceDirectory(), true, native)
     internal constructor(directory: Path) : this(directory, false, NativeWindowsNetworkServiceJournalSecurity())
+    internal constructor(directory: Path, forceJournal: (FileChannel) -> Unit) :
+        this(directory, false, NativeWindowsNetworkServiceJournalSecurity(), forceJournal)
     internal constructor(directory: Path, security: WindowsNetworkServiceJournalSecurity) :
         this(directory, true, security)
 
@@ -578,10 +583,13 @@ internal class WindowsNetworkServiceJournal private constructor(
         val temporary = directory.resolve(".${path.fileName}.${UUID.randomUUID()}.tmp")
         var temporaryCreated = false
         try {
-            Files.newOutputStream(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { stream ->
+            FileChannel.open(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { channel ->
                 temporaryCreated = true
                 report(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_CREATED)
-                DataOutputStream(stream).use(writer)
+                val output = DataOutputStream(Channels.newOutputStream(channel))
+                writer(output)
+                output.flush()
+                forceJournal(channel)
             }
             report(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_WRITTEN)
             if (verifiedSystemOwners != null) {

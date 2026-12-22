@@ -1,5 +1,6 @@
 package ru.ozero.desktop.engines.tgwss
 
+import ru.ozero.desktop.cancelDesktopTelegramStart
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
@@ -72,6 +73,29 @@ class TelegramWssRuntimeTest {
             runtime.cancelStart()
             assertEquals(TelegramWssRuntime.Result.Cancelled, result.get(5, TimeUnit.SECONDS))
             assertEquals(listOf("egress.start", "egress.cancel", "egress.close"), events.toList())
+        } finally {
+            assertTrue(runtime.stopAndClose())
+        }
+    }
+
+    @Test
+    fun `desktop cancellation reaches Telegram startup and policy`() {
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val egress = FakeEgress(events).apply { blockStart = true }
+        val runtime = TelegramWssRuntime(egress, FakeProxy(events))
+        try {
+            val result = runtime.start(profile, "test", false, false)
+            assertTrue(egress.entered.await(5, TimeUnit.SECONDS))
+            assertTrue(
+                cancelDesktopTelegramStart(runtime) {
+                    events += "policy.cancel"
+                    false
+                },
+            )
+            assertEquals(TelegramWssRuntime.Result.Cancelled, result.get(5, TimeUnit.SECONDS))
+            assertTrue(events.contains("egress.cancel"))
+            assertTrue(events.contains("policy.cancel"))
+            assertFalse(events.contains("proxy.start"))
         } finally {
             assertTrue(runtime.stopAndClose())
         }

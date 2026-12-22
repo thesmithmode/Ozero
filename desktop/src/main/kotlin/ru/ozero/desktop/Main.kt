@@ -495,7 +495,7 @@ private fun DesktopAppState.DesktopSession() {
         if (activeEngineId == null) {
             if (previousActiveEngineId != null) cancelDesktopIpMetadataLookup()
         } else {
-            val metadataEngineId = desktopIpMetadataLookupEngineId.get()
+            val metadataEngineId = desktopIpMetadataLookup.get()?.engineId
             if (metadataEngineId != null && !metadataEngineId.equals(activeEngineId, ignoreCase = true)) {
                 cancelDesktopIpMetadataLookup()
             }

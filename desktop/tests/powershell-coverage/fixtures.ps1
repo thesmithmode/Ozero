@@ -18,10 +18,12 @@ function Reset-Fixture {
         files = @('Ozero.exe','package.sha256')
         pin = $pin
         signatures = [Collections.Generic.List[string]]::new()
+        aclPaths = [Collections.Generic.List[string]]::new()
         moduleStatus = 'Valid'
         modulePin = $pin
         imports = 0
         serviceQueries = 0
+        stopCalls = 0
         transitions = [Collections.Generic.List[string]]::new()
         status = 'Stopped'
         image = '"{0}" --windows-network-service' -f $exe
@@ -91,6 +93,7 @@ function global:Mock-sc.exe {
         elseif ($f.queries.Count) { $f.queries.Dequeue() } else { 1060 }
 }
 function global:Mock-icacls.exe {
+    $global:ozFake.aclPaths.Add($args[0])
     $global:ozFake.log.Add($args[1])
     $global:LASTEXITCODE = [int]($args[1] -eq $global:ozFake.failAcl)
 }
@@ -106,10 +109,15 @@ function global:Mock-Get-Service($Name) {
     }
     $service
 }
-function global:Mock-Start-Service { $global:ozFake.log.Add('restart') }
+function global:Mock-Start-Service {
+    $global:ozFake.log.Add('restart')
+    if ($global:ozFake.startError) { throw 'restart failed' }
+    if ($global:ozFake.startMakesRunning) { $global:ozFake.status = 'Running' }
+}
 function global:Mock-Stop-Service {
     $global:ozFake.log.Add('stop')
-    if ($global:ozFake.stopError) {
+    $global:ozFake.stopCalls++
+    if ($global:ozFake.stopError -or ($global:ozFake.failStopAt -and $global:ozFake.stopCalls -eq $global:ozFake.failStopAt)) {
         $global:ozFake.noSnapshot = $global:ozFake.loseSnapshot
         throw 'stop failed'
     }

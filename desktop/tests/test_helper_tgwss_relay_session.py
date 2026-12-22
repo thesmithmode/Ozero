@@ -28,7 +28,8 @@ class HelperTgwssRelaySessionTest(unittest.TestCase):
             connection.close()
             stop_requested.set()
 
-        with mock.patch.object(helper.threading, "Thread") as thread_factory, \
+        with mock.patch.object(helper, "upstream_lock", threading.RLock()), \
+                mock.patch.object(helper.threading, "Thread") as thread_factory, \
                 mock.patch.object(helper.threading, "current_thread", side_effect=lambda: workers[-1]), \
                 mock.patch.object(helper, "close_tgwss_underlay_resources") as close_resources, \
                 mock.patch.object(helper, "relay_tgwss_socks_connection", side_effect=relay) as relay:
@@ -62,7 +63,8 @@ class HelperTgwssRelaySessionTest(unittest.TestCase):
             stop_requested.set()
             raise OSError("closed")
 
-        with mock.patch.object(helper.threading, "Thread") as thread_factory, \
+        with mock.patch.object(helper, "upstream_lock", threading.RLock()), \
+                mock.patch.object(helper.threading, "Thread") as thread_factory, \
                 mock.patch.object(helper.threading, "current_thread", side_effect=lambda: workers[-1]), \
                 mock.patch.object(helper, "close_tgwss_underlay_resources"), \
                 mock.patch.object(helper, "relay_tgwss_socks_connection", side_effect=fail_relay):
@@ -85,6 +87,20 @@ class HelperTgwssRelaySessionTest(unittest.TestCase):
             session._serve(mock.Mock(), stop_requested)
         self.assertTrue(rejected_client.closed)
         thread_factory.assert_not_called()
+
+    def test_worker_start_failure_closes_client_and_unregisters_worker(self):
+        client = _Client()
+        session = session_for(_Listener((client, ("127.0.0.1", 5))))
+        worker = mock.Mock()
+        worker.start.side_effect = RuntimeError("thread unavailable")
+        on_exit = mock.Mock()
+        with mock.patch.object(helper.threading, "Thread", return_value=worker), \
+                mock.patch.object(helper, "close_tgwss_underlay_resources"):
+            session._serve(on_exit, threading.Event())
+        self.assertTrue(client.closed)
+        self.assertEqual(set(), session.connections)
+        self.assertEqual(set(), session.workers)
+        on_exit.assert_called_once_with(1)
 
     def test_listener_timeout_continues_and_unexpected_accept_failure_is_reported(self):
         stop_requested = threading.Event()

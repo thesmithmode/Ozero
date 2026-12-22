@@ -41,8 +41,7 @@ internal class MainRootSessionEffectsTest : MainOrchestrationFixture() {
                     settle()
                     val state = runOnIdle { data.rememberedAppState() }
                     val generation = state.desktopIpMetadataRequestGeneration.get()
-                    state.desktopIpMetadataLookupJob.set(lookup)
-                    state.desktopIpMetadataLookupEngineId.set(owner)
+                    state.desktopIpMetadataLookup.set(DesktopIpMetadataLookup(lookup, owner))
                     val outcome = runtime.startTargets(listOf(target), false).get(5, TimeUnit.SECONDS)
                     assertEquals(DesktopProxyConnection.StartOutcome.Started, outcome)
                     assertTrue(runtime.markVerified())
@@ -50,18 +49,18 @@ internal class MainRootSessionEffectsTest : MainOrchestrationFixture() {
                     val sameOwner = owner.equals("BYEDPI", ignoreCase = true)
                     if (sameOwner) {
                         assertTrue(lookup.isActive)
-                        assertSame(lookup, state.desktopIpMetadataLookupJob.get())
+                        assertSame(lookup, state.desktopIpMetadataLookup.get()?.job)
                         assertEquals(generation, state.desktopIpMetadataRequestGeneration.get())
                     } else {
                         assertTrue(lookup.isCancelled)
-                        assertNull(state.desktopIpMetadataLookupEngineId.get())
+                        assertNull(state.desktopIpMetadataLookup.get()?.engineId)
                         assertEquals(generation + 1, state.desktopIpMetadataRequestGeneration.get())
                     }
                     assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
                     awaitState { state.previousActiveEngineId == null }
                     assertTrue(lookup.isCancelled)
-                    assertNull(state.desktopIpMetadataLookupJob.get())
-                    assertNull(state.desktopIpMetadataLookupEngineId.get())
+                    assertNull(state.desktopIpMetadataLookup.get()?.job)
+                    assertNull(state.desktopIpMetadataLookup.get()?.engineId)
                     assertEquals(generation + (if (sameOwner) 1 else 2), state.desktopIpMetadataRequestGeneration.get())
                     assertEquals(1, target.closeCount.get())
                 }

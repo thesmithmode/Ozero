@@ -66,7 +66,10 @@ class UrnetworkEgressPolicyLifecycleTest {
                     },
                     routeFactory = PolicyTunRouteLeaseFactory { _, _ ->
                         events += "policy:routes-activate"
-                        AutoCloseable { events += "policy:routes-close" }
+                        ResolvedPolicyTunRouteLease(
+                            AutoCloseable { events += "policy:routes-close" },
+                            listOf("198.51.100.10/32", "2001:db8::10/128"),
+                        )
                     },
                     privateDataDirectory = directory,
                     interfaceProbe = PolicyTunInterfaceProbe { true },

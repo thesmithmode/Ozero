@@ -139,7 +139,7 @@ class UrnetworkDesktopConnectionRuntimeMatrixTest {
     }
 
     private fun connection(start: (Boolean) -> UrnetworkDesktopRuntimeSession) =
-        UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(Path.of("."), "test"), start)
+        UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(Path.of("."), "test"), startSession = start)
 
     private fun awaitIgnoringInterrupt(latch: CountDownLatch) {
         while (true) {

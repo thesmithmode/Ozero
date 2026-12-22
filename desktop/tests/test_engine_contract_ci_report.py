@@ -105,6 +105,22 @@ class EngineContractCiReportTest(unittest.TestCase):
                 with self.subTest(run_id=run_id, revision=revision), self.assertRaises(ValueError):
                     engine_ci.restore_junit(archive, root / "other", run_id, revision)
 
+    def test_coverage_marker_does_not_claim_tests_completed(self):
+        sha = "a" * 40
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            archive = root / "linux.tar"
+            with tarfile.open(archive, "w") as tar:
+                for name, data in (
+                    ("desktop/build/jacoco/linux-origin.txt", f"123 {sha}\n".encode()),
+                    ("desktop/build/jacoco/linux-completed.txt", b"linux\n"),
+                    ("desktop/build/test-results/test/TEST-example.xml", b"<testsuite/>"),
+                ):
+                    member = tarfile.TarInfo(name)
+                    member.size = len(data)
+                    tar.addfile(member, io.BytesIO(data))
+            self.assertFalse(engine_ci.restore_junit(archive, root / "reports", "123", sha))
+
     def test_corrupt_junit_does_not_silently_pass(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             Path(temp_dir, "TEST-invalid.xml").write_text("<testsuite>", encoding="utf-8")

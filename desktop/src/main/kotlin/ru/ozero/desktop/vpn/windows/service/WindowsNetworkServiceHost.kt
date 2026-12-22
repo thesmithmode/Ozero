@@ -96,6 +96,24 @@ internal object WindowsNetworkPipeCleanup {
     }
 }
 
+internal class WindowsActivePipeGuard {
+    private val lock = Any()
+
+    @Volatile var current: Pointer? = null
+        private set
+
+    fun publish(pipe: Pointer) = synchronized(lock) { current = pipe }
+
+    fun disconnectCurrent(disconnect: (Pointer) -> Unit) = synchronized(lock) {
+        current?.let(disconnect)
+    }
+
+    fun close(pipe: Pointer, closeHandle: (Pointer) -> Unit) = synchronized(lock) {
+        if (current == pipe) current = null
+        closeHandle(pipe)
+    }
+}
+
 internal class WindowsNetworkPipeInputStream(
     private val readPipe: (ByteArray, Int, Int) -> Int,
 ) : java.io.InputStream() {
@@ -133,14 +151,13 @@ internal class WindowsNetworkPipeOutputStream(
 
 internal class WindowsServiceControlCallbacks(
     private val requestStop: () -> Unit,
-    private val activePipe: () -> Pointer?,
-    private val disconnectPipe: (Pointer) -> Unit,
+    private val disconnectActivePipe: () -> Unit,
     private val reportStopPending: () -> Unit,
 ) {
     fun handle(control: Int): Int {
         if (control == 1 || control == 5) {
             requestStop()
-            activePipe()?.let(disconnectPipe)
+            disconnectActivePipe()
             reportStopPending()
         }
         return 0
@@ -311,7 +328,8 @@ internal object WindowsNetworkServiceHost {
     ) {
         private val stopRequested = AtomicBoolean(false)
 
-        @Volatile private var activePipe: Pointer? = null
+        private val activePipeGuard = WindowsActivePipeGuard()
+        private val activePipe: Pointer? get() = activePipeGuard.current
         private val pipeIo: WindowsNetworkServicePipeIo = pipeIoOverride ?: object : WindowsNetworkServicePipeIo {
             override fun activeConsoleCaller() = this@WinApi.activeConsoleCaller()
             override fun createPipeForCaller(caller: WindowsPipeCaller): Pointer {
@@ -352,14 +370,17 @@ internal object WindowsNetworkServiceHost {
                 nativeCalls.kernelInt("CloseHandle", arrayOf(pipe))
             }
             override fun clearActivePipe() {
-                activePipe = null
+                // The guard clears the published handle before it is closed.
             }
         }
         private val dispatcher = ServiceMain { runService() }
         private val serviceControl = WindowsServiceControlCallbacks(
             requestStop = { stopRequested.set(true) },
-            activePipe = { activePipe },
-            disconnectPipe = { pipe -> nativeCalls.kernelInt("DisconnectNamedPipe", arrayOf(pipe)) },
+            disconnectActivePipe = {
+                activePipeGuard.disconnectCurrent {
+                    nativeCalls.kernelInt("DisconnectNamedPipe", arrayOf(it))
+                }
+            },
             reportStopPending = { serviceStatus(SERVICE_STOP_PENDING, 0, 30_000) },
         )
         private val controlHandler = ControlHandler(serviceControl::handle)
@@ -540,7 +561,7 @@ internal object WindowsNetworkServiceHost {
             trace("caller-discovery-complete")
             trace("pipe-create-entered")
             val pipe = pipeIo.createPipeForCaller(allowedCaller)
-            activePipe = pipe
+            activePipeGuard.publish(pipe)
             trace("pipe-created")
             var caller: WindowsPipeCaller? = null
             try {
@@ -604,7 +625,7 @@ internal object WindowsNetworkServiceHost {
                     recordFailure = journal::recordFailure,
                     traceClosed = { trace("pipe-closed") },
                     disconnect = { pipeIo.disconnect(pipe) },
-                    closeHandle = { pipeIo.close(pipe) },
+                    closeHandle = { activePipeGuard.close(pipe, pipeIo::close) },
                     clearActivePipe = pipeIo::clearActivePipe,
                 )
             }

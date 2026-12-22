@@ -97,7 +97,7 @@ class DesktopIpv6PreferenceUiTest {
         }
         val toggle = onNodeWithTag("desktop-ipv6-toggle").performScrollTo()
         toggle.assertIsOn().assertIsNotEnabled()
-        onNodeWithText("Отключите VPN, чтобы изменить настройку IPv6.").assertExists()
+        onNodeWithText("Изменение доступно после остановки VPN и завершения операций.").assertExists()
         runOnIdle { active = false }
         toggle.assertIsEnabled().performClick().assertIsOff()
     }

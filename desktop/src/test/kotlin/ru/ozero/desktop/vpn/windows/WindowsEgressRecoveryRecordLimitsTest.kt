@@ -5,6 +5,7 @@ import java.util.Base64
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
@@ -41,6 +42,20 @@ class WindowsEgressRecoveryRecordLimitsTest {
         repeat(1_025) { tooManyRoutes.put(JSONObject()) }
         assertThrows(WindowsEgressGuardException::class.java) {
             decode(document(routes = tooManyRoutes).toString().toByteArray(StandardCharsets.UTF_8))
+        }
+    }
+
+    @Test
+    fun `decoder wraps malformed route objects and invalid route values`() {
+        val invalidRoute = JSONObject()
+            .put("prefix", "192.0.2.0/24")
+            .put("interfaceIndex", 0)
+            .put("nextHop", "192.0.2.1")
+            .put("metric", 1)
+        listOf("not-an-object", invalidRoute).forEach { route ->
+            val bytes = document(routes = JSONArray().put(route)).toString().toByteArray(StandardCharsets.UTF_8)
+            val failure = assertThrows(WindowsEgressGuardException::class.java) { decode(bytes) }
+            assertNotNull(failure.cause)
         }
     }
 

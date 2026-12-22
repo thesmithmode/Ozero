@@ -59,6 +59,15 @@ class KaringPreflightTest(unittest.TestCase):
                          self.observe(routes, selected, [(123, 1000, "karing", 42)]))
         self.assertEqual(({}, 1), self.observe(routes, selected, [(123, 1000, "karingServiceFake", 42)]))
 
+    def test_foreign_ozero_prefixed_tunnel_is_not_ignored(self):
+        name = "ozero-vpn"
+        links = [{"ifname": name, "flags": ["UP"], "linkinfo": {"info_kind": "tun"}}]
+        routes = [{"dev": name, "dst": "default"}]
+        selected = {"1.1.1.1": name, "149.112.112.112": name}
+        owner = (123, 1000, "karing", 42)
+        self.assertEqual(({"interface": name, "owner": "karing"}, 1),
+                         self.observe(routes, selected, [owner], links=links))
+
     def test_no_tunnel_never_scans_processes(self):
         self.assertEqual(({}, 0), self.observe(
             [{"dev": "eth0", "dst": "default"}], {}, [],

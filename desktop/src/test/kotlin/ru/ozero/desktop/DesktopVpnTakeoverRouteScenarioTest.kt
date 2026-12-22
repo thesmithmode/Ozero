@@ -11,6 +11,30 @@ class DesktopVpnTakeoverRouteScenarioTest {
     private val karing = DesktopVpnRouteOwner("tun0", "tun0")
     private val wireguard = DesktopVpnRouteOwner("wg0", "wg0")
 
+    @Test
+    fun `preflight does not assume ownership from tunnel name`() {
+        for (name in listOf("ozero0", "ozero-fptn", "ozeroabcdef123", "ozerocustom")) {
+            val rows = """[{"name":"$name","description":"VPN","family":"IPv4","prefix":"0.0.0.0/0"}]"""
+            val expected = setOf(DesktopVpnRouteOwner(name, "VPN"))
+            assertEquals(expected, DesktopVpnRoutes.windows(ignoreKnownInterfaces = false) { rows })
+            if (name == "ozerocustom") assertEquals(expected, DesktopVpnRoutes.windows { rows })
+        }
+        val owner = DesktopVpnRouteOwner("ozero0", "ozero0", 8)
+        val found = DesktopVpnRoutes.linux(ignoreKnownInterfaces = false) { command ->
+            when (command) {
+                listOf("ip", "-j", "-d", "link", "show") ->
+                    """[{"ifname":"ozero0","ifindex":8,"flags":["UP"],"linkinfo":{"info_kind":"tun"}}]"""
+                listOf("ip", "-j", "-4", "route", "show", "table", "all") ->
+                    """[{"dst":"default","dev":"ozero0"}]"""
+                listOf("ip", "-j", "-6", "route", "show", "table", "all"),
+                listOf("ip", "-j", "-4", "rule", "show"),
+                -> "[]"
+                else -> """[{"dev":"ozero0"}]"""
+            }
+        }
+        assertEquals(setOf(owner), found)
+    }
+
     private fun linux(
         ipv4: String,
         ipv6: String = "[]",

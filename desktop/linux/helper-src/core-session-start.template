@@ -62,6 +62,13 @@ def validate_stop_request(value):
     return True
 
 
+def prepare_start_handoff_rollback(state, cancel_event):
+    begin_rollback = getattr(cancel_event, "begin_rollback", None)
+    if begin_rollback is not None and begin_rollback() and state.get("handoffConnections"):
+        state["handoffConnections"] = []
+        write_state(state)
+
+
 def relinquish_handoff(lease_id, uid):
     with lease_lock():
         state = read_state(lease_id)

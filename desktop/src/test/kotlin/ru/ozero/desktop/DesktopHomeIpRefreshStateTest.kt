@@ -41,7 +41,7 @@ internal class DesktopHomeIpRefreshStateTest : MainOrchestrationFixture() {
             state.coroutineScope = this
             var calls = 0
             state.refreshDesktopHomeIp()
-            assertNull(state.desktopIpMetadataLookupJob.get())
+            assertNull(state.desktopIpMetadataLookup.get()?.job)
 
             val session = startSession(runtime, events)
             state.policyProbe = DesktopPolicyProbe {
@@ -53,26 +53,26 @@ internal class DesktopHomeIpRefreshStateTest : MainOrchestrationFixture() {
             assertTrue(runtime.markVerified(session, LinuxPolicyProbeResult.Verified(info)))
             state.policyProbe = null
             state.refreshDesktopHomeIp()
-            assertNull(state.desktopIpMetadataLookupJob.get())
+            assertNull(state.desktopIpMetadataLookup.get()?.job)
 
             state.policyProbe = DesktopPolicyProbe {
                 calls++
                 error("offline")
             }
             state.refreshDesktopHomeIp()
-            withTimeout(10_000) { checkNotNull(state.desktopIpMetadataLookupJob.get()).join() }
+            withTimeout(10_000) { checkNotNull(state.desktopIpMetadataLookup.get()?.job).join() }
             assertEquals(
                 DesktopConnectionIpMetadata("masque", null, session = session),
                 state.desktopConnectionIpMetadata,
             )
-            assertNull(state.desktopIpMetadataLookupEngineId.get())
+            assertNull(state.desktopIpMetadataLookup.get()?.engineId)
 
             state.policyProbe = DesktopPolicyProbe {
                 calls++
                 LinuxPolicyProbeResult.Verified(info)
             }
             state.refreshDesktopHomeIp()
-            withTimeout(10_000) { checkNotNull(state.desktopIpMetadataLookupJob.get()).join() }
+            withTimeout(10_000) { checkNotNull(state.desktopIpMetadataLookup.get()?.job).join() }
             assertEquals(2, calls)
             assertEquals(
                 DesktopConnectionIpMetadata("masque", info, session = session),
@@ -99,12 +99,12 @@ internal class DesktopHomeIpRefreshStateTest : MainOrchestrationFixture() {
                 LinuxPolicyProbeResult.Verified(info)
             }
             state.refreshDesktopHomeIp()
-            val lookup = checkNotNull(state.desktopIpMetadataLookupJob.get())
+            val lookup = checkNotNull(state.desktopIpMetadataLookup.get()?.job)
             try {
                 withTimeout(5_000) { entered.await() }
                 val loading = state.desktopConnectionIpMetadata
                 state.refreshDesktopHomeIp()
-                assertSame(lookup, state.desktopIpMetadataLookupJob.get())
+                assertSame(lookup, state.desktopIpMetadataLookup.get()?.job)
                 assertTrue(checkNotNull(loading).loading)
                 assertTrue(runtime.disconnectSession(session).get(5, TimeUnit.SECONDS))
                 val next = startSession(runtime, events)
@@ -113,7 +113,7 @@ internal class DesktopHomeIpRefreshStateTest : MainOrchestrationFixture() {
                 release.complete(Unit)
                 withTimeout(10_000) { lookup.join() }
                 assertSame(loading, state.desktopConnectionIpMetadata)
-                assertNull(state.desktopIpMetadataLookupJob.get())
+                assertNull(state.desktopIpMetadataLookup.get()?.job)
             } finally {
                 release.complete(Unit)
                 withTimeout(10_000) { lookup.cancelAndJoin() }
@@ -138,14 +138,14 @@ internal class DesktopHomeIpRefreshStateTest : MainOrchestrationFixture() {
                 LinuxPolicyProbeResult.Verified(info)
             }
             state.refreshDesktopHomeIp()
-            val lookup = checkNotNull(state.desktopIpMetadataLookupJob.get())
+            val lookup = checkNotNull(state.desktopIpMetadataLookup.get()?.job)
             try {
                 withTimeout(5_000) { entered.await() }
                 val loading = state.desktopConnectionIpMetadata
                 withTimeout(10_000) { lookup.cancelAndJoin() }
                 assertSame(loading, state.desktopConnectionIpMetadata)
-                assertNull(state.desktopIpMetadataLookupJob.get())
-                assertNull(state.desktopIpMetadataLookupEngineId.get())
+                assertNull(state.desktopIpMetadataLookup.get()?.job)
+                assertNull(state.desktopIpMetadataLookup.get()?.engineId)
             } finally {
                 withTimeout(10_000) { lookup.cancelAndJoin() }
             }

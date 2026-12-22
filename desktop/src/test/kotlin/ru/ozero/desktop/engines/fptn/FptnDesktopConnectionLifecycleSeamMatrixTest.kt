@@ -108,6 +108,75 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
     }
 
     @Test
+    fun `disconnect during runner start queues cleanup before reporting completion`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val fixture = FakeRunnerFixture()
+        val connection = FptnDesktopConnection.forTesting(
+            tunInterfaceExists = { true },
+            runnerStarter = { _, _, _, _, _ ->
+                entered.countDown()
+                check(release.await(3, TimeUnit.SECONDS))
+                fixture.session
+            },
+        )
+        try {
+            val attempt = connection.connectAsync(token, server, "example.org")
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            connection.disconnect()
+            assertTrue(connection.snapshot().operationPending)
+            assertEquals(
+                FptnDesktopConnection.StartAttemptResult.NOT_STARTED,
+                connection.connectAsync(token, server, "example.org").get(2, TimeUnit.SECONDS),
+            )
+            release.countDown()
+            assertEquals(FptnDesktopConnection.StartAttemptResult.CANCELLED, attempt.get(3, TimeUnit.SECONDS))
+            assertTrue(connection.disconnectAndWait())
+            assertEquals(1, fixture.routeCloseCount.get())
+            assertEquals(1, fixture.tunCloseCount.get())
+            assertEquals(DesktopVpnController.State.STOPPED, connection.snapshot().state)
+        } finally {
+            release.countDown()
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
+    fun `close during runner start cancels and waits for owned cleanup`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val fixture = FakeRunnerFixture()
+        val connection = FptnDesktopConnection.forTesting(
+            tunInterfaceExists = { true },
+            runnerStarter = { _, _, _, _, _ ->
+                entered.countDown()
+                check(release.await(3, TimeUnit.SECONDS))
+                fixture.session
+            },
+        )
+        try {
+            val attempt = connection.connectAsync(token, server, "example.org")
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            val closing = CompletableFuture.supplyAsync { connection.stopAndClose() }
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (connection.snapshot().state != DesktopVpnController.State.STOPPING) {
+                check(System.nanoTime() < deadline) { "FPTN close did not request cancellation" }
+                Thread.sleep(5)
+            }
+            assertFalse(closing.isDone)
+            release.countDown()
+            assertEquals(FptnDesktopConnection.StartAttemptResult.CANCELLED, attempt.get(3, TimeUnit.SECONDS))
+            assertTrue(closing.get(3, TimeUnit.SECONDS))
+            assertEquals(1, fixture.routeCloseCount.get())
+            assertEquals(1, fixture.tunCloseCount.get())
+            assertEquals(DesktopVpnController.State.STOPPED, connection.snapshot().state)
+        } finally {
+            release.countDown()
+            connection.stopAndClose()
+        }
+    }
+
+    @Test
     fun `disconnect retains failed route cleanup and succeeds on retry`() {
         val fixture = FakeRunnerFixture(failRouteCloseCount = 1)
         val connection = connection(fixture)

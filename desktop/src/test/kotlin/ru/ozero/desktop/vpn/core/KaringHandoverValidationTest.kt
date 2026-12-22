@@ -93,9 +93,9 @@ class KaringHandoverValidationTest {
     }
 
     @Test
-    fun `baseline excludes own interface and preserves independent routes`() {
+    fun `baseline retains interfaces until ownership is established`() {
         val own = DesktopVpnRouteOwner("Ozero0", "Ozero")
-        assertEquals(setOf(route), desktopTakeoverBaseline(setOf(route, own)))
+        assertEquals(setOf(route, own), desktopTakeoverBaseline(setOf(route, own)))
         assertEquals(emptySet<DesktopVpnRouteOwner>(), desktopTakeoverBaseline(null))
     }
 

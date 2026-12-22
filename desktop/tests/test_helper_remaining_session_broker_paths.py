@@ -183,13 +183,14 @@ class HelperBrokerShutdownTest(unittest.TestCase):
         return helper.SessionBroker(1000, 1000, 0, io.StringIO(), error_output=io.StringIO(),
                                     stop_handler=stop, persistent_recovery=False)
 
-    def test_shutdown_cancels_workers_stops_leases_and_keeps_manifest_on_cleanup_failure(self):
+    def test_shutdown_leaves_leases_and_manifest_when_a_worker_is_still_running(self):
         pending = helper._PendingBrokerStart(REQUEST_ID, LEASE_ID)
         lease = helper.SessionBrokerLease({}, lambda: None)
         lease.monitor_thread = mock.Mock()
         worker = mock.Mock()
         worker.is_alive.return_value = True
-        broker = self.broker(lambda *_args: None)
+        stop = mock.Mock()
+        broker = self.broker(stop)
         broker._pending[LEASE_ID] = pending
         broker._workers.add(worker)
         broker._leases[LEASE_ID] = lease
@@ -198,11 +199,13 @@ class HelperBrokerShutdownTest(unittest.TestCase):
             broker._close_owned_leases()
         self.assertTrue(pending.cancel_event.is_set())
         self.assertTrue(broker._cleanup_failed)
-        self.assertNotIn(LEASE_ID, broker._leases)
+        self.assertIn(LEASE_ID, broker._leases)
+        self.assertTrue(broker._closing)
         worker.join.assert_called_once_with(timeout=helper.MAX_WORKER_JOIN_SECONDS)
         worker.is_alive.assert_called_once_with()
-        lease.monitor_thread.join.assert_called_once_with(timeout=2)
-        manifest_stopped.assert_called_once_with(LEASE_ID)
+        lease.monitor_thread.join.assert_not_called()
+        stop.assert_not_called()
+        manifest_stopped.assert_not_called()
         remove_manifest.assert_not_called()
 
     def test_shutdown_removes_successfully_stopped_leases_and_manifest(self):

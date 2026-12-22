@@ -75,16 +75,21 @@ class DesktopRoutingMigrationBoundaryTest {
     }
 
     @Test
-    fun `probe-only bridge resolves before routing and disallowed direct DNS stays on FakeIP`() {
+    fun `blocked final action is never overridden by a connectivity probe`() {
         val group = RoutingGroup(
             "group", "Group", true, RoutingGroupAction.Block,
             RoutingGroupSources(domains = listOf("blocked.example")), RoutingDnsMode.DIRECT, matchAll = true,
         )
         val config = RoutingConfig(listOf(group), RoutingGroupAction.Block, false)
-        assertThrows(IllegalArgumentException::class.java) { compile(config, probe = true) }
-        val compiled = compile(config, probe = true, resolver = "resolve")
-        assertEquals("resolve", compiled.routeRules.getJSONObject(0).getString("action"))
-        assertEquals("bridge", compiled.routeRules.getJSONObject(1).getString("outbound"))
+        val compiled = compile(config, probe = true)
+        assertEquals("block", compiled.routeRules.getJSONObject(0).getString("outbound"))
+        assertEquals("block", compiled.routeRules.getJSONObject(1).getString("outbound"))
+        assertTrue(
+            (0 until compiled.routeRules.length()).none {
+                compiled.routeRules.getJSONObject(it).optJSONArray("domain")
+                    ?.toList()?.contains("probe.example") == true
+            },
+        )
         assertFalse(compiled.usesDirectDns)
         assertEquals(1, compiled.dnsRules.length())
         assertEquals("fake", compiled.dnsRules.getJSONObject(0).getString("server"))

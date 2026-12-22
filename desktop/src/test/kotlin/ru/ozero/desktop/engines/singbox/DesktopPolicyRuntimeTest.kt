@@ -161,8 +161,10 @@ class DesktopPolicyRuntimeTest {
             }
         }
         val target = DesktopPolicyRuntimeTestTarget("masque", 24001, events)
+        val cancelledModes = mutableListOf<Set<String>>()
         val runtime = DesktopPolicyRuntime(
             policyStore = desktopPolicyTestStore(directory.resolve("routing.json")),
+            cancelPendingStarts = { cancelledModes += it },
             runnerFactory = {
                 SingboxPolicyTunRunner(
                     process = process,
@@ -189,6 +191,7 @@ class DesktopPolicyRuntimeTest {
             )
             assertTrue(runnerEntered.await(5, TimeUnit.SECONDS))
             assertTrue(runtime.cancelConnect())
+            assertEquals(listOf(setOf("singbox-tun", "singbox-run", "routes")), cancelledModes)
             finishRunnerStart.countDown()
 
             assertEquals(DesktopProxyConnection.StartOutcome.Cancelled, attempt.get(5, TimeUnit.SECONDS))

@@ -307,6 +307,7 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
         if tun_descriptor is not None:
             os.close(tun_descriptor)
         try:
+            prepare_start_handoff_rollback(state, cancel_event)
             cleanup_warp_state(state)
         except HelperError as cleanup_failure:
             raise WarpStartupCleanupError(startup_failure, cleanup_failure) from None

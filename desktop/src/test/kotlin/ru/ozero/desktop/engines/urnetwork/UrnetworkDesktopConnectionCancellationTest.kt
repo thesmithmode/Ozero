@@ -8,8 +8,65 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 
 class UrnetworkDesktopConnectionCancellationTest {
+    @Test
+    fun `disconnect cancels in-flight egress preparation and closes a late target`() {
+        val directory = Files.createTempDirectory("ozero-urnetwork-egress-cancel-")
+        val entered = CountDownLatch(1)
+        val interrupted = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        var tunnelClosed = false
+        val tunnel = object : PacketTunnelDevice {
+            override val name = "ozero-urnet"
+            override fun readPacket(): ByteArray? = null
+            override fun writePacket(packet: ByteArray) = Unit
+            override fun close() {
+                tunnelClosed = true
+            }
+        }
+        val metadata = UrnetworkDesktopEgressMetadata(
+            "ozero-urnet", listOf("10.88.0.2/32", "fd88::2/128"), 1500,
+            listOf(
+                UrnetworkControlPlaneEndpoint("api.bringyour.com", "198.51.100.9"),
+                UrnetworkControlPlaneEndpoint("connect.bringyour.com", "2001:db8::9"),
+            ),
+        )
+        val target = UrnetworkDesktopEgressTarget(metadata, tunnel, null) { _, _ -> error("must not start") }
+        val connection = UrnetworkDesktopConnection(
+            UrnetworkDesktopHostAdapter(directory, "test"),
+            prepareTarget = { _, _ ->
+                entered.countDown()
+                try {
+                    release.await()
+                } catch (_: InterruptedException) {
+                    interrupted.countDown()
+                    release.await()
+                }
+                target
+            },
+        )
+        try {
+            val attempt = CompletableFuture.supplyAsync { connection.prepareEgressTarget(true) }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertEquals(UrnetworkDesktopConnection.State.STARTING, connection.snapshot().state)
+            connection.disconnect()
+            assertTrue(interrupted.await(1, TimeUnit.SECONDS))
+            assertFalse(connection.startupCleanupComplete())
+            assertFalse(connection.stopAndClose())
+            release.countDown()
+            assertTrue(runCatching { attempt.get(5, TimeUnit.SECONDS) }.isFailure)
+            assertTrue(tunnelClosed)
+            assertTrue(connection.startupCleanupComplete())
+            assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
+        } finally {
+            release.countDown()
+            connection.stopAndClose()
+            directory.toFile().deleteRecursively()
+        }
+    }
+
     @Test
     fun `verification is available only after a session connects and resets on disconnect`() {
         val directory = Files.createTempDirectory("ozero-urnetwork-verified-test-")

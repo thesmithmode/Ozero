@@ -22,6 +22,7 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import ru.ozero.desktop.engines.byedpi.shouldUseByeDpiSingboxChain
+import ru.ozero.desktop.engines.tgwss.TelegramWssRuntime
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.resolveDesktopWarpProfile
@@ -60,24 +61,33 @@ internal fun publishWarpRegistration(
     if (cancelled.get() || attemptCancelled()) job.cancel() else job.start()
 }
 
+internal class DesktopIpMetadataLookup(val job: Job, val engineId: String)
+
 internal fun publishDesktopIpLookup(
-    job: Job,
-    published: AtomicReference<Job?>,
+    lookup: DesktopIpMetadataLookup,
+    published: AtomicReference<DesktopIpMetadataLookup?>,
     isCurrent: () -> Boolean,
-    onPublished: () -> Unit,
+    onPublished: () -> Unit = {},
 ): Boolean {
-    if (!isCurrent() || !published.compareAndSet(null, job)) {
-        job.cancel()
+    if (!isCurrent() || !published.compareAndSet(null, lookup)) {
+        lookup.job.cancel()
+        return false
+    }
+    lookup.job.invokeOnCompletion { published.compareAndSet(lookup, null) }
+    if (!isCurrent() || published.get() !== lookup) {
+        published.compareAndSet(lookup, null)
+        lookup.job.cancel()
         return false
     }
     onPublished()
-    if (!isCurrent()) {
-        published.compareAndSet(job, null)
-        job.cancel()
+    if (!isCurrent() || published.get() !== lookup) {
+        published.compareAndSet(lookup, null)
+        lookup.job.cancel()
         return false
     }
-    job.start()
-    return true
+    val started = lookup.job.start()
+    if (!started) published.compareAndSet(lookup, null)
+    return started
 }
 
 internal fun desktopConsentAfterRegistration(
@@ -337,6 +347,7 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                                 )
                                 return@active
                             }
+                            lateinit var lookup: DesktopIpMetadataLookup
                             lateinit var lookupJob: Job
                             lookupJob = coroutineScope.launch(start = CoroutineStart.LAZY) {
                                 try {
@@ -366,19 +377,17 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                                     }
                                 } finally {
                                     // A reconnect may already have a new lookup for the same engine.
-                                    if (desktopIpMetadataLookupJob.compareAndSet(lookupJob, null)) {
-                                        desktopIpMetadataLookupEngineId.compareAndSet(engineId, null)
-                                    }
+                                    desktopIpMetadataLookup.compareAndSet(lookup, null)
                                 }
                             }
+                            lookup = DesktopIpMetadataLookup(lookupJob, engineId)
                             publishDesktopIpLookup(
-                                lookupJob,
-                                desktopIpMetadataLookupJob,
+                                lookup,
+                                desktopIpMetadataLookup,
                                 isCurrent = {
                                     !cancellation.isCancelled &&
                                         desktopIpMetadataRequestGeneration.get() == metadataRequestGeneration
                                 },
-                                onPublished = { desktopIpMetadataLookupEngineId.set(engineId) },
                             )
                         },
                     )
@@ -710,8 +719,14 @@ private fun DesktopAppState.cancelDesktopEngineOwner(engineId: String): Boolean 
             cancelDesktopStarts(policyRuntime::cancelConnect, urNetworkConnection::cancelConnect)
         DesktopEngineOption.SINGBOX.name ->
             cancelDesktopStarts(policyRuntime::cancelConnect, connection::cancelConnect)
+        DesktopEngineOption.TGWSS.name -> cancelDesktopTelegramStart(telegramWssRuntime, policyRuntime::cancelConnect)
         else -> policyRuntime.cancelConnect()
     }
+
+internal fun cancelDesktopTelegramStart(runtime: TelegramWssRuntime, cancelPolicy: () -> Boolean): Boolean {
+    val cancelled = runtime.cancelStart()
+    return cancelPolicy() || cancelled
+}
 
 // A prepared egress and its policy can both still be starting. Always signal both owners.
 internal fun cancelDesktopStarts(vararg cancel: () -> Boolean): Boolean {

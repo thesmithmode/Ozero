@@ -412,8 +412,9 @@ internal class WindowsNetworkLeaseService(
     private fun cleanupFailedWarpStart(attempt: WarpStartAttempt, failure: Throwable): Boolean {
         var cleanupComplete = true
         val routeResource = attempt.routes ?: (failure as? RouteConfigurationException)?.pendingCleanup
-        var tunnelStopped = false
         val tunnel = attempt.tunnel
+        var tunnelStopped = tunnel == null && !attempt.warpJournalWritten
+        var routesClosed = routeResource == null
         if (tunnel != null) {
             runCatching(tunnel::close).onSuccess { tunnelStopped = true }.onFailure {
                 cleanupComplete = false
@@ -426,7 +427,7 @@ internal class WindowsNetworkLeaseService(
             }
         }
         if (routeResource != null && tunnelStopped) {
-            runCatching(routeResource::close).onFailure {
+            runCatching(routeResource::close).onSuccess { routesClosed = true }.onFailure {
                 cleanupComplete = false
                 failure.addSuppressed(it)
             }
@@ -450,14 +451,23 @@ internal class WindowsNetworkLeaseService(
                 attempt.caller,
                 attempt.plan,
                 AutoCloseable {
-                    if (retainedTunnel != null) {
-                        retainedTunnel.close()
-                    } else {
-                        attempt.backend.recover(attempt.tunnelName)
+                    if (!tunnelStopped) {
+                        if (retainedTunnel != null) {
+                            retainedTunnel.close()
+                        } else {
+                            attempt.backend.recover(attempt.tunnelName)
+                        }
+                        tunnelStopped = true
                     }
-                    routeResource?.close()
+                    if (!routesClosed) {
+                        routeResource?.close()
+                        routesClosed = true
+                    }
                 },
                 warp = true,
+                warpEgressOnly = attempt.plan.egressOnly,
+                networkJournaled = attempt.routeJournalWritten,
+                warpTunnelName = attempt.tunnelName,
             )
         }
         return cleanupComplete

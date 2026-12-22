@@ -136,7 +136,7 @@ private fun DesktopAppState.AppSettingsOverview(modifier: Modifier) {
                 available = desktopIpv6Available(userPreferences.manualEngineId),
                 onToggle = { saveIpv6Preference(it) },
                 saveError = ipv6SaveError,
-                editable = !backupImportBlocked,
+                editable = !settingsChangeBlocked,
             ),
         ),
         preferencesError = profileSaveError,

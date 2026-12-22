@@ -72,10 +72,10 @@ class LinuxHelperSessionBrokerRecoveryLifecycleTest {
             originalProcess.send(JSONObject().put("event", "invalid"))
             assertThrows(ExecutionException::class.java) { lease.exitSignal.get(2, TimeUnit.SECONDS) }
             assertThrows(LinuxHelperBrokerException::class.java) {
-                registry.stop(leaseId, 2_000, replacement) { error("Unexpected replacement") }
+                registry.stop(leaseId, 2_000, replacement) { replacement }
             }
             assertEquals(yielded, registry.isYielding(leaseId))
-            registry.stop(leaseId, 2_000, replacement) { error("Unexpected replacement") }
+            registry.stop(leaseId, 2_000, replacement) { replacement }
             val requests = replacementProcess.requests()
             assertEquals(listOf(leaseId, leaseId), requests.map { it.getString("leaseId") })
             assertTrue(
@@ -178,9 +178,9 @@ class LinuxHelperSessionBrokerRecoveryLifecycleTest {
                 registry.stop(second, 2_000, null) { replacement }
             }
             assertEquals(listOf(second, first), registry.orphanedInCleanupOrder())
-            registry.stop(second, 2_000, replacement) { error("Broker already running") }
+            registry.stop(second, 2_000, replacement) { replacement }
             assertEquals(listOf(first), registry.orphanedInCleanupOrder())
-            registry.stop(first, 2_000, replacement) { error("Broker already running") }
+            registry.stop(first, 2_000, replacement) { replacement }
             registry.stop(second, 2_000, replacement) { error("Lease already stopped") }
             registry.stop(first, 2_000, null) { error("Lease already stopped") }
             assertEquals(emptyList<String>(), registry.orphanedInCleanupOrder())
@@ -188,6 +188,28 @@ class LinuxHelperSessionBrokerRecoveryLifecycleTest {
             assertEquals(listOf(second, second, first), requests.map { it.getString("leaseId") })
             assertTrue(requests.all { it.getString("operation") == "stop" })
             assertEquals(1, launches)
+        }
+    }
+
+    @Test
+    fun `orphan stop resolves the current client instead of using a stale captured client`() {
+        val registry = LinuxHelperLeaseRecoveryRegistry()
+        val id = uuid()
+        val staleProcess = FakeBrokerProcess()
+        val replacementProcess = FakeBrokerProcess()
+        val stale = LinuxHelperSessionBrokerClient(launchBroker = { staleProcess }, expectedUid = { 1000L })
+        val replacement = LinuxHelperSessionBrokerClient(launchBroker = { replacementProcess }, expectedUid = { 1000L })
+        try {
+            registry.track(id)
+            registry.brokerFailed(helperMayHaveOwnedLeases = true)
+            registry.stop(id, 2_000, stale) { replacement }
+            assertEquals(0, staleProcess.requestCount.get())
+            assertEquals(1, replacementProcess.requestCount.get())
+            assertFalse(registry.contains(id))
+        } finally {
+            staleProcess.destroy()
+            runCatching { stale.close() }
+            replacement.close()
         }
     }
 

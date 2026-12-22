@@ -124,13 +124,12 @@ internal class MainHomeCleanupContentTest : MainAppContentFixture() {
         try {
             content(configure = {
                 connectionSnapshot = connectionSnapshot.copy(state = State.VERIFIED)
-                desktopIpMetadataLookupJob.set(lookup)
-                desktopIpMetadataLookupEngineId.set("SINGBOX")
+                desktopIpMetadataLookup.set(DesktopIpMetadataLookup(lookup, "SINGBOX"))
             }) { state ->
                 click(onNodeWithContentDescription("Отключить VPN"))
                 assertTrue(lookup.isCancelled)
-                assertNull(state.desktopIpMetadataLookupJob.get())
-                assertNull(state.desktopIpMetadataLookupEngineId.get())
+                assertNull(state.desktopIpMetadataLookup.get()?.job)
+                assertNull(state.desktopIpMetadataLookup.get()?.engineId)
                 assertNull(state.profileError)
             }
         } finally {

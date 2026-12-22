@@ -13,10 +13,14 @@ internal data class DesktopVpnRouteOwner(
 )
 
 internal object DesktopVpnRoutes {
-    fun snapshot(): Set<DesktopVpnRouteOwner>? = runCatching {
+    fun snapshot(): Set<DesktopVpnRouteOwner>? = snapshot(ignoreKnownInterfaces = true)
+
+    fun preflightSnapshot(): Set<DesktopVpnRouteOwner>? = snapshot(ignoreKnownInterfaces = false)
+
+    private fun snapshot(ignoreKnownInterfaces: Boolean): Set<DesktopVpnRouteOwner>? = runCatching {
         when {
-            System.getProperty("os.name").startsWith("Linux", ignoreCase = true) -> linux()
-            System.getProperty("os.name").startsWith("Windows", ignoreCase = true) -> windows()
+            System.getProperty("os.name").startsWith("Linux", ignoreCase = true) -> linux(ignoreKnownInterfaces)
+            System.getProperty("os.name").startsWith("Windows", ignoreCase = true) -> windows(ignoreKnownInterfaces)
             else -> null
         }
     }.getOrNull()
@@ -27,7 +31,10 @@ internal object DesktopVpnRoutes {
         2_000_000,
     )
 
-    internal fun linux(runCommand: (List<String>) -> String = ::command): Set<DesktopVpnRouteOwner> {
+    internal fun linux(
+        ignoreKnownInterfaces: Boolean = true,
+        runCommand: (List<String>) -> String = ::command,
+    ): Set<DesktopVpnRouteOwner> {
         val links = JSONArray(runCommand(listOf("ip", "-j", "-d", "link", "show")))
         val routes = JSONArray(runCommand(listOf("ip", "-j", "-4", "route", "show", "table", "all")))
         val routes6 = JSONArray(runCommand(listOf("ip", "-j", "-6", "route", "show", "table", "all")))
@@ -39,13 +46,13 @@ internal object DesktopVpnRoutes {
         )) {
             val prefixes = tunnelPrefixes(array, tunnels)
             val candidates = prefixes.filter { (key, routesForFamily) ->
-                !key.first.startsWith("ozero", ignoreCase = true) && coversDefault(routesForFamily, family)
+                (!ignoreKnownInterfaces || !isKnownOzeroInterface(key.first)) && coversDefault(routesForFamily, family)
             }.keys.map { it.first }.toSet()
             if (candidates.isEmpty()) continue
             val selected = selectedLinuxDevices(family, destinations, runCommand)
             owners += candidates.intersect(selected).map { tunnels.getValue(it) }
 
-            owners += markedTunnelOwners(family, destinations, prefixes, tunnels, runCommand)
+            owners += markedTunnelOwners(family, destinations, prefixes, tunnels, ignoreKnownInterfaces, runCommand)
         }
         require(owners.size <= 1) { "VPN route owner is ambiguous" }
         return owners
@@ -104,12 +111,13 @@ internal object DesktopVpnRoutes {
         destinations: List<String>,
         prefixes: Map<Pair<String, String>, Set<String>>,
         tunnels: Map<String, DesktopVpnRouteOwner>,
+        ignoreKnownInterfaces: Boolean,
         runCommand: (List<String>) -> String,
     ): Set<DesktopVpnRouteOwner> {
         val rules = JSONArray(runCommand(listOf("ip", "-j", family, "rule", "show")))
         val tables = redirectMarkTables(rules)
         val marked = prefixes.filter { (key, routesForFamily) ->
-            !key.first.startsWith("ozero", ignoreCase = true) &&
+            (!ignoreKnownInterfaces || !isKnownOzeroInterface(key.first)) &&
                 routingNumber(key.second) in tables &&
                 coversDefault(routesForFamily, family)
         }.keys
@@ -168,7 +176,10 @@ internal object DesktopVpnRoutes {
         return tables
     }
 
-    internal fun windows(runCommand: (List<String>) -> String = ::command): Set<DesktopVpnRouteOwner> {
+    internal fun windows(
+        ignoreKnownInterfaces: Boolean = true,
+        runCommand: (List<String>) -> String = ::command,
+    ): Set<DesktopVpnRouteOwner> {
         val script = """
             [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()
             ${'$'}ErrorActionPreference = 'Stop'
@@ -224,7 +235,7 @@ internal object DesktopVpnRoutes {
             val owner = DesktopVpnRouteOwner(
                 row.getString("name"), row.getString("description"), row.optInt("index").takeIf { it > 0 },
             )
-            if (owner.interfaceName.startsWith("ozero", ignoreCase = true)) continue
+            if (ignoreKnownInterfaces && isKnownOzeroInterface(owner.interfaceName)) continue
             prefixes.getOrPut(owner to row.getString("family")) { mutableSetOf() }.add(row.getString("prefix"))
         }
         return prefixes.filter { (key, values) ->
@@ -236,50 +247,53 @@ internal object DesktopVpnRoutes {
         }.keys.map { it.first }.toSet()
     }
 
-    private fun coversDefault(prefixes: Set<String>, family: String): Boolean {
-        val bits = when (family) {
-            "-4" -> 32
-            "-6" -> 128
-            else -> return false
-        }
-        if ("default" in prefixes) return true
-        val ranges = prefixes.mapNotNull { prefixRange(it, bits) }.sortedBy { it.first }
-        var next = BigInteger.ZERO
-        for ((start, end) in ranges) {
-            if (start > next) return false
-            if (end >= next) next = end + BigInteger.ONE
-            if (next >= BigInteger.ONE.shiftLeft(bits)) return true
-        }
-        return false
-    }
-
-    private fun prefixRange(prefix: String, bits: Int): Pair<BigInteger, BigInteger>? {
-        val parts = prefix.split('/')
-        if (parts.size != 2) return null
-        val length = parts[1].toIntOrNull()?.takeIf { it in 0..bits } ?: return null
-        val address = parts[0]
-        val bytes = if (bits == 32) {
-            val octets = address.split('.')
-            if (octets.size != 4 || octets.any { !it.matches(Regex("[0-9]{1,3}")) }) return null
-            val values = octets.map { it.toIntOrNull()?.takeIf { octet -> octet in 0..255 } ?: return null }
-            ByteArray(4) { values[it].toByte() }
-        } else {
-            if (!address.contains(':') || !address.matches(Regex("[0-9a-fA-F:.]+"))) return null
-            runCatching { InetAddress.getByName(address).address }.getOrNull()?.takeIf { it.size == 16 }
-                ?: return null
-        }
-        val hostBits = bits - length
-        val start = BigInteger(1, bytes).shiftRight(hostBits).shiftLeft(hostBits)
-        return start to start + BigInteger.ONE.shiftLeft(hostBits) - BigInteger.ONE
-    }
-
     internal fun coversDefault(prefixes: Set<String>): Boolean =
         coversDefault(prefixes, "-4") || coversDefault(prefixes, "-6")
 }
 
-/** Ozero's own interface can never be an external route baseline. */
+private fun coversDefault(prefixes: Set<String>, family: String): Boolean {
+    val bits = when (family) {
+        "-4" -> 32
+        "-6" -> 128
+        else -> return false
+    }
+    if ("default" in prefixes) return true
+    val ranges = prefixes.mapNotNull { prefixRange(it, bits) }.sortedBy { it.first }
+    var next = BigInteger.ZERO
+    for ((start, end) in ranges) {
+        if (start > next) return false
+        if (end >= next) next = end + BigInteger.ONE
+        if (next >= BigInteger.ONE.shiftLeft(bits)) return true
+    }
+    return false
+}
+
+private fun prefixRange(prefix: String, bits: Int): Pair<BigInteger, BigInteger>? {
+    val parts = prefix.split('/')
+    if (parts.size != 2) return null
+    val length = parts[1].toIntOrNull()?.takeIf { it in 0..bits } ?: return null
+    val address = parts[0]
+    val bytes = if (bits == 32) {
+        val octets = address.split('.')
+        if (octets.size != 4 || octets.any { !it.matches(Regex("[0-9]{1,3}")) }) return null
+        val values = octets.map { it.toIntOrNull()?.takeIf { octet -> octet in 0..255 } ?: return null }
+        ByteArray(4) { values[it].toByte() }
+    } else {
+        if (!address.contains(':') || !address.matches(Regex("[0-9a-fA-F:.]+"))) return null
+        runCatching { InetAddress.getByName(address).address }.getOrNull()?.takeIf { it.size == 16 }
+            ?: return null
+    }
+    val hostBits = bits - length
+    val start = BigInteger(1, bytes).shiftRight(hostBits).shiftLeft(hostBits)
+    return start to start + BigInteger.ONE.shiftLeft(hostBits) - BigInteger.ONE
+}
+
 internal fun desktopTakeoverBaseline(routes: Set<DesktopVpnRouteOwner>?): Set<DesktopVpnRouteOwner> =
-    routes.orEmpty().filterNot { it.interfaceName.startsWith("ozero", ignoreCase = true) }.toSet()
+    routes.orEmpty().toSet()
+
+private fun isKnownOzeroInterface(name: String): Boolean =
+    name.lowercase() in setOf("ozero0", "ozero-fptn", "ozero-urnet", "ozero-sbox") ||
+        name.matches(Regex("(?i)ozero[0-9a-f]{9}"))
 
 internal fun desktopTakeoverBaselineAfterStart(
     routes: Set<DesktopVpnRouteOwner>,

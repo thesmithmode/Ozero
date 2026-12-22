@@ -30,6 +30,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -234,7 +236,9 @@ class DesktopRoutingScreenActionsTest {
         onNodeWithTag(
             DesktopRoutingScreenTags.RULE_SETS,
         ).assertTextEquals("Ещё не обновлялись — используются списки из пакета.")
-        onNodeWithText(ruleSetSummary(ruleSets().status(state.config))).assertExists()
+        val summary = ruleSetSummary(ruleSets().status(state.config))
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(summary).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText(summary).assertExists()
         onNodeWithText("Обновить").performScrollTo().performClick()
         waitUntil(timeoutMillis = 10_000) {
             onAllNodesWithText("Обновлено списков:", substring = true).fetchSemanticsNodes().isNotEmpty()
@@ -310,6 +314,61 @@ class DesktopRoutingScreenActionsTest {
         onNodeWithTag(
             DesktopRoutingScreenTags.RULE_SETS,
         ).assertTextEquals("Ещё не обновлялись — используются списки из пакета.")
+    }
+
+    @Test
+    fun `full remote cache explains why refresh was deferred`() = runComposeUiTest {
+        val remote = RemoteRuleSet("r", "https://example.com/r.srs", RuleSetKind.IP)
+        store().saveConfig(
+            RoutingConfig(
+                groups = listOf(
+                    RoutingGroup(
+                        "g", "G", true, RoutingGroupAction.Block,
+                        RoutingGroupSources(remoteRuleSets = listOf(remote)),
+                    ),
+                ),
+            ),
+        )
+        val lists = DesktopRuleSetStore(
+            root.resolve("state/ozero/rulesets"),
+            null,
+            RuleSetFetcher { _, _ -> ruleSetBytes },
+            { ru.ozero.desktop.vpn.routing.RuleSetValidator {} },
+            remoteCacheLimit = 0,
+        ) { now }
+        show(DesktopRoutingEditorState(store(), "Linux"), ruleSets = lists)
+        onNodeWithText("Обновить").performScrollTo().performClick()
+        waitUntil(timeoutMillis = 10_000) {
+            onAllNodesWithText(
+                DesktopRuleSetStore.REMOTE_CACHE_FULL_MESSAGE,
+                substring = true,
+            ).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test
+    fun `rule lists remain interactive while a download is waiting`() = runComposeUiTest {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val lists = ruleSets { _, _ ->
+            started.countDown()
+            if (!release.await(15, TimeUnit.SECONDS)) {
+                throw java.io.IOException("download timed out")
+            }
+            ruleSetBytes
+        }
+        show(DesktopRoutingEditorState(store(), "Linux"), ruleSets = lists)
+        try {
+            onNodeWithText("Обновить").performScrollTo().performClick()
+            waitUntil(timeoutMillis = 5_000) { started.count == 0L }
+            onNodeWithText("Показать списки").performScrollTo().performClick()
+            onNodeWithText("Скрыть списки").assertExists()
+        } finally {
+            release.countDown()
+        }
+        waitUntil(timeoutMillis = 10_000) {
+            onAllNodesWithText("Обновлено списков:", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     @Test

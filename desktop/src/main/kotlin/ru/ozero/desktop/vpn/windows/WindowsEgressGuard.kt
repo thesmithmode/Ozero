@@ -246,9 +246,8 @@ internal object WindowsEgressGuard {
                         warpTelegramEndpoints,
                         luidFor,
                     )
-                    require(filters.isNotEmpty() && filters.size <= MAX_FILTERS) {
-                        "Windows WFP guard has an invalid number of filters"
-                    }
+                    require(filters.isNotEmpty()) { "Windows WFP guard has no filters" }
+                    require(filters.size <= MAX_FILTERS) { "Windows WFP guard has too many filters" }
                     val allKeys = filters.dropLast(1).map { it.key.toString() } + markerFilterKey.toString()
                     val recovery = RecoveryRecord(owner, allKeys, ownedRoutes).encode()
                     engine.addFilters(attachRecoveryMarker(filters, recovery))
@@ -1078,11 +1077,9 @@ internal object WindowsEgressGuard {
         val filter = WfpFilter()
         val nameMemory = wideString("Ozero WFP ${spec.label.take(180)}")
         val descriptionMemory = wideString(spec.descriptionOverride ?: "Owner-scoped persistent egress guard filter")
-        val weightMemory = Memory(1L).also { it.setByte(0L, spec.weight.toByte()) }
         val retained = mutableListOf<Any>().apply {
             add(nameMemory)
             add(descriptionMemory)
-            add(weightMemory)
             filterProvider?.let(::add)
             add(filterSubLayer)
             add(spec.layer)
@@ -1647,18 +1644,22 @@ internal object WindowsEgressGuard {
                     throw WindowsEgressGuardException("WFP recovery marker route list is too large")
                 }
                 val routes = (0 until routeArray.length()).map { index ->
-                    val route = routeArray.getJSONObject(index)
-                    val tuple = OwnedRoute(
-                        route.getString("prefix"),
-                        route.getInt("interfaceIndex"),
-                        route.getString("nextHop"),
-                        route.getInt("metric"),
-                    )
-                    val network = RouteInputs.network(tuple.destinationPrefix)
-                    require(network.prefix == tuple.destinationPrefix)
-                    require(tuple.interfaceIndex > 0 && tuple.routeMetric >= 0)
-                    require(RouteInputs.ip(tuple.nextHop).family == network.address.family)
-                    tuple
+                    try {
+                        val route = routeArray.getJSONObject(index)
+                        val tuple = OwnedRoute(
+                            route.getString("prefix"),
+                            route.getInt("interfaceIndex"),
+                            route.getString("nextHop"),
+                            route.getInt("metric"),
+                        )
+                        val network = RouteInputs.network(tuple.destinationPrefix)
+                        require(network.prefix == tuple.destinationPrefix)
+                        require(tuple.interfaceIndex > 0 && tuple.routeMetric >= 0)
+                        require(RouteInputs.ip(tuple.nextHop).family == network.address.family)
+                        tuple
+                    } catch (failure: Exception) {
+                        throw WindowsEgressGuardException("WFP recovery marker contains an invalid route", failure)
+                    }
                 }
                 return RecoveryRecord(owner, filters, routes)
             }

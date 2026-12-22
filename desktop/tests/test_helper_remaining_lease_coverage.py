@@ -73,7 +73,7 @@ class HelperStartRoutesCoverageTest(unittest.TestCase):
         self.assertEqual(operations[:1], rolled_back)
 
     def start(self, route_plan, network=None, bridge=None, operations=None, interrupted=False,
-              rollback=None, restore_failure=None):
+              rollback=None, restore_failure=None, cancel_event=None):
         network = network or mock.Mock()
         bridge = bridge or mock.Mock()
         operations = operations if operations is not None else []
@@ -96,7 +96,7 @@ class HelperStartRoutesCoverageTest(unittest.TestCase):
                 mock.patch.object(helper, "remove_state") as remove, \
                 mock.patch.object(helper, "STOP_REQUESTED", interrupted):
             try:
-                helper.start_routes(LEASE_ID, 1000, route_plan)
+                helper.start_routes(LEASE_ID, 1000, route_plan, cancel_event)
             except helper.HelperError as failure:
                 return failure, (hev, fptn, urnet, singbox, ensure_singbox, ensure_tun, validate_network,
                                  write, add, rollback_routes, restore, remove)
@@ -117,6 +117,21 @@ class HelperStartRoutesCoverageTest(unittest.TestCase):
         add.assert_called_once_with(ops[0], plan(), None, 42, LEASE_ID)
         rollback.assert_not_called()
         self.assertEqual("active", write.call_args.args[0]["phase"])
+
+    def test_preflight_failure_honors_pending_yield_before_restore(self):
+        cancelled = threading.Event()
+        cancelled.begin_rollback = lambda: True
+
+        def handoff_then_fail(_interface, allow_managed_vpn_handover, on_handoff):
+            on_handoff({"uuid": "vpn-id", "type": "vpn", "device": "tun9"})
+            raise helper.HelperError("network conflict")
+
+        failure, calls = self.start(plan(consentHandover=True), network=handoff_then_fail, cancel_event=cancelled)
+        self.assertRegex(str(failure), "network conflict")
+        restored_state = calls[10].call_args.args[0]
+        self.assertEqual([], restored_state["handoffConnections"])
+        calls[10].assert_called_once_with(restored_state, preserve_on_conflict=True)
+        calls[11].assert_called_once_with(LEASE_ID)
 
     def test_start_routes_resolves_each_external_tunnel_kind(self):
         cases = (

@@ -157,6 +157,7 @@ foreach ($mode in 'sdset','failure','move','acl','success') {
         success {
             $f.status = 'Running'
             & $update $pin $hash
+            if (!(($f.aclPaths -join ',') -match 'NetworkService')) { throw 'Service data ACL was not applied' }
             Check-Log 'copy.*stop,move Ozero Ozero.update-backup,move Ozero.update-staged Ozero,sdset,failure,restart,remove Ozero.update-staged,remove Ozero.update-backup$'
         }
         acl {
@@ -167,14 +168,51 @@ foreach ($mode in 'sdset','failure','move','acl','success') {
         move {
             $f.failMove = 'Ozero.update-staged'
             Expect-Error 'move failed' { & $update $pin $hash }
-            Check-Log 'move Ozero.update-backup Ozero,restart,remove Ozero.update-staged$'
+            Check-Log 'move Ozero.update-backup Ozero,remove Ozero.update-staged$'
         }
         default {
             Expect-Error $failures[$mode] { & $update $pin $hash }
-            Check-Log 'remove Ozero,move Ozero.update-backup Ozero,restart,remove Ozero.update-staged$'
+            Check-Log 'remove Ozero,move Ozero.update-backup Ozero,remove Ozero.update-staged$'
         }
     }
 }
+Reset-Fixture
+$f = $global:ozFake
+$f.paths['Ozero.exe'] = $f.paths.Ozero = $true
+$f.status = 'Running'
+$f.fail = 'failure'
+Expect-Error $failures.failure { & $update $pin $hash }
+Check-Log 'remove Ozero,move Ozero.update-backup Ozero,restart,remove Ozero.update-staged$'
+
+Reset-Fixture
+$f = $global:ozFake
+$f.paths['Ozero.exe'] = $f.paths.Ozero = $true
+$f.status = 'Running'
+$f.fail = 'failure'
+$f.startError = $true
+Expect-Error 'restart failed' { & $update $pin $hash }
+if (!$f.paths.Ozero) { throw 'Rollback lost the old service version' }
+
+Reset-Fixture
+$f = $global:ozFake
+$f.paths['Ozero.exe'] = $f.paths.Ozero = $true
+$f.status = 'Running'
+$f.stopError = $true
+Expect-Error 'Stop request failed' { & $update $pin $hash }
+if (!$f.paths.Ozero -or $f.paths['Ozero.update-backup']) { throw 'Failed stop changed the installed version' }
+if (($f.log -join ',') -match 'move Ozero|restart') { throw 'Failed stop changed the service' }
+
+Reset-Fixture
+$f = $global:ozFake
+$f.paths['Ozero.exe'] = $f.paths.Ozero = $true
+$f.status = 'Running'
+$f.startMakesRunning = $true
+$f.failStopAt = 2
+$f.executable = Join-Path $sandbox 'unexpected.exe'
+Expect-Error 'Stop request failed' { & $update $pin $hash }
+if (!$f.paths.Ozero -or !$f.paths['Ozero.update-backup']) { throw 'Failed stop removed a service version' }
+Check-Log 'restart,stop,remove Ozero.update-staged$'
+
 Reset-Fixture
 $f = $global:ozFake
 $f.paths['Ozero.exe'] = $f.paths.Ozero = $true

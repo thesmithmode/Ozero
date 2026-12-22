@@ -93,6 +93,7 @@ class DesktopRuleSetStore(
     private val bundledDirectory: Path? = defaultBundledDirectory(),
     private val fetcher: RuleSetFetcher = RuleSetFetcher.Https,
     private val validatorFactory: () -> RuleSetValidator = { SingboxRuleSetValidator() },
+    private val remoteCacheLimit: Long = MAX_REMOTE_CACHE_BYTES,
     private val clock: () -> Instant = Instant::now,
 ) : RoutingRuleSetFiles {
     init {
@@ -135,7 +136,7 @@ class DesktopRuleSetStore(
     /** Downloads [wanted] lists; never removes a working file. */
     @Synchronized
     fun update(config: RoutingConfig): RuleSetUpdateReport {
-        return updateFiles(wanted(config), advanceSchedule = true)
+        return synchronized(REMOTE_CACHE_LOCK) { updateFiles(wanted(config), advanceSchedule = true) }
     }
 
     /** Fetch only active remote lists whose cached URL does not match the current definition. */
@@ -145,7 +146,9 @@ class DesktopRuleSetStore(
 
     @Synchronized
     fun updateMissingRemote(remotes: List<RemoteRuleSet>): RuleSetUpdateReport =
-        updateFiles(remotes.map { remoteFileName(it) to it.url }, advanceSchedule = false)
+        synchronized(REMOTE_CACHE_LOCK) {
+            updateFiles(remotes.map { remoteFileName(it) to it.url }, advanceSchedule = false)
+        }
 
     private fun updateFiles(wanted: List<Pair<String, String>>, advanceSchedule: Boolean): RuleSetUpdateReport {
         Files.createDirectories(cacheDirectory)
@@ -189,6 +192,7 @@ class DesktopRuleSetStore(
                     it.readNBytes(MAX_BYTES + 1).contentEquals(bytes)
                 }
             if (!unchanged) {
+                if (fileName.startsWith("remote-")) checkRemoteCacheCapacity(bytes.size)
                 writeAtomically(target, bytes, validator::validate)
             }
             files.put(
@@ -265,6 +269,15 @@ class DesktopRuleSetStore(
             ?: validRemoteFile(cacheDirectory.resolve(fileName), metadata)
     }
 
+    private fun checkRemoteCacheCapacity(newSize: Int) {
+        val currentSize = Files.newDirectoryStream(cacheDirectory, "remote-*.srs").use { entries ->
+            entries.filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }.sumOf { Files.size(it) }
+        }
+        if (currentSize > remoteCacheLimit - newSize) {
+            throw IOException(REMOTE_CACHE_FULL_MESSAGE)
+        }
+    }
+
     private fun readState(): JSONObject = try {
         if (Files.isRegularFile(stateFile, LinkOption.NOFOLLOW_LINKS)) {
             JSONObject(Files.readString(stateFile))
@@ -303,6 +316,9 @@ class DesktopRuleSetStore(
 
     companion object {
         const val MAX_BYTES = 32 * 1024 * 1024
+        internal const val MAX_REMOTE_CACHE_BYTES = 512L * 1024 * 1024
+        private val REMOTE_CACHE_LOCK = Any()
+        const val REMOTE_CACHE_FULL_MESSAGE = "Кэш удалённых списков заполнен; обновление отложено."
         val UPDATE_INTERVAL: Duration = Duration.ofHours(24)
         const val LINUX_BUNDLED_DIRECTORY = "/usr/lib/ozero/rulesets"
         private const val STATE_FILE = "state.json"
@@ -312,7 +328,7 @@ class DesktopRuleSetStore(
         fun remoteFileName(remote: RemoteRuleSet): String = "remote-${remote.id}.srs"
 
         private fun versionedRemoteName(fileName: String, hash: String): String =
-            "${fileName.removeSuffix(".srs")}-$hash.srs"
+            "remote-${sha256("$fileName:$hash".toByteArray(Charsets.UTF_8))}.srs"
 
         fun defaultBundledDirectory(osName: String = System.getProperty("os.name").orEmpty()): Path? =
             if (osName.startsWith("Linux", ignoreCase = true)) Path.of(LINUX_BUNDLED_DIRECTORY) else null

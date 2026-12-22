@@ -99,4 +99,58 @@ class WindowsNetworkLeaseServiceWarpActivationJournalFailureTest {
             stages.takeLast(4),
         )
     }
+
+    @Test
+    fun `egress startup cleanup retry does not close tunnel twice or clear absent route journal`() {
+        val events = mutableListOf<String>()
+        val caller = WindowsPipeCaller("S-1-5-21-1-2-3-1001", sessionId = 1, processId = 44, local = true)
+        val leaseId = UUID.randomUUID()
+        val plan = RoutePlan(
+            interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,
+            fwmark = null,
+            tunnelRoutes = emptyList(),
+            bypassRoutes = emptyList(),
+        )
+        val journal = object : WindowsNetworkLeaseJournal {
+            override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) = error("no routes")
+            override fun markActive(leaseId: UUID) = error("no routes")
+            override fun clear(leaseId: UUID) = error("no route journal")
+        }
+        var failClear = true
+        val warpJournal = object : WindowsWarpTunnelJournal {
+            override fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String) = Unit
+            override fun markWarpActive(leaseId: UUID) = throw IOException("activation failed")
+            override fun clearWarp(leaseId: UUID) {
+                events += "clear"
+                if (failClear) {
+                    failClear = false
+                    throw IOException("clear failed")
+                }
+            }
+            override fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend) = Unit
+        }
+        val backend = object : WindowsWarpTunnelBackend {
+            override fun validateAndBuildPlan(
+                configIni: String,
+                tunnelName: String,
+                bypassLan: Boolean,
+                egressOnly: Boolean,
+            ) = plan.copy(interfaceName = tunnelName, egressOnly = egressOnly, bypassLan = bypassLan)
+            override fun install(configIni: String, tunnelName: String) = AutoCloseable { events += "close" }
+            override fun recover(tunnelName: String) = error("installed handle exists")
+        }
+        val service = WindowsNetworkLeaseService(
+            configurator = object : RouteConfigurator {
+                override fun activate(plan: RoutePlan): AutoCloseable = error("no routes")
+            },
+            journal = journal,
+            warpJournal = warpJournal,
+            warpBackend = backend,
+        )
+        assertThrows(IOException::class.java) {
+            service.startWarp(caller, leaseId, "profile", bypassLan = false, egressOnly = true)
+        }
+        service.stop(caller, leaseId)
+        assertEquals(listOf("close", "clear", "clear"), events)
+    }
 }

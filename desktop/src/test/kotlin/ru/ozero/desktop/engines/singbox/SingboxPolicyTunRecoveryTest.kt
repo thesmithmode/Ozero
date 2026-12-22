@@ -248,7 +248,10 @@ class SingboxPolicyTunRecoveryTest {
             routeFactory = PolicyTunRouteLeaseFactory { _, consent ->
                 assertTrue(consent)
                 record("routes")
-                AutoCloseable { record("release routes") }
+                ResolvedPolicyTunRouteLease(
+                    AutoCloseable { record("release routes") },
+                    listOf("203.0.113.4/32"),
+                )
             },
             privateDataDirectory = Path.of("private"),
             interfaceProbe = object : PolicyTunInterfaceProbe {

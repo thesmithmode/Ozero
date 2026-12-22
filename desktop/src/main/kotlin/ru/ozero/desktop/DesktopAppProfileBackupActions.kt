@@ -203,12 +203,17 @@ private fun DesktopAppState.launchDesktopBackup(password: CharArray, restoring: 
     }
 }
 
-internal val DesktopAppState.backupImportBlocked: Boolean get() {
-    // The monitor may not have published the latest WARP state to the UI yet.
-    val liveWarp = warpConnection.snapshot()
-    val liveProxy = policyRuntime.snapshot()
-    val liveConnection = connection.snapshot()
-    val liveFptn = fptnConnection.snapshot()
+internal val DesktopAppState.backupImportBlocked: Boolean get() = backupImportBlocked(includeLive = true)
+
+internal val DesktopAppState.settingsChangeBlocked: Boolean get() = backupImportBlocked(includeLive = false)
+
+private fun DesktopAppState.backupImportBlocked(includeLive: Boolean): Boolean {
+    // The monitor may not have published the latest state when an action is requested.
+    // Rendering uses the observed snapshots and never waits on controller locks.
+    val liveWarp = if (includeLive) warpConnection.snapshot() else warpConnectionSnapshot
+    val liveProxy = if (includeLive) policyRuntime.snapshot() else proxyConnectionSnapshot
+    val liveConnection = if (includeLive) connection.snapshot() else connectionSnapshot
+    val liveFptn = if (includeLive) fptnConnection.snapshot() else fptnSnapshot
     return desktopBackupImportBlocked(
         vpnStates = listOf(
             connectionSnapshot.state, liveConnection.state, proxyConnectionSnapshot.state, liveProxy.state,
@@ -216,7 +221,7 @@ internal val DesktopAppState.backupImportBlocked: Boolean get() {
         ),
         operationPending = desktopBackupBusy ||
             autoConnectPending ||
-            autoConnectCoordinator.isClosing ||
+            (includeLive && autoConnectCoordinator.isClosing) ||
             refreshingSubscriptionId != null ||
             warpRegistrationJob?.isActive == true ||
             connectionSnapshot.operationPending ||

@@ -2,13 +2,14 @@ package ru.ozero.enginetgwss
 
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.DataInputStream
-import java.io.IOException
-import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketException
 
 class TelegramWssProxyTest {
     @Test
@@ -50,13 +51,20 @@ class TelegramWssProxyTest {
     @Test
     fun `close releases listener and prevents restart`() {
         val proxy = TelegramWssProxy { true }
-        val port = proxy.start()
-        assertTrue(port > 0)
-        proxy.close()
-        proxy.close()
-        assertThrows(IllegalStateException::class.java) { proxy.start() }
-        assertThrows(IOException::class.java) {
-            Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 1000) }
+        try {
+            val port = proxy.start()
+            val field = TelegramWssProxy::class.java.getDeclaredField("listener").apply { isAccessible = true }
+            val listener = field.get(proxy) as ServerSocket
+            assertEquals(port, listener.localPort)
+            assertTrue(listener.isBound)
+            assertFalse(listener.isClosed)
+            proxy.close()
+            proxy.close()
+            assertTrue(listener.isClosed)
+            assertThrows(SocketException::class.java) { listener.accept() }
+            assertThrows(IllegalStateException::class.java) { proxy.start() }
+        } finally {
+            proxy.close()
         }
     }
 }

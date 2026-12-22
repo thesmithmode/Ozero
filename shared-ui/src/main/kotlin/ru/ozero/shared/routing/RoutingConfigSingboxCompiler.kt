@@ -104,35 +104,21 @@ object RoutingConfigSingboxCompiler {
             CompiledGroup(group, predicates, target(group.action))
         }
         val finalTarget = target(config.finalAction)
+        val probeOverride = canOverrideProbe(config, probeHosts, directAllowed)
         val bridgeUsed =
             compiledGroups.any { it.target.isBridge } ||
                 finalTarget.isBridge ||
-                (probeHosts.isNotEmpty() && activeEngine.isBridge)
+                (probeOverride && activeEngine.isBridge)
         val routeRules = JSONArray()
         // FakeIP is restored to a domain before routing. Resolve it before IP predicates
         // (including IP rule-sets) so those predicates can inspect real addresses.
-        val hasIpSelectors = compiledGroups.any { group ->
-            group.predicates.any { (key, values) ->
-                val isIpRuleSet = if (key == "rule_set") {
-                    (0 until values.length()).any { index ->
-                        val tag = values.getString(index)
-                        ruleSetKinds[tag] == RuleSetKind.IP || tag.startsWith("remote-")
-                    }
-                } else {
-                    false
-                }
-                key == "ip_cidr" || isIpRuleSet
-            }
-        }
+        val hasIpSelectors = hasIpSelectors(compiledGroups, ruleSetKinds)
         val needsIpResolution = !android && ((config.privateDirect && directAllowed) || hasIpSelectors)
         if (bridgeUsed || needsIpResolution) {
             require(resolveServerTag != null && RoutingEngineOutbound.isValidTag(resolveServerTag)) {
                 "IP and bridge routing require a valid DNS server tag that resolves FakeIP addresses to real records"
             }
             routeRules.put(JSONObject().put("action", "resolve").put("server", resolveServerTag))
-        }
-        if (probeHosts.isNotEmpty()) {
-            routeRules.put(route(JSONObject().put("domain", JSONArray(probeHosts)), activeEngine))
         }
         compiledGroups.forEach { compiled ->
             if (compiled.group.matchAll) {
@@ -148,6 +134,10 @@ object RoutingConfigSingboxCompiler {
                 route(JSONObject().put("ip_is_private", true), RoutingEngineOutbound(directOutboundTag)),
             )
         }
+        // A probe may use the active engine only when no user rule or private-network rule matched.
+        if (probeOverride) {
+            routeRules.put(route(JSONObject().put("domain", JSONArray(probeHosts)), activeEngine))
+        }
         routeRules.put(route(JSONObject(), finalTarget))
         require(routeRules.length() <= MAX_ROUTE_RULES) {
             "Routing groups expand beyond the Linux policy router rule limit"
@@ -157,7 +147,7 @@ object RoutingConfigSingboxCompiler {
             compiledGroups,
             ruleSetKinds,
             config,
-            probeHosts,
+            if (probeOverride) probeHosts else emptyList(),
             fakeipServerTag,
             directDnsServerTag,
             resolveServerTag,
@@ -256,6 +246,68 @@ object RoutingConfigSingboxCompiler {
 
     private data class DnsRulesResult(val rules: JSONArray, val usesDirectDns: Boolean)
 
+    private fun canOverrideProbe(config: RoutingConfig, probeHosts: List<String>, directAllowed: Boolean) =
+        probeHosts.isNotEmpty() && config.finalAction.kind == RoutingGroupActionKind.DIRECT && directAllowed
+
+    private fun hasIpSelectors(groups: List<CompiledGroup>, kinds: Map<String, RuleSetKind>): Boolean =
+        groups.any { group ->
+            group.predicates.any { (key, values) ->
+                key == "ip_cidr" ||
+                    (
+                        key == "rule_set" &&
+                            (0 until values.length()).any { index ->
+                                val tag = values.getString(index)
+                                kinds[tag] == RuleSetKind.IP || tag.startsWith("remote-")
+                            }
+                        )
+            }
+        }
+
+    private fun domainPredicates(
+        compiled: CompiledGroup,
+        kinds: Map<String, RuleSetKind>,
+    ): List<Pair<String, JSONArray>> = compiled.predicates.mapNotNull { (key, value) ->
+        when (key) {
+            in DOMAIN_FIELDS -> key to value
+            "rule_set" -> {
+                val tags = (0 until value.length()).map(value::getString).filter { kinds[it] == RuleSetKind.DOMAIN }
+                if (tags.isEmpty()) null else key to JSONArray(tags)
+            }
+            else -> null
+        }
+    }
+
+    private fun fullyDecidable(
+        compiled: CompiledGroup,
+        domainPredicates: List<Pair<String, JSONArray>>,
+        kinds: Map<String, RuleSetKind>,
+    ): Boolean = domainPredicates.size == compiled.predicates.size &&
+        compiled.predicates.filter { it.first == "rule_set" }.all { (_, tags) ->
+            (0 until tags.length()).all { kinds[tags.getString(it)] == RuleSetKind.DOMAIN }
+        }
+
+    private fun requireProtectedDnsTag(tag: String?): String {
+        require(tag != null && RoutingEngineOutbound.isValidTag(tag)) {
+            "Explicit tunnel DNS requires a valid protected DNS server tag"
+        }
+        return tag
+    }
+
+    private fun appendDnsRules(
+        rules: JSONArray,
+        matchAll: Boolean,
+        predicates: List<Pair<String, JSONArray>>,
+        server: String,
+    ) {
+        if (matchAll) {
+            rules.put(allMatch(predicates).put("action", "route").put("server", server))
+        } else {
+            predicates.forEach { (key, value) ->
+                rules.put(JSONObject().put(key, value).put("action", "route").put("server", server))
+            }
+        }
+    }
+
     private fun buildDnsRules(
         compiledGroups: List<CompiledGroup>,
         ruleSetKinds: Map<String, RuleSetKind>,
@@ -269,28 +321,10 @@ object RoutingConfigSingboxCompiler {
         val dnsRules = JSONArray()
         var usesDirectDns = false
         var usesExplicitTunnelDns = false
-        if (probeHosts.isNotEmpty()) {
-            dnsRules.put(
-                JSONObject().put("domain", JSONArray(probeHosts)).put("action", "route").put("server", fakeipServerTag),
-            )
-        }
         var allEarlierGroupsDecidable = true
         for (compiled in compiledGroups) {
-            val domainPredicates = compiled.predicates.mapNotNull { (key, value) ->
-                when (key) {
-                    in DOMAIN_FIELDS -> key to value
-                    "rule_set" -> {
-                        val tags = (0 until value.length()).map(value::getString)
-                            .filter { ruleSetKinds[it] == RuleSetKind.DOMAIN }
-                        if (tags.isEmpty()) null else key to JSONArray(tags)
-                    }
-                    else -> null
-                }
-            }
-            val fullyDecidable = domainPredicates.size == compiled.predicates.size &&
-                compiled.predicates.filter { it.first == "rule_set" }.all { (_, tags) ->
-                    (0 until tags.length()).all { ruleSetKinds[tags.getString(it)] == RuleSetKind.DOMAIN }
-                }
+            val domainPredicates = domainPredicates(compiled, ruleSetKinds)
+            val fullyDecidable = fullyDecidable(compiled, domainPredicates, ruleSetKinds)
             // An AND group with non-domain conditions cannot safely select direct DNS.
             val direct = directAllowed &&
                 compiled.group.effectiveDnsMode == RoutingDnsMode.DIRECT &&
@@ -300,21 +334,12 @@ object RoutingConfigSingboxCompiler {
                 val server = when {
                     direct -> directDnsServerTag
                     explicitTunnel -> {
-                        require(resolveServerTag != null && RoutingEngineOutbound.isValidTag(resolveServerTag)) {
-                            "Explicit tunnel DNS requires a valid protected DNS server tag"
-                        }
                         usesExplicitTunnelDns = true
-                        resolveServerTag
+                        requireProtectedDnsTag(resolveServerTag)
                     }
                     else -> fakeipServerTag
                 }
-                if (compiled.group.matchAll) {
-                    dnsRules.put(allMatch(domainPredicates).put("action", "route").put("server", server))
-                } else {
-                    domainPredicates.forEach { (key, value) ->
-                        dnsRules.put(JSONObject().put(key, value).put("action", "route").put("server", server))
-                    }
-                }
+                appendDnsRules(dnsRules, compiled.group.matchAll, domainPredicates, server)
                 usesDirectDns = usesDirectDns || direct
             }
             if (!fullyDecidable) {
@@ -326,6 +351,11 @@ object RoutingConfigSingboxCompiler {
         val finalDirect = allEarlierGroupsDecidable &&
             config.finalAction.kind == RoutingGroupActionKind.DIRECT &&
             directAllowed
+        if (finalDirect && probeHosts.isNotEmpty()) {
+            dnsRules.put(
+                JSONObject().put("domain", JSONArray(probeHosts)).put("action", "route").put("server", fakeipServerTag),
+            )
+        }
         usesDirectDns = usesDirectDns || finalDirect
         dnsRules.put(
             JSONObject().put("action", "route").put("server", if (finalDirect) directDnsServerTag else fakeipServerTag),

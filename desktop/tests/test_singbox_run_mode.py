@@ -515,6 +515,9 @@ class SingboxRunValidationTest(unittest.TestCase):
             config = socks_config()
             config["route"]["rules"].append(rule)
             cases.append(config)
+        config = socks_config()
+        config["route"]["rules"].append({"action": "hijack-dns", "port": [53]})
+        cases.append(config)
         config = bridge_config()
         config["route"]["rules"][-1]["preferred_by"] = ["direct"]
         cases.append(config)
