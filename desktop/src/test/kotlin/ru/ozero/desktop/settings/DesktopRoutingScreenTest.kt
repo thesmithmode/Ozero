@@ -201,12 +201,12 @@ class DesktopRoutingScreenTest {
         )
         val input = onNodeWithTag(DesktopRoutingScreenTags.CHECK_INPUT)
         val result = onNodeWithTag(DesktopRoutingScreenTags.CHECK_RESULT)
-        input.performScrollTo().performTextInput("youtube.com")
+        input.performScrollTo().performTextInput("youtube")
         onNodeWithText("Проверить").performScrollTo().performClick()
         waitUntil(timeoutMillis = 5_000) {
             onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
         }
-        input.performScrollTo().performTextReplacement("example.invalid")
+        input.performScrollTo().performTextReplacement("example2")
         result.assertDoesNotExist()
         onNodeWithText("Проверить").performScrollTo().performClick()
         waitUntil(timeoutMillis = 5_000) {
@@ -214,7 +214,7 @@ class DesktopRoutingScreenTest {
         }
         runOnIdle { state.setPrivateDirect(!state.config.privateDirect) }
         result.assertDoesNotExist()
-        input.assertTextContains("example.invalid")
+        input.assertTextContains("example2")
         onNodeWithText("Проверить").performScrollTo().performClick()
         waitUntil(timeoutMillis = 5_000) {
             onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
@@ -246,7 +246,7 @@ class DesktopRoutingScreenTest {
         show(
             DesktopRoutingEditorState(store(), "Linux"),
             checker = DesktopRoutingChecker { _, value ->
-                if (value == "youtube.com") {
+                if (value == "youtube") {
                     started.countDown()
                     release.await(5, java.util.concurrent.TimeUnit.SECONDS)
                     finished.countDown()
@@ -256,10 +256,10 @@ class DesktopRoutingScreenTest {
         )
         val input = onNodeWithTag(DesktopRoutingScreenTags.CHECK_INPUT)
         try {
-            input.performScrollTo().performTextInput("youtube.com")
+            input.performScrollTo().performTextInput("youtube")
             onNodeWithText("Проверить").performScrollTo().performClick()
             waitUntil(timeoutMillis = 5_000) { started.count == 0L }
-            input.performScrollTo().performTextReplacement("example.invalid")
+            input.performScrollTo().performTextReplacement("example2")
         } finally {
             release.countDown()
         }
@@ -276,7 +276,7 @@ class DesktopRoutingScreenTest {
     fun `check failure without a message still explains the result`() = runComposeUiTest {
         val state = DesktopRoutingEditorState(store(), "Linux")
         show(state, checker = DesktopRoutingChecker { _, _ -> throw java.io.IOException() })
-        onNodeWithTag(DesktopRoutingScreenTags.CHECK_INPUT).performScrollTo().performTextInput("example.org")
+        onNodeWithTag(DesktopRoutingScreenTags.CHECK_INPUT).performScrollTo().performTextInput("example")
         onNodeWithText("Проверить").performScrollTo().performClick()
         waitUntil(timeoutMillis = 5_000) {
             onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
@@ -390,6 +390,17 @@ class DesktopRoutingScreenTest {
 
     @Test
     fun `check, rule-set refresh and import export cards`() = runComposeUiTest {
+        store().saveConfig(
+            RoutingConfig(
+                groups = listOf(
+                    RoutingGroup(
+                        "ads", "Реклама", true, RoutingGroupAction.Direct,
+                        RoutingGroupSources(domains = listOf("t.me")),
+                    ),
+                ),
+                privateDirect = false,
+            ),
+        )
         val state = DesktopRoutingEditorState(store(), "Linux")
         val exported = mutableListOf<String>()
         show(state, exported = exported)

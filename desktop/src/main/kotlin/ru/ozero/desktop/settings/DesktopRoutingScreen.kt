@@ -53,7 +53,6 @@ import ru.ozero.shared.routing.RoutingGroupEditorTags
 import ru.ozero.shared.routing.RoutingGroupList
 import ru.ozero.shared.routing.RoutingGroupRow
 import ru.ozero.shared.routing.RoutingListField
-import ru.ozero.shared.routing.RoutingRulePreviewCard
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
@@ -190,9 +189,6 @@ internal fun DesktopRoutingScreen(
         state.error?.takeUnless { it == editingError || it == importError }
             ?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         DefaultRouteCard(state, availableEngineIds)
-        RoutingRulePreviewCard(state.config) { sources, domain ->
-            previewRoutingRuleSets(checker, sources, domain)
-        }
         SectionCard(desktopString("desktop_route_groups")) {
             Text(
                 desktopString("desktop_route_groups_hint"),
@@ -517,7 +513,7 @@ private fun CheckCard(config: RoutingConfig, checker: DesktopRoutingChecker, rul
                     val value = input
                     scope.launch {
                         result = withContext(Dispatchers.IO) {
-                            runCatching { routingCheckMessage(checker.check(config, value), config) }
+                            runCatching { desktopRoutingPreviewMessage(config, value, checker) }
                                 .getOrElse { it.message ?: "Не удалось проверить." }
                         }
                         busy = false
