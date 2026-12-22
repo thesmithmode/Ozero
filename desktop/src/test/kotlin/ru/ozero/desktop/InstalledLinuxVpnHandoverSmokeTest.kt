@@ -47,6 +47,10 @@ class InstalledLinuxVpnHandoverSmokeTest {
         var replaceAfterStop = false
         var replaceBeforeStart = false
         var unknownBeforeStart = false
+        var rejectDisconnectAfterYield = false
+        var retainForeignAfterYield = false
+        var badUplinkAfterYield = false
+        var badIpv6AfterYield = false
         private var preflights = 0
         private var connects = 0
         private var stops = 0
@@ -102,8 +106,9 @@ class InstalledLinuxVpnHandoverSmokeTest {
         override fun send(connect: Boolean): Boolean {
             events += if (connect) "foreign-start" else "foreign-stop"
             if (!connect) {
-                if (rejectDisconnectCommand) return false
-                if (!retainForeignOnDisconnect) owner = null
+                val afterYield = events.contains("yield")
+                if (rejectDisconnectCommand || (afterYield && rejectDisconnectAfterYield)) return false
+                if (!retainForeignOnDisconnect && !(afterYield && retainForeignAfterYield)) owner = null
                 return true
             }
             connects++
@@ -130,7 +135,11 @@ class InstalledLinuxVpnHandoverSmokeTest {
             owner != null -> "foreign"
             active && address == InstalledLinuxVpnHandoverSmoke.SPLIT -> "split"
             active -> if (badTunnelTraffic) "unexpected" else "ozero"
-            else -> if (badUplink) "unexpected" else "uplink"
+            else -> if (badUplink || (badUplinkAfterYield && events.contains("takeover"))) {
+                "unexpected"
+            } else {
+                "uplink"
+            }
         }
 
         override fun policyUnchanged() = !policyChanged
@@ -140,6 +149,7 @@ class InstalledLinuxVpnHandoverSmokeTest {
         }
         override fun verifyIpv6Uplink() {
             check(!active)
+            check(!badIpv6AfterYield || !events.contains("takeover"))
         }
         override fun verifyIpv6Blocked() {
             check(active)
@@ -357,6 +367,27 @@ class InstalledLinuxVpnHandoverSmokeTest {
         assertEquals(3, ports.events.count { it == "foreign-start" })
         assertFalse(ports.active)
         assertEquals(null, ports.owner)
+    }
+
+    @Test
+    fun `failed final restoration checks never reclaim a yielded session`() {
+        val cases = listOf(
+            Ports().apply { rejectDisconnectAfterYield = true } to "foreign0",
+            Ports().apply { retainForeignAfterYield = true } to "foreign0",
+            Ports().apply { badUplinkAfterYield = true } to null,
+            Ports().apply { badIpv6AfterYield = true } to null,
+        )
+        for ((ports, expectedOwner) in cases) {
+            assertThrows(IllegalStateException::class.java) {
+                runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+            }
+            assertEquals(1, ports.events.count { it == "yield" })
+            assertEquals(2, ports.events.count { it == "stop" })
+            assertEquals(3, ports.events.count { it == "foreign-start" })
+            assertEquals("foreign-stop", ports.events.last())
+            assertEquals(expectedOwner, ports.owner?.interfaceName)
+            assertFalse(ports.active)
+        }
     }
 
     @Test
