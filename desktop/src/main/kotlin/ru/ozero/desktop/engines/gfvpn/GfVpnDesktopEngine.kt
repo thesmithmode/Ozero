@@ -142,9 +142,12 @@ class GfVpnDesktopEngine(
                 activeProcess = null
                 lastUpstreamHosts = emptyList()
             }
+        } catch (interrupted: InterruptedException) {
+            pendingCleanup = process to workDir
+            Thread.currentThread().interrupt()
+            throw IllegalStateException("gfVPN runtime cleanup is incomplete", interrupted)
         } catch (failure: Exception) {
             pendingCleanup = process to workDir
-            if (failure is InterruptedException) Thread.currentThread().interrupt()
             throw IllegalStateException("gfVPN runtime cleanup is incomplete", failure)
         }
     }

@@ -70,9 +70,12 @@ class OperaDesktopEngine internal constructor(
                     }
                 }
             }
+        } catch (interrupted: InterruptedException) {
+            runCatching { cleanOwned(OwnedRuntime(process, serverCsv, workDir)) }.onFailure(interrupted::addSuppressed)
+            Thread.currentThread().interrupt()
+            throw IllegalStateException("Opera desktop process failed to become ready", interrupted)
         } catch (error: Exception) {
             runCatching { cleanOwned(OwnedRuntime(process, serverCsv, workDir)) }.onFailure(error::addSuppressed)
-            if (error is InterruptedException) Thread.currentThread().interrupt()
             throw IllegalStateException("Opera desktop process failed to become ready", error)
         }
     }
@@ -84,9 +87,12 @@ class OperaDesktopEngine internal constructor(
             cleanup(owned.serverCsv, owned.workDir)
             pendingCleanup = null
             if (activeProcess === owned.process) activeProcess = null
+        } catch (interrupted: InterruptedException) {
+            pendingCleanup = owned
+            Thread.currentThread().interrupt()
+            throw IllegalStateException("Opera runtime cleanup is incomplete", interrupted)
         } catch (failure: Exception) {
             pendingCleanup = owned
-            if (failure is InterruptedException) Thread.currentThread().interrupt()
             throw IllegalStateException("Opera runtime cleanup is incomplete", failure)
         }
     }

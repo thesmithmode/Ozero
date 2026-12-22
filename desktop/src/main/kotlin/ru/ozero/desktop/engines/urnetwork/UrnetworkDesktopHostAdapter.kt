@@ -491,6 +491,7 @@ internal class ManagedUrnetworkTunnel(
     override val name: String get() = tunnel.name
     override fun readPacket(): ByteArray? = tunnel.readPacket()
     override fun writePacket(packet: ByteArray) = tunnel.writePacket(packet)
+
     @Synchronized
     override fun close() {
         try {

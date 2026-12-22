@@ -213,14 +213,18 @@ internal class UrnetworkDesktopSdkSession private constructor(
                 throw IllegalStateException("URnetwork did not establish an authenticated connection")
             } catch (failure: Throwable) {
                 val cleanup = startupCleanup(api, bootstrap, bridge, controller, device)
-                try {
-                    cleanup.close()
-                } catch (cleanupFailure: Throwable) {
-                    failure.addSuppressed(cleanupFailure)
-                    throw UrnetworkStartupCleanupException(failure, cleanup)
-                }
-                throw failure
+                throwAfterStartupCleanup(failure, cleanup)
             }
+        }
+
+        private fun throwAfterStartupCleanup(failure: Throwable, cleanup: AutoCloseable): Nothing {
+            try {
+                cleanup.close()
+            } catch (cleanupFailure: Throwable) {
+                failure.addSuppressed(cleanupFailure)
+                throw UrnetworkStartupCleanupException(failure, cleanup)
+            }
+            throw failure
         }
 
         private fun startupCleanup(

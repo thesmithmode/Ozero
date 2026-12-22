@@ -52,7 +52,8 @@ internal class MasterDnsDesktopAdapterLifecycleTest : MasterDnsReadinessContract
                     processLauncher = { _, _, _, _ -> child },
                     engineLog = { _, _, _ -> },
                 ).use { adapter ->
-                    assertTrue(adapter.start(config().copy(socksPort = server.localPort)) is MasterDnsDesktopState.Running)
+                    val state = adapter.start(config().copy(socksPort = server.localPort))
+                    assertTrue(state is MasterDnsDesktopState.Running)
                 }
                 responder.get(5, TimeUnit.SECONDS)
                 assertFalse(child.isAlive)
@@ -83,6 +84,7 @@ internal class MasterDnsDesktopAdapterLifecycleTest : MasterDnsReadinessContract
         assertFalse(child.isAlive)
         assertTrue(Files.list(root).use { it.findAny().isEmpty })
     }
+
     @Test
     fun `oversized SOCKS target fails readiness without publishing a session`() {
         val root = directory.resolve("sessions")
@@ -220,7 +222,9 @@ internal class MasterDnsDesktopAdapterLifecycleTest : MasterDnsReadinessContract
         assertEquals(1, child.destroyCalls)
         assertEquals(0L, Files.list(workRoot).use { it.count() })
     }
+}
 
+internal class MasterDnsDesktopAdapterRecoveryTest : MasterDnsReadinessContract() {
     @Test
     fun `incomplete JSON values and invalid integer forms cannot create a process`() {
         val root = directory.resolve("work")
@@ -693,10 +697,7 @@ internal class MasterDnsDesktopAdapterLifecycleTest : MasterDnsReadinessContract
     }
 }
 
-internal abstract class MasterDnsReadinessContract {
-    @TempDir
-    lateinit var directory: Path
-
+internal class MasterDnsDesktopAdapterContractTest : MasterDnsReadinessContract() {
     @Test
     fun `non ASCII integers and signed unicode escapes fail before launch`() {
         val root = directory.resolve("sessions")
@@ -1064,6 +1065,11 @@ internal abstract class MasterDnsReadinessContract {
             }
         }
     }
+}
+
+internal abstract class MasterDnsReadinessContract {
+    @TempDir
+    lateinit var directory: Path
 
     protected fun createAdapter(
         workRoot: Path,
