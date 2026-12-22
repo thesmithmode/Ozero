@@ -427,13 +427,13 @@ class StartSequenceCoordinatorBehaviorTest {
     }
 
     @Test
-    fun `settings read timeout falls back to defaults and still starts the default candidate`() = runTest {
+    fun `settings read timeout aborts without starting a default candidate`() = runTest {
         val defaultEngine = SettingsModel.DEFAULT_ENGINE_AUTO_PRIORITY.first()
         val engine = FakeEnginePlugin(id = defaultEngine, socksPort = 2098, capabilities = tunnelCapabilities())
         val fixture = startFixture(
             engine,
             settings = SettingsModel(trafficMode = TrafficMode.TUN, manualEngine = defaultEngine),
-            settingsFlow = emptyFlow(),
+            settingsFlow = stalledStartupSettings(),
         )
         fixture.establishedTunFd()
         every { fixture.tunnelGateway.start(any()) } returns 0
@@ -444,9 +444,11 @@ class StartSequenceCoordinatorBehaviorTest {
         job.join()
 
         assertEquals(1, fixture.settingsRepository.reads)
-        assertEquals(1, engine.startedConfigs.size)
-        assertEquals(listOf(false), fixture.killswitchValues)
-        assertFalse(fixture.stopRequested.get())
+        assertEquals(0, engine.startedConfigs.size)
+        assertEquals(emptyList(), fixture.killswitchValues)
+        assertTrue(fixture.stopRequested.get())
+        assertIs<TunnelState.Idle>(fixture.tunnelController.state.value)
+        verify(exactly = 0) { fixture.engineWatchdog.handleEngineFailure(any(), any()) }
     }
 
     @Test

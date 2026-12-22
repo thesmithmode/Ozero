@@ -9,7 +9,6 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
@@ -418,7 +417,7 @@ class StartSequenceCoordinatorExtraTest {
     }
 
     @Test
-    fun `settings timeout falls back to default auto tun settings`() = runTest {
+    fun `settings timeout aborts auto tun startup`() = runTest {
         val engine = FakeEnginePlugin(
             id = EngineId.BYEDPI,
             socksPort = 2133,
@@ -427,35 +426,37 @@ class StartSequenceCoordinatorExtraTest {
         val fixture = startFixture(
             engine,
             settings = SettingsModel(),
-            settingsFlow = emptyFlow(),
+            settingsFlow = stalledStartupSettings(),
         )
         fixture.establishedTunFd()
         every { fixture.tunnelGateway.start(any()) } returns 0
 
         fixture.coordinator.run()
 
-        assertEquals(listOf(false), fixture.killswitchValues)
-        assertEquals(1, engine.startedConfigs.size)
-        assertIs<TunnelState.Connected>(fixture.tunnelController.state.value)
+        assertEquals(emptyList(), fixture.killswitchValues)
+        assertEquals(0, engine.startedConfigs.size)
+        assertTrue(fixture.stopRequested.get())
+        assertIs<TunnelState.Idle>(fixture.tunnelController.state.value)
+        verify(exactly = 0) { fixture.engineWatchdog.handleEngineFailure(any(), any()) }
     }
 
     @Test
-    fun `settings timeout with no plugins requests stop through null target path`() = runTest {
+    fun `settings timeout with no plugins requests stop before engine selection`() = runTest {
         val fixture = startFixture(
             settings = SettingsModel(),
-            settingsFlow = emptyFlow(),
+            settingsFlow = stalledStartupSettings(),
         )
 
         fixture.coordinator.run()
 
-        assertEquals(listOf(false), fixture.killswitchValues)
+        assertEquals(emptyList(), fixture.killswitchValues)
         assertTrue(fixture.stopRequested.get())
         verify(exactly = 0) { fixture.engineWatchdog.handleEngineFailure(any(), any()) }
         assertIs<TunnelState.Idle>(fixture.tunnelController.state.value)
     }
 
     @Test
-    fun `settings timeout still uses default priority first plugin when engine priority is absent`() = runTest {
+    fun `settings timeout cannot select a default priority plugin`() = runTest {
         val engine = FakeEnginePlugin(
             id = EngineId.BYEDPI,
             socksPort = 2160,
@@ -464,15 +465,18 @@ class StartSequenceCoordinatorExtraTest {
         val fixture = startFixture(
             engine,
             settings = SettingsModel(),
-            settingsFlow = emptyFlow(),
+            settingsFlow = stalledStartupSettings(),
         )
         fixture.establishedTunFd()
         every { fixture.tunnelGateway.start(any()) } returns 0
 
         fixture.coordinator.run()
 
-        assertEquals(1, engine.startedConfigs.size)
-        assertEquals(EngineId.BYEDPI, (fixture.tunnelController.state.value as TunnelState.Connected).engineId)
+        assertEquals(0, engine.startedConfigs.size)
+        assertEquals(emptyList(), fixture.killswitchValues)
+        assertTrue(fixture.stopRequested.get())
+        assertIs<TunnelState.Idle>(fixture.tunnelController.state.value)
+        verify(exactly = 0) { fixture.engineWatchdog.handleEngineFailure(any(), any()) }
     }
 
     @Test

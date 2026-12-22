@@ -476,8 +476,9 @@ class OzeroVpnServiceLifecycleTest {
             "autoCandidates обязан читать settings.engineAutoPriority для авто-режима",
         )
         assertTrue(
-            startSequenceSource.contains("val effectiveSettings = settings ?: SettingsModel()"),
-            "fallback на DEFAULT_ENGINE_AUTO_PRIORITY когда settings null обязателен",
+            startSequenceSource.contains("val effectiveSettings = settings ?: run") &&
+                startSequenceSource.contains("Settings unavailable; startup aborted"),
+            "При недоступных настройках запуск с дефолтами запрещён",
         )
         assertTrue(
             body.contains("buildEngineConfig("),
