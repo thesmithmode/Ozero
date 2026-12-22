@@ -1,9 +1,15 @@
 package ru.ozero.desktop.engines.singbox
 
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.DesktopProxyRuntimeController
@@ -15,6 +21,65 @@ import ru.ozero.desktop.vpn.windows.WindowsHevPrivilegedProvider
 import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class SingboxDesktopConnectionPublicLifecycleMatrixTest {
+    @Test
+    fun `concurrent close waits for the same cleanup and rejects new starts`() {
+        val stopping = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val secondCaller = CountDownLatch(1)
+        val stops = AtomicInteger()
+        val delegate = RecordingController()
+        val controller = object : DesktopProxyRuntimeController by delegate {
+            override fun stop(): DesktopVpnController.State {
+                stops.incrementAndGet()
+                stopping.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                return delegate.stop()
+            }
+        }
+        val connection = SingboxDesktopConnection(controller) { RecordingEngine() }
+        val callers = Executors.newFixedThreadPool(2)
+        try {
+            val first = callers.submit<Boolean> { connection.stopAndClose() }
+            assertTrue(stopping.await(5, TimeUnit.SECONDS))
+            val second = callers.submit<Boolean> {
+                secondCaller.countDown()
+                connection.stopAndClose()
+            }
+            assertTrue(secondCaller.await(5, TimeUnit.SECONDS))
+            assertThrows(TimeoutException::class.java) { second.get(100, TimeUnit.MILLISECONDS) }
+            assertEquals(
+                ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome.Rejected,
+                connection.connectWithOutcome(profile()).get(1, TimeUnit.SECONDS),
+            )
+            release.countDown()
+            assertTrue(first.get(5, TimeUnit.SECONDS))
+            assertTrue(second.get(5, TimeUnit.SECONDS))
+            assertEquals(1, stops.get())
+        } finally {
+            release.countDown()
+            callers.shutdownNow()
+            connection.stopAndClose()
+        }
+    }
+
+    @Test
+    fun `failed close can be retried before the connection is closed`() {
+        val delegate = RecordingController()
+        val stops = AtomicInteger()
+        val controller = object : DesktopProxyRuntimeController by delegate {
+            override fun stop(): DesktopVpnController.State =
+                if (stops.incrementAndGet() == 1) DesktopVpnController.State.FAILED else delegate.stop()
+        }
+        val connection = SingboxDesktopConnection(controller) { RecordingEngine() }
+        try {
+            assertFalse(connection.stopAndClose())
+            assertTrue(connection.stopAndClose())
+            assertEquals(2, stops.get())
+        } finally {
+            connection.stopAndClose()
+        }
+    }
+
     @Test
     fun `public connect verifies and disconnects an owned session`() {
         val engine = RecordingEngine()

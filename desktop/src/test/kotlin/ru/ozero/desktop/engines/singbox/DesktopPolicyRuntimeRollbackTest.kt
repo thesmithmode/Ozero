@@ -2,11 +2,15 @@ package ru.ozero.desktop.engines.singbox
 
 import java.io.IOException
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -259,6 +263,35 @@ class DesktopPolicyRuntimeRollbackTest {
             assertTrue(runtime.stopAndClose())
             assertEquals(2, releases)
             assertEquals(1, events.count { it == "target:masque" })
+        }
+    }
+
+    @Test
+    fun `concurrent close waits for route cleanup and rejects new starts`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val owner = AutoCloseable {
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+        }
+        val runtime = DesktopPolicyRuntime(
+            policyStore = DesktopRoutingPolicyStore(directory.resolve("policy.json")),
+            runnerFactory = { desktopPolicyRuntimeFakeRunner(directory, events, owner) },
+        )
+        try {
+            assertEquals(DesktopProxyConnection.StartOutcome.Started, runtime.start(false))
+            val first = CompletableFuture.supplyAsync { runtime.stopAndClose() }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val second = CompletableFuture.supplyAsync { runtime.stopAndClose() }
+            assertThrows(TimeoutException::class.java) { second.get(100, TimeUnit.MILLISECONDS) }
+            assertEquals(DesktopProxyConnection.StartOutcome.Rejected, runtime.start(false))
+            release.countDown()
+            assertTrue(first.get(5, TimeUnit.SECONDS))
+            assertTrue(second.get(5, TimeUnit.SECONDS))
+            assertEquals(DesktopProxyConnection.StartOutcome.Rejected, runtime.start(false))
+        } finally {
+            release.countDown()
+            runtime.close()
         }
     }
 }

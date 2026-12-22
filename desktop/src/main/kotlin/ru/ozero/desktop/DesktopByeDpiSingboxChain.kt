@@ -2,10 +2,11 @@ package ru.ozero.desktop
 
 import java.util.concurrent.CompletableFuture
 import ru.ozero.desktop.engines.byedpi.BundledByeDpiRuntime
-import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetFactory
+import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.engines.singbox.runtimeJson
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyChainEngine
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
@@ -24,6 +25,7 @@ internal fun startByeDpiSingboxChainWithOutcome(
     var tailRuntime: BundledSingboxRuntime? = null
     var chain: DesktopProxyChainEngine? = null
     return try {
+        val tailConfig = profile.runtimeJson(ipv6Enabled)
         val headRuntime = BundledByeDpiRuntime().also { head = it }
         check(headRuntime.availability().availableForFullTunnel) { headRuntime.availability().reason }
         val singboxRuntime = BundledSingboxRuntime.extract().also { tailRuntime = it }
@@ -32,7 +34,7 @@ internal fun startByeDpiSingboxChainWithOutcome(
             head = headRuntime,
             tail = singbox,
             headConfigJson = byeDpiConfigJson,
-            tailConfigJson = profile.sourceJson,
+            tailConfigJson = tailConfig,
             ownedResources = listOf(singboxRuntime),
         )
         head = null

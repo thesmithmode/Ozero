@@ -32,6 +32,7 @@ internal class DesktopPolicyRuntime(
     ) : this(policyStore, DesktopRuleSetStore(DesktopPaths.current.ruleSets()), runnerFactory)
 
     private val lock = Any()
+    private val closeLock = Any()
     private val executor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "ozero-desktop-policy-runtime").apply { isDaemon = true }
     }
@@ -539,7 +540,16 @@ internal class DesktopPolicyRuntime(
         }
     }
 
-    fun stopAndClose(timeoutSeconds: Long = 20): Boolean {
+    fun stopAndClose(timeoutSeconds: Long = 20): Boolean = synchronized(closeLock) {
+        val alreadyClosed = synchronized(lock) {
+            if (closed) {
+                true
+            } else {
+                closed = true
+                false
+            }
+        }
+        if (alreadyClosed) return@synchronized true
         val stopped = try {
             disconnect().get(timeoutSeconds, TimeUnit.SECONDS)
         } catch (_: InterruptedException) {
@@ -550,10 +560,11 @@ internal class DesktopPolicyRuntime(
             false
         }
         if (stopped) {
-            synchronized(lock) { closed = true }
             executor.shutdown()
+        } else {
+            synchronized(lock) { closed = false }
         }
-        return stopped
+        stopped
     }
 
     override fun close() {

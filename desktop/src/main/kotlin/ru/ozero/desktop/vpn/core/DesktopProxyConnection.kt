@@ -2,6 +2,7 @@ package ru.ozero.desktop.vpn.core
 
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
@@ -80,6 +81,7 @@ class DesktopProxyConnection internal constructor(
     private var startupThread: Thread? = null
 
     private var closed = false
+    private var closeTask: Future<Boolean>? = null
 
     fun snapshot(): Snapshot {
         val currentState = controller.currentState
@@ -281,6 +283,7 @@ class DesktopProxyConnection internal constructor(
     /** Blocks only while closing the app and keeps the connection retryable after a failure. */
     fun stopAndClose(): Boolean {
         val task = synchronized(lock) {
+            closeTask?.let { return@synchronized it }
             if (closed) return true
             closed = true
             if (operation == Operation.CONNECT) {
@@ -291,17 +294,18 @@ class DesktopProxyConnection internal constructor(
                 operation = Operation.DISCONNECT
                 try {
                     if (controller.stop() != DesktopVpnController.State.STOPPED) return@submit false
-                    closeEngineIfIdle()
+                    closeEngineIfIdle().also { if (it) executor.shutdown() }
                 } catch (failure: Throwable) {
                     DesktopApplicationExceptionLogging.recordCaught("Proxy", "Stop proxy controller", failure)
                     false
                 } finally {
                     operation = null
                 }
-            }
+            }.also { closeTask = it }
         }
+        var completed = false
         val stopped = try {
-            task.get(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            task.get(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS).also { completed = true }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             false
@@ -311,8 +315,13 @@ class DesktopProxyConnection internal constructor(
         }
         if (stopped) {
             executor.shutdown()
-        } else {
-            synchronized(lock) { closed = false }
+        } else if (completed) {
+            synchronized(lock) {
+                if (closeTask === task) {
+                    closeTask = null
+                    closed = false
+                }
+            }
         }
         return stopped
     }

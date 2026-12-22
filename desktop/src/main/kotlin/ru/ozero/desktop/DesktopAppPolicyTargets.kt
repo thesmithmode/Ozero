@@ -9,6 +9,8 @@ import ru.ozero.desktop.engines.singbox.DesktopPolicyEnginePlan
 import ru.ozero.desktop.engines.singbox.PolicyTunTarget
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetFactory
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetProxy
+import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.engines.singbox.runtimeJson
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopProxyChainEngine
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
@@ -46,9 +48,10 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
         if (selected != null && "singbox" in needed) {
             add(
                 PolicyTunTargetFactory("singbox") {
+                    val config = selected.runtimeJson(ipv6Enabled)
                     val runtime = BundledSingboxRuntime.extract()
                     val engine = OwnedSingboxProxyEngine(runtime, selected)
-                    PolicyTunTargetProxy.start(engine, selected.sourceJson, selected.upstreamHosts, "singbox")
+                    PolicyTunTargetProxy.start(engine, config, selected.upstreamHosts, "singbox")
                 }
             )
         }
@@ -60,6 +63,7 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
                     var tailRuntime: BundledSingboxRuntime? = null
                     var chain: DesktopProxyChainEngine? = null
                     try {
+                        val tailConfig = selected.runtimeJson(ipv6Enabled)
                         val headRuntime = BundledByeDpiRuntime().also { head = it }
                         check(headRuntime.availability().availableForFullTunnel) {
                             headRuntime.availability().reason
@@ -70,7 +74,7 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
                             head = headRuntime,
                             tail = tail,
                             headConfigJson = byeDpiConfig,
-                            tailConfigJson = selected.sourceJson,
+                            tailConfigJson = tailConfig,
                             ownedResources = listOf(singboxRuntime),
                         )
                         head = null
@@ -166,6 +170,18 @@ internal fun DesktopAppState.connectPolicyProxyEngine(
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val resources = listOfNotNull(engine as? AutoCloseable)
     if (!routingEditor.valid) return rejectInvalidRouting(resources)
+    val runtimeConfig = try {
+        if (routingEngineId == "singbox" && !ipv6Enabled) {
+            SingboxDesktopProfile.parse(config).runtimeJson(false)
+        } else {
+            config
+        }
+    } catch (failure: Throwable) {
+        val closed = closeUnusedResources(resources)
+        return CompletableFuture.completedFuture(
+            DesktopEngineStartOutcome.Failed(closed, failure.message ?: "Не удалось подготовить профиль sing-box."),
+        )
+    }
     val additional = try {
         configuredProxyTargetFactories(
             requiredPolicyEngineIds(routingEngineId),
@@ -183,7 +199,7 @@ internal fun DesktopAppState.connectPolicyProxyEngine(
     }
     return policyRuntime.connectWithOutcome(
         engine,
-        config,
+        runtimeConfig,
         upstreamHosts,
         bypassLan,
         routingEngineId,

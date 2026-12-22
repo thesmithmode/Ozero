@@ -138,6 +138,7 @@ internal class SingboxPolicyTunConfig private constructor(
                 .put("servers", servers)
                 .put("rules", compiled.dnsRules)
                 .put("final", realDnsTag)
+            configureIpv4Dns(dns, effectiveIpv6Enabled)
             if (compiled.usesDirectDns) dns.put("reverse_mapping", true)
             val rules = JSONArray()
             // Protocol matchers need sniffed metadata even when a bridge carries the traffic.
@@ -271,6 +272,7 @@ internal class SingboxPolicyTunConfig private constructor(
                     }
             )
             dns.put("final", realDnsTag)
+            configureIpv4Dns(dns, effectiveIpv6Enabled)
             val rules = JSONArray()
             if (!usedBridge) rules.put(JSONObject().put("action", "sniff"))
             rules.put(
@@ -472,6 +474,15 @@ internal class SingboxPolicyTunConfig private constructor(
             }
             val dns = root.optJSONObject("dns")
                 ?: throw IllegalArgumentException("sing-box policy TUN must contain DNS settings.")
+            if (!effectiveIpv6Enabled) {
+                val firstRule = dns.optJSONArray("rules")?.optJSONObject(0)
+                val types = firstRule?.optJSONArray("query_type")
+                require(
+                    dns.optString("strategy") == "ipv4_only" && firstRule?.length() == 3 &&
+                        firstRule.optString("action") == "predefined" && firstRule.optString("rcode") == "NOERROR" &&
+                        types?.length() == 1 && types.optString(0) == "AAAA",
+                ) { "IPv6-disabled policy DNS must suppress AAAA queries." }
+            }
             val dnsServers = dns.optJSONArray("servers")
                 ?: throw IllegalArgumentException("sing-box policy DNS servers must be an array.")
             val realDnsTag = if (usedBridge) RESOLVE_DNS_TAG else ENGINE_DNS_TAG
@@ -552,6 +563,19 @@ internal class SingboxPolicyTunConfig private constructor(
                 dnsServerAddress = dnsServerAddress,
                 sourceJson = sourceJson,
             )
+        }
+
+        private fun configureIpv4Dns(dns: JSONObject, ipv6Enabled: Boolean) {
+            if (ipv6Enabled) return
+            val existing = dns.getJSONArray("rules")
+            val rules = JSONArray().put(
+                JSONObject()
+                    .put("query_type", JSONArray().put("AAAA"))
+                    .put("action", "predefined")
+                    .put("rcode", "NOERROR"),
+            )
+            for (index in 0 until existing.length()) rules.put(existing.getJSONObject(index))
+            dns.put("strategy", "ipv4_only").put("rules", rules)
         }
 
         private fun tunAddresses(ipv6Enabled: Boolean): List<String> =

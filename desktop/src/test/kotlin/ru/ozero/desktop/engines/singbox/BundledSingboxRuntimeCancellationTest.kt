@@ -371,6 +371,18 @@ class BundledSingboxRuntimeCancellationTest {
     }
 
     @Test
+    fun `startup errors redact DNS names and addresses from the public result`() {
+        val failure = IllegalArgumentException("Invalid transport to private.example:443 via 192.0.2.1")
+        val connection = SingboxDesktopConnection(BlockingController()) { throw failure }
+        connection.use {
+            val result = it.connectWithOutcome(profile()).get(5, TimeUnit.SECONDS) as DesktopEngineStartOutcome.Failed
+            assertFalse(result.message.contains("private.example"))
+            assertFalse(result.message.contains("192.0.2.1"))
+            assertSame(failure, it.snapshot().diagnosticFailure)
+        }
+    }
+
+    @Test
     fun `failed engine disposal blocks replacement and retains a single cleanup diagnostic until retry`() {
         for (alreadySuppressed in listOf(false, true)) {
             val failure = IllegalArgumentException("Invalid transport")

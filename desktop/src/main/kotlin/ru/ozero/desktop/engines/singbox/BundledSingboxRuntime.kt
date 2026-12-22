@@ -14,11 +14,13 @@ import java.util.IdentityHashMap
 import java.util.Locale
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
+import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.DesktopProxyRuntimeController
@@ -269,6 +271,7 @@ class SingboxDesktopConnection internal constructor(
     private var engine: DesktopProxyEngine? = null
 
     private var closed = false
+    private var closeTask: Future<Boolean>? = null
 
     fun refreshSnapshot(): Snapshot = synchronized(lock) {
         val next = snapshot()
@@ -432,9 +435,11 @@ class SingboxDesktopConnection internal constructor(
                         )
                     }
                 } finally {
-                    operation = null
-                    cancelConnectRequested = false
-                    publishSnapshot()
+                    synchronized(lock) {
+                        operation = null
+                        cancelConnectRequested = false
+                        publishSnapshot()
+                    }
                     outcome?.complete(startOutcome)
                 }
             }
@@ -470,8 +475,10 @@ class SingboxDesktopConnection internal constructor(
                     errorMessage =
                         "Не удалось отключить системный туннель. Нажмите «Отключить», чтобы повторить попытку."
                 } finally {
-                    operation = null
-                    publishSnapshot()
+                    synchronized(lock) {
+                        operation = null
+                        publishSnapshot()
+                    }
                 }
             }
         }
@@ -479,11 +486,15 @@ class SingboxDesktopConnection internal constructor(
 
     fun stopAndClose(): Boolean {
         val stopTask = synchronized(lock) {
+            closeTask?.let { return@synchronized it }
             if (closed) return true
             closed = true
+            if (operation == Operation.CONNECT) cancelConnectRequested = true
             executor.submit<Boolean> {
-                operation = Operation.DISCONNECT
-                publishSnapshot()
+                synchronized(lock) {
+                    operation = Operation.DISCONNECT
+                    publishSnapshot()
+                }
                 try {
                     val state = controller.stop()
                     if (state != DesktopVpnController.State.STOPPED) {
@@ -491,20 +502,23 @@ class SingboxDesktopConnection internal constructor(
                             "Не удалось очистить системный туннель. Нажмите «Отключить», чтобы повторить попытку."
                         return@submit false
                     }
-                    closeRuntimeIfIdle()
+                    closeRuntimeIfIdle().also { if (it) executor.shutdown() }
                 } catch (failure: Throwable) {
                     diagnosticFailure = failure
                     errorMessage =
                         "Не удалось отключить системный туннель. Нажмите «Отключить», чтобы повторить попытку."
                     false
                 } finally {
-                    operation = null
-                    publishSnapshot()
+                    synchronized(lock) {
+                        operation = null
+                        publishSnapshot()
+                    }
                 }
-            }
+            }.also { closeTask = it }
         }
+        var completed = false
         val stopped = try {
-            stopTask.get(STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            stopTask.get(STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS).also { completed = true }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             false
@@ -514,8 +528,13 @@ class SingboxDesktopConnection internal constructor(
         }
         if (stopped) {
             executor.shutdown()
-        } else {
-            synchronized(lock) { closed = false }
+        } else if (completed) {
+            synchronized(lock) {
+                if (closeTask === stopTask) {
+                    closeTask = null
+                    closed = false
+                }
+            }
         }
         return stopped
     }
@@ -561,13 +580,13 @@ class SingboxDesktopConnection internal constructor(
         helperFailure: LinuxHelperBrokerException?,
     ): String {
         helperFailure?.missingDependency?.installHint?.takeIf(String::isNotBlank)?.let { return it }
-        helperFailure?.message?.takeIf(String::isNotBlank)?.let { return it }
+        helperFailure?.message?.takeIf(String::isNotBlank)?.let { return DesktopLogStore.sanitizeNetworkOutput(it) }
         linuxHelperInstallHint(failure)?.let { return it }
         return when (failure) {
             is UnsupportedOperationException ->
-                failure.message ?: "Подключение на этой платформе недоступно."
+                failure.message?.let(DesktopLogStore::sanitizeNetworkOutput) ?: "Подключение на этой платформе недоступно."
             is IllegalArgumentException ->
-                failure.message ?: "Профиль sing-box не поддерживается."
+                failure.message?.let(DesktopLogStore::sanitizeNetworkOutput) ?: "Профиль sing-box не поддерживается."
             else -> when {
                 System.getProperty("os.name").startsWith("Windows", ignoreCase = true) ->
                     "Подключение не удалось. Проверьте установленную системную VPN-службу Windows и профиль."
