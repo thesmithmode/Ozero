@@ -50,7 +50,9 @@ class AndroidRoutingPolicyTest {
         assertTrue(rejectRules.any { it.optJSONArray("package_name")?.optString(0) == UNKNOWN_ANDROID_PACKAGE })
         assertTrue(rejectRules.any { it.optJSONArray("package_name")?.optString(0) == "org.example.app" })
         assertEquals("ipv4_only", result.getJSONObject("dns").getString("strategy"))
-        assertEquals("dns-local", result.getJSONArray("outbounds").getJSONObject(0).getString("domain_resolver"))
+        val bootstrap = result.getJSONArray("outbounds").getJSONObject(0).getJSONObject("domain_resolver")
+        assertEquals("dns-local", bootstrap.getString("server"))
+        assertEquals("ipv4_only", bootstrap.getString("strategy"))
         assertFalse(
             (0 until result.getJSONArray("outbounds").length()).any {
                 result.getJSONArray("outbounds").getJSONObject(it).optString("type") == "block"

@@ -49,6 +49,9 @@ internal fun validateAndroidRouting(config: RoutingConfig, proxyMode: Boolean, s
     require(!usesPackages || (!proxyMode && sdk >= Build.VERSION_CODES.Q)) {
         "Application routing requires Android 10 or newer and a VPN interface"
     }
+    require(config.enabledGroups.all { group -> group.sources.processNames.all(ANDROID_PACKAGE_NAME::matches) }) {
+        "Application routing contains an invalid package name"
+    }
     require(
         config.finalAction.kind != RoutingGroupActionKind.ENGINE &&
             config.enabledGroups.none { it.action.kind == RoutingGroupActionKind.ENGINE },
@@ -140,14 +143,25 @@ internal fun applyAndroidRouting(
             JSONObject().put("package_name", JSONArray().put(UNKNOWN_ANDROID_PACKAGE)).put("action", "reject"),
         )
     }
-    val usesIpRules = config.enabledGroups.any { group ->
-        group.sources.ipCidrs.isNotEmpty() ||
-            group.sources.ruleSets.any { RuleSetCatalog.find(it)?.kind == RuleSetKind.IP } ||
-            group.sources.remoteRuleSets.any { it.kind == RuleSetKind.IP }
+    if (!ipv6Enabled) {
+        // Proxy sessions can receive IPv6 literals even when Android has no IPv6 VPN route.
+        rules.put(JSONObject().put("ip_cidr", JSONArray().put("::/0")).put("action", "reject"))
     }
-    if (usesIpRules || proxyMode) rules.put(JSONObject().put("action", "resolve").put("server", tunnelTag))
+    val ipRuleSets = config.enabledGroups.flatMap { group ->
+        group.sources.ruleSets.mapNotNull { id ->
+            RuleSetCatalog.find(id)?.takeIf { it.kind == RuleSetKind.IP }?.tag
+        } +
+            group.sources.remoteRuleSets.filter { it.kind == RuleSetKind.IP }.map { it.tag }
+    }.toSet()
+    var resolved = false
     for (index in 0 until compiled.routeRules.length()) {
         val rule = compiled.routeRules.getJSONObject(index)
+        if (!resolved && needsAddressResolution(rule, ipRuleSets)) {
+            val resolve = JSONObject().put("action", "resolve").put("server", tunnelTag)
+            if (!ipv6Enabled) resolve.put("strategy", "ipv4_only")
+            rules.put(resolve)
+            resolved = true
+        }
         // Current sing-box uses the reject action instead of the legacy block outbound.
         if (rule.optString("outbound") == "block") {
             rule.remove("outbound")
@@ -159,7 +173,12 @@ internal fun applyAndroidRouting(
     for (index in 0 until outbounds.length()) {
         val outbound = outbounds.getJSONObject(index)
         if (outbound.has("server") && outbound.optString("type") !in setOf("direct", "block")) {
-            outbound.put("domain_resolver", "dns-local")
+            val bootstrap = if (ipv6Enabled) {
+                "dns-local"
+            } else {
+                JSONObject().put("server", "dns-local").put("strategy", "ipv4_only")
+            }
+            outbound.put("domain_resolver", bootstrap)
         }
     }
     val resolver = if (ipv6Enabled) tunnelTag else JSONObject().put("server", tunnelTag).put("strategy", "ipv4_only")
@@ -171,8 +190,18 @@ internal fun applyAndroidRouting(
     return root.toString()
 }
 
+/** FakeIP destinations must be resolved before IP predicates, including the private-network rule. */
+private fun needsAddressResolution(rule: JSONObject, ipRuleSets: Set<String>): Boolean {
+    if (rule.has("ip_cidr") || rule.has("ip_is_private")) return true
+    val tags = rule.optJSONArray("rule_set")
+    if (tags != null && (0 until tags.length()).any { tags.optString(it) in ipRuleSets }) return true
+    val children = rule.optJSONArray("rules") ?: return false
+    return (0 until children.length()).any { needsAddressResolution(children.getJSONObject(it), ipRuleSets) }
+}
+
 private const val PROXY = "proxy"
 private const val FAKE_DNS = "ozero-fakeip"
 private const val DIRECT_DNS = "ozero-direct-dns"
 private const val TUNNEL_DNS = "ozero-tunnel-dns"
 private const val BOOTSTRAP_DNS = "ozero-bootstrap-dns"
+private val ANDROID_PACKAGE_NAME = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)*")
