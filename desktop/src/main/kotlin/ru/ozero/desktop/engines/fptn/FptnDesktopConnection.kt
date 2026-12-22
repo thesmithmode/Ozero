@@ -80,7 +80,6 @@ class FptnDesktopConnection private constructor(
     @Volatile
     private var operation: Operation? = null
 
-    @Volatile
     @Volatile private var cancelConnectRequested = false
 
     @Volatile
@@ -819,25 +818,32 @@ internal fun <T> awaitFptnEvent(
     }
     try {
         val future = executor.submit<T> { read() }
-        val started = System.nanoTime()
-        val timeoutNanos = unit.toNanos(timeout)
-        while (true) {
-            if (cancelled()) throw CancellationException("FPTN startup cancelled")
-            val remaining = timeoutNanos - (System.nanoTime() - started)
-            if (remaining <= 0) throw java.util.concurrent.TimeoutException("FPTN readiness timed out")
-            try {
-                return future.get(minOf(remaining, TimeUnit.MILLISECONDS.toNanos(100)), TimeUnit.NANOSECONDS)
-            } catch (_: java.util.concurrent.TimeoutException) {
-                // Recheck cancellation and the original deadline.
-            } catch (failure: java.util.concurrent.ExecutionException) {
-                throw failure.cause ?: failure
-            }
-        }
+        return waitForFptnEvent(future, unit.toNanos(timeout), cancelled)
     } catch (failure: InterruptedException) {
         Thread.currentThread().interrupt()
         throw failure
     } finally {
         executor.shutdownNow()
+    }
+}
+
+private fun <T> waitForFptnEvent(
+    future: java.util.concurrent.Future<T>,
+    timeoutNanos: Long,
+    cancelled: () -> Boolean,
+): T {
+    val started = System.nanoTime()
+    while (true) {
+        if (cancelled()) throw CancellationException("FPTN startup cancelled")
+        val remaining = timeoutNanos - (System.nanoTime() - started)
+        if (remaining <= 0) throw java.util.concurrent.TimeoutException("FPTN readiness timed out")
+        try {
+            return future.get(minOf(remaining, TimeUnit.MILLISECONDS.toNanos(100)), TimeUnit.NANOSECONDS)
+        } catch (_: java.util.concurrent.TimeoutException) {
+            // Recheck cancellation and the original deadline.
+        } catch (failure: java.util.concurrent.ExecutionException) {
+            throw failure.cause ?: failure
+        }
     }
 }
 

@@ -570,15 +570,18 @@ private class MasqueProcessCleanup {
     fun clean(process: Process?, workspace: Path) {
         try {
             process?.let(::stopProcess)
-            if (Files.exists(workspace)) {
-                Files.walk(workspace).use { paths ->
-                    paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
-                }
-            }
+            deleteWorkspace(workspace)
             owned = null
         } catch (failure: Exception) {
             owned = Pending(process, workspace)
             throw failure
+        }
+    }
+
+    private fun deleteWorkspace(workspace: Path) {
+        if (!Files.exists(workspace)) return
+        Files.walk(workspace).use { paths ->
+            paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
         }
     }
 
