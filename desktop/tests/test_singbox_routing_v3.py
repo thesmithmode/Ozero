@@ -42,7 +42,9 @@ def v3_config():
             "rules": [
                 {"domain": ["ipapi.co"], "action": "route", "server": "ozero-fakeip"},
                 {"rule_set": ["rs-geosite-ru-blocked"], "action": "route", "server": "ozero-fakeip"},
-                {"domain_suffix": ["ru"], "domain_keyword": ["yandex"], "action": "route", "server": "ozero-direct-dns"},
+                {"type": "logical", "mode": "and", "rules": [
+                    {"domain_suffix": ["ru"]}, {"domain_keyword": ["yandex"]},
+                ], "action": "route", "server": "ozero-direct-dns"},
                 {"action": "route", "server": "ozero-direct-dns"},
             ],
             "final": "ozero-engine-dns",
@@ -194,6 +196,65 @@ class RoutingV3ValidationTest(unittest.TestCase):
         self.assert_rejected(direct_resolver_without_server)
         self.assert_rejected(lambda c: c["outbounds"][1].update(domain_resolver="ozero-engine-dns"))
         self.assert_rejected(lambda c: c["outbounds"][2].update(domain_resolver="ozero-direct-dns"))
+
+    def test_logical_dns_conjunction_cannot_be_broadened(self):
+        config = v3_config()
+        logical = config["dns"]["rules"][2]
+        helper.validate_singbox_policy_config(config)
+        logical["server"] = "ozero-fakeip"
+        helper.validate_singbox_policy_config(config)
+        for change in (
+            lambda rule: rule.update(mode="or"),
+            lambda rule: rule.update(rules=[]),
+            lambda rule: rule["rules"].append({"domain_suffix": ["net"]}),
+            lambda rule: rule["rules"][0].update(domain_keyword=["yandex"]),
+            lambda rule: rule["rules"][0].update(action="route"),
+            lambda rule: rule["rules"][0].update(rule_set=["rs-unknown"]),
+            lambda rule: rule.update(server="ozero-engine-dns"),
+        ):
+            invalid = v3_config()
+            change(invalid["dns"]["rules"][2])
+            with self.subTest(rule=invalid["dns"]["rules"][2]), self.assertRaises(helper.HelperError):
+                helper.validate_singbox_policy_config(invalid)
+        self.assert_rejected(lambda c: c["dns"]["rules"].__setitem__(2, {
+            "domain_suffix": ["ru"], "domain_keyword": ["yandex"],
+            "action": "route", "server": "ozero-direct-dns",
+        }))
+
+    def test_protected_dns_requires_matching_provider_and_protected_dial_path(self):
+        for address, name in (
+            ("1.1.1.1", "cloudflare-dns.com"),
+            ("8.8.8.8", "dns.google"),
+            ("9.9.9.9", "dns.quad9.net"),
+            ("94.140.14.14", "dns.adguard-dns.com"),
+        ):
+            with self.subTest(provider=name):
+                config = v3_config()
+                for server in config["dns"]["servers"][1:]:
+                    server.update(type="https", server=address, server_port=443,
+                                  path="/dns-query", tls={"enabled": True, "server_name": name})
+                helper.validate_singbox_policy_config(config)
+                config["inbounds"][0]["address"] = ["10.89.0.1/30"]
+                config["dns"]["strategy"] = "ipv4_only"
+                config["dns"]["rules"].insert(0, {"query_type": ["AAAA"], "action": "predefined", "rcode": "NOERROR"})
+                helper.validate_singbox_policy_config(config)
+                for index, field, value in (
+                    (1, "detour", "direct"),
+                    (1, "server", "127.0.0.1"),
+                    (1, "path", "/other"),
+                    (1, "tls", {"enabled": False, "server_name": name}),
+                    (2, "detour", "engine"),
+                    (2, "tls", {"enabled": True, "server_name": "other.invalid"}),
+                    (2, "server_port", 80),
+                ):
+                    invalid = copy.deepcopy(config)
+                    invalid["dns"]["servers"][index][field] = value
+                    with self.assertRaises(helper.HelperError):
+                        helper.validate_singbox_policy_config(invalid)
+
+    def test_dns_rejects_non_string_server_values(self):
+        self.assert_rejected(lambda c: c["dns"]["servers"][1].update(server=[]))
+        self.assert_rejected(lambda c: c["dns"]["rules"][0].update(server=[]))
 
 
 class MaterializeRuleSetsTest(unittest.TestCase):

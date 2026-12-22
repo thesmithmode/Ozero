@@ -98,7 +98,7 @@ def validate_singbox_dns_server(server, dial_fields):
     base = {"type", "tag", "server", "server_port"} | dial_fields
     if server.get("type") == "udp":
         require_exact_keys(server, base, "sing-box policy DNS server is invalid")
-        if (server["server"] not in SINGBOX_REAL_DNS_SERVERS
+        if (not isinstance(server["server"], str) or server["server"] not in SINGBOX_REAL_DNS_SERVERS
                 or type(server["server_port"]) is not int or server["server_port"] != 53):
             raise HelperError("sing-box policy DNS server is invalid")
         return None
@@ -141,7 +141,8 @@ def validate_singbox_dns_rules(rules, fakeip_tag, direct_dns_tag, rule_set_tags)
     if not isinstance(rules, list) or not rules or len(rules) > SINGBOX_MAX_ROUTE_RULES:
         raise HelperError("sing-box policy DNS rules are invalid")
     for index, rule in enumerate(rules):
-        if not isinstance(rule, dict) or rule.get("action") != "route" or rule.get("server") not in {fakeip_tag, direct_dns_tag}:
+        if (not isinstance(rule, dict) or rule.get("action") != "route"
+                or not isinstance(rule.get("server"), str) or rule["server"] not in {fakeip_tag, direct_dns_tag}):
             raise HelperError("sing-box policy DNS rule is invalid")
         predicates = set(rule) - {"action", "server"}
         if index == len(rules) - 1:
@@ -150,8 +151,14 @@ def validate_singbox_dns_rules(rules, fakeip_tag, direct_dns_tag, rule_set_tags)
             continue
         if predicates == {"type", "mode", "rules"}:
             validate_singbox_logical_rule(rule, SINGBOX_DNS_MATCH_FIELDS, rule_set_tags)
+            # The compiler emits one predicate per child. Multiple domain fields in
+            # a default sing-box rule are ORed, so accepting them here could broaden
+            # a direct-DNS match beyond the intended conjunction.
+            children = rule["rules"]
+            if any(len(child) != 1 for child in children) or len({next(iter(child)) for child in children}) != len(children):
+                raise HelperError("sing-box logical DNS rule is invalid")
             continue
-        if not predicates or not predicates <= SINGBOX_DNS_MATCH_FIELDS:
+        if len(predicates) != 1 or not predicates <= SINGBOX_DNS_MATCH_FIELDS:
             raise HelperError("sing-box policy DNS rule is unsupported")
         for field in predicates:
             if field == "rule_set":

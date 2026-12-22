@@ -5,6 +5,7 @@ The competitor is a local sing-box TUN fixture. Its desktop URI handler and
 process name model Karing's integration boundary; no Karing client is installed.
 """
 import argparse
+from collections import Counter
 from contextlib import ExitStack, contextmanager
 import json
 import os
@@ -44,7 +45,8 @@ HELPER_CODES = ("ROUTE_CONFLICT", "ROUTING_POLICY_UNVERIFIED", "RESOLVER_ACCESS_
                 "ROUTES_UNAVAILABLE", "ROUTE_TABLE_IN_USE", "DNS_REDIRECT_FAILED", "HELPER_FAILED",
                 "START_CANCELLED", "DEPENDENCY_MISSING")
 CLEANUP_CODES = ("fixture-idle", "dns-journal", "dns-state", "tun", "foreign-tun", "reserved-policy",
-                 "policy-baseline", "routes-v4", "routes-v6", "leases", "resolver-alive", "resolver-forwarded")
+                 "policy-baseline", "routes-v4", "routes-v6", "routes-v4-missing", "routes-v4-extra",
+                 "routes-v6-missing", "routes-v6-extra", "leases", "resolver-alive", "resolver-forwarded")
 
 
 def report_diagnostics(output):
@@ -179,6 +181,24 @@ def cleanup_check(code, check):
         raise
 
 
+def route_snapshot(routes):
+    # Netlink dump ordering is not stable. Preserve duplicate entries and all fields.
+    require(isinstance(routes, list) and all(isinstance(route, dict) for route in routes),
+            "Invalid route snapshot")
+    return Counter(json.dumps(route, sort_keys=True, separators=(",", ":")) for route in routes)
+
+
+def require_routes_restored(family, baseline, current):
+    require(family in ("v4", "v6"), "Unknown route family")
+    before, after = route_snapshot(baseline), route_snapshot(current)
+    missing, extra = before - after, after - before
+    if missing:
+        print("OZERO_HANDOVER_CLEANUP routes-" + family + "-missing", flush=True)
+    if extra:
+        print("OZERO_HANDOVER_CLEANUP routes-" + family + "-extra", flush=True)
+    require(not missing and not extra, "Routes were not restored")
+
+
 def exercise(uid):
     user = pwd.getpwuid(uid)
     with phase("topology"):
@@ -285,7 +305,7 @@ def exercise(uid):
             for family, baseline_routes in routes.items():
                 def check_routes():
                     current = json.loads(lab.deb.run_ip(client, "-j", family, "route", "show", "table", "all"))
-                    require(current == baseline_routes, "Routes were not restored")
+                    require_routes_restored("v4" if family == "-4" else "v6", baseline_routes, current)
                 cleanup_check("routes-v4" if family == "-4" else "routes-v6", check_routes)
             cleanup_check("leases", lambda: require(not list(lab.deb.STATE_DIRECTORY.glob("*.json")),
                                                     "A helper lease survived"))
