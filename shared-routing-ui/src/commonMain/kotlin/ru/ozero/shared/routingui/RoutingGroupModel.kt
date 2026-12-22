@@ -44,6 +44,23 @@ enum class RoutingDnsMode {
     TUNNEL,
 }
 
+/**
+ * DNS resolver used for routed traffic. ENGINE preserves the engine's existing DNS policy.
+ * HTTPS endpoints use a numeric address for bootstrap and the hostname for TLS verification.
+ */
+enum class DnsProvider(
+    val title: String,
+    val endpoint: String?,
+    val bootstrapAddress: String?,
+    val tlsName: String?,
+) {
+    ENGINE("По умолчанию движка", null, null, null),
+    CLOUDFLARE("Cloudflare", "https://cloudflare-dns.com/dns-query", "1.1.1.1", "cloudflare-dns.com"),
+    GOOGLE("Google", "https://dns.google/dns-query", "8.8.8.8", "dns.google"),
+    QUAD9("Quad9", "https://dns.quad9.net/dns-query", "9.9.9.9", "dns.quad9.net"),
+    ADGUARD("AdGuard", "https://dns.adguard-dns.com/dns-query", "94.140.14.14", "dns.adguard-dns.com"),
+}
+
 enum class RoutingNetwork(val singboxName: String) {
     TCP("tcp"),
     UDP("udp"),
@@ -161,6 +178,8 @@ data class RoutingConfig(
     val finalAction: RoutingGroupAction = RoutingGroupAction.Auto,
     /** Route private and loopback destinations (LAN, 10/8, 192.168/16, fe80::/10, ...) directly. */
     val privateDirect: Boolean = true,
+    /** Encrypted DNS for tunnel lookups; per-group DNS mode still determines the route. */
+    val dnsProvider: DnsProvider = DnsProvider.ENGINE,
 ) {
     init {
         require(groups.size <= RoutingModelRules.MAX_GROUPS) { "Too many routing groups" }
