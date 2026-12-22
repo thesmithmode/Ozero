@@ -10,6 +10,11 @@ SCRIPT = Path(__file__).with_name("smoke_linux_deb_handover.py")
 SPEC = importlib.util.spec_from_file_location("linux_handover_smoke", SCRIPT)
 handover = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(handover)
+FIXTURE_SPEC = importlib.util.spec_from_file_location(
+    "linux_handover_fixture", SCRIPT.with_name("smoke_linux_handover_fixture.py")
+)
+fixture = importlib.util.module_from_spec(FIXTURE_SPEC)
+FIXTURE_SPEC.loader.exec_module(fixture)
 
 
 class HandoverRouteSnapshotTest(unittest.TestCase):
@@ -65,3 +70,35 @@ class HandoverRouteSnapshotTest(unittest.TestCase):
                 handover.require_routes_restored("v4", baseline, current)
         with self.assertRaises(RuntimeError):
             handover.require_routes_restored("other", [], [])
+
+    def test_stage_reporting_validates_sequence_and_never_forwards_private_lines(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            stages = handover.report_stages(
+                "private output\nOZERO_HANDOVER_STAGE competitor-active\nOZERO_HANDOVER_STAGE handover\n"
+            )
+        self.assertEqual(["competitor-active", "handover"], stages)
+        self.assertNotIn("private", output.getvalue())
+        with self.assertRaises(RuntimeError):
+            handover.report_stages("OZERO_HANDOVER_STAGE handover\n")
+
+    def test_restored_dns_only_answers_the_controlled_question(self):
+        header = bytes.fromhex("123401000001000000000000")
+        question = fixture.RESTORED_NAME + bytes.fromhex("00010001")
+        answer = fixture.restored_dns_answer(header + question)
+        self.assertEqual(bytes.fromhex("123481800001000100000000"), answer[:12])
+        self.assertEqual(bytes.fromhex("c0000202"), answer[-4:])
+        for query in (header, header + question[:-1], header + question[:-4] + bytes.fromhex("001c0001"),
+                      header + b"\x05other\x04ozero\x04test\x00\x00\x01\x00\x01"):
+            with self.subTest(query=query):
+                self.assertIsNone(fixture.restored_dns_answer(query))
+
+    def test_traffic_diagnostics_forward_only_fixed_codes(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            handover.report_diagnostics(
+                "OZERO_HANDOVER_APP_ERROR traffic-ipv6\n"
+                "OZERO_HANDOVER_APP_ERROR private-address\n"
+                "OZERO_HANDOVER_APP_ERROR traffic-dns secret\n"
+            )
+        self.assertEqual("OZERO_HANDOVER_APP_ERROR traffic-ipv6\n", output.getvalue())

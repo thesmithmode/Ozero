@@ -9,6 +9,7 @@ import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupSources
+import ru.ozero.shared.routingui.RuleSetCatalog
 import ru.ozero.shared.routingui.RuleSetKind
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -132,5 +133,70 @@ class AndroidRuleSetStoreTest {
         cancel = true
         assertFailsWith<CancellationException> { store.prepare(config) }
         assertNotNull(store.remotePath(remote))
+    }
+
+    @Test
+    fun `rejects malformed headers counts and truncated rule records`() {
+        val file = File(directory, "candidate")
+        assertFalse(isValidRuleSet(file))
+        val valid = testRuleSetBytes()
+        val badMagic = valid.copyOf().also { it[1] = 'X'.code.toByte() }
+        val invalid = listOf(
+            badMagic,
+            testRuleSetBytes(payload = byteArrayOf()),
+            testRuleSetBytes(payload = byteArrayOf(0x80.toByte(), 0)),
+            testRuleSetBytes(payload = byteArrayOf(0xff.toByte(), 0xff.toByte(), 0xff.toByte(), 0x7f)),
+            testRuleSetBytes(
+                payload = byteArrayOf(0x80.toByte(), 0x80.toByte(), 0x80.toByte(), 0x80.toByte(), 0x80.toByte(), 0),
+            ),
+            testRuleSetBytes(payload = byteArrayOf(2, 0, 0xff.toByte(), 0)),
+            testRuleSetBytes(payload = byteArrayOf(1, 0xff.toByte(), 0, 0)),
+        )
+        for (bytes in invalid) {
+            file.writeBytes(bytes)
+            assertFalse(isValidRuleSet(file))
+        }
+        file.writeBytes(testRuleSetBytes(version = 4, payload = byteArrayOf(1, 1, 0xff.toByte(), 0)))
+        assertTrue(isValidRuleSet(file))
+    }
+
+    @Test
+    fun `disabled groups never download and duplicate URLs share a cache entry`() = runTest {
+        val catalog = checkNotNull(RuleSetCatalog.find("geoip:telegram"))
+        val sameUrl = RemoteRuleSet("alias", catalog.url, RuleSetKind.IP)
+        val group = config.groups.single()
+        val policy = config.copy(
+            groups = listOf(
+                group.copy(enabled = false),
+                group.copy(id = "catalog", sources = RoutingGroupSources(ruleSets = listOf(catalog.id))),
+                group.copy(id = "alias", sources = RoutingGroupSources(remoteRuleSets = listOf(sameUrl))),
+            ),
+        )
+        val downloads = mutableListOf<String>()
+        val store = AndroidRuleSetStore(directory) { url, file, _ ->
+            downloads += url
+            file.writeBytes(testRuleSetBytes())
+        }
+        store.prepare(policy)
+        assertEquals(listOf(catalog.url), downloads)
+        assertEquals(store.catalogPath(catalog), store.remotePath(sameUrl))
+        assertEquals(null, store.remotePath(remote))
+    }
+
+    @Test
+    fun `corrupted cache is never used when replacement fails`() = runTest {
+        var fail = false
+        val store = AndroidRuleSetStore(directory) { _, file, _ ->
+            if (fail) error("unavailable")
+            file.writeBytes(testRuleSetBytes())
+        }
+        store.prepare(config)
+        val file = File(assertNotNull(store.remotePath(remote)))
+        file.writeBytes(byteArrayOf(1, 2, 3))
+        fail = true
+        assertEquals(null, store.remotePath(remote))
+        assertFailsWith<IllegalStateException> { store.prepare(config) }
+        assertEquals(null, store.remotePath(remote))
+        assertEquals(1, directory.listFiles()?.size)
     }
 }

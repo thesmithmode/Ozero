@@ -18,12 +18,13 @@ class StartSequenceCustomTunReadinessSentinelTest {
         val body = source.substringAfter("private suspend fun startSingleEngineCandidate(")
             .substringBefore("private suspend fun runSingleProxy(")
         assertTrue(
-            body.contains("if (!awaitEngineReady(activeEngineId))"),
+            body.contains("!awaitEngineReady(activeEngineId)") &&
+                body.indexOf("!awaitEngineReady(activeEngineId)") < body.indexOf("onEngineStarted("),
             "TUN startup must not publish Connected until awaitReady proves a real engine handshake.",
         )
 
         val awaitBody = source.substringAfter("private suspend fun awaitEngineReady(")
-            .substringBefore("private fun buildEngineConfig(")
+            .substringBefore("private suspend fun buildEngineConfig(")
         assertTrue(
             awaitBody.contains("ReadyResult.Timeout") &&
                 awaitBody.contains("engineFailure (fast-fail)") &&

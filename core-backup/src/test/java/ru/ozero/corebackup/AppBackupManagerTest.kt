@@ -797,6 +797,28 @@ class AppBackupManagerTest {
     }
 
     @Test
+    fun `routing policy is restored only with split tunnel and empty policy clears it`() = runTest {
+        val policy = """{"version":3,"groups":[]}"""
+        ozeroDs.edit { it[SettingsKeys.ROUTING_CONFIG_JSON] = policy }
+        val split = setOf(BackupCategory.SPLIT_TUNNEL)
+        val backup = AppBackupSerializer.deserializeAuto(AppBackupSerializer.serializeEncrypted(manager.export(split)))
+        assertEquals(policy, backup.settings.routingConfigJson)
+
+        ozeroDs.edit { it[SettingsKeys.ROUTING_CONFIG_JSON] = "existing" }
+        manager.import(backup, setOf(BackupCategory.GENERAL_SETTINGS))
+        assertEquals("existing", ozeroDs.data.first()[SettingsKeys.ROUTING_CONFIG_JSON])
+        manager.import(backup, split)
+        assertEquals(policy, ozeroDs.data.first()[SettingsKeys.ROUTING_CONFIG_JSON])
+
+        val legacy = backup.copy(settings = backup.settings.copy(routingConfigJson = null))
+        manager.import(legacy, split)
+        assertEquals(policy, ozeroDs.data.first()[SettingsKeys.ROUTING_CONFIG_JSON])
+        val cleared = backup.copy(settings = backup.settings.copy(routingConfigJson = ""))
+        manager.import(cleared, split)
+        assertNull(ozeroDs.data.first()[SettingsKeys.ROUTING_CONFIG_JSON])
+    }
+
+    @Test
     fun `import — split rules — удаляет отсутствующие, добавляет новые`() = runTest {
         splitDao.rules.value = listOf(AppSplitRule("com.old", true), AppSplitRule("com.keep", false))
         val data = makeMinimalBackup().copy(

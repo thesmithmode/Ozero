@@ -23,7 +23,7 @@ class EngineConfigRoutingEqualityTest {
             chainBeanBlobs = listOf(byteArrayOf(5)),
         )
         assertTrue(original == original)
-        assertFalse(original.equals(null))
+        assertNotEquals<EngineConfig?>(original, null)
         assertFalse(original.equals(EngineConfig.Warp))
         assertEquals(original, same)
         assertEquals(original.hashCode(), same.hashCode())

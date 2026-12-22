@@ -342,16 +342,18 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
     }
 
     private fun verifyTraffic() {
-        ports.route("192.0.2.2", "lab0")
-        ports.route(destination, tunnel)
-        // The /32 split is selected by sing-box after the kernel sends it to the TUN.
-        ports.route(split, tunnel)
-        ports.route(dns, tunnel)
-        ports.verifyIpv6Blocked()
-        ports.verifyDns()
-        check(ports.request(destination) == "ozero")
-        check(ports.request(split) == "split")
-        check(ports.policyUnchanged())
+        handoverStep("traffic-routes") {
+            ports.route("192.0.2.2", "lab0")
+            ports.route(destination, tunnel)
+            // The /32 split is selected by sing-box after the kernel sends it to the TUN.
+            ports.route(split, tunnel)
+            ports.route(dns, tunnel)
+        }
+        handoverStep("traffic-ipv6") { ports.verifyIpv6Blocked() }
+        handoverStep("traffic-dns") { ports.verifyDns() }
+        handoverStep("traffic-proxy") { check(ports.request(destination) == "ozero") }
+        handoverStep("traffic-split") { check(ports.request(split) == "split") }
+        handoverStep("traffic-policy") { check(ports.policyUnchanged()) }
     }
 
     private suspend fun awaitOwner(device: String?) {

@@ -1,5 +1,6 @@
 package ru.ozero.app.ui.splittunnel
 
+import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -93,5 +94,34 @@ class AndroidRoutingPolicyTransferTest {
         assertFalse(canApplyRoutingImport(true, changed, previous))
         assertFalse(canApplyRoutingImport(true, previous, null))
         assertTrue(canApplyRoutingImport(true, null, null))
+    }
+
+    @Test
+    fun `legacy and malformed imports never become a default policy`() {
+        val original = RoutingConfigCodec.toJson(RoutingConfig(groups = listOf(group)))
+        val invalid = listOf(
+            JSONObject(original).put("version", 2),
+            JSONObject(original).put("unknown", true),
+            JSONObject(original).apply { remove("final") },
+            JSONObject(original).apply { getJSONArray("groups").put(getJSONArray("groups").getJSONObject(0)) },
+            JSONObject(original).apply { getJSONArray("groups").getJSONObject(0).put("enabled", 1) },
+            JSONObject(original).apply {
+                getJSONArray("groups").getJSONObject(0).getJSONObject("sources")
+                    .getJSONArray("processNames").put(JSONObject())
+            },
+        )
+        for (json in invalid) {
+            assertEquals(
+                RoutingImportResult.Rejected(RoutingImportError.INVALID),
+                parseAndroidRoutingImport(json.toString(), 35),
+            )
+        }
+    }
+
+    @Test
+    fun `legacy v3 imports without DNS preserve the engine resolver`() {
+        val config = RoutingConfig(groups = listOf(group))
+        val json = JSONObject(RoutingConfigCodec.toJson(config)).apply { remove("dnsProvider") }
+        assertEquals(RoutingImportResult.Accepted(config), parseAndroidRoutingImport(json.toString(), 29))
     }
 }

@@ -7,9 +7,11 @@ import ru.ozero.shared.routing.RoutingRuleSetFiles
 import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RemoteRuleSet
 import ru.ozero.shared.routingui.RoutingConfig
+import ru.ozero.shared.routingui.RoutingDnsMode
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupSources
+import ru.ozero.shared.routingui.RuleSetKind
 import ru.ozero.shared.routingui.RuleSetEntry
 import ru.ozero.singboxconfig.ConfigBuilder
 import kotlin.test.assertEquals
@@ -181,6 +183,142 @@ class AndroidRoutingResolutionTest {
         assertTrue(dns.getJSONArray("rules").items().any { it.optString("server") == "ozero-direct-dns" })
         val outbound = root.getJSONArray("outbounds").items().single { it.optString("tag") == "direct" }
         assertEquals("ozero-direct-dns", outbound.getString("domain_resolver"))
+    }
+
+    @Test
+    fun `package groups reject unknown identities before evaluating user rules`() {
+        val policy = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    "apps", "Apps", true, RoutingGroupAction.Direct,
+                    RoutingGroupSources(processNames = listOf("org.example.app")),
+                ),
+            ),
+            privateDirect = false,
+        )
+        val root = config(policy, ipv6 = true, proxy = false)
+        val route = root.getJSONObject("route")
+        val rules = rules(root)
+        val unknown = rules.indexOfFirst { it.has("package_name") && it.optString("action") == "reject" }
+        val app = rules.indexOfFirst { it.optJSONArray("package_name")?.optString(0) == "org.example.app" }
+        assertTrue(route.getBoolean("find_process"))
+        assertTrue(unknown >= 0 && app > unknown)
+        assertEquals("direct", rules[app].getString("outbound"))
+        assertFalse(root.getJSONObject("dns").getJSONArray("servers").items()
+            .any { it.optString("tag") == "ozero-direct-dns" })
+    }
+
+    @Test
+    fun `mixed AND group cannot select direct DNS from its domain alone`() {
+        val policy = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    "mixed", "Mixed", true, RoutingGroupAction.Direct,
+                    RoutingGroupSources(domains = listOf("example.org"), ipCidrs = listOf("192.0.2.0/24")),
+                    dnsMode = RoutingDnsMode.DIRECT,
+                    matchAll = true,
+                ),
+                RoutingGroup(
+                    "later", "Later", true, RoutingGroupAction.Direct,
+                    RoutingGroupSources(domains = listOf("later.example")),
+                ),
+            ),
+            finalAction = RoutingGroupAction.Direct,
+            privateDirect = false,
+        )
+        val root = config(policy, ipv6 = true, proxy = false)
+        val rules = rules(root)
+        val mixed = rules.single { it.optString("type") == "logical" }
+        assertEquals("and", mixed.getString("mode"))
+        assertEquals(2, mixed.getJSONArray("rules").length())
+        assertEquals("direct", mixed.getString("outbound"))
+        assertEquals(1, rules.count { it.optString("action") == "resolve" })
+        val dns = root.getJSONObject("dns")
+        assertFalse(dns.getJSONArray("servers").items().any { it.optString("tag") == "ozero-direct-dns" })
+        assertFalse(dns.getJSONArray("rules").items().any { it.optString("server") == "ozero-direct-dns" })
+    }
+
+    @Test
+    fun `remote IP sets resolve once before matching and disabled groups do not load`() {
+        val ip = RemoteRuleSet("ip", "https://example.org/ip.srs", RuleSetKind.IP)
+        val disabled = RemoteRuleSet("disabled", "https://example.org/disabled.srs", RuleSetKind.DOMAIN)
+        val policy = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    "disabled", "Disabled", false, RoutingGroupAction.Block,
+                    RoutingGroupSources(remoteRuleSets = listOf(disabled)),
+                ),
+                RoutingGroup(
+                    "ip", "IP", true, RoutingGroupAction.Block,
+                    RoutingGroupSources(remoteRuleSets = listOf(ip), ipCidrs = listOf("192.0.2.0/24")),
+                ),
+            ),
+            privateDirect = false,
+        )
+        val available = object : RoutingRuleSetFiles {
+            override fun catalogPath(entry: RuleSetEntry): String? = null
+            override fun remotePath(remote: RemoteRuleSet): String? =
+                if (remote == ip) "/private/ip.srs" else error("Disabled set was requested")
+        }
+        val input = ConfigBuilder.buildLocalSocksBridgeConfig(socksPort = 1081, dnsServers = emptyList())
+        val root = JSONObject(applyAndroidRouting(input, policy, available, ipv6Enabled = true))
+        val rules = rules(root)
+        val resolve = rules.indexOfFirst { it.optString("action") == "resolve" }
+        val set = rules.indexOfFirst { it.has("rule_set") }
+        assertTrue(resolve >= 0 && set > resolve)
+        assertEquals(1, rules.count { it.optString("action") == "resolve" })
+        val sets = root.getJSONObject("route").getJSONArray("rule_set")
+        assertEquals(1, sets.length())
+        assertEquals(ip.tag, sets.getJSONObject(0).getString("tag"))
+    }
+
+    @Test
+    fun `engine direct DNS preserves the engine server without its tunnel detour`() {
+        val policy = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    "direct", "Direct", true, RoutingGroupAction.Direct,
+                    RoutingGroupSources(domainSuffixes = listOf("example.org")),
+                ),
+            ),
+            privateDirect = false,
+        )
+        val root = config(policy, ipv6 = true, proxy = false)
+        val dns = root.getJSONObject("dns")
+        val servers = dns.getJSONArray("servers").items()
+        val tunnel = servers.single { it.optString("tag") == "ozero-tunnel-dns" }
+        val direct = servers.single { it.optString("tag") == "ozero-direct-dns" }
+        assertEquals("proxy", tunnel.getString("detour"))
+        assertEquals(tunnel.getString("server"), direct.getString("server"))
+        assertEquals(tunnel.getString("domain_resolver"), direct.getString("domain_resolver"))
+        assertFalse(direct.has("detour"))
+        assertTrue(dns.getBoolean("reverse_mapping"))
+        assertEquals("ozero-tunnel-dns", dns.getString("final"))
+    }
+
+    @Test
+    fun `explicit tunnel DNS overrides a direct group and direct final remains available`() {
+        val policy = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    "direct", "Direct", true, RoutingGroupAction.Direct,
+                    RoutingGroupSources(domains = listOf("example.org")),
+                    dnsMode = RoutingDnsMode.TUNNEL,
+                ),
+            ),
+            finalAction = RoutingGroupAction.Direct,
+            dnsProvider = DnsProvider.GOOGLE,
+            privateDirect = false,
+        )
+        val dns = config(policy, ipv6 = false, proxy = true).getJSONObject("dns")
+        val rules = dns.getJSONArray("rules").items()
+        val domain = rules.single { it.has("domain") }
+        assertEquals("ozero-tunnel-dns", domain.getString("server"))
+        assertEquals("ozero-direct-dns", rules.last().getString("server"))
+        val direct = dns.getJSONArray("servers").items().single { it.optString("tag") == "ozero-direct-dns" }
+        assertEquals("8.8.8.8", direct.getString("server"))
+        assertEquals("dns.google", direct.getJSONObject("tls").getString("server_name"))
+        assertFalse(direct.has("detour"))
     }
 
     private fun JSONArray.items(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }

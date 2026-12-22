@@ -38,8 +38,13 @@ internal class DesktopRoutingValueChecker(
     }
 
     companion object {
-        fun isProcess(value: String): Boolean =
-            '/' in value || '\\' in value || value.endsWith(".exe", ignoreCase = true) || '.' !in value
+        fun isProcess(value: String): Boolean {
+            val trimmed = value.trim()
+            if ('/' in trimmed || '\\' in trimmed || trimmed.endsWith(".exe", ignoreCase = true)) return true
+            // IPv6 literals are invalid domain probes and must not be treated as process names.
+            if (trimmed.count { it == ':' } >= 2) return false
+            return '.' !in trimmed
+        }
 
         /** Production checker: rule-set lookups run the bundled sing-box (`rule-set match`). */
         fun bundled(files: RoutingRuleSetFiles) = DesktopRoutingValueChecker(files) { block ->
@@ -80,8 +85,11 @@ private fun refreshRuleSets(
     runCatching {
         val current = config() ?: return@runCatching
         val full = scheduled && DesktopRuleSetScheduler.runIfDue(store) { current } != null
-        if (full) attempted.addAll(store.missingRemote(current))
-        else DesktopRuleSetScheduler.runMissing(store, current, attempted)
+        if (full) {
+            attempted.addAll(store.missingRemote(current))
+        } else {
+            DesktopRuleSetScheduler.runMissing(store, current, attempted)
+        }
     }
 }
 

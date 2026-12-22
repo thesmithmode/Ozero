@@ -46,7 +46,9 @@ class AndroidRoutingPolicyTest {
         )
         val route = result.getJSONObject("route")
         val rules = route.getJSONArray("rules")
-        val rejectRules = (0 until rules.length()).map(rules::getJSONObject).filter { it.optString("action") == "reject" }
+        val rejectRules = (0 until rules.length())
+            .map(rules::getJSONObject)
+            .filter { it.optString("action") == "reject" }
         assertTrue(rejectRules.any { it.optJSONArray("package_name")?.optString(0) == UNKNOWN_ANDROID_PACKAGE })
         assertTrue(rejectRules.any { it.optJSONArray("package_name")?.optString(0) == "org.example.app" })
         assertEquals("ipv4_only", result.getJSONObject("dns").getString("strategy"))
@@ -58,6 +60,38 @@ class AndroidRoutingPolicyTest {
                 result.getJSONArray("outbounds").getJSONObject(it).optString("type") == "block"
             },
         )
+    }
+
+    @Test
+    fun `package routing cannot be applied in proxy mode or on older Android`() {
+        val group = RoutingGroup(
+            id = "apps",
+            name = "Apps",
+            enabled = true,
+            action = RoutingGroupAction.Block,
+            sources = RoutingGroupSources(processNames = listOf("org.example.app")),
+        )
+        val config = RoutingConfig(groups = listOf(group))
+        validateAndroidRouting(config, proxyMode = false, sdk = 29)
+        assertFailsWith<IllegalArgumentException> { validateAndroidRouting(config, proxyMode = true, sdk = 35) }
+        assertFailsWith<IllegalArgumentException> { validateAndroidRouting(config, proxyMode = false, sdk = 28) }
+        val disabled = config.copy(groups = listOf(group.copy(enabled = false)))
+        validateAndroidRouting(disabled, proxyMode = true, sdk = 28)
+    }
+
+    @Test
+    fun `missing enabled rule sets prevent compilation of the Android policy`() {
+        val remote = RemoteRuleSet("example", "https://example.org/rules.srs", RuleSetKind.DOMAIN)
+        val group = RoutingGroup(
+            id = "remote",
+            name = "Remote",
+            enabled = true,
+            action = RoutingGroupAction.Block,
+            sources = RoutingGroupSources(remoteRuleSets = listOf(remote)),
+        )
+        assertFailsWith<IllegalArgumentException> {
+            applyAndroidRouting("{}", RoutingConfig(groups = listOf(group)), RoutingRuleSetFiles.None, true)
+        }
     }
 
     @Test

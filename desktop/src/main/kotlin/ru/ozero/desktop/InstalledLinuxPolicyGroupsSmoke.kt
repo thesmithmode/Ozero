@@ -110,6 +110,8 @@ internal object InstalledLinuxPolicyGroupsSmoke {
     }
 
     private fun verifyGroups(dependencies: RunDependencies, blockFirst: Boolean) {
+        val order = if (blockFirst) "block-first" else "auto-first"
+        println("OZERO_POLICY_GROUP_ORDER_STARTED=$order")
         for (destination in listOf("203.0.113.7", "2001:db8::7", "203.0.113.8", "2001:db8::8", "1.1.1.1")) {
             InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, destination, TUN)
         }
@@ -121,6 +123,7 @@ internal object InstalledLinuxPolicyGroupsSmoke {
         val direct = query("direct.ozero.test")
         check(direct == DIRECT_IP) { "Direct DNS did not return the controlled real address" }
         check(request(direct, "direct.ozero.test") == "policy-direct")
+        println("OZERO_POLICY_GROUP_DIRECT_OK=$order")
 
         if (blockFirst) {
             requireFakeIp(overlap)
@@ -144,6 +147,7 @@ internal object InstalledLinuxPolicyGroupsSmoke {
             unavailable("203.0.113.7")
             InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, "203.0.113.7", TUN)
         }
+        println("OZERO_POLICY_GROUP_ORDER_OK=$order")
     }
 
     private fun query(host: String): String = DatagramSocket().use { socket ->

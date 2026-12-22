@@ -111,16 +111,17 @@ object RoutingConfigSingboxCompiler {
         val routeRules = JSONArray()
         // FakeIP is restored to a domain before routing. Resolve it before IP predicates
         // (including IP rule-sets) so those predicates can inspect real addresses.
-        val needsIpResolution = !android && (
-            (config.privateDirect && directAllowed) || compiledGroups.any { group ->
-                group.predicates.any { (key, values) ->
-                    key == "ip_cidr" || (key == "rule_set" && (0 until values.length()).any { index ->
-                        val tag = values.getString(index)
-                        ruleSetKinds[tag] == RuleSetKind.IP || tag.startsWith("remote-")
-                    })
-                }
+        val hasIpSelectors = compiledGroups.any { group ->
+            group.predicates.any { (key, values) ->
+                key == "ip_cidr" ||
+                    (key == "rule_set" &&
+                        (0 until values.length()).any { index ->
+                            val tag = values.getString(index)
+                            ruleSetKinds[tag] == RuleSetKind.IP || tag.startsWith("remote-")
+                        })
             }
-        )
+        }
+        val needsIpResolution = !android && ((config.privateDirect && directAllowed) || hasIpSelectors)
         if (bridgeUsed || needsIpResolution) {
             require(resolveServerTag != null && RoutingEngineOutbound.isValidTag(resolveServerTag)) {
                 "IP and bridge routing require a valid DNS server tag that resolves FakeIP addresses to real records"
@@ -301,7 +302,8 @@ object RoutingConfigSingboxCompiler {
             }
         }
         val finalDirect = allEarlierGroupsDecidable &&
-            config.finalAction.kind == RoutingGroupActionKind.DIRECT && directAllowed
+            config.finalAction.kind == RoutingGroupActionKind.DIRECT &&
+            directAllowed
         usesDirectDns = usesDirectDns || finalDirect
         dnsRules.put(
             JSONObject().put("action", "route").put("server", if (finalDirect) directDnsServerTag else fakeipServerTag),
@@ -316,7 +318,9 @@ object RoutingConfigSingboxCompiler {
 
     private fun route(match: JSONObject, target: RoutingEngineOutbound): JSONObject {
         match.put("action", "route").put("outbound", target.tag)
-        if (target.isBridge) match.put("preferred_by", JSONArray().put(target.tag))
+        if (target.isBridge) {
+            match.put("preferred_by", JSONArray().put(target.tag))
+        }
         return match
     }
 
@@ -331,16 +335,19 @@ object RoutingConfigSingboxCompiler {
             if (ruleSetTags.isNotEmpty()) add("rule_set" to JSONArray(ruleSetTags))
             if (s.domains.isNotEmpty()) add("domain" to JSONArray(s.domains))
             if (s.domainSuffixes.isNotEmpty()) add("domain_suffix" to JSONArray(s.domainSuffixes))
-            if (s.domainKeywords.isNotEmpty()) add(
-                "domain_keyword" to JSONArray(s.domainKeywords),
-            )
+            if (s.domainKeywords.isNotEmpty()) {
+                add("domain_keyword" to JSONArray(s.domainKeywords))
+            }
             if (s.domainRegexes.isNotEmpty()) add("domain_regex" to JSONArray(s.domainRegexes))
             if (s.ipCidrs.isNotEmpty()) add("ip_cidr" to JSONArray(s.ipCidrs))
             if (s.ports.isNotEmpty()) add("port" to JSONArray(s.ports))
             if (s.portRanges.isNotEmpty()) add("port_range" to JSONArray(s.portRanges))
             if (s.networks.isNotEmpty()) add("network" to JSONArray(s.networks.map { it.singboxName }))
             if (s.protocols.isNotEmpty()) add("protocol" to JSONArray(s.protocols))
-            if (s.processNames.isNotEmpty()) add((if (android) "package_name" else "process_name") to JSONArray(s.processNames))
+            if (s.processNames.isNotEmpty()) {
+                val field = if (android) "package_name" else "process_name"
+                add(field to JSONArray(s.processNames))
+            }
             if (s.processPaths.isNotEmpty()) add("process_path" to JSONArray(s.processPaths))
             if (s.userIds.isNotEmpty()) add("user_id" to JSONArray(s.userIds))
         }

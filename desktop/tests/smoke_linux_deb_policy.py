@@ -12,6 +12,7 @@ import select
 import socket
 import subprocess
 import sys
+import threading
 import time
 from types import SimpleNamespace
 
@@ -43,9 +44,7 @@ def read_exact(stream, size):
     return data
 
 
-def read_destination(stream):
-    version, command, reserved, kind = read_exact(stream, 4)
-    require((version, command, reserved) == (5, 1, 0), "Expected SOCKS5 CONNECT")
+def read_address(stream, kind):
     if kind == 3:
         name = read_exact(stream, read_exact(stream, 1)[0]).decode("ascii").lower().rstrip(".")
     elif kind in (1, 4):
@@ -53,20 +52,86 @@ def read_destination(stream):
         name = socket.inet_ntop(family, read_exact(stream, size))
     else:
         raise RuntimeError("Unexpected SOCKS address family")
-    require(int.from_bytes(read_exact(stream, 2), "big") == 18080, "Unexpected destination port")
+    return name, int.from_bytes(read_exact(stream, 2), "big")
+
+
+def read_destination(stream, header=None):
+    version, command, reserved, kind = header or read_exact(stream, 4)
+    require((version, command, reserved) == (5, 1, 0),
+            f"Expected SOCKS5 CONNECT: version={version} command={command} reserved={reserved}")
+    name, port = read_address(stream, kind)
+    require(port == 18080, "Unexpected destination port")
     return name
 
 
-def serve_marker(listener, client, remaining, ordered=False):
+def dns_nxdomain(packet):
+    # Accept a single uncompressed question only. Never forward a packet off the lab.
+    require(len(packet) >= 17 and packet[2] & 0xF8 == 0 and packet[4:6] == b"\x00\x01",
+            "Invalid policy DNS query")
+    offset = 12
+    while True:
+        require(offset < len(packet), "Incomplete policy DNS name")
+        length = packet[offset]
+        offset += 1
+        require(length <= 63 and offset + length <= len(packet), "Invalid policy DNS label")
+        if length == 0:
+            break
+        offset += length
+    require(offset + 4 <= len(packet), "Incomplete policy DNS question")
+    return packet[:2] + bytes.fromhex("81830001000000000000") + packet[12:offset + 4]
+
+
+def dns_datagram(packet):
+    import io
+    stream = io.BytesIO(packet)
+    require(read_exact(stream, 3) == b"\x00\x00\x00", "Invalid SOCKS UDP header or fragmentation")
+    kind = read_exact(stream, 1)[0]
+    host, port = read_address(stream, kind)
+    require((host, port) == (DNS, 53), "Unexpected SOCKS UDP destination")
+    return packet[:stream.tell()] + dns_nxdomain(stream.read())
+
+
+def require_dns_association_address(host, port):
+    # sing's SOCKS client supplies the destination here. RFC 1928 also allows
+    # an unspecified endpoint when the client does not know its UDP address.
+    require((host, port) in ((DNS, 53), ("0.0.0.0", 0), ("::", 0)),
+            "Unexpected SOCKS UDP association address")
+
+
+def serve_dns_association(client, stream, kind):
+    # The relay is local, accepts only the configured DNS endpoint and never forwards traffic.
+    require_dns_association_address(*read_address(stream, kind))
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as relay:
+        relay.bind((lab.ENDPOINT, 0))
+        client.sendall(b"\x05\x00\x00\x01" + socket.inet_aton(lab.ENDPOINT)
+                       + relay.getsockname()[1].to_bytes(2, "big"))
+        print("OZERO_POLICY_PEER_DNS_ASSOCIATED", file=sys.stderr, flush=True)
+        while True:
+            readable, _, _ = select.select([client, relay], [], [], 160)
+            require(readable, "SOCKS UDP association timed out")
+            if client in readable:
+                require(not client.recv(1), "Unexpected SOCKS UDP control data")
+                return
+            packet, source = relay.recvfrom(4096)
+            require(source[0] == client.getpeername()[0], "Unexpected SOCKS UDP source")
+            relay.sendto(dns_datagram(packet), source)
+
+
+def serve_marker(listener, client, remaining, ordered=False, lock=None):
     client.settimeout(10)
     with client.makefile("rb") as stream:
-        version, count = read_exact(stream, 2)
+        try:
+            version, count = read_exact(stream, 2)
+        except EOFError:
+            # A readiness TCP connection may close before the SOCKS greeting.
+            return False
         require(version == 5 and 0 in read_exact(stream, count), "Expected SOCKS5 without authentication")
         client.sendall(b"\x05\x00")
-        destination = read_destination(stream)
-        require(destination in remaining, "Unexpected or repeated policy destination")
-        if ordered:
-            require(destination == next(iter(remaining)), "Policy group order was not respected")
+        header = read_exact(stream, 4)
+        if header[:3] == b"\x05\x03\x00":
+            serve_dns_association(client, stream, header[3])
+            return False
+        destination = read_destination(stream, header)
         client.sendall(bytes.fromhex("05000001c00002020439"))
         require(stream.readline(256) == b"GET /ozero-vpn-smoke HTTP/1.1\r\n", "Missing HTTP marker request")
         for _ in range(32):
@@ -74,10 +139,17 @@ def serve_marker(listener, client, remaining, ordered=False):
                 break
         else:
             raise RuntimeError("Malformed HTTP headers")
-        body = remaining.pop(destination)
-        if not remaining:
-            listener.close()  # Subsequent requests must fail while the TUN remains in place.
+        with lock or threading.Lock():
+            require(destination in remaining, "Unexpected or repeated policy destination")
+            if ordered:
+                require(destination == next(iter(remaining)), "Policy group order was not respected")
+            body = remaining.pop(destination)
+            finished = not remaining
+            print(f"OZERO_POLICY_PEER_MARKER={body.decode('ascii')}", file=sys.stderr, flush=True)
+            if finished:
+                listener.close()  # Subsequent requests must fail while the TUN remains in place.
         client.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body))
+        return finished
 
 
 def peer(groups=False):
@@ -86,15 +158,45 @@ def peer(groups=False):
     with socket.socket() as listener:
         listener.bind((lab.ENDPOINT, 1081))
         listener.listen()
-        listener.settimeout(160)
+        listener.settimeout(1)
         print("ready", flush=True)
-        while remaining:
-            with listener.accept()[0] as client:
-                try:
-                    serve_marker(listener, client, remaining, ordered=groups)
-                except EOFError:
-                    # sing-box may close a speculative connection before sending CONNECT.
-                    continue
+        done = threading.Event()
+        lock = threading.Lock()
+        slots = threading.BoundedSemaphore(16)
+        failures = []
+
+        def handle(client):
+            try:
+                with client:
+                    if serve_marker(listener, client, remaining, ordered=groups, lock=lock):
+                        done.set()
+            except Exception as failure:
+                with lock:
+                    # Do not log untrusted protocol data or destination names.
+                    detail = str(failure) if isinstance(failure, RuntimeError) else "protocol error"
+                    failures.append(type(failure).__name__ + ": " + detail)
+                done.set()
+            finally:
+                slots.release()
+
+        deadline = time.monotonic() + 160
+        while not done.is_set():
+            require(time.monotonic() < deadline, "Policy peer marker deadline exceeded")
+            try:
+                client, _ = listener.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                if listener.fileno() == -1:
+                    require(done.wait(10), "Final policy marker was not delivered")
+                    break
+                raise
+            if not slots.acquire(blocking=False):
+                client.close()
+                raise RuntimeError("Too many concurrent policy peer connections")
+            threading.Thread(target=handle, args=(client,), daemon=True).start()
+        require(not failures, "Policy peer failed: " + "; ".join(failures))
+        require(not remaining, "Policy peer stopped before all markers")
 
 
 def group_peer():
@@ -254,6 +356,12 @@ def exercise(uid, launcher, groups=False):
         print(result.stdout, flush=True)
         result.check_returncode()
         require("OZERO_INSTALLED_LINUX_POLICY_TUN_OK" in result.stdout.splitlines(), "Missing application marker")
+        if groups:
+            require("OZERO_INSTALLED_LINUX_POLICY_GROUPS_OK" in result.stdout.splitlines(),
+                    "Missing policy group ordering marker")
+        else:
+            for marker in ("OZERO_POLICY_DNS_UDP_AND_SYSTEM_OK", "OZERO_POLICY_UPSTREAM_LOSS_CONFIRMED"):
+                require(marker in result.stdout.splitlines(), "Missing policy assertion marker: " + marker)
         require(upstream.wait(timeout=5) == 0, "The policy peer did not serve all markers")
         if groups:
             require(direct_peer.poll() is None, "Direct peer failed")

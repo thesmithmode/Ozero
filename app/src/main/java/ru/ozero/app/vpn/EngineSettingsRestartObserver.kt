@@ -149,8 +149,9 @@ class EngineSettingsRestartObserver(
 
     private fun Snapshot.sameRuntimeFor(engineId: EngineId, other: Snapshot): Boolean {
         val transportMatches = ipv6Enabled == other.ipv6Enabled && trafficMode == other.trafficMode
-        val commonRuntimeMatches = transportMatches && customDnsServers == other.customDnsServers &&
-            routingConfigJson == other.routingConfigJson
+        val dnsMatches = customDnsServers == other.customDnsServers
+        val routingMatches = routingConfigJson == other.routingConfigJson
+        val commonRuntimeMatches = transportMatches && dnsMatches && routingMatches
         return when (engineId) {
             EngineId.BYEDPI ->
                 byedpiWinningArgs == other.byedpiWinningArgs &&
@@ -161,7 +162,7 @@ class EngineSettingsRestartObserver(
                 operaRegion == other.operaRegion &&
                     operaSelection == other.operaSelection &&
                     operaServerAddress == other.operaServerAddress &&
-                    transportMatches && routingConfigJson == other.routingConfigJson
+                    transportMatches && routingMatches
             EngineId.GFVPN -> gfVpnOptions == other.gfVpnOptions && commonRuntimeMatches
             else -> commonRuntimeMatches
         }

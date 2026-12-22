@@ -45,6 +45,151 @@ import kotlin.test.assertTrue
 class StartSequenceCoordinatorExtraTest {
 
     @Test
+    fun `routing policy requires a singbox bridge for another proxy engine`() = runTest {
+        val source = FakeEnginePlugin(
+            id = EngineId.BYEDPI,
+            socksPort = 2200,
+            capabilities = standaloneProxyCapabilities(),
+        )
+        val bridge = FakeEnginePlugin(
+            id = EngineId.SINGBOX,
+            socksPort = 2201,
+            capabilities = standaloneProxyCapabilities().copy(supportsUpstreamSocks = true),
+        )
+        val fixture = startFixture(
+            source,
+            bridge,
+            settings = SettingsModel(
+                trafficMode = TrafficMode.PROXY,
+                manualEngine = EngineId.BYEDPI,
+                routingConfigJson = "policy",
+                ipv6Enabled = false,
+                customDnsServers = listOf("1.1.1.1"),
+            ),
+        )
+
+        fixture.coordinator.run()
+
+        val config = assertIs<EngineConfig.Singbox>(bridge.startedConfigs.single())
+        assertEquals("policy", config.routingConfigJson)
+        assertTrue(config.localSocksBridge)
+        assertTrue(config.proxyMode)
+        assertFalse(config.ipv6Enabled)
+        assertEquals(listOf("1.1.1.1"), config.dnsServers)
+        assertIs<TunnelState.Connected>(fixture.tunnelController.state.value)
+    }
+
+    @Test
+    fun `routing policy without a bridge never starts the source engine`() = runTest {
+        val source = FakeEnginePlugin(
+            id = EngineId.BYEDPI,
+            capabilities = standaloneProxyCapabilities(),
+        )
+        val fixture = startFixture(
+            source,
+            settings = SettingsModel(
+                trafficMode = TrafficMode.PROXY,
+                manualEngine = EngineId.BYEDPI,
+                routingConfigJson = "policy",
+            ),
+        )
+
+        fixture.coordinator.run()
+
+        assertTrue(source.startedConfigs.isEmpty())
+        assertTrue(fixture.stopRequested.get())
+    }
+
+    @Test
+    fun `routing bridge readiness failure rolls back both engines`() = runTest {
+        val source = FakeEnginePlugin(
+            id = EngineId.BYEDPI,
+            socksPort = 2200,
+            capabilities = standaloneProxyCapabilities(),
+        )
+        val bridge = FakeEnginePlugin(
+            id = EngineId.SINGBOX,
+            socksPort = 2201,
+            capabilities = standaloneProxyCapabilities().copy(supportsUpstreamSocks = true),
+            readyResult = EnginePlugin.ReadyResult.Timeout("bridge unavailable"),
+        )
+        val fixture = startFixture(
+            source,
+            bridge,
+            settings = SettingsModel(
+                trafficMode = TrafficMode.PROXY,
+                manualEngine = EngineId.BYEDPI,
+                routingConfigJson = "policy",
+            ),
+        )
+
+        fixture.coordinator.run()
+
+        assertEquals(1, source.stopCalls)
+        assertEquals(1, bridge.stopCalls)
+        assertFalse(fixture.tunnelController.state.value is TunnelState.Connected)
+        assertTrue(fixture.stopRequested.get())
+    }
+
+    @Test
+    fun `routing policy rejects a tunnel only source even when bridge exists`() = runTest {
+        val source = FakeEnginePlugin(id = EngineId.BYEDPI, capabilities = tunnelCapabilities())
+        val bridge = FakeEnginePlugin(
+            id = EngineId.SINGBOX,
+            capabilities = standaloneProxyCapabilities().copy(supportsUpstreamSocks = true),
+        )
+        val fixture = startFixture(
+            source,
+            bridge,
+            settings = SettingsModel(
+                trafficMode = TrafficMode.TUN,
+                manualEngine = EngineId.BYEDPI,
+                routingConfigJson = "policy",
+            ),
+        )
+
+        fixture.coordinator.run()
+
+        assertTrue(source.startedConfigs.isEmpty())
+        assertTrue(bridge.startedConfigs.isEmpty())
+        assertTrue(fixture.stopRequested.get())
+    }
+
+    @Test
+    fun `routing policy in tun mode establishes tunnel and watches the bridge`() = runTest {
+        val source = FakeEnginePlugin(
+            id = EngineId.BYEDPI,
+            socksPort = 2200,
+            capabilities = standaloneProxyCapabilities(),
+        )
+        val bridge = FakeEnginePlugin(
+            id = EngineId.SINGBOX,
+            socksPort = 2201,
+            capabilities = standaloneProxyCapabilities().copy(supportsUpstreamSocks = true),
+        )
+        val fixture = startFixture(
+            source,
+            bridge,
+            settings = SettingsModel(
+                trafficMode = TrafficMode.TUN,
+                manualEngine = EngineId.BYEDPI,
+                routingConfigJson = "policy",
+                killswitchEnabled = false,
+            ),
+        )
+        fixture.establishedTunFd()
+        every { fixture.tunnelGateway.start(any()) } returns 0
+
+        fixture.coordinator.run()
+
+        val config = assertIs<EngineConfig.Singbox>(bridge.startedConfigs.single())
+        assertTrue(config.localSocksBridge)
+        assertFalse(config.proxyMode)
+        assertIs<TunnelState.Connected>(fixture.tunnelController.state.value)
+        verify { fixture.engineWatchdog.startRoutedProbeWatchdog(EngineId.BYEDPI, EngineId.SINGBOX) }
+    }
+
+    @Test
     fun `no registered plugins requests stop without probing`() = runTest {
         val fixture = startFixture(
             settings = SettingsModel(
@@ -506,10 +651,9 @@ class StartSequenceCoordinatorExtraTest {
         val regularBuilder = mockk<VpnService.Builder> {
             every { establish() } returns tunFd
         }
-        every { fixture.tunBuilderHelper.buildTunBuilder(any(), any(), any(), any()) } returns lockdownBuilder
         every {
-            fixture.tunBuilderHelper.buildTunBuilder(any(), true, listOf("1.1.1.1"))
-        } returns regularBuilder
+            fixture.tunBuilderHelper.buildTunBuilder(any(), true, listOf("1.1.1.1"), false)
+        } returnsMany listOf(lockdownBuilder, regularBuilder)
         every { fixture.tunnelGateway.start(any()) } returns 0
 
         fixture.coordinator.run()
@@ -541,7 +685,6 @@ class StartSequenceCoordinatorExtraTest {
             every { establish() } returns regularFd
         }
         every { fixture.tunBuilderHelper.buildTunBuilder(any(), false, emptyList(), false) } returns lockdownBuilder
-        every { fixture.tunBuilderHelper.buildTunBuilder(any(), false, emptyList()) } returns regularBuilder
         every { fixture.tunnelGateway.start(any()) } returns 0
 
         fixture.coordinator.run()
@@ -578,7 +721,6 @@ class StartSequenceCoordinatorExtraTest {
             every { establish() } returns finalFd
         }
         every { fixture.tunBuilderHelper.buildTunBuilder(any(), false, emptyList(), false) } returns lockdownBuilder
-        every { fixture.tunBuilderHelper.buildTunBuilder(any(), false, emptyList()) } returns finalBuilder
         every { fixture.tunnelGateway.start(any()) } returns 0
 
         fixture.coordinator.run()

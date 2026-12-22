@@ -178,9 +178,15 @@ internal object InstalledLinuxPolicyTunSmoke {
         check(fakeIp in resolved) { "System resolution did not return the policy DNS answer" }
         requireRoute(dependencies, fakeIp, RoutePlan.SINGBOX_LINUX_INTERFACE)
         println("OZERO_POLICY_DNS_UDP_AND_SYSTEM_OK")
+        println("OZERO_POLICY_IPV4_REQUEST_STARTED")
         check(request(IPV4, SERVICE_PORT) == "policy-ipv4")
+        println("OZERO_POLICY_IPV4_OK")
+        println("OZERO_POLICY_IPV6_REQUEST_STARTED")
         check(request(IPV6, SERVICE_PORT) == "policy-ipv6")
+        println("OZERO_POLICY_IPV6_OK")
+        println("OZERO_POLICY_DOMAIN_REQUEST_STARTED")
         check(request(fakeIp, SERVICE_PORT) == "policy-domain")
+        println("OZERO_POLICY_DOMAIN_OK")
         // The peer has closed its listener before returning the final marker.
         try {
             connect(PEER, PEER_PORT)

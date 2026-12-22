@@ -156,7 +156,7 @@ class StartSequenceCoordinatorContractTest {
         val lockdown = source.substringAfter("private suspend fun establishStartupLockdown(")
             .substringBefore("private suspend fun resolveEnginePicks(")
         assertTrue(
-            lockdown.contains("if (trafficMode == TrafficMode.TUN && killswitch)") &&
+            lockdown.contains("if (trafficMode != TrafficMode.TUN || !killswitch) return true") &&
                 lockdown.contains("state.lockdownStartupFdRef.compareAndSet(null, fd)"),
             "Killswitch ветка обязана сохранять lockdownStartupFdRef.",
         )

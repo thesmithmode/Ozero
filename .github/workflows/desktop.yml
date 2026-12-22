@@ -1636,6 +1636,7 @@ jobs:
       - name: Refresh Debian dependency indexes
         run: timeout 5m sudo apt-get update
       - name: Install Debian package and verify its launcher opens
+        id: installed-deb
         timeout-minutes: 10
         shell: bash
         run: |
@@ -1761,6 +1762,7 @@ jobs:
             exit 1
           ' bash "$launcher"
       - name: Verify installed Debian app connects, routes traffic, and restores the namespace
+        if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 8
         shell: bash
         run: |
@@ -1798,25 +1800,38 @@ jobs:
             echo '::error::Installed Linux VPN launcher exited successfully without completing every lifecycle assertion.'
             exit 1
           fi
+      - name: Verify installed Debian policy routing and DNS in isolated namespaces
+        if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          test -x "$OZERO_INSTALLED_LAUNCHER"
+          smoke_log="$RUNNER_TEMP/installed-linux-policy-tun-smoke.log"
           sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_policy.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee -a "$smoke_log"
           grep -Fqx 'OZERO_INSTALLED_LINUX_POLICY_LAB_OK' "$smoke_log"
       - name: Verify installed Debian helper rollback in an isolated network namespace
+        if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 8
         run: sudo python desktop/tests/smoke_linux_deb_helper_cleanup.py --owner-uid "$(id -u)"
       - name: Verify installed WARP handshake, traffic and reconnect with an isolated local peer
+        if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 6
         run: sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_warp.py --owner-uid "$(id -u)"
       - name: Verify GitHub HTTPS over installed WARP before and after reconnect
         if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
           (github.event_name == 'push' && github.ref == 'refs/heads/PC') ||
           (github.event_name == 'push' && github.ref == 'refs/heads/PC-grok-bot') ||
-          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC')
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
         timeout-minutes: 6
         run: |
           /usr/bin/python3 -I -B -c 'import runpy; runpy.run_path("desktop/tests/smoke_linux_deb_warp_https.py")'
           sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_warp_https.py --owner-uid "$(id -u)"
       - name: Render installed ByeDPI settings in a constrained viewport
+        if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 2
         shell: bash
         run: |
@@ -1872,8 +1887,10 @@ jobs:
             exit 1
           ' bash "$OZERO_INSTALLED_LAUNCHER" "$success_marker" "$failure_marker"
       - name: Stage third-party source directions with Debian package
+        if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         run: install -m 0644 desktop/src/main/resources/THIRD-PARTY-SOURCE.txt desktop/build/compose/binaries/main/deb/THIRD-PARTY-SOURCE.txt
       - name: Verify Telegram WSS underlay against the live service
+        if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 8
         shell: bash
         run: |
@@ -1894,6 +1911,7 @@ jobs:
           fi
 
       - name: Verify Debian upgrade and removal stop active VPN sessions
+        if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 10
         shell: bash
         run: |
@@ -1905,6 +1923,7 @@ jobs:
             --package-file "${packages[0]}"
 
       - name: Purge installed Debian package and verify removal
+        if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 5
         shell: bash
         run: |

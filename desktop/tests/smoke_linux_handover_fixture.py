@@ -22,6 +22,53 @@ IP = "/usr/sbin/ip"
 TABLE = "3022"
 PREF = "8000"
 DEVICE = "foreign0"
+RESTORED_NAME = b"\x07restore\x05ozero\x04test\x00"
+
+
+def restored_dns_answer(query):
+    # Answer only the controlled post-disconnect A question.
+    question = RESTORED_NAME + b"\x00\x01\x00\x01"
+    if len(query) < 12 + len(question) or query[4:6] != b"\x00\x01" or query[12:12 + len(question)] != question:
+        return None
+    return (query[:2] + bytes.fromhex("81800001000100000000") + question
+            + bytes.fromhex("c00c00010001000000000004") + socket.inet_aton("192.0.2.2"))
+
+
+def resolver(uid):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
+        listener.bind(("127.0.0.53", 53))
+        os.setgroups([])
+        os.setgid(pwd.getpwuid(uid).pw_gid)
+        os.setuid(uid)
+        print("ready", flush=True)
+        while True:
+            data, source = listener.recvfrom(4096)
+            state = Path("/run/ozero-policy-lab/simulated-dns-state.json")
+            if not state.exists():
+                answer = restored_dns_answer(data)
+                if answer is not None:
+                    listener.sendto(answer, source)
+                continue
+            # The shim can replace or remove its state while a query is in flight.
+            # Drop that query and let the resolver retry instead of terminating.
+            try:
+                configured = json.loads(state.read_text())
+            except (OSError, ValueError):
+                continue
+            if configured != [policy["TUN"], policy["DNS"]]:
+                continue
+            if not data[12:].startswith(b"\x05ozero\x04test\0"):
+                continue
+            try:
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as upstream:
+                    upstream.settimeout(4)
+                    upstream.connect((policy["DNS"], 53))
+                    upstream.send(data)
+                    answer = upstream.recv(4096)
+                    if answer[:2] == data[:2]:
+                        listener.sendto(answer, source)
+            except OSError:
+                continue
 
 
 def require(condition, message):
@@ -181,7 +228,8 @@ def supervisor(executable):
                 with client:
                     client.settimeout(5)
                     try:
-                        command = client.recv(32)
+                        with client.makefile("rb") as request:
+                            command = request.readline(32)
                         if command == b"connect\n":
                             competitor.connect()
                         elif command == b"disconnect\n":
@@ -203,5 +251,7 @@ if __name__ == "__main__":
         peer(int(sys.argv[2]))
     elif sys.argv[1] == "supervisor":
         supervisor(sys.argv[2])
+    elif sys.argv[1] == "resolver":
+        resolver(int(sys.argv[2]))
     else:
         sys.exit(1)

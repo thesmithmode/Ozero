@@ -71,7 +71,10 @@ internal class MainEngineStarterOwnershipTest : MainOrchestrationFixture() {
                 assertEquals("WARP", activeEngineId)
                 connectionSnapshot = connectionSnapshot.copy(state = State.STARTING)
                 assertEquals("SINGBOX", activeEngineId)
-                proxyConnectionSnapshot = proxyConnectionSnapshot.copy(state = State.STOPPING, engineId = "byedpi-singbox")
+                proxyConnectionSnapshot = proxyConnectionSnapshot.copy(
+                    state = State.STOPPING,
+                    engineId = "byedpi-singbox",
+                )
                 assertEquals("BYEDPI", activeEngineId)
                 proxyConnectionSnapshot = proxyConnectionSnapshot.copy(state = State.STOPPED)
                 connectionSnapshot = connectionSnapshot.copy(state = State.STOPPED)

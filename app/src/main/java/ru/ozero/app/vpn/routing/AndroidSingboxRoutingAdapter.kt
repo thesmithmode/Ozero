@@ -86,7 +86,26 @@ internal fun applyAndroidRouting(
     val route = root.getJSONObject("route")
     val dns = root.getJSONObject("dns")
     val outbounds = root.getJSONArray("outbounds")
+    configureAndroidDns(dns, outbounds, config, compiled.usesDirectDns, compiled.dnsRules, ipv6Enabled)
+    val rules = androidRouteRules(config, compiled.routeRules, ipv6Enabled, outbounds)
+    val usesPackages = config.enabledGroups.any { it.sources.processNames.isNotEmpty() }
+    val resolver = if (ipv6Enabled) TUNNEL_DNS else JSONObject().put("server", TUNNEL_DNS).put("strategy", "ipv4_only")
+    route.put("default_domain_resolver", resolver)
+        .put("find_process", usesPackages)
+        .put("rules", rules)
+        .put("final", compiled.finalTag.takeUnless { it == "block" } ?: PROXY)
+    if (compiled.ruleSets.length() > 0) route.put("rule_set", compiled.ruleSets)
+    return root.toString()
+}
 
+private fun configureAndroidDns(
+    dns: JSONObject,
+    outbounds: JSONArray,
+    config: RoutingConfig,
+    usesDirectDns: Boolean,
+    compiledDnsRules: JSONArray,
+    ipv6Enabled: Boolean,
+) {
     val servers = dns.getJSONArray("servers")
     val existingFinal = dns.optString("final")
     val existingTunnelDns = (0 until servers.length()).map(servers::getJSONObject).firstOrNull {
@@ -100,14 +119,13 @@ internal fun applyAndroidRouting(
         tunnelDns.put("domain_resolver", BOOTSTRAP_DNS)
     }
     servers.put(tunnelDns)
-    val tunnelTag = TUNNEL_DNS
     val fake = JSONObject()
         .put("type", "fakeip")
         .put("tag", FAKE_DNS)
         .put("inet4_range", "198.18.0.0/15")
     if (ipv6Enabled) fake.put("inet6_range", "fc00::/18")
     servers.put(fake)
-    if (compiled.usesDirectDns) {
+    if (usesDirectDns) {
         val directDns = if (config.dnsProvider == DnsProvider.ENGINE) {
             JSONObject(tunnelDns.toString()).put("tag", DIRECT_DNS).apply { remove("detour") }
         } else {
@@ -120,7 +138,7 @@ internal fun applyAndroidRouting(
             if (outbound.optString("tag") == "direct") outbound.put("domain_resolver", DIRECT_DNS)
         }
     }
-    val dnsRules = SingboxPolicyDnsRules.withQueryTypeGuards(compiled.dnsRules, tunnelTag)
+    val dnsRules = SingboxPolicyDnsRules.withQueryTypeGuards(compiledDnsRules, TUNNEL_DNS)
     val guardedDnsRules = if (ipv6Enabled) {
         dnsRules
     } else {
@@ -131,8 +149,16 @@ internal fun applyAndroidRouting(
                 for (index in 0 until dnsRules.length()) result.put(dnsRules.getJSONObject(index))
             }
     }
-    dns.put("rules", guardedDnsRules).put("final", tunnelTag)
+    dns.put("rules", guardedDnsRules).put("final", TUNNEL_DNS)
     if (!ipv6Enabled) dns.put("strategy", "ipv4_only")
+}
+
+private fun androidRouteRules(
+    config: RoutingConfig,
+    routeRules: JSONArray,
+    ipv6Enabled: Boolean,
+    outbounds: JSONArray,
+): JSONArray {
     val rules = JSONArray()
         .put(JSONObject().put("action", "sniff"))
         .put(JSONObject().put("protocol", JSONArray().put("dns")).put("action", "hijack-dns"))
@@ -154,10 +180,10 @@ internal fun applyAndroidRouting(
             group.sources.remoteRuleSets.filter { it.kind == RuleSetKind.IP }.map { it.tag }
     }.toSet()
     var resolved = false
-    for (index in 0 until compiled.routeRules.length()) {
-        val rule = compiled.routeRules.getJSONObject(index)
+    for (index in 0 until routeRules.length()) {
+        val rule = routeRules.getJSONObject(index)
         if (!resolved && needsAddressResolution(rule, ipRuleSets)) {
-            val resolve = JSONObject().put("action", "resolve").put("server", tunnelTag)
+            val resolve = JSONObject().put("action", "resolve").put("server", TUNNEL_DNS)
             if (!ipv6Enabled) resolve.put("strategy", "ipv4_only")
             rules.put(resolve)
             resolved = true
@@ -181,13 +207,7 @@ internal fun applyAndroidRouting(
             outbound.put("domain_resolver", bootstrap)
         }
     }
-    val resolver = if (ipv6Enabled) tunnelTag else JSONObject().put("server", tunnelTag).put("strategy", "ipv4_only")
-    route.put("default_domain_resolver", resolver)
-        .put("find_process", usesPackages)
-        .put("rules", rules)
-        .put("final", compiled.finalTag.takeUnless { it == "block" } ?: PROXY)
-    if (compiled.ruleSets.length() > 0) route.put("rule_set", compiled.ruleSets)
-    return root.toString()
+    return rules
 }
 
 /** FakeIP destinations must be resolved before IP predicates, including the private-network rule. */

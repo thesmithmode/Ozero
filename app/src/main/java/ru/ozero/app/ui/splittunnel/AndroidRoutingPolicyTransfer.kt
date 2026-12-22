@@ -37,7 +37,8 @@ internal sealed interface RoutingImportResult {
 
 /** Parse without retaining or exposing input in diagnostics. */
 internal fun parseAndroidRoutingImport(json: String, sdkInt: Int): RoutingImportResult {
-    if (json.length > RoutingConfigCodec.MAX_JSON_BYTES ||
+    if (
+        json.length > RoutingConfigCodec.MAX_JSON_BYTES ||
         json.toByteArray(Charsets.UTF_8).size > RoutingConfigCodec.MAX_JSON_BYTES
     ) {
         return RoutingImportResult.Rejected(RoutingImportError.TOO_LARGE)
@@ -52,9 +53,10 @@ internal fun parseAndroidRoutingImport(json: String, sdkInt: Int): RoutingImport
         config.groups.forEach { group ->
             validateAndroidGroup(group, sdkInt)
             // Desktop executable names cannot safely be interpreted as Android packages.
-            require(group.sources.processNames.all {
+            val packagesSupported = group.sources.processNames.all {
                 ('.' in it || it == "android") && !it.endsWith(".exe", ignoreCase = true)
-            })
+            }
+            require(packagesSupported)
         }
         RoutingImportResult.Accepted(config)
     } catch (_: IllegalArgumentException) {

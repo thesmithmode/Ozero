@@ -5,10 +5,12 @@ import org.junit.jupiter.api.Test
 import ru.ozero.shared.routing.RoutingConfigCodec
 import ru.ozero.shared.routing.RoutingRuleSetFiles
 import ru.ozero.shared.routingui.DnsProvider
+import ru.ozero.shared.routingui.RemoteRuleSet
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupSources
+import ru.ozero.shared.routingui.RuleSetKind
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
@@ -57,5 +59,31 @@ class AndroidRoutingValidationTest {
         assertFailsWith<IllegalArgumentException> {
             validateAndroidRouting(RoutingConfig(finalAction = RoutingGroupAction.engine("OTHER")), false, 29)
         }
+    }
+
+    @Test
+    fun `a missing set cannot be hidden by another available selector`() {
+        val remote = RemoteRuleSet("missing", "https://example.org/missing.srs", RuleSetKind.DOMAIN)
+        val policy = policy(
+            RoutingGroupSources(domains = listOf("example.org"), remoteRuleSets = listOf(remote)),
+        )
+        val input = """{"route":{},"dns":{"servers":[]},"outbounds":[]}"""
+        assertFailsWith<IllegalArgumentException> {
+            applyAndroidRouting(input, policy, RoutingRuleSetFiles.None, ipv6Enabled = true)
+        }
+        val disabled = policy.copy(groups = policy.groups.map { it.copy(enabled = false) })
+        validateAndroidRouting(disabled, proxyMode = true, sdk = 28)
+    }
+
+    @Test
+    fun `unavailable group engines are rejected before rule compilation`() {
+        val group = RoutingGroup(
+            "foreign", "Foreign", true, RoutingGroupAction.engine("OTHER"),
+            RoutingGroupSources(domains = listOf("example.org")),
+        )
+        assertFailsWith<IllegalArgumentException> {
+            validateAndroidRouting(RoutingConfig(groups = listOf(group)), proxyMode = false, sdk = 35)
+        }
+        validateAndroidRouting(RoutingConfig(groups = listOf(group.copy(enabled = false))), false, 35)
     }
 }

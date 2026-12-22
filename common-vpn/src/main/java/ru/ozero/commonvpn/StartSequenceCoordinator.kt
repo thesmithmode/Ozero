@@ -106,12 +106,13 @@ class StartSequenceCoordinator(
 
         val manualEngine = effectiveSettings.manualEngine
         val picks = resolveEnginePicks(effectiveSettings, trafficMode, manualEngine)
-        if (state.stopping.get()) return
-        if (picks.isEmpty()) {
-            handleNoEnginePicks(manualEngine, effectiveSettings)
-            return
+        if (!state.stopping.get()) {
+            if (picks.isEmpty()) {
+                handleNoEnginePicks(manualEngine, effectiveSettings)
+            } else {
+                startCandidates(picks, manualEngine, effectiveSettings, splitConfig, trafficMode, killswitch)
+            }
         }
-        startCandidates(picks, manualEngine, effectiveSettings, splitConfig, trafficMode, killswitch)
     }
 
     private suspend fun establishStartupLockdown(
@@ -338,7 +339,8 @@ class StartSequenceCoordinator(
                 PersistentLoggers.warn(TAG, "proxy healthMonitor.start threw: ${t.message}")
             }
         deps.engineWatchdog.startHealthKillswitchWatcher(engineId)
-        if (bridged || engineId == EngineId.OPERA || engineId.manualStandaloneOnly || needsRoutedProbe(engineId)) {
+        val needsWatchdog = bridged || engineId == EngineId.OPERA || engineId.manualStandaloneOnly
+        if (needsWatchdog || needsRoutedProbe(engineId)) {
             deps.engineWatchdog.startRoutedProbeWatchdog(engineId, if (bridged) EngineId.SINGBOX else engineId)
         }
         deps.statsLogger.start()
@@ -442,12 +444,10 @@ class StartSequenceCoordinator(
     ): EngineConfig? {
         val plugin = deps.enginePlugins.firstOrNull { it.id == engineId } ?: return null
         val needsBridge = settings.routingConfigJson != null && engineId != EngineId.SINGBOX
-        if (needsBridge && (
-                engineId.manualStandaloneOnly ||
-                    !plugin.capabilities.providesLocalSocksWithoutUpstream ||
-                    deps.enginePlugins.none { it.id == EngineId.SINGBOX }
-            )
-        ) return null
+        val bridgeUnavailable = engineId.manualStandaloneOnly ||
+            !plugin.capabilities.providesLocalSocksWithoutUpstream ||
+            deps.enginePlugins.none { it.id == EngineId.SINGBOX }
+        if (needsBridge && bridgeUnavailable) return null
         return if (trafficMode == TrafficMode.PROXY || needsBridge) {
             plugin.buildProxyConfigAwaitingStorage(settings)
         } else {

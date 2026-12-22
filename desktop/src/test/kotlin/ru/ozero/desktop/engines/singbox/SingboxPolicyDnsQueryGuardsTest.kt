@@ -37,7 +37,9 @@ class SingboxPolicyDnsQueryGuardsTest {
                 for (mutation in 0..2) {
                     val root = JSONObject(source)
                     val rules = root.getJSONObject("route").getJSONArray("rules")
-                    val index = (0 until rules.length()).first { rules.getJSONObject(it).optString("action") == "resolve" }
+                    val index = (0 until rules.length()).first {
+                        rules.getJSONObject(it).optString("action") == "resolve"
+                    }
                     when (mutation) {
                         0 -> rules.remove(index)
                         1 -> rules.getJSONObject(index).put("server", "direct-dns")

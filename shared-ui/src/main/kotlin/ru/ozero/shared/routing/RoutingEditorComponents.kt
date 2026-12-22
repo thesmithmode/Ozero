@@ -179,10 +179,9 @@ fun RoutingGroupEditor(
                 modifier = Modifier.fillMaxWidth().testTag(tags.catalogSearch),
             )
             val matches = RuleSetCatalog.search(catalogQuery)
-            val shown = (
-                matches.filter { it.id in draft.ruleSets } +
-                    matches.filterNot { it.id in draft.ruleSets }
-            ).take(12)
+            val selected = matches.filter { it.id in draft.ruleSets }
+            val unselected = matches.filterNot { it.id in draft.ruleSets }
+            val shown = (selected + unselected).take(12)
             shown.forEach { entry ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(
@@ -206,7 +205,9 @@ fun RoutingGroupEditor(
             RoutingListField("Ключевые слова в домене", draft.domainKeywords) {
                 onDraftChange(draft.copy(domainKeywords = it))
             }
-            RoutingListField("Регулярные выражения", draft.domainRegexes) { onDraftChange(draft.copy(domainRegexes = it)) }
+            RoutingListField("Регулярные выражения", draft.domainRegexes) {
+                onDraftChange(draft.copy(domainRegexes = it))
+            }
             RoutingListField("IP-адреса и подсети", draft.ipCidrs) { onDraftChange(draft.copy(ipCidrs = it)) }
             RoutingListField("Порты (443 или 1000:2000)", draft.ports) { onDraftChange(draft.copy(ports = it)) }
             Text("Сеть")

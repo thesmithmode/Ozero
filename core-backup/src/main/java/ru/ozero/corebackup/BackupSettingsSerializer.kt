@@ -71,6 +71,8 @@ internal object BackupSettingsSerializer {
             gfVpnOptions = s.optString("gfVpnOptions").takeIf { it.isNotEmpty() },
             routingConfigJson = if (s.has("routingConfigJson") && !s.isNull("routingConfigJson")) {
                 s.optString("routingConfigJson")
-            } else null,
+            } else {
+                null
+            },
         )
 }

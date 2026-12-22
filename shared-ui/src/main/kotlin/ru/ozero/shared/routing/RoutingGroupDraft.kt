@@ -97,7 +97,9 @@ data class RoutingGroupDraft(
         } catch (_: java.net.URISyntaxException) {
             return false
         }
-        return uri.host != null && uri.rawUserInfo == null && uri.rawFragment == null &&
+        return uri.host != null &&
+            uri.rawUserInfo == null &&
+            uri.rawFragment == null &&
             (uri.port == -1 || uri.port in 1..65535)
     }
 

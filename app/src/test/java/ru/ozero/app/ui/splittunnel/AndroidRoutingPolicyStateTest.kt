@@ -1,5 +1,6 @@
 package ru.ozero.app.ui.splittunnel
 
+import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -58,5 +59,34 @@ class AndroidRoutingPolicyStateTest {
         for (invalid in listOf(engine, path, uid)) {
             assertThrows(IllegalArgumentException::class.java) { validateAndroidGroup(invalid, 35) }
         }
+    }
+
+    @Test
+    fun `old corrupt and partially valid policies remain unreadable until reset`() {
+        val original = RoutingConfigCodec.toJson(RoutingConfig(groups = listOf(group)))
+        val old = JSONObject(original).put("version", 2).toString()
+        val unknownField = JSONObject(original).put("futureSetting", true).toString()
+        val missingField = JSONObject(original).apply { remove("privateDirect") }.toString()
+        val wrongType = JSONObject(original).apply {
+            getJSONArray("groups").getJSONObject(0).put("enabled", "true")
+        }.toString()
+        val removedEngine = JSONObject(original).apply {
+            getJSONObject("final").put("kind", "ENGINE").put("engineId", "masterdns")
+        }.toString()
+        for (json in listOf("", "{", old, unknownField, missingField, wrongType, removedEngine)) {
+            val state = decodeRoutingPolicy(json)
+            assertTrue(state.loaded)
+            assertNull(state.config)
+            assertTrue(state.error != null)
+        }
+    }
+
+    @Test
+    fun `legacy v3 DNS omission retains engine behavior and group order`() {
+        val config = RoutingConfig(groups = listOf(group, group.copy(id = "blocked")))
+        val json = JSONObject(RoutingConfigCodec.toJson(config)).apply { remove("dnsProvider") }.toString()
+        val state = decodeRoutingPolicy(json)
+        assertEquals(config, state.config)
+        assertNull(state.error)
     }
 }

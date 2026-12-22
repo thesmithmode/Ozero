@@ -79,7 +79,9 @@ object RoutingRulePreview {
         val domainSets = sources.ruleSets.filter { RuleSetCatalog.find(it)?.kind == RuleSetKind.DOMAIN }
         val remoteDomains = sources.remoteRuleSets.filter { it.kind == RuleSetKind.DOMAIN }
         if (sources.ruleSets.isNotEmpty() || sources.remoteRuleSets.isNotEmpty()) {
-            val domainResult = if (domainSets.isEmpty() && remoteDomains.isEmpty()) false else {
+            val domainResult = if (domainSets.isEmpty() && remoteDomains.isEmpty()) {
+                false
+            } else {
                 runCatching {
                     matchRuleSets?.invoke(
                         RoutingGroupSources(ruleSets = domainSets, remoteRuleSets = remoteDomains),

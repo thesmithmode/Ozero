@@ -34,9 +34,10 @@ internal fun desktopRoutingPreviewMessage(
     if (DesktopRoutingValueChecker.isProcess(value)) {
         return routingCheckMessage(checker.check(config, value), config)
     }
-    return when (val result = RoutingRulePreview.check(config, value) { sources, domain ->
+    val result = RoutingRulePreview.check(config, value) { sources, domain ->
         previewRoutingRuleSets(checker, sources, domain)
-    }) {
+    }
+    return when (result) {
         is RoutingRulePreviewResult.Match ->
             routingCheckMessage(RoutingCheckResult(result.group, result.group.action), config)
         is RoutingRulePreviewResult.Default ->

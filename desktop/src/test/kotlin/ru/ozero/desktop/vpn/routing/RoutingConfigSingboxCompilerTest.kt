@@ -62,17 +62,31 @@ class RoutingConfigSingboxCompilerTest {
         assertEquals("block", rules[1].getString("outbound"))
         assertEquals("and", rules[1].getString("mode"))
         assertThrows(IllegalArgumentException::class.java) {
-            RoutingConfigSingboxCompiler.compile(config, engine, files = allFiles, fakeipServerTag = "fake",
-                directDnsServerTag = "direct-dns")
+            RoutingConfigSingboxCompiler.compile(
+                config = config,
+                activeEngine = engine,
+                files = allFiles,
+                fakeipServerTag = "fake",
+                directDnsServerTag = "direct-dns",
+            )
         }
-        val android = RoutingConfigSingboxCompiler.compile(
-            config, engine, files = allFiles, fakeipServerTag = "fake", directDnsServerTag = "direct-dns", android = true,
+        val android = ru.ozero.shared.routing.RoutingConfigSingboxCompiler.compile(
+            config = config,
+            activeEngine = engine,
+            files = allFiles,
+            fakeipServerTag = "fake",
+            directDnsServerTag = "direct-dns",
+            android = true,
         )
         assertTrue(android.routeRules.objects().none { it.optString("action") == "resolve" })
         val privateRules = compile(RoutingConfig(privateDirect = true)).routeRules.objects()
         assertEquals("resolve", privateRules.first().getString("action"))
-        val domainOnly = compile(RoutingConfig(listOf(group.copy(sources = RoutingGroupSources(domains = listOf("a.com")))),
-            privateDirect = false)).routeRules.objects()
+        val domainOnly = compile(
+            RoutingConfig(
+                listOf(group.copy(sources = RoutingGroupSources(domains = listOf("a.com")))),
+                privateDirect = false,
+            ),
+        ).routeRules.objects()
         assertTrue(domainOnly.none { it.optString("action") == "resolve" })
     }
 
@@ -123,7 +137,10 @@ class RoutingConfigSingboxCompilerTest {
         val logical = available.routeRules.getJSONObject(1)
         assertEquals("logical", logical.getString("type"))
         assertEquals("and", logical.getString("mode"))
-        assertEquals(listOf(remote.tag), logical.getJSONArray("rules").getJSONObject(0).getJSONArray("rule_set").toList())
+        assertEquals(
+            listOf(remote.tag),
+            logical.getJSONArray("rules").getJSONObject(0).getJSONArray("rule_set").toList(),
+        )
         assertFalse(available.usesDirectDns)
     }
 
@@ -283,7 +300,9 @@ class RoutingConfigSingboxCompilerTest {
                     false,
                 ),
             )
-        val keys = out.routeRules.objects().drop(1).dropLast(1).map { (it.keySet() - setOf("action", "outbound")).single() }
+        val keys = out.routeRules.objects().drop(1).dropLast(1).map {
+            (it.keySet() - setOf("action", "outbound")).single()
+        }
         assertEquals(
             listOf(
                 "rule_set",
@@ -372,25 +391,40 @@ class RoutingConfigSingboxCompilerTest {
     @Test
     fun `removed and unavailable engines are never replaced with direct routing`() {
         for (id in listOf("masterdns", "MasterDNS", "unknown")) {
-            val group = RoutingGroup("engine", "Engine", true, RoutingGroupAction.engine(id),
-                RoutingGroupSources(domains = listOf("example.com")))
+            val group = RoutingGroup(
+                "engine",
+                "Engine",
+                true,
+                RoutingGroupAction.engine(id),
+                RoutingGroupSources(domains = listOf("example.com")),
+            )
             assertThrows(IllegalArgumentException::class.java) {
                 compile(RoutingConfig(listOf(group), RoutingGroupAction.Direct, false))
             }
         }
         assertThrows(IllegalArgumentException::class.java) {
-            compile(RoutingConfig(finalAction = RoutingGroupAction.engine("masterdns")),
-                engines = mapOf("masterdns" to engine))
+            compile(
+                RoutingConfig(finalAction = RoutingGroupAction.engine("masterdns")),
+                engines = mapOf("masterdns" to engine),
+            )
         }
     }
 
     @Test
     fun `Android uses package names and rejects unsupported selectors`() {
-        val group = RoutingGroup("app", "App", true, RoutingGroupAction.Auto,
-            RoutingGroupSources(processNames = listOf("org.example.app")))
-        fun androidCompile(group: RoutingGroup) = RoutingConfigSingboxCompiler.compile(
-            RoutingConfig(listOf(group), privateDirect = false), engine,
-            fakeipServerTag = "fake", directDnsServerTag = "direct-dns", android = true,
+        val group = RoutingGroup(
+            "app",
+            "App",
+            true,
+            RoutingGroupAction.Auto,
+            RoutingGroupSources(processNames = listOf("org.example.app")),
+        )
+        fun androidCompile(group: RoutingGroup) = ru.ozero.shared.routing.RoutingConfigSingboxCompiler.compile(
+            config = RoutingConfig(listOf(group), privateDirect = false),
+            activeEngine = engine,
+            fakeipServerTag = "fake",
+            directDnsServerTag = "direct-dns",
+            android = true,
         )
         assertTrue(androidCompile(group).routeRules.getJSONObject(0).has("package_name"))
         for (sources in listOf(

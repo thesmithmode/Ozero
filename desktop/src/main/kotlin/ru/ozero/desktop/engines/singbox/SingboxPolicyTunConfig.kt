@@ -85,8 +85,9 @@ internal class SingboxPolicyTunConfig private constructor(
                 target.engineId to
                     DesktopRoutingEngineOutbound(tagsByEngineId.getValue(target.engineId), isBridge = target.isBridge)
             }
-            val usesBridge = activeTarget.isBridge || (config.enabledGroups.map { it.action } + config.finalAction)
-                .any { action -> action.engineId?.let(engineOutbounds::get)?.isBridge == true }
+            val actions = config.enabledGroups.map { it.action } + config.finalAction
+            val usesBridge = activeTarget.isBridge ||
+                actions.any { action -> action.engineId?.let(engineOutbounds::get)?.isBridge == true }
             val realDnsTag = if (usesBridge) RESOLVE_DNS_TAG else ENGINE_DNS_TAG
             val outbounds = targetOutbounds(targets, tagsByEngineId)
             val compiled = RoutingConfigSingboxCompiler.compile(
@@ -535,7 +536,8 @@ internal class SingboxPolicyTunConfig private constructor(
             val dialKey = if (resolveServer.has("bind_interface")) "bind_interface" else "detour"
             val validLegacyDns = resolveServer.keySet() == legacyKeys + dialKey &&
                 resolveServer.optString("type") == "udp" &&
-                isIpv4Literal(dnsServerAddress) && resolveServer.policyInt("server_port") == 53
+                isIpv4Literal(dnsServerAddress) &&
+                resolveServer.policyInt("server_port") == 53
             val validProtectedDoh = DnsProvider.entries.any { it.matchesSingboxServer(resolveServer) }
             require((validLegacyDns || validProtectedDoh) && dns.optString("final") == realDnsTag) {
                 "The policy DNS resolver configuration is invalid."
@@ -546,9 +548,11 @@ internal class SingboxPolicyTunConfig private constructor(
                 val validDirectDoh = DnsProvider.entries.any {
                     it.matchesSingboxServer(resolveServer) && it.matchesSingboxServer(directDns)
                 }
-                val validDirectLegacy = validLegacyDns && directDns.keySet() == legacyKeys &&
+                val validDirectLegacy = validLegacyDns &&
+                    directDns.keySet() == legacyKeys &&
                     directDns.optString("type") == "udp" &&
-                    isIpv4Literal(directDns.optString("server")) && directDns.policyInt("server_port") == 53
+                    isIpv4Literal(directDns.optString("server")) &&
+                    directDns.policyInt("server_port") == 53
                 require(
                     !directDns.has("detour") &&
                         !directDns.has("bind_interface") &&
@@ -812,11 +816,11 @@ private fun hasProtocolMatcher(rule: JSONObject): Boolean {
 private fun policyRuleNeedsIpResolution(rule: JSONObject): Boolean {
     if (rule.has("ip_cidr") || rule.has("ip_is_private")) return true
     val tags = rule.optJSONArray("rule_set")
-    if (tags != null && (0 until tags.length()).any { index ->
-            val tag = tags.optString(index)
-            !tag.startsWith("rs-geosite-") && !tag.startsWith("rs-karing-geosite-")
-        }
-    ) return true
+    val hasIpTags = tags != null && (0 until tags.length()).any { index ->
+        val tag = tags.optString(index)
+        !tag.startsWith("rs-geosite-") && !tag.startsWith("rs-karing-geosite-")
+    }
+    if (hasIpTags) return true
     val children = rule.optJSONArray("rules") ?: return false
     return (0 until children.length()).any { index ->
         children.optJSONObject(index)?.let(::policyRuleNeedsIpResolution) == true
@@ -832,7 +836,8 @@ private fun validatePolicyResolveRules(rules: JSONArray, realDnsTag: String) {
         when (rule.optString("action")) {
             "resolve" -> {
                 require(
-                    !resolved && !seenRoute &&
+                    !resolved &&
+                        !seenRoute &&
                         rule.keys().asSequence().toSet() == setOf("action", "server") &&
                         rule.optString("server") == realDnsTag,
                 ) { "Policy route resolution must use the protected DNS resolver before routing." }

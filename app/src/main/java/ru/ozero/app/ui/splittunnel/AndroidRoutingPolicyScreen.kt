@@ -76,24 +76,18 @@ internal fun AndroidRoutingPolicyScreen(
     val config = state.config
     val enabled = editable && !state.saving && submitted == null
 
-    LaunchedEffect(draft?.original?.id, enabled) {
-        if (draft != null && enabled) {
-            withFrameNanos { }
-            withFrameNanos { }
-            editorRequester.bringIntoView()
-        }
-    }
-
-    LaunchedEffect(state.config, state.saving, state.error) {
-        if (submitted != null && state.config == submitted) {
+    AndroidRoutingEditorEffects(
+        draftId = draft?.original?.id,
+        enabled = enabled,
+        requester = editorRequester,
+        state = state,
+        submitted = submitted,
+        onFinished = { error ->
             submitted = null
-            draft = null
-            draftError = null
-        } else if (submitted != null && !state.saving && state.error != null) {
-            submitted = null
-            draftError = state.error
-        }
-    }
+            draftError = error
+            if (error == null) draft = null
+        },
+    )
 
     Scaffold(
         modifier = Modifier.testTag("android_routing_policy"),
@@ -119,8 +113,12 @@ internal fun AndroidRoutingPolicyScreen(
                 AndroidRoutingDefaults(config, enabled, onChange)
                 RoutingRulePreviewCard(config)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { preset = "russia" }, enabled = enabled) { Text("Россия") }
-                    TextButton(onClick = { preset = "full" }, enabled = enabled) { Text("Весь трафик через VPN") }
+                    TextButton(onClick = { preset = "russia" }, enabled = enabled) {
+                        Text("Россия")
+                    }
+                    TextButton(onClick = { preset = "full" }, enabled = enabled) {
+                        Text("Весь трафик через VPN")
+                    }
                 }
                 AndroidRoutingGroups(
                     config = config,
@@ -132,7 +130,9 @@ internal fun AndroidRoutingPolicyScreen(
                         draftError = null
                     },
                     onRemove = { group ->
-                        if (draft?.original?.id == group.id) draft = null
+                        if (draft?.original?.id == group.id) {
+                            draft = null
+                        }
                         onChange(RoutingGroupOps.remove(config, group.id))
                     },
                 )
@@ -146,7 +146,8 @@ internal fun AndroidRoutingPolicyScreen(
                     modifier = Modifier.testTag("android_routing_add"),
                 ) { Text("Добавить группу") }
 
-                if (enabled) draft?.let { current ->
+                if (enabled && draft != null) {
+                    val current = checkNotNull(draft)
                     AndroidRoutingEditor(
                         current = current,
                         apps = apps,
@@ -161,19 +162,13 @@ internal fun AndroidRoutingPolicyScreen(
                             draftError = null
                         },
                         onSave = {
-                            if (enabled) {
-                                try {
-                                    val next = androidDraftUpdate(config, current, creating)
-                                    if (next == config) {
-                                        draft = null
-                                    } else {
-                                        submitted = next
-                                        onChange(next)
-                                    }
-                                } catch (failure: RoutingDraftFailure) {
-                                    draftError = failure.message
-                                } catch (_: IllegalArgumentException) {
-                                    draftError = "Проверьте поля группы."
+                            saveAndroidDraft(config, current, creating, enabled) { next, error ->
+                                draftError = error
+                                if (next == config) {
+                                    draft = null
+                                } else if (next != null) {
+                                    submitted = next
+                                    onChange(next)
                                 }
                             }
                         },
@@ -200,31 +195,85 @@ internal fun AndroidRoutingPolicyScreen(
         }
     }
     preset?.let { selected ->
-        AlertDialog(
-            onDismissRequest = { preset = null },
-            title = { Text("Заменить группы правил?") },
-            text = {
-                Text(
-                    if (selected == "russia") {
-                        "Группы будут заменены. Трафик вне групп пойдёт напрямую. DNS сохранится."
-                    } else {
-                        "Группы будут удалены. Трафик пойдёт через VPN. DNS сохранится."
-                    },
-                )
+        AndroidPresetDialog(
+            selected = selected,
+            onDismiss = { preset = null },
+            onConfirm = {
+                if (config != null && enabled) {
+                    val next = if (selected == "russia") androidRussiaPreset() else RoutingPresets.fullTunnel()
+                    onChange(next.copy(dnsProvider = config.dnsProvider))
+                    draft = null
+                }
+                preset = null
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (config != null && enabled) {
-                        val next = if (selected == "russia") androidRussiaPreset() else RoutingPresets.fullTunnel()
-                        onChange(next.copy(dnsProvider = config.dnsProvider))
-                        draft = null
-                    }
-                    preset = null
-                }) { Text("Заменить") }
-            },
-            dismissButton = { TextButton(onClick = { preset = null }) { Text("Отмена") } },
         )
     }
+}
+
+@Composable
+private fun AndroidRoutingEditorEffects(
+    draftId: String?,
+    enabled: Boolean,
+    requester: BringIntoViewRequester,
+    state: AndroidRoutingPolicyState,
+    submitted: RoutingConfig?,
+    onFinished: (String?) -> Unit,
+) {
+    LaunchedEffect(draftId, enabled) {
+        if (draftId != null && enabled) {
+            withFrameNanos { }
+            withFrameNanos { }
+            requester.bringIntoView()
+        }
+    }
+    LaunchedEffect(state.config, state.saving, state.error) {
+        if (submitted != null && state.config == submitted) {
+            onFinished(null)
+        } else if (submitted != null && !state.saving && state.error != null) {
+            onFinished(state.error)
+        }
+    }
+}
+
+private fun saveAndroidDraft(
+    config: RoutingConfig,
+    draft: RoutingGroupDraft,
+    creating: Boolean,
+    enabled: Boolean,
+    result: (RoutingConfig?, String?) -> Unit,
+) {
+    if (!enabled) return
+    val next = try {
+        androidDraftUpdate(config, draft, creating)
+    } catch (failure: RoutingDraftFailure) {
+        result(null, failure.message)
+        return
+    } catch (_: IllegalArgumentException) {
+        result(null, "Проверьте поля группы.")
+        return
+    }
+    result(next, null)
+}
+
+@Composable
+private fun AndroidPresetDialog(selected: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Заменить группы правил?") },
+        text = {
+            Text(
+                if (selected == "russia") {
+                    "Группы будут заменены. Трафик вне групп пойдёт напрямую. DNS сохранится."
+                } else {
+                    "Группы будут удалены. Трафик пойдёт через VPN. DNS сохранится."
+                },
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) { Text("Заменить") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)

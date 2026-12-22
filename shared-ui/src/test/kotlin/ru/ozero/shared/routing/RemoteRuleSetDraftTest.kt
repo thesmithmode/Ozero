@@ -61,7 +61,9 @@ class RemoteRuleSetDraftTest {
         val draft = RoutingGroupDraft(group)
         val invalidUrls = listOf(
             "http://example.org/rules.srs", "file:///rules.srs", "https://user:pass@example.org/rules.srs",
-            "https://example.org/rules.srs#fragment", "https://example.org:99999/rules.srs", "https://bad host/rules.srs",
+            "https://example.org/rules.srs#fragment",
+            "https://example.org:99999/rules.srs",
+            "https://bad host/rules.srs",
         )
         for (url in invalidUrls) {
             assertThrows(RoutingDraftFailure::class.java) {

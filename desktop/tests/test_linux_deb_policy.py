@@ -39,6 +39,40 @@ class LinuxPolicyPeerTest(unittest.TestCase):
             with self.subTest(frame=frame), self.assertRaises((RuntimeError, EOFError)):
                 self.peer.read_destination(io.BytesIO(frame))
 
+    def test_dns_relay_accepts_only_unfragmented_queries_to_the_policy_resolver(self):
+        header = bytes.fromhex("00000001010101010035")
+        query = bytes.fromhex("123401000001000000000000") + b"\x05ozero\x04test\x00\x00\x01\x00\x01"
+        answer = self.peer.dns_datagram(header + query)
+        self.assertEqual(answer, header + bytes.fromhex("123481830001000000000000") + query[12:])
+        for packet in (
+            bytes.fromhex("00000101010101010035") + query,  # fragmented
+            bytes.fromhex("00000001080808080035") + query,  # another resolver
+            bytes.fromhex("00000001010101010050") + query,  # another port
+            header + bytes.fromhex("123481800001000000000000") + query[12:],  # response
+            header + query[:-1],  # incomplete question
+        ):
+            with self.subTest(packet=packet), self.assertRaises((RuntimeError, EOFError)):
+                self.peer.dns_datagram(packet)
+
+    def test_udp_associate_is_dispatched_separately_from_connect(self):
+        requester, client = socket.socketpair()
+        globals_ = self.peer.serve_marker.__globals__
+        with requester, client, mock.patch.dict(globals_, serve_dns_association=mock.Mock()) as _:
+            requester.sendall(bytes.fromhex("05010005030001010101010035"))
+            self.assertFalse(self.peer.serve_marker(None, client, {}))
+            association = globals_["serve_dns_association"]
+            association.assert_called_once()
+            self.assertEqual(association.call_args.args[2], 1)
+            self.assertEqual(requester.recv(2), b"\x05\x00")
+
+    def test_udp_association_addresses_are_limited_to_dns_or_unspecified(self):
+        for address in (("1.1.1.1", 53), ("0.0.0.0", 0), ("::", 0)):
+            with self.subTest(address=address):
+                self.peer.require_dns_association_address(*address)
+        for address in (("8.8.8.8", 53), ("0.0.0.0", 53), ("::", 53), ("1.1.1.1", 443)):
+            with self.subTest(address=address), self.assertRaises(RuntimeError):
+                self.peer.require_dns_association_address(*address)
+
     def test_peer_forwards_nothing_and_disables_listener_before_last_marker(self):
         destinations = (
             (b"\x01" + socket.inet_pton(socket.AF_INET, "203.0.113.7"), b"policy-ipv4"),

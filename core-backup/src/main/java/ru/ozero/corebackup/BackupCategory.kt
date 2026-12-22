@@ -11,17 +11,20 @@ enum class BackupCategory {
     MASQUE,
     ;
 
-    fun isPresentIn(data: AppBackupData): Boolean = when (this) {
-        GENERAL_SETTINGS -> data.settings.hasGeneral()
-        DNS_HOSTS -> data.settings.hasDns()
-        BYEDPI -> data.settings.hasByedpi()
-        WARP -> data.warpSlots.isNotEmpty()
-        MASQUE -> data.masque != null
-        URNETWORK -> data.settings.hasUrnPrefs() || data.urnetwork.hasAny()
-        STRATEGY -> data.strategy != null
-        SPLIT_TUNNEL -> data.settings.splitMode != null ||
-            data.settings.routingConfigJson != null || data.splitRules.isNotEmpty()
-    }
+    fun isPresentIn(data: AppBackupData): Boolean =
+        when (this) {
+            GENERAL_SETTINGS -> data.settings.hasGeneral()
+            DNS_HOSTS -> data.settings.hasDns()
+            BYEDPI -> data.settings.hasByedpi()
+            WARP -> data.warpSlots.isNotEmpty()
+            MASQUE -> data.masque != null
+            URNETWORK -> data.settings.hasUrnPrefs() || data.urnetwork.hasAny()
+            STRATEGY -> data.strategy != null
+            SPLIT_TUNNEL ->
+                data.settings.splitMode != null ||
+                    data.settings.routingConfigJson != null ||
+                    data.splitRules.isNotEmpty()
+        }
 
     companion object {
         val ALL: Set<BackupCategory> = values().toSet()

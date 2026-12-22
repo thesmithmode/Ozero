@@ -246,8 +246,11 @@ class AppBackupManager(
         ozeroSettings.edit { prefs ->
             data.settings.splitMode?.let { prefs[SettingsKeys.SPLIT_MODE] = it }
             data.settings.routingConfigJson?.let { json ->
-                if (json.isEmpty()) prefs.remove(SettingsKeys.ROUTING_CONFIG_JSON)
-                else prefs[SettingsKeys.ROUTING_CONFIG_JSON] = json
+                if (json.isEmpty()) {
+                    prefs.remove(SettingsKeys.ROUTING_CONFIG_JSON)
+                } else {
+                    prefs[SettingsKeys.ROUTING_CONFIG_JSON] = json
+                }
             }
         }
     }

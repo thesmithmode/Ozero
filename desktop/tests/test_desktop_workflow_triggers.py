@@ -716,5 +716,28 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             with self.subTest(invariant=invariant):
                 self.assertIn(invariant, smoke)
 
+    def test_installed_deb_independent_smokes_run_after_neighbor_failure(self):
+        job = job_block(".github/workflows/desktop.yml", "linux-deb")
+        steps = job.split("\n      - name: ")
+        self.assertIn("id: installed-deb", job)
+        for name in (
+            "Verify installed Debian app connects, routes traffic, and restores the namespace",
+            "Verify installed Debian policy routing and DNS in isolated namespaces",
+            "Verify installed Debian helper rollback in an isolated network namespace",
+            "Verify installed WARP handshake, traffic and reconnect with an isolated local peer",
+            "Verify GitHub HTTPS over installed WARP before and after reconnect",
+            "Render installed ByeDPI settings in a constrained viewport",
+            "Verify Telegram WSS underlay against the live service",
+            "Verify Debian upgrade and removal stop active VPN sessions",
+            "Purge installed Debian package and verify removal",
+        ):
+            with self.subTest(step=name):
+                matching = [step for step in steps if step.startswith(name + "\n")]
+                self.assertEqual(len(matching), 1)
+                self.assertIn("!cancelled()", matching[0])
+                self.assertIn("steps.installed-deb.outcome == 'success'", matching[0])
+                self.assertNotIn("continue-on-error", matching[0])
+        self.assertEqual(job.count("desktop/tests/smoke_linux_deb_policy.py"), 1)
+
 if __name__ == "__main__":
     unittest.main()

@@ -74,6 +74,29 @@ class AndroidConnectionOwnerTest {
     }
 
     @Test
+    fun `non numeric and malformed endpoints never query ownership`() {
+        for (address in listOf("", "localhost", "127.1", "256.0.0.1", "::gg", "::1%", "::1%bad%scope")) {
+            assertTrue(connectionOwnerPackages(context, connectivity, 6, address, 1, "192.0.2.1", 2).isEmpty())
+            assertTrue(connectionOwnerPackages(context, connectivity, 6, "192.0.2.1", 1, address, 2).isEmpty())
+        }
+        assertTrue(connectionOwnerPackages(context, connectivity, 6, "192.0.2.1", 1, "192.0.2.2", 65536).isEmpty())
+        verify { connectivity wasNot Called }
+    }
+
+    @Test
+    fun `ipv6 socket owner is resolved using numeric endpoints`() {
+        val source = InetSocketAddress("2001:db8::1", 1234)
+        val destination = InetSocketAddress("2001:db8::2", 443)
+        every { connectivity.getConnectionOwnerUid(17, source, destination) } returns 10042
+        every { context.packageManager } returns packages
+        every { packages.getPackagesForUid(10042) } returns arrayOf("org.example.ipv6")
+        assertEquals(
+            listOf("org.example.ipv6"),
+            connectionOwnerPackages(context, connectivity, 17, "2001:db8::1", 1234, "2001:db8::2", 443),
+        )
+    }
+
+    @Test
     fun `vpn ownership denial remains unidentified`() {
         val source = InetSocketAddress("192.0.2.1", 1234)
         val destination = InetSocketAddress("198.51.100.2", 443)
