@@ -185,4 +185,32 @@ class AndroidRoutingTransferComposeTest {
         compose.runOnIdle { config.value = null }
         compose.onNodeWithText("Экспорт").performScrollTo().assertIsNotEnabled()
     }
+
+    @Test
+    fun validImportCanRestoreMissingPolicyAndCancelledWarningDoesNotExposeExport() {
+        val restored = RoutingConfig(dnsProvider = DnsProvider.QUAD9)
+        val config = mutableStateOf<RoutingConfig?>(null)
+        val enabled = mutableStateOf(true)
+        compose.setContent {
+            OzeroTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    AndroidRoutingPolicyTransfer(config.value, enabled.value) { config.value = it }
+                }
+            }
+        }
+        compose.onNodeWithText("Экспорт").assertIsNotEnabled()
+        compose.onNodeWithText("Импорт").performClick()
+        compose.onNodeWithText("Вставьте JSON правил").performTextInput(RoutingConfigCodec.toJson(restored))
+        compose.onNodeWithText("Проверить импорт").performScrollTo().performClick()
+        compose.onNodeWithText("Заменить").performClick()
+        compose.runOnIdle { assertEquals(restored, config.value) }
+        compose.onNodeWithText("Экспорт").performScrollTo().performClick()
+        compose.runOnIdle { enabled.value = false }
+        compose.onNodeWithText("Показать JSON правил?").assertDoesNotExist()
+        compose.runOnIdle { enabled.value = true }
+        compose.onNodeWithText("Скрыть экспорт").assertDoesNotExist()
+        compose.onNodeWithText("Экспорт").performScrollTo().performClick()
+        compose.onNodeWithText("Показать").performClick()
+        compose.onNodeWithText("Скрыть экспорт").performScrollTo().assertExists()
+    }
 }

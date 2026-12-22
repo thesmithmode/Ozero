@@ -33,7 +33,7 @@ STAGES = ("competitor-active", "handover", "traffic-dns-split", "stop-restore",
           "rollback", "takeover", "final-cleanup")
 PHASES = ("isolation", "scripts", "topology", "bundle", "handler", "resolver-setup",
           "addresses", "peer", "supervisor", "resolver", "competitor-start", "competitor-preflight",
-          "application", "cleanup")
+          "application", "cleanup", "teardown")
 ERROR_CODES = ("os", "process", "archive", "missing", "invalid", "runtime", "unexpected")
 APP_ERRORS = ("guard", "runtime", "bundle", "baseline", "start", "traffic", "restore", "rollback", "takeover",
               "traffic-routes", "traffic-ipv6", "traffic-dns", "traffic-proxy", "traffic-split", "traffic-policy",
@@ -51,7 +51,9 @@ HELPER_CODES = ("ROUTE_CONFLICT", "ROUTING_POLICY_UNVERIFIED", "RESOLVER_ACCESS_
                 "DNS_REVERSE_MAPPING_INVALID")
 CLEANUP_CODES = ("fixture-idle", "dns-journal", "dns-state", "tun", "foreign-tun", "reserved-policy",
                  "policy-baseline", "routes-v4", "routes-v6", "routes-v4-missing", "routes-v4-extra",
-                 "routes-v6-missing", "routes-v6-extra", "leases", "resolver-alive", "resolver-forwarded")
+                 "routes-v6-missing", "routes-v6-extra", "leases", "resolver-alive", "resolver-forwarded",
+                 "teardown-disconnect", "teardown-resolver", "teardown-handler",
+                 "teardown-supervisor", "teardown-peer")
 
 
 def report_diagnostics(output):
@@ -147,15 +149,40 @@ def install_handler():
     return handler
 
 
-def start(stack, arguments):
+@contextmanager
+def fixture_stack():
+    with ExitStack() as stack:
+        try:
+            yield stack
+        finally:
+            with phase("teardown"):
+                stack.close()
+
+
+def close_process(process):
+    try:
+        if process.poll() is None:
+            try:
+                process.terminate()
+            except ProcessLookupError:
+                pass
+            try:
+                process.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+                process.wait(timeout=10)
+                raise
+    finally:
+        process.stdout.close()
+
+
+def start(stack, arguments, name):
     process = subprocess.Popen(arguments, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                stderr=subprocess.DEVNULL, text=True)
-    def close():
-        if process.poll() is None:
-            process.terminate()
-            process.wait(timeout=20)
-        process.stdout.close()
-    stack.callback(close)
+    stack.callback(cleanup_check, "teardown-" + name, lambda: close_process(process))
     require(select.select([process.stdout], [], [], 15)[0] and process.stdout.readline() == "ready\n",
             "Local fixture did not become ready")
     return process
@@ -242,19 +269,19 @@ def exercise(uid):
         lab.deb.run_ip(client, "address", "add", "192.0.2.10/32", "dev", "lab0")
         lab.deb.run_ip(peer, "route", "add", "192.0.2.10/32", "dev", "lab1")
     script = str(Path(__file__).with_name("smoke_linux_handover_fixture.py").resolve())
-    with ExitStack() as stack:
+    with fixture_stack() as stack:
         with phase("peer"):
-            start(stack, [*lab.netns(peer), *RUN, script, "peer", str(uid)])
+            start(stack, [*lab.netns(peer), *RUN, script, "peer", str(uid)], "peer")
         with phase("supervisor"):
-            start(stack, [*lab.netns(client), *RUN, script, "supervisor", str(executable)])
+            start(stack, [*lab.netns(client), *RUN, script, "supervisor", str(executable)], "supervisor")
             ui = start(stack, [*lab.netns(client), "/usr/bin/setpriv", "--reuid", str(uid),
-                               "--regid", str(user.pw_gid), "--clear-groups", str(handler)])
+                               "--regid", str(user.pw_gid), "--clear-groups", str(handler)], "handler")
             require(Path(f"/proc/{ui.pid}/exe").resolve() == handler.resolve(), "Unexpected fixture executable")
             require(Path(f"/proc/{ui.pid}").stat().st_uid == uid, "Unexpected fixture owner")
         with phase("resolver"):
             resolver = start(stack, [
                 *lab.netns(client), *RUN, script, "resolver", str(uid),
-            ])
+            ], "resolver")
         policy.wait_ipv6_ready(client)
         policy.wait_ipv6_ready(peer)
         baseline = lab.deb.network_policy_state(client)
@@ -264,7 +291,7 @@ def exercise(uid):
         }
         with phase("competitor-start"):
             control("connect")
-        stack.callback(control, "disconnect")
+        stack.callback(cleanup_check, "teardown-disconnect", lambda: control("disconnect"))
         with phase("competitor-preflight"):
             verified = lab.command(
                 *lab.netns(client), *RUN, "-c",
@@ -358,6 +385,7 @@ def isolated(uid, descriptors):
         for kind, fd in zip(lab.NS_TYPES, descriptors):
             require(os.fstat(fd).st_ino != os.stat("/proc/self/ns/" + kind).st_ino, "Missing private " + kind)
             os.close(fd)
+        lab.reset_child_signals()
         require(socket_names() == {"lo"}, "Unexpected external network interface")
         for line in Path("/proc/self/mountinfo").read_text().splitlines():
             tags = line.split(" - ", 1)[0].split()[6:]
@@ -409,7 +437,7 @@ def main():
             )
             output, _ = process.communicate()
             report_diagnostics(output)
-            if process.returncode != 0 and not output.strip():
+            if process.returncode != 0:
                 print("OZERO_HANDOVER_ERROR isolation process", flush=True)
             observed = report_stages(output)
             status = "passed" if process.returncode == 0 and observed == list(STAGES) else "failed"

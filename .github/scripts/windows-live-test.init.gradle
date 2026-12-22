@@ -1,0 +1,11 @@
+import org.gradle.api.tasks.testing.Test
+
+// A live traffic check must execute even when compilation is restored from cache.
+gradle.rootProject { root ->
+    root.allprojects { project ->
+        project.tasks.withType(Test).configureEach { task ->
+            task.outputs.upToDateWhen { false }
+            task.outputs.doNotCacheIf('Require live Windows traffic') { true }
+        }
+    }
+}

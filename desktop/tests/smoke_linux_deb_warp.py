@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import runpy
 import select
+import signal
 import socket
 import subprocess
 import sys
@@ -34,6 +35,13 @@ NS_TYPES = ("mnt", "net", "pid")
 def require(condition, message):
     if not condition:
         raise RuntimeError(message)
+
+
+def reset_child_signals():
+    # util-linux 2.37 unshare --fork leaves these ignored in its child.
+    # https://github.com/util-linux/util-linux/blob/v2.37.2/sys-utils/unshare.c#L532-L546
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
 
 
 def command(*args, data=None):
@@ -277,6 +285,7 @@ def isolated(uid, descriptors, scenario=exercise):
         require(os.fstat(fd).st_ino != os.stat("/proc/self/ns/" + kind).st_ino,
                 "Failed to isolate " + kind + " namespace")
         os.close(fd)
+    reset_child_signals()
     require(socket.if_nameindex() == [(1, "lo")], "Network namespace is not empty")
     for line in Path("/proc/self/mountinfo").read_text().splitlines():
         tags = line.split(" - ", 1)[0].split()[6:]

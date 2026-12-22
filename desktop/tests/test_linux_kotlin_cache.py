@@ -37,6 +37,18 @@ class LinuxKotlinCacheTest(unittest.TestCase):
         self.assertIn("org.jetbrains.kotlin.gradle.tasks.KotlinCompile", script)
         self.assertIn("tasks.configureEach", script)
 
+    def test_debian_build_caches_compilation_but_packages_in_this_job(self):
+        section = job("desktop", "linux-deb-build")
+        build = section.split("      - name: Build Debian package\n", 1)[1]
+        build = build.split("      - name: Repack Linux package", 1)[0]
+        self.assertIn("packageDistributionForCurrentOS --build-cache", build)
+        self.assertIn("--init-script ../.github/scripts/linux-kotlin-cache.init.gradle", build)
+        self.assertIn("setup-gradle@v4", section)
+        self.assertIn("bash desktop/scripts/package/repack-linux-deb.sh", section)
+        script = INIT.read_text()
+        self.assertIn("else if (!(task instanceof JavaCompile) && !kotlinCompile)", script)
+        self.assertIn("task.outputs.doNotCacheIf('Cache only compilation') { true }", script)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -41,6 +41,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
@@ -400,7 +401,7 @@ class AndroidRoutingPolicyScreenComposeTest {
             RoutingGroupSources(domains = listOf("first.example")),
         )
         val second = first.copy(id = "second", name = "Вторая")
-        val config = mutableStateOf(RoutingConfig(groups = listOf(first, second)))
+        val config = mutableStateOf(RoutingConfig(groups = listOf(first, second), dnsProvider = DnsProvider.QUAD9))
         compose.setContent {
             OzeroTheme {
                 AndroidRoutingPolicyScreen(
@@ -428,10 +429,14 @@ class AndroidRoutingPolicyScreenComposeTest {
         compose.runOnIdle {
             assertTrue(config.value.groups.isNotEmpty())
             assertTrue(config.value.groups.all { it.sources.processNames.isEmpty() })
+            assertEquals(DnsProvider.QUAD9, config.value.dnsProvider)
         }
         compose.onNodeWithText("Весь трафик через VPN").performScrollTo().performClick()
         compose.onNodeWithText("Заменить").performClick()
-        compose.runOnIdle { assertTrue(config.value.groups.isEmpty()) }
+        compose.runOnIdle {
+            assertTrue(config.value.groups.isEmpty())
+            assertEquals(DnsProvider.QUAD9, config.value.dnsProvider)
+        }
     }
 
     @Test

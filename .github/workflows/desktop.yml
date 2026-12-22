@@ -938,9 +938,38 @@ jobs:
           else
             rm -rf desktop/src/main/resources/native .gradle/native-cache-manifest
           fi
+      - name: Fingerprint FPTN Conan staging inputs
+        id: fptn-conan-key
+        run: python .github/scripts/fptn-conan-cache-key.py
+      - name: Look up normalized FPTN Conan dependency cache
+        id: fptn-conan-lookup
+        uses: actions/cache/restore@v6
+        continue-on-error: true
+        with:
+          path: |
+            .gradle/fptn-conan-dependency-cache/conan-cache.tgz
+            .gradle/fptn-conan-dependency-cache/conan-cache.tgz.manifest.json
+          key: ozero-fptn-conan-v2-${{ runner.os }}-${{ runner.arch }}-cmake-4.4.5-conan-2.24.0-ubuntu-22.04-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('desktop/scripts/native/fptn/pins.json', '.github/scripts/fptn-conan-cache-key.py') }}-${{ steps.fptn-conan-key.outputs.fingerprint }}
+          lookup-only: true
+      - name: Restore normalized FPTN Conan dependency cache
+        id: fptn-conan-normalized
+        if: steps.native-cache-validation.outputs.valid != 'true' && steps.fptn-conan-lookup.outputs.cache-hit == 'true'
+        uses: actions/cache/restore@v6
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: 3
+        with:
+          path: |
+            .gradle/fptn-conan-dependency-cache/conan-cache.tgz
+            .gradle/fptn-conan-dependency-cache/conan-cache.tgz.manifest.json
+          key: ozero-fptn-conan-v2-${{ runner.os }}-${{ runner.arch }}-cmake-4.4.5-conan-2.24.0-ubuntu-22.04-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('desktop/scripts/native/fptn/pins.json', '.github/scripts/fptn-conan-cache-key.py') }}-${{ steps.fptn-conan-key.outputs.fingerprint }}
       - name: Restore FPTN Conan dependency cache
         id: fptn-conan-cache
-        if: steps.native-cache-validation.outputs.valid != 'true'
+        if: >-
+          steps.fptn-conan-normalized.outputs.cache-hit != 'true' &&
+          (steps.native-cache-validation.outputs.valid != 'true' ||
+          (steps.fptn-conan-lookup.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/PC'))
         uses: actions/cache/restore@v6
         continue-on-error: true
         timeout-minutes: 5
@@ -954,15 +983,22 @@ jobs:
       - name: Build FPTN Linux runtime
         if: steps.native-cache-validation.outputs.valid != 'true'
         timeout-minutes: 45
-        run: python desktop/scripts/native/fptn/stage.py --target linux-x86_64 --output desktop/src/main/resources/native/fptn/linux-x86_64 --conan-cache .gradle/fptn-conan-dependency-cache/conan-cache.tgz ${{ github.event_name == 'push' && github.ref == 'refs/heads/PC' && steps.fptn-conan-cache.outputs.cache-hit != 'true' && '--save-conan-cache' || '' }}
-      - name: Save FPTN Conan dependency cache
+        run: python desktop/scripts/native/fptn/stage.py --target linux-x86_64 --output desktop/src/main/resources/native/fptn/linux-x86_64 --conan-cache .gradle/fptn-conan-dependency-cache/conan-cache.tgz ${{ github.event_name == 'push' && github.ref == 'refs/heads/PC' && steps.fptn-conan-cache.outputs.cache-hit != 'true' && steps.fptn-conan-normalized.outputs.cache-hit != 'true' && '--save-conan-cache' || '' }}
+      - name: Verify FPTN Conan archive before migration
+        id: fptn-conan-migration-validation
         if: >-
-          !cancelled() &&
-          steps.native-cache-validation.outputs.valid != 'true' &&
-          steps.fptn-conan-cache.outputs.cache-hit != 'true' && github.event_name == 'push' &&
-          github.ref == 'refs/heads/PC' &&
+          !cancelled() && steps.fptn-conan-key.outputs.fingerprint != '' &&
+          steps.fptn-conan-lookup.outputs.cache-hit != 'true' &&
+          github.event_name == 'push' && github.ref == 'refs/heads/PC' &&
           hashFiles('.gradle/fptn-conan-dependency-cache/conan-cache.tgz') != '' &&
           hashFiles('.gradle/fptn-conan-dependency-cache/conan-cache.tgz.manifest.json') != ''
+        continue-on-error: true
+        run: python .github/scripts/fptn-conan-cache-key.py verify
+      - name: Save FPTN Conan dependency cache
+        if: >-
+          !cancelled() && steps.fptn-conan-key.outputs.fingerprint != '' &&
+          steps.fptn-conan-migration-validation.outcome == 'success' &&
+          github.event_name == 'push' && github.ref == 'refs/heads/PC'
         uses: actions/cache/save@v6
         continue-on-error: true
         timeout-minutes: 5
@@ -972,7 +1008,7 @@ jobs:
           path: |
             .gradle/fptn-conan-dependency-cache/conan-cache.tgz
             .gradle/fptn-conan-dependency-cache/conan-cache.tgz.manifest.json
-          key: ozero-fptn-conan-v1-${{ runner.os }}-${{ runner.arch }}-cmake-4.4.5-conan-2.24.0-ubuntu-22.04-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('desktop/scripts/native/fptn/stage.py', 'desktop/scripts/native/fptn/pins.json') }}
+          key: ozero-fptn-conan-v2-${{ runner.os }}-${{ runner.arch }}-cmake-4.4.5-conan-2.24.0-ubuntu-22.04-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('desktop/scripts/native/fptn/pins.json', '.github/scripts/fptn-conan-cache-key.py') }}-${{ steps.fptn-conan-key.outputs.fingerprint }}
       - name: Create Linux FPTN runtime cache manifest
         if: steps.native-cache-validation.outputs.valid != 'true'
         run: python desktop/scripts/native/cache-integrity.py create --root desktop/src/main/resources/native --manifest .gradle/native-cache-manifest
@@ -986,7 +1022,7 @@ jobs:
           FPTN_PRIMARY_HIT: ${{ steps.native-cache.outputs.cache-hit }}
           FPTN_ARTIFACT_RUN_ID: ${{ steps.artifact-cache.outputs.run_id }}
           FPTN_VALID: ${{ steps.native-cache-validation.outputs.valid }}
-          FPTN_CONAN_HIT: ${{ steps.fptn-conan-cache.outputs.cache-hit }}
+          FPTN_CONAN_HIT: ${{ steps.fptn-conan-cache.outputs.cache-hit == 'true' || steps.fptn-conan-normalized.outputs.cache-hit == 'true' }}
         run: python .github/scripts/fptn-runtime-cache.py summary
       - name: Save Linux FPTN runtime cache
         if: steps.native-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
@@ -1336,9 +1372,38 @@ jobs:
           }
           "valid=$($valid.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           exit 0
+      - name: Fingerprint FPTN Conan staging inputs
+        id: fptn-conan-key
+        run: python .github/scripts/fptn-conan-cache-key.py
+      - name: Look up normalized FPTN Conan dependency cache
+        id: fptn-conan-lookup
+        uses: actions/cache/restore@v6
+        continue-on-error: true
+        with:
+          path: |
+            .gradle/fptn-conan-dependency-cache/conan-cache.tgz
+            .gradle/fptn-conan-dependency-cache/conan-cache.tgz.manifest.json
+          key: ozero-fptn-conan-v2-${{ runner.os }}-${{ runner.arch }}-cmake-4.4.5-conan-2.24.0-windows-2022-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('desktop/scripts/native/fptn/pins.json', '.github/scripts/fptn-conan-cache-key.py') }}-${{ steps.fptn-conan-key.outputs.fingerprint }}
+          lookup-only: true
+      - name: Restore normalized FPTN Conan dependency cache
+        id: fptn-conan-normalized
+        if: steps.native-cache-validation.outputs.valid != 'true' && steps.fptn-conan-lookup.outputs.cache-hit == 'true'
+        uses: actions/cache/restore@v6
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: 3
+        with:
+          path: |
+            .gradle/fptn-conan-dependency-cache/conan-cache.tgz
+            .gradle/fptn-conan-dependency-cache/conan-cache.tgz.manifest.json
+          key: ozero-fptn-conan-v2-${{ runner.os }}-${{ runner.arch }}-cmake-4.4.5-conan-2.24.0-windows-2022-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('desktop/scripts/native/fptn/pins.json', '.github/scripts/fptn-conan-cache-key.py') }}-${{ steps.fptn-conan-key.outputs.fingerprint }}
       - name: Restore FPTN Conan dependency cache
         id: fptn-conan-cache
-        if: steps.native-cache-validation.outputs.valid != 'true'
+        if: >-
+          steps.fptn-conan-normalized.outputs.cache-hit != 'true' &&
+          (steps.native-cache-validation.outputs.valid != 'true' ||
+          (steps.fptn-conan-lookup.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/PC'))
         uses: actions/cache/restore@v6
         continue-on-error: true
         timeout-minutes: 5
@@ -1352,15 +1417,22 @@ jobs:
       - name: Build FPTN Windows runtime
         if: steps.native-cache-validation.outputs.valid != 'true'
         timeout-minutes: 70
-        run: python desktop/scripts/native/fptn/stage.py --target windows-x86_64 --output desktop/src/main/resources/native/fptn/windows-x86_64 --conan-cache .gradle/fptn-conan-dependency-cache/conan-cache.tgz ${{ github.event_name == 'push' && github.ref == 'refs/heads/PC' && steps.fptn-conan-cache.outputs.cache-hit != 'true' && '--save-conan-cache' || '' }}
-      - name: Save FPTN Conan dependency cache
+        run: python desktop/scripts/native/fptn/stage.py --target windows-x86_64 --output desktop/src/main/resources/native/fptn/windows-x86_64 --conan-cache .gradle/fptn-conan-dependency-cache/conan-cache.tgz ${{ github.event_name == 'push' && github.ref == 'refs/heads/PC' && steps.fptn-conan-cache.outputs.cache-hit != 'true' && steps.fptn-conan-normalized.outputs.cache-hit != 'true' && '--save-conan-cache' || '' }}
+      - name: Verify FPTN Conan archive before migration
+        id: fptn-conan-migration-validation
         if: >-
-          !cancelled() &&
-          steps.native-cache-validation.outputs.valid != 'true' &&
-          steps.fptn-conan-cache.outputs.cache-hit != 'true' && github.event_name == 'push' &&
-          github.ref == 'refs/heads/PC' &&
+          !cancelled() && steps.fptn-conan-key.outputs.fingerprint != '' &&
+          steps.fptn-conan-lookup.outputs.cache-hit != 'true' &&
+          github.event_name == 'push' && github.ref == 'refs/heads/PC' &&
           hashFiles('.gradle/fptn-conan-dependency-cache/conan-cache.tgz') != '' &&
           hashFiles('.gradle/fptn-conan-dependency-cache/conan-cache.tgz.manifest.json') != ''
+        continue-on-error: true
+        run: python .github/scripts/fptn-conan-cache-key.py verify
+      - name: Save FPTN Conan dependency cache
+        if: >-
+          !cancelled() && steps.fptn-conan-key.outputs.fingerprint != '' &&
+          steps.fptn-conan-migration-validation.outcome == 'success' &&
+          github.event_name == 'push' && github.ref == 'refs/heads/PC'
         uses: actions/cache/save@v6
         continue-on-error: true
         timeout-minutes: 5
@@ -1370,7 +1442,7 @@ jobs:
           path: |
             .gradle/fptn-conan-dependency-cache/conan-cache.tgz
             .gradle/fptn-conan-dependency-cache/conan-cache.tgz.manifest.json
-          key: ozero-fptn-conan-v1-${{ runner.os }}-${{ runner.arch }}-cmake-4.4.5-conan-2.24.0-windows-2022-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('desktop/scripts/native/fptn/stage.py', 'desktop/scripts/native/fptn/pins.json') }}
+          key: ozero-fptn-conan-v2-${{ runner.os }}-${{ runner.arch }}-cmake-4.4.5-conan-2.24.0-windows-2022-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('desktop/scripts/native/fptn/pins.json', '.github/scripts/fptn-conan-cache-key.py') }}-${{ steps.fptn-conan-key.outputs.fingerprint }}
       - name: Create Windows FPTN runtime cache manifest
         if: steps.native-cache-validation.outputs.valid != 'true'
         run: python desktop/scripts/native/cache-integrity.py create --root desktop/src/main/resources/native --manifest .gradle/native-cache-manifest
@@ -1382,7 +1454,7 @@ jobs:
           FPTN_PRIMARY_HIT: ${{ steps.native-cache.outputs.cache-hit }}
           FPTN_ARTIFACT_RUN_ID: ${{ steps.artifact-cache.outputs.run_id }}
           FPTN_VALID: ${{ steps.native-cache-validation.outputs.valid }}
-          FPTN_CONAN_HIT: ${{ steps.fptn-conan-cache.outputs.cache-hit }}
+          FPTN_CONAN_HIT: ${{ steps.fptn-conan-cache.outputs.cache-hit == 'true' || steps.fptn-conan-normalized.outputs.cache-hit == 'true' }}
         run: python .github/scripts/fptn-runtime-cache.py summary
       - name: Save Windows FPTN runtime cache
         if: steps.native-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
@@ -1716,7 +1788,7 @@ jobs:
           env -u DISPLAY -u WAYLAND_DISPLAY GDK_BACKEND=x11 "$RUNNER_TEMP/ozero-auth-agent" || status=$?
           test "$status" -eq 80
       - name: Build Debian package
-        run: bash .github/scripts/gradle-retry.sh ./gradlew -p desktop packageDistributionForCurrentOS
+        run: bash .github/scripts/gradle-retry.sh ./gradlew -p desktop packageDistributionForCurrentOS --build-cache --init-script ../.github/scripts/linux-kotlin-cache.init.gradle
       - name: Repack Linux package with root-owned network helper
         env:
           OZERO_DEB_FAST_COMPRESSION: ${{ inputs.desktop-ref == '' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/PC')) && '1' || '0' }}
@@ -2325,10 +2397,10 @@ jobs:
         run: python desktop/tests/smoke_singbox_bridge_windows.py --singbox desktop/src/main/resources/native/singbox/windows-x86_64/sing-box.exe --wintun desktop/src/main/resources/native/warp/windows-x86_64/wintun.dll
 
   windows-functional-smokes:
-    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')
+    if: always() && !cancelled() && (github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')) && needs.native-windows.result == 'success' && (needs.windows-test-compile.result == 'success' || needs.windows-test-compile.result == 'failure')
     name: Windows functional traffic smokes
     runs-on: windows-2022
-    needs: [native-windows]
+    needs: [native-windows, windows-test-compile]
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -2362,6 +2434,8 @@ jobs:
           foreach ($path in @(
             'desktop/src/main/resources/native/windows-x86_64/hev-socks5-tunnel.exe',
             'desktop/src/main/resources/native/warp/windows-x86_64/wintun.dll',
+            'desktop/src/main/resources/native/tgwss-underlay/windows-x86_64/ozero-tgwss-underlay.exe',
+            'desktop/src/main/resources/native/tgwss-underlay/windows-x86_64/source-manifest.json',
             'desktop/src/main/resources/native/byedpi/windows-x86_64/ciadpi.exe',
             'desktop/src/main/resources/native/singbox/windows-x86_64/sing-box.exe'
           )) {
@@ -2373,14 +2447,39 @@ jobs:
       - name: Verify real Windows Wintun traffic through HEV
         timeout-minutes: 10
         run: python desktop/tests/smoke_linux_tunnel_traffic.py --hev desktop/src/main/resources/native/windows-x86_64/hev-socks5-tunnel.exe
+      - name: Download Windows compilation cache
+        if: needs.windows-test-compile.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        timeout-minutes: 10
+        with:
+          name: desktop-windows-test-compile
+          path: ${{ runner.temp }}/oz-windows-compile/bundle
+      - name: Verify and restore Windows compilation cache
+        if: needs.windows-test-compile.result == 'success'
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'oz-windows-compile'
+          $bundle = Join-Path $root 'bundle'
+          $sha = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $origin = (Get-Content -LiteralPath (Join-Path $bundle 'origin.txt') -Raw).Trim()
+          if ($origin -ne "$env:GITHUB_RUN_ID $sha") { throw 'Windows compilation cache origin mismatch.' }
+          $cache = Join-Path $root 'cache'
+          New-Item -ItemType Directory -Force -Path $cache | Out-Null
+          Copy-Item -Path (Join-Path $bundle 'cache/*') -Destination $cache
       - name: Verify live Windows Telegram WSS underlay and exact WFP kill-switch
         timeout-minutes: 8
         env:
           OZERO_WINDOWS_TGWSS_INTEGRATION: '1'
+          WINDOWS_COMPILE_RESULT: ${{ needs.windows-test-compile.result }}
         shell: pwsh
         run: |
+          if ($env:WINDOWS_COMPILE_RESULT -ne 'success') { throw 'Windows test compilation failed; live traffic test cannot run.' }
           $log = Join-Path $env:RUNNER_TEMP 'ozero-tgwss-windows-live-test.log'
-          bash .github/scripts/gradle-retry.sh cmd.exe /c gradlew.bat -p desktop test --tests ru.ozero.desktop.vpn.windows.WindowsTelegramUnderlayLiveTest --project-prop 'kotlin.compiler.execution.strategy=in-process' 2>&1 | Tee-Object -FilePath $log
+          $results = 'desktop/build/test-results/test'
+          if (Test-Path -LiteralPath $results) { Remove-Item -LiteralPath $results -Recurse -Force }
+          $env:MSYS_NO_PATHCONV = '1'
+          bash .github/scripts/gradle-retry.sh cmd.exe /d /c gradlew.bat -p desktop test --tests ru.ozero.desktop.vpn.windows.WindowsTelegramUnderlayLiveTest --no-daemon --build-cache --init-script ../.github/scripts/windows-shared-cache.init.gradle --init-script ../.github/scripts/windows-live-test.init.gradle --project-prop 'kotlin.compiler.execution.strategy=in-process' --console=plain 2>&1 | Tee-Object -FilePath $log
           $gradleExit = $LASTEXITCODE
           if ($gradleExit -ne 0) {
             $tail = (Get-Content -LiteralPath $log -Tail 100) -join "`n"
@@ -2389,6 +2488,11 @@ jobs:
             Write-Output "::error title=Windows TGWSS live test failure::$escaped"
             exit $gradleExit
           }
+          if (-not (Select-String -LiteralPath $log -Pattern '^BUILD SUCCESSFUL in ' -Quiet)) {
+            throw 'Gradle did not report a successful Windows live test.'
+          }
+          python .github/scripts/verify-windows-live-test.py "$results/TEST-ru.ozero.desktop.vpn.windows.WindowsTelegramUnderlayLiveTest.xml"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   windows-test-compile:
     if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')
@@ -2441,7 +2545,7 @@ jobs:
   windows-tests:
     name: Windows desktop tests (${{ matrix.shard }})
     runs-on: windows-2022
-    needs: [native-windows, native-windows-fptn, windows-test-compile]
+    needs: [native-windows, windows-test-compile]
     strategy:
       fail-fast: false
       matrix:
@@ -2488,7 +2592,7 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         timeout-minutes: 10
         with:
-          pattern: native-windows-*
+          pattern: 'native-windows-{hev,warp,tgwss-underlay,masque,singbox,byedpi,opera,urnetwork-sdk}'
           path: desktop/src/main/resources/native
           merge-multiple: true
       - name: Run Windows desktop test shard

@@ -418,6 +418,7 @@ def isolated(uid, launcher, descriptors, groups=False):
     for kind, fd in zip(lab.NS_TYPES, descriptors):
         require(os.fstat(fd).st_ino != os.stat("/proc/self/ns/" + kind).st_ino, "Missing private " + kind)
         os.close(fd)
+    lab.reset_child_signals()
     require(socket.if_nameindex() == [(1, "lo")], "Unexpected external network interface")
     for line in Path("/proc/self/mountinfo").read_text().splitlines():
         tags = line.split(" - ", 1)[0].split()[6:]

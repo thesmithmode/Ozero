@@ -389,6 +389,14 @@ jobs:
           ls -la singbox-core/libs/
           find singbox-core/src/main/jniLibs -type f 2>/dev/null || echo "no jniLibs"
 
+      - name: Cache MASQUE Go compilation and modules
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: masque-go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/actions/build-masque/action.yml', 'scripts/build-masque-binary.sh', 'scripts/patch-masque-upstream.py') }}
+
       - name: Build MASQUE native transport
         uses: ./.github/actions/build-masque
 

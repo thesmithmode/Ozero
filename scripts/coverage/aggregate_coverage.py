@@ -511,6 +511,23 @@ def shared_ui_classes(reports: list[Path], sources: dict[str, Path]) -> set[str]
     return result
 
 
+def verify_shared_routing_sources(reports: list[tuple[str, Path]], sources: dict[str, Path], missing: list[str]) -> None:
+    expected = {key for key, path in sources.items()
+                if "shared-routing-ui" in path.parts and "commonMain" in path.parts and has_executable_body(path)}
+    for platform in ("android", "desktop"):
+        present = set()
+        for group, report in reports:
+            if group != platform:
+                continue
+            for package in ET.parse(report).getroot().findall(".//package"):
+                for source in package.findall("sourcefile"):
+                    if source.find("line") is not None:
+                        present.add((package.get("name", "") + "/" + source.attrib["name"]).lstrip("/"))
+        absent = sorted(expected - present)
+        if absent:
+            missing.append(f"JaCoCo {platform}: missing shared routing UI sources: {absent[:10]}")
+
+
 def stage_shared_ui(root: Path, names: set[str], hits: dict[str, set[str]],
                     platform: str, destination: Path, missing: list[str]) -> None:
     roots = [
@@ -613,6 +630,7 @@ def verify_variant_methods(
     execution: Path, work: Path, missing: list[str],
 ) -> None:
     inventories = {}
+    routing_ui_variants = set()
     for index in range(max(map(len, duplicates.values()), default=0)):
         directory = work / f"variant-{index}"
         for relative, variants in duplicates.items():
@@ -630,21 +648,31 @@ def verify_variant_methods(
             if source not in sources:
                 continue
             relative = Path(name + ".class")
+            if "shared-routing-ui" in sources[source].parts:
+                routing_ui_variants.add(relative)
             if relative not in duplicates:
                 missing.append(f"JaCoCo variant class has unexpected internal name: {name}")
                 continue
             inventories.setdefault(relative, {})[index] = {(key, total) for key, (_, total) in method_metrics(cls)}
     for relative, variants in inventories.items():
-        first = variants.get(0, set())
-        for index in range(1, len(duplicates[relative])):
-            mismatch = first ^ variants.get(index, set())
-            if mismatch:
-                detail = min(map(str, mismatch))
-                missing.append(f"JaCoCo inconsistent production methods across variants: {detail}")
+        paths = duplicates[relative]
+        for first in range(len(paths)):
+            for second in range(first + 1, len(paths)):
+                platforms = [{part for part in path.parts if part in {"coverage-android", "coverage-desktop"}}
+                             for path in (paths[first], paths[second])]
+                if relative in routing_ui_variants and platforms in (
+                    [{"coverage-android"}, {"coverage-desktop"}],
+                    [{"coverage-desktop"}, {"coverage-android"}],
+                ):
+                    continue
+                mismatch = variants.get(first, set()) ^ variants.get(second, set())
+                if mismatch:
+                    detail = min(map(str, mismatch))
+                    missing.append(f"JaCoCo inconsistent production methods across variants: {detail}")
 
 
 def is_shared_ui(source: Path) -> bool:
-    return "shared-ui" in source.parts
+    return bool({"shared-ui", "shared-routing-ui"}.intersection(source.parts))
 
 
 def additional_production_classes(
@@ -1067,6 +1095,7 @@ def main() -> int:
     platform_hits = {"android": defaultdict(set), "desktop": defaultdict(set)}
     raw = defaultdict(set)
     sources = production_sources(repo, missing)
+    verify_shared_routing_sources(reports, sources, missing)
     measured_classes = set().union(*grouped_classes.values())
     if android_exec is not None:
         additional = additional_production_classes(

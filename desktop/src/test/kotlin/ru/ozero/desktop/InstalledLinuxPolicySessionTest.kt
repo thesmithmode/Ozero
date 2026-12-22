@@ -30,17 +30,48 @@ class InstalledLinuxPolicySessionTest {
             InstalledLinuxIpv6BlockSmoke.udpProbe { error("invalid witness") }
         }
     }
+
+    @Test
+    fun `group preflight accepts the exact default route with a newline and rejects other routes`() {
+        val lab = Lab().apply { defaultRoute = "default via 192.0.2.2 dev lab0\n" }
+        InstalledLinuxPolicyTunSmoke.requireLabNetwork(lab, physicalDefault = true)
+        assertEquals(listOf(peer, ipv4, dns, ipv6), lab.routes)
+
+        val invalidRoutes =
+            listOf(
+                "",
+                "default via 192.0.2.3 dev lab0\n",
+                "default via 192.0.2.2 dev lab0\ndefault via 192.0.2.3 dev lab0\n",
+            )
+        for (route in invalidRoutes) {
+            lab.defaultRoute = route
+            assertThrows(IllegalStateException::class.java) {
+                InstalledLinuxPolicyTunSmoke.requireLabNetwork(lab, physicalDefault = true)
+            }
+        }
+        lab.defaultRoute = "default via 192.0.2.2 dev lab0\n"
+        lab.existingRoute = ipv6
+        assertThrows(IllegalStateException::class.java) {
+            InstalledLinuxPolicyTunSmoke.requireLabNetwork(lab, physicalDefault = true)
+        }
+    }
+
     @Test
     fun `preflight requires the lab subnet and rejects pre-existing routes to every test destination`() {
         val lab = Lab()
         InstalledLinuxPolicyTunSmoke.requireLabNetwork(lab)
-        assertEquals(listOf(peer, ipv4, ipv6, dns), lab.routes)
+        assertEquals(listOf(peer, ipv4, dns, ipv6), lab.routes)
         for (destination in listOf(ipv4, ipv6, dns)) {
             val routed = Lab().apply { existingRoute = destination }
             val failure = assertThrows(IllegalStateException::class.java) {
                 InstalledLinuxPolicyTunSmoke.requireLabNetwork(routed)
             }
-            assertEquals("Unexpected pre-existing route to $destination", failure.message)
+            val expected = if (destination == ipv6) {
+                "Unexpected pre-existing IPv6 route"
+            } else {
+                "Unexpected pre-existing route to $destination"
+            }
+            assertEquals(expected, failure.message)
         }
         lab.address = "inet 192.0.2.1/32 "
         assertThrows(IllegalStateException::class.java) { InstalledLinuxPolicyTunSmoke.requireLabNetwork(lab) }
@@ -114,7 +145,7 @@ class InstalledLinuxPolicySessionTest {
                 assertEquals(authorized, available)
                 assertEquals(1, lab.authorizationChecks)
                 assertEquals(5, lab.snapshots.size)
-                assertEquals(listOf(peer, ipv4, ipv6, dns), lab.routes)
+                assertEquals(listOf(peer, ipv4, dns, ipv6), lab.routes)
                 helper
             }
             assertEquals(listOf(10L), helper.waits)
@@ -171,6 +202,8 @@ class InstalledLinuxPolicySessionTest {
         override val helperAvailable = true
         var address = "inet 192.0.2.1/30 "
         var existingRoute: String? = null
+        var defaultRoute = ""
+        var ipv6Available = false
         val routes = mutableListOf<String>()
         val requests = mutableListOf<String>()
 
@@ -188,7 +221,7 @@ class InstalledLinuxPolicySessionTest {
             if (args == listOf("-4", "route", "show", "default") ||
                 args == listOf("-6", "route", "show", "default")
             ) {
-                return CommandResult(0, "")
+                return CommandResult(0, defaultRoute)
             }
             val destination = args.last()
             routes += destination
@@ -196,7 +229,14 @@ class InstalledLinuxPolicySessionTest {
                 return CommandResult(if (destination == existingRoute) 0 else 2, "")
             }
             assertEquals(listOf(if (':' in destination) "-6" else "-4", "route", "get", destination), args)
-            val device = if (destination == peer) "lab0" else RoutePlan.SINGBOX_LINUX_INTERFACE
+            if (destination == ipv6 && !ipv6Available) {
+                return CommandResult(if (destination == existingRoute) 0 else 2, "")
+            }
+            val device = if (destination == peer || defaultRoute.isNotBlank()) {
+                "lab0"
+            } else {
+                RoutePlan.SINGBOX_LINUX_INTERFACE
+            }
             return CommandResult(0, "$destination dev $device")
         }
 
@@ -205,31 +245,34 @@ class InstalledLinuxPolicySessionTest {
             badMarker: String? = null,
             connect: () -> Unit = { throw ConnectException() },
             stillAvailable: Boolean = false,
-        ) = InstalledLinuxPolicyTunSmoke.verifySession(
-            this,
-            query = { fakeIp },
-            resolve = {
-                assertEquals("ozero.test", it)
-                listOf(answer)
-            },
-            request = { destination, port ->
-                assertEquals(18_080, port)
-                requests += destination
-                when {
-                    requests.size == 4 && !stillAvailable -> throw ConnectException()
-                    destination == badMarker -> "unexpected"
-                    destination == ipv4 -> "policy-ipv4"
-                    destination == ipv6 -> "policy-ipv6"
-                    destination == fakeIp -> "policy-domain"
-                    else -> error("Unexpected target")
-                }
-            },
-            connect = { destination, port ->
-                assertEquals(peer, destination)
-                assertEquals(1081, port)
-                connect()
-            },
-        )
+        ) {
+            ipv6Available = true
+            InstalledLinuxPolicyTunSmoke.verifySession(
+                this,
+                query = { fakeIp },
+                resolve = {
+                    assertEquals("ozero.test", it)
+                    listOf(answer)
+                },
+                request = { destination, port ->
+                    assertEquals(18_080, port)
+                    requests += destination
+                    when {
+                        requests.size == 4 && !stillAvailable -> throw ConnectException()
+                        destination == badMarker -> "unexpected"
+                        destination == ipv4 -> "policy-ipv4"
+                        destination == ipv6 -> "policy-ipv6"
+                        destination == fakeIp -> "policy-domain"
+                        else -> error("Unexpected target")
+                    }
+                },
+                connect = { destination, port ->
+                    assertEquals(peer, destination)
+                    assertEquals(1081, port)
+                    connect()
+                },
+            )
+        }
 
         override fun pkexecAuthorizationAvailable(): Boolean {
             authorizationChecks++

@@ -46,17 +46,17 @@ class WindowsTelegramUnderlayLiveTest {
 
         val block = WindowsEgressGuard.installDifferentialBlockForTest(remote.hostAddress)
         val permitKeys = CopyOnWriteArrayList<String>()
-        val relay = WindowsTelegramUnderlayRelay(
-            currentUnderlayInterfaceIndex = { interfaceIndex },
-            installFlowPermit = { flow ->
-                WindowsEgressGuard.permitUnderlayFlowForTest(flow).also { permitKeys += it.filterKey }
-            },
-        )
         var session: WindowsTelegramUnderlayRelay.Session? = null
         var client: OkHttpClient? = null
         var webSocket: WebSocket? = null
         var blockClosed = false
         try {
+            val relay = WindowsTelegramUnderlayRelay(
+                currentUnderlayInterfaceIndex = { interfaceIndex },
+                installFlowPermit = { flow ->
+                    WindowsEgressGuard.permitUnderlayFlowForTest(flow).also { permitKeys += it.filterKey }
+                },
+            )
             Socket().use { unpermitted ->
                 assertThrowsIo { unpermitted.connect(java.net.InetSocketAddress(remote, WSS_PORT), 3_000) }
             }
@@ -108,8 +108,10 @@ class WindowsTelegramUnderlayLiveTest {
             failed.get()?.let { throw AssertionError("Telegram WSS failed through its scoped WFP permit", it) }
             assertEquals(101, status.get())
             assertEquals("binary", negotiatedProtocol.get())
+            assertTrue(permitKeys.isNotEmpty(), "Telegram WSS opened without a scoped WFP permit")
             assertTrue(webSocket.close(1000, null))
             assertTrue(closed.await(10, TimeUnit.SECONDS), "Telegram WSS socket did not close")
+            failed.get()?.let { throw AssertionError("Telegram WSS failed while closing", it) }
         } finally {
             webSocket?.cancel()
             client?.dispatcher?.cancelAll()

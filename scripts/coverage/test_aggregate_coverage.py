@@ -490,6 +490,68 @@ class AggregateTest(unittest.TestCase):
         self.assertEqual(set(lines), {("android/pkg/Foo.kt", 1), ("desktop/pkg/Foo.kt", 1)})
         self.assertEqual(sum(total for values in branches.values() for _, total in values), 4)
 
+    def test_shared_routing_ui_uses_platform_reports_and_retains_all_branches(self):
+        report = self.root / "routing.xml"
+        report.write_text('<report><package name="pkg"><class name="pkg/Route" sourcefilename="Route.kt"/>'
+                          '<sourcefile name="Route.kt"><line nr="4" ci="1" cb="1" mb="2"/></sourcefile>'
+                          '</package></report>')
+        sources = {"pkg/Route.kt": Path("shared-routing-ui/src/commonMain/kotlin/Route.kt")}
+        self.assertEqual(coverage.shared_ui_classes([report], sources), {"pkg/Route"})
+        lines, branches = defaultdict(list), defaultdict(list)
+        for platform in ("android", "desktop"):
+            filtered = coverage.filter_jacoco_sources(report, sources, True, self.root / f"{platform}.xml")
+            coverage.add_jacoco_lines(filtered, lines, branches, namespace=platform)
+        self.assertEqual(set(lines), {("android/pkg/Route.kt", 4), ("desktop/pkg/Route.kt", 4)})
+        self.assertEqual(sum(total for values in branches.values() for _, total in values), 6)
+        empty = self.root / "empty.xml"
+        empty.write_text("<report/>")
+        missing = []
+        coverage.verify_jacoco_reports([report], empty, missing)
+        self.assertTrue(any("inconsistent" in issue for issue in missing))
+
+    def test_shared_routing_requires_executable_sources_from_both_platforms(self):
+        source = self.root / "shared-routing-ui/src/commonMain/kotlin/Route.kt"
+        source.parent.mkdir(parents=True)
+        source.write_text("package pkg\nfun route() = 1\n")
+        report = self.root / "routing.xml"
+        report.write_text('<report><package name="pkg"><sourcefile name="Route.kt">'
+                          '<line nr="2" ci="1" cb="0" mb="0"/></sourcefile></package></report>')
+        missing = []
+        sources = {"pkg/Route.kt": source}
+        coverage.verify_shared_routing_sources([("android", report)], sources, missing)
+        self.assertEqual(len(missing), 1)
+        self.assertIn("desktop", missing[0])
+        missing.clear()
+        coverage.verify_shared_routing_sources([("android", report), ("desktop", report)], sources, missing)
+        self.assertFalse(missing)
+
+    @patch.object(coverage, "create_merged_jacoco_report")
+    def test_shared_routing_variants_still_compare_methods_within_each_platform(self, create_report):
+        relative = Path("pkg/Route.class")
+        paths = []
+        for platform, module in (("android", "first"), ("desktop", "only"), ("android", "second")):
+            path = self.root / f"coverage-{platform}/{module}" / relative
+            path.parent.mkdir(parents=True)
+            path.write_bytes(module.encode())
+            paths.append(path)
+
+        def report(_cli, _execution, _directory, _sources, destination, _missing):
+            index = int(destination.stem.rsplit("-", 1)[1])
+            method = ("first", "desktop", "second")[index]
+            destination.write_text('<report><package name="pkg"><class name="pkg/Route" sourcefilename="Route.kt">'
+                                   f'<method name="{method}" desc="()V" line="4">'
+                                   '<counter type="LINE" covered="0" missed="1"/></method>'
+                                   '</class></package></report>')
+            return destination
+
+        create_report.side_effect = report
+        sources = {"pkg/Route.kt": Path("shared-routing-ui/src/commonMain/kotlin/Route.kt")}
+        missing = []
+        coverage.verify_variant_methods({relative: paths[:2]}, sources, Path("cli"), Path("exec"), self.root, missing)
+        self.assertFalse(missing)
+        coverage.verify_variant_methods({relative: paths}, sources, Path("cli"), Path("exec"), self.root, missing)
+        self.assertTrue(any("inconsistent production methods" in issue for issue in missing))
+
     @patch.object(coverage, "run_cli")
     def test_jacoco_checks_raw_production_hits_per_platform(self, cli):
         cli.side_effect = [

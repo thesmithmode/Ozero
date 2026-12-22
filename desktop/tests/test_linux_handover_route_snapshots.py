@@ -2,6 +2,7 @@ import contextlib
 import importlib.util
 import io
 from pathlib import Path
+import runpy
 import subprocess
 import tempfile
 import unittest
@@ -20,6 +21,81 @@ FIXTURE_SPEC.loader.exec_module(fixture)
 
 
 class HandoverRouteSnapshotTest(unittest.TestCase):
+    def test_isolated_labs_reset_inherited_signals_before_starting_children(self):
+        ipv6 = runpy.run_path(str(SCRIPT.with_name("smoke_linux_deb_ipv6_block.py")))
+        descriptors = list(range(len(handover.lab.NS_TYPES)))
+        scenarios = (
+            (handover.isolated, (1000, descriptors)),
+            (handover.lab.isolated, (1000, descriptors)),
+            (handover.policy.isolated, (1000, "launcher", descriptors)),
+            (ipv6["isolated"], (1000, "launcher", descriptors)),
+        )
+        expected = [mock.call(handover.signal.SIGTERM, handover.signal.SIG_DFL),
+                    mock.call(handover.signal.SIGINT, handover.signal.SIG_DFL)]
+        for isolated, args in scenarios:
+            with self.subTest(scenario=isolated.__module__), \
+                    mock.patch.object(handover.os, "getpid", return_value=2), \
+                    mock.patch.object(handover.signal, "signal") as reset, \
+                    self.assertRaises(RuntimeError):
+                isolated(*args)
+            reset.assert_not_called()
+            with self.subTest(scenario=isolated.__module__), \
+                    mock.patch.object(handover.os, "getpid", return_value=1), \
+                    mock.patch.object(handover.signal, "signal") as reset, \
+                    mock.patch.object(handover.os, "fstat", return_value=mock.Mock(st_ino=1)), \
+                    mock.patch.object(handover.os, "stat", return_value=mock.Mock(st_ino=1)), \
+                    self.assertRaises(RuntimeError):
+                isolated(*args)
+            reset.assert_not_called()
+            with self.subTest(scenario=isolated.__module__), \
+                    mock.patch.object(handover.os, "getpid", return_value=1), \
+                    mock.patch.object(handover.signal, "signal") as reset, \
+                    mock.patch.object(handover.os, "fstat", return_value=mock.Mock(st_ino=1)), \
+                    mock.patch.object(handover.os, "stat", return_value=mock.Mock(st_ino=2)), \
+                    mock.patch.object(handover.os, "close"), \
+                    mock.patch.object(handover.socket, "if_nameindex", side_effect=RuntimeError("stop")), \
+                    self.assertRaisesRegex(RuntimeError, "stop"):
+                isolated(*args)
+            self.assertEqual(expected, reset.call_args_list)
+
+    def test_teardown_timeout_kills_process_reports_fixed_code_and_continues(self):
+        output = io.StringIO()
+        process = mock.Mock()
+        process.poll.return_value = None
+        process.wait.side_effect = [subprocess.TimeoutExpired("private-address", 20), 0]
+        completed = []
+        with contextlib.redirect_stdout(output), self.assertRaises(subprocess.TimeoutExpired):
+            with handover.fixture_stack() as stack:
+                stack.callback(completed.append, "peer")
+                stack.callback(handover.cleanup_check, "teardown-handler", lambda: handover.close_process(process))
+        process.terminate.assert_called_once()
+        process.kill.assert_called_once()
+        process.stdout.close.assert_called_once()
+        self.assertEqual(["peer"], completed)
+        self.assertEqual(
+            "OZERO_HANDOVER_CLEANUP teardown-handler\nOZERO_HANDOVER_ERROR teardown process\n",
+            output.getvalue(),
+        )
+        forwarded = io.StringIO()
+        with contextlib.redirect_stdout(forwarded):
+            handover.report_diagnostics(output.getvalue() + "OZERO_HANDOVER_CLEANUP private-address\n")
+        self.assertEqual(output.getvalue(), forwarded.getvalue())
+
+    def test_teardown_handles_process_exit_race_and_closes_pipe(self):
+        process = mock.Mock()
+        process.poll.return_value = None
+        process.terminate.side_effect = ProcessLookupError()
+        handover.close_process(process)
+        process.wait.assert_called_once_with(timeout=20)
+        process.stdout.close.assert_called_once()
+
+    def test_failure_in_body_does_not_claim_teardown_failed(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), self.assertRaises(RuntimeError):
+            with handover.fixture_stack():
+                raise RuntimeError("private-address")
+        self.assertEqual("", output.getvalue())
+
     def test_handler_build_failure_cannot_leave_a_script_fallback(self):
         with tempfile.TemporaryDirectory() as temporary, \
                 mock.patch.object(handover, "ROOT", Path(temporary)), \
