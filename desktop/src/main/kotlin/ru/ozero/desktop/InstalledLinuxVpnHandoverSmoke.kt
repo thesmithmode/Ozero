@@ -235,22 +235,51 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
     private suspend fun startOzero() {
         var success = false
         var cleanupComplete = false
+        var engineInvoked = false
         try {
-            val result = startWithKaringHandover(
-                consent = true, systemVpn = true, engineId = "singbox",
-                handover = ports.handover, start = ports::connect,
-            )
+            val result = try {
+                startWithKaringHandover(
+                    consent = true, systemVpn = true, engineId = "singbox",
+                    handover = ports.handover,
+                ) {
+                    engineInvoked = true
+                    ports.connect()
+                }
+            } catch (failure: Exception) {
+                val detail = if (engineInvoked) "start-engine-exception" else "start-handover-exception"
+                println("OZERO_HANDOVER_DETAIL $detail")
+                System.out.flush()
+                throw failure
+            }
             success = result == DesktopEngineStartOutcome.Started
             if (success) {
                 running = true
                 restoreNeeded = true
             }
             cleanupComplete = (result as? DesktopEngineStartOutcome.Failed)?.cleanupComplete == true
+            if (!success) {
+                val detail = when {
+                    result is DesktopEngineStartOutcome.Failed &&
+                        result.message == "Не удалось отправить команду отключения Karing." -> "start-dispatch-failed"
+                    result is DesktopEngineStartOutcome.Failed &&
+                        result.message == "Не удалось подтвердить отключение VPN Karing." -> "start-disconnect-timeout"
+                    result is DesktopEngineStartOutcome.Failed &&
+                        result.errorCode == "ROUTING_POLICY_UNVERIFIED" -> "start-route-unverified"
+                    result is DesktopEngineStartOutcome.Failed && !result.cleanupComplete ->
+                        "start-cleanup-unconfirmed"
+                    engineInvoked -> "start-engine-failed"
+                    else -> "start-before-engine"
+                }
+                println("OZERO_HANDOVER_DETAIL $detail")
+                val code = (result as? DesktopEngineStartOutcome.Failed)?.errorCode
+                if (code != null && code in HANDOVER_HELPER_CODES) println("OZERO_HANDOVER_CODE $code")
+                System.out.flush()
+            }
             check(success) { "Handover failed" }
         } finally {
             finishKaringHandover(success, cleanupComplete, ports.handover)
         }
-        check(ports.snapshot()?.isEmpty() == true)
+        check(ports.snapshot()?.isEmpty() == true) { "Foreign route remains after startup" }
         ports.route(destination, tunnel)
     }
 
@@ -364,6 +393,14 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
         }
     }
 }
+
+private val HANDOVER_HELPER_CODES = setOf(
+    "ROUTE_CONFLICT", "ROUTING_POLICY_UNVERIFIED", "RESOLVER_ACCESS_DENIED", "RESOLVER_UNAVAILABLE",
+    "TUN_UNAVAILABLE", "TOOL_UNSUPPORTED", "WORKER_START_FAILED", "STATE_UNAVAILABLE",
+    "SYSTEM_DIRECTORY_UNAVAILABLE", "SYSTEM_COMPONENT_UNTRUSTED", "SYSTEM_COMPONENT_UNAVAILABLE",
+    "ROUTES_UNAVAILABLE", "ROUTE_TABLE_IN_USE", "DNS_REDIRECT_FAILED", "HELPER_FAILED",
+    "START_CANCELLED", "DEPENDENCY_MISSING",
+)
 
 /** Emit only fixed phase names; exception messages may contain private system details. */
 private inline fun <T> handoverStep(name: String, block: () -> T): T = try {

@@ -34,6 +34,14 @@ PHASES = ("isolation", "scripts", "topology", "bundle", "handler", "resolver-set
           "application", "cleanup")
 ERROR_CODES = ("os", "process", "archive", "missing", "invalid", "runtime", "unexpected")
 APP_ERRORS = ("guard", "runtime", "bundle", "baseline", "start", "traffic", "restore", "rollback", "takeover")
+APP_DETAILS = ("start-dispatch-failed", "start-disconnect-timeout", "start-route-unverified",
+               "start-cleanup-unconfirmed", "start-engine-failed", "start-before-engine",
+               "start-engine-exception", "start-handover-exception")
+HELPER_CODES = ("ROUTE_CONFLICT", "ROUTING_POLICY_UNVERIFIED", "RESOLVER_ACCESS_DENIED", "RESOLVER_UNAVAILABLE",
+                "TUN_UNAVAILABLE", "TOOL_UNSUPPORTED", "WORKER_START_FAILED", "STATE_UNAVAILABLE",
+                "SYSTEM_DIRECTORY_UNAVAILABLE", "SYSTEM_COMPONENT_UNTRUSTED", "SYSTEM_COMPONENT_UNAVAILABLE",
+                "ROUTES_UNAVAILABLE", "ROUTE_TABLE_IN_USE", "DNS_REDIRECT_FAILED", "HELPER_FAILED",
+                "START_CANCELLED", "DEPENDENCY_MISSING")
 
 
 def report_diagnostics(output):
@@ -44,6 +52,10 @@ def report_diagnostics(output):
                 and fields[1] in PHASES and fields[2] in ERROR_CODES):
             print(" ".join(fields), flush=True)
         elif len(fields) == 2 and fields[0] == "OZERO_HANDOVER_APP_ERROR" and fields[1] in APP_ERRORS:
+            print(" ".join(fields), flush=True)
+        elif len(fields) == 2 and fields[0] == "OZERO_HANDOVER_DETAIL" and fields[1] in APP_DETAILS:
+            print(" ".join(fields), flush=True)
+        elif len(fields) == 2 and fields[0] == "OZERO_HANDOVER_CODE" and fields[1] in HELPER_CODES:
             print(" ".join(fields), flush=True)
 
 
