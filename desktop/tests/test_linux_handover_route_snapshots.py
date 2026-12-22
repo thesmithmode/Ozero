@@ -3,6 +3,7 @@ import importlib.util
 import io
 from pathlib import Path
 import unittest
+from unittest import mock
 
 
 SCRIPT = Path(__file__).with_name("smoke_linux_deb_handover.py")
@@ -12,6 +13,29 @@ SPEC.loader.exec_module(handover)
 
 
 class HandoverRouteSnapshotTest(unittest.TestCase):
+    def test_ipv6_dad_must_finish_before_snapshot(self):
+        policy = handover.policy
+        with (
+            mock.patch.object(policy.lab.deb, "run_ip", side_effect=["tentative", "tentative", ""]) as query,
+            mock.patch.object(policy.time, "monotonic", side_effect=[0, 1, 2]),
+            mock.patch.object(policy.time, "sleep") as sleep,
+        ):
+            policy.wait_ipv6_ready("client")
+            self.assertEqual(3, query.call_count)
+            query.assert_called_with("client", "-6", "addr", "show", "tentative")
+            self.assertEqual(2, sleep.call_count)
+
+    def test_ipv6_dad_timeout_fails_without_taking_snapshot(self):
+        policy = handover.policy
+        with (
+            mock.patch.object(policy.lab.deb, "run_ip", return_value="tentative"),
+            mock.patch.object(policy.time, "monotonic", side_effect=[0, 10]),
+            mock.patch.object(policy.time, "sleep") as sleep,
+            self.assertRaises(RuntimeError),
+        ):
+            policy.wait_ipv6_ready("client")
+        sleep.assert_not_called()
+
     def test_order_does_not_change_the_snapshot_but_duplicates_do(self):
         routes = [{"dst": "default", "dev": "lab0"}, {"dst": "fe80::/64", "dev": "lab0"}]
         reordered = [{"dev": "lab0", "dst": "fe80::/64"}, {"dev": "lab0", "dst": "default"}]

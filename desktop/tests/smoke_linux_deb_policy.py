@@ -221,6 +221,13 @@ def configure_direct_peer(client, server):
         lab.deb.run_ip(client, "route", "add", address + "/32", "via", lab.ENDPOINT, "dev", "lab0")
 
 
+def wait_ipv6_ready(client):
+    deadline = time.monotonic() + 10
+    while lab.deb.run_ip(client, "-6", "addr", "show", "tentative"):
+        require(time.monotonic() < deadline, "IPv6 address did not settle")
+        time.sleep(0.1)
+
+
 def exercise(uid, launcher, groups=False):
     user = pwd.getpwuid(uid)
     client, server = lab.create_pair()
@@ -236,10 +243,7 @@ def exercise(uid, launcher, groups=False):
         upstream = start_service(stack, server, user.pw_name, "group_peer" if groups else "peer", uid)
         direct_peer = start_service(stack, server, user.pw_name, "direct", uid) if groups else None
         resolver = start_service(stack, client, user.pw_name, "stub", uid)
-        deadline = time.monotonic() + 10
-        while lab.deb.run_ip(client, "-6", "addr", "show", "tentative"):
-            require(time.monotonic() < deadline, "IPv6 address did not settle")
-            time.sleep(0.1)
+        wait_ipv6_ready(client)
         result = subprocess.run(
             [*lab.netns(client), "/usr/sbin/runuser", "-u", user.pw_name, "--", "/usr/bin/env",
              "HOME=" + user.pw_dir, "OZERO_INSTALLED_POLICY_LAB=1",

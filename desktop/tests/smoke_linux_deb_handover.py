@@ -241,6 +241,7 @@ def exercise(uid):
                 'import runpy,sys; runpy.run_path(sys.argv[1])["stub"](int(sys.argv[2]))',
                 str(Path(__file__).with_name("smoke_linux_deb_policy.py")), str(uid),
             ])
+        policy.wait_ipv6_ready(client)
         baseline = lab.deb.network_policy_state(client)
         routes = {
             family: json.loads(lab.deb.run_ip(client, "-j", family, "route", "show", "table", "all"))
