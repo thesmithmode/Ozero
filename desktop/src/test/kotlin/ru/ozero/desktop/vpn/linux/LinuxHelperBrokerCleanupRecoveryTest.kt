@@ -62,6 +62,32 @@ class LinuxHelperBrokerCleanupRecoveryTest {
     }
 
     @Test
+    fun `failed cleanup notification preserves the startup failure and retryable lease`() {
+        val process = FakeBrokerProcess(startError = "rejected", stopFailureCount = 1)
+        val stopped = mutableListOf<String>()
+        val observerFailure = IOException("cleanup observer unavailable")
+        val id = nextId()
+        client(process, stopped = { stopped += it }).use { broker ->
+            val failure = assertThrows(LinuxHelperBrokerException::class.java) {
+                broker.start(id, payload(), onCleanupFailed = { lease ->
+                    assertEquals(id, lease)
+                    throw observerFailure
+                })
+            }
+            assertEquals("HELPER_FAILED", failure.errorCode)
+            assertEquals(2, failure.suppressed.size)
+            assertEquals("HELPER_FAILED", (failure.suppressed[0] as LinuxHelperBrokerException).errorCode)
+            assertSame(observerFailure, failure.suppressed[1])
+            assertTrue(stopped.isEmpty())
+            assertThrows(IllegalArgumentException::class.java) { broker.start(id, payload()) }
+
+            broker.stop(id)
+            assertEquals(listOf(id), stopped)
+            assertEquals(3, process.requestCount.get())
+        }
+    }
+
+    @Test
     fun `an unavailable writer recovers the lease once with its original timeout despite a failing observer`() {
         val process = FakeBrokerProcess()
         val recovered = mutableListOf<Pair<String, Long>>()

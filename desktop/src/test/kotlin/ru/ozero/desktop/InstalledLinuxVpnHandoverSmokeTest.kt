@@ -184,6 +184,35 @@ class InstalledLinuxVpnHandoverSmokeTest {
     }
 
     @Test
+    fun `failed cleanup after DNS failure keeps the live session and never restores over it`() {
+        val ports = Ports().apply {
+            failDns = true
+            failStopAt = 1
+        }
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+        }
+        assertEquals(1, ports.events.count { it == "stop" })
+        assertFalse(ports.events.contains("foreign-start"))
+        assertTrue(ports.active)
+        assertEquals(null, ports.owner)
+    }
+
+    @Test
+    fun `unconfirmed cleanup after DNS failure never restores over a possibly live session`() {
+        val ports = Ports().apply {
+            failDns = true
+            unconfirmedStopAt = 1
+        }
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+        }
+        assertEquals(1, ports.events.count { it == "stop" })
+        assertFalse(ports.events.contains("foreign-start"))
+        assertFalse(ports.active)
+    }
+
+    @Test
     fun `changed preflight owner is never disconnected`() {
         val ports = Ports().apply { replacePreflight = true }
         assertThrows(IllegalStateException::class.java) {

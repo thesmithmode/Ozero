@@ -1,0 +1,99 @@
+package ru.ozero.desktop.engines.singbox
+
+import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Job
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.DesktopIpInfo
+import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.vpn.core.DesktopProxyConnection
+import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
+
+class DesktopPolicyRuntimeOverlappingEvidenceTest {
+    @TempDir
+    lateinit var directory: Path
+    private val events = mutableListOf<String>()
+    private val verified = LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.1", null, null, null))
+
+    private fun runtime() = DesktopPolicyRuntime(
+        policyStore = DesktopRoutingPolicyStore(directory.resolve("policy.json")),
+        runnerFactory = { desktopPolicyRuntimeFakeRunner(directory, events) },
+    )
+
+    private fun DesktopPolicyRuntime.start(revision: () -> String?): DesktopPolicyRuntime.PolicySession {
+        val base = DesktopPolicyRuntimeTestTarget("masque", 24001, events)
+        val target = object : PolicyTunTarget by base {
+            override fun revisionReader(): () -> String? = revision
+        }
+        val outcome = startTargets(listOf(target), false).get(5, TimeUnit.SECONDS)
+        assertEquals(DesktopProxyConnection.StartOutcome.Started, outcome)
+        val session = checkNotNull(currentPolicySession)
+        val startup = Job()
+        assertTrue(attachProbe(session, startup))
+        startup.complete()
+        assertTrue(markVerified(session, verified))
+        assertEquals(DesktopVpnController.State.VERIFIED, snapshot().state)
+        return session
+    }
+
+    @Test
+    fun `revision and network changes invalidate each other's in-flight proof`() {
+        runtime().use { runtime ->
+            var revision = "first"
+            val session = runtime.start { revision }
+
+            runtime.networkChanged()
+            val oldRevision = Job()
+            assertTrue(runtime.recheck(session, oldRevision))
+            revision = "second"
+            runtime.completeRecheck(session, oldRevision, verified)
+            oldRevision.complete()
+            assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+
+            val oldNetwork = Job()
+            assertTrue(runtime.recheck(session, oldNetwork))
+            runtime.networkChanged()
+            runtime.completeRecheck(session, oldNetwork, verified)
+            oldNetwork.complete()
+            assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+
+            val current = Job()
+            assertTrue(runtime.recheck(session, current))
+            runtime.completeRecheck(session, current, verified)
+            current.complete()
+            assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
+            assertFalse(runtime.recheck(session))
+            assertFalse(events.contains("routes:close"))
+        }
+    }
+
+    @Test
+    fun `unreadable revision prevents network proof until the revision returns`() {
+        runtime().use { runtime ->
+            var revision: String? = "first"
+            val session = runtime.start { revision }
+
+            runtime.networkChanged()
+            val probe = Job()
+            assertTrue(runtime.recheck(session, probe))
+            revision = null
+            runtime.completeRecheck(session, probe, verified)
+            probe.complete()
+            assertFalse(runtime.recheck(session))
+            assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+
+            revision = "first"
+            val retry = Job()
+            assertTrue(runtime.recheck(session, retry))
+            runtime.completeRecheck(session, retry, verified)
+            retry.complete()
+            assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
+            assertFalse(events.contains("routes:close"))
+        }
+    }
+}
