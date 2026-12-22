@@ -128,16 +128,19 @@ internal object KaringScheme {
     }
 
     internal fun awaitLaunch(process: Process): Boolean {
+        // A launcher may already have delivered the URI before its wait times out.
+        // Treat that outcome as possibly dispatched so the caller observes routes
+        // and can restore Karing if the handover is cancelled or fails.
         val completed = try {
             process.waitFor(5, TimeUnit.SECONDS)
         } catch (_: InterruptedException) {
             process.destroy()
             Thread.currentThread().interrupt()
-            return false
+            return true
         }
         if (!completed) {
             process.destroy()
-            return false
+            return true
         }
         return process.exitValue() == 0
     }

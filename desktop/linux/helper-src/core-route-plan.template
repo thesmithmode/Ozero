@@ -328,9 +328,24 @@ def karing_preflight_route(uid):
     device = next(iter(candidates))
     owners = list(tunnel_fd_owners(device))
     if (len(owners) != 1 or owners[0][1] not in {0, uid}
-            or owners[0][2].lower() not in {"karing", "karingservice", "karingservices"}):
+            or owners[0][2].lower() not in {"karing", "karingservice", "karingservices"}
+            or not karing_executable_verified(owners[0])):
         return {}
     return {"interface": device, "owner": "karing"}
+
+
+def karing_executable_verified(owner, proc_root="/proc"):
+    pid, uid, name, start_ticks = owner
+    executable = os.path.join(proc_root, str(pid), "exe")
+    try:
+        target = os.readlink(executable)
+        identity = os.stat(executable)
+        return (os.path.isabs(target) and os.path.basename(target).lower() == name.lower()
+                and stat.S_ISREG(identity.st_mode) and bool(identity.st_mode & 0o111)
+                and not identity.st_mode & 0o022 and identity.st_uid in {0, uid}
+                and proc_start_ticks(pid, proc_root) == start_ticks)
+    except OSError:
+        return False
 
 
 def find_tunnel_fd_owner(interface_name, proc_root="/proc"):

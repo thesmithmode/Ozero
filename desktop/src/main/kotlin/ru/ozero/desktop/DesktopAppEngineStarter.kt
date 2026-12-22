@@ -49,7 +49,9 @@ internal fun DesktopAppState.karingStartupSetupFailure(engineId: String): String
         it.message ?: DesktopGfVpnController.MISSING_NODES_MESSAGE
     }
     DesktopEngineOption.URNETWORK.name -> URNETWORK_TERMS.takeIf { !userPreferences.urNetworkTermsAccepted }
-    DesktopEngineOption.SINGBOX.name -> resolveConfiguredSingbox().exceptionOrNull()?.message
+    DesktopEngineOption.SINGBOX.name -> resolveConfiguredSingbox().exceptionOrNull()?.let {
+        it.message ?: SINGBOX_SETUP
+    }
     DesktopEngineOption.BYEDPI.name -> {
         val chained = System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
             shouldUseByeDpiSingboxChain(profile != null, userPreferences.desktopProxyChainEnabled)
@@ -64,7 +66,7 @@ internal fun DesktopAppState.karingStartupSetupFailure(engineId: String): String
 
 internal fun DesktopAppState.karingPolicySetupFailure(engineId: String): String? = runCatching {
     configuredProxyTargetFactories(requiredPolicyEngineIds(engineId), setOf(engineId), userPreferences.ipv6Enabled)
-}.exceptionOrNull()?.message
+}.exceptionOrNull()?.let { it.message ?: "Не удалось проверить конфигурацию маршрутизации." }
 
 internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() = {
         engineId,

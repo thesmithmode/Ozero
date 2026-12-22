@@ -81,7 +81,7 @@ def extract_fixture():
             if resource in archive.namelist():
                 matches.append(jar)
     require(len(matches) == 1, "Bundled sing-box resource is unavailable or ambiguous")
-    executable = ROOT / "runtime/karing"
+    executable = ROOT / "runtime/karingService"
     executable.parent.mkdir()
     with zipfile.ZipFile(matches[0]) as archive, archive.open(resource) as source, executable.open("wb") as target:
         shutil.copyfileobj(source, target)

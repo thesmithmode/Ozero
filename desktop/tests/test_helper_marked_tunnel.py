@@ -53,6 +53,7 @@ class MarkedTunnelTest(unittest.TestCase):
             mock.patch.object(helper, "run_nft", return_value=nft) as run_nft,
             mock.patch.object(helper, "tunnel_fd_owners",
                               return_value=owners if owners is not None else [(123, 0, "karingService", 42)]),
+            mock.patch.object(helper, "karing_executable_verified", return_value=True),
         ):
             result = helper.karing_preflight_route(1000)
             return result, run_nft.call_count

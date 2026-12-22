@@ -223,7 +223,7 @@ class KaringSchemeTest {
         val timeout = FakeProcess(false, 0)
         assertTrue(KaringScheme.awaitLaunch(success))
         assertFalse(KaringScheme.awaitLaunch(failed))
-        assertFalse(KaringScheme.awaitLaunch(timeout))
+        assertTrue(KaringScheme.awaitLaunch(timeout))
         assertTrue(success.waited && failed.waited && timeout.waited)
         assertFalse(success.destroyed || failed.destroyed)
         assertTrue(timeout.destroyed)
@@ -233,7 +233,7 @@ class KaringSchemeTest {
     fun interruptedWaitDestroysProcessAndPreservesInterrupt() {
         val process = FakeProcess(false, 0, interrupted = true)
         try {
-            assertFalse(KaringScheme.awaitLaunch(process))
+            assertTrue(KaringScheme.awaitLaunch(process))
             assertTrue(process.destroyed)
             assertTrue(Thread.currentThread().isInterrupted)
         } finally {

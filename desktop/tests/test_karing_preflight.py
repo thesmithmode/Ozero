@@ -3,6 +3,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 import uuid
@@ -37,6 +38,7 @@ class KaringPreflightTest(unittest.TestCase):
         with (
             mock.patch.object(helper, "query_ip_json", side_effect=query),
             mock.patch.object(helper, "tunnel_fd_owners", return_value=iter(owners)) as scan,
+            mock.patch.object(helper, "karing_executable_verified", return_value=True),
         ):
             result = helper.karing_preflight_route(1000)
             return result, scan.call_count
@@ -59,6 +61,41 @@ class KaringPreflightTest(unittest.TestCase):
         self.assertEqual(({}, 0), self.observe(
             [{"dev": "eth0", "dst": "default"}], {}, [],
         ))
+
+    def test_executable_identity_is_required(self):
+        owner = (123, 1000, "karingService", 42)
+        with (
+            mock.patch.object(helper, "selected_full_tunnel_devices", return_value={"tun0"}),
+            mock.patch.object(helper, "tunnel_fd_owners", return_value=[owner]),
+            mock.patch.object(helper, "karing_executable_verified", return_value=False) as verify,
+        ):
+            self.assertEqual({}, helper.karing_preflight_route(1000))
+            verify.assert_called_once_with(owner)
+
+    def test_executable_identity_checks_path_permissions_owner_and_start_time(self):
+        owner = (123, 1000, "karingService", 42)
+        regular = helper.stat.S_IFREG | 0o755
+        cases = (
+            ("/opt/karing/karingService", regular, 1000, 42, True),
+            ("/opt/karing/karingService", regular, 0, 42, True),
+            ("karingService", regular, 1000, 42, False),
+            ("/opt/karing/other", regular, 1000, 42, False),
+            ("/opt/karing/karingService", helper.stat.S_IFDIR | 0o755, 1000, 42, False),
+            ("/opt/karing/karingService", helper.stat.S_IFREG | 0o644, 1000, 42, False),
+            ("/opt/karing/karingService", helper.stat.S_IFREG | 0o775, 1000, 42, False),
+            ("/opt/karing/karingService", regular, 1001, 42, False),
+            ("/opt/karing/karingService", regular, 1000, 43, False),
+        )
+        for target, mode, uid, ticks, expected in cases:
+            with (
+                self.subTest(target=target, mode=mode, uid=uid, ticks=ticks),
+                mock.patch.object(helper.os, "readlink", return_value=target),
+                mock.patch.object(helper.os, "stat", return_value=SimpleNamespace(st_mode=mode, st_uid=uid)),
+                mock.patch.object(helper, "proc_start_ticks", return_value=ticks),
+            ):
+                self.assertEqual(expected, helper.karing_executable_verified(owner))
+        with mock.patch.object(helper.os, "readlink", side_effect=OSError):
+            self.assertFalse(helper.karing_executable_verified(owner))
 
     def test_split_defaults_require_same_table_and_both_lookups(self):
         selected = {"1.1.1.1": "tun0", "149.112.112.112": "tun0"}
