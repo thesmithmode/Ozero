@@ -475,11 +475,14 @@ internal class SingboxPolicyTunConfig private constructor(
             if (!effectiveIpv6Enabled) {
                 val firstRule = dns.optJSONArray("rules")?.optJSONObject(0)
                 val types = firstRule?.optJSONArray("query_type")
-                require(
-                    dns.optString("strategy") == "ipv4_only" && firstRule?.length() == 3 &&
-                        firstRule.optString("action") == "predefined" && firstRule.optString("rcode") == "NOERROR" &&
-                        types?.length() == 1 && types.optString(0) == "AAAA",
-                ) { "IPv6-disabled policy DNS must suppress AAAA queries." }
+                val isPredefined = firstRule?.optString("action") == "predefined"
+                val isNoError = firstRule?.optString("rcode") == "NOERROR"
+                val isAaaaOnly = types?.length() == 1 && types.optString(0) == "AAAA"
+                val isGuardResponse = isPredefined && isNoError
+                val isGuard = firstRule?.length() == 3 && isGuardResponse && isAaaaOnly
+                require(dns.optString("strategy") == "ipv4_only" && isGuard) {
+                    "IPv6-disabled policy DNS must suppress AAAA queries."
+                }
             }
             val dnsServers = dns.optJSONArray("servers")
                 ?: throw IllegalArgumentException("sing-box policy DNS servers must be an array.")

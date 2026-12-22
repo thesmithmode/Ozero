@@ -1,5 +1,6 @@
 package ru.ozero.desktop.engines.singbox
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -28,6 +29,51 @@ class DesktopSingboxChainConfigTest {
         val profile = profile("single")
 
         assertEquals(profile, DesktopSingboxChainConfig.build(profile, emptyList()))
+    }
+
+    @Test
+    fun `IPv4 runtime preserves chained DNS rules behind the AAAA guard`() {
+        val selected = JSONObject(profile("selected")).apply {
+            getJSONArray("inbounds").getJSONObject(0)
+                .put("listen", "127.0.0.1").put("listen_port", 1080)
+            getJSONArray("outbounds").getJSONObject(0).put("server_port", 443)
+            put(
+                "dns",
+                JSONObject()
+                    .put(
+                        "servers",
+                        JSONArray().put(JSONObject().put("type", "udp").put("tag", "dns").put("server", "1.1.1.1")),
+                    )
+                    .put(
+                        "rules",
+                        JSONArray().put(
+                            JSONObject()
+                                .put("domain", JSONArray().put("example.org"))
+                                .put("server", "dns")
+                                .put("strategy", "prefer_ipv6"),
+                        ),
+                    ),
+            )
+        }.toString()
+        val chain = DesktopSingboxChainConfig.build(selected, listOf(profile("wrapper")))
+        val imported = SingboxDesktopProfile.parse(chain)
+        val runtime = JSONObject(imported.runtimeJson(ipv6Enabled = false))
+        val dns = runtime.getJSONObject("dns")
+        val rules = dns.getJSONArray("rules")
+
+        assertEquals(chain, imported.sourceJson)
+        assertEquals(chain, imported.runtimeJson(ipv6Enabled = true))
+        assertEquals("ipv4_only", dns.getString("strategy"))
+        assertEquals("proxy", dns.getJSONArray("servers").getJSONObject(0).getString("detour"))
+        assertEquals(2, rules.length())
+        assertEquals("AAAA", rules.getJSONObject(0).getJSONArray("query_type").getString(0))
+        assertEquals("predefined", rules.getJSONObject(0).getString("action"))
+        assertEquals("NOERROR", rules.getJSONObject(0).getString("rcode"))
+        assertEquals("example.org", rules.getJSONObject(1).getJSONArray("domain").getString(0))
+        assertFalse(rules.getJSONObject(1).has("strategy"))
+        assertEquals("dns", rules.getJSONObject(1).getString("server"))
+        val originalRule = JSONObject(chain).getJSONObject("dns").getJSONArray("rules").getJSONObject(0)
+        assertEquals("prefer_ipv6", originalRule.getString("strategy"))
     }
 
     @Test

@@ -15,6 +15,26 @@ import ru.ozero.desktop.vpn.routing.DesktopRoutingRule
 class SingboxPolicyMixedTargetsTest {
     @Test
     @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `active bridge keeps protected DNS when default route blocks`() = withRoutingHost("Linux") {
+        val bridge = DesktopPolicyTunBridgeTarget(
+            engineId = "warp",
+            interfaceName = "ozeroWarp1",
+            upstreamHosts = listOf("warp.example"),
+            parentHelperLeaseId = "parent-lease",
+            supportsIpv6 = false,
+        )
+        val config = SingboxPolicyTunConfig.build(
+            DesktopRoutingPolicy(DesktopRoutingAction.BLOCK, emptyList()),
+            bridge,
+        )
+        val parsed = SingboxPolicyTunConfig.parse(config, bridge)
+        val dns = JSONObject(config).getJSONObject("dns")
+        assertEquals(SingboxPolicyTunConfig.RESOLVE_DNS_TAG, dns.getString("final"))
+        assertFalse(parsed.ipv6Enabled)
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
     fun `secondary bridge routes retain protected DNS and only used target capabilities`() = withRoutingHost("Linux") {
         val proxy = object : PolicyTunTarget by DesktopPolicyRuntimeTestTarget("singbox", 24010, mutableListOf()) {
             override val supportsIpv6 = true

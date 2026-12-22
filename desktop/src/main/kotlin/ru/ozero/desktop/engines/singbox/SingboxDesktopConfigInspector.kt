@@ -65,6 +65,7 @@ object SingboxDesktopConfigInspector {
             require(type.isNotBlank()) { "sing-box outbound type must not be empty" }
             collectUpstreamHosts(outbound, upstreamHosts)
         }
+        collectEndpointHosts(root.optJSONArray("endpoints"), upstreamHosts)
         require(upstreamHosts.isNotEmpty()) { "sing-box configuration has no explicit upstream servers" }
 
         return SingboxDesktopConfigInspection(
@@ -83,6 +84,24 @@ object SingboxDesktopConfigInspector {
             "SOCKS listen_port must be between 1 and 65535"
         }
         return numeric
+    }
+
+    private fun collectEndpointHosts(endpoints: JSONArray?, hosts: MutableSet<String>) {
+        if (endpoints == null) return
+        for (index in 0 until endpoints.length()) {
+            val endpoint = endpoints.optJSONObject(index)
+                ?: throw IllegalArgumentException("sing-box endpoint entries must be objects")
+            collectUpstreamHosts(endpoint, hosts)
+            if (endpoint.optString("type") == "wireguard") collectWireGuardPeers(endpoint, hosts)
+        }
+    }
+
+    private fun collectWireGuardPeers(endpoint: JSONObject, hosts: MutableSet<String>) {
+        val peers = endpoint.optJSONArray("peers") ?: return
+        for (index in 0 until peers.length()) {
+            val address = peers.optJSONObject(index)?.opt("address") as? String ?: continue
+            if (address.isNotEmpty()) hosts += normalizeEndpointHost(address)
+        }
     }
 
     private fun normalizeLoopbackListen(value: Any?): String {
@@ -118,7 +137,10 @@ object SingboxDesktopConfigInspector {
                     }
                     val keys = current.keys()
                     while (keys.hasNext()) {
-                        when (val value = current.opt(keys.next())) {
+                        val key = keys.next()
+                        // The resolver's server is a DNS tag, not a network endpoint.
+                        if (key == "domain_resolver") continue
+                        when (val value = current.opt(key)) {
                             is JSONObject -> pending.addLast(value)
                             is JSONArray -> pending.addLast(value)
                         }
