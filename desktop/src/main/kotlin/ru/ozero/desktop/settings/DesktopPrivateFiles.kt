@@ -58,7 +58,8 @@ internal object DesktopPrivateFiles {
             val acl = Files.getFileAttributeView(path, AclFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
                 ?: throw IOException("Private file ACL is unavailable")
             if (acl.acl.any {
-                    it.type() == AclEntryType.ALLOW && it.principal() != owner &&
+                    it.type() == AclEntryType.ALLOW &&
+                        it.principal() != owner &&
                         it.principal().name.uppercase(java.util.Locale.ROOT) !in trustedWindowsPrincipals
                 }
             ) {

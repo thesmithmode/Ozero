@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.desktopPolicyTestStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
@@ -22,7 +23,7 @@ class DesktopPolicyRuntimeEngineLifecycleTest {
         val directory = Files.createTempDirectory("ozero-policy-runtime-engine-test-")
         val events = mutableListOf<String>()
         val runtime = DesktopPolicyRuntime(
-            policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
+            policyStore = desktopPolicyTestStore(directory.resolve("routing.json")),
             runnerFactory = { desktopPolicyRuntimeFakeRunner(directory, events) },
         )
         val engine = RecordingProxyEngine("MASQUE", events)
@@ -69,7 +70,7 @@ class DesktopPolicyRuntimeEngineLifecycleTest {
         val directory = Files.createTempDirectory("ozero-policy-runtime-engine-failure-test-")
         val events = mutableListOf<String>()
         val runtime = DesktopPolicyRuntime(
-            policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
+            policyStore = desktopPolicyTestStore(directory.resolve("routing.json")),
             runnerFactory = { desktopPolicyRuntimeFakeRunner(directory, events) },
         )
         val failure = IllegalStateException("engine startup token=private-value")
@@ -120,7 +121,7 @@ class DesktopPolicyRuntimeEngineLifecycleTest {
             }
         }
         val runtime = DesktopPolicyRuntime(
-            policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
+            policyStore = desktopPolicyTestStore(directory.resolve("routing.json")),
             runnerFactory = {
                 SingboxPolicyTunRunner(
                     process = process,
@@ -209,7 +210,7 @@ class DesktopPolicyRuntimeEngineLifecycleTest {
         val directory = Files.createTempDirectory("ozero-policy-runtime-factories-")
         val events = mutableListOf<String>()
         val runtime = DesktopPolicyRuntime(
-            policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
+            policyStore = desktopPolicyTestStore(directory.resolve("routing.json")),
             runnerFactory = { desktopPolicyRuntimeFakeRunner(directory, events) },
         )
         val engine = RecordingProxyEngine("MASQUE", events)

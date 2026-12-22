@@ -2,6 +2,8 @@ package ru.ozero.desktop.vpn.linux
 
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.ByteBuffer
@@ -13,6 +15,7 @@ import org.json.JSONObject
 import ru.ozero.desktop.engines.tgwss.TelegramDestination
 import ru.ozero.desktop.engines.tgwss.TelegramUnderlaySocketFactory
 import ru.ozero.desktop.engines.tgwss.isTelegramWssWarpDnsTarget
+import ru.ozero.desktop.engines.tgwss.isTelegramWssWarpTarget
 
 private fun InputStream.readExact(size: Int): ByteArray {
     val result = ByteArray(size)
@@ -109,13 +112,7 @@ class LinuxTelegramUnderlayRelay internal constructor(
         }
 
         internal fun connectWarpTarget(target: InetSocketAddress, timeoutMillis: Int): Socket {
-            val address = target.address
-                ?: throw IOException("WARP Telegram target must be resolved")
-            if (address !is java.net.Inet4Address ||
-                target.port != TELEGRAM_WSS_PORT ||
-                (TelegramDestination.resolve(address.hostAddress.substringBefore('%'), target.port) == null &&
-                    !isTelegramWssWarpDnsTarget(target))
-            ) {
+            if (!isTelegramWssWarpTarget(target)) {
                 throw IOException("WARP socket connector only permits allowlisted IPv4 TCP/443")
             }
             return connectTelegram(target, timeoutMillis, warpEgress = true)
@@ -141,38 +138,8 @@ class LinuxTelegramUnderlayRelay internal constructor(
                 socket.soTimeout = CONNECT_TIMEOUT_MILLIS
                 val input = socket.getInputStream()
                 val output = socket.getOutputStream()
-                output.write(byteArrayOf(5, 1, 2))
-                output.flush()
-                if (!input.readExact(2).contentEquals(byteArrayOf(5, 2))) {
-                    throw IOException("Linux TGWSS helper rejected SOCKS authentication")
-                }
-                val username = SOCKS_USERNAME.toByteArray(StandardCharsets.US_ASCII)
-                output.write(byteArrayOf(1, username.size.toByte()))
-                output.write(username)
-                output.write(secret.size)
-                output.write(secret)
-                output.flush()
-                if (!input.readExact(2).contentEquals(byteArrayOf(1, 0))) {
-                    throw IOException("Linux TGWSS helper rejected its session credential")
-                }
-                val destinationBytes = address.address
-                val addressType = if (destinationBytes.size == 4) 1 else 4
-                output.write(
-                    byteArrayOf(5, 1, 0, addressType.toByte()) + destinationBytes +
-                        ByteBuffer.allocate(2).order(ByteOrder.BIG_ENDIAN).putShort(destination.port.toShort()).array()
-                )
-                output.flush()
-                val header = input.readExact(4)
-                if (header[0].toInt() != 5 || header[1].toInt() != 0) {
-                    throw IOException("Linux TGWSS helper could not connect through the underlay")
-                }
-                val addressLength = when (header[3].toInt()) {
-                    1 -> 4
-                    4 -> 16
-                    3 -> input.readExact(1)[0].toInt() and 0xff
-                    else -> throw IOException("Linux TGWSS helper returned an invalid SOCKS address")
-                }
-                input.readExact(addressLength + 2)
+                authenticateSocks(input, output)
+                connectSocksTarget(input, output, address, destination.port)
                 socket.soTimeout = 0
                 return socket
             } catch (failure: Throwable) {
@@ -180,6 +147,44 @@ class LinuxTelegramUnderlayRelay internal constructor(
                 if (failure is IOException) throw failure
                 throw IOException("Could not establish a Linux TGWSS underlay connection", failure)
             }
+        }
+
+        private fun authenticateSocks(input: InputStream, output: OutputStream) {
+            output.write(byteArrayOf(5, 1, 2))
+            output.flush()
+            if (!input.readExact(2).contentEquals(byteArrayOf(5, 2))) {
+                throw IOException("Linux TGWSS helper rejected SOCKS authentication")
+            }
+            val username = SOCKS_USERNAME.toByteArray(StandardCharsets.US_ASCII)
+            output.write(byteArrayOf(1, username.size.toByte()))
+            output.write(username)
+            output.write(secret.size)
+            output.write(secret)
+            output.flush()
+            if (!input.readExact(2).contentEquals(byteArrayOf(1, 0))) {
+                throw IOException("Linux TGWSS helper rejected its session credential")
+            }
+        }
+
+        private fun connectSocksTarget(input: InputStream, output: OutputStream, address: InetAddress, port: Int) {
+            val destinationBytes = address.address
+            val addressType = if (destinationBytes.size == 4) 1 else 4
+            output.write(
+                byteArrayOf(5, 1, 0, addressType.toByte()) + destinationBytes +
+                    ByteBuffer.allocate(2).order(ByteOrder.BIG_ENDIAN).putShort(port.toShort()).array(),
+            )
+            output.flush()
+            val header = input.readExact(4)
+            if (header[0].toInt() != 5 || header[1].toInt() != 0) {
+                throw IOException("Linux TGWSS helper could not connect through the underlay")
+            }
+            val addressLength = when (header[3].toInt()) {
+                1 -> 4
+                4 -> 16
+                3 -> input.readExact(1)[0].toInt() and 0xff
+                else -> throw IOException("Linux TGWSS helper returned an invalid SOCKS address")
+            }
+            input.readExact(addressLength + 2)
         }
 
         @Synchronized
@@ -204,7 +209,6 @@ class LinuxTelegramUnderlayRelay internal constructor(
         private const val SOCKET_MARK = 438
         private const val WARP_EGRESS_SOCKET_MARK = 439
         private const val TOKEN_SIZE = LinuxHelperRelayToken.SIZE
-        private const val TELEGRAM_WSS_PORT = 443
         private const val CONNECT_TIMEOUT_MILLIS = 5_000
         private const val SOCKS_USERNAME = "ozero-tgwss"
         private const val READY_TIMEOUT_SECONDS = 15L

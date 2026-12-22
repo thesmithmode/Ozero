@@ -149,8 +149,12 @@ private fun DesktopAppState.AppSettingsOverview(modifier: Modifier) {
 private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier) {
     var savedPreview by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
     val hasSubscriptionSelection = hasSelectedSingboxSubscription
-    LaunchedEffect(profile, userPreferences.lastEngineId, userPreferences.selectedServerId, hasSubscriptionSelection) {
-        savedPreview = if (profile == null && userPreferences.lastEngineId != SINGBOX_ENGINE_ID && !hasSubscriptionSelection) {
+    LaunchedEffect(
+        profile, userPreferences.lastEngineId, userPreferences.selectedServerId, hasSubscriptionSelection,
+    ) {
+        savedPreview = if (profile == null && userPreferences.lastEngineId != SINGBOX_ENGINE_ID &&
+            !hasSubscriptionSelection
+        ) {
             runCatching { singboxProfileStore.load()?.takeIf { canPreviewSavedSingbox(it) } }
                 .onFailure { singboxImportError = "Не удалось безопасно прочитать сохранённый локальный профиль." }
                 .getOrNull()

@@ -35,8 +35,12 @@ class RoutingConfigCodecBoundaryTest {
             mutate { getJSONArray("groups").put("invalid") },
             mutate { getJSONArray("groups").getJSONObject(0).put("enabled", "true") },
             mutate { getJSONArray("groups").getJSONObject(0).put("dnsMode", "UNKNOWN") },
-            mutate { getJSONArray("groups").getJSONObject(0).getJSONObject("sources").put("ports", JSONArray().put(443.5)) },
-            mutate { getJSONArray("groups").getJSONObject(0).getJSONObject("sources").put("domains", JSONArray().put(42)) },
+            mutate {
+                getJSONArray("groups").getJSONObject(0).getJSONObject("sources").put("ports", JSONArray().put(443.5))
+            },
+            mutate {
+                getJSONArray("groups").getJSONObject(0).getJSONObject("sources").put("domains", JSONArray().put(42))
+            },
             mutate { getJSONObject("final").put("kind", "ENGINE").put("engineId", "masterdns") },
         )
         for (json in invalid) {

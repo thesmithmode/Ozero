@@ -48,7 +48,11 @@ internal class MainOfflineFallbackTest : MainOrchestrationFixture() {
             endpointResolver = { error("Unexpected endpoint lookup") },
         )
         val ur = UrnetworkDesktopConnection(host)
-        app(fixture = DesktopAppTestFixture(home, fptnConnection = fptn, urNetworkConnection = ur)) { fixture ->
+        app(
+            fixture = DesktopAppTestFixture(
+                home, routingPolicyStore = desktopPolicyTestStore(), fptnConnection = fptn, urNetworkConnection = ur,
+            ),
+        ) { fixture ->
             val failure = when {
                 !accepted -> "Не удалось запустить FPTN."
                 System.getProperty("os.name").startsWith("Linux", true) ->

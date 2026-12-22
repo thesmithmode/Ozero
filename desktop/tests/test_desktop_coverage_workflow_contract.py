@@ -68,6 +68,26 @@ class DesktopCoverageWorkflowContractTest(unittest.TestCase):
     def test_unclassified_coverage_log_tail_is_not_marked_as_an_error(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("::notice title=Desktop Kotlin coverage log tail::", workflow)
+        self.assertIn("log.stat().st_size - 65536", workflow)
+        self.assertIn("jacocoTestReport|jacocoTestCoverageVerification", workflow)
+
+    def test_partial_inputs_are_preserved_but_cannot_pass_the_gate(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("Verify complete Linux test results", workflow)
+        self.assertIn('steps.linux-test-completeness.outcome }}" == success', workflow)
+        self.assertIn("linux-completed.txt", workflow)
+        self.assertIn("Keep matching execution data for diagnostics", workflow)
+        self.assertIn('raise SystemExit("Incomplete JaCoCo inputs: "', workflow)
+        self.assertIn("Require successful Linux and Windows test jobs", workflow)
+        self.assertIn("Kotlin test jobs did not pass", workflow)
+
+    def test_diagnostic_report_requires_data_without_recompiling(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("Determine whether a diagnostic JaCoCo report is possible", workflow)
+        self.assertIn("Require diagnostic report inputs", workflow)
+        self.assertIn("steps.report-inputs.outputs.ready != 'true'", workflow)
+        self.assertIn("steps.report-inputs.outputs.ready == 'true'", workflow)
+        self.assertIn("-x :compileKotlin -x :compileJava -x :shared-routing-ui:compileKotlinJvm", workflow)
 
 
 if __name__ == "__main__":

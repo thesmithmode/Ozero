@@ -22,10 +22,17 @@ class RoutingSelectorBoundaryTest {
     fun sourceLimitsAreInclusiveForDistinctEntries() {
         val ids = (1..RoutingModelRules.MAX_VALUES).toList()
         val sets = ids.map { RemoteRuleSet("set-$it", "https://example.org/$it", RuleSetKind.DOMAIN) }
-        val sources = RoutingGroupSources(ports = ids, userIds = ids, remoteRuleSets = sets, domains = ids.map { "d$it.org" })
+        val sources = RoutingGroupSources(
+            ports = ids,
+            userIds = ids,
+            remoteRuleSets = sets,
+            domains = ids.map { "d$it.org" },
+        )
         assertFailsWith<IllegalArgumentException> { sources.copy(userIds = ids + 0) }
         assertFailsWith<IllegalArgumentException> { sources.copy(ports = ids + 65535) }
-        assertFailsWith<IllegalArgumentException> { sources.copy(remoteRuleSets = sets + sets.first().copy(id = "extra")) }
+        assertFailsWith<IllegalArgumentException> {
+            sources.copy(remoteRuleSets = sets + sets.first().copy(id = "extra"))
+        }
         assertFailsWith<IllegalArgumentException> { sources.copy(domains = sources.domains + "extra.org") }
     }
 
@@ -45,7 +52,8 @@ class RoutingSelectorBoundaryTest {
     @Test
     fun migrationOnlyStripsTheStandalonePlaceholder() {
         val base = RoutingPolicyRuleModel("legacy", 1, processNames = listOf(RoutingMigration.N21_PLACEHOLDER))
-        fun migrate(rule: RoutingPolicyRuleModel) = RoutingMigration.fromV2(RoutingPolicyModel(rules = listOf(rule))).groups.single()
+        fun migrate(rule: RoutingPolicyRuleModel) =
+            RoutingMigration.fromV2(RoutingPolicyModel(rules = listOf(rule))).groups.single()
         assertFalse(migrate(base).enabled)
         listOf(
             base.copy(processPaths = listOf("/bin/client")),

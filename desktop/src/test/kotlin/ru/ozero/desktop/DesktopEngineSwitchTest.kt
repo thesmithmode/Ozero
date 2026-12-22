@@ -6,12 +6,33 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
 class DesktopEngineSwitchTest {
+    @Test
+    fun `cancellation and commit exclude each other and stale release preserves the next attempt`() {
+        val transition = DesktopEngineSwitch()
+        val first = requireNotNull(transition.registerCancellation("FPTN"))
+        assertNull(transition.registerCancellation("FPTN"))
+        assertEquals(true, transition.cancelAttempt("FPTN"))
+        assertTrue(first.isCancelled)
+        assertFalse(first.commit())
+        assertEquals(false, transition.cancelAttempt("FPTN"))
+        transition.releaseCancellation(first)
+
+        val next = requireNotNull(transition.registerCancellation("FPTN"))
+        transition.releaseCancellation(first)
+        assertTrue(next.commit())
+        assertEquals(false, transition.cancelAttempt("FPTN"))
+        assertFalse(next.isCancelled)
+        transition.releaseCancellation(next)
+        assertNull(transition.cancelAttempt("FPTN"))
+    }
+
     @Test
     fun `every previous engine state settles before starting the requested engine`() = runTest {
         for (previousState in State.entries) {

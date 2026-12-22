@@ -27,7 +27,6 @@ import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntimeTestTarget
 import ru.ozero.desktop.engines.singbox.desktopPolicyRuntimeFakeRunner
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
-import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
@@ -69,6 +68,14 @@ internal class DesktopPolicyVerificationTest : MainOrchestrationFixture() {
             },
             onActive = { events += "active" },
         )
+
+    @Test
+    fun `IPv4 only target reports the effective IPv6 restriction`() {
+        runtime().use { runtime ->
+            val owner = start(runtime)
+            assertTrue(owner.ipv4Only)
+        }
+    }
 
     @Test
     fun `missing and mismatched policy sessions cancel before probing or tearing down`() = runBlocking {
@@ -220,7 +227,7 @@ internal class DesktopPolicyVerificationTest : MainOrchestrationFixture() {
     fun `probe sees applied policy and resolver even if saved settings change during startup`() = runBlocking {
         runtime().use { runtime ->
             val owner = start(runtime)
-            val store = DesktopRoutingPolicyStore()
+            val store = desktopPolicyTestStore()
             val original = store.load()
             store.save(original.copy(defaultAction = DesktopRoutingAction.BLOCK))
             val outcome = finish(runtime) { session ->

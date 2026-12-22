@@ -139,9 +139,6 @@ class LinuxTelegramUnderlayRelayTest {
         assertArrayEquals("ozero-tgwss".toByteArray(), handshake.authentication.copyOfRange(2, 13))
         assertEquals(token.toList(), handshake.authentication.copyOfRange(14, 46).toList())
         assertArrayEquals(
-            byteArrayOf(5, 1, 0, 1) + byteArrayOf(1, 1, 1, 1) + byteArrayOf(1, 0xBB.toByte()),
-            handshake.connectRequest,
-        )
             byteArrayOf(5, 1, 0, 1, 149.toByte(), 154.toByte(), 175.toByte(), 50, 1, 0xBB.toByte()),
             handshake.connectRequest,
         )

@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.desktopPolicyTestStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
@@ -26,7 +26,7 @@ class DesktopPolicyRuntimeTest {
         val cleanupFailure = IllegalStateException("cleanup path=/private/runtime")
         val cleanupAttempts = AtomicInteger()
         val runtime = DesktopPolicyRuntime(
-            policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
+            policyStore = desktopPolicyTestStore(directory.resolve("routing.json")),
             runnerFactory = {
                 SingboxPolicyTunRunner(
                     process = DesktopPolicyRuntimeFakeProcess(events),
@@ -81,7 +81,7 @@ class DesktopPolicyRuntimeTest {
         val stopFailure = IllegalStateException("route cleanup path=/private/routes", stopCause)
         val cleanupAttempts = AtomicInteger()
         val runtime = DesktopPolicyRuntime(
-            policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
+            policyStore = desktopPolicyTestStore(directory.resolve("routing.json")),
             runnerFactory = {
                 SingboxPolicyTunRunner(
                     process = DesktopPolicyRuntimeFakeProcess(events),
@@ -162,7 +162,7 @@ class DesktopPolicyRuntimeTest {
         }
         val target = DesktopPolicyRuntimeTestTarget("masque", 24001, events)
         val runtime = DesktopPolicyRuntime(
-            policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
+            policyStore = desktopPolicyTestStore(directory.resolve("routing.json")),
             runnerFactory = {
                 SingboxPolicyTunRunner(
                     process = process,
@@ -231,7 +231,7 @@ class DesktopPolicyRuntimeTest {
             }
         }
         val runtime = DesktopPolicyRuntime(
-            policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
+            policyStore = desktopPolicyTestStore(directory.resolve("routing.json")),
             runnerFactory = {
                 SingboxPolicyTunRunner(
                     process = process,
@@ -297,7 +297,7 @@ class DesktopPolicyRuntimeTest {
             }
         }
         val runtime = DesktopPolicyRuntime(
-            policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
+            policyStore = desktopPolicyTestStore(directory.resolve("routing.json")),
             runnerFactory = {
                 SingboxPolicyTunRunner(
                     process = process,
@@ -348,7 +348,7 @@ class DesktopPolicyRuntimeTest {
     fun `failed startup retains only targets that still need cleanup`() {
         val directory = Files.createTempDirectory("ozero-policy-runtime-cleanup-test-")
         val events = mutableListOf<String>()
-        val runtime = DesktopPolicyRuntime(DesktopRoutingPolicyStore(directory.resolve("routing.json")))
+        val runtime = DesktopPolicyRuntime(desktopPolicyTestStore(directory.resolve("routing.json")))
         val first = DesktopPolicyRuntimeTestTarget("masque", 24001, events)
         val retained = DesktopPolicyRuntimeTestTarget("opera", 24002, events, failFirstClose = true)
         val targetFailure = IllegalStateException("Target startup failed")
@@ -390,7 +390,7 @@ class DesktopPolicyRuntimeTest {
         val events = mutableListOf<String>()
         val cleanupAttempts = AtomicInteger()
         val runtime = DesktopPolicyRuntime(
-            policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
+            policyStore = desktopPolicyTestStore(directory.resolve("routing.json")),
             runnerFactory = {
                 desktopPolicyRuntimeFakeRunner(
                     directory, events,

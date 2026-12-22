@@ -825,11 +825,12 @@ private fun hasProtocolMatcher(rule: JSONObject): Boolean {
 private fun policyRuleNeedsIpResolution(rule: JSONObject): Boolean {
     if (rule.has("ip_cidr") || rule.has("ip_is_private")) return true
     val tags = rule.optJSONArray("rule_set")
-    val hasIpTags = tags != null && (0 until tags.length()).any { index ->
-        val tag = tags.optString(index)
-        !tag.startsWith("rs-geosite-") &&
-            !tag.startsWith("rs-karing-geosite-")
-    }
+    val hasIpTags = tags?.let { values ->
+        (0 until values.length()).any { index ->
+            val tag = values.optString(index)
+            !tag.startsWith("rs-geosite-") && !tag.startsWith("rs-karing-geosite-")
+        }
+    } ?: false
     if (hasIpTags) return true
     val children = rule.optJSONArray("rules") ?: return false
     return (0 until children.length()).any { index ->

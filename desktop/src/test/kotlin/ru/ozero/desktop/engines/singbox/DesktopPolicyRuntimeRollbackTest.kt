@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
-import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.desktopPolicyTestStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -35,7 +35,7 @@ class DesktopPolicyRuntimeRollbackTest {
     }
 
     private fun runtime(owner: AutoCloseable) = DesktopPolicyRuntime(
-        policyStore = DesktopRoutingPolicyStore(directory.resolve("policy.json")),
+        policyStore = desktopPolicyTestStore(directory.resolve("policy.json")),
         runnerFactory = {
             SingboxPolicyTunRunner(
                 process = DesktopPolicyRuntimeFakeProcess(events),
@@ -108,7 +108,7 @@ class DesktopPolicyRuntimeRollbackTest {
         val removal = IOException("runtime busy")
         var attempts = 0
         lateinit var runtime: DesktopPolicyRuntime
-        runtime = DesktopPolicyRuntime(DesktopRoutingPolicyStore(directory.resolve("policy.json"))) {
+        runtime = DesktopPolicyRuntime(desktopPolicyTestStore(directory.resolve("policy.json"))) {
             SingboxPolicyTunRunner(
                 process = DesktopPolicyRuntimeFakeProcess(events),
                 deviceFactory = PolicyTunDeviceLeaseFactory { AutoCloseable { events += "device:close" } },
@@ -250,7 +250,7 @@ class DesktopPolicyRuntimeRollbackTest {
         val failure = AssertionError("token=private-value")
         val owner = AutoCloseable { if (++releases == 1) throw failure }
         val runtime = DesktopPolicyRuntime(
-            policyStore = DesktopRoutingPolicyStore(directory.resolve("policy.json")),
+            policyStore = desktopPolicyTestStore(directory.resolve("policy.json")),
             runnerFactory = { desktopPolicyRuntimeFakeRunner(directory, events, owner) },
         )
         runtime.use {
@@ -275,7 +275,7 @@ class DesktopPolicyRuntimeRollbackTest {
             check(release.await(5, TimeUnit.SECONDS))
         }
         val runtime = DesktopPolicyRuntime(
-            policyStore = DesktopRoutingPolicyStore(directory.resolve("policy.json")),
+            policyStore = desktopPolicyTestStore(directory.resolve("policy.json")),
             runnerFactory = { desktopPolicyRuntimeFakeRunner(directory, events, owner) },
         )
         try {

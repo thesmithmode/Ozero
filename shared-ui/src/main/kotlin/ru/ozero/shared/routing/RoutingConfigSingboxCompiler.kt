@@ -113,9 +113,13 @@ object RoutingConfigSingboxCompiler {
         // (including IP rule-sets) so those predicates can inspect real addresses.
         val hasIpSelectors = compiledGroups.any { group ->
             group.predicates.any { (key, values) ->
-                val isIpRuleSet = key == "rule_set" && (0 until values.length()).any { index ->
-                    val tag = values.getString(index)
-                    ruleSetKinds[tag] == RuleSetKind.IP || tag.startsWith("remote-")
+                val isIpRuleSet = if (key == "rule_set") {
+                    (0 until values.length()).any { index ->
+                        val tag = values.getString(index)
+                        ruleSetKinds[tag] == RuleSetKind.IP || tag.startsWith("remote-")
+                    }
+                } else {
+                    false
                 }
                 key == "ip_cidr" || isIpRuleSet
             }

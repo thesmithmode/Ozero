@@ -71,7 +71,9 @@ class RoutingNetworkHelpersTest {
                 mutated { getJSONObject("tls").put("insecure", true) },
                 mutated { getJSONObject("tls").put("enabled", false) },
                 mutated { remove("tls") },
-            )) assertFalse(provider.matchesSingboxServer(invalid))
+            )) {
+                assertFalse(provider.matchesSingboxServer(invalid))
+            }
         }
     }
 

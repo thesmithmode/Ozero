@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
-import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.desktopPolicyTestStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
@@ -27,7 +27,7 @@ class DesktopPolicyRuntimeCancellationCleanupMatrixTest {
         val events = mutableListOf<String>()
         val target = DesktopPolicyRuntimeTestTarget("masque", 24001, events)
         val runtime = DesktopPolicyRuntime(
-            policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
+            policyStore = desktopPolicyTestStore(directory.resolve("routing.json")),
             runnerFactory = { desktopPolicyRuntimeFakeRunner(directory, events) },
         )
         try {
@@ -83,7 +83,7 @@ class DesktopPolicyRuntimeCancellationCleanupMatrixTest {
             failFirstClose = failingTargetIndex == 1,
         )
         val runtime = DesktopPolicyRuntime(
-            policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
+            policyStore = desktopPolicyTestStore(directory.resolve("routing.json")),
             runnerFactory = {
                 runnerCreations.incrementAndGet()
                 desktopPolicyRuntimeFakeRunner(directory, events)

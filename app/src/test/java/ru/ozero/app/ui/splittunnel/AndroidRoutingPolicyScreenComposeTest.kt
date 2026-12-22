@@ -12,7 +12,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
@@ -47,6 +51,237 @@ import ru.ozero.shared.routingui.RoutingGroupSources
 class AndroidRoutingPolicyScreenComposeTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private lateinit var view: View
+
+    @Test
+    fun matchModesRoundTripWithoutChangingOtherGroups() {
+        val first = RoutingGroup(
+            "first", "Первая", true, RoutingGroupAction.Auto,
+            RoutingGroupSources(domains = listOf("example.com"), ports = listOf(443)),
+        )
+        val second = first.copy(id = "second", name = "Вторая", matchAll = true)
+        val config = mutableStateOf(RoutingConfig(groups = listOf(first, second)))
+        compose.setContent {
+            OzeroTheme {
+                AndroidRoutingPolicyScreen(
+                    AndroidRoutingPolicyState(config = config.value, loaded = true),
+                    apps = emptyList(),
+                    editable = true,
+                    onBack = {},
+                    onChange = { config.value = it },
+                    onReset = {},
+                )
+            }
+        }
+        fun edit(id: String) {
+            compose.onNode(hasText("Редактировать") and hasAnyAncestor(hasTestTag("android_routing_group_$id")))
+                .performScrollTo().performClick()
+        }
+        fun chip(label: String) = compose.onNode(
+            hasText(label) and hasAnyAncestor(hasTestTag("routing_group_editor")),
+        )
+        edit(first.id)
+        chip("Любое условие").assertIsSelected()
+        chip("Все типы условий").performScrollTo().performClick()
+        chip("Все типы условий").assertIsSelected()
+        compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertTrue(config.value.groups[0].matchAll)
+            assertTrue(config.value.groups[1].matchAll)
+        }
+        edit(second.id)
+        chip("Все типы условий").assertIsSelected()
+        chip("Любое условие").performScrollTo().performClick()
+        chip("Все типы условий").assertIsNotSelected()
+        compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertTrue(config.value.groups[0].matchAll)
+            assertTrue(!config.value.groups[1].matchAll)
+            assertEquals(first.sources, config.value.groups[0].sources)
+            assertEquals(second.sources, config.value.groups[1].sources)
+        }
+    }
+
+    @Test
+    fun invalidPortKeepsDraftAndCanBeCorrectedBeforeSaving() {
+        val group = RoutingGroup(
+            "first", "Первая", true, RoutingGroupAction.Auto,
+            RoutingGroupSources(domains = listOf("example.com"), ports = listOf(443)),
+        )
+        val config = mutableStateOf(RoutingConfig(groups = listOf(group)))
+        compose.setContent {
+            OzeroTheme {
+                AndroidRoutingPolicyScreen(
+                    AndroidRoutingPolicyState(config = config.value, loaded = true),
+                    apps = emptyList(),
+                    editable = true,
+                    onBack = {},
+                    onChange = { config.value = it },
+                    onReset = {},
+                )
+            }
+        }
+        compose.onNode(hasText("Редактировать") and hasAnyAncestor(hasTestTag("android_routing_group_first")))
+            .performScrollTo().performClick()
+        val port = compose.onNodeWithText("Порты (443 или 1000:2000)")
+        port.performScrollTo().performTextClearance()
+        port.performTextInput("100001")
+        compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+        compose.onNodeWithText("Проверьте порт. Допустимы значения от 1 до 65535.").performScrollTo().assertExists()
+        compose.runOnIdle { assertEquals(group, config.value.groups.single()) }
+        port.performScrollTo().performTextClearance()
+        port.performTextInput("8443")
+        compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf(8443), config.value.groups.single().sources.ports) }
+    }
+
+    @Test
+    fun selectedPackagesRemainRemovableOutsideSearchAndCatalogLimit() {
+        val group = RoutingGroup(
+            "group", "Приложения", true, RoutingGroupAction.Auto,
+            RoutingGroupSources(processNames = listOf("missing.package", "org.example.app35")),
+        )
+        val config = mutableStateOf(RoutingConfig(groups = listOf(group)))
+        val apps = (1..40).map { InstalledApp("org.example.app$it", "App $it", false) }
+        compose.setContent {
+            OzeroTheme {
+                AndroidRoutingPolicyScreen(
+                    AndroidRoutingPolicyState(config = config.value, loaded = true),
+                    apps = apps,
+                    editable = true,
+                    onBack = {},
+                    onChange = { config.value = it },
+                    onReset = {},
+                )
+            }
+        }
+        compose.onNode(hasText("Редактировать") and hasAnyAncestor(hasTestTag("android_routing_group_group")))
+            .performScrollTo().performClick()
+        compose.onNodeWithText("Поиск приложения").performScrollTo().performTextInput("App 1")
+        compose.onNodeWithTag("android_routing_package_org.example.app35").performScrollTo().assertIsOn()
+        compose.onNodeWithTag("android_routing_package_missing.package").performScrollTo().assertIsOn().performClick()
+        compose.onNodeWithTag("android_routing_package_missing.package").assertDoesNotExist()
+        compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("org.example.app35"), config.value.groups.single().sources.processNames)
+        }
+    }
+
+    @Test
+    fun reopeningKeepsDraftUnlessTheGroupChangedExternally() {
+        val group = RoutingGroup(
+            "group", "Исходная", true, RoutingGroupAction.Direct,
+            RoutingGroupSources(domains = listOf("example.org")),
+        )
+        val config = mutableStateOf(RoutingConfig(groups = listOf(group)))
+        compose.setContent {
+            OzeroTheme {
+                AndroidRoutingPolicyScreen(
+                    AndroidRoutingPolicyState(config = config.value, loaded = true),
+                    apps = emptyList(),
+                    editable = true,
+                    onBack = {},
+                    onChange = { config.value = it },
+                    onReset = {},
+                )
+            }
+        }
+        val edit = hasText("Редактировать") and hasAnyAncestor(hasTestTag("android_routing_group_group"))
+        compose.onNode(edit).performScrollTo().performClick()
+        compose.onNodeWithText("Название группы").performScrollTo().performTextClearance()
+        compose.onNodeWithText("Название группы").performTextInput("Черновик")
+        compose.onNode(edit).performScrollTo().performClick()
+        compose.onNodeWithText("Черновик").assertExists()
+        compose.runOnIdle { config.value = config.value.copy(groups = listOf(group.copy(name = "Изменено извне"))) }
+        compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+        compose.onNodeWithText("Группа была изменена. Откройте её заново.").performScrollTo().assertExists()
+        compose.runOnIdle { assertEquals("Изменено извне", config.value.groups.single().name) }
+        compose.onNode(edit).performScrollTo().performClick()
+        compose.onNodeWithText("Изменено извне").performScrollTo().assertExists()
+        compose.onNodeWithText("Черновик").assertDoesNotExist()
+    }
+
+    @Test
+    fun unsupportedGroupCanBeRepairedOrDisabledButCannotBeEnabled() {
+        val group = RoutingGroup(
+            "group", "Настольная", true, RoutingGroupAction.engine("opera"),
+            RoutingGroupSources(domains = listOf("example.org")),
+        )
+        val config = mutableStateOf(RoutingConfig(groups = listOf(group)))
+        compose.setContent {
+            OzeroTheme {
+                AndroidRoutingPolicyScreen(
+                    AndroidRoutingPolicyState(config = config.value, loaded = true),
+                    apps = emptyList(),
+                    editable = true,
+                    onBack = {},
+                    onChange = { config.value = it },
+                    onReset = {},
+                )
+            }
+        }
+        val toggle = compose.onNodeWithTag("android_routing_switch_group")
+        toggle.performScrollTo().assertIsOn().assertIsEnabled().performClick()
+        toggle.assertIsOff().assertIsNotEnabled()
+        compose.onNodeWithText(
+            "Условия или движок недоступны на этом устройстве. Отредактируйте или удалите группу.",
+        ).performScrollTo().assertExists()
+        compose.onNode(hasText("Редактировать") and hasAnyAncestor(hasTestTag("android_routing_group_group")))
+            .performScrollTo().performClick()
+        compose.onNode(hasText("Текущий движок") and hasAnyAncestor(hasTestTag("routing_group_editor")))
+            .performScrollTo().performClick()
+        compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(RoutingGroupAction.Auto, config.value.groups.single().action)
+            assertTrue(!config.value.groups.single().enabled)
+        }
+        toggle.performScrollTo().assertIsOff().assertIsEnabled().performClick()
+        toggle.assertIsOn()
+    }
+
+    @Test
+    fun failedSaveKeepsDraftForRetryAndSuccessfulSaveClosesEditor() {
+        val group = RoutingGroup(
+            "group", "Исходная", true, RoutingGroupAction.Direct,
+            RoutingGroupSources(domains = listOf("example.org")),
+        )
+        val state = mutableStateOf(AndroidRoutingPolicyState(config = RoutingConfig(groups = listOf(group)), loaded = true))
+        val requests = mutableListOf<RoutingConfig>()
+        compose.setContent {
+            OzeroTheme {
+                AndroidRoutingPolicyScreen(
+                    state.value,
+                    apps = emptyList(),
+                    editable = true,
+                    onBack = {},
+                    onChange = {
+                        requests += it
+                        state.value = state.value.copy(saving = true, error = null)
+                    },
+                    onReset = {},
+                )
+            }
+        }
+        compose.onNode(hasText("Редактировать") and hasAnyAncestor(hasTestTag("android_routing_group_group")))
+            .performScrollTo().performClick()
+        compose.onNodeWithText("Название группы").performScrollTo().performTextClearance()
+        compose.onNodeWithText("Название группы").performTextInput("Черновик")
+        compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+        compose.onNodeWithTag("routing_group_editor").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(1, requests.size)
+            state.value = state.value.copy(saving = false, error = "Не удалось сохранить правила.")
+        }
+        compose.onNodeWithTag("routing_group_editor").assertExists()
+        compose.onNodeWithText("Черновик").performScrollTo().assertExists()
+        compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(2, requests.size)
+            assertEquals(requests[0], requests[1])
+            state.value = AndroidRoutingPolicyState(config = requests.last(), loaded = true)
+        }
+        compose.onNodeWithTag("routing_group_editor").assertDoesNotExist()
+        compose.runOnIdle { assertEquals("Черновик", state.value.config?.groups?.single()?.name) }
+    }
 
     @Test
     fun createEditCancelAndRemoveGroupThroughTheScreen() {
@@ -108,7 +343,8 @@ class AndroidRoutingPolicyScreenComposeTest {
             }
         }
         val viewport = compose.onNodeWithTag("routing_360_capture").assertIsDisplayed()
-        assertEquals(360.dp, viewport.getUnclippedBoundsInRoot().width)
+        val viewportBounds = viewport.getUnclippedBoundsInRoot()
+        assertEquals(360.dp, viewportBounds.right - viewportBounds.left)
         val bounds = viewport.fetchSemanticsNode().boundsInRoot
         compose.runOnIdle {
             val bitmap = Bitmap.createBitmap(bounds.width.toInt(), bounds.height.toInt(), Bitmap.Config.ARGB_8888)

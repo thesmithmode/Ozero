@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.DesktopIpInfo
-import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.desktopPolicyTestStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
@@ -21,7 +21,7 @@ class DesktopPolicyRuntimeOverlappingEvidenceTest {
     private val verified = LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.1", null, null, null))
 
     private fun runtime() = DesktopPolicyRuntime(
-        policyStore = DesktopRoutingPolicyStore(directory.resolve("policy.json")),
+        policyStore = desktopPolicyTestStore(directory.resolve("policy.json")),
         runnerFactory = { desktopPolicyRuntimeFakeRunner(directory, events) },
     )
 

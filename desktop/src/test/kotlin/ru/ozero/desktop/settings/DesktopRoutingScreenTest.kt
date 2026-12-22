@@ -20,8 +20,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
@@ -61,7 +61,7 @@ class DesktopRoutingScreenTest {
     private var now = Instant.parse("2026-12-14T10:00:00Z")
     private fun store() = DesktopRoutingPolicyStore(root.resolve("config/routing-policy.json"))
     private fun ruleSets(fetcher: RuleSetFetcher = RuleSetFetcher { _, _ -> ruleSetBytes }) =
-        DesktopRuleSetStore(root.resolve("state/ozero/rulesets"), null, fetcher) { now }
+        DesktopRuleSetStore(root.resolve("state/ozero/rulesets"), null, fetcher, { ru.ozero.desktop.vpn.routing.RuleSetValidator {} }) { now }
 
     private fun ComposeUiTest.show(
         state: DesktopRoutingEditorState,
@@ -161,6 +161,51 @@ class DesktopRoutingScreenTest {
         waitForIdle()
         assertEquals(original, state.config)
         assertEquals(original, store().loadConfig())
+    }
+
+    @Test
+    fun `reopening a changed group discards stale draft without overwriting newer settings`() = runComposeUiTest {
+        val group = RoutingGroup(
+            "group", "Исходная", true, RoutingGroupAction.Auto,
+            RoutingGroupSources(domains = listOf("example.org")),
+        )
+        store().saveConfig(RoutingConfig(groups = listOf(group)))
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        show(state)
+        val groupTag = DesktopRoutingScreenTags.GROUP + group.id
+        inside(groupTag, "Изменить").performScrollTo().performClick()
+        field("Название").performScrollTo().performTextReplacement("Черновик")
+        inside(groupTag, "Изменить").performScrollTo().performClick()
+        field("Название").assertTextContains("Черновик")
+        onNodeWithTag(DesktopRoutingScreenTags.GROUP_SWITCH + group.id).performScrollTo().performClick()
+        onNodeWithText("Сохранить").performScrollTo().performClick()
+        onNodeWithText("Группа была изменена. Откройте её заново.").performScrollTo().assertExists()
+        assertEquals(group.copy(enabled = false), store().loadConfig().groups.single())
+        inside(groupTag, "Изменить").performScrollTo().performClick()
+        field("Название").assertTextContains("Исходная")
+        field("Название").performScrollTo().performTextReplacement("Новое")
+        onNodeWithText("Сохранить").performScrollTo().performClick()
+        waitForIdle()
+        assertEquals(group.copy(name = "Новое", enabled = false), store().loadConfig().groups.single())
+    }
+
+    @Test
+    fun `selected processes remain removable when missing or hidden by search and result limit`() = runComposeUiTest {
+        val group = RoutingGroup(
+            "group", "Processes", true, RoutingGroupAction.Auto,
+            RoutingGroupSources(processNames = listOf("missing", "app35")),
+        )
+        store().saveConfig(RoutingConfig(groups = listOf(group)))
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        show(state, processes = (0..40).map { DesktopRunningProcess("app$it", "/opt/app$it") })
+        inside(DesktopRoutingScreenTags.GROUP + group.id, "Изменить").performScrollTo().performClick()
+        onNodeWithText("Выбрать из запущенных процессов").performScrollTo().performClick()
+        field("Поиск процесса").performScrollTo().performTextReplacement("app0")
+        onNodeWithTag("desktop_routing_selected_process_missing").performScrollTo().performClick()
+        onNodeWithTag("desktop_routing_selected_process_app35").performScrollTo().assertExists()
+        onNodeWithText("Сохранить").performScrollTo().performClick()
+        waitForIdle()
+        assertEquals(listOf("app35"), store().loadConfig().groups.single().sources.processNames)
     }
 
     @Test
@@ -440,8 +485,32 @@ class DesktopRoutingScreenTest {
         importError.assertDoesNotExist()
         onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT).performScrollTo().performClick()
         waitForIdle()
+        onNodeWithText("Заменить текущую политику?").assertIsDisplayed()
+        onNodeWithText("Заменить").performClick()
+        waitForIdle()
         onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON).assertDoesNotExist()
         assertEquals(RoutingPresets.fullTunnel(), store().loadConfig())
+    }
+
+    @Test
+    fun `import requires confirmation and cannot replace a changed policy`() = runComposeUiTest {
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        val original = state.config
+        show(state)
+        onNodeWithTag(RoutingPolicyEditorTags.IMPORT).performScrollTo().performClick()
+        onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON).performScrollTo()
+            .performTextInput(DesktopRoutingConfigJson.toJson(RoutingPresets.fullTunnel()))
+        onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT).performScrollTo().performClick()
+        onNodeWithText("Заменить текущую политику?").assertIsDisplayed()
+        assertEquals(original, state.config)
+        onNodeWithText("Отмена").performClick()
+        assertEquals(original, state.config)
+        onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT).performScrollTo().performClick()
+        runOnIdle { state.setPrivateDirect(!state.config.privateDirect) }
+        val changed = state.config
+        onNodeWithText("Заменить").assertIsNotEnabled()
+        onNodeWithText("Отмена").performClick()
+        assertEquals(changed, state.config)
     }
 
     @Test
@@ -539,6 +608,7 @@ class DesktopRoutingScreenTest {
         try {
             Files.writeString(directory, "blocked")
             onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT).performScrollTo().performClick()
+            onNodeWithText("Заменить").performClick()
             waitForIdle()
             val message = DesktopRoutingEditorState.SAVE_FAILED
             assertEquals(1, onAllNodesWithText(message).fetchSemanticsNodes().size)

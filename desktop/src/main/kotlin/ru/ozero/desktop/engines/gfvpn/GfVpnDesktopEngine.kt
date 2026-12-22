@@ -193,7 +193,8 @@ class GfVpnDesktopEngine(
     } catch (_: TimeoutException) {
         throw GfVpnRuntimeFailure("Timed out waiting for gfVPN runtime readiness")
     } catch (failure: ExecutionException) {
-        throw (failure.cause as? GfVpnRuntimeFailure ?: GfVpnRuntimeFailure("gfVPN runtime exited before readiness"))
+        val message = (failure.cause as? GfVpnRuntimeFailure)?.message ?: "gfVPN runtime exited before readiness"
+        throw GfVpnRuntimeFailure(message)
     }
 
     private class GfVpnRuntimeFailure(message: String) : IllegalStateException(message)

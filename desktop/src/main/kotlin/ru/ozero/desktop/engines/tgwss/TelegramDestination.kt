@@ -1,10 +1,17 @@
 package ru.ozero.desktop.engines.tgwss
 
+import java.net.Inet4Address
 import java.net.InetSocketAddress
 
 /** Cloudflare's pinned DoH endpoint, reachable only through the WARP egress lease. */
 internal fun isTelegramWssWarpDnsTarget(target: InetSocketAddress): Boolean =
     target.port == 443 && target.address?.address?.contentEquals(byteArrayOf(1, 1, 1, 1)) == true
+
+internal fun isTelegramWssWarpTarget(target: InetSocketAddress): Boolean {
+    val address = target.address as? Inet4Address ?: return false
+    if (target.port != 443) return false
+    return TelegramDestination.resolve(address.hostAddress, target.port) != null || isTelegramWssWarpDnsTarget(target)
+}
 
 internal data class TelegramDestination(val dc: Int, val media: Boolean) {
     private val webDc: Int get() = if (dc == 203) 2 else dc

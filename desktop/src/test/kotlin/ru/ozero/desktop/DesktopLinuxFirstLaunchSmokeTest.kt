@@ -1,0 +1,90 @@
+package ru.ozero.desktop
+
+import java.nio.file.Files
+import java.nio.file.Path
+import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import ru.ozero.shared.routingui.RuleSetCatalog
+
+class DesktopLinuxFirstLaunchSmokeTest {
+    @TempDir
+    lateinit var root: Path
+
+    private fun packaged(): Path {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        val directory = Files.createDirectory(root.resolve("package"))
+        RuleSetCatalog.bundled.forEach { Files.writeString(directory.resolve(it.fileName), "SRSfixture") }
+        return directory
+    }
+
+    @Test
+    fun `fresh policy checks valid and damaged isolated configurations`() {
+        val bundled = packaged()
+        val work = Files.createDirectory(root.resolve("work"))
+        var calls = 0
+        DesktopLinuxFirstLaunchSmoke.verify(work, bundled) { config, log ->
+            val definitions = JSONObject(Files.readString(config)).getJSONObject("route").getJSONArray("rule_set")
+            val paths = (0 until definitions.length()).map { Path.of(definitions.getJSONObject(it).getString("path")) }
+            assertTrue(paths.isNotEmpty())
+            calls++
+            if (calls == 1) {
+                assertTrue(paths.all { it.startsWith(bundled) })
+                Files.writeString(log, "")
+                0
+            } else {
+                val damaged = paths.single { it.startsWith(work) }
+                assertEquals(4L, Files.size(damaged))
+                Files.writeString(log, "decode rule-set failed")
+                1
+            }
+        }
+        assertEquals(2, calls)
+        assertFalse(Files.exists(work.resolve("routing.json")))
+        assertFalse(Files.exists(work.resolve("ozero/rulesets")))
+        assertTrue(Files.list(bundled).use { paths -> paths.allMatch { Files.readString(it) == "SRSfixture" } })
+    }
+
+    @Test
+    fun `engine must reject both invalid configurations for the smoke to pass`() {
+        val bundled = packaged()
+        val first = Files.createDirectory(root.resolve("first"))
+        assertThrows(IllegalStateException::class.java) {
+            DesktopLinuxFirstLaunchSmoke.verify(first, bundled) { _, log ->
+                Files.writeString(log, "invalid config")
+                1
+            }
+        }
+        val second = Files.createDirectory(root.resolve("second"))
+        assertThrows(IllegalStateException::class.java) {
+            DesktopLinuxFirstLaunchSmoke.verify(second, bundled) { _, log ->
+                Files.writeString(log, "unexpected")
+                0
+            }
+        }
+    }
+
+    @Test
+    fun `unavailable check rejects success and unrelated exceptions`() {
+        DesktopLinuxFirstLaunchSmoke.expectUnavailable {
+            throw IllegalArgumentException("An enabled routing group requires unavailable rule-sets")
+        }
+        assertThrows(IllegalStateException::class.java) {
+            DesktopLinuxFirstLaunchSmoke.expectUnavailable { "{}" }
+        }
+        assertThrows(IllegalStateException::class.java) {
+            DesktopLinuxFirstLaunchSmoke.expectUnavailable { throw IllegalArgumentException("other") }
+        }
+    }
+
+    @Test
+    fun `diagnostic reads a bounded sanitized prefix`() {
+        val log = Files.writeString(root.resolve("check.log"), "x".repeat(8192))
+        assertTrue(DesktopLinuxFirstLaunchSmoke.diagnostic(log).length <= 4096)
+    }
+}

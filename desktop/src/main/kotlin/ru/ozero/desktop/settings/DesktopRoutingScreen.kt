@@ -31,7 +31,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -51,6 +50,8 @@ import ru.ozero.shared.routing.RoutingGroupList
 import ru.ozero.shared.routing.RoutingGroupRow
 import ru.ozero.shared.routing.RoutingListField
 import ru.ozero.shared.routing.RoutingPolicyDefaults
+import ru.ozero.shared.routing.RoutingTransferDialog
+import ru.ozero.shared.routing.canApplyRoutingImport
 import ru.ozero.shared.routing.routingGroupSourceSummary
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
@@ -188,7 +189,7 @@ internal fun DesktopRoutingScreen(
                     onToggle = { state.setEnabled(group.id, it) },
                     onMove = { state.move(group.id, it) },
                     onEdit = {
-                        if (creating || editing?.original?.id != group.id) {
+                        if (creating || editing?.original != group) {
                             creating = false
                             editing = DesktopRoutingGroupDraft(group)
                             editingError = null
@@ -237,7 +238,17 @@ internal fun DesktopRoutingScreen(
             )
         }
         RoutingCheckAndRuleSets(state.config, checker, ruleSets, zone)
-        ImportExportCard(state, onExport, importError) { importError = it }
+        ImportExportCard(
+            state = state,
+            onExport = onExport,
+            importError = importError,
+            onImportError = { importError = it },
+            onImported = {
+                creating = false
+                editing = null
+                editingError = null
+            },
+        )
         Text(
             desktopString("desktop_route_apply"),
             style = MaterialTheme.typography.bodySmall,
@@ -273,7 +284,9 @@ private fun DefaultRouteCard(state: DesktopRoutingEditorState, availableEngineId
             onFinalAction = { state.setFinal(it) },
             onDnsProvider = { state.setDnsProvider(it) },
             onPrivateDirect = { state.setPrivateDirect(it) },
-            actionModifier = { Modifier.testTag(DesktopRoutingScreenTags.FINAL_ACTION + DesktopRoutingScreenTags.actionKey(it)) },
+            actionModifier = {
+                Modifier.testTag(DesktopRoutingScreenTags.FINAL_ACTION + DesktopRoutingScreenTags.actionKey(it))
+            },
             privateModifier = Modifier.testTag(DesktopRoutingScreenTags.PRIVATE_DIRECT),
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -291,9 +304,11 @@ private fun ImportExportCard(
     onExport: (String) -> Unit,
     importError: String?,
     onImportError: (String?) -> Unit,
+    onImported: () -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     var json by remember { mutableStateOf("") }
+    var pending by remember { mutableStateOf<Pair<RoutingConfig, RoutingConfig>?>(null) }
     SectionCard("Импорт и экспорт") {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = {
@@ -324,17 +339,43 @@ private fun ImportExportCard(
             Button(
                 enabled = json.isNotBlank(),
                 onClick = {
-                    if (state.importJson(json)) {
-                        onImportError(null)
-                        expanded = false
-                    } else {
-                        onImportError(state.error ?: DesktopRoutingEditorState.INVALID_CHANGE)
-                        state.showMessage(null)
+                    val next = runCatching { state.prepareImport(json) }.getOrElse {
+                        onImportError(routingFailureMessage(it, DesktopRoutingEditorState.INVALID_CHANGE))
+                        return@Button
                     }
+                    onImportError(null)
+                    pending = state.config to next
                 },
                 modifier = Modifier.testTag(RoutingPolicyEditorTags.APPLY_IMPORT),
-            ) { Text("Применить импорт") }
+            ) { Text("Проверить импорт") }
         }
+    }
+    pending?.let { (previous, next) ->
+        RoutingTransferDialog(
+            title = "Заменить текущую политику?",
+            message = if (canApplyRoutingImport(true, state.config, previous)) {
+                "Все группы, маршрут по умолчанию и настройки DNS будут заменены. " +
+                    "Несохранённые изменения редактора будут потеряны."
+            } else {
+                "Политика изменилась. Закройте окно и проверьте импорт заново."
+            },
+            confirmLabel = "Заменить",
+            enabled = canApplyRoutingImport(true, state.config, previous),
+            onDismiss = { pending = null },
+            onConfirm = {
+                if (!canApplyRoutingImport(true, state.config, previous)) return@RoutingTransferDialog
+                if (state.applyImport(next)) {
+                    onImportError(null)
+                    expanded = false
+                    json = ""
+                    onImported()
+                } else {
+                    onImportError(state.error ?: DesktopRoutingEditorState.INVALID_CHANGE)
+                    state.showMessage(null)
+                }
+                pending = null
+            },
+        )
     }
 }
 
@@ -555,6 +596,9 @@ private fun saveDraft(
     creating: Boolean,
     onInserted: () -> Unit,
 ): String? {
+    if (!creating && state.config.groups.firstOrNull { it.id == draft.original.id } != draft.original) {
+        return "Группа была изменена. Откройте её заново."
+    }
     val group = runCatching { draft.toGroup() }.getOrElse {
         return if (it is RoutingDraftFailure) {
             it.message ?: DesktopRoutingEditorState.INVALID_CHANGE
@@ -577,8 +621,8 @@ private fun ProcessPicker(
     runningProcesses: () -> List<DesktopRunningProcess>,
     onDraftChange: (DesktopRoutingGroupDraft) -> Unit,
 ) {
-    var processes by remember { mutableStateOf<List<DesktopRunningProcess>?>(null) }
-    var processQuery by remember { mutableStateOf("") }
+    var processes by remember(draft.original.id) { mutableStateOf<List<DesktopRunningProcess>?>(null) }
+    var processQuery by remember(draft.original.id) { mutableStateOf("") }
     TextButton(onClick = { processes = if (processes == null) runningProcesses() else null }) {
         Text(if (processes == null) "Выбрать из запущенных процессов" else "Скрыть список процессов")
     }
@@ -601,13 +645,23 @@ private fun ProcessPicker(
             ) { Text("Очистить выбор") }
         }
         Text("Выбрано имён процессов: ${selected.size}")
+        selected.forEach { name ->
+            TextButton(
+                onClick = { onDraftChange(draft.copy(processNames = (selected - name).joinToString("\n"))) },
+                modifier = Modifier.testTag("desktop_routing_selected_process_$name"),
+            ) {
+                Checkbox(checked = true, onCheckedChange = null)
+                Text(name)
+            }
+        }
         val query = processQuery.trim()
         val filtered = list.filter {
-            it.name.contains(query, ignoreCase = true) || it.path.contains(query, ignoreCase = true)
+            it.name !in selected &&
+                (it.name.contains(query, ignoreCase = true) || it.path.contains(query, ignoreCase = true))
         }
         filtered.take(MAX_PROCESS_ROWS).forEach { process ->
             TextButton(onClick = { onDraftChange(draft.toggleProcess(process)) }) {
-                Checkbox(checked = process.name in selected, onCheckedChange = null)
+                Checkbox(checked = false, onCheckedChange = null)
                 Text("${process.name} — ${process.path}")
             }
         }

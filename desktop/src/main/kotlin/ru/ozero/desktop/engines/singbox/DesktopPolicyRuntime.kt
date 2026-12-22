@@ -51,6 +51,7 @@ internal class DesktopPolicyRuntime(
         val engineId: String,
         val dnsServerAddress: String,
         internal val proof: PolicyRevisionProof = PolicyRevisionProof(emptyList(), true),
+        val ipv4Only: Boolean = false,
     ) {
         data class Evidence(val generation: Long, val result: LinuxPolicyProbeResult?)
 
@@ -250,24 +251,6 @@ internal class DesktopPolicyRuntime(
         )
     }
 
-    private fun createTargets(
-        targetFactories: List<PolicyTunTargetFactory>,
-        liveTargets: MutableList<PolicyTunTarget>,
-    ) {
-        targetFactories.forEach { factory ->
-            if (cancelStartRequested) throw kotlinx.coroutines.CancellationException("Connection cancelled")
-            require(factory.engineId !in liveTargets.map(PolicyTunTarget::engineId)) {
-                "A routing engine target was requested more than once."
-            }
-            val target = factory.create()
-            liveTargets += target
-            require(target.engineId == factory.engineId) {
-                "A routing target factory returned a different engine identifier."
-            }
-        }
-        if (cancelStartRequested) throw kotlinx.coroutines.CancellationException("Connection cancelled")
-    }
-
     fun startTargets(
         targets: List<PolicyTunTarget>,
         bypassLan: Boolean,
@@ -307,8 +290,9 @@ internal class DesktopPolicyRuntime(
             val liveTargets = targets.toMutableList()
             var targetOwnershipTransferred = false
             val startupOutcome = try {
-                createTargets(targetFactories, liveTargets)
-                activeRunner = runnerFactory()
+                createTargets(targetFactories, liveTargets) { cancelStartRequested }
+                val startedRunner = runnerFactory()
+                activeRunner = startedRunner
                 val routing = policyStore.loadConfig()
                 // Verification runs on the legacy view; v3 configs pin the probe hosts to the active engine.
                 val policy = policyStore.legacyProbePolicy()
@@ -322,11 +306,11 @@ internal class DesktopPolicyRuntime(
                     probeHosts = PROBE_HOSTS,
                 )
                 targetOwnershipTransferred = true
-                val result = activeRunner.start(config, liveTargets, bypassLan, consentHandover, ipv6Enabled)
+                val result = startedRunner.start(config, liveTargets, bypassLan, consentHandover, ipv6Enabled)
                 synchronized(lock) {
                     if (cancelStartRequested) throw kotlinx.coroutines.CancellationException("Connection cancelled")
-                    if (result == SingboxPolicyTunRunner.State.Active || activeRunner.hasPendingCleanup()) {
-                        runner = activeRunner
+                    if (result == SingboxPolicyTunRunner.State.Active || startedRunner.hasPendingCleanup()) {
+                        runner = startedRunner
                         liveEngineIds = liveTargets.map(PolicyTunTarget::engineId)
                         activeProxyEndpoint = if (result == SingboxPolicyTunRunner.State.Active) {
                             policySession = PolicySession(
@@ -334,6 +318,7 @@ internal class DesktopPolicyRuntime(
                                 checkNotNull(engineId),
                                 dnsServerAddress,
                                 policyRevisionProof(liveTargets, engineId),
+                                !checkNotNull(startedRunner.effectiveIpv6Enabled) && ipv6Enabled,
                             )
                             localProxyEndpointFor(liveTargets.firstOrNull())
                         } else {
@@ -590,6 +575,25 @@ internal class DesktopPolicyRuntime(
             }
         }
     }
+}
+
+private fun createTargets(
+    targetFactories: List<PolicyTunTargetFactory>,
+    liveTargets: MutableList<PolicyTunTarget>,
+    isCancelled: () -> Boolean,
+) {
+    targetFactories.forEach { factory ->
+        if (isCancelled()) throw kotlinx.coroutines.CancellationException("Connection cancelled")
+        require(factory.engineId !in liveTargets.map(PolicyTunTarget::engineId)) {
+            "A routing engine target was requested more than once."
+        }
+        val target = factory.create()
+        liveTargets += target
+        require(target.engineId == factory.engineId) {
+            "A routing target factory returned a different engine identifier."
+        }
+    }
+    if (isCancelled()) throw kotlinx.coroutines.CancellationException("Connection cancelled")
 }
 
 private fun releaseRunner(runner: SingboxPolicyTunRunner, onFailure: (Throwable) -> Unit): Boolean {

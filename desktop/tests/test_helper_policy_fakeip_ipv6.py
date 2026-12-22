@@ -35,10 +35,74 @@ def journal(plan, operations):
                 dnsBackend="resolved")
 
 
+def warp_request(dual, egress_only=False):
+    addresses = ["10.64.0.2/32"] + (["fd00::2/128"] if dual else [])
+    routes = ["0.0.0.0/1", "128.0.0.0/1"] + (["::/1", "8000::/1"] if dual else [])
+    key = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+    profile = "\n".join((
+        "[Interface]", "PrivateKey = " + key, "Address = " + ", ".join(addresses),
+        "DNS = 1.1.1.1", "MTU = 1280", "[Peer]", "PublicKey = " + key,
+        "AllowedIPs = " + ("0.0.0.0/0, ::/0" if dual else "0.0.0.0/0"),
+        "Endpoint = 203.0.113.1:2408",
+    ))
+    return {
+        "version": helper.PLAN_VERSION, "mode": "warp", "runtimeCommit": helper.AWG_GO_COMMIT,
+        "interfaceName": "ozeroW12345678", "addresses": addresses, "mtu": 1280,
+        "fwmark": helper.FWMARK, "tunnelRoutes": [] if egress_only else routes,
+        "bypassRoutes": [], "dnsServers": ["1.1.1.1"], "profile": profile, "egressOnly": egress_only,
+    }
+
+
 class PolicyFakeIpTest(unittest.TestCase):
     def setUp(self):
         pin_systemd_resolved_dns_backend(self, helper)
         pin_tunnel_link_index(self, helper)
+
+    def test_ipv4_only_policy_blocks_public_ipv6_before_installing_tunnel_rule(self):
+        plan = helper.validate_session_start_payload(policy_request(False), 1000)
+        operations = helper.planned_route_operations(plan)
+        ipv6 = [op for op in operations if op.get("family") == 6]
+        self.assertEqual("guard_route", ipv6[0]["kind"])
+        self.assertEqual("tunnel_rule", ipv6[-1]["kind"])
+        self.assertFalse(any(op["kind"] == "tunnel_route" for op in ipv6))
+        bypasses = [ipaddress.ip_network(op["value"]) for op in ipv6 if op["kind"] == "bypass_rule"]
+        allowed_local = [ipaddress.ip_network("fc00::/7"), ipaddress.ip_network("fe80::/10")]
+        self.assertTrue(all(any(net.subnet_of(local) for local in allowed_local) for net in bypasses))
+        for address in ("2001:4860:4860::8888", "2606:4700:4700::1111", "3fff::1", "4000::1"):
+            self.assertFalse(any(ipaddress.ip_address(address) in net for net in bypasses))
+
+        with mock.patch.object(helper, "run_ip") as ip, \
+                mock.patch.object(helper, "apply_warp_dns") as dns, \
+                mock.patch.object(helper, "run_resolvectl") as resolver:
+            for operation in ipv6:
+                helper.add_route_operation(operation, plan, link_index=42)
+        commands = [call.args[0] for call in ip.call_args_list]
+        self.assertEqual(
+            ["-6", "route", "add", "unreachable", "default", "table", str(helper.ROUTE_TABLE),
+             "metric", str(helper.ROUTE_GUARD_METRIC)], commands[0],
+        )
+        self.assertEqual(
+            ["-6", "rule", "add", "lookup", str(helper.ROUTE_TABLE), "priority",
+             str(helper.TUNNEL_PRIORITY)], commands[-1],
+        )
+        dns.assert_not_called()
+        resolver.assert_not_called()
+
+    def test_standalone_warp_guards_both_families_and_egress_only_owns_no_routes(self):
+        for dual in (False, True):
+            with self.subTest(dual=dual):
+                request = helper.validate_warp_request(warp_request(dual))
+                operations = helper.planned_route_operations(request["plan"])
+                for family in (4, 6):
+                    family_ops = [op for op in operations if op.get("family") == family]
+                    self.assertEqual("guard_route", family_ops[0]["kind"])
+                    self.assertEqual("tunnel_rule", family_ops[-1]["kind"])
+                    self.assertFalse(any(op["kind"] == "bypass_rule" for op in family_ops))
+                    tunnels = [op["value"] for op in family_ops if op["kind"] == "tunnel_route"]
+                    expected = ["0.0.0.0/1", "128.0.0.0/1"] if family == 4 else ["::/1", "8000::/1"] if dual else []
+                    self.assertEqual(expected, tunnels)
+                egress = helper.validate_warp_request(warp_request(dual, egress_only=True))
+                self.assertEqual([], helper.planned_route_operations(egress["plan"]))
 
     def test_exact_fakeip_range_is_tunneled_or_blocked_without_claiming_other_ula(self):
         for dual in (False, True):

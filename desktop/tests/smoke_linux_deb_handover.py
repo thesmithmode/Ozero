@@ -46,7 +46,8 @@ HELPER_CODES = ("ROUTE_CONFLICT", "ROUTING_POLICY_UNVERIFIED", "RESOLVER_ACCESS_
                 "TUN_UNAVAILABLE", "TOOL_UNSUPPORTED", "WORKER_START_FAILED", "STATE_UNAVAILABLE",
                 "SYSTEM_DIRECTORY_UNAVAILABLE", "SYSTEM_COMPONENT_UNTRUSTED", "SYSTEM_COMPONENT_UNAVAILABLE",
                 "ROUTES_UNAVAILABLE", "ROUTE_TABLE_IN_USE", "DNS_REDIRECT_FAILED", "HELPER_FAILED",
-                "START_CANCELLED", "DEPENDENCY_MISSING")
+                "START_CANCELLED", "DEPENDENCY_MISSING", "DNS_SETUP_FAILED", "ENGINE_START_FAILED",
+                "DNS_REVERSE_MAPPING_INVALID")
 CLEANUP_CODES = ("fixture-idle", "dns-journal", "dns-state", "tun", "foreign-tun", "reserved-policy",
                  "policy-baseline", "routes-v4", "routes-v6", "routes-v4-missing", "routes-v4-extra",
                  "routes-v6-missing", "routes-v6-extra", "leases", "resolver-alive", "resolver-forwarded")

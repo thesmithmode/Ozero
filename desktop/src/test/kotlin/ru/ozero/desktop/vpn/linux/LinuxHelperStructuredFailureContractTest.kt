@@ -88,6 +88,7 @@ class LinuxHelperStructuredFailureContractTest {
             Triple("ROUTES_UNAVAILABLE", JSONObject(), "таблицу маршрутов"),
             Triple("STATE_UNAVAILABLE", JSONObject(), "состояние маршрутизации"),
             Triple("DNS_SETUP_FAILED", JSONObject(), "DNS через VPN"),
+            Triple("DNS_REVERSE_MAPPING_INVALID", JSONObject(), "сопоставления DNS"),
         )
         for ((code, params, expected) in samples) {
             val failure = rejectedStart(code, params)

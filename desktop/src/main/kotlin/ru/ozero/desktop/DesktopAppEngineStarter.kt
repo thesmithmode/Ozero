@@ -22,6 +22,9 @@ import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.shared.routingui.DnsProvider
+import ru.ozero.shared.routingui.RoutingConfig
+import ru.ozero.shared.routingui.RoutingGroupAction
 
 private const val FPTN_SETUP = "Импортируйте токен и выберите сервер FPTN перед подключением."
 private const val OPERA_SETUP = "Закрепите сервер Opera перед подключением."
@@ -29,6 +32,27 @@ private const val MASQUE_SETUP = "Зарегистрируйте MASQUE-проф
 private const val SINGBOX_SETUP = "Импортируйте профиль sing-box в настройках движка."
 private const val BYEDPI_CONFIG = "Параметры ByeDPI некорректны."
 private const val URNETWORK_TERMS = "Подтвердите условия URnetwork перед Auto-подключением."
+
+/** Standalone ByeDPI has no policy classifier or configurable tunnel DNS. */
+internal fun standaloneByeDpiPolicyFailure(config: RoutingConfig, bypassLan: Boolean): String? = when {
+    config.enabledGroups.isNotEmpty() || config.finalAction != RoutingGroupAction.Auto ||
+        config.dnsProvider != DnsProvider.ENGINE ->
+        "Для правил маршрутизации и DNS требуется ByeDPI в цепочке с sing-box или другой движок."
+    bypassLan && !config.privateDirect ->
+        "Обход локальной сети несовместим с запретом прямого доступа к ней."
+    else -> null
+}
+
+internal fun DesktopAppState.desktopRoutingSetupFailure(engineId: String): String? {
+    if (!routingEditor.valid) return "Исправьте ошибки правил маршрутизации перед подключением."
+    val chained = System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
+        shouldUseByeDpiSingboxChain(profile != null, userPreferences.desktopProxyChainEnabled)
+    if (engineId != DesktopEngineOption.BYEDPI.name || chained) return null
+    return standaloneByeDpiPolicyFailure(
+        routingEditor.config,
+        userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+    )
+}
 
 internal fun requiresDesktopSystemVpn(
     engineId: String,
@@ -70,8 +94,9 @@ internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() 
         consentHandover,
         warpProfileForAttempt
     ->
-    if (engineId != DesktopEngineOption.BYEDPI.name && !routingEditor.valid) {
-        failedBeforeStart("Исправьте ошибки правил маршрутизации перед подключением.")
+    val routingFailure = desktopRoutingSetupFailure(engineId)
+    if (routingFailure != null) {
+        failedBeforeStart(routingFailure)
     } else {
         when (engineId) {
             DesktopEngineOption.URNETWORK.name -> {

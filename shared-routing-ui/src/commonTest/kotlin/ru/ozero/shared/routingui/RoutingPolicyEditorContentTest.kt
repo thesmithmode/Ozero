@@ -2,14 +2,16 @@ package ru.ozero.shared.routingui
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -62,10 +64,10 @@ abstract class RoutingPolicyEditorContentTest {
             }
         }
 
-        onAllNodesWithText("Direct").onFirst().performClick()
+        onAllNodesWithText("Direct").onFirst().performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(RoutingPolicyActionKind.DIRECT, policy.value.defaultAction.kind)
 
-        onNodeWithText("Exact domains, one per line").performTextInput("EXAMPLE.ORG.")
+        onNodeWithText("Exact domains, one per line").performTextReplacement("EXAMPLE.ORG.")
         assertEquals(listOf("example.org"), policy.value.rules.single().domains)
     }
 

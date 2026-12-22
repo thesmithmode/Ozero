@@ -55,6 +55,14 @@ fun interface RuleSetFetcher {
     }
 }
 
+/** Validates a staged binary list before it can replace the cached version. */
+fun interface RuleSetValidator : AutoCloseable {
+    @Throws(IOException::class)
+    fun validate(path: Path)
+
+    override fun close() {}
+}
+
 /** Result of one refresh, shown on the «Списки правил» screen. */
 data class RuleSetUpdateReport(
     val updated: List<String>,
@@ -77,13 +85,14 @@ data class RuleSetStatus(
 /**
  * Local rule-set files: packaged lists in [bundledDirectory] (`/usr/lib/ozero/rulesets` on Linux) and a private
  * cache in the user state directory that is refreshed daily. A refreshed file replaces the cached one only after
- * it passed the size and `SRS` magic checks; on any failure the previous cached or packaged version stays in use.
+ * it passed the size, magic and native decoder checks. Failed updates retain the previous version.
  * The cache directory name ends with `ozero/rulesets`, the only user location the root helper accepts.
  */
 class DesktopRuleSetStore(
     val cacheDirectory: Path,
     private val bundledDirectory: Path? = defaultBundledDirectory(),
     private val fetcher: RuleSetFetcher = RuleSetFetcher.Https,
+    private val validatorFactory: () -> RuleSetValidator = { SingboxRuleSetValidator() },
     private val clock: () -> Instant = Instant::now,
 ) : RoutingRuleSetFiles {
     init {
@@ -144,31 +153,40 @@ class DesktopRuleSetStore(
         val files = state.optJSONObject(FILES) ?: JSONObject()
         val updated = mutableListOf<String>()
         val failed = linkedMapOf<String, String>()
-        wanted.forEach { (fileName, url) ->
-            try {
-                val bytes = fetcher.fetch(url, MAX_BYTES)
-                if (bytes.size > MAX_BYTES) throw IOException("список больше ${MAX_BYTES / 1024 / 1024} МБ")
-                if (!isRuleSet(bytes)) throw IOException("файл не является списком правил sing-box")
-                val sha256 = sha256(bytes)
-                val target = cacheDirectory.resolve(fileName)
-                val previous = files.optJSONObject(fileName)
-                if (previous?.optString("sha256") != sha256 || validFile(target) == null) {
-                    writeAtomically(target, bytes)
+        validatorFactory().use { validator ->
+            wanted.forEach { (fileName, url) ->
+                try {
+                    val bytes = fetcher.fetch(url, MAX_BYTES)
+                    if (bytes.size > MAX_BYTES) throw IOException("список больше ${MAX_BYTES / 1024 / 1024} МБ")
+                    if (!isRuleSet(bytes)) throw IOException("файл не является списком правил sing-box")
+                    val sha256 = sha256(bytes)
+                    val target = cacheDirectory.resolve(fileName)
+                    val previous = files.optJSONObject(fileName)
+                    val unchanged = previous?.optBoolean("validated", false) == true &&
+                        previous.optString("sha256") == sha256 && validFile(target) != null &&
+                        Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS).use {
+                            it.readNBytes(MAX_BYTES + 1).contentEquals(bytes)
+                        }
+                    if (!unchanged) {
+                        writeAtomically(target, bytes, validator::validate)
+                    }
+                    files.put(
+                        fileName,
+                        JSONObject().put(
+                            "sha256",
+                            sha256,
+                        ).put("size", bytes.size).put("url", url)
+                            .put("validated", true).put("updatedAt", clock().toString()),
+                    )
+                    updated += fileName
+                } catch (failure: IOException) {
+                    failed[fileName] = failure.message ?: failure.javaClass.simpleName
+                } catch (failure: IllegalArgumentException) {
+                    failed[fileName] = failure.message ?: failure.javaClass.simpleName
                 }
-                files.put(
-                    fileName,
-                    JSONObject().put(
-                        "sha256",
-                        sha256,
-                    ).put("size", bytes.size).put("url", url).put("updatedAt", clock().toString()),
-                )
-                updated += fileName
-            } catch (failure: IOException) {
-                failed[fileName] = failure.message ?: failure.javaClass.simpleName
-            } catch (failure: IllegalArgumentException) {
-                failed[fileName] = failure.message ?: failure.javaClass.simpleName
             }
         }
+        if (updated.isEmpty()) return RuleSetUpdateReport(updated, failed)
         state.put(FILES, files)
         if (advanceSchedule && updated.isNotEmpty()) state.put(LAST_UPDATE, clock().toString())
         writeAtomically(stateFile, state.toString(2).toByteArray(Charsets.UTF_8))
@@ -239,10 +257,11 @@ class DesktopRuleSetStore(
             }
         }
 
-    private fun writeAtomically(target: Path, bytes: ByteArray) {
-        val temporary = Files.createTempFile(cacheDirectory, ".rule-set-", ".tmp")
+    private fun writeAtomically(target: Path, bytes: ByteArray, validate: (Path) -> Unit = {}) {
+        val temporary = Files.createTempFile(cacheDirectory, ".rule-set-", ".srs")
         try {
             Files.write(temporary, bytes)
+            validate(temporary)
             try {
                 Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
             } catch (_: AtomicMoveNotSupportedException) {

@@ -23,7 +23,6 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkTunnelFactory
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
-import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
@@ -91,7 +90,7 @@ internal class MainOfflinePreflightMatrixTest : MainOrchestrationFixture() {
             splitTunnelMode = DesktopSplitTunnelMode.BYPASS_LAN,
         )
         DesktopPreferencesStore().save(preferences)
-        val policy = DesktopRoutingPolicyStore()
+        val policy = desktopPolicyTestStore()
         val runtime = DesktopPolicyRuntime(policy) { error("Unusable profile reached the classifier") }
         assertTrue(runtime.stopAndClose())
         app(fixture = DesktopAppTestFixture(home, policy, policyRuntime = runtime)) { fixture ->
@@ -136,7 +135,7 @@ internal class MainOfflinePreflightMatrixTest : MainOrchestrationFixture() {
             endpointResolver = { listOf("198.51.100.9") },
         )
         val connection = UrnetworkDesktopConnection(host)
-        val policy = DesktopRoutingPolicyStore()
+        val policy = desktopPolicyTestStore()
         val runtime = DesktopPolicyRuntime(policy) { error("Closed classifier must never start") }
         assertTrue(runtime.stopAndClose())
         DesktopPreferencesStore().save(

@@ -7,12 +7,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -24,291 +28,182 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import java.nio.file.Path
+import java.time.Instant
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.OzeroDesktopTheme
-import ru.ozero.desktop.vpn.routing.DesktopRoutingMatchMode
-import ru.ozero.shared.routingui.RoutingPolicyActionKind
-import ru.ozero.shared.routingui.RoutingPolicyModel
-import ru.ozero.shared.routingui.RoutingPolicyRuleModel
+import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
+import ru.ozero.desktop.vpn.routing.RoutingCheckResult
+import ru.ozero.desktop.vpn.routing.RuleSetFetcher
+import ru.ozero.shared.routingui.RoutingConfig
+import ru.ozero.shared.routingui.RoutingGroup
+import ru.ozero.shared.routingui.RoutingGroupAction
+import ru.ozero.shared.routingui.RoutingGroupSources
 import ru.ozero.shared.routingui.SplitTunnelContentTags
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopSplitTunnelScreenTest {
-    @Test
-    fun `mode descriptions remain visible in a narrow desktop window`() = runComposeUiTest {
-        val allDescription = "Правила действуют для всех приложений. " +
-            "Если совпадений нет, используется маршрут по умолчанию."
-        val bypassLanDescription =
-            "Локальные и специальные адреса обходят туннель. " +
-                "Для остальных действуют правила и маршрут по умолчанию."
-        val selectedMode = mutableStateOf(DesktopSplitTunnelMode.ALL)
+    @TempDir
+    lateinit var root: Path
+
+    private fun store() = DesktopRoutingPolicyStore(root.resolve("routing.json"))
+
+    private fun ComposeUiTest.show(
+        state: DesktopRoutingEditorState,
+        mode: androidx.compose.runtime.MutableState<DesktopSplitTunnelMode> = mutableStateOf(DesktopSplitTunnelMode.ALL),
+        error: String? = null,
+        fontScale: Float = 1f,
+    ) {
+        val ruleSets = DesktopRuleSetStore(
+            root.resolve("rulesets"),
+            null,
+            RuleSetFetcher { _, _ -> "SRS".toByteArray() + ByteArray(64) },
+            { ru.ozero.desktop.vpn.routing.RuleSetValidator {} },
+        ) { Instant.parse("2026-12-14T10:00:00Z") }
         setContent {
-            OzeroDesktopTheme {
-                Box(Modifier.size(460.dp, 560.dp)) {
-                    DesktopSplitTunnelScreen(
-                        selectedMode = selectedMode.value,
-                        onModeChange = { selectedMode.value = it },
-                        routingPolicy = RoutingPolicyModel(),
-                        routingMatchModes = emptyMap(),
-                        availableEngineIds = listOf("warp"),
-                        routingPolicyError = null,
-                        onRoutingPolicyChange = {},
-                        onRoutingMatchModesChange = {},
-                        onImportRoutingPolicy = {},
-                        onExportRoutingPolicy = {},
-                    )
-                }
-            }
-        }
-
-        onNodeWithText("Режимы разделения трафика").assertDoesNotExist()
-        val mode = onNodeWithTag(SplitTunnelContentTags.MODE_SEGMENT_PREFIX + "bypass_lan")
-        val description = onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION)
-        assertTrue(mode.fetchSemanticsNode().boundsInRoot.bottom <= description.fetchSemanticsNode().boundsInRoot.top)
-        onNodeWithText("Движок").assertIsDisplayed()
-        onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertExists()
-        onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertTextEquals(allDescription)
-        onAllNodesWithText(allDescription).assertCountEquals(1)
-        onAllNodesWithText(bypassLanDescription).assertCountEquals(0)
-        onNodeWithTag(SplitTunnelContentTags.MODE_SEGMENT_PREFIX + "bypass_lan").performClick()
-        onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertExists()
-        onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertTextEquals(bypassLanDescription)
-        onAllNodesWithText(allDescription).assertCountEquals(0)
-        onAllNodesWithText(bypassLanDescription).assertCountEquals(1)
-        onNodeWithText("Группы маршрутизации").assertExists()
-        onNodeWithText("Движок: Активный движок").performScrollTo().performClick()
-        onNodeWithText("Активный движок").assertExists()
-    }
-
-    @Test
-    fun `mouse wheel scrolls the complete split tunnel page`() = runComposeUiTest {
-        setContent {
-            OzeroDesktopTheme {
-                Box(Modifier.size(460.dp, 560.dp)) {
-                    DesktopSplitTunnelScreen(
-                        selectedMode = DesktopSplitTunnelMode.ALL,
-                        onModeChange = {},
-                        routingPolicy = RoutingPolicyModel(),
-                        routingMatchModes = emptyMap(),
-                        availableEngineIds = listOf("warp"),
-                        routingPolicyError = null,
-                        onRoutingPolicyChange = {},
-                        onRoutingMatchModesChange = {},
-                        onImportRoutingPolicy = {},
-                        onExportRoutingPolicy = {},
-                    )
-                }
-            }
-        }
-
-        onNodeWithText("Сохранённые изменения правил применятся при следующем подключении.")
-            .assertIsNotDisplayed()
-        val scrollTag = onNodeWithTag(DESKTOP_SPLIT_TUNNEL_SCROLL_TAG)
-        val initialScroll = scrollTag.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
-        assertEquals(0f, initialScroll.value())
-        scrollTag.performMouseInput {
-            moveTo(center)
-            repeat(100) { scroll(1f) }
-        }
-
-        val finalScroll = onNodeWithTag(DESKTOP_SPLIT_TUNNEL_SCROLL_TAG)
-            .fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
-        assertTrue(finalScroll.value() > 0f)
-        assertEquals(finalScroll.maxValue(), finalScroll.value(), 0.1f)
-        onNodeWithText("Сохранённые изменения правил применятся при следующем подключении.")
-            .assertExists()
-    }
-
-    @Test
-    fun `mode description and errors remain readable at increased font scale`() = runComposeUiTest {
-        val modeError = "Не удалось применить настройки маршрутизации"
-        val screenError = "Проверьте конфигурацию сети"
-        setContent {
-            CompositionLocalProvider(LocalDensity provides Density(1f, fontScale = 1.8f)) {
+            CompositionLocalProvider(LocalDensity provides Density(1f, fontScale = fontScale)) {
                 OzeroDesktopTheme {
                     Box(Modifier.size(460.dp, 560.dp)) {
-                        DesktopSplitTunnelScreen(
-                            selectedMode = DesktopSplitTunnelMode.ALL,
-                            onModeChange = {},
-                            routingPolicy = RoutingPolicyModel(),
-                            routingMatchModes = emptyMap(),
-                            availableEngineIds = listOf("warp"),
-                            routingPolicyError = modeError,
-                            onRoutingPolicyChange = {},
-                            onRoutingMatchModesChange = {},
-                            onImportRoutingPolicy = {},
-                            onExportRoutingPolicy = {},
-                            error = screenError,
+                        DesktopRoutingScreen(
+                            state = state,
+                            availableEngineIds = listOf(
+                                "singbox", "opera", "masque", "warp", "fptn", "urnetwork",
+                                "byedpi-singbox", "custom-runtime", "warp",
+                            ),
+                            ruleSets = ruleSets,
+                            checker = DesktopRoutingChecker { _, value ->
+                                RoutingCheckResult(null, RoutingGroupAction.Auto, listOf(value))
+                            },
+                            runningProcesses = { emptyList() },
+                            selectedMode = mode.value,
+                            onModeChange = { mode.value = it },
+                            onExport = {},
+                            error = error,
                         )
                     }
                 }
             }
         }
+    }
 
-        onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertTextEquals(
-            "Правила действуют для всех приложений. " +
-                "Если совпадений нет, используется маршрут по умолчанию.",
-        )
-        onNodeWithText(modeError).assertExists()
-        onNodeWithText(screenError).assertExists()
-        onNodeWithText("Группы маршрутизации").assertExists()
-        val scrollTag = onNodeWithTag(DESKTOP_SPLIT_TUNNEL_SCROLL_TAG)
-        val initialScroll = scrollTag.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
-        assertEquals(0f, initialScroll.value())
-        scrollTag.performMouseInput {
+    @Test
+    fun `mode descriptions follow the selected mode in a narrow window`() = runComposeUiTest {
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        val mode = mutableStateOf(DesktopSplitTunnelMode.ALL)
+        show(state, mode)
+        val all = "Правила действуют для всех приложений. Если совпадений нет, используется маршрут по умолчанию."
+        val lan = "Локальные и специальные адреса обходят туннель. Для остальных действуют правила и маршрут по умолчанию."
+        onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertTextEquals(all)
+        onNodeWithTag(SplitTunnelContentTags.MODE_SEGMENT_PREFIX + "bypass_lan").performClick()
+        onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertTextEquals(lan)
+        onAllNodesWithText(all).assertCountEquals(0)
+        onAllNodesWithText(lan).assertCountEquals(1)
+        assertEquals(DesktopSplitTunnelMode.BYPASS_LAN, mode.value)
+    }
+
+    @Test
+    fun `mouse wheel scrolls the complete routing page`() = runComposeUiTest {
+        show(DesktopRoutingEditorState(store(), "Linux"))
+        val scroll = onNodeWithTag(DESKTOP_SPLIT_TUNNEL_SCROLL_TAG)
+        val initial = scroll.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        assertEquals(0f, initial.value())
+        scroll.performMouseInput {
             moveTo(center)
             repeat(100) { scroll(1f) }
         }
-        val finalScroll = onNodeWithTag(DESKTOP_SPLIT_TUNNEL_SCROLL_TAG)
-            .fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
-        assertTrue(finalScroll.value() > 0f)
-        assertEquals(finalScroll.maxValue(), finalScroll.value(), 0.1f)
-        onNodeWithText("Движок").performScrollTo().assertIsDisplayed()
-        onNodeWithText("Группы маршрутизации").performScrollTo().assertExists()
+        val final = scroll.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        assertTrue(final.value() > 0f)
+        assertEquals(final.maxValue(), final.value(), 0.1f)
+        onNodeWithText("Сохранённые изменения правил применятся при следующем подключении.").assertExists()
     }
 
     @Test
-    fun `match mode changes update only the selected routing groups`() = runComposeUiTest {
-        val policy = RoutingPolicyModel(
-            rules = listOf(
-                RoutingPolicyRuleModel(id = "browser", priority = 2, processNames = listOf("browser.exe")),
-                RoutingPolicyRuleModel(id = "domains", priority = 1, domains = listOf("example.com")),
-            ),
+    fun `errors remain accessible at increased font scale`() = runComposeUiTest {
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        state.showMessage("Policy failure")
+        show(state, error = "Mode failure", fontScale = 1.8f)
+        onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertTextEquals(
+            "Правила действуют для всех приложений. Если совпадений нет, используется маршрут по умолчанию.",
         )
-        val matchModes = mutableStateOf(
-            mapOf(
-                "browser" to DesktopRoutingMatchMode.ANY,
-                "domains" to DesktopRoutingMatchMode.ALL,
-            ),
-        )
-        setContent {
-            OzeroDesktopTheme {
-                Box(Modifier.size(700.dp, 1000.dp)) {
-                    DesktopSplitTunnelScreen(
-                        selectedMode = DesktopSplitTunnelMode.ALL,
-                        onModeChange = {},
-                        routingPolicy = policy,
-                        routingMatchModes = matchModes.value,
-                        availableEngineIds = listOf("warp"),
-                        routingPolicyError = null,
-                        onRoutingPolicyChange = {},
-                        onRoutingMatchModesChange = { matchModes.value = it },
-                        onImportRoutingPolicy = {},
-                        onExportRoutingPolicy = {},
-                    )
-                }
-            }
-        }
-
-        onNodeWithText("browser:").performScrollTo()
-        onAllNodesWithText("AND").assertCountEquals(2)
-        onAllNodesWithText("OR").assertCountEquals(2)
-        onAllNodesWithText("AND")[0].performClick()
-        onAllNodesWithText("OR")[1].performClick()
-
-        assertEquals(
-            mapOf(
-                "browser" to DesktopRoutingMatchMode.ALL,
-                "domains" to DesktopRoutingMatchMode.ANY,
-            ),
-            matchModes.value,
-        )
+        onNodeWithText("Mode failure").assertExists()
+        onNodeWithText("Policy failure").performScrollTo().assertExists()
+        runOnIdle { state.showMessage(null) }
+        onNodeWithText("Policy failure").assertDoesNotExist()
     }
 
     @Test
-    fun `routing engine choices show desktop names and keep ids unique`() = runComposeUiTest {
-        val policy = mutableStateOf(RoutingPolicyModel())
-        setContent {
-            OzeroDesktopTheme {
-                Box(Modifier.size(900.dp, 1200.dp)) {
-                    DesktopSplitTunnelScreen(
-                        selectedMode = DesktopSplitTunnelMode.ALL,
-                        onModeChange = {},
-                        routingPolicy = policy.value,
-                        routingMatchModes = emptyMap(),
-                        availableEngineIds = listOf(
-                            "singbox", "opera", "masque", "warp", "fptn", "urnetwork",
-                            "byedpi-singbox", "custom-runtime", "warp",
-                        ),
-                        routingPolicyError = null,
-                        onRoutingPolicyChange = { policy.value = it },
-                        onRoutingMatchModesChange = {},
-                        onImportRoutingPolicy = {},
-                        onExportRoutingPolicy = {},
-                    )
-                }
-            }
+    fun `match modes round trip independently for each group`() = runComposeUiTest {
+        val first = RoutingGroup(
+            "browser", "Browser", true, RoutingGroupAction.Auto,
+            RoutingGroupSources(domains = listOf("example.com"), ports = listOf(443)),
+        )
+        val second = first.copy(id = "domains", name = "Domains", matchAll = true)
+        store().saveConfig(RoutingConfig(groups = listOf(first, second)))
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        show(state)
+        fun edit(id: String) {
+            onNode(hasText("Изменить") and hasClickAction() and
+                hasAnyAncestor(hasTestTag(DesktopRoutingScreenTags.GROUP + id)))
+                .performScrollTo().performClick()
         }
-
-        onNodeWithText("Движок: Активный движок").performScrollTo().performClick()
-        listOf(
-            "Sing-box", "Opera", "MASQUE", "WARP", "FPTN", "URnetwork",
-            "ByeDPI → Sing-box", "custom-runtime",
-        ).forEach { label -> onNodeWithText(label).assertExists() }
-        onAllNodesWithText("WARP").assertCountEquals(1)
-        onNodeWithText("ByeDPI → Sing-box").performClick()
-
-        assertEquals("byedpi-singbox", policy.value.defaultAction.engineId)
-        onNodeWithText("Движок: ByeDPI → Sing-box").assertExists()
+        fun chip(label: String) = onNode(
+            hasText(label) and hasClickAction() and hasAnyAncestor(hasTestTag(DesktopRoutingScreenTags.EDITOR)),
+        )
+        edit(first.id)
+        chip("Любое условие").assertIsSelected()
+        chip("Все типы условий").performScrollTo().performClick()
+        chip("Все типы условий").assertIsSelected()
+        onNodeWithText("Сохранить").performScrollTo().performClick()
+        assertTrue(store().loadConfig().groups[0].matchAll)
+        assertTrue(store().loadConfig().groups[1].matchAll)
+        edit(second.id)
+        chip("Все типы условий").assertIsSelected()
+        chip("Любое условие").performScrollTo().performClick()
+        chip("Все типы условий").assertIsNotSelected()
+        onNodeWithText("Сохранить").performScrollTo().performClick()
+        val saved = store().loadConfig().groups
+        assertTrue(saved[0].matchAll)
+        assertFalse(saved[1].matchAll)
+        assertEquals(first.sources, saved[0].sources)
+        assertEquals(second.sources, saved[1].sources)
     }
 
     @Test
-    fun `rule editor preserves valid selectors while drafts are invalid and accepts bounded priority`() =
-        runComposeUiTest {
-            val policy = mutableStateOf(
-                RoutingPolicyModel(
-                    rules = listOf(
-                        RoutingPolicyRuleModel(
-                            id = "browser",
-                            priority = 5,
-                            domains = listOf("example.com"),
-                        ),
-                    ),
-                ),
-            )
-            var policyChanges = 0
-            setContent {
-                OzeroDesktopTheme {
-                    Box(Modifier.size(700.dp, 1100.dp)) {
-                        DesktopSplitTunnelScreen(
-                            selectedMode = DesktopSplitTunnelMode.ALL,
-                            onModeChange = {},
-                            routingPolicy = policy.value,
-                            routingMatchModes = emptyMap(),
-                            availableEngineIds = listOf("warp"),
-                            routingPolicyError = null,
-                            onRoutingPolicyChange = {
-                                policyChanges++
-                                policy.value = it
-                            },
-                            onRoutingMatchModesChange = {},
-                            onImportRoutingPolicy = {},
-                            onExportRoutingPolicy = {},
-                        )
-                    }
-                }
-            }
+    fun `engine choices have unique names and persist the selected id`() = runComposeUiTest {
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        show(state)
+        onNodeWithTag(DesktopRoutingScreenTags.FINAL_ACTION + "engine_byedpi-singbox")
+            .performScrollTo().performClick()
+        assertEquals("byedpi-singbox", store().loadConfig().finalAction.engineId)
+        onAllNodesWithText("Движок WARP").assertCountEquals(1)
+    }
 
-            onNodeWithText("Домены, по одному в строке").performScrollTo()
-            onNode(hasSetTextAction() and hasText("example.com")).performTextReplacement("")
-            assertEquals(listOf("example.com"), policy.value.rules.single().domains)
-            assertEquals(0, policyChanges)
-
-            onNodeWithText("Домены, по одному в строке").performTextReplacement(" EXAMPLE.ORG. ")
-            assertEquals(listOf("example.org"), policy.value.rules.single().domains)
-            assertEquals(1, policyChanges)
-
-            onNode(hasSetTextAction() and hasText("5")).performTextReplacement("100001")
-            assertEquals(5, policy.value.rules.single().priority)
-            onNode(hasSetTextAction() and hasText("100001")).performTextReplacement("100000")
-            assertEquals(100_000, policy.value.rules.single().priority)
-            assertEquals(2, policyChanges)
-
-            onAllNodesWithText("Блокировать")[0].performScrollTo().performClick()
-            assertEquals(RoutingPolicyActionKind.BLOCK, policy.value.defaultAction.kind)
-            onAllNodesWithText("Движок")[0].performClick()
-            assertEquals(RoutingPolicyActionKind.ENGINE, policy.value.defaultAction.kind)
-        }
+    @Test
+    fun `invalid selector keeps the draft and leaves the saved group unchanged`() = runComposeUiTest {
+        val group = RoutingGroup(
+            "browser", "Browser", true, RoutingGroupAction.Auto,
+            RoutingGroupSources(domains = listOf("example.com"), ports = listOf(443)),
+        )
+        store().saveConfig(RoutingConfig(groups = listOf(group)))
+        show(DesktopRoutingEditorState(store(), "Linux"))
+        onNode(hasText("Изменить") and hasClickAction() and
+            hasAnyAncestor(hasTestTag(DesktopRoutingScreenTags.GROUP + group.id)))
+            .performScrollTo().performClick()
+        val domain = onNode(hasSetTextAction() and hasText("Домены (точное совпадение)"))
+        val port = onNode(hasSetTextAction() and hasText("Порты (443 или 1000:2000)"))
+        port.performScrollTo().performTextReplacement("100001")
+        onNodeWithText("Сохранить").performScrollTo().performClick()
+        onNodeWithText("Проверьте порт. Допустимы значения от 1 до 65535.").assertExists()
+        assertEquals(group, store().loadConfig().groups.single())
+        domain.performScrollTo().performTextReplacement(" EXAMPLE.ORG. ")
+        port.performScrollTo().performTextReplacement("443")
+        onNodeWithText("Сохранить").performScrollTo().performClick()
+        val saved = store().loadConfig().groups.single()
+        assertEquals(listOf("example.org"), saved.sources.domains)
+        assertEquals(listOf(443), saved.sources.ports)
+    }
 }

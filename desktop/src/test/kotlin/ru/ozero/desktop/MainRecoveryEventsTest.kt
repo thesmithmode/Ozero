@@ -37,7 +37,7 @@ internal class MainRecoveryEventsTest : MainOrchestrationFixture() {
         val release = CountDownLatch(1)
         val starts = AtomicInteger()
         app(
-            fixture = DesktopAppTestFixture(home, singboxEngineFactory = {
+            fixture = DesktopAppTestFixture(home, routingPolicyStore = desktopPolicyTestStore(), singboxEngineFactory = {
                 if (starts.incrementAndGet() == 2) {
                     entered.countDown()
                     check(release.await(15, TimeUnit.SECONDS))

@@ -274,7 +274,7 @@ private fun AppRowView(
     onToggleApp: (String, Boolean) -> Unit,
     iconLoader: suspend (String) -> ImageBitmap?,
 ) {
-    val loadedIcon = remember(app.id) { mutableStateOf<ImageBitmap?>(app.icon) }
+    val loadedIcon = remember(app.id, app.icon) { mutableStateOf<ImageBitmap?>(app.icon) }
     LaunchedEffect(app.id, app.icon) {
         if (app.icon == null) loadedIcon.value = iconLoader(app.id)
     }

@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
-import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.desktopPolicyTestStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
@@ -43,7 +43,7 @@ class DesktopPolicyRuntimeActivationExitTest {
             }
         }
         val runtime = DesktopPolicyRuntime(
-            policyStore = DesktopRoutingPolicyStore(directory.resolve("policy.json")),
+            policyStore = desktopPolicyTestStore(directory.resolve("policy.json")),
             runnerFactory = {
                 SingboxPolicyTunRunner(
                     process = process,

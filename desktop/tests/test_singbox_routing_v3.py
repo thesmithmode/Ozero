@@ -172,6 +172,23 @@ class RoutingV3ValidationTest(unittest.TestCase):
         with self.assertRaises(self.helper.HelperError):
             self.helper.validate_singbox_policy_config(config)
 
+    def test_reverse_mapping_is_enabled_for_full_and_split_tunnel(self):
+        for validator in (self.helper, source_helper):
+            for split in (False, True):
+                config = v3_config()
+                if not split:
+                    del config["dns"]["servers"][2]
+                    del config["outbounds"][1]["domain_resolver"]
+                    config["dns"]["rules"] = dns_query_guards("ozero-engine-dns") + [
+                        {"action": "route", "server": "ozero-fakeip"},
+                    ]
+                with self.subTest(validator=validator.__name__, split=split):
+                    validator.validate_singbox_policy_config(config)
+                    for invalid in (False, 1, "true", None):
+                        config["dns"]["reverse_mapping"] = invalid
+                        with self.assertRaisesRegex(validator.HelperError, "reverse mapping is invalid"):
+                            validator.validate_singbox_policy_config(config)
+
     def test_rejects_unsafe_rule_sets(self):
         rs = lambda c: c["route"]["rule_set"]
         self.assert_rejected(lambda c: rs(c)[0].update(type="remote"))

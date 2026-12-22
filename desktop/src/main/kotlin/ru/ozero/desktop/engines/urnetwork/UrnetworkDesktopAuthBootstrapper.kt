@@ -222,12 +222,16 @@ internal class UrnetworkDesktopAuthBootstrapper(
         } finally {
             PENDING.remove(token)
         }
-        if (reply.error != null) {
+        return reply.requireJson()
+    }
+
+    private fun AuthResponse.requireJson(): String {
+        if (error != null) {
             // An explicit bad request is a rejection. Transport failures must not create another network.
-            if (reply.error.startsWith("400 ")) throw IllegalStateException("URnetwork authentication request was rejected")
+            if (error.startsWith("400 ")) throw IllegalStateException("URnetwork authentication request was rejected")
             throw AuthTransportException("URnetwork authentication request failed")
         }
-        return reply.json?.takeIf(String::isNotBlank)
+        return json?.takeIf(String::isNotBlank)
             ?: throw IllegalStateException("URnetwork authentication returned no response")
     }
 

@@ -87,7 +87,11 @@ internal object DesktopBackupArchive {
     fun encrypt(data: DesktopBackupData, password: CharArray): ByteArray {
         validatePassword(password)
         val selected = data.selectedData()
-        val version = if (selected.categories.size == BackupCategory.entries.size) LOCAL_PROFILE_VERSION else LOCAL_PROFILE_PARTIAL_VERSION
+        val version = if (selected.categories.size == BackupCategory.entries.size) {
+            LOCAL_PROFILE_VERSION
+        } else {
+            LOCAL_PROFILE_PARTIAL_VERSION
+        }
         val plaintext = encode(selected, version)
         var key: ByteArray? = null
         return try {
@@ -251,7 +255,9 @@ internal object DesktopBackupArchive {
         return JSONObject()
             .put("version", version)
             .apply {
-                if (version == LOCAL_PROFILE_PARTIAL_VERSION) put("categories", JSONArray(data.categories.map { it.name }))
+                if (version == LOCAL_PROFILE_PARTIAL_VERSION) {
+                    put("categories", JSONArray(data.categories.map { it.name }))
+                }
             }
             .put("preferences", preferenceJson)
             .put("warpProfiles", profiles)

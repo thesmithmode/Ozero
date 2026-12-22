@@ -11,8 +11,8 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -62,7 +62,8 @@ class DesktopRoutingNarrowLayoutTest {
             }
         }
         val viewport = onNodeWithTag("routing_360_capture").assertIsDisplayed()
-        assertEquals(360.dp, viewport.getUnclippedBoundsInRoot().width)
+        val viewportBounds = viewport.getUnclippedBoundsInRoot()
+        assertEquals(360.dp, viewportBounds.right - viewportBounds.left)
         val image = viewport.captureToImage()
         val pixels = IntArray(image.width * image.height)
         image.readPixels(pixels)

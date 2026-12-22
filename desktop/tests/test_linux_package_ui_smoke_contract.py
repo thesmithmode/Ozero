@@ -58,7 +58,11 @@ class LinuxPackageUiSmokeContractTest(unittest.TestCase):
             main_entry.index("DesktopCliCommand.LINUX_PACKAGE_SMOKE ->"):
             main_entry.index("DesktopCliCommand.LINUX_INSTALLED_VPN_SMOKE ->")
         ]
-        self.assertIn("linuxPackage: () -> Unit = { DesktopLinuxPackageSmoke.run(installedPackageSmoke = true) }", main)
+        package_command = main[main.index("private val linuxPackage:"):main.index("private val linuxVpn:")]
+        self.assertLess(
+            package_command.index("DesktopLinuxFirstLaunchSmoke.run()"),
+            package_command.index("DesktopLinuxPackageSmoke.run(installedPackageSmoke = true)"),
+        )
         self.assertIn("exit: (Int) -> Nothing = { kotlin.system.exitProcess(it) }", main)
         self.assertLess(package_smoke_dispatch.index("linuxPackage()"), package_smoke_dispatch.index("exit(0)"))
         self.assertIn("DesktopCliCommand.WINDOWS_NETWORK_SERVICE ->", main_entry)

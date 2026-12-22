@@ -95,7 +95,9 @@ internal class DesktopSingboxProfileStore(
     }
 
     private fun validateFile() {
-        if (!Files.notExists(path, LinkOption.NOFOLLOW_LINKS) && !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+        if (!Files.notExists(path, LinkOption.NOFOLLOW_LINKS) &&
+            !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
+        ) {
             throw IOException("Sing-box profile path is not a regular file")
         }
         if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) DesktopPrivateFiles.requirePrivateOwnedFile(path)

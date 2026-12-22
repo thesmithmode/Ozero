@@ -56,10 +56,20 @@ package="$directory/karing.deb"
 curl --fail --location --silent --show-error --retry 2 --max-time 180 \
   --output "$package" \
   'https://github.com/KaringX/karing/releases/download/v1.2.28.3100/karing_1.2.28.3100_linux_amd64.deb'
-stage PACKAGE
+stage PACKAGE_SHA256
 printf '%s  %s\n' '6a24db3732cbd64ebe07c7db91280b1d8dbc1fd46757386a0f734d835f215147' "$package" | sha256sum --check --status
+stage PACKAGE_ARCH
 [[ "$(dpkg-deb --field "$package" Architecture)" == amd64 ]]
-[[ "$(dpkg-deb --field "$package" Version)" == 1.2.28.3100* ]]
+stage PACKAGE_VERSION
+# The release asset name uses the release tag. The upstream pubspec and
+# Debian control Version can use a different build-number representation.
+# The pinned digest above identifies the exact release artifact.
+version="$(dpkg-deb --field "$package" Version)"
+[[ -n "$version" ]]
+dpkg --validate-version "$version" >/dev/null 2>&1
+stage PACKAGE_NAME
+package_name="$(dpkg-deb --field "$package" Package)"
+[[ "$package_name" == karing ]]
 
 stage DEPENDENCIES
 sudo apt-get update
@@ -68,7 +78,7 @@ sudo apt-get install -y --no-install-recommends "$package" xvfb xauth dbus-daemo
   xdotool desktop-file-utils xdg-utils libglib2.0-bin iproute2
 
 stage DESKTOP
-mapfile -t handlers < <(dpkg-query -L "$(dpkg-deb --field "$package" Package)" | grep -E '^/usr/share/applications/[^/]+\.desktop$' || true)
+mapfile -t handlers < <(dpkg-query -L "$package_name" | grep -E '^/usr/share/applications/[^/]+\.desktop$' || true)
 [[ "${#handlers[@]}" == 1 ]]
 desktop="${handlers[0]}"
 [[ "$(basename "$desktop")" == karing.desktop ]]

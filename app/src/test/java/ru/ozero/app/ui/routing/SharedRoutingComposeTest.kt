@@ -116,11 +116,14 @@ class SharedRoutingComposeTest {
     fun editorTargetTransitions() = editorTransitions.ruleTargetChangesLeaveTheDefaultUntouchedAndDeduplicateEngineChoices()
 
     @Test
-    fun editorSelectorRemoval() = editorTransitions.eachSelectorRejectsRemovingItsLastValueButAcceptsRemovalAfterAddingAnotherKind()
+    fun editorSelectorRemoval() =
+        editorTransitions.eachSelectorRejectsRemovingItsLastValueButAcceptsRemovalAfterAddingAnotherKind()
 
     @Test
-    fun editorLockedTransition() = editorTransitions.disablingEditingLocksOpenImportAndRuleControlsWhileExportRemainsCurrent()
+    fun editorLockedTransition() =
+        editorTransitions.disablingEditingLocksOpenImportAndRuleControlsWhileExportRemainsCurrent()
 
     @Test
-    fun editorSelectorLimit() = editorBoundary.overLimitDraftIsNotAppliedAndCanRecoverWhenReducedToTheLimit()
+    fun editorSelectorLimit() =
+        editorBoundary.overLimitDraftIsNotAppliedAndCanRecoverWhenReducedToTheLimit()
 }

@@ -112,7 +112,11 @@ fun RoutingDnsProviderSelector(provider: DnsProvider, onSelect: (DnsProvider) ->
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RoutingGroupDnsSelector(draft: RoutingGroupDraft, directAllowed: Boolean, onSelect: (RoutingDnsMode) -> Unit) {
+private fun RoutingGroupDnsSelector(
+    draft: RoutingGroupDraft,
+    directAllowed: Boolean,
+    onSelect: (RoutingDnsMode) -> Unit,
+) {
     Text("DNS для доменов группы")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(
@@ -167,7 +171,7 @@ fun RoutingGroupEditor(
     actionText: (RoutingGroupAction) -> String = ::defaultRoutingActionLabel,
     platformFields: @Composable () -> Unit = {},
 ) {
-    var catalogQuery by remember { mutableStateOf("") }
+    var catalogQuery by remember(draft.original.id) { mutableStateOf("") }
     var ruleSetForm by remember(draft.original.id) { mutableStateOf<RemoteRuleSetForm?>(null) }
     Card(modifier = Modifier.fillMaxWidth().testTag(tags.editor)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

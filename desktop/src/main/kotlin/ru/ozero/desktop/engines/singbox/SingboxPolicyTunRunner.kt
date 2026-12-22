@@ -51,6 +51,9 @@ internal class SingboxPolicyTunRunner(
 
     @Volatile private var currentState: State = State.Stopped
 
+    @Volatile var effectiveIpv6Enabled: Boolean? = null
+        private set
+
     fun state(): State = currentState
 
     private fun hasOwnedResources(): Boolean = deviceLease != null || routeLease != null || targets.isNotEmpty()
@@ -105,6 +108,7 @@ internal class SingboxPolicyTunRunner(
         consentHandover: Boolean,
         ipv6Enabled: Boolean,
     ): State {
+        effectiveIpv6Enabled = null
         this.targets = targets.toList()
         val config = try {
             val active = targets.first()
@@ -181,6 +185,7 @@ internal class SingboxPolicyTunRunner(
             if (current !is PolicyTunProcess.State.Running || this.targets.any(PolicyTunTarget::isExited)) {
                 currentState = State.Failed("sing-box exited during route activation; protected routes remain leased.")
             } else {
+                effectiveIpv6Enabled = config.ipv6Enabled
                 currentState = State.Active
             }
             observeExit()
@@ -235,6 +240,7 @@ internal class SingboxPolicyTunRunner(
         } catch (failure: Exception) {
             return@synchronized failedState("One or more engine targets could not be stopped; retry cleanup.", failure)
         }
+        effectiveIpv6Enabled = null
         currentState = State.Stopped
         currentState
     }

@@ -99,7 +99,10 @@ fun main(args: Array<String>) {
 internal class DesktopCommandRunner(
     private val stage: (String) -> Unit = ::recordWindowsHealthcheckStage,
     private val byeDpi: () -> Unit = { runByeDpiPackageUiSmoke() },
-    private val linuxPackage: () -> Unit = { DesktopLinuxPackageSmoke.run(installedPackageSmoke = true) },
+    private val linuxPackage: () -> Unit = {
+        DesktopLinuxFirstLaunchSmoke.run()
+        DesktopLinuxPackageSmoke.run(installedPackageSmoke = true)
+    },
     private val linuxVpn: () -> Unit = { InstalledLinuxVpnLifecycleSmoke.run() },
     private val linuxHandover: () -> Unit = { InstalledLinuxVpnHandoverSmoke.run() },
     private val linuxGfVpn: () -> Boolean = { InstalledLinuxGfVpnSmoke.run() },

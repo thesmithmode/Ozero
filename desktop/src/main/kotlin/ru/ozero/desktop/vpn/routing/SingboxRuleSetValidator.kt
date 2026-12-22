@@ -1,0 +1,78 @@
+package ru.ozero.desktop.vpn.routing
+
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+import org.json.JSONArray
+import org.json.JSONObject
+import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
+
+/** Uses the same decoder as the installed policy engine, without starting a tunnel. */
+internal class SingboxRuleSetValidator : RuleSetValidator {
+    private var runtime: BundledSingboxRuntime? = null
+
+    override fun validate(path: Path) {
+        val engine = runtime ?: try {
+            BundledSingboxRuntime.extract().also { runtime = it }
+        } catch (failure: RuntimeException) {
+            throw IOException("не удалось загрузить проверку списка правил", failure)
+        }
+        val config = Files.createTempFile(engine.runtimeDirectory, "ruleset-check-", ".json")
+        try {
+            val ruleSet = JSONObject()
+                .put("type", "local")
+                .put("tag", "validation")
+                .put("format", "binary")
+                .put("path", path.toAbsolutePath().toString())
+            val routeRule = JSONObject()
+                .put("rule_set", JSONArray().put("validation"))
+                .put("action", "route")
+                .put("outbound", "direct")
+            val document = JSONObject()
+                .put("log", JSONObject().put("disabled", true))
+                .put("outbounds", JSONArray().put(JSONObject().put("type", "direct").put("tag", "direct")))
+                .put(
+                    "route",
+                    JSONObject()
+                        .put("rule_set", JSONArray().put(ruleSet))
+                        .put("rules", JSONArray().put(routeRule))
+                        .put("final", "direct"),
+                )
+            Files.writeString(config, document.toString())
+            val process = ProcessBuilder(engine.executable.toString(), "check", "-c", config.toString())
+                .directory(engine.runtimeDirectory.toFile())
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .apply {
+                    if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+                        environment()["LD_LIBRARY_PATH"] = engine.runtimeDirectory.toString()
+                    }
+                }
+                .start()
+            try {
+                if (!process.waitFor(30, TimeUnit.SECONDS)) throw IOException("проверка списка правил превысила время ожидания")
+                if (process.exitValue() != 0) throw IOException("sing-box отклонил список правил")
+            } catch (failure: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw IOException("проверка списка правил прервана", failure)
+            } finally {
+                if (process.isAlive) {
+                    process.destroyForcibly()
+                    try {
+                        process.waitFor(5, TimeUnit.SECONDS)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    }
+                }
+            }
+        } finally {
+            Files.deleteIfExists(config)
+        }
+    }
+
+    override fun close() {
+        runtime?.close()
+        runtime = null
+    }
+}

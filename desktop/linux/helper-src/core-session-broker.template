@@ -233,6 +233,7 @@ class SessionBroker:
             return "WORKER_START_FAILED", {}
         if type(root_cause) is HelperError:
             diagnostic_codes = {
+                "sing-box policy DNS reverse mapping is invalid": "DNS_REVERSE_MAPPING_INVALID",
                 "A required system directory is unavailable": "SYSTEM_DIRECTORY_UNAVAILABLE",
                 "A required system directory is not trusted": "SYSTEM_COMPONENT_UNTRUSTED",
                 "A required system component is unavailable": "SYSTEM_COMPONENT_UNAVAILABLE",

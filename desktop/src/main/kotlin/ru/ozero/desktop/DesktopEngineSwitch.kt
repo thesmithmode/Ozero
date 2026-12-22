@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
@@ -22,8 +23,33 @@ internal class DesktopEngineSwitch(
     }
 
     private val lock = Any()
+    class Cancellation internal constructor(val engineId: String) {
+        private val state = AtomicInteger(OPEN)
+        val isCancelled: Boolean get() = state.get() == CANCELLED
+        internal fun cancel(): Boolean = state.compareAndSet(OPEN, CANCELLED)
+        internal fun commit(): Boolean = state.compareAndSet(OPEN, COMMITTED)
+
+        private companion object {
+            const val OPEN = 0
+            const val CANCELLED = 1
+            const val COMMITTED = 2
+        }
+    }
+
+    private val cancellations = mutableMapOf<String, Cancellation>()
     private var active: Attempt? = null
     private var pending: Attempt? = null
+
+    fun registerCancellation(engineId: String): Cancellation? = synchronized(lock) {
+        if (engineId in cancellations) null else Cancellation(engineId).also { cancellations[engineId] = it }
+    }
+
+    fun cancelAttempt(engineId: String): Boolean? = synchronized(lock) { cancellations[engineId]?.cancel() }
+
+    fun releaseCancellation(cancellation: Cancellation) = synchronized(lock) {
+        if (cancellations[cancellation.engineId] === cancellation) cancellations.remove(cancellation.engineId)
+        Unit
+    }
 
     fun cancelDuringCleanup(): Boolean = synchronized(lock) {
         val attempt = pending ?: active?.takeUnless { it.starting } ?: return false

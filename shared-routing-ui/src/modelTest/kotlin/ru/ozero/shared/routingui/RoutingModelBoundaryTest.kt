@@ -12,7 +12,9 @@ class RoutingModelBoundaryTest {
     fun eachSourceKindCountsOnceAndRejectsInvalidText() {
         val sources = listOf(
             RoutingGroupSources(ruleSets = listOf("geosite:google")),
-            RoutingGroupSources(remoteRuleSets = listOf(RemoteRuleSet("a", "https://example.org/a", RuleSetKind.DOMAIN))),
+            RoutingGroupSources(
+                remoteRuleSets = listOf(RemoteRuleSet("a", "https://example.org/a", RuleSetKind.DOMAIN)),
+            ),
             RoutingGroupSources(domains = listOf("example.org")),
             RoutingGroupSources(domainSuffixes = listOf("example.org")),
             RoutingGroupSources(domainKeywords = listOf("example")),
@@ -56,7 +58,8 @@ class RoutingModelBoundaryTest {
         listOf("http://example.org", "https://", "https://user@example.org", "https://example.org/a b").forEach {
             assertFalse(RoutingModelRules.isHttpsUrl(it), it)
         }
-        assertFalse(RoutingModelRules.isHttpsUrl("https://example.org/" + "x".repeat(RoutingModelRules.MAX_VALUE_LENGTH)))
+        val oversizedUrl = "https://example.org/" + "x".repeat(RoutingModelRules.MAX_VALUE_LENGTH)
+        assertFalse(RoutingModelRules.isHttpsUrl(oversizedUrl))
         assertTrue(RoutingModelRules.isIdentifier("A9._-z"))
         listOf("", "_a", "-a", "a b", "a".repeat(129)).forEach { assertFalse(RoutingModelRules.isIdentifier(it)) }
     }
@@ -64,10 +67,16 @@ class RoutingModelBoundaryTest {
     @Test
     fun actionsAndDnsModesRemainExplicit() {
         val source = RoutingGroupSources(domains = listOf("example.org"))
-        val actions = listOf(RoutingGroupAction.Auto, RoutingGroupAction.Direct, RoutingGroupAction.Block, RoutingGroupAction.engine("warp"))
+        val actions = listOf(
+            RoutingGroupAction.Auto,
+            RoutingGroupAction.Direct,
+            RoutingGroupAction.Block,
+            RoutingGroupAction.engine("warp"),
+        )
         actions.forEach { action ->
             val group = RoutingGroup("g", "Group", true, action, source)
-            assertEquals(if (action == RoutingGroupAction.Direct) RoutingDnsMode.DIRECT else RoutingDnsMode.TUNNEL, group.effectiveDnsMode)
+            val expectedDns = if (action == RoutingGroupAction.Direct) RoutingDnsMode.DIRECT else RoutingDnsMode.TUNNEL
+            assertEquals(expectedDns, group.effectiveDnsMode)
             assertEquals(RoutingDnsMode.DIRECT, group.copy(dnsMode = RoutingDnsMode.DIRECT).effectiveDnsMode)
             assertEquals(RoutingDnsMode.TUNNEL, group.copy(dnsMode = RoutingDnsMode.TUNNEL).effectiveDnsMode)
         }

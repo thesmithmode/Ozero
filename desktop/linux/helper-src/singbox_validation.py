@@ -357,9 +357,7 @@ def validate_singbox_policy_config(config):
         direct_dns = servers[2]
         direct_dns_provider = validate_singbox_dns_server(direct_dns, set())
         direct_dns_tag = require_singbox_tag(direct_dns["tag"])
-        if "reverse_mapping" in dns and dns["reverse_mapping"] is not True:
-            raise HelperError("sing-box policy DNS reverse mapping is invalid")
-    elif "reverse_mapping" in dns:
+    if "reverse_mapping" in dns and dns["reverse_mapping"] is not True:
         raise HelperError("sing-box policy DNS reverse mapping is invalid")
     require_exact_keys(fakeip, {"type", "tag", "inet4_range", "inet6_range"}, "sing-box FakeIP DNS is invalid")
     if (

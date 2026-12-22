@@ -27,37 +27,41 @@ class DesktopWarpPlatformStartupMatrixTest {
             for (os in listOf("Linux", "Windows 11")) {
                 System.setProperty("os.name", os)
                 for (ipv6Enabled in listOf(false, true)) {
-                    var ipv4Only: Boolean? = null
-                    val connection = DesktopWarpConnection(
-                        linuxWarpSessionProviderFactory = {
-                            object : LinuxWarpSessionStarting {
-                                override fun takePendingCleanupSession(): AutoCloseable? = null
-                                override fun start(configIni: String, routePlan: RoutePlan, dnsServers: List<String>) =
-                                    linuxSession(CompletableFuture())
-                            }
-                        },
-                        windowsWarpSessionStarter = { _, _, _, _ ->
-                            WindowsNetworkBrokerClient.WindowsWarpBrokerSession("ozero-warp0", RecordingSession())
-                        },
-                        startupOutcomeDecorator = { _, _, outcome ->
-                            ipv4Only = (outcome as DesktopWarpConnection.StartupOutcome.Started).routedSocksIpv4Only
-                            outcome
-                        },
-                    )
-                    try {
-                        assertEquals(
-                            DesktopWarpConnection.StartupAttemptResult.Active,
-                            connection.connect(profile(), "dual stack", ipv6Enabled = ipv6Enabled).get(2, TimeUnit.SECONDS),
-                        )
-                        assertEquals(!ipv6Enabled, ipv4Only, os)
-                    } finally {
-                        assertTrue(connection.stopAndClose())
-                    }
+                    assertRoutedSocksForPlatform(os, ipv6Enabled)
                 }
             }
         } finally {
             restoreProperty("os.name", originalOs)
             restoreProperty("os.arch", originalArch)
+        }
+    }
+
+    private fun assertRoutedSocksForPlatform(os: String, ipv6Enabled: Boolean) {
+        var ipv4Only: Boolean? = null
+        val connection = DesktopWarpConnection(
+            linuxWarpSessionProviderFactory = {
+                object : LinuxWarpSessionStarting {
+                    override fun takePendingCleanupSession(): AutoCloseable? = null
+                    override fun start(configIni: String, routePlan: RoutePlan, dnsServers: List<String>) =
+                        linuxSession(CompletableFuture())
+                }
+            },
+            windowsWarpSessionStarter = { _, _, _, _ ->
+                WindowsNetworkBrokerClient.WindowsWarpBrokerSession("ozero-warp0", RecordingSession())
+            },
+            startupOutcomeDecorator = { _, _, outcome ->
+                ipv4Only = (outcome as DesktopWarpConnection.StartupOutcome.Started).routedSocksIpv4Only
+                outcome
+            },
+        )
+        try {
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connect(profile(), "dual stack", ipv6Enabled = ipv6Enabled).get(2, TimeUnit.SECONDS),
+            )
+            assertEquals(!ipv6Enabled, ipv4Only, os)
+        } finally {
+            assertTrue(connection.stopAndClose())
         }
     }
 

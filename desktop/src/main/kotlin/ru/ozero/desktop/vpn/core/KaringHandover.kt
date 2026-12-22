@@ -163,7 +163,10 @@ internal object KaringScheme {
         if (!completed) {
             process.destroy()
             java.util.logging.Logger.getLogger("KaringHandover")
-                .warning("Проверка запуска Karing превысила время ожидания. Проверьте System Scheme Call и ассоциацию karing://.")
+                .warning(
+                    "Проверка запуска Karing превысила время ожидания. " +
+                        "Проверьте System Scheme Call и ассоциацию karing://.",
+                )
             return true
         }
         return process.exitValue() == 0
@@ -567,7 +570,10 @@ internal class KaringHandover(
 
     private fun restoreFailed(): KaringRestoreResult {
         java.util.logging.Logger.getLogger("KaringHandover")
-            .warning("Не удалось подтвердить восстановление Karing. Проверьте System Scheme Call и ассоциацию karing://.")
+            .warning(
+                "Не удалось подтвердить восстановление Karing. " +
+                    "Проверьте System Scheme Call и ассоциацию karing://.",
+            )
         return KaringRestoreResult.FAILED
     }
 

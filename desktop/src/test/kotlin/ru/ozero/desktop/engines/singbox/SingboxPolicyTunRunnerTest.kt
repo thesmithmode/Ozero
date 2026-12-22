@@ -3,6 +3,7 @@ package ru.ozero.desktop.engines.singbox
 import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
@@ -14,6 +15,41 @@ import ru.ozero.desktop.vpn.routing.DesktopRoutingRule
 import ru.ozero.desktop.vpn.routing.RoutePlan
 
 internal class SingboxPolicyTunRunnerTest : SingboxPolicyTunRunnerTestFixture() {
+    @Test
+    fun `effective IPv6 is reported only for a successfully started policy tunnel`() {
+        val policy = DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList())
+        for ((engine, requested, effective) in listOf(
+            Triple("OPERA", true, false),
+            Triple("MASQUE", true, true),
+            Triple("MASQUE", false, false),
+        )) {
+            val events = mutableListOf<String>()
+            val runner = runner(FakeProcess(events), events)
+            val target = targetWithCloseAction(events, engine, 24001) {}
+            val source = SingboxPolicyTunConfig.build(policy, target, ipv6Enabled = requested)
+            assertNull(runner.effectiveIpv6Enabled)
+            assertEquals(
+                SingboxPolicyTunRunner.State.Active,
+                runner.start(source, listOf(target), ipv6Enabled = requested),
+            )
+            assertEquals(effective, runner.effectiveIpv6Enabled)
+            assertEquals(SingboxPolicyTunRunner.State.Stopped, runner.stop())
+            assertNull(runner.effectiveIpv6Enabled)
+        }
+    }
+
+    @Test
+    fun `failed startup does not report an effective IPv6 state`() {
+        val events = mutableListOf<String>()
+        val runner = runner(FakeProcess(events, PolicyTunProcess.State.Failed("startup failed")), events)
+        val target = targetWithCloseAction(events, "MASQUE", 24001) {}
+        val policy = DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList())
+        val source = SingboxPolicyTunConfig.build(policy, target)
+        assertTrue(runner.start(source, listOf(target)) is SingboxPolicyTunRunner.State.Failed)
+        assertNull(runner.effectiveIpv6Enabled)
+        runner.stop()
+    }
+
     @Test
     fun `Linux policy routes assign the real resolver to the TUN without changing FakeIP or Windows DNS`() {
         val policy = DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList())

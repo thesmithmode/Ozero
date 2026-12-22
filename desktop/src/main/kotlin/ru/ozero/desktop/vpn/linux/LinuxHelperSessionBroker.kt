@@ -254,6 +254,8 @@ private fun linuxHelperFailureTextTail(code: String, params: JSONObject): String
     "DNS_REDIRECT_FAILED" ->
         "Не удалось направить DNS в туннель правилом nftables. Проверьте, что пакет nftables установлен " +
             "и модули nf_tables загружены; подробности — в журнале."
+    "DNS_REVERSE_MAPPING_INVALID" ->
+        "Сетевой помощник не принял настройки сопоставления DNS. Обновите Ozero и повторите попытку."
     "DEPENDENCY_MISSING" -> LinuxHelperDependency.fromCode(code, params)?.installHint
         ?: "Не найдена системная зависимость для настройки VPN. Проверьте журнал."
     else -> "Сетевой помощник не смог выполнить операцию. Проверьте журнал и повторите попытку."
@@ -571,6 +573,7 @@ private val HELPER_ERROR_CODES = setOf(
     "SYSTEM_COMPONENT_UNTRUSTED", "STATE_UNAVAILABLE", "ROUTES_UNAVAILABLE", "ROUTE_TABLE_IN_USE",
     "SESSION_ACTIVE", "STALE_SESSION", "INSTALLATION_INVALID", "WARP_HANDSHAKE_TIMEOUT", "ENGINE_START_FAILED",
     "VPN_HANDOVER_FAILED", "ROUTE_SETUP_FAILED", "DNS_REDIRECT_FAILED", "DNS_SETUP_FAILED",
+    "DNS_REVERSE_MAPPING_INVALID",
 )
 
 private val HELPER_ENGINE_NAMES = mapOf(

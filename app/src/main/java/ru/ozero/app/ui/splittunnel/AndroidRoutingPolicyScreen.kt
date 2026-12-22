@@ -62,6 +62,7 @@ private class AndroidRoutingDraftState {
     var error by mutableStateOf<String?>(null)
     var submitted by mutableStateOf<RoutingConfig?>(null)
     var preset by mutableStateOf<String?>(null)
+    var openRequest by mutableStateOf(0)
 }
 
 /** Android uses the same group editor, ordering controls and DNS selector as desktop. */
@@ -82,6 +83,7 @@ internal fun AndroidRoutingPolicyScreen(
 
     AndroidRoutingEditorEffects(
         draftId = editor.draft?.original?.id,
+        openRequest = editor.openRequest,
         enabled = enabled,
         requester = editorRequester,
         state = state,
@@ -122,7 +124,7 @@ internal fun AndroidRoutingPolicyScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun AndroidRoutingPolicyBody(
     state: AndroidRoutingPolicyState,
@@ -161,9 +163,12 @@ private fun AndroidRoutingPolicyBody(
                 enabled = enabled,
                 onChange = onChange,
                 onEdit = { group ->
-                    editor.creating = false
-                    editor.draft = RoutingGroupDraft(group)
-                    editor.error = null
+                    if (editor.creating || editor.draft?.original != group) {
+                        editor.creating = false
+                        editor.draft = RoutingGroupDraft(group)
+                        editor.error = null
+                    }
+                    editor.openRequest++
                 },
                 onRemove = { group ->
                     if (editor.draft?.original?.id == group.id) {
@@ -177,6 +182,7 @@ private fun AndroidRoutingPolicyBody(
                     editor.creating = true
                     editor.draft = RoutingGroupDraft(RoutingGroupOps.addGroup(config).second)
                     editor.error = null
+                    editor.openRequest++
                 },
                 enabled = enabled && config.groups.size < RoutingModelRules.MAX_GROUPS,
                 modifier = Modifier.testTag("android_routing_add"),
@@ -235,13 +241,14 @@ private fun AndroidRoutingPolicyBody(
 @Composable
 private fun AndroidRoutingEditorEffects(
     draftId: String?,
+    openRequest: Int,
     enabled: Boolean,
     requester: BringIntoViewRequester,
     state: AndroidRoutingPolicyState,
     submitted: RoutingConfig?,
     onFinished: (String?) -> Unit,
 ) {
-    LaunchedEffect(draftId, enabled) {
+    LaunchedEffect(draftId, openRequest, enabled) {
         if (draftId != null && enabled) {
             withFrameNanos { }
             withFrameNanos { }
@@ -335,20 +342,32 @@ private fun AndroidRoutingGroups(
     Text("Группы правил", style = MaterialTheme.typography.titleMedium)
     RoutingGroupList(config.groups) { item ->
         val group = item.group
+        val supported = try {
+            validateAndroidGroup(group, Build.VERSION.SDK_INT)
+            true
+        } catch (_: IllegalArgumentException) {
+            false
+        }
         RoutingGroupRow(
             name = group.name,
             priority = "Приоритет ${item.index + 1}",
-            summary = if (item.showDetails) androidGroupSummary(group) else "",
+            summary = when {
+                !supported -> "Условия или движок недоступны на этом устройстве. " +
+                    "Отредактируйте или удалите группу."
+                item.showDetails -> androidGroupSummary(group)
+                else -> ""
+            },
             enabled = group.enabled,
             canMoveUp = item.canMoveUp,
             canMoveDown = item.canMoveDown,
             editable = enabled,
-            canEnable = !group.sources.isEmpty(),
+            canEnable = !group.sources.isEmpty() && supported,
             onToggle = { onChange(RoutingGroupOps.setEnabled(config, group.id, it)) },
             onMove = { onChange(RoutingGroupOps.move(config, group.id, it)) },
             onEdit = { onEdit(group) },
             onRemove = { onRemove(group) },
             modifier = Modifier.testTag("android_routing_group_${group.id}"),
+            switchModifier = Modifier.testTag("android_routing_switch_${group.id}"),
         )
     }
 }
@@ -410,7 +429,7 @@ private fun AndroidPackageFields(
     apps: List<InstalledApp>,
     onChange: (RoutingGroupDraft) -> Unit,
 ) {
-    var query by remember { mutableStateOf("") }
+    var query by remember(draft.original.id) { mutableStateOf("") }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         RoutingListField("Имена пакетов Android", draft.processNames) { onChange(draft.copy(processNames = it)) }
         OutlinedTextField(
@@ -420,25 +439,44 @@ private fun AndroidPackageFields(
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        val needle = query.trim()
-        apps.asSequence().filter {
-            it.label.contains(needle, ignoreCase = true) || it.packageName.contains(needle, ignoreCase = true)
-        }.take(30).forEach { app ->
-            val selected = app.packageName in draft.selectedProcesses
+        val selected = draft.selectedProcesses
+        if (selected.isNotEmpty()) {
+            Text("Выбранные приложения", style = MaterialTheme.typography.titleSmall)
+        }
+        selected.forEach { packageName ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(
-                    checked = selected,
+                    checked = true,
                     onCheckedChange = {
-                        val names = if (it) {
-                            draft.selectedProcesses + app.packageName
-                        } else {
-                            draft.selectedProcesses - app.packageName
-                        }
-                        onChange(draft.copy(processNames = names.joinToString("\n")))
+                        onChange(draft.copy(processNames = (selected - packageName).joinToString("\n")))
                     },
+                    modifier = Modifier.testTag("android_routing_package_$packageName"),
+                )
+                val label = apps.firstOrNull { it.packageName == packageName }?.label
+                Text(label?.let { "$it · $packageName" } ?: packageName, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        val needle = query.trim()
+        val matches = apps.filter {
+            it.packageName !in selected &&
+                (it.label.contains(needle, ignoreCase = true) || it.packageName.contains(needle, ignoreCase = true))
+        }
+        matches.take(30).forEach { app ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(
+                    checked = false,
+                    onCheckedChange = {
+                        onChange(draft.copy(processNames = (selected + app.packageName).joinToString("\n")))
+                    },
+                    modifier = Modifier.testTag("android_routing_package_${app.packageName}"),
                 )
                 Text("${app.label} · ${app.packageName}", style = MaterialTheme.typography.bodySmall)
             }
+        }
+        if (matches.size > 30) {
+            Text("Ещё ${matches.size - 30} — уточните поиск", style = MaterialTheme.typography.bodySmall)
+        } else if (matches.isEmpty() && needle.isNotEmpty()) {
+            Text("Других приложений не найдено", style = MaterialTheme.typography.bodySmall)
         }
     } else {
         Text("Маршрутизация по приложениям требует Android 10 или новее.")

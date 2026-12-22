@@ -13,7 +13,7 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkControlPlaneEndpoint
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopEgressMetadata
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopEgressTarget
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopRuntimeSession
-import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.desktopPolicyTestStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
@@ -56,7 +56,7 @@ class UrnetworkEgressPolicyLifecycleTest {
             },
         )
         val runtime = DesktopPolicyRuntime(
-            policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
+            policyStore = desktopPolicyTestStore(directory.resolve("routing.json")),
             runnerFactory = {
                 SingboxPolicyTunRunner(
                     process = RecordingPolicyProcess(events),

@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -21,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import ru.ozero.shared.routing.RoutingConfigCodec
+import ru.ozero.shared.routing.RoutingTransferDialog
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroupActionKind
 
@@ -67,7 +67,7 @@ internal fun parseAndroidRoutingImport(json: String, sdkInt: Int): RoutingImport
 private data class PendingRoutingImport(val previous: RoutingConfig?, val next: RoutingConfig)
 
 internal fun canApplyRoutingImport(enabled: Boolean, current: RoutingConfig?, previous: RoutingConfig?): Boolean =
-    enabled && current == previous
+    ru.ozero.shared.routing.canApplyRoutingImport(enabled, current, previous)
 
 @Composable
 internal fun AndroidRoutingPolicyTransfer(
@@ -173,8 +173,12 @@ internal fun AndroidRoutingPolicyTransfer(
     pending?.let { candidate ->
         RoutingTransferDialog(
             title = "Заменить текущую политику?",
-            message = "Все группы, маршрут по умолчанию и настройки DNS будут заменены. " +
-                "Несохранённые изменения редактора будут потеряны.",
+            message = if (canApplyRoutingImport(enabled, config, candidate.previous)) {
+                "Все группы, маршрут по умолчанию и настройки DNS будут заменены. " +
+                    "Несохранённые изменения редактора будут потеряны."
+            } else {
+                "Политика изменилась или редактирование недоступно. Закройте окно и проверьте импорт заново."
+            },
             confirmLabel = "Заменить",
             enabled = canApplyRoutingImport(enabled, config, candidate.previous),
             onDismiss = { pending = null },
@@ -223,22 +227,4 @@ private fun RoutingTransferImportFields(
         onClick = onCheck,
         enabled = enabled && input.isNotBlank() && error != RoutingImportError.TOO_LARGE,
     ) { Text("Проверить импорт") }
-}
-
-@Composable
-private fun RoutingTransferDialog(
-    title: String,
-    message: String,
-    confirmLabel: String,
-    enabled: Boolean,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = { Text(message) },
-        confirmButton = { TextButton(onClick = onConfirm, enabled = enabled) { Text(confirmLabel) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
-    )
 }

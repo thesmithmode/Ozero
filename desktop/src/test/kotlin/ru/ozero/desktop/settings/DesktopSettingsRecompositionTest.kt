@@ -21,10 +21,14 @@ import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.vpn.core.DesktopVpnController
-import ru.ozero.shared.routingui.RoutingPolicyModel
+import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
+import ru.ozero.desktop.vpn.routing.RoutingCheckResult
+import ru.ozero.desktop.vpn.routing.RuleSetFetcher
+import ru.ozero.shared.routingui.RoutingGroupAction
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopSettingsRecompositionTest {
@@ -111,22 +115,28 @@ class DesktopSettingsRecompositionTest {
     }
 
     @Test
-    fun `split tunnel reports mode and policy errors independently`() = runComposeUiTest {
+    fun `split tunnel reports mode and policy errors independently`(@TempDir dir: Path) = runComposeUiTest {
         var modeError by mutableStateOf<String?>("Mode failure")
-        var policyError by mutableStateOf<String?>(null)
+        val state = DesktopRoutingEditorState(DesktopRoutingPolicyStore(dir.resolve("routing.json")), "Linux")
+        val ruleSets = DesktopRuleSetStore(
+            dir.resolve("rulesets"),
+            null,
+            RuleSetFetcher { _, _ -> "SRS".toByteArray() + ByteArray(64) },
+            { ru.ozero.desktop.vpn.routing.RuleSetValidator {} },
+        ) { Instant.parse("2026-12-14T10:00:00Z") }
         setContent {
             OzeroDesktopTheme {
-                DesktopSplitTunnelScreen(
+                DesktopRoutingScreen(
+                    state = state,
                     selectedMode = DesktopSplitTunnelMode.ALL,
                     onModeChange = {},
-                    routingPolicy = RoutingPolicyModel(),
-                    routingMatchModes = emptyMap(),
                     availableEngineIds = listOf("warp"),
-                    routingPolicyError = policyError,
-                    onRoutingPolicyChange = {},
-                    onRoutingMatchModesChange = {},
-                    onImportRoutingPolicy = {},
-                    onExportRoutingPolicy = {},
+                    ruleSets = ruleSets,
+                    checker = DesktopRoutingChecker { _, value ->
+                        RoutingCheckResult(null, RoutingGroupAction.Auto, listOf(value))
+                    },
+                    runningProcesses = { emptyList() },
+                    onExport = {},
                     error = modeError,
                     modifier = Modifier.size(600.dp, 600.dp),
                     scrollState = rememberScrollState(),
@@ -137,13 +147,13 @@ class DesktopSettingsRecompositionTest {
         val policy = onNodeWithText("Policy failure", substring = true)
         mode.assertExists()
         policy.assertDoesNotExist()
-        runOnIdle { policyError = "Policy failure" }
+        runOnIdle { state.showMessage("Policy failure") }
         mode.assertExists()
         policy.performScrollTo().assertExists()
         runOnIdle { modeError = null }
         mode.assertDoesNotExist()
         policy.assertExists()
-        runOnIdle { policyError = null }
+        runOnIdle { state.showMessage(null) }
         policy.assertDoesNotExist()
     }
 

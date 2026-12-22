@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.desktopPolicyTestStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
@@ -25,7 +25,7 @@ class DesktopPolicyRuntimeFactoryFailureTest {
         val failure = IOException("Runner unavailable")
         var failRunner = true
         val runtime = DesktopPolicyRuntime(
-            policyStore = DesktopRoutingPolicyStore(directory.resolve("policy.json")),
+            policyStore = desktopPolicyTestStore(directory.resolve("policy.json")),
             runnerFactory = {
                 if (failRunner) throw failure
                 desktopPolicyRuntimeFakeRunner(directory, events)
@@ -72,7 +72,7 @@ class DesktopPolicyRuntimeFactoryFailureTest {
         val failure = IOException("Runner unavailable")
         var failRunner = true
         DesktopPolicyRuntime(
-            policyStore = DesktopRoutingPolicyStore(directory.resolve("policy.json")),
+            policyStore = desktopPolicyTestStore(directory.resolve("policy.json")),
             runnerFactory = {
                 if (failRunner) throw failure
                 desktopPolicyRuntimeFakeRunner(directory, events)

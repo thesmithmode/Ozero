@@ -25,7 +25,6 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.UnknownHostException
 import java.security.MessageDigest
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.net.SocketFactory
 
@@ -36,7 +35,7 @@ internal class AndroidRuleSetStore(
     private val fetch: (String, File, Long) -> Unit = ::downloadRuleSet,
 ) : RoutingRuleSetFiles {
     private val prepareMutex = Mutex()
-    private val verified = ConcurrentHashMap<File, FileStamp>()
+    private val validation = RuleSetValidationCache()
 
     override fun catalogPath(entry: RuleSetEntry): String? =
         fileFor(entry.url).takeIf(::valid)?.absolutePath
@@ -76,16 +75,19 @@ internal class AndroidRuleSetStore(
     }
 
     private suspend fun downloadAndPublish(url: String, timeout: Long) {
-        check(directory.isDirectory || directory.mkdirs()) { "Rule-set storage unavailable" }
+        check(isUnlinkedEntry(directory) && (directory.isDirectory || directory.mkdirs()) &&
+            isUnlinkedEntry(directory)
+        ) { "Rule-set storage unavailable" }
         val temporary = File.createTempFile("rules-", ".tmp", directory)
         try {
             fetch(url, temporary, timeout)
             currentCoroutineContext().ensureActive()
-            check(isValidRuleSet(temporary)) { "Invalid rule-set" }
+            check(validation.isValid(temporary)) { "Invalid rule-set" }
             check(temporary.setLastModified(nowMillis())) { "Rule-set storage unavailable" }
+            check(isUnlinkedEntry(directory)) { "Rule-set storage unavailable" }
+            currentCoroutineContext().ensureActive()
             val destination = fileFor(url)
             check(temporary.renameTo(destination)) { "Rule-set storage unavailable" }
-            verified.remove(destination)
         } finally {
             temporary.delete()
         }
@@ -97,16 +99,9 @@ internal class AndroidRuleSetStore(
         return modified > 0 && modified <= now && now - modified < REFRESH_INTERVAL_MS
     }
 
-    private fun valid(file: File): Boolean {
-        val stamp = FileStamp(file.length(), file.lastModified())
-        if (verified[file] == stamp) return true
-        if (!isValidRuleSet(file)) {
-            verified.remove(file)
-            return false
-        }
-        verified[file] = stamp
-        return true
-    }
+    // Hash each lookup so identical timestamps and sizes cannot hide replacement.
+    private fun valid(file: File): Boolean =
+        isUnlinkedEntry(directory) && validation.isValid(file)
 
     private fun fileFor(url: String): File {
         val hash = MessageDigest.getInstance("SHA-256").digest(url.toByteArray(Charsets.UTF_8))
@@ -121,8 +116,6 @@ internal class AndroidRuleSetStore(
         private const val DOWNLOAD_TIMEOUT_MS = 30_000L
     }
 }
-
-private data class FileStamp(val length: Long, val modified: Long)
 
 /** Protect only the asset download socket while the startup lockdown is active. */
 private object RuleSetSocketFactory : SocketFactory() {

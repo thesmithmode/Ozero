@@ -259,7 +259,12 @@ jobs:
           tasks=(test :shared-routing-ui:jvmTest ktlintCheck detekt)
           timeout --signal=TERM --kill-after=20s 20m bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop "${tasks[@]}" --no-daemon --continue --max-workers=3 --console=plain --stacktrace --build-cache --init-script ../.github/scripts/linux-kotlin-cache.init.gradle --init-script ../.github/scripts/linux-test-progress.init.gradle 2>&1 \
             | tee "$RUNNER_TEMP/desktop-kotlin-coverage.log"
-          python3 .github/scripts/verify-linux-test-results.py
+      - name: Verify complete Linux test results
+        id: linux-test-completeness
+        if: always() && !cancelled()
+        env:
+          OZERO_LINUX_TEST_PROGRESS_DIR: ${{ runner.temp }}/ozero-linux-test-progress
+        run: python3 .github/scripts/verify-linux-test-results.py
       - name: Report Linux test progress
         if: always()
         shell: bash
@@ -333,22 +338,20 @@ jobs:
           retention-days: 7
       - name: Package Linux JaCoCo execution data and matching classes
         id: linux-jacoco-package
-        if: ${{ !cancelled() && (steps.desktop-coverage.outcome == 'success' || steps.desktop-coverage.outcome == 'failure') }}
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p desktop/build/jacoco
           printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > desktop/build/jacoco/linux-origin.txt
           paths=(desktop/build/jacoco/linux-origin.txt)
-          if [[ "${{ steps.desktop-coverage.outcome }}" == success ]]; then
-            test -s desktop/build/jacoco/test.exec
-            test -s shared-routing-ui/build/jacoco/jvmTest.exec
-            test -d desktop/build/classes/kotlin/main
-            test -d shared-routing-ui/build/classes/kotlin/jvm/main
-            test -d desktop/build/test-results/test
-            test -d shared-routing-ui/build/test-results/jvmTest
+          if [[ "${{ steps.desktop-coverage.outcome }}" == success && "${{ steps.linux-test-completeness.outcome }}" == success ]] && \
+             [[ -s desktop/build/jacoco/test.exec && -s shared-routing-ui/build/jacoco/jvmTest.exec ]] && \
+             [[ -d desktop/build/classes/kotlin/main && -d shared-routing-ui/build/classes/kotlin/jvm/main ]]; then
             printf 'linux\n' > desktop/build/jacoco/linux-completed.txt
             paths+=(desktop/build/jacoco/linux-completed.txt)
+          else
+            echo '::warning::Linux JaCoCo inputs are incomplete; packaging available diagnostics.'
           fi
           for path in desktop/build/jacoco/test.exec shared-routing-ui/build/jacoco/jvmTest.exec desktop/build/test-results/test shared-routing-ui/build/test-results/jvmTest desktop/build/classes/kotlin/main desktop/build/classes/java/main shared-routing-ui/build/classes/kotlin/jvm/main shared-routing-ui/build/classes/java/jvm/main; do
             if [[ -e "$path" ]]; then paths+=("$path"); fi
@@ -383,33 +386,27 @@ jobs:
         with:
           block_sha: ${{ github.event.pull_request.head.sha || inputs.desktop-ref || github.sha }}
           checkout_sha: ${{ inputs.desktop-ref || github.sha }}
-      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          cache-read-only: ${{ github.event_name == 'pull_request' }}
       - name: Download Linux JaCoCo execution data
+        continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: desktop-jacoco-linux
           path: ${{ runner.temp }}/desktop-jacoco-linux
       - name: Restore Linux JaCoCo execution data and matching classes
+        if: always() && !cancelled()
         shell: bash
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/desktop-jacoco-linux/desktop-jacoco-linux.tar"
-          tar -xf "$archive"
-          if tar -tf "$archive" | grep -Fx 'desktop/build/classes/java/main/' >/dev/null; then
-            test -d desktop/build/classes/java/main
+          if [[ ! -s "$archive" ]]; then
+            echo '::error::Linux JaCoCo archive is missing.'
+            exit 1
           fi
-          test "$(cat desktop/build/jacoco/linux-origin.txt)" = "$GITHUB_RUN_ID $GITHUB_SHA"
-          test "$(cat desktop/build/jacoco/linux-completed.txt)" = linux
-          test -s desktop/build/jacoco/test.exec
-          test -s shared-routing-ui/build/jacoco/jvmTest.exec
-          test -d desktop/build/classes/kotlin/main
-          test -d shared-routing-ui/build/classes/kotlin/jvm/main
+          if [[ "$(tar -xOf "$archive" desktop/build/jacoco/linux-origin.txt)" != "$GITHUB_RUN_ID $GITHUB_SHA" ]]; then
+            echo '::error::Linux JaCoCo archive origin does not match this run.'
+            exit 1
+          fi
+          tar -xf "$archive"
       - name: Download Windows JaCoCo execution data
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: always()
@@ -430,26 +427,50 @@ jobs:
           import os
           from pathlib import Path
 
+          linux = Path("desktop/build/jacoco")
+          if not (linux / "linux-origin.txt").is_file() or (linux / "linux-origin.txt").read_text().strip() != "${{ github.run_id }} ${{ github.sha }}":
+              missing_linux = True
+          else:
+              missing_linux = False
+          if not (linux / "linux-completed.txt").is_file() or (linux / "linux-completed.txt").read_text().strip() != "linux":
+              missing_linux = True
+          required_linux = (
+              Path("desktop/build/jacoco/test.exec"), Path("shared-routing-ui/build/jacoco/jvmTest.exec"),
+              Path("desktop/build/test-results/test"), Path("shared-routing-ui/build/test-results/jvmTest"),
+              Path("desktop/build/classes/kotlin/main"), Path("shared-routing-ui/build/classes/kotlin/jvm/main"),
+          )
+          missing = ["Linux completion/origin"] if missing_linux else []
+          for path in required_linux:
+              if path.is_file() and path.stat().st_size > 0:
+                  continue
+              if path.is_dir() and any(path.rglob("*.class" if "classes" in path.parts else "TEST-*.xml")):
+                  continue
+              missing.append(str(path))
           shards = json.loads(Path("scripts/coverage/windows_shards.json").read_text())
-          missing = []
           for shard in shards:
               source = Path(os.environ["RUNNER_TEMP"]) / "windows-jacoco" / f"desktop-jacoco-windows-{shard}"
               target = Path("desktop/build/jacoco/windows") / shard
-              for name in ("test.exec", "coverage-origin.txt", "completed.txt"):
+              origin = source / "coverage-origin.txt"
+              completed = source / "completed.txt"
+              if not origin.is_file() or origin.read_text().strip() != "${{ github.run_id }} ${{ github.sha }}":
+                  missing.append(f"{shard}/origin")
+                  continue
+              # Keep matching execution data for diagnostics even when a test
+              # shard failed before writing its completion marker.
+              for name in ("test.exec", "coverage-origin.txt"):
                   file = source / name
                   if not file.is_file() or not file.stat().st_size:
                       missing.append(f"{shard}/{name}")
                       continue
-                  if name == "coverage-origin.txt" and file.read_text().strip() != "${{ github.run_id }} ${{ github.sha }}":
-                      missing.append(f"{shard}/{name} origin mismatch")
-                      continue
-                  if name == "completed.txt" and file.read_text().strip() != shard:
-                      missing.append(f"{shard}/{name} incomplete")
-                      continue
                   target.mkdir(parents=True, exist_ok=True)
                   (target / name).write_bytes(file.read_bytes())
+              if not completed.is_file() or completed.read_text().strip() != shard:
+                  missing.append(f"{shard}/completion")
+              else:
+                  target.mkdir(parents=True, exist_ok=True)
+                  (target / "completed.txt").write_bytes(completed.read_bytes())
           if missing:
-              raise SystemExit("Missing or empty Windows JaCoCo data: " + ", ".join(missing))
+              raise SystemExit("Incomplete JaCoCo inputs: " + ", ".join(missing))
           PY
       - name: Require successful Linux and Windows test jobs
         if: always()
@@ -461,11 +482,82 @@ jobs:
             echo "::error::Kotlin test jobs did not pass (Linux: $LINUX_TESTS_RESULT, Windows: $WINDOWS_TESTS_RESULT)."
             exit 1
           fi
-      - name: Generate and verify desktop JaCoCo report from completed tests
-        if: always()
+      - name: Determine whether a diagnostic JaCoCo report is possible
+        id: report-inputs
+        if: always() && !cancelled()
+        shell: bash
         run: |
-          bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop --continue --max-workers=3 --console=plain --stacktrace --build-cache --init-script ../.github/scripts/linux-kotlin-cache.init.gradle \
-            jacocoTestReport jacocoTestCoverageVerification -x test -x :shared-routing-ui:jvmTest
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          origin = Path("desktop/build/jacoco/linux-origin.txt")
+          expected = f"{os.environ['GITHUB_RUN_ID']} {os.environ['GITHUB_SHA']}"
+          classes = (Path("desktop/build/classes/kotlin/main"),
+                     Path("shared-routing-ui/build/classes/kotlin/jvm/main"))
+          execution = [Path("desktop/build/jacoco/test.exec"),
+                       Path("shared-routing-ui/build/jacoco/jvmTest.exec")]
+          execution += list(Path("desktop/build/jacoco/windows").glob("**/*.exec"))
+          missing = []
+          if not origin.is_file() or origin.read_text().strip() != expected:
+              missing.append("matching Linux class origin")
+          for directory in classes:
+              if not directory.is_dir() or not any(directory.rglob("*.class")):
+                  missing.append(str(directory))
+          if not any(path.is_file() and path.stat().st_size > 0 for path in execution):
+              missing.append("execution data")
+          if missing:
+              print("::warning::JaCoCo report skipped; missing " + ", ".join(missing))
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"ready={'false' if missing else 'true'}\n")
+          PY
+      - name: Require diagnostic report inputs
+        if: always() && !cancelled() && steps.report-inputs.outputs.ready != 'true'
+        run: |
+          echo '::error::JaCoCo report inputs are incomplete; compilation cannot restore missing test data.'
+          exit 1
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        if: always() && !cancelled() && steps.report-inputs.outputs.ready == 'true'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        if: always() && !cancelled() && steps.report-inputs.outputs.ready == 'true'
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+      - name: Generate and verify desktop JaCoCo report from completed tests
+        if: always() && !cancelled() && steps.report-inputs.outputs.ready == 'true'
+        shell: bash
+        timeout-minutes: 10
+        run: |
+          bash .github/scripts/gradle-retry.sh ./gradlew -p desktop --continue --max-workers=3 --console=plain --stacktrace --build-cache --init-script ../.github/scripts/linux-kotlin-cache.init.gradle \
+            jacocoTestReport jacocoTestCoverageVerification -x test -x :shared-routing-ui:jvmTest \
+            -x :compileKotlin -x :compileJava -x :shared-routing-ui:compileKotlinJvm 2>&1 | tee "$RUNNER_TEMP/desktop-coverage.log"
+      - name: Summarize coverage task results safely
+        if: always() && !cancelled()
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          log = Path(os.environ["RUNNER_TEMP"]) / "desktop-coverage.log"
+          states = {}
+          if log.is_file():
+              with log.open("rb") as stream:
+                  stream.seek(max(0, log.stat().st_size - 65536))
+                  for line in stream.read().decode("utf-8", errors="replace").splitlines():
+                      match = re.fullmatch(
+                          r"> Task :(jacocoTestReport|jacocoTestCoverageVerification)(?: (FAILED|UP-TO-DATE|SKIPPED|FROM-CACHE))?",
+                          line,
+                      )
+                      if match:
+                          states[match[1]] = match[2] or "EXECUTED"
+          summary = ", ".join(f"{name}={states.get(name, 'UNREPORTED')}" for name in (
+              "jacocoTestReport", "jacocoTestCoverageVerification",
+          ))
+          print(f"::notice title=Desktop Kotlin coverage log tail::{summary}")
+          PY
       - name: Summarize desktop Kotlin coverage totals
         if: always()
         env:
@@ -933,6 +1025,48 @@ jobs:
           path: desktop/src/main/resources/native/
           if-no-files-found: error
           retention-days: 7
+
+  linux-fptn-peer-smoke:
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')
+    name: Linux FPTN upstream peer traffic
+    runs-on: ubuntu-22.04
+    needs: [native-linux-fptn]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        timeout-minutes: 5
+        with:
+          ref: ${{ inputs.desktop-ref || github.sha }}
+      - uses: ./.github/actions/record-desktop-validation-sha
+        with:
+          block_sha: ${{ github.event.pull_request.head.sha || inputs.desktop-ref || github.sha }}
+          checkout_sha: ${{ inputs.desktop-ref || github.sha }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12.16'
+      - name: Download Linux FPTN runtime
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        timeout-minutes: 10
+        with:
+          name: native-linux-fptn
+          path: desktop/src/main/resources/native
+      - name: Check Linux FPTN against upstream peer
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -euo pipefail
+          runner=desktop/src/main/resources/native/fptn/linux-x86_64/fptn-desktop-host
+          chmod 0755 "$runner"
+          package="$RUNNER_TEMP/fptn-server.deb"
+          peer="$RUNNER_TEMP/fptn-peer"
+          curl --fail --location --retry 3 --output "$package" \
+            https://github.com/fptn-project/fptn/releases/download/0.4.6/fptn-server-0.4.6-ubuntu22.04-amd64.deb
+          test "$(stat --format=%s "$package")" = 20943854
+          echo "e01e2784f3ba7789e3d9462c71ef48dbaa8e9d944bd333dcb59d494e14281fa5  $package" | sha256sum --check --strict
+          mkdir -p "$peer"
+          dpkg-deb --extract "$package" "$peer"
+          sudo "$(command -v python)" desktop/tests/native/fptn/real_peer_smoke.py \
+            "$runner" "$peer/usr/bin/fptn-server" "$peer/usr/bin/fptn-passwd"
 
   native-windows:
     if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')
@@ -1843,6 +1977,26 @@ jobs:
             exec runuser -u "$1" -- /usr/bin/python3 -I -B "$2"
           ' sh "$(id -un)" "$PWD/desktop/tests/smoke_linux_deb_opera.py" 2>&1 | tee "$log"
           grep -Fqx 'OZERO_INSTALLED_LINUX_OPERA_CONNECT_OK' "$log"
+      - name: Verify installed MASQUE traffic, pinning and reconnect with a loopback peer
+        if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          fixture="$(mktemp -d "$RUNNER_TEMP/ozero-masque-peer.XXXXXX")"
+          trap 'rm -rf -- "$fixture"' EXIT
+          cp desktop/scripts/native/masque/test-peer/{go.mod,main.go} "$fixture/"
+          (
+            cd "$fixture"
+            GOWORK=off GOTOOLCHAIN=go1.26.3 GOPROXY=https://proxy.golang.org \
+              GOSUMDB=sum.golang.org CGO_ENABLED=0 go build -mod=mod -trimpath -buildvcs=false -o peer .
+          )
+          log="$RUNNER_TEMP/installed-linux-masque-smoke.log"
+          sudo unshare --net -- sh -ec '
+            ip link set lo up
+            exec runuser -u "$1" -- /usr/bin/python3 -I -B "$2" "$3"
+          ' sh "$(id -un)" "$PWD/desktop/tests/smoke_linux_deb_masque.py" "$fixture/peer" 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_LINUX_MASQUE_CONNECT_OK' "$log"
       - name: Verify installed WARP handshake, traffic and reconnect with an isolated local peer
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 6
@@ -2854,6 +3008,7 @@ jobs:
       - native-linux-test-runtimes
       - native-linux
       - native-linux-fptn
+      - linux-fptn-peer-smoke
       - native-windows
       - native-windows-fptn
       - linux-routing-smokes
@@ -2911,6 +3066,7 @@ jobs:
           NATIVE_LINUX_TEST_RUNTIMES_RESULT: ${{ needs.native-linux-test-runtimes.result }}
           NATIVE_LINUX_RESULT: ${{ needs.native-linux.result }}
           NATIVE_LINUX_FPTN_RESULT: ${{ needs.native-linux-fptn.result }}
+          LINUX_FPTN_PEER_RESULT: ${{ needs.linux-fptn-peer-smoke.result }}
           NATIVE_WINDOWS_RESULT: ${{ needs.native-windows.result }}
           NATIVE_WINDOWS_FPTN_RESULT: ${{ needs.native-windows-fptn.result }}
           LINUX_ROUTING_RESULT: ${{ needs.linux-routing-smokes.result }}
@@ -2955,6 +3111,7 @@ jobs:
             "Linux test runtimes:$NATIVE_LINUX_TEST_RUNTIMES_RESULT" \
             "Linux native runtimes:$NATIVE_LINUX_RESULT" \
             "Linux FPTN runtime:$NATIVE_LINUX_FPTN_RESULT" \
+            "Linux FPTN upstream peer:$LINUX_FPTN_PEER_RESULT" \
             "Windows native runtimes:$NATIVE_WINDOWS_RESULT" \
             "Windows FPTN runtime:$NATIVE_WINDOWS_FPTN_RESULT" \
             "Linux routing smokes:$LINUX_ROUTING_RESULT" \

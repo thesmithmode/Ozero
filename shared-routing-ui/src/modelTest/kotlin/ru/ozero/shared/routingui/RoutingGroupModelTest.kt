@@ -55,7 +55,9 @@ class RoutingGroupModelTest {
         assertFailsWith<IllegalArgumentException> { RoutingGroupSources(ports = listOf(0)) }
         assertFailsWith<IllegalArgumentException> { RoutingGroupSources(ports = listOf(1, 1)) }
         assertFailsWith<IllegalArgumentException> { RoutingGroupSources(portRanges = listOf("2:1")) }
-        assertFailsWith<IllegalArgumentException> { RoutingGroupSources(networks = listOf(RoutingNetwork.TCP, RoutingNetwork.TCP)) }
+        assertFailsWith<IllegalArgumentException> {
+            RoutingGroupSources(networks = listOf(RoutingNetwork.TCP, RoutingNetwork.TCP))
+        }
         assertFailsWith<IllegalArgumentException> { RoutingGroupSources(protocols = listOf("gopher")) }
         assertFailsWith<IllegalArgumentException> { RoutingGroupSources(userIds = listOf(-1)) }
         assertFailsWith<IllegalArgumentException> { RoutingGroupSources(userIds = listOf(5, 5)) }
@@ -134,7 +136,8 @@ class RoutingGroupModelTest {
         assertFailsWith<IllegalArgumentException> {
             RoutingConfig(groups = (0..256).map { RoutingGroup("g$it", "g", false, RoutingGroupAction.Auto) })
         }
-        val config = RoutingConfig(groups = listOf(g, RoutingGroup("h", "h", true, RoutingGroupAction.Direct, RoutingGroupSources(ports = listOf(1)))))
+        val second = RoutingGroup("h", "h", true, RoutingGroupAction.Direct, RoutingGroupSources(ports = listOf(1)))
+        val config = RoutingConfig(groups = listOf(g, second))
         assertEquals(listOf("h"), config.enabledGroups.map { it.id })
         assertTrue(RoutingConfig().privateDirect)
         assertEquals(RoutingGroupAction.Auto, RoutingConfig().finalAction)
@@ -159,7 +162,10 @@ class RoutingGroupModelTest {
         assertFalse(malware.bundled)
         assertEquals("karing-geosite-malware.srs", malware.cacheFileName)
         assertEquals("rs-karing-geosite-malware", malware.tag)
-        assertEquals("https://raw.githubusercontent.com/KaringX/karing-ruleset/sing/geo/geosite/malware.srs", malware.url)
+        assertEquals(
+            "https://raw.githubusercontent.com/KaringX/karing-ruleset/sing/geo/geosite/malware.srs",
+            malware.url,
+        )
         assertEquals("rs-geosite-category-ai-not-cn", RuleSetCatalog.find("geosite:category-ai-!cn")?.tag)
         assertNull(RuleSetCatalog.find("geosite:none"))
         assertTrue(RuleSetCatalog.bundled.all { it.origin == RuleSetOrigin.RUNETFREEDOM })
@@ -170,7 +176,10 @@ class RoutingGroupModelTest {
     fun catalogSearchMatchesIdsAndRussianTitles() {
         assertEquals(RuleSetCatalog.entries, RuleSetCatalog.search("  "))
         assertTrue(RuleSetCatalog.search("телеграм").isEmpty())
-        assertEquals(setOf("geosite:telegram", "geoip:telegram"), RuleSetCatalog.search("Telegram").map { it.id }.toSet())
+        assertEquals(
+            setOf("geosite:telegram", "geoip:telegram"),
+            RuleSetCatalog.search("Telegram").map { it.id }.toSet(),
+        )
         assertTrue(RuleSetCatalog.search("заблокирован").any { it.id == "geosite:ru-blocked" })
     }
 }

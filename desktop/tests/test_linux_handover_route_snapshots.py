@@ -126,5 +126,11 @@ class HandoverRouteSnapshotTest(unittest.TestCase):
                 "OZERO_HANDOVER_APP_ERROR traffic-ipv6\n"
                 "OZERO_HANDOVER_APP_ERROR private-address\n"
                 "OZERO_HANDOVER_APP_ERROR traffic-dns secret\n"
+                "OZERO_HANDOVER_CODE DNS_REVERSE_MAPPING_INVALID\n"
+                "OZERO_HANDOVER_CODE private-error\n"
+                "OZERO_HANDOVER_CODE DNS_SETUP_FAILED secret\n"
             )
-        self.assertEqual("OZERO_HANDOVER_APP_ERROR traffic-ipv6\n", output.getvalue())
+        self.assertEqual(
+            "OZERO_HANDOVER_APP_ERROR traffic-ipv6\nOZERO_HANDOVER_CODE DNS_REVERSE_MAPPING_INVALID\n",
+            output.getvalue(),
+        )

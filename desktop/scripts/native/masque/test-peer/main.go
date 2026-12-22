@@ -1,0 +1,268 @@
+// Loopback-only test peer for the installed usque binary. No external service is contacted.
+package main
+
+import (
+	"bufio"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"math/big"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	connectip "github.com/Diniboy1123/connect-ip-go"
+	"github.com/quic-go/quic-go/http3"
+	"github.com/yosida95/uritemplate/v3"
+	"golang.zx2c4.com/wireguard/tun/netstack"
+)
+
+var (
+	eventMu sync.Mutex
+	clientIP = netip.MustParseAddr("192.0.2.2")
+	serverIP = netip.MustParseAddr("192.0.2.10")
+	template = uritemplate.MustNew("https://cloudflareaccess.com")
+)
+
+// Events contain only fixed labels and the public loopback port.
+func event(format string, args ...any) {
+	eventMu.Lock()
+	defer eventMu.Unlock()
+	fmt.Printf(format+"\n", args...)
+}
+
+func must[T any](value T, err error) T {
+	if err != nil {
+		panic("fixture initialization failed")
+	}
+	return value
+}
+
+func publicPEM(key *ecdsa.PrivateKey) string {
+	der := must(x509.MarshalPKIXPublicKey(&key.PublicKey))
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+}
+
+func writeConfig(dir, name string, client, pin *ecdsa.PrivateKey) {
+	der := must(x509.MarshalECPrivateKey(client))
+	config := map[string]string{
+		"private_key": base64.StdEncoding.EncodeToString(der),
+		"endpoint_pub_key": publicPEM(pin),
+		"endpoint_v4": "127.0.0.1",
+		"ipv4": clientIP.String(), "ipv6": "fd00::2", "id": "local-fixture",
+	}
+	data := must(json.Marshal(config))
+	if os.WriteFile(filepath.Join(dir, name), data, 0600) != nil {
+		panic("fixture configuration failed")
+	}
+}
+
+func allowedPacket(packet []byte) bool {
+	if len(packet) < 20 || packet[0]>>4 != 4 || packet[9] != 6 {
+		return false
+	}
+	header := int(packet[0]&15) * 4
+	if header < 20 || len(packet) < header+20 ||
+		binary.BigEndian.Uint16(packet[6:8])&0x3fff != 0 {
+		return false
+	}
+	return netip.AddrFrom4([4]byte(packet[12:16])) == clientIP &&
+		netip.AddrFrom4([4]byte(packet[16:20])) == serverIP &&
+		binary.BigEndian.Uint16(packet[header+2:header+4]) == 18080
+}
+
+func echo(conn net.Conn) {
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	line, err := bufio.NewReaderSize(conn, 128).ReadString('\n')
+	if err != nil || len(line) != len("OZERO-MASQUE:")+64+1 ||
+		!strings.HasPrefix(line, "OZERO-MASQUE:") {
+		return
+	}
+	if _, err := hex.DecodeString(line[len("OZERO-MASQUE:"):len(line)-1]); err != nil {
+		return
+	}
+	if _, err := conn.Write([]byte("ECHO:" + line)); err == nil {
+		event("TRANSFER")
+	}
+}
+
+func handleTunnel(w http.ResponseWriter, r *http.Request) {
+	req, err := connectip.ParseRequest(r, template, "cf-connect-ip")
+	if err != nil {
+		event("ERROR request")
+		http.Error(w, "invalid CONNECT-IP", http.StatusBadRequest)
+		return
+	}
+	dev, tunNet, err := netstack.CreateNetTUN([]netip.Addr{serverIP}, nil, 1280)
+	if err != nil {
+		http.Error(w, "netstack unavailable", http.StatusInternalServerError)
+		event("ERROR netstack")
+		return
+	}
+	defer dev.Close()
+	listener, err := tunNet.ListenTCPAddrPort(netip.AddrPortFrom(serverIP, 18080))
+	if err != nil {
+		http.Error(w, "listener unavailable", http.StatusInternalServerError)
+		event("ERROR listener")
+		return
+	}
+	defer listener.Close()
+	proxy := &connectip.Proxy{}
+	tunnel, err := proxy.Proxy(w, req)
+	if err != nil {
+		event("ERROR proxy")
+		return
+	}
+	defer tunnel.Close()
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	err = tunnel.AssignAddresses(ctx, []netip.Prefix{netip.PrefixFrom(clientIP, 32)})
+	if err == nil {
+		err = tunnel.AdvertiseRoute(ctx, []connectip.IPRoute{{StartIP: serverIP, EndIP: serverIP, IPProtocol: 6}})
+	}
+	cancel()
+	if err != nil {
+		event("ERROR capsules")
+		return
+	}
+	event("CONNECT")
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go echo(conn)
+		}
+	}()
+	go func() {
+		buf := make([]byte, 1280)
+		sizes := make([]int, 1)
+		for {
+			_, err := dev.Read([][]byte{buf}, sizes, 0)
+			if err != nil {
+				return
+			}
+			if _, err = tunnel.WritePacket(buf[:sizes[0]]); err != nil {
+				return
+			}
+		}
+	}()
+	buf := make([]byte, 1280)
+	for {
+		n, err := tunnel.ReadPacket(buf, false)
+		if err != nil {
+			return
+		}
+		if !allowedPacket(buf[:n]) {
+			continue
+		}
+		if _, err = dev.Write([][]byte{buf[:n]}, 0); err != nil {
+			return
+		}
+	}
+}
+
+func main() {
+	if len(os.Args) != 2 {
+		os.Exit(1)
+	}
+	client := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
+	server := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
+	wrong := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
+	writeConfig(os.Args[1], "valid.json", client, server)
+	writeConfig(os.Args[1], "wrong.json", client, wrong)
+	now := time.Now()
+	certTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "local MASQUE fixture"},
+		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der := must(x509.CreateCertificate(rand.Reader, certTemplate, certTemplate, &server.PublicKey, server))
+	tlsConfig := &tls.Config{
+		MinVersion: tls.VersionTLS13,
+		Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: server}},
+		ClientAuth: tls.RequireAnyClientCert,
+		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+			if len(raw) != 1 {
+				return errors.New("invalid client certificate")
+			}
+			cert, err := x509.ParseCertificate(raw[0])
+			if err != nil {
+				return err
+			}
+			pub, ok := cert.PublicKey.(*ecdsa.PublicKey)
+			if !ok || !pub.Equal(&client.PublicKey) {
+				return errors.New("unexpected client key")
+			}
+			return nil
+		},
+		GetConfigForClient: func(_ *tls.ClientHelloInfo) (*tls.Config, error) {
+			event("HANDSHAKE")
+			return nil, nil
+		},
+	}
+	var serverHTTP *http3.Server
+	var udp net.PacketConn
+	port := 0
+	start := func() {
+		udp = must(net.ListenPacket("udp4", fmt.Sprintf("127.0.0.1:%d", port)))
+		port = udp.LocalAddr().(*net.UDPAddr).Port
+		serverHTTP = &http3.Server{
+			TLSConfig: tlsConfig, EnableDatagrams: true,
+			AdditionalSettings: map[uint64]uint64{0x276: 1},
+			Handler: http.HandlerFunc(handleTunnel),
+		}
+		current, packetConn := serverHTTP, udp
+		go func() {
+			if err := current.Serve(packetConn); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				event("ERROR serve")
+			}
+		}()
+		event("READY %d", port)
+	}
+	stop := func() {
+		if serverHTTP != nil {
+			_ = serverHTTP.Close()
+			_ = udp.Close()
+			serverHTTP, udp = nil, nil
+		}
+	}
+	defer stop()
+	start()
+	scanner := bufio.NewScanner(os.Stdin)
+	for scanner.Scan() {
+		switch scanner.Text() {
+		case "stop":
+			stop()
+			event("STOPPED")
+		case "start":
+			if serverHTTP != nil {
+				event("ERROR duplicate-start")
+				return
+			}
+			start()
+		case "quit":
+			return
+		default:
+			event("ERROR command")
+			return
+		}
+	}
+}

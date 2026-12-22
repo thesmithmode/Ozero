@@ -2,6 +2,7 @@ package ru.ozero.shared.routingui
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -11,10 +12,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import kotlin.test.Test
@@ -42,7 +41,7 @@ abstract class RoutingPolicyEditorBranchMatrixTest {
         onNodeWithTag(RoutingPolicyEditorTags.IMPORT).performClick()
         onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON).assertIsDisplayed()
         onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT).assertIsNotEnabled()
-        onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON).performTextInput("  {\"rules\":[]}  ")
+        onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON).performTextReplacement("  {\"rules\":[]}  ")
         onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT).performClick()
         assertEquals("  {\"rules\":[]}  ", imported)
 
@@ -132,10 +131,10 @@ abstract class RoutingPolicyEditorBranchMatrixTest {
         }
 
         onNodeWithText("Exact domains, one per line")
-            .performTextInput("EXAMPLE.ORG.\nexample.org\nMedia.Example.Org")
+            .performTextReplacement("EXAMPLE.ORG.\nexample.org\nMedia.Example.Org")
         assertEquals(listOf("example.org", "media.example.org"), policy.value.rules.single().domains)
 
-        onNodeWithText("Domain suffixes, one per line").performTextInput(".MEDIA.EXAMPLE.ORG.\nmedia.example.org")
+        onNodeWithText("Domain suffixes, one per line").performTextReplacement(".MEDIA.EXAMPLE.ORG.\nmedia.example.org")
         assertEquals(listOf("media.example.org"), policy.value.rules.single().domainSuffixes)
 
         onNodeWithText("Exact domains, one per line").performTextReplacement("")

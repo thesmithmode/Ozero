@@ -14,14 +14,26 @@ import ru.ozero.shared.routingui.RuleSetKind
 class RoutingPolicyPresentationTest {
     @Test
     fun `automatic DNS reflects the action and direct routing restrictions`() {
-        assertEquals("Авто: прямой DNS", routingDnsPreferenceLabel(RoutingDnsMode.AUTO, RoutingGroupActionKind.DIRECT, true))
-        assertEquals("Авто: через VPN", routingDnsPreferenceLabel(RoutingDnsMode.AUTO, RoutingGroupActionKind.AUTO, true))
-        assertEquals("Авто: через VPN", routingDnsPreferenceLabel(RoutingDnsMode.AUTO, RoutingGroupActionKind.BLOCK, true))
+        assertEquals(
+            "Авто: прямой DNS",
+            routingDnsPreferenceLabel(RoutingDnsMode.AUTO, RoutingGroupActionKind.DIRECT, true),
+        )
+        assertEquals(
+            "Авто: через VPN",
+            routingDnsPreferenceLabel(RoutingDnsMode.AUTO, RoutingGroupActionKind.AUTO, true),
+        )
+        assertEquals(
+            "Авто: через VPN",
+            routingDnsPreferenceLabel(RoutingDnsMode.AUTO, RoutingGroupActionKind.BLOCK, true),
+        )
         assertEquals(
             "DNS через VPN, прямой DNS недоступен",
             routingDnsPreferenceLabel(RoutingDnsMode.AUTO, RoutingGroupActionKind.DIRECT, false),
         )
-        assertEquals("Прямой DNS", routingDnsPreferenceLabel(RoutingDnsMode.DIRECT, RoutingGroupActionKind.AUTO, true))
+        assertEquals(
+            "Прямой DNS",
+            routingDnsPreferenceLabel(RoutingDnsMode.DIRECT, RoutingGroupActionKind.AUTO, true),
+        )
         assertEquals(
             "DNS через VPN, прямой DNS недоступен",
             routingDnsPreferenceLabel(RoutingDnsMode.DIRECT, RoutingGroupActionKind.AUTO, false),

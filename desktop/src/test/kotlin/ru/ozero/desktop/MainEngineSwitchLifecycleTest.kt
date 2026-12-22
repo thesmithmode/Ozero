@@ -34,7 +34,9 @@ internal class MainEngineSwitchLifecycleTest : MainOrchestrationFixture() {
             events += "${server.host}:$mode"
             throw IOException("FPTN authentication failed")
         })
-        val fixture = DesktopAppTestFixture(home, warpConnection = warp, fptnConnection = fptn)
+        val fixture = DesktopAppTestFixture(
+            home, routingPolicyStore = desktopPolicyTestStore(), warpConnection = warp, fptnConnection = fptn,
+        )
         app(SettingsDestination.Fptn, fixture) {
             val slot = localWarpSlot("Switch")
             assertEquals(
@@ -71,7 +73,9 @@ internal class MainEngineSwitchLifecycleTest : MainOrchestrationFixture() {
             if (starts.incrementAndGet() == 1) check(release.await(15, TimeUnit.SECONDS))
             throw IOException("FPTN server could not be reached")
         })
-        app(fixture = DesktopAppTestFixture(home, fptnConnection = fptn)) { fixture ->
+        app(
+            fixture = DesktopAppTestFixture(home, routingPolicyStore = desktopPolicyTestStore(), fptnConnection = fptn),
+        ) { fixture ->
             try {
                 click(onNodeWithContentDescription("Подключить VPN"))
                 awaitState { starts.get() == 1 }

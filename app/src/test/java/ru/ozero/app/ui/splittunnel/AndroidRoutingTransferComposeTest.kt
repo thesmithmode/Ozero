@@ -25,12 +25,50 @@ import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.shared.routing.RoutingConfigCodec
 import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RoutingConfig
+import ru.ozero.shared.routingui.RoutingGroup
+import ru.ozero.shared.routingui.RoutingGroupAction
+import ru.ozero.shared.routingui.RoutingGroupSources
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w360dp-h800dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AndroidRoutingTransferComposeTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun unsupportedDesktopPolicyIsExplainedWithoutReplacingAndroidSettings() {
+        val initial = RoutingConfig()
+        val desktop = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    "desktop", "Desktop", false, RoutingGroupAction.engine("warp"),
+                    RoutingGroupSources(domains = listOf("example.org")),
+                ),
+            ),
+        )
+        val config = mutableStateOf(initial)
+        compose.setContent {
+            OzeroTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    AndroidRoutingPolicyTransfer(config.value, true) { config.value = it }
+                }
+            }
+        }
+        compose.onNodeWithText("Импорт").performScrollTo().performClick()
+        compose.onNodeWithText("Вставьте JSON правил").performScrollTo().performTextInput(RoutingConfigCodec.toJson(desktop))
+        compose.onNodeWithText("Проверить импорт").performScrollTo().performClick()
+        compose.onNodeWithText(
+            "Политика содержит неподдерживаемый движок или настольные условия. " +
+                "Правила по пакетам требуют Android 10 или новее.",
+        ).performScrollTo().assertExists()
+        compose.onNodeWithText("Заменить текущую политику?").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(initial, config.value) }
+        compose.onNodeWithText("Вставьте JSON правил").performScrollTo().performTextClearance()
+        compose.onNodeWithText("Вставьте JSON правил").performTextInput(RoutingConfigCodec.toJson(initial))
+        compose.onNodeWithText("Проверить импорт").performScrollTo().performClick()
+        compose.onNodeWithText("Заменить").performClick()
+        compose.runOnIdle { assertEquals(initial, config.value) }
+    }
 
     @Test
     fun importCannotOverwritePolicyChangedWhileConfirmationIsOpen() {

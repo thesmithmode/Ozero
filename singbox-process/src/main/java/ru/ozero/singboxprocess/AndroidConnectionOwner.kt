@@ -40,8 +40,11 @@ private fun isNumericIpLiteral(address: String): Boolean {
 private fun isNumericIpv6Literal(address: String): Boolean {
     val literal = address.substringBefore('%')
     val scope = address.substringAfter('%', missingDelimiterValue = "")
-    val validScope = '%' !in address ||
-        (scope.isNotEmpty() && scope.all { it.isLetterOrDigit() || it in "_.-" })
+    val validScope = if ('%' in address) {
+        scope.isNotEmpty() && scope.all { it.isLetterOrDigit() || it in "_.-" }
+    } else {
+        true
+    }
     return validScope && literal.all { it in "0123456789abcdefABCDEF:." }
 }
 

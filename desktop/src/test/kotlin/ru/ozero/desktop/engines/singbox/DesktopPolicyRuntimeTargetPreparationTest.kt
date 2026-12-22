@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.desktopPolicyTestStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -19,7 +19,7 @@ import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
 class DesktopPolicyRuntimeTargetPreparationTest {
     @Test
     fun `preparation rollback blocks proxy startup until retained target closes`(@TempDir directory: Path) {
-        val store = DesktopRoutingPolicyStore(directory.resolve("policy.json"))
+        val store = desktopPolicyTestStore(directory.resolve("policy.json"))
         var attempts = 0
         val target = object : PolicyTunTarget by DesktopPolicyRuntimeTestTarget("masque", 24001, mutableListOf()) {
             override fun close() {
@@ -53,7 +53,7 @@ class DesktopPolicyRuntimeTargetPreparationTest {
         val directory = Files.createTempDirectory("ozero-policy-runtime-test-")
         val events = mutableListOf<String>()
         val runtime = DesktopPolicyRuntime(
-            policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
+            policyStore = desktopPolicyTestStore(directory.resolve("routing.json")),
             runnerFactory = { desktopPolicyRuntimeFakeRunner(directory, events) },
         )
         val first = DesktopPolicyRuntimeTestTarget("masque", 24001, events)
@@ -89,7 +89,7 @@ class DesktopPolicyRuntimeTargetPreparationTest {
         val events = mutableListOf<String>()
         val runnerCreations = AtomicInteger()
         val runtime = DesktopPolicyRuntime(
-            policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
+            policyStore = desktopPolicyTestStore(directory.resolve("routing.json")),
             runnerFactory = {
                 runnerCreations.incrementAndGet()
                 desktopPolicyRuntimeFakeRunner(directory, events)
@@ -119,7 +119,7 @@ class DesktopPolicyRuntimeTargetPreparationTest {
         val events = mutableListOf<String>()
         val runnerCreations = AtomicInteger()
         val runtime = DesktopPolicyRuntime(
-            policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
+            policyStore = desktopPolicyTestStore(directory.resolve("routing.json")),
             runnerFactory = {
                 runnerCreations.incrementAndGet()
                 desktopPolicyRuntimeFakeRunner(directory, events)
@@ -161,7 +161,7 @@ class DesktopPolicyRuntimeTargetPreparationTest {
     @Test
     fun `failed target preparation preserves its diagnostic cause and clears pending state`() {
         val directory = Files.createTempDirectory("ozero-policy-runtime-diagnostics-test-")
-        val runtime = DesktopPolicyRuntime(DesktopRoutingPolicyStore(directory.resolve("routing.json")))
+        val runtime = DesktopPolicyRuntime(desktopPolicyTestStore(directory.resolve("routing.json")))
         val startFailure = IllegalStateException("startup token=private-value")
 
         try {

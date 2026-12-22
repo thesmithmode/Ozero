@@ -333,6 +333,8 @@ class InstalledLinuxVpnHandoverSmokeTest {
             true, "private diagnostic", errorCode = code,
         )
         assertEquals("DNS_REDIRECT_FAILED", handoverHelperCode(failure("DNS_REDIRECT_FAILED")))
+        assertEquals("DNS_REVERSE_MAPPING_INVALID", handoverHelperCode(failure("DNS_REVERSE_MAPPING_INVALID")))
+        assertEquals("DNS_SETUP_FAILED", handoverHelperCode(failure("DNS_SETUP_FAILED")))
         assertEquals("ROUTE_CONFLICT", handoverHelperCode(failure("ROUTE_CONFLICT")))
         assertEquals(null, handoverHelperCode(failure("private diagnostic")))
         assertEquals(null, handoverHelperCode(failure(null)))

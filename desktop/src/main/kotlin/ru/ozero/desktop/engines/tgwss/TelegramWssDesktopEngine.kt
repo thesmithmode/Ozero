@@ -72,7 +72,11 @@ class TelegramWssDesktopEngine(
                 warpUsername = warpUsername,
                 warpPassword = warpPassword,
                 dns = suppliedDns ?: DnsOverHttpsUpstreamResolver(
-                    socketFactory = WarpSocksSocketFactory(warpPort, checkNotNull(warpUsername), checkNotNull(warpPassword)),
+                    socketFactory = WarpSocksSocketFactory(
+                        warpPort,
+                        checkNotNull(warpUsername),
+                        checkNotNull(warpPassword),
+                    ),
                     ipv4Only = true,
                 ).asOkHttpDns(),
                 protectSocket = directSocketGuard,

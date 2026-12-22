@@ -49,7 +49,7 @@ class DesktopRuleSetStoreTest {
     )
 
     private fun store(fetcher: RuleSetFetcher, bundled: Path? = null) =
-        DesktopRuleSetStore(root.resolve("ozero/rulesets"), bundled, fetcher) { now }
+        DesktopRuleSetStore(root.resolve("ozero/rulesets"), bundled, fetcher, { RuleSetValidator {} }) { now }
 
     @Test
     fun `cache directory must be an absolute ozero rulesets directory`() {
@@ -125,6 +125,79 @@ class DesktopRuleSetStoreTest {
         }
         mode = "html"
         assertEquals("файл не является списком правил sing-box", store.update(config).failed["remote-mine.srs"])
+    }
+
+    @Test
+    fun `decoder rejection preserves the previous file and metadata and removes staging files`() {
+        val initial = store({ _, _ -> "SRSold".toByteArray() })
+        initial.updateMissingRemote(listOf(remote))
+        val target = initial.cacheDirectory.resolve("remote-mine.srs")
+        val state = initial.cacheDirectory.resolve("state.json")
+        val oldState = Files.readString(state)
+        var closed = false
+        val rejecting = DesktopRuleSetStore(
+            initial.cacheDirectory,
+            bundledDirectory = null,
+            fetcher = { _, _ -> "SRSbroken".toByteArray() },
+            validatorFactory = {
+                object : RuleSetValidator {
+                    override fun validate(path: Path) {
+                        assertEquals("SRSbroken", Files.readString(path))
+                        assertFalse(path == target)
+                        throw IOException("sing-box отклонил список правил")
+                    }
+
+                    override fun close() {
+                        closed = true
+                    }
+                }
+            },
+            clock = { now },
+        )
+        val report = rejecting.updateMissingRemote(listOf(remote))
+        assertTrue(report.updated.isEmpty())
+        assertTrue(report.failed.containsKey("remote-mine.srs"))
+        assertEquals("SRSold", Files.readString(target))
+        assertEquals(oldState, Files.readString(state))
+        assertTrue(closed)
+        assertFalse(Files.list(initial.cacheDirectory).use { paths ->
+            paths.anyMatch { it.fileName.toString().startsWith(".rule-set-") }
+        })
+    }
+
+    @Tag("native")
+    @Test
+    fun `native decoder accepts a compiled list and rejects a forged header before replacement`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        assumeTrue(javaClass.getResource("/native/singbox/linux-x86_64/sing-box") != null)
+        val compiled = root.resolve("valid.srs")
+        BundledSingboxRuntime.extract().use { runtime ->
+            val source = Files.writeString(
+                root.resolve("valid.json"),
+                """{"version":3,"rules":[{"domain_regex":["^example[.]org$"]}]}""",
+            )
+            val process = ProcessBuilder(
+                runtime.executable.toString(), "rule-set", "compile", "--output",
+                compiled.toString(), source.toString(),
+            ).redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .apply { environment()["LD_LIBRARY_PATH"] = runtime.runtimeDirectory.toString() }
+                .start()
+            try {
+                check(process.waitFor(30, TimeUnit.SECONDS))
+                assertEquals(0, process.exitValue())
+            } finally {
+                if (process.isAlive) process.destroyForcibly()
+            }
+        }
+        var bytes = Files.readAllBytes(compiled)
+        val store = DesktopRuleSetStore(root.resolve("ozero/rulesets"), fetcher = { _, _ -> bytes })
+        assertTrue(store.updateMissingRemote(listOf(remote)).failed.isEmpty())
+        val target = store.cacheDirectory.resolve("remote-mine.srs")
+        val previous = Files.readAllBytes(target)
+        bytes = byteArrayOf('S'.code.toByte(), 'R'.code.toByte(), 'S'.code.toByte(), 0)
+        assertTrue(store.updateMissingRemote(listOf(remote)).failed.containsKey("remote-mine.srs"))
+        assertTrue(previous.contentEquals(Files.readAllBytes(target)))
     }
 
     @Test

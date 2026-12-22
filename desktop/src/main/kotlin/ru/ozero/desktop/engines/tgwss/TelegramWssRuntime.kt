@@ -53,11 +53,14 @@ internal class TelegramWssRuntime internal constructor(
     }
     @Volatile var state: State = State.STOPPED
         private set
+
     @Volatile var listenPort: Int? = null
         private set
+
     private var cancelled = false
     private var closed = false
     private var generation = 0L
+
     // Accessed only by the owner executor.
     private var ownsEgress = false
     private var ownsProxy = false
@@ -118,7 +121,9 @@ internal class TelegramWssRuntime internal constructor(
         watch = egress.watchLoss { onLoss(attempt) }
         session.onExit?.whenComplete { _, _ -> onLoss(attempt) }
         val published = synchronized(lock) {
-            if (cancelled || closed || generation != attempt) false else {
+            if (cancelled || closed || generation != attempt) {
+                false
+            } else {
                 listenPort = session.port
                 state = State.ACTIVE
                 true
@@ -133,7 +138,9 @@ internal class TelegramWssRuntime internal constructor(
 
     fun cancelStart() {
         val cancel = synchronized(lock) {
-            if (state != State.STARTING) false else {
+            if (state != State.STARTING) {
+                false
+            } else {
                 cancelled = true
                 true
             }
@@ -232,7 +239,10 @@ internal class TelegramWssRuntime internal constructor(
                 DesktopWarpConnection.StartupAttemptResult.NotStarted -> LeaseResult.REJECTED
             }
 
-        override fun cancel() { warp.cancelConnect() }
+        override fun cancel() {
+            warp.cancelConnect()
+        }
+
         override fun config(): String = warp.createTelegramWssEngineConfig("{}")
         override fun close() = warp.closeEgressSession()
 
@@ -240,11 +250,13 @@ internal class TelegramWssRuntime internal constructor(
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             scope.launch {
                 warp.observedState.collect { snapshot ->
-                    if (snapshot.snapshot.state !in setOf(
-                            DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
-                            DesktopWarpConnection.State.VERIFIED,
-                        )
-                    ) onLoss()
+                    val activeStates = setOf(
+                        DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
+                        DesktopWarpConnection.State.VERIFIED,
+                    )
+                    if (snapshot.snapshot.state !in activeStates) {
+                        onLoss()
+                    }
                 }
             }
             return AutoCloseable { scope.cancel() }

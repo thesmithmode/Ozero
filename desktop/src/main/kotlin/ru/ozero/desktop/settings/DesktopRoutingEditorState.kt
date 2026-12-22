@@ -5,8 +5,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import ru.ozero.desktop.vpn.routing.DesktopRoutingConfigJson
 import ru.ozero.desktop.vpn.routing.RoutingConfigSingboxCompiler
-import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.DnsProvider
+import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupActionKind
@@ -92,6 +92,11 @@ internal class DesktopRoutingEditorState(
 
     /** Replaces the config with v1/v2/v3 JSON; invalid input leaves the stored file untouched. */
     fun importJson(json: String): Boolean = commit { DesktopRoutingConfigJson.fromJson(json) }
+
+    fun prepareImport(json: String): RoutingConfig =
+        DesktopRoutingConfigJson.fromJson(json).also(::checkPlatform)
+
+    fun applyImport(next: RoutingConfig): Boolean = commit { next }
 
     fun exportJson(): String = DesktopRoutingConfigJson.toJson(config)
 

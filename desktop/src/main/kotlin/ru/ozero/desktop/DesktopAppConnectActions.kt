@@ -47,18 +47,22 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
     if (desktopBackupRestoring) {
         return@attempt CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
     }
+    val cancellation = engineSwitch.registerCancellation(engineId)
+        ?: return@attempt CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
     val warpCancellation = AtomicBoolean(false).takeIf { engineId == DesktopEngineOption.WARP.name }
     if (warpCancellation != null && !warpFirstConnectCancellation.compareAndSet(null, warpCancellation)) {
+        engineSwitch.releaseCancellation(cancellation)
         return@attempt CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
     }
     cancelDesktopIpMetadataLookup()
     val metadataRequestGeneration = desktopIpMetadataRequestGeneration.get()
     coroutineScope.future {
-        if (engineId != DesktopEngineOption.BYEDPI.name && !routingEditor.valid) {
-            failedBeforeStart("Исправьте ошибки правил маршрутизации перед подключением.").await()
+        val routingFailure = desktopRoutingSetupFailure(engineId)
+        if (routingFailure != null) {
+            failedBeforeStart(routingFailure).await()
         } else {
             engineSwitch.connect(engineId, switchSessions) {
-                if (warpCancellation?.get() == true) return@connect DesktopEngineStartOutcome.Cancelled
+                if (cancellation.isCancelled) return@connect DesktopEngineStartOutcome.Cancelled
                 val warpProfileForAttempt = if (engineId == DesktopEngineOption.WARP.name) {
                     if (!warpRuntimeSupport.canConnect) {
                         return@connect DesktopEngineStartOutcome.Failed(
@@ -122,7 +126,7 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                 } else {
                     null
                 }
-                if (warpCancellation?.get() == true) return@connect DesktopEngineStartOutcome.Cancelled
+                if (cancellation.isCancelled) return@connect DesktopEngineStartOutcome.Cancelled
                 if (consentHandover) {
                     karingStartupSetupFailure(engineId)?.let {
                         return@connect DesktopEngineStartOutcome.Failed(true, it)
@@ -159,7 +163,7 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                         engineId = engineId,
                         handover = karingHandover,
                         onHandoverReleased = { takeoverRoutes = emptySet() },
-                        isCancelled = { warpCancellation?.get() == true },
+                        isCancelled = { cancellation.isCancelled },
                         validateBeforeHandover = {
                             karingStartupSetupFailure(engineId)
                                 ?: expectedPolicyEngineId?.let { karingPolicySetupFailure(it) }
@@ -170,7 +174,7 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                             )
                         },
                     ) {
-                        if (warpCancellation?.get() == true) {
+                        if (cancellation.isCancelled) {
                             DesktopEngineStartOutcome.Cancelled
                         } else {
                             startIdleDesktopEngine(engineId, consentHandover, currentWarpProfile).await()
@@ -180,6 +184,17 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                         handoverCleanupComplete =
                             (started as? DesktopEngineStartOutcome.Failed)?.cleanupComplete == true
                         return@connect started
+                    }
+                    if (cancellation.isCancelled) {
+                        handoverCleanupComplete = disconnectDesktopStartupOwner(
+                            policyRuntime, policyRuntime.currentPolicySession, engineId,
+                            expectedPolicyEngineId, engineSwitch, switchSessionsByOwner,
+                        )
+                        return@connect if (handoverCleanupComplete) {
+                            DesktopEngineStartOutcome.Cancelled
+                        } else {
+                            DesktopEngineStartOutcome.Failed(false, "Не удалось очистить отменённое подключение.")
+                        }
                     }
                     if (systemVpn) {
                         val session = if (expectedPolicyEngineId != null) policyRuntime.currentPolicySession else null
@@ -293,6 +308,17 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                         withContext(Dispatchers.Main) { desktopConnectionIpMetadata = null }
                         return@connect finalized
                     }
+                    if (!cancellation.commit()) {
+                        handoverCleanupComplete = disconnectDesktopStartupOwner(
+                            policyRuntime, policyRuntime.currentPolicySession, engineId,
+                            expectedPolicyEngineId, engineSwitch, switchSessionsByOwner,
+                        )
+                        return@connect if (handoverCleanupComplete) {
+                            DesktopEngineStartOutcome.Cancelled
+                        } else {
+                            DesktopEngineStartOutcome.Failed(false, "Не удалось очистить отменённое подключение.")
+                        }
+                    }
                     handoverSucceeded = true
                     finalized
                 } finally {
@@ -308,6 +334,7 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
     }.whenComplete { _, _ ->
         // Cancellation can happen before the coroutine starts. Release ownership on future completion.
         if (warpCancellation != null) warpFirstConnectCancellation.compareAndSet(warpCancellation, null)
+        engineSwitch.releaseCancellation(cancellation)
     }.whenComplete { result, _ ->
         val failedOutcome = result as? DesktopEngineStartOutcome.Failed
         if (!consentHandover && failedOutcome != null) {
@@ -496,7 +523,13 @@ internal fun DesktopAppState.finishDesktopConnect(
         priority,
         userPreferences.urNetworkTermsAccepted,
         desktopEngineSupported,
-    )
+    ) ?: if (result is DesktopAutoConnectCoordinator.Result.Connected &&
+        policyRuntime.currentPolicySession?.ipv4Only == true
+    ) {
+        "Движок работает только по IPv4. Публичный IPv6 заблокирован для защиты соединения."
+    } else {
+        null
+    }
     profileError?.let { message ->
         recordDesktopEvent(DesktopLogStore.Level.WARN, desktopEngineLogLabel(manualEngineId), message)
     }
@@ -554,6 +587,8 @@ internal fun autoConnectFeedback(
 }
 
 internal fun DesktopAppState.cancelEngineStart(engineId: String): Boolean {
+    val attemptCancelled = engineSwitch.cancelAttempt(engineId)
+    if (attemptCancelled == false) return false
     val handoverCancelled = cancelKaringHandover(engineId)
     val engineCancelled = when (engineId) {
         DesktopEngineOption.WARP.name -> cancelWarpConnect()
@@ -567,7 +602,7 @@ internal fun DesktopAppState.cancelEngineStart(engineId: String): Boolean {
             cancelDesktopStarts(policyRuntime::cancelConnect, connection::cancelConnect)
         else -> policyRuntime.cancelConnect()
     }
-    return handoverCancelled || engineCancelled
+    return attemptCancelled == true || handoverCancelled || engineCancelled
 }
 
 // A prepared egress and its policy can both still be starting. Always signal both owners.

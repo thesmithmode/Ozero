@@ -90,14 +90,24 @@ class RoutingGroupOpsTest {
         val v2 = RoutingPolicyModel(
             defaultAction = RoutingPolicyTarget(RoutingPolicyActionKind.DIRECT),
             rules = listOf(
-                RoutingPolicyRuleModel(id = "low", priority = 1, domains = listOf("a.ru"), action = RoutingPolicyTarget(RoutingPolicyActionKind.BLOCK)),
+                RoutingPolicyRuleModel(
+                    id = "low",
+                    priority = 1,
+                    domains = listOf("a.ru"),
+                    action = RoutingPolicyTarget(RoutingPolicyActionKind.BLOCK),
+                ),
                 RoutingPolicyRuleModel(
                     id = "high", priority = 9, processNames = listOf("curl"), domainSuffixes = listOf("b.com"),
                     ipCidrs = listOf("1.0.0.0/8"), processPaths = listOf("/bin/x"),
                     action = RoutingPolicyTarget(RoutingPolicyActionKind.ENGINE, "warp"),
                 ),
                 RoutingPolicyRuleModel(id = "active", priority = 5, enabled = false, domains = listOf("c.ru")),
-                RoutingPolicyRuleModel(id = "placeholder", priority = 0, enabled = false, processNames = listOf("ozero-new-rule.exe")),
+                RoutingPolicyRuleModel(
+                    id = "placeholder",
+                    priority = 0,
+                    enabled = false,
+                    processNames = listOf("ozero-new-rule.exe"),
+                ),
             ),
         )
         val v3 = RoutingMigration.fromV2(v2) { it != "low" }
@@ -125,7 +135,10 @@ class RoutingGroupOpsTest {
     fun migrationMapsDefaultTargets() {
         with(RoutingMigration) {
             assertEquals(RoutingGroupAction.Auto, RoutingPolicyTarget().toV3())
-            assertEquals(RoutingGroupAction.engine("x"), RoutingPolicyTarget(RoutingPolicyActionKind.ENGINE, "x").toV3())
+            assertEquals(
+                RoutingGroupAction.engine("x"),
+                RoutingPolicyTarget(RoutingPolicyActionKind.ENGINE, "x").toV3(),
+            )
             assertEquals(RoutingGroupAction.Block, RoutingPolicyTarget(RoutingPolicyActionKind.BLOCK).toV3())
         }
         assertEquals(RoutingGroupAction.Auto, RoutingMigration.fromV2(RoutingPolicyModel()).finalAction)

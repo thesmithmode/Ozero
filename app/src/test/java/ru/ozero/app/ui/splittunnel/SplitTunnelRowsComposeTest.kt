@@ -101,6 +101,29 @@ class SplitTunnelRowsComposeTest {
     }
 
     @Test
+    fun lockedSelectionCannotBeClearedAndUnlockRestoresClearAction() {
+        state.value = state.value.copy(editable = false)
+        var clears = 0
+        rule.setContent {
+            OzeroTheme {
+                SplitTunnelScreenContent(
+                    state = state.value,
+                    onBack = {},
+                    onModeChange = {},
+                    onToggleApp = { _, _ -> },
+                    onQuery = {},
+                    onClearAll = { clears++ },
+                )
+            }
+        }
+        rule.onNodeWithTag(SplitTunnelTestTags.CLEAR_ALL).assertIsNotEnabled()
+        checkbox(first).assertIsOn().assertIsNotEnabled()
+        rule.runOnIdle { state.value = state.value.copy(editable = true) }
+        rule.onNodeWithTag(SplitTunnelTestTags.CLEAR_ALL).performClick()
+        rule.runOnIdle { assertEquals(1, clears) }
+    }
+
+    @Test
     fun identicalLabelsKeepDistinctSelectionsAndLoadedIconsAfterReorder() {
         render()
         checkbox(first).assertIsOn().performClick()

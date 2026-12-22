@@ -72,7 +72,8 @@ class DesktopRoutingSupportTest {
                 RuleSetFetcher { url, _ ->
                     fetched += url
                     throw java.io.IOException("offline")
-                }
+                },
+                { ru.ozero.desktop.vpn.routing.RuleSetValidator {} },
             ) { now }
         assertNull(DesktopRuleSetScheduler.runIfDue(store) { null })
         assertTrue(fetched.isEmpty())
@@ -95,6 +96,7 @@ class DesktopRoutingSupportTest {
                 if (url.endsWith("failed.srs")) throw java.io.IOException("offline")
                 "SRSdata".toByteArray()
             },
+            { ru.ozero.desktop.vpn.routing.RuleSetValidator {} },
         ) { now }
         store.update(RoutingConfig())
         val scheduledAt = store.lastUpdate()
