@@ -27,7 +27,7 @@ internal class MainTargetPolicyActionsTest : MainDesktopActionFixture() {
     }
 
     private fun unmanagedOutcome() = desktop.connectPolicyProxyEngine(
-        unmanaged, "{}", emptyList(), false, unmanaged.id,
+        unmanaged, POLICY_TEST_SINGBOX_PROFILE, listOf("192.0.2.7"), false, unmanaged.id, ipv6Enabled = true,
     ).get(5, TimeUnit.SECONDS)
 
     @Test

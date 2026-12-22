@@ -2,8 +2,11 @@ package ru.ozero.desktop.engines.singbox
 
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
+import org.json.JSONObject
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
+import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
+import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 
 internal abstract class SingboxPolicyTunRunnerTestFixture {
     protected fun runner(process: PolicyTunProcess, events: MutableList<String>) = SingboxPolicyTunRunner(
@@ -55,31 +58,11 @@ internal abstract class SingboxPolicyTunRunnerTestFixture {
         upstreamHosts = listOf("$engineId.example"),
     )
 
-    protected fun validConfig(port: Int) =
-        """
-        {
-          "log": {"level": "warn"},
-          "inbounds": [{"type": "tun", "interface_name": "ozero-sbox", "address": ["10.89.0.1/30"], "mtu": 1280, "auto_route": false, "strict_route": true}],
-          "outbounds": [
-            {"type": "socks", "tag": "engine", "server": "127.0.0.1", "server_port": $port},
-            {"type": "direct", "tag": "direct"},
-            {"type": "block", "tag": "block"}
-          ],
-          "dns": {
-            "strategy": "ipv4_only",
-            "servers": [
-              {"type": "fakeip", "tag": "ozero-fakeip"},
-              {"type": "udp", "tag": "ozero-engine-dns", "server": "1.1.1.1", "server_port": 53, "detour": "engine"}
-            ],
-            "rules": [
-              {"query_type": ["AAAA"], "action": "predefined", "rcode": "NOERROR"},
-              {"action": "route", "server": "ozero-fakeip"}
-            ],
-            "final": "ozero-engine-dns"
-          },
-          "route": {"find_process": true, "auto_detect_interface": true, "final": "engine", "rules": []}
+    protected fun validConfig(port: Int): String =
+        targetWithCloseAction(mutableListOf(), "OPERA", port) {}.use { target ->
+            val policy = DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList())
+            JSONObject(SingboxPolicyTunConfig.build(policy, target)).toString(2)
         }
-        """.trimIndent()
 
     protected class FakeProcess(
         private val events: MutableList<String>,

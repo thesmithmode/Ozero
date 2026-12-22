@@ -46,6 +46,10 @@ import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
 import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.shared.routingui.RoutingGroupAction
 
+internal const val POLICY_TEST_SINGBOX_PROFILE =
+    """{"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":25001}],
+        "outbounds":[{"type":"socks","server":"192.0.2.7","server_port":443}]}"""
+
 internal class MainPolicyStartOutcomeMatrixTest : MainOrchestrationFixture() {
     private val events = CopyOnWriteArrayList<String>()
     private val policy by lazy { DesktopRoutingPolicyStore() }
@@ -118,7 +122,10 @@ internal class MainPolicyStartOutcomeMatrixTest : MainOrchestrationFixture() {
         return if (engine == null) {
             state.startPolicyTargets(targets, false, false, false, "1.1.1.1")
         } else {
-            state.connectPolicyProxyEngine(engine, "{}", listOf("192.0.2.7"), false, engine.id, false, false, "1.1.1.1")
+            state.connectPolicyProxyEngine(
+                engine, POLICY_TEST_SINGBOX_PROFILE, listOf("192.0.2.7"), false, engine.id,
+                ipv6Enabled = true, dnsServerAddress = "1.1.1.1",
+            )
         }
     }
 
@@ -235,7 +242,11 @@ internal class MainPolicyStartOutcomeMatrixTest : MainOrchestrationFixture() {
             } finally {
                 release.countDown()
             }
-            val expected = if (proxy) listOf("start:{}", "session:close", "engine:close") else listOf("target:warp")
+            val expected = if (proxy) {
+                listOf("start:$POLICY_TEST_SINGBOX_PROFILE", "session:close", "engine:close")
+            } else {
+                listOf("target:warp")
+            }
             assertEquals(expected, events.toList())
             assertNull(runtime.snapshot().diagnosticFailure)
             assertEquals(DesktopVpnController.State.STOPPED, runtime.snapshot().state)
@@ -272,7 +283,7 @@ internal class MainPolicyStartOutcomeMatrixTest : MainOrchestrationFixture() {
             } else {
                 assertEquals(DesktopEngineStartOutcome.Failed(true, reason), outcome)
             }
-            assertEquals(listOf("start:{}", "session:close", "engine:close"), events.toList())
+            assertEquals(listOf("start:$POLICY_TEST_SINGBOX_PROFILE", "session:close", "engine:close"), events.toList())
         }
     }
 
