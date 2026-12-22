@@ -11,7 +11,7 @@ class KaringHandoverValidationTest {
     private val route = DesktopVpnRouteOwner("tun0", "Karing")
 
     @Test
-    fun `released handover cannot adopt an early external owner as baseline`() = runBlocking {
+    fun `released handover cannot adopt an early external owner as baseline`() = runBlocking<Unit> {
         var routes = setOf(route)
         var baseline = desktopTakeoverBaseline(routes)
         val incoming = DesktopVpnRouteOwner("tun1", "Other")
@@ -54,7 +54,7 @@ class KaringHandoverValidationTest {
     }
 
     @Test
-    fun `cancellation after release restores without starting the tunnel`() = runBlocking {
+    fun `cancellation after release restores without starting the tunnel`() = runBlocking<Unit> {
         var routes = setOf(route)
         var cancelled = false
         val commands = mutableListOf<Boolean>()
@@ -81,7 +81,7 @@ class KaringHandoverValidationTest {
     }
 
     @Test
-    fun `Windows owner lost during validation is never sent a disconnect`() = runBlocking {
+    fun `Windows owner lost during validation is never sent a disconnect`() = runBlocking<Unit> {
         var verified = true
         val windowsRoute = DesktopVpnRouteOwner("Karing", "Karing")
         val handover = KaringHandover(
@@ -102,7 +102,7 @@ class KaringHandoverValidationTest {
     }
 
     @Test
-    fun `Linux rejects invalid setup before disconnecting verified Karing`() = runBlocking {
+    fun `Linux rejects invalid setup before disconnecting verified Karing`() = runBlocking<Unit> {
         val events = mutableListOf<String>()
         val handover = KaringHandover(
             linuxPreflight = {
@@ -125,7 +125,7 @@ class KaringHandoverValidationTest {
     }
 
     @Test
-    fun `Windows validates verified owner before dispatching disconnect`() = runBlocking {
+    fun `Windows validates verified owner before dispatching disconnect`() = runBlocking<Unit> {
         val events = mutableListOf<String>()
         val handover = KaringHandover(
             linuxPreflight = null,
@@ -146,7 +146,7 @@ class KaringHandoverValidationTest {
     }
 
     @Test
-    fun `owner replaced during setup validation is never disconnected`() = runBlocking {
+    fun `owner replaced during setup validation is never disconnected`() = runBlocking<Unit> {
         var owner = route
         val handover = KaringHandover(
             linuxPreflight = { owner },
@@ -166,7 +166,7 @@ class KaringHandoverValidationTest {
     }
 
     @Test
-    fun `cancellation during setup validation prevents dispatch`() = runBlocking {
+    fun `cancellation during setup validation prevents dispatch`() = runBlocking<Unit> {
         var cancelled = false
         val handover = KaringHandover(
             linuxPreflight = { route },
@@ -186,7 +186,7 @@ class KaringHandoverValidationTest {
     }
 
     @Test
-    fun `ordinary startup and foreign conflicts do not validate or disconnect Karing`() = runBlocking {
+    fun `ordinary startup and foreign conflicts do not validate or disconnect Karing`() = runBlocking<Unit> {
         val handover = KaringHandover(
             snapshot = { setOf(DesktopVpnRouteOwner("tun0", "Office")) },
             send = { error("Unexpected command") },

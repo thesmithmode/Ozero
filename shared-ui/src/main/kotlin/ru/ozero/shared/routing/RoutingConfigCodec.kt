@@ -274,7 +274,7 @@ object RoutingConfigCodec {
         }.getOrElse { throw IllegalArgumentException("Routing policy enum value is unsupported") }
 
     private fun requireExactKeys(value: JSONObject, allowed: Set<String>, description: String) {
-        require(value.keySet() == allowed) { "$description has missing or unsupported fields" }
+        require(value.keys().asSequence().toSet() == allowed) { "$description has missing or unsupported fields" }
     }
 }
 

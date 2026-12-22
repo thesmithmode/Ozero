@@ -34,12 +34,12 @@ fun DnsProvider.matchesSingboxServer(server: JSONObject): Boolean {
     val tls = server.optJSONObject("tls") ?: return false
     val port = server.opt("server_port") as? Number ?: return false
     val allowed = setOf("type", "tag", "server", "server_port", "path", "tls", "detour", "bind_interface")
-    return server.keySet().all { it in allowed } &&
+    return server.keys().asSequence().toSet().all { it in allowed } &&
         !(server.has("detour") && server.has("bind_interface")) &&
         server.optString("type") == "https" &&
         server.optString("server") == bootstrapAddress &&
         port.toDouble() == 443.0 &&
         server.optString("path") == "/dns-query" &&
-        tls.keySet() == setOf("enabled", "server_name") &&
+        tls.keys().asSequence().toSet() == setOf("enabled", "server_name") &&
         tls.opt("enabled") == true && tls.optString("server_name") == tlsName
 }

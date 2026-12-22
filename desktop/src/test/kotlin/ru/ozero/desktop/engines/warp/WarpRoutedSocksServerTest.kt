@@ -783,7 +783,7 @@ class WarpRoutedSocksServerTest {
                 isDaemon = true
                 start()
             }
-            val server = WarpRoutedSocksServer({ true }) { it.isLoopbackAddress }
+            val server = WarpRoutedSocksServer({ true }, destinationAllowed = { it.isLoopbackAddress })
             val endpoint = server.start()
             Socket(endpoint.host, endpoint.port).use { control ->
                 control.soTimeout = 2_000
@@ -840,10 +840,13 @@ class WarpRoutedSocksServerTest {
         DatagramSocket(0, LOOPBACK).use { upstream ->
             upstream.soTimeout = 200
             val policyEvaluated = CountDownLatch(1)
-            val server = WarpRoutedSocksServer({ true }) {
-                policyEvaluated.countDown()
-                false
-            }
+            val server = WarpRoutedSocksServer(
+                { true },
+                destinationAllowed = {
+                    policyEvaluated.countDown()
+                    false
+                },
+            )
             val endpoint = server.start()
             try {
                 Socket(endpoint.host, endpoint.port).use { control ->
@@ -890,7 +893,7 @@ class WarpRoutedSocksServerTest {
                 isDaemon = true
                 start()
             }
-            val server = WarpRoutedSocksServer({ true }) { it.isLoopbackAddress }
+            val server = WarpRoutedSocksServer({ true }, destinationAllowed = { it.isLoopbackAddress })
             val endpoint = server.start()
             try {
                 DatagramSocket(InetSocketAddress(LOOPBACK, 0)).use { udpClient ->
@@ -940,7 +943,7 @@ class WarpRoutedSocksServerTest {
 
     @Test
     fun `BIND and malformed control requests fail closed`() {
-        val server = WarpRoutedSocksServer({ true }) { it.isLoopbackAddress }
+        val server = WarpRoutedSocksServer({ true }, destinationAllowed = { it.isLoopbackAddress })
         val endpoint = server.start()
         try {
             Socket(endpoint.host, endpoint.port).use { client ->
@@ -969,7 +972,7 @@ class WarpRoutedSocksServerTest {
 
     @Test
     fun `SOCKS requires per-session credentials and refuses no-auth`() {
-        val server = WarpRoutedSocksServer({ true }) { it.isLoopbackAddress }
+        val server = WarpRoutedSocksServer({ true }, destinationAllowed = { it.isLoopbackAddress })
         val endpoint = server.start()
         try {
             Socket(endpoint.host, endpoint.port).use { client ->
@@ -1008,7 +1011,7 @@ class WarpRoutedSocksServerTest {
 
     @Test
     fun `SOCKS closes clients with invalid authentication version or empty credential fields`() {
-        val server = WarpRoutedSocksServer({ true }) { it.isLoopbackAddress }
+        val server = WarpRoutedSocksServer({ true }, destinationAllowed = { it.isLoopbackAddress })
         val endpoint = server.start()
         try {
             for (authentication in listOf(
@@ -1038,7 +1041,7 @@ class WarpRoutedSocksServerTest {
     fun `UDP relay drops nonzero RSV FRAG unsupported ATYP and truncated frames`() {
         DatagramSocket(0, LOOPBACK).use { upstream ->
             upstream.soTimeout = 150
-            val server = WarpRoutedSocksServer({ true }) { it.isLoopbackAddress }
+            val server = WarpRoutedSocksServer({ true }, destinationAllowed = { it.isLoopbackAddress })
             val endpoint = server.start()
             try {
                 Socket(endpoint.host, endpoint.port).use { control ->
@@ -1183,7 +1186,7 @@ class WarpRoutedSocksServerTest {
                 isDaemon = true
                 start()
             }
-            val server = WarpRoutedSocksServer({ true }) { it.isLoopbackAddress }
+            val server = WarpRoutedSocksServer({ true }, destinationAllowed = { it.isLoopbackAddress })
             val endpoint = server.start()
             try {
                 val socket = WarpSocksSocketFactory(endpoint.port, endpoint.username, endpoint.password).createSocket()
