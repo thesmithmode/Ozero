@@ -440,7 +440,7 @@ class FptnDesktopConnection private constructor(
     ): Nothing {
         var cleanupFailure: Throwable? = null
         try {
-            process?.let { stopProcess(it) }
+            process?.let { stopFptnHostProcess(it) }
         } catch (error: Throwable) {
             cleanupFailure = error
         }
@@ -492,7 +492,7 @@ class FptnDesktopConnection private constructor(
             publishSnapshot()
             return
         }
-        stopProcess(active.process, active.controlInput)
+        stopFptnHostProcess(active.process, active.controlInput)
         active.routeLease.close()
         active.tunLease.close()
         deleteTree(active.workspace)
@@ -664,28 +664,6 @@ class FptnDesktopConnection private constructor(
         return workspace.resolve(runnerName)
     }
 
-    private fun stopProcess(process: Process, controlInput: java.io.OutputStream = process.outputStream) {
-        if (!process.isAlive) return
-        try {
-            controlInput.write(0)
-            controlInput.flush()
-            controlInput.close()
-        } catch (failure: IOException) {
-            // The child may have exited between the liveness check and the write.
-            if (process.isAlive) throw failure
-            return
-        }
-        val stopped = try {
-            process.waitFor(STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        } catch (failure: IllegalStateException) {
-            if (process.isAlive) throw failure
-            true
-        }
-        if (!stopped && process.isAlive) {
-            throw IllegalStateException("FPTN host runner did not stop cleanly")
-        }
-    }
-
     private fun deleteTree(root: Path) {
         if (!Files.exists(root)) return
         Files.walk(root).use { paths ->
@@ -722,7 +700,6 @@ class FptnDesktopConnection private constructor(
         )
 
         private const val START_TIMEOUT_SECONDS = 180L
-        private const val STOP_TIMEOUT_SECONDS = 10L
         private const val MAX_EVENT_LENGTH = 64 * 1024
         private const val MAX_SNI_LENGTH = 253
         private const val DEFAULT_MTU = 1420
@@ -743,6 +720,30 @@ class FptnDesktopConnection private constructor(
             "[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?" +
                 "(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*",
         )
+    }
+}
+
+private const val STOP_TIMEOUT_SECONDS = 10L
+
+private fun stopFptnHostProcess(process: Process, controlInput: java.io.OutputStream = process.outputStream) {
+    if (!process.isAlive) return
+    try {
+        controlInput.write(0)
+        controlInput.flush()
+        controlInput.close()
+    } catch (failure: IOException) {
+        // The child may have exited between the liveness check and the write.
+        if (process.isAlive) throw failure
+        return
+    }
+    val stopped = try {
+        process.waitFor(STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+    } catch (failure: IllegalStateException) {
+        if (process.isAlive) throw failure
+        true
+    }
+    if (!stopped && process.isAlive) {
+        throw IllegalStateException("FPTN host runner did not stop cleanly")
     }
 }
 
