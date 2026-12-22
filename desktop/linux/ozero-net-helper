@@ -7303,6 +7303,8 @@ def validate_singbox_policy_config(config):
     rules = route["rules"]
     if not isinstance(rules, list) or len(rules) > SINGBOX_MAX_ROUTE_RULES:
         raise HelperError("sing-box policy route rules are invalid")
+    resolved = False
+    seen_route = False
     for rule in rules:
         if not isinstance(rule, dict):
             raise HelperError("sing-box policy route rule is invalid")
@@ -7312,6 +7314,9 @@ def validate_singbox_policy_config(config):
         if rule in ({"action": "hijack-dns", "protocol": ["dns"]}, {"action": "hijack-dns", "port": [53]}):
             continue
         if rule == {"action": "resolve", "server": real_dns_tag}:
+            if resolved or seen_route:
+                raise HelperError("sing-box policy resolve rule is duplicated or out of order")
+            resolved = True
             continue
         logical = rule.get("type") == "logical"
         allowed = {"action", "outbound", "preferred_by"} | (
@@ -7319,6 +7324,9 @@ def validate_singbox_policy_config(config):
         )
         if action != "route" or not set(rule).issubset(allowed):
             raise HelperError("sing-box policy route rule is unsupported")
+        seen_route = True
+        if singbox_route_needs_ip_resolution(rule) and not resolved:
+            raise HelperError("sing-box policy IP routing requires protected resolution")
         outbound = rule.get("outbound")
         if outbound not in outbound_types:
             raise HelperError("sing-box policy route rule references an unknown outbound")
@@ -7332,6 +7340,20 @@ def validate_singbox_policy_config(config):
         if "rule_set" in rule:
             validate_singbox_rule_set_references(rule["rule_set"], rule_set_tags)
     return bridge_interface
+
+
+def singbox_route_needs_ip_resolution(rule):
+    if "ip_cidr" in rule or "ip_is_private" in rule:
+        return True
+    tags = rule.get("rule_set", [])
+    if isinstance(tags, list) and any(
+        not isinstance(tag, str) or not tag.startswith(("rs-geosite-", "rs-karing-geosite-")) for tag in tags
+    ):
+        return True
+    children = rule.get("rules", [])
+    return isinstance(children, list) and any(
+        isinstance(child, dict) and singbox_route_needs_ip_resolution(child) for child in children
+    )
 
 
 def validate_singbox_run_request(value):

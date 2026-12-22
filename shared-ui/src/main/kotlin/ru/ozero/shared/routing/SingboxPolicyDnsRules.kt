@@ -31,13 +31,21 @@ object SingboxPolicyDnsRules {
         val other = rules.optJSONObject(offset + 1)
         val hintTypes = hints?.optJSONArray("query_type")
         val addressTypes = other?.optJSONArray("query_type")
-        require(
-            hints != null && hints.keys().asSequence().toSet() == setOf("query_type", "action", "rcode") &&
-                hints.opt("action") == "predefined" && hints.opt("rcode") == "NOERROR" &&
-                hintTypes?.length() == 2 && hintTypes.opt(0) == 65 && hintTypes.opt(1) == 64 &&
-                other != null && other.keys().asSequence().toSet() == setOf("query_type", "invert", "action", "server") &&
-                other.opt("invert") == true && other.opt("action") == "route" && other.opt("server") == realDnsTag &&
-                addressTypes?.length() == 2 && addressTypes.opt(0) == "A" && addressTypes.opt(1) == "AAAA",
-        ) { "Policy DNS query guards are invalid." }
+        val validHints = hints != null &&
+            hints.keys().asSequence().toSet() == setOf("query_type", "action", "rcode") &&
+            hints.opt("action") == "predefined" &&
+            hints.opt("rcode") == "NOERROR" &&
+            hintTypes?.length() == 2 &&
+            hintTypes.opt(0) == 65 &&
+            hintTypes.opt(1) == 64
+        val validOther = other != null &&
+            other.keys().asSequence().toSet() == setOf("query_type", "invert", "action", "server") &&
+            other.opt("invert") == true &&
+            other.opt("action") == "route" &&
+            other.opt("server") == realDnsTag &&
+            addressTypes?.length() == 2 &&
+            addressTypes.opt(0) == "A" &&
+            addressTypes.opt(1) == "AAAA"
+        require(validHints && validOther) { "Policy DNS query guards are invalid." }
     }
 }

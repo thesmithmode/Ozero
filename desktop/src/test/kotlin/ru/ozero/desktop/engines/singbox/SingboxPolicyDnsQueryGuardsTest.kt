@@ -11,8 +11,46 @@ import org.junit.jupiter.api.parallel.Resources
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 import ru.ozero.shared.routing.SingboxPolicyDnsRules
+import ru.ozero.shared.routingui.RoutingConfig
+import ru.ozero.shared.routingui.RoutingGroup
+import ru.ozero.shared.routingui.RoutingGroupAction
+import ru.ozero.shared.routingui.RoutingGroupSources
 
 class SingboxPolicyDnsQueryGuardsTest {
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `IP routes require a single protected resolver before routing`() {
+        val target = DesktopPolicyRuntimeTestTarget("singbox", 24010, mutableListOf())
+        val config = RoutingConfig(
+            listOf(
+                RoutingGroup(
+                    "ip", "IP", true, RoutingGroupAction.Block,
+                    RoutingGroupSources(ipCidrs = listOf("203.0.113.0/24")),
+                ),
+            ),
+            privateDirect = false,
+        )
+        for (host in listOf("Windows 11", "Linux")) {
+            withRoutingHost(host) {
+                val source = SingboxPolicyTunConfig.build(config, target)
+                SingboxPolicyTunConfig.parse(source, target)
+                for (mutation in 0..2) {
+                    val root = JSONObject(source)
+                    val rules = root.getJSONObject("route").getJSONArray("rules")
+                    val index = (0 until rules.length()).first { rules.getJSONObject(it).optString("action") == "resolve" }
+                    when (mutation) {
+                        0 -> rules.remove(index)
+                        1 -> rules.getJSONObject(index).put("server", "direct-dns")
+                        else -> rules.put(JSONObject(rules.getJSONObject(index).toString()))
+                    }
+                    assertThrows(IllegalArgumentException::class.java) {
+                        SingboxPolicyTunConfig.parse(root.toString(), target)
+                    }
+                }
+            }
+        }
+    }
+
     @Test
     fun `query guards precede unchanged split rules`() {
         val split = JSONObject().put("domain", JSONArray().put("example.org"))
@@ -63,19 +101,21 @@ class SingboxPolicyDnsQueryGuardsTest {
         val target = object : PolicyTunTarget by DesktopPolicyRuntimeTestTarget("singbox", 24010, mutableListOf()) {
             override val supportsIpv6 = true
         }
-        for (host in listOf("Windows 11", "Linux")) withRoutingHost(host) {
-            for (ipv6 in listOf(true, false)) {
-                val source = SingboxPolicyTunConfig.build(
-                    DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()),
-                    target,
-                    ipv6Enabled = ipv6,
-                )
-                SingboxPolicyTunConfig.parse(source, target, ipv6Enabled = ipv6)
-                val root = JSONObject(source)
-                val rules = root.getJSONObject("dns").getJSONArray("rules")
-                rules.getJSONObject(if (ipv6) 1 else 2).put("server", "direct-dns")
-                assertThrows(IllegalArgumentException::class.java) {
-                    SingboxPolicyTunConfig.parse(root.toString(), target, ipv6Enabled = ipv6)
+        for (host in listOf("Windows 11", "Linux")) {
+            withRoutingHost(host) {
+                for (ipv6 in listOf(true, false)) {
+                    val source = SingboxPolicyTunConfig.build(
+                        DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()),
+                        target,
+                        ipv6Enabled = ipv6,
+                    )
+                    SingboxPolicyTunConfig.parse(source, target, ipv6Enabled = ipv6)
+                    val root = JSONObject(source)
+                    val rules = root.getJSONObject("dns").getJSONArray("rules")
+                    rules.getJSONObject(if (ipv6) 1 else 2).put("server", "direct-dns")
+                    assertThrows(IllegalArgumentException::class.java) {
+                        SingboxPolicyTunConfig.parse(root.toString(), target, ipv6Enabled = ipv6)
+                    }
                 }
             }
         }

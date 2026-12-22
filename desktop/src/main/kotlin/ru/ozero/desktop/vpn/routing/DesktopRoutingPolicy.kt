@@ -374,12 +374,13 @@ object DesktopRoutingPolicySingboxCompiler {
         require(resolveServerTag == null || SINGBOX_TAG.matches(resolveServerTag)) {
             "The sing-box resolve server tag is invalid"
         }
-        require(!hasBridgeTarget || resolveServerTag != null) {
-            "Bridge routing requires an upstream DNS server tag that resolves FakeIP addresses to real records"
+        val needsResolution = hasBridgeTarget || ordered.any { it.value.ipCidrs.isNotEmpty() }
+        require(!needsResolution || resolveServerTag != null) {
+            "IP and bridge routing require an upstream DNS server tag that resolves FakeIP addresses to real records"
         }
 
         return JSONArray().apply {
-            if (hasBridgeTarget) {
+            if (needsResolution) {
                 put(JSONObject().put("action", "resolve").put("server", requireNotNull(resolveServerTag)))
             }
             selectors.forEachIndexed { index, rules ->

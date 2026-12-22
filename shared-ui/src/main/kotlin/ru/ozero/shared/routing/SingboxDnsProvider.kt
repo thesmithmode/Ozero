@@ -41,5 +41,6 @@ fun DnsProvider.matchesSingboxServer(server: JSONObject): Boolean {
         port.toDouble() == 443.0 &&
         server.optString("path") == "/dns-query" &&
         tls.keys().asSequence().toSet() == setOf("enabled", "server_name") &&
-        tls.opt("enabled") == true && tls.optString("server_name") == tlsName
+        tls.opt("enabled") == true &&
+        tls.optString("server_name") == tlsName
 }

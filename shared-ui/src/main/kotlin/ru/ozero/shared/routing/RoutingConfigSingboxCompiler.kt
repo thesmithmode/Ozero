@@ -109,11 +109,21 @@ object RoutingConfigSingboxCompiler {
                 finalTarget.isBridge ||
                 (probeHosts.isNotEmpty() && activeEngine.isBridge)
         val routeRules = JSONArray()
-        if (bridgeUsed) {
-            require(
-                resolveServerTag != null && RoutingEngineOutbound.isValidTag(resolveServerTag)
-            ) {
-                "Bridge routing requires a valid DNS server tag that resolves FakeIP addresses to real records"
+        // FakeIP is restored to a domain before routing. Resolve it before IP predicates
+        // (including IP rule-sets) so those predicates can inspect real addresses.
+        val needsIpResolution = !android && (
+            (config.privateDirect && directAllowed) || compiledGroups.any { group ->
+                group.predicates.any { (key, values) ->
+                    key == "ip_cidr" || (key == "rule_set" && (0 until values.length()).any { index ->
+                        val tag = values.getString(index)
+                        ruleSetKinds[tag] == RuleSetKind.IP || tag.startsWith("remote-")
+                    })
+                }
+            }
+        )
+        if (bridgeUsed || needsIpResolution) {
+            require(resolveServerTag != null && RoutingEngineOutbound.isValidTag(resolveServerTag)) {
+                "IP and bridge routing require a valid DNS server tag that resolves FakeIP addresses to real records"
             }
             routeRules.put(JSONObject().put("action", "resolve").put("server", resolveServerTag))
         }
@@ -203,8 +213,10 @@ object RoutingConfigSingboxCompiler {
         definitions: MutableMap<String, String>,
         kinds: MutableMap<String, RuleSetKind>,
     ) {
-        require((definitions[tag] == null || definitions[tag] == path) &&
-            (kinds[tag] == null || kinds[tag] == kind)) { "Rule-set tags must have unique definitions" }
+        require(
+            (definitions[tag] == null || definitions[tag] == path) &&
+                (kinds[tag] == null || kinds[tag] == kind),
+        ) { "Rule-set tags must have unique definitions" }
         definitions[tag] = path
         kinds[tag] = kind
     }
@@ -268,7 +280,8 @@ object RoutingConfigSingboxCompiler {
                     (0 until tags.length()).all { ruleSetKinds[tags.getString(it)] == RuleSetKind.DOMAIN }
                 }
             // An AND group with non-domain conditions cannot safely select direct DNS.
-            val direct = directAllowed && compiled.group.effectiveDnsMode == RoutingDnsMode.DIRECT &&
+            val direct = directAllowed &&
+                compiled.group.effectiveDnsMode == RoutingDnsMode.DIRECT &&
                 (!compiled.group.matchAll || fullyDecidable)
             val server = if (direct) directDnsServerTag else fakeipServerTag
             if (domainPredicates.isNotEmpty() && (!compiled.group.matchAll || fullyDecidable)) {
@@ -318,7 +331,9 @@ object RoutingConfigSingboxCompiler {
             if (ruleSetTags.isNotEmpty()) add("rule_set" to JSONArray(ruleSetTags))
             if (s.domains.isNotEmpty()) add("domain" to JSONArray(s.domains))
             if (s.domainSuffixes.isNotEmpty()) add("domain_suffix" to JSONArray(s.domainSuffixes))
-            if (s.domainKeywords.isNotEmpty()) add("domain_keyword" to JSONArray(s.domainKeywords))
+            if (s.domainKeywords.isNotEmpty()) add(
+                "domain_keyword" to JSONArray(s.domainKeywords),
+            )
             if (s.domainRegexes.isNotEmpty()) add("domain_regex" to JSONArray(s.domainRegexes))
             if (s.ipCidrs.isNotEmpty()) add("ip_cidr" to JSONArray(s.ipCidrs))
             if (s.ports.isNotEmpty()) add("port" to JSONArray(s.ports))

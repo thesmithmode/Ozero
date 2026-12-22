@@ -28,6 +28,7 @@ class PolicyDnsDecisionBoundaryTest {
             files = files,
             fakeipServerTag = "fake",
             directDnsServerTag = "direct-dns",
+            resolveServerTag = "real-dns",
             directAllowed = directAllowed,
         )
 
@@ -49,7 +50,7 @@ class PolicyDnsDecisionBoundaryTest {
         assertEquals(listOf("direct-dns", "fake"), result.dnsRules.servers())
         val dns = result.dnsRules.getJSONObject(0)
         assertEquals(listOf("rs-geosite-telegram"), dns.getJSONArray("rule_set").toList())
-        val route = result.routeRules.getJSONObject(0)
+        val route = result.routeRules.getJSONObject(1)
         assertEquals(
             listOf("rs-geosite-telegram", "rs-geoip-telegram"),
             route.getJSONArray("rule_set").toList(),
@@ -63,7 +64,7 @@ class PolicyDnsDecisionBoundaryTest {
         val result = compile(listOf(mixed.copy(matchAll = true), later))
         assertFalse(result.usesDirectDns)
         assertEquals(listOf("fake"), result.dnsRules.servers())
-        val route = result.routeRules.getJSONObject(0)
+        val route = result.routeRules.getJSONObject(1)
         assertEquals("direct", route.getString("outbound"))
         assertEquals(listOf("rs-geosite-telegram", "rs-geoip-telegram"), route.getJSONArray("rule_set").toList())
     }

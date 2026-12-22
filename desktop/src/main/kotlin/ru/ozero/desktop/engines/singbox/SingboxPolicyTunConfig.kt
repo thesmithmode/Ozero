@@ -85,6 +85,9 @@ internal class SingboxPolicyTunConfig private constructor(
                 target.engineId to
                     DesktopRoutingEngineOutbound(tagsByEngineId.getValue(target.engineId), isBridge = target.isBridge)
             }
+            val usesBridge = activeTarget.isBridge || (config.enabledGroups.map { it.action } + config.finalAction)
+                .any { action -> action.engineId?.let(engineOutbounds::get)?.isBridge == true }
+            val realDnsTag = if (usesBridge) RESOLVE_DNS_TAG else ENGINE_DNS_TAG
             val outbounds = targetOutbounds(targets, tagsByEngineId)
             val compiled = RoutingConfigSingboxCompiler.compile(
                 config = config,
@@ -93,7 +96,7 @@ internal class SingboxPolicyTunConfig private constructor(
                 files = ruleSetFiles,
                 fakeipServerTag = FAKEIP_DNS_TAG,
                 directDnsServerTag = DIRECT_DNS_TAG,
-                resolveServerTag = if (targets.any(DesktopPolicyTunOutboundTarget::isBridge)) RESOLVE_DNS_TAG else null,
+                resolveServerTag = realDnsTag,
                 probeHosts = probeHosts,
                 directAllowed = !isWindowsHost(),
             )
@@ -104,7 +107,6 @@ internal class SingboxPolicyTunConfig private constructor(
             // Real DNS always uses the active target, even when no route selects it.
             val effectiveTags = usedTags + "engine"
             val effectiveIpv6Enabled = ipv6Enabled && supportsIpv6(effectiveTags, tagsByEngineId, targets)
-            val realDnsTag = if (usedBridge) RESOLVE_DNS_TAG else ENGINE_DNS_TAG
             require(!activeTarget.isBridge || activeTarget.interfaceName != null) {
                 "The active bridge must provide its protected DNS interface."
             }
@@ -118,8 +120,11 @@ internal class SingboxPolicyTunConfig private constructor(
                 .put("server", dnsServerAddress)
                 .put("server_port", 53)
                 .apply {
-                    if (activeTarget.isBridge) put("bind_interface", activeTarget.interfaceName)
-                    else put("detour", tagsByEngineId.getValue(activeTarget.engineId))
+                    if (activeTarget.isBridge) {
+                        put("bind_interface", activeTarget.interfaceName)
+                    } else {
+                        put("detour", tagsByEngineId.getValue(activeTarget.engineId))
+                    }
                 }
             val servers = JSONArray()
                 .put(
@@ -207,6 +212,10 @@ internal class SingboxPolicyTunConfig private constructor(
                 target.engineId to
                     DesktopRoutingEngineOutbound(tagsByEngineId.getValue(target.engineId), isBridge = target.isBridge)
             }
+            val usesBridge = activeTarget.isBridge ||
+                (policy.rules.filter { it.enabled }.mapNotNull { it.engineId } + listOfNotNull(policy.defaultEngineId))
+                    .any { engineOutbounds[it]?.isBridge == true }
+            val realDnsTag = if (usesBridge) RESOLVE_DNS_TAG else ENGINE_DNS_TAG
             val outbounds = JSONArray()
             var bridgeIndex = 0
             targets.forEach { target ->
@@ -225,7 +234,7 @@ internal class SingboxPolicyTunConfig private constructor(
                 policy = policy,
                 activeEngine = engineOutbounds.getValue(activeTarget.engineId),
                 engineOutbounds = engineOutbounds,
-                resolveServerTag = if (targets.any(DesktopPolicyTunOutboundTarget::isBridge)) RESOLVE_DNS_TAG else null,
+                resolveServerTag = realDnsTag,
             )
             val finalTag = when (policy.defaultAction) {
                 DesktopRoutingAction.ENGINE -> policy.defaultEngineId?.let(tagsByEngineId::get) ?: "engine"
@@ -257,7 +266,6 @@ internal class SingboxPolicyTunConfig private constructor(
                 )
             // sing-box 1.14 needs a real (non-fakeip) default DNS server and an explicit
             // domain resolver. Both go through the active engine, never physical egress.
-            val realDnsTag = if (usedBridge) RESOLVE_DNS_TAG else ENGINE_DNS_TAG
             dns.getJSONArray("servers").put(
                 JSONObject()
                     .put("type", "udp")
@@ -502,12 +510,17 @@ internal class SingboxPolicyTunConfig private constructor(
                 "The policy DNS server tags must be unique."
             }
             val fakeIp = serverObjects.singleOrNull { it.optString("tag") == FAKEIP_DNS_TAG }
-            require(fakeIp != null && fakeIp.keySet() == setOf("type", "tag", "inet4_range", "inet6_range") &&
-                fakeIp.optString("type") == "fakeip" && fakeIp.optString("inet4_range") == FAKEIP_INET4_RANGE &&
-                fakeIp.optString("inet6_range") == FAKEIP_INET6_RANGE) {
+            require(
+                fakeIp != null &&
+                    fakeIp.keySet() == setOf("type", "tag", "inet4_range", "inet6_range") &&
+                    fakeIp.optString("type") == "fakeip" &&
+                    fakeIp.optString("inet4_range") == FAKEIP_INET4_RANGE &&
+                    fakeIp.optString("inet6_range") == FAKEIP_INET6_RANGE,
+            ) {
                 "The policy FakeIP resolver is invalid."
             }
             val realDnsTag = if (usedBridge) RESOLVE_DNS_TAG else ENGINE_DNS_TAG
+            validatePolicyResolveRules(route.optJSONArray("rules") ?: JSONArray(), realDnsTag)
             SingboxPolicyDnsRules.requireQueryTypeGuards(
                 dns.optJSONArray("rules") ?: throw IllegalArgumentException("Policy DNS rules must be an array."),
                 realDnsTag,
@@ -536,13 +549,18 @@ internal class SingboxPolicyTunConfig private constructor(
                 val validDirectLegacy = validLegacyDns && directDns.keySet() == legacyKeys &&
                     directDns.optString("type") == "udp" &&
                     isIpv4Literal(directDns.optString("server")) && directDns.policyInt("server_port") == 53
-                require(!directDns.has("detour") && !directDns.has("bind_interface") &&
-                    (validDirectDoh || validDirectLegacy)) {
+                require(
+                    !directDns.has("detour") &&
+                        !directDns.has("bind_interface") &&
+                        (validDirectDoh || validDirectLegacy),
+                ) {
                     "The direct DNS resolver configuration is invalid."
                 }
             }
-            require(serverObjects.all { it.optString("tag") in setOf(FAKEIP_DNS_TAG, realDnsTag, DIRECT_DNS_TAG) } &&
-                (serverObjects.size == 2 || directDns != null)) {
+            require(
+                serverObjects.all { it.optString("tag") in setOf(FAKEIP_DNS_TAG, realDnsTag, DIRECT_DNS_TAG) } &&
+                    (serverObjects.size == 2 || directDns != null),
+            ) {
                 "The policy DNS server tags are invalid."
             }
             val activeBridgeInterface = target.interfaceName?.takeIf { target.isBridge }
@@ -788,5 +806,44 @@ private fun hasProtocolMatcher(rule: JSONObject): Boolean {
     val children = rule.optJSONArray("rules") ?: return false
     return (0 until children.length()).any { index ->
         children.optJSONObject(index)?.let(::hasProtocolMatcher) == true
+    }
+}
+
+private fun policyRuleNeedsIpResolution(rule: JSONObject): Boolean {
+    if (rule.has("ip_cidr") || rule.has("ip_is_private")) return true
+    val tags = rule.optJSONArray("rule_set")
+    if (tags != null && (0 until tags.length()).any { index ->
+            val tag = tags.optString(index)
+            !tag.startsWith("rs-geosite-") && !tag.startsWith("rs-karing-geosite-")
+        }
+    ) return true
+    val children = rule.optJSONArray("rules") ?: return false
+    return (0 until children.length()).any { index ->
+        children.optJSONObject(index)?.let(::policyRuleNeedsIpResolution) == true
+    }
+}
+
+private fun validatePolicyResolveRules(rules: JSONArray, realDnsTag: String) {
+    var resolved = false
+    var seenRoute = false
+    for (index in 0 until rules.length()) {
+        val rule = rules.optJSONObject(index)
+            ?: throw IllegalArgumentException("sing-box route rules must be objects.")
+        when (rule.optString("action")) {
+            "resolve" -> {
+                require(
+                    !resolved && !seenRoute &&
+                        rule.keys().asSequence().toSet() == setOf("action", "server") &&
+                        rule.optString("server") == realDnsTag,
+                ) { "Policy route resolution must use the protected DNS resolver before routing." }
+                resolved = true
+            }
+            "route" -> {
+                require(resolved || !policyRuleNeedsIpResolution(rule)) {
+                    "IP policy routes require protected DNS resolution."
+                }
+                seenRoute = true
+            }
+        }
     }
 }

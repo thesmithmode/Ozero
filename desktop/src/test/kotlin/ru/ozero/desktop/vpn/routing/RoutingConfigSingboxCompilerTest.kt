@@ -40,12 +40,41 @@ class RoutingConfigSingboxCompilerTest {
         files = files,
         fakeipServerTag = "fake",
         directDnsServerTag = "direct-dns",
-        resolveServerTag = if (active.isBridge) "resolve" else null,
+        resolveServerTag = "resolve",
         probeHosts = probe,
         directAllowed = directAllowed,
     )
 
     private fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
+
+    @Test
+    fun `IP selectors resolve through protected DNS before route decisions`() {
+        val group = RoutingGroup(
+            "ip", "IP", true, RoutingGroupAction.Block,
+            RoutingGroupSources(ipCidrs = listOf("203.0.113.0/24"), ruleSets = listOf("geoip:telegram")),
+            matchAll = true,
+        )
+        val config = RoutingConfig(listOf(group), RoutingGroupAction.Auto, privateDirect = false)
+        val rules = compile(config).routeRules.objects()
+        assertEquals("resolve", rules.first().getString("action"))
+        assertEquals("resolve", rules.first().getString("server"))
+        assertEquals(1, rules.count { it.optString("action") == "resolve" })
+        assertEquals("block", rules[1].getString("outbound"))
+        assertEquals("and", rules[1].getString("mode"))
+        assertThrows(IllegalArgumentException::class.java) {
+            RoutingConfigSingboxCompiler.compile(config, engine, files = allFiles, fakeipServerTag = "fake",
+                directDnsServerTag = "direct-dns")
+        }
+        val android = RoutingConfigSingboxCompiler.compile(
+            config, engine, files = allFiles, fakeipServerTag = "fake", directDnsServerTag = "direct-dns", android = true,
+        )
+        assertTrue(android.routeRules.objects().none { it.optString("action") == "resolve" })
+        val privateRules = compile(RoutingConfig(privateDirect = true)).routeRules.objects()
+        assertEquals("resolve", privateRules.first().getString("action"))
+        val domainOnly = compile(RoutingConfig(listOf(group.copy(sources = RoutingGroupSources(domains = listOf("a.com")))),
+            privateDirect = false)).routeRules.objects()
+        assertTrue(domainOnly.none { it.optString("action") == "resolve" })
+    }
 
     @Test
     fun `only the connectivity probe uses the bridge with a direct default`() {
@@ -91,7 +120,7 @@ class RoutingConfigSingboxCompilerTest {
 
         val available = compile(config)
         assertTrue(available.skippedGroups.isEmpty())
-        val logical = available.routeRules.getJSONObject(0)
+        val logical = available.routeRules.getJSONObject(1)
         assertEquals("logical", logical.getString("type"))
         assertEquals("and", logical.getString("mode"))
         assertEquals(listOf(remote.tag), logical.getJSONArray("rules").getJSONObject(0).getJSONArray("rule_set").toList())
@@ -119,7 +148,7 @@ class RoutingConfigSingboxCompilerTest {
     @Test
     fun `russia preset routes blocked lists through the engine and the rest direct with direct DNS`() {
         val out = compile(RoutingPresets.russia(), probe = listOf("ipapi.co"))
-        val rules = out.routeRules.objects()
+        val rules = out.routeRules.objects().drop(1)
         assertEquals(JSONArray().put("ipapi.co").toString(), rules.first().getJSONArray("domain").toString())
         assertEquals("engine", rules.first().getString("outbound"))
         val blocked = rules.single {
@@ -254,7 +283,7 @@ class RoutingConfigSingboxCompilerTest {
                     false,
                 ),
             )
-        val keys = out.routeRules.objects().dropLast(1).map { (it.keySet() - setOf("action", "outbound")).single() }
+        val keys = out.routeRules.objects().drop(1).dropLast(1).map { (it.keySet() - setOf("action", "outbound")).single() }
         assertEquals(
             listOf(
                 "rule_set",
@@ -275,7 +304,7 @@ class RoutingConfigSingboxCompilerTest {
         )
         assertEquals(
             listOf("rs-geosite-telegram", "remote-mine"),
-            out.routeRules.getJSONObject(0).getJSONArray("rule_set").toList(),
+            out.routeRules.getJSONObject(1).getJSONArray("rule_set").toList(),
         )
         assertEquals(
             listOf("udp"),

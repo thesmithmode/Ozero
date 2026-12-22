@@ -152,16 +152,18 @@ class DesktopRoutingPolicyTest {
         val compiled = DesktopRoutingPolicySingboxCompiler.compile(
             policy = policy,
             activeEngine = DesktopRoutingEngineOutbound("selected-engine"),
+            resolveServerTag = "real-dns",
         )
 
-        assertEquals(4, compiled.length())
-        assertEquals("selected-engine", compiled.getJSONObject(0).getString("outbound"))
-        assertEquals("example.org", compiled.getJSONObject(0).getJSONArray("domain").getString(0))
-        assertEquals("one.exe", compiled.getJSONObject(1).getJSONArray("process_name").getString(0))
-        assertEquals("direct", compiled.getJSONObject(1).getString("outbound"))
-        assertEquals("block", compiled.getJSONObject(2).getString("outbound"))
+        assertEquals(5, compiled.length())
+        assertEquals("resolve", compiled.getJSONObject(0).getString("action"))
+        assertEquals("selected-engine", compiled.getJSONObject(1).getString("outbound"))
+        assertEquals("example.org", compiled.getJSONObject(1).getJSONArray("domain").getString(0))
+        assertEquals("one.exe", compiled.getJSONObject(2).getJSONArray("process_name").getString(0))
+        assertEquals("direct", compiled.getJSONObject(2).getString("outbound"))
         assertEquals("block", compiled.getJSONObject(3).getString("outbound"))
-        assertEquals("route", compiled.getJSONObject(3).getString("action"))
+        assertEquals("block", compiled.getJSONObject(4).getString("outbound"))
+        assertEquals("route", compiled.getJSONObject(4).getString("action"))
     }
 
     @Test
@@ -294,12 +296,13 @@ class DesktopRoutingPolicyTest {
         val validCompilation = DesktopRoutingPolicySingboxCompiler.compile(
             policy = atLimit,
             activeEngine = DesktopRoutingEngineOutbound("active-vpn"),
+            resolveServerTag = "real-dns",
         )
 
-        assertEquals(1_021, validCompilation.length())
-        assertEquals("direct", validCompilation.getJSONObject(1_019).getString("outbound"))
-        assertEquals("block", validCompilation.getJSONObject(1_020).getString("outbound"))
-        assertEquals(setOf("action", "outbound"), validCompilation.getJSONObject(1_020).keys().asSequence().toSet())
+        assertEquals(1_022, validCompilation.length())
+        assertEquals("direct", validCompilation.getJSONObject(1_020).getString("outbound"))
+        assertEquals("block", validCompilation.getJSONObject(1_021).getString("outbound"))
+        assertEquals(setOf("action", "outbound"), validCompilation.getJSONObject(1_021).keys().asSequence().toSet())
 
         val overLimit = DesktopRoutingPolicy(
             DesktopRoutingAction.DIRECT,
@@ -310,6 +313,7 @@ class DesktopRoutingPolicyTest {
             DesktopRoutingPolicySingboxCompiler.compile(
                 policy = overLimit,
                 activeEngine = DesktopRoutingEngineOutbound("active-vpn"),
+                resolveServerTag = "real-dns",
             )
         }
 
@@ -373,18 +377,20 @@ class DesktopRoutingPolicyTest {
         val compiled = DesktopRoutingPolicySingboxCompiler.compile(
             policy = policy,
             activeEngine = DesktopRoutingEngineOutbound("vpn"),
+            resolveServerTag = "real-dns",
         )
 
-        assertEquals(5, compiled.length())
-        assertEquals("browser", compiled.getJSONObject(0).getJSONArray("process_name").getString(0))
-        assertEquals("direct", compiled.getJSONObject(0).getString("outbound"))
-        assertEquals("example.org", compiled.getJSONObject(1).getJSONArray("domain").getString(0))
+        assertEquals(6, compiled.length())
+        assertEquals("resolve", compiled.getJSONObject(0).getString("action"))
+        assertEquals("browser", compiled.getJSONObject(1).getJSONArray("process_name").getString(0))
         assertEquals("direct", compiled.getJSONObject(1).getString("outbound"))
-        assertEquals("2001:db8::/32", compiled.getJSONObject(2).getJSONArray("ip_cidr").getString(0))
+        assertEquals("example.org", compiled.getJSONObject(2).getJSONArray("domain").getString(0))
         assertEquals("direct", compiled.getJSONObject(2).getString("outbound"))
-        assertEquals("vpn", compiled.getJSONObject(3).getString("outbound"))
-        assertEquals("block", compiled.getJSONObject(4).getString("outbound"))
-        assertEquals(setOf("action", "outbound"), compiled.getJSONObject(4).keys().asSequence().toSet())
+        assertEquals("2001:db8::/32", compiled.getJSONObject(3).getJSONArray("ip_cidr").getString(0))
+        assertEquals("direct", compiled.getJSONObject(3).getString("outbound"))
+        assertEquals("vpn", compiled.getJSONObject(4).getString("outbound"))
+        assertEquals("block", compiled.getJSONObject(5).getString("outbound"))
+        assertEquals(setOf("action", "outbound"), compiled.getJSONObject(5).keys().asSequence().toSet())
     }
 
     @Test

@@ -75,6 +75,7 @@ def v3_config():
                 {"action": "sniff"},
                 {"protocol": ["dns"], "action": "hijack-dns"},
                 {"port": [53], "action": "hijack-dns"},
+                {"action": "resolve", "server": "ozero-engine-dns"},
                 {"domain": ["ipapi.co"], "action": "route", "outbound": "engine"},
                 {"rule_set": ["rs-geosite-ru-blocked", "rs-geosite-telegram"], "action": "route", "outbound": "engine"},
                 {"domain_regex": ["^ads\\."], "action": "route", "outbound": "block"},
@@ -186,22 +187,44 @@ class RoutingV3ValidationTest(unittest.TestCase):
         self.assert_rejected(lambda c: rs(c)[1].update(tag="rs-geosite-ru-blocked"))
         self.assert_rejected(lambda c: c["route"].update(rule_set="x"))
         self.assert_rejected(lambda c: c["route"].update(rule_set=[rs(c)[0]] * 129))
-        self.assert_rejected(lambda c: c["route"]["rules"][4].update(rule_set=["rs-unknown"]))
-        self.assert_rejected(lambda c: c["route"]["rules"][4].update(rule_set=[]))
+        self.assert_rejected(lambda c: c["route"]["rules"][5].update(rule_set=["rs-unknown"]))
+        self.assert_rejected(lambda c: c["route"]["rules"][5].update(rule_set=[]))
+
+    def test_ip_routes_require_one_protected_resolution_before_routing(self):
+        config = v3_config()
+        self.helper.validate_singbox_policy_config(config)
+        for mutate in (
+            lambda rules: rules.pop(3),
+            lambda rules: rules[3].update(server="ozero-direct-dns"),
+            lambda rules: rules.insert(4, dict(rules[3])),
+            lambda rules: rules.insert(5, rules.pop(3)),
+        ):
+            invalid = v3_config()
+            mutate(invalid["route"]["rules"])
+            with self.subTest(rules=invalid["route"]["rules"]), self.assertRaises(self.helper.HelperError):
+                self.helper.validate_singbox_policy_config(invalid)
+        nested = v3_config()
+        nested["route"]["rules"].pop(3)
+        nested["route"]["rules"][3] = {
+            "type": "logical", "mode": "and", "rules": [{"ip_cidr": ["203.0.113.0/24"]}],
+            "action": "route", "outbound": "block",
+        }
+        with self.assertRaises(self.helper.HelperError):
+            self.helper.validate_singbox_policy_config(nested)
 
     def test_rejects_bad_match_values(self):
         rules = lambda c: c["route"]["rules"]
-        self.assert_rejected(lambda c: rules(c)[6].update(port=["443"]))
-        self.assert_rejected(lambda c: rules(c)[6].update(port=[70000]))
-        self.assert_rejected(lambda c: rules(c)[6].update(port=[True]))
-        self.assert_rejected(lambda c: rules(c)[10].update(user_id=[-1]))
-        self.assert_rejected(lambda c: rules(c)[10].update(user_id=[]))
-        self.assert_rejected(lambda c: rules(c)[8].update(network=["sctp"]))
-        self.assert_rejected(lambda c: rules(c)[8].update(network=[]))
-        self.assert_rejected(lambda c: rules(c)[9].update(protocol=["gopher"]))
-        self.assert_rejected(lambda c: rules(c)[11].update(ip_is_private=False))
-        self.assert_rejected(lambda c: rules(c)[5].update(domain_regex=["x\x00"]))
-        self.assert_rejected(lambda c: rules(c)[5].update(source_ip_cidr=["1.1.1.1/32"]))
+        self.assert_rejected(lambda c: rules(c)[7].update(port=["443"]))
+        self.assert_rejected(lambda c: rules(c)[7].update(port=[70000]))
+        self.assert_rejected(lambda c: rules(c)[7].update(port=[True]))
+        self.assert_rejected(lambda c: rules(c)[11].update(user_id=[-1]))
+        self.assert_rejected(lambda c: rules(c)[11].update(user_id=[]))
+        self.assert_rejected(lambda c: rules(c)[9].update(network=["sctp"]))
+        self.assert_rejected(lambda c: rules(c)[9].update(network=[]))
+        self.assert_rejected(lambda c: rules(c)[10].update(protocol=["gopher"]))
+        self.assert_rejected(lambda c: rules(c)[12].update(ip_is_private=False))
+        self.assert_rejected(lambda c: rules(c)[6].update(domain_regex=["x\x00"]))
+        self.assert_rejected(lambda c: rules(c)[6].update(source_ip_cidr=["1.1.1.1/32"]))
 
     def test_rejects_bad_split_dns(self):
         dns = lambda c: c["dns"]

@@ -45,7 +45,14 @@ class SingboxPolicyIpv4DnsTest {
     fun `IPv4 policy suppresses AAAA before any DNS route in both builders`() = withRoutingHost("Linux") {
         val target = target()
         val builders = listOf<(Boolean) -> String>(
-            { ipv6 -> SingboxPolicyTunConfig.build(RoutingPresets.russia(), target, ipv6Enabled = ipv6, ruleSetFiles = AvailableRoutingRuleSetFiles) },
+            { ipv6 ->
+                SingboxPolicyTunConfig.build(
+                    RoutingPresets.russia(),
+                    target,
+                    ipv6Enabled = ipv6,
+                    ruleSetFiles = AvailableRoutingRuleSetFiles,
+                )
+            },
             { ipv6 ->
                 SingboxPolicyTunConfig.build(
                     DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()),

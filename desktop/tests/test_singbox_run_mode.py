@@ -83,6 +83,7 @@ def socks_config():
                 {"action": "sniff"},
                 {"protocol": ["dns"], "action": "hijack-dns"},
                 {"port": [53], "action": "hijack-dns"},
+                {"action": "resolve", "server": "ozero-engine-dns"},
                 {"process_name": ["firefox"], "action": "route", "outbound": "direct"},
                 {"process_path": ["/usr/bin/curl"], "action": "route", "outbound": "block"},
                 {"domain": ["example.com"], "domain_suffix": [".example.org"], "action": "route", "outbound": "engine"},
@@ -300,7 +301,7 @@ class SingboxRunValidationTest(unittest.TestCase):
         config["dns"]["final"] = "ozero-policy-dns"
         config["dns"]["rules"][1]["server"] = "ozero-policy-dns"
         config["route"]["default_domain_resolver"] = "ozero-policy-dns"
-        config["route"]["rules"].insert(3, {"action": "resolve", "server": "ozero-policy-dns"})
+        config["route"]["rules"][3]["server"] = "ozero-policy-dns"
         config["route"]["rules"].insert(
             4,
             {
