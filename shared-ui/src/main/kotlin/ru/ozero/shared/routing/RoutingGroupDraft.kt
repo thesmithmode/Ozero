@@ -44,22 +44,8 @@ data class RoutingGroupDraft(
     fun saveRemoteRuleSet(previousId: String?, id: String, url: String, kind: RuleSetKind): RoutingGroupDraft {
         val cleanId = id.trim()
         val cleanUrl = url.trim()
-        if (!RoutingModelRules.isIdentifier(cleanId)) {
-            throw RoutingDraftFailure(
-                "ID должен содержать до 128 букв латиницы, цифр, точек, дефисов или подчёркиваний.",
-            )
-        }
-        if (!isSafeRuleSetUrl(cleanUrl)) {
-            throw RoutingDraftFailure("Укажите HTTPS URL без учётных данных и фрагмента.")
-        }
-        val index = remoteRuleSets.indexOfFirst { it.id == previousId }
-        if (previousId != null && index < 0) throw RoutingDraftFailure("Список правил больше не существует.")
-        if (remoteRuleSets.any { it.id == cleanId && it.id != previousId }) {
-            throw RoutingDraftFailure("Список с таким ID уже существует.")
-        }
-        if (previousId == null && remoteRuleSets.size >= RoutingModelRules.MAX_VALUES) {
-            throw RoutingDraftFailure("Достигнут предел числа списков правил.")
-        }
+        validateRemoteAddress(cleanId, cleanUrl)
+        val index = validateRemotePosition(previousId, cleanId)
         val entry = RemoteRuleSet(cleanId, cleanUrl, kind)
         val entries = remoteRuleSets.toMutableList()
         if (index < 0) entries.add(entry) else entries[index] = entry
@@ -69,6 +55,29 @@ data class RoutingGroupDraft(
             remoteRuleSetIds
         }
         return copy(remoteRuleSets = entries, remoteRuleSetIds = selected)
+    }
+
+    private fun validateRemoteAddress(cleanId: String, cleanUrl: String) {
+        if (!RoutingModelRules.isIdentifier(cleanId)) {
+            throw RoutingDraftFailure(
+                "ID должен содержать до 128 букв латиницы, цифр, точек, дефисов или подчёркиваний.",
+            )
+        }
+        if (!isSafeRuleSetUrl(cleanUrl)) {
+            throw RoutingDraftFailure("Укажите HTTPS URL без учётных данных и фрагмента.")
+        }
+    }
+
+    private fun validateRemotePosition(previousId: String?, cleanId: String): Int {
+        val index = remoteRuleSets.indexOfFirst { it.id == previousId }
+        if (previousId != null && index < 0) throw RoutingDraftFailure("Список правил больше не существует.")
+        if (remoteRuleSets.any { it.id == cleanId && it.id != previousId }) {
+            throw RoutingDraftFailure("Список с таким ID уже существует.")
+        }
+        if (previousId == null && remoteRuleSets.size >= RoutingModelRules.MAX_VALUES) {
+            throw RoutingDraftFailure("Достигнут предел числа списков правил.")
+        }
+        return index
     }
 
     fun removeRemoteRuleSet(id: String): RoutingGroupDraft = copy(

@@ -4,7 +4,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.drop
@@ -72,6 +71,20 @@ internal object DesktopRuleSetScheduler {
     }
 }
 
+private fun refreshRuleSets(
+    store: DesktopRuleSetStore,
+    config: () -> RoutingConfig?,
+    scheduled: Boolean,
+    attempted: MutableSet<RemoteRuleSet>,
+) {
+    runCatching {
+        val current = config() ?: return@runCatching
+        val full = scheduled && DesktopRuleSetScheduler.runIfDue(store) { current } != null
+        if (full) attempted.addAll(store.missingRemote(current))
+        else DesktopRuleSetScheduler.runMissing(store, current, attempted)
+    }
+}
+
 /** Checks hourly while the app runs; failures keep the previous lists and are retried next hour. */
 @Composable
 internal fun DesktopRuleSetAutoUpdate(
@@ -80,26 +93,19 @@ internal fun DesktopRuleSetAutoUpdate(
     config: () -> RoutingConfig?,
 ) {
     LaunchedEffect(store, policyStore) {
-        coroutineScope {
-            val signals = Channel<Boolean>(Channel.UNLIMITED)
-            launch {
-                while (true) {
-                    signals.send(true)
-                    delay(DesktopRuleSetScheduler.CHECK_INTERVAL_MILLIS)
-                }
+        val signals = Channel<Boolean>(Channel.UNLIMITED)
+        launch {
+            while (true) {
+                signals.send(true)
+                delay(DesktopRuleSetScheduler.CHECK_INTERVAL_MILLIS)
             }
-            launch { policyStore.revision.drop(1).collect { signals.send(false) } }
-            val attempted = mutableSetOf<RemoteRuleSet>()
-            for (scheduled in signals) {
-                if (scheduled) attempted.clear()
-                withContext(Dispatchers.IO) {
-                    runCatching {
-                        val current = config() ?: return@runCatching
-                        val full = scheduled && DesktopRuleSetScheduler.runIfDue(store) { current } != null
-                        if (full) attempted.addAll(store.missingRemote(current))
-                        else DesktopRuleSetScheduler.runMissing(store, current, attempted)
-                    }
-                }
+        }
+        launch { policyStore.revision.drop(1).collect { signals.send(false) } }
+        val attempted = mutableSetOf<RemoteRuleSet>()
+        for (scheduled in signals) {
+            if (scheduled) attempted.clear()
+            withContext(Dispatchers.IO) {
+                refreshRuleSets(store, config, scheduled, attempted)
             }
         }
     }
