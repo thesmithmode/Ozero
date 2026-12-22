@@ -141,10 +141,62 @@ class LinuxDesktopVpnRuntimeLifecycleTest {
         fixture.runtime.close()
     }
 
+    @Test
+    fun `disabling IPv6 removes its address and routes from the activated lease`() {
+        assumeLinuxX64()
+        val events = mutableListOf<String>()
+        val plans = mutableListOf<RoutePlan>()
+        val fixture = fixture(events, capturePlan = { plans += it })
+
+        assertEquals(
+            DesktopVpnController.State.ACTIVE_UNVERIFIED,
+            fixture.runtime.connect("fptn", "{}", ipv6Enabled = false),
+        )
+        val ipv4 = plans.single()
+        assertEquals(listOf("198.18.0.1/32"), ipv4.addresses)
+        assertEquals(listOf("0.0.0.0/1", "128.0.0.0/1"), ipv4.tunnelRoutes)
+        assertEquals(DesktopVpnController.State.STOPPED, fixture.runtime.stop())
+
+        assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, fixture.runtime.connect("fptn", "{}"))
+        val dualStack = plans.last()
+        assertEquals(listOf("198.18.0.1/32", "fc00::1/128"), dualStack.addresses)
+        assertEquals(listOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"), dualStack.tunnelRoutes)
+        fixture.runtime.close()
+    }
+
+    @Test
+    fun `failed startup engine cleanup remains owned until stop retries it`() {
+        assumeLinuxX64()
+        val events = mutableListOf<String>()
+        val publicationFailure = IllegalStateException("publication failed")
+        val cleanupFailure = IllegalStateException("engine cleanup failed")
+        var closeAttempts = 0
+        val fixture = fixture(
+            events,
+            afterConnect = { throw publicationFailure },
+            closeEngine = {
+                closeAttempts++
+                if (closeAttempts == 1) throw cleanupFailure
+            },
+        )
+
+        val thrown = assertThrows(IllegalStateException::class.java) { fixture.runtime.connect("fptn", "{}") }
+        assertSame(publicationFailure, thrown)
+        assertEquals(listOf(cleanupFailure), thrown.suppressed.toList())
+        assertEquals("fptn", fixture.runtime.selectedEngineId)
+        assertFalse(fixture.runtime.startupCleanupComplete)
+        assertEquals(DesktopVpnController.State.STOPPED, fixture.runtime.stop())
+        assertEquals(2, closeAttempts)
+        assertNull(fixture.runtime.selectedEngineId)
+        assertTrue(fixture.runtime.startupCleanupComplete)
+        fixture.runtime.close()
+    }
+
     private fun fixture(
         events: MutableList<String>,
         closeableEngine: Boolean = true,
         afterConnect: () -> Unit = {},
+        capturePlan: (RoutePlan) -> Unit = {},
         closeEngine: () -> Unit = { events += "engine-close" },
     ): Fixture {
         val engine = object : DesktopProxyEngine, AutoCloseable {
@@ -158,6 +210,7 @@ class LinuxDesktopVpnRuntimeLifecycleTest {
         val controller = DesktopVpnController(
             routeConfigurator = object : RouteConfigurator {
                 override fun activate(plan: RoutePlan): AutoCloseable {
+                    capturePlan(plan)
                     events += "route-activate"
                     return AutoCloseable { events += "route-close" }
                 }
