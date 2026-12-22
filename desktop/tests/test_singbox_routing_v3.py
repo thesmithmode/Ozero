@@ -10,12 +10,17 @@ import tempfile
 import unittest
 from unittest import mock
 
+from desktop.tests.helper_source_module import load_helper_with_sources
+
 
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
 loader = importlib.machinery.SourceFileLoader("ozero_net_helper_routing_v3", str(HELPER_PATH))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 helper = importlib.util.module_from_spec(spec)
 loader.exec_module(helper)
+source_helper = load_helper_with_sources(
+    "singbox_validation.py", module_name="ozero_net_helper_routing_v3_source",
+)
 
 BUNDLED = "/usr/lib/ozero/rulesets/geosite-ru-blocked.srs"
 CACHED = "/home/user/.local/state/ozero/rulesets/geosite-telegram.srs"
@@ -88,14 +93,15 @@ def v3_config():
 
 
 class RoutingV3ValidationTest(unittest.TestCase):
+    helper = helper
     def assert_rejected(self, mutate):
         config = v3_config()
         mutate(config)
-        with self.assertRaises(helper.HelperError):
-            helper.validate_singbox_policy_config(config)
+        with self.assertRaises(self.helper.HelperError):
+            self.helper.validate_singbox_policy_config(config)
 
     def test_accepts_generated_v3_shape(self):
-        self.assertIsNone(helper.validate_singbox_policy_config(v3_config()))
+        self.assertIsNone(self.helper.validate_singbox_policy_config(v3_config()))
 
     def test_requires_exact_query_type_guards_before_split_dns(self):
         for mutate in (
@@ -114,8 +120,8 @@ class RoutingV3ValidationTest(unittest.TestCase):
         ):
             config = v3_config()
             mutate(config["dns"]["rules"])
-            with self.subTest(rules=config["dns"]["rules"]), self.assertRaises(helper.HelperError):
-                helper.validate_singbox_policy_config(config)
+            with self.subTest(rules=config["dns"]["rules"]), self.assertRaises(self.helper.HelperError):
+                self.helper.validate_singbox_policy_config(config)
 
     def test_ipv4_only_requires_exact_aaaa_guard_before_split_dns(self):
         guard = {"query_type": ["AAAA"], "action": "predefined", "rcode": "NOERROR"}
@@ -123,7 +129,7 @@ class RoutingV3ValidationTest(unittest.TestCase):
         config["inbounds"][0]["address"] = ["10.89.0.1/30"]
         config["dns"]["strategy"] = "ipv4_only"
         config["dns"]["rules"].insert(0, guard)
-        helper.validate_singbox_policy_config(config)
+        self.helper.validate_singbox_policy_config(config)
         for mutate in (
             lambda c: c["dns"].pop("strategy"),
             lambda c: c["dns"].update(strategy="prefer_ipv4"),
@@ -134,8 +140,8 @@ class RoutingV3ValidationTest(unittest.TestCase):
         ):
             invalid = copy.deepcopy(config)
             mutate(invalid)
-            with self.assertRaises(helper.HelperError):
-                helper.validate_singbox_policy_config(invalid)
+            with self.assertRaises(self.helper.HelperError):
+                self.helper.validate_singbox_policy_config(invalid)
 
     def test_ipv4_only_full_tunnel_accepts_only_guard_and_fakeip_route(self):
         config = v3_config()
@@ -149,10 +155,10 @@ class RoutingV3ValidationTest(unittest.TestCase):
             *dns_query_guards("ozero-engine-dns"),
             {"action": "route", "server": "ozero-fakeip"},
         ]
-        helper.validate_singbox_policy_config(config)
+        self.helper.validate_singbox_policy_config(config)
         config["dns"]["rules"].append({"action": "route", "server": "ozero-fakeip"})
-        with self.assertRaises(helper.HelperError):
-            helper.validate_singbox_policy_config(config)
+        with self.assertRaises(self.helper.HelperError):
+            self.helper.validate_singbox_policy_config(config)
 
     def test_full_tunnel_shape_without_direct_dns_still_requires_single_fakeip_rule(self):
         config = v3_config()
@@ -160,10 +166,10 @@ class RoutingV3ValidationTest(unittest.TestCase):
         del config["dns"]["reverse_mapping"]
         del config["outbounds"][1]["domain_resolver"]
         config["dns"]["rules"] = dns_query_guards("ozero-engine-dns") + [{"action": "route", "server": "ozero-fakeip"}]
-        helper.validate_singbox_policy_config(config)
+        self.helper.validate_singbox_policy_config(config)
         config["dns"]["rules"].insert(0, {"domain": ["a.ru"], "action": "route", "server": "ozero-fakeip"})
-        with self.assertRaises(helper.HelperError):
-            helper.validate_singbox_policy_config(config)
+        with self.assertRaises(self.helper.HelperError):
+            self.helper.validate_singbox_policy_config(config)
 
     def test_rejects_unsafe_rule_sets(self):
         rs = lambda c: c["route"]["rule_set"]
@@ -230,9 +236,9 @@ class RoutingV3ValidationTest(unittest.TestCase):
     def test_logical_dns_conjunction_cannot_be_broadened(self):
         config = v3_config()
         logical = config["dns"]["rules"][4]
-        helper.validate_singbox_policy_config(config)
+        self.helper.validate_singbox_policy_config(config)
         logical["server"] = "ozero-fakeip"
-        helper.validate_singbox_policy_config(config)
+        self.helper.validate_singbox_policy_config(config)
         for change in (
             lambda rule: rule.update(mode="or"),
             lambda rule: rule.update(rules=[]),
@@ -244,8 +250,8 @@ class RoutingV3ValidationTest(unittest.TestCase):
         ):
             invalid = v3_config()
             change(invalid["dns"]["rules"][4])
-            with self.subTest(rule=invalid["dns"]["rules"][4]), self.assertRaises(helper.HelperError):
-                helper.validate_singbox_policy_config(invalid)
+            with self.subTest(rule=invalid["dns"]["rules"][4]), self.assertRaises(self.helper.HelperError):
+                self.helper.validate_singbox_policy_config(invalid)
         self.assert_rejected(lambda c: c["dns"]["rules"].__setitem__(4, {
             "domain_suffix": ["ru"], "domain_keyword": ["yandex"],
             "action": "route", "server": "ozero-direct-dns",
@@ -263,11 +269,11 @@ class RoutingV3ValidationTest(unittest.TestCase):
                 for server in config["dns"]["servers"][1:]:
                     server.update(type="https", server=address, server_port=443,
                                   path="/dns-query", tls={"enabled": True, "server_name": name})
-                helper.validate_singbox_policy_config(config)
+                self.helper.validate_singbox_policy_config(config)
                 config["inbounds"][0]["address"] = ["10.89.0.1/30"]
                 config["dns"]["strategy"] = "ipv4_only"
                 config["dns"]["rules"].insert(0, {"query_type": ["AAAA"], "action": "predefined", "rcode": "NOERROR"})
-                helper.validate_singbox_policy_config(config)
+                self.helper.validate_singbox_policy_config(config)
                 for index, field, value in (
                     (1, "detour", "direct"),
                     (1, "server", "127.0.0.1"),
@@ -279,15 +285,39 @@ class RoutingV3ValidationTest(unittest.TestCase):
                 ):
                     invalid = copy.deepcopy(config)
                     invalid["dns"]["servers"][index][field] = value
-                    with self.assertRaises(helper.HelperError):
-                        helper.validate_singbox_policy_config(invalid)
+                    with self.assertRaises(self.helper.HelperError):
+                        self.helper.validate_singbox_policy_config(invalid)
 
     def test_dns_rejects_non_string_server_values(self):
         self.assert_rejected(lambda c: c["dns"]["servers"][1].update(server=[]))
+
+    def test_https_dns_rejects_invalid_tls_identity_and_transport(self):
+        config = v3_config()
+        for server in config["dns"]["servers"][1:]:
+            server.update(
+                type="https", server="1.1.1.1", server_port=443,
+                path="/dns-query", tls={"enabled": True, "server_name": "cloudflare-dns.com"},
+            )
+        self.helper.validate_singbox_policy_config(config)
+        for field, value in (
+            ("type", "tls"),
+            ("server", []),
+            ("server_port", True),
+            ("path", "/dns-query/extra"),
+            ("tls", None),
+            ("tls", {"enabled": 1, "server_name": "cloudflare-dns.com"}),
+            ("tls", {"enabled": True, "server_name": "other.invalid"}),
+            ("tls", {"enabled": True, "server_name": "cloudflare-dns.com", "insecure": True}),
+        ):
+            invalid = copy.deepcopy(config)
+            invalid["dns"]["servers"][1][field] = value
+            with self.subTest(field=field, value=value), self.assertRaises(self.helper.HelperError):
+                self.helper.validate_singbox_policy_config(invalid)
         self.assert_rejected(lambda c: c["dns"]["rules"][0].update(server=[]))
 
 
 class MaterializeRuleSetsTest(unittest.TestCase):
+    helper = helper
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.cache = Path(self.directory.name) / "ozero" / "rulesets"
@@ -305,48 +335,48 @@ class MaterializeRuleSetsTest(unittest.TestCase):
     def test_copies_cached_files_into_sealed_memfds_and_keeps_packaged_paths(self):
         cached = self.cache / "geosite-telegram.srs"
         cached.write_bytes(b"SRS\x01payload")
-        rewritten, descriptors = helper.materialize_singbox_rule_sets(self.config_with(BUNDLED, cached), os.getuid())
+        rewritten, descriptors = self.helper.materialize_singbox_rule_sets(self.config_with(BUNDLED, cached), os.getuid())
         try:
             paths = [item["path"] for item in json.loads(rewritten)["route"]["rule_set"]]
             self.assertEqual(BUNDLED, paths[0])
             self.assertEqual("/dev/fd/%d" % descriptors[0], paths[1])
             self.assertEqual(b"SRS\x01payload", os.pread(descriptors[0], 64, 0))
-            seals = helper.fcntl.fcntl(descriptors[0], helper.fcntl.F_GET_SEALS)
-            self.assertTrue(seals & helper.fcntl.F_SEAL_WRITE)
+            seals = self.helper.fcntl.fcntl(descriptors[0], self.helper.fcntl.F_GET_SEALS)
+            self.assertTrue(seals & self.helper.fcntl.F_SEAL_WRITE)
             self.assertTrue(os.get_inheritable(descriptors[0]))
         finally:
             for descriptor in descriptors:
                 os.close(descriptor)
 
     def test_config_without_rule_sets_is_unchanged(self):
-        rewritten, descriptors = helper.materialize_singbox_rule_sets('{"route":{"rules":[]}}', os.getuid())
+        rewritten, descriptors = self.helper.materialize_singbox_rule_sets('{"route":{"rules":[]}}', os.getuid())
         self.assertEqual([], descriptors)
         self.assertEqual({"route": {"rules": []}}, json.loads(rewritten))
 
     def test_rejects_foreign_missing_linked_oversized_or_invalid_files(self):
         cached = self.cache / "a.srs"
         cached.write_bytes(b"SRS")
-        with self.assertRaises(helper.HelperError):
-            helper.materialize_singbox_rule_sets(self.config_with(cached), os.getuid() + 1)
-        with self.assertRaises(helper.HelperError):
-            helper.materialize_singbox_rule_sets(self.config_with(self.cache / "missing.srs"), os.getuid())
+        with self.assertRaises(self.helper.HelperError):
+            self.helper.materialize_singbox_rule_sets(self.config_with(cached), os.getuid() + 1)
+        with self.assertRaises(self.helper.HelperError):
+            self.helper.materialize_singbox_rule_sets(self.config_with(self.cache / "missing.srs"), os.getuid())
         link = self.cache / "link.srs"
         link.symlink_to(cached)
-        with self.assertRaises(helper.HelperError):
-            helper.materialize_singbox_rule_sets(self.config_with(link), os.getuid())
+        with self.assertRaises(self.helper.HelperError):
+            self.helper.materialize_singbox_rule_sets(self.config_with(link), os.getuid())
         fifo = self.cache / "fifo.srs"
         os.mkfifo(fifo)
-        with self.assertRaises(helper.HelperError):
-            helper.materialize_singbox_rule_sets(self.config_with(fifo), os.getuid())
+        with self.assertRaises(self.helper.HelperError):
+            self.helper.materialize_singbox_rule_sets(self.config_with(fifo), os.getuid())
         bad = self.cache / "bad.srs"
         bad.write_bytes(b"NOTSRS")
-        with self.assertRaises(helper.HelperError):
-            helper.materialize_singbox_rule_sets(self.config_with(bad), os.getuid())
-        with mock.patch.object(helper, "SINGBOX_MAX_RULE_SET_BYTES", 4):
+        with self.assertRaises(self.helper.HelperError):
+            self.helper.materialize_singbox_rule_sets(self.config_with(bad), os.getuid())
+        with mock.patch.object(self.helper, "SINGBOX_MAX_RULE_SET_BYTES", 4):
             big = self.cache / "big.srs"
             big.write_bytes(b"SRS" + b"x" * 10)
-            with self.assertRaises(helper.HelperError):
-                helper.materialize_singbox_rule_sets(self.config_with(big), os.getuid())
+            with self.assertRaises(self.helper.HelperError):
+                self.helper.materialize_singbox_rule_sets(self.config_with(big), os.getuid())
 
     def test_growth_after_stat_is_rejected_and_descriptors_are_closed(self):
         good = self.cache / "good.srs"
@@ -366,14 +396,50 @@ class MaterializeRuleSetsTest(unittest.TestCase):
             data = real_read(fd, size)
             return data + b"y" * 8 if data else data
 
-        with mock.patch.object(helper, "SINGBOX_MAX_RULE_SET_BYTES", 6), \
-                mock.patch.object(helper.os, "memfd_create", side_effect=tracking_memfd):
-            with mock.patch.object(helper.os, "read", side_effect=lambda fd, size: growing_read(fd, size) if opened else real_read(fd, size)):
-                with self.assertRaises(helper.HelperError):
-                    helper.materialize_singbox_rule_sets(self.config_with(good, growing), os.getuid())
+        with mock.patch.object(self.helper, "SINGBOX_MAX_RULE_SET_BYTES", 6), \
+                mock.patch.object(self.helper.os, "memfd_create", side_effect=tracking_memfd):
+            with mock.patch.object(self.helper.os, "read", side_effect=lambda fd, size: growing_read(fd, size) if opened else real_read(fd, size)):
+                with self.assertRaises(self.helper.HelperError):
+                    self.helper.materialize_singbox_rule_sets(self.config_with(good, growing), os.getuid())
         self.assertEqual(1, len(opened))
         with self.assertRaises(OSError):
             os.fstat(opened[0])
+
+    def test_sealing_failure_closes_all_opened_descriptors(self):
+        first = self.cache / "first.srs"
+        second = self.cache / "second.srs"
+        first.write_bytes(b"SRS-first")
+        second.write_bytes(b"SRS-second")
+        create = os.memfd_create
+        seal = self.helper.fcntl.fcntl
+        opened = []
+
+        def track_create(*args):
+            descriptor = create(*args)
+            opened.append(descriptor)
+            return descriptor
+
+        def fail_second_seal(*args):
+            if len(opened) == 2:
+                raise OSError("fixture sealing failure")
+            return seal(*args)
+
+        with mock.patch.object(self.helper.os, "memfd_create", side_effect=track_create), \
+                mock.patch.object(self.helper.fcntl, "fcntl", side_effect=fail_second_seal):
+            with self.assertRaisesRegex(OSError, "fixture sealing failure"):
+                self.helper.materialize_singbox_rule_sets(self.config_with(first, second), os.getuid())
+        self.assertEqual(2, len(opened))
+        for descriptor in opened:
+            with self.subTest(descriptor=descriptor), self.assertRaises(OSError):
+                os.fstat(descriptor)
+
+
+class ExtractedRoutingV3ValidationTest(RoutingV3ValidationTest):
+    helper = source_helper
+
+
+class ExtractedMaterializeRuleSetsTest(MaterializeRuleSetsTest):
+    helper = source_helper
 
 
 if __name__ == "__main__":
