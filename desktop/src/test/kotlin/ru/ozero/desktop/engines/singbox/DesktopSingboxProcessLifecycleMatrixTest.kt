@@ -439,15 +439,22 @@ class DesktopSingboxProcessLifecycleMatrixTest {
         val child = Running()
         val directory = Files.createDirectory(temp.resolve("cancel-launch"))
         lateinit var runtime: DesktopSingboxProcess
+        var launches = 0
+        var replacement: DesktopSingboxProcess.State? = null
         runtime = DesktopSingboxProcess(executable(), processStarter = { builder ->
             if ("check" in builder.command()) {
                 Exited(0)
             } else {
+                launches++
+                check(launches == 1) { "Replacement started before cancelled launch was cleaned up" }
                 runtime.stop()
+                replacement = runtime.start("replacement", directory)
                 child
             }
         })
         assertEquals(DesktopSingboxProcess.State.Stopped, runtime.start("{}", directory))
+        assertEquals(DesktopSingboxProcess.State.Stopped, replacement)
+        assertEquals(1, launches)
         assertFalse(child.isAlive)
         assertNull(runtime.runningExitSignal())
         assertTrue(Files.list(directory).use { !it.findAny().isPresent })

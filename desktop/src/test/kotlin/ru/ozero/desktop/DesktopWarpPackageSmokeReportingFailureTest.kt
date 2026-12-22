@@ -10,6 +10,25 @@ import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 
 class DesktopWarpPackageSmokeReportingFailureTest {
+    @Test
+    fun `cleanup cannot be skipped when its reporter fails`() {
+        var closes = 0
+        val outcome = DesktopWarpConnection.StartupOutcome.Started(
+            AutoCloseable { closes++ },
+            "ozeroWarp1",
+            listOf("198.51.100.1"),
+        )
+        val connection = DesktopWarpConnection(egressStartupOutcomeProvider = { _, _ -> outcome })
+        DesktopWarpPackageSmoke.verifyInstalledWindowsRuntime(profile(), { stage ->
+            if (stage == "package:generated-warp-runtime-stop-started" ||
+                stage == "package:warp-installed-cleanup-attempt-1-started"
+            ) {
+                error("reporter failed")
+            }
+        }, connection)
+        assertEquals(1, closes)
+    }
+
     private fun profile(): DesktopWarpProfile {
         val parsed = DesktopWarpProfile.parse(
             """

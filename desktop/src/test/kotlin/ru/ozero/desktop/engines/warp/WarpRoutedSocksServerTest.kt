@@ -26,6 +26,79 @@ import ru.ozero.desktop.engines.tgwss.WarpSocksSocketFactory
 
 class WarpRoutedSocksServerTest {
     @Test
+    fun `close retains the shared route while a scoped connection is being opened`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val childClosed = CountDownLatch(1)
+        val connectorCloses = AtomicInteger()
+        val connector = object : WarpTargetSocketConnector {
+            override fun connect(target: InetSocketAddress, timeoutMillis: Int): WarpTargetSocketConnection {
+                entered.countDown()
+                while (true) {
+                    try {
+                        check(release.await(3, TimeUnit.SECONDS))
+                        break
+                    } catch (_: InterruptedException) {
+                        // The broker may still be opening a child after worker shutdown.
+                    }
+                }
+                return WarpTargetSocketConnection(target, Socket(), AutoCloseable { childClosed.countDown() })
+            }
+
+            override fun close() {
+                connectorCloses.incrementAndGet()
+            }
+        }
+        val server = WarpRoutedSocksServer(
+            routeActive = { true },
+            destinationAllowed = { true },
+            warpTargetSocketConnector = connector,
+        )
+        val endpoint = server.start()
+        try {
+            Socket(endpoint.host, endpoint.port).use { client ->
+                client.soTimeout = 3_000
+                val input = DataInputStream(client.getInputStream())
+                val output = client.getOutputStream()
+                handshake(input, output, endpoint)
+                output.write(connectRequest(443))
+                assertTrue(entered.await(2, TimeUnit.SECONDS))
+                assertThrows(IOException::class.java) { server.close() }
+                assertEquals(0, connectorCloses.get())
+                release.countDown()
+                assertTrue(childClosed.await(2, TimeUnit.SECONDS))
+            }
+        } finally {
+            release.countDown()
+            server.close()
+        }
+        assertEquals(1, connectorCloses.get())
+    }
+
+    @Test
+    fun `scoped connector rejects UDP instead of relaying outside its route`() {
+        val opens = AtomicInteger()
+        WarpRoutedSocksServer(
+            routeActive = { true },
+            warpTargetSocketConnector = WarpTargetSocketConnector { _, _ ->
+                opens.incrementAndGet()
+                throw IOException("Unexpected upstream")
+            },
+        ).use { server ->
+            val endpoint = server.start()
+            Socket(endpoint.host, endpoint.port).use { client ->
+                client.soTimeout = 3_000
+                val input = DataInputStream(client.getInputStream())
+                val output = client.getOutputStream()
+                handshake(input, output, endpoint)
+                output.write(connectRequest(0).apply { this[1] = 3 })
+                assertArrayEquals(byteArrayOf(5, 7, 0, 1, 0, 0, 0, 0, 0, 0), input.readNBytes(10))
+            }
+        }
+        assertEquals(0, opens.get())
+    }
+
+    @Test
     fun `UDP rejects malformed domains before resolution and keeps serving the pinned client`() {
         val resolutions = java.util.concurrent.ConcurrentLinkedQueue<String>()
         WarpRoutedSocksServer(
@@ -83,7 +156,35 @@ class WarpRoutedSocksServerTest {
     }
 
     @Test
-    fun `CONNECT rechecks destination permission after resolution before opening a socket`() {
+    fun `scoped CONNECT rejects domain names without a separate DNS connection`() {
+        val lookups = AtomicInteger()
+        val opens = AtomicInteger()
+        WarpRoutedSocksServer(
+            routeActive = { true },
+            hostnameResolver = {
+                lookups.incrementAndGet()
+                arrayOf(LOOPBACK)
+            },
+            warpTargetSocketConnector = WarpTargetSocketConnector { _, _ ->
+                opens.incrementAndGet()
+                throw IOException("Unexpected upstream")
+            },
+        ).use { server ->
+            val endpoint = server.start()
+            Socket(endpoint.host, endpoint.port).use { client ->
+                client.soTimeout = 3_000
+                val input = DataInputStream(client.getInputStream())
+                handshake(input, client.getOutputStream(), endpoint)
+                client.getOutputStream().write(connectDomainRequest("route.example", 443))
+                assertArrayEquals(byteArrayOf(5, 8, 0, 1, 0, 0, 0, 0, 0, 0), input.readNBytes(10))
+            }
+        }
+        assertEquals(0, lookups.get())
+        assertEquals(0, opens.get())
+    }
+
+    @Test
+    fun `CONNECT rechecks destination permission before opening a socket`() {
         val checks = AtomicInteger()
         val opens = AtomicInteger()
         WarpRoutedSocksServer(
@@ -101,7 +202,7 @@ class WarpRoutedSocksServerTest {
                 val input = DataInputStream(client.getInputStream())
                 val output = client.getOutputStream()
                 handshake(input, output, endpoint)
-                output.write(connectDomainRequest("route.example", 443))
+                output.write(connectRequest(443))
                 assertArrayEquals(byteArrayOf(5, 4, 0, 1, 0, 0, 0, 0, 0, 0), input.readNBytes(10))
             }
         }

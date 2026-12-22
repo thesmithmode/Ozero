@@ -81,6 +81,7 @@ internal class WarpRoutedSocksServer(
     private val credentials = WarpRoutedSocksCredentials.create()
     private val connectorCloseLock = Any()
     private var targetConnectorClosed = warpTargetSocketConnector == null
+    private var pendingTargetConnects = 0
     private val workers = ThreadPoolExecutor(
         0,
         MAX_CLIENTS,
@@ -202,7 +203,14 @@ internal class WarpRoutedSocksServer(
             }
             when (request.command) {
                 SOCKS_CONNECT -> connect(client, input, output, request)
-                SOCKS_UDP_ASSOCIATE -> udpAssociate(client, input, output, request)
+                SOCKS_UDP_ASSOCIATE -> {
+                    // The scoped connector only routes TCP. A local UDP relay would bypass it.
+                    if (warpTargetSocketConnector != null) {
+                        reply(output, SOCKS_COMMAND_UNSUPPORTED)
+                    } else {
+                        udpAssociate(client, input, output, request)
+                    }
+                }
                 else -> reply(output, SOCKS_COMMAND_UNSUPPORTED)
             }
         } catch (_: IOException) {
@@ -248,6 +256,11 @@ internal class WarpRoutedSocksServer(
         output: java.io.OutputStream,
         request: SocksRequest,
     ) {
+        if (warpTargetSocketConnector != null && request.address.first().toInt() == SOCKS_DOMAIN) {
+            // Scoped routes cannot carry the separate DNS-over-HTTPS connection.
+            reply(output, SOCKS_ADDRESS_UNSUPPORTED)
+            return
+        }
         val destinations = resolve(request.host, request.port)
         var upstream: Socket? = null
         for (destination in destinations) {
@@ -255,12 +268,11 @@ internal class WarpRoutedSocksServer(
             if (!destinationAllowed(destination.address)) continue
             var candidate: Socket? = null
             try {
-                val scopedConnection = warpTargetSocketConnector?.connect(destination, CONNECT_TIMEOUT_MS)
+                val scopedConnection = warpTargetSocketConnector?.let { connectScoped(it, destination) }
                 val connectedSocket = scopedConnection?.socket ?: Socket()
                 candidate = connectedSocket
                 if (scopedConnection == null) connectedSocket.connect(destination, CONNECT_TIMEOUT_MS)
                 clients += connectedSocket
-                if (scopedConnection != null) warpConnections[connectedSocket] = scopedConnection
                 upstream = connectedSocket
                 break
             } catch (failure: Exception) {
@@ -294,6 +306,26 @@ internal class WarpRoutedSocksServer(
         } finally {
             release(connected)
             runCatching { client.close() }
+        }
+    }
+
+    private fun connectScoped(
+        connector: WarpTargetSocketConnector,
+        destination: InetSocketAddress,
+    ): WarpTargetSocketConnection {
+        synchronized(connectorCloseLock) {
+            if (closed.get()) throw IOException("WARP target route is closed")
+            pendingTargetConnects++
+        }
+        try {
+            val connection = connector.connect(destination, CONNECT_TIMEOUT_MS)
+            synchronized(connectorCloseLock) {
+                warpConnections[connection.socket] = connection
+                clients += connection.socket
+            }
+            return connection
+        } finally {
+            synchronized(connectorCloseLock) { pendingTargetConnects-- }
         }
     }
 
@@ -562,10 +594,14 @@ internal class WarpRoutedSocksServer(
             workers.shutdownNow()
         }
         clients.forEach(::release)
-        if (warpTargetSocketConnector != null && warpConnections.isNotEmpty()) {
-            throw IOException("WARP target route cannot stop while its child sockets remain open")
-        }
         synchronized(connectorCloseLock) {
+            if (pendingTargetConnects != 0) {
+                throw IOException("WARP target route has pending connections")
+            }
+            clients.forEach(::release)
+            if (warpTargetSocketConnector != null && warpConnections.isNotEmpty()) {
+                throw IOException("WARP target route cannot stop while its child sockets remain open")
+            }
             if (!targetConnectorClosed && (shouldClose || retryFailedTargetConnector)) {
                 warpTargetSocketConnector?.close()
                 targetConnectorClosed = true

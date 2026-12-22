@@ -132,7 +132,7 @@ internal object DesktopWarpPackageSmoke {
             reportStage("package:generated-warp-runtime-active")
             reportStage("package:warp-installed-egress-verified")
         } finally {
-            reportStage("package:generated-warp-runtime-stop-started")
+            runCatching { reportStage("package:generated-warp-runtime-stop-started") }
             stopAndCloseOrRetry(
                 connection,
                 "Installed Windows WARP runtime could not clean up the package smoke tunnel",
@@ -170,9 +170,10 @@ internal object DesktopWarpPackageSmoke {
         reportStage: (String) -> Unit,
         stagePrefix: String,
     ) {
-        reportStage("package:$stagePrefix-cleanup-attempt-1-started")
+        val reportCleanup: (String) -> Unit = { stage -> runCatching { reportStage(stage) } }
+        reportCleanup("package:$stagePrefix-cleanup-attempt-1-started")
         val firstStop = runCatching { connection.stopAndClose() }.getOrDefault(false)
-        reportStage("package:$stagePrefix-cleanup-attempt-1-${if (firstStop) "succeeded" else "failed"}")
+        reportCleanup("package:$stagePrefix-cleanup-attempt-1-${if (firstStop) "succeeded" else "failed"}")
         val firstStopFailure = connection.snapshot().diagnosticFailure
         if (!firstStop &&
             firstStopFailure?.cause !is DefinitiveWindowsBrokerStopRejection
@@ -182,9 +183,9 @@ internal object DesktopWarpPackageSmoke {
         val stopped = if (firstStop) {
             true
         } else {
-            reportStage("package:$stagePrefix-cleanup-attempt-2-started")
+            reportCleanup("package:$stagePrefix-cleanup-attempt-2-started")
             val secondStop = runCatching { connection.stopAndClose() }.getOrDefault(false)
-            reportStage("package:$stagePrefix-cleanup-attempt-2-${if (secondStop) "succeeded" else "failed"}")
+            reportCleanup("package:$stagePrefix-cleanup-attempt-2-${if (secondStop) "succeeded" else "failed"}")
             secondStop
         }
         check(stopped) { failureMessage }

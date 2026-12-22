@@ -5,6 +5,7 @@ import java.net.InetSocketAddress
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -20,6 +21,42 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
 
 class DesktopWarpConnectionRuntimeMatrixTest {
+    @Test
+    fun `concurrent close waits for the same cleanup`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val closes = AtomicInteger()
+        val session = AutoCloseable {
+            closes.incrementAndGet()
+            entered.countDown()
+            check(release.await(3, TimeUnit.SECONDS))
+        }
+        val connection = DesktopWarpConnection(
+            startupOutcomeProvider = { _, _ -> DesktopWarpConnection.StartupOutcome.Started(session) },
+        )
+        val first = CompletableFuture<Boolean>()
+        val second = CompletableFuture<Boolean>()
+        val callers = mutableListOf<Thread>()
+        try {
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connect(profile(), "Concurrent close").get(2, TimeUnit.SECONDS),
+            )
+            callers += Thread { first.complete(connection.stopAndClose()) }.apply { start() }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            callers += Thread { second.complete(connection.stopAndClose()) }.apply { start() }
+            assertThrows(TimeoutException::class.java) { second.get(100, TimeUnit.MILLISECONDS) }
+            release.countDown()
+            assertTrue(first.get(2, TimeUnit.SECONDS))
+            assertTrue(second.get(2, TimeUnit.SECONDS))
+            assertEquals(1, closes.get())
+        } finally {
+            release.countDown()
+            callers.forEach { it.join(2_000) }
+            connection.stopAndClose()
+        }
+    }
+
     @Test
     fun `already exited startup never reports active for either connection mode`() {
         for (egressOnly in listOf(false, true)) {

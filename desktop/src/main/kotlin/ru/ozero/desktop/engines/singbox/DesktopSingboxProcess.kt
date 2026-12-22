@@ -39,6 +39,7 @@ class DesktopSingboxProcess(
     private var activeExitSignal: CompletableFuture<Int>? = null
     private var generation = 0L
     private var startupOperation: StartupOperation? = null
+    private var startInFlight = false
     private var stopping = false
     private var stopCleanupComplete = false
     private val pendingProcessCleanup = LinkedHashMap<Process, Path?>()
@@ -100,19 +101,23 @@ class DesktopSingboxProcess(
             readinessTimeoutMillis: Long,
         ): State {
             val reservation = reserveStart() ?: return state()
-            reservation.staleExitSignal?.cancel(false)
-            reservation.staleConfigs.forEach(::deleteConfig)
-            return startReserved(
-                reservation.operation,
-                configJson,
-                privateDataDirectory,
-                readinessProbe,
-                readinessTimeoutMillis,
-            )
+            try {
+                reservation.staleExitSignal?.cancel(false)
+                reservation.staleConfigs.forEach(::deleteConfig)
+                return startReserved(
+                    reservation.operation,
+                    configJson,
+                    privateDataDirectory,
+                    readinessProbe,
+                    readinessTimeoutMillis,
+                )
+            } finally {
+                synchronized(lock) { startInFlight = false }
+            }
         }
 
         private fun reserveStart(): StartReservation? = synchronized(lock) {
-            if (stopping || startupOperation != null || isProcessAliveOrCleanupPending()) {
+            if (stopping || startInFlight || startupOperation != null || isProcessAliveOrCleanupPending()) {
                 return@synchronized null
             }
             generation += 1
@@ -124,6 +129,7 @@ class DesktopSingboxProcess(
             activeExitSignal = null
             val operation = StartupOperation(generation).also {
                 startupOperation = it
+                startInFlight = true
                 currentState = State.Stopped
             }
             StartReservation(operation, staleConfigs, staleExitSignal)

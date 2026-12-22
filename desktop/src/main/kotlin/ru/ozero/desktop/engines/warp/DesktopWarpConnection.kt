@@ -15,6 +15,7 @@ import ru.ozero.desktop.vpn.windows.WindowsWarpTelegramSocketConnector
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -128,6 +129,7 @@ class DesktopWarpConnection internal constructor(
     @Volatile
     private var routedSocksServer: WarpRoutedSocksServer? = null
     private var exitCleanup: CompletableFuture<Unit>? = null
+    private var closeTask: Future<Boolean>? = null
     private var trafficTask: ScheduledFuture<*>? = null
 
     @Volatile
@@ -618,6 +620,7 @@ class DesktopWarpConnection internal constructor(
 
     fun stopAndClose(): Boolean {
         val stopTask = synchronized(lock) {
+            closeTask?.let { return@synchronized it }
             if (closed) return true
             closed = true
             if (operation == null &&
@@ -659,7 +662,7 @@ class DesktopWarpConnection internal constructor(
                         publishSnapshot()
                     }
                 }
-            }
+            }.also { closeTask = it }
         }
         if (stopTask == null) {
             executor.shutdown()
@@ -667,8 +670,9 @@ class DesktopWarpConnection internal constructor(
             runCatching { executor.awaitTermination(STOP_WAIT_SECONDS, TimeUnit.SECONDS) }
             return true
         }
+        var completed = false
         val stopped = try {
-            stopTask.get(STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            stopTask.get(STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS).also { completed = true }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             false
@@ -680,8 +684,13 @@ class DesktopWarpConnection internal constructor(
             executor.shutdown()
             trafficExecutor.shutdownNow()
             runCatching { executor.awaitTermination(STOP_WAIT_SECONDS, TimeUnit.SECONDS) }
-        } else {
-            synchronized(lock) { closed = false }
+        } else if (completed) {
+            synchronized(lock) {
+                if (closeTask === stopTask) {
+                    closeTask = null
+                    closed = false
+                }
+            }
         }
         return stopped
     }
