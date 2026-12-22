@@ -70,7 +70,10 @@ class SingboxPolicyDnsOwnershipTest {
         val parsed = SingboxPolicyTunConfig.parse(source, active)
         assertEquals(active.upstreamHosts, parsed.upstreamHosts)
         assertFalse(parsed.ipv6Enabled)
-        assertEquals("engine", JSONObject(source).getJSONObject("dns").getJSONArray("servers").getJSONObject(1)
-            .getString("detour"))
+        assertEquals(
+            "engine",
+            JSONObject(source).getJSONObject("dns").getJSONArray("servers").getJSONObject(1)
+                .getString("detour"),
+        )
     }
 }

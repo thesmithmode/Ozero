@@ -566,115 +566,8 @@ internal class SingboxPolicyTunConfig private constructor(
             )
         }
 
-        private fun configureIpv4Dns(dns: JSONObject, ipv6Enabled: Boolean) {
-            if (ipv6Enabled) return
-            val existing = dns.getJSONArray("rules")
-            val rules = JSONArray().put(
-                JSONObject()
-                    .put("query_type", JSONArray().put("AAAA"))
-                    .put("action", "predefined")
-                    .put("rcode", "NOERROR"),
-            )
-            for (index in 0 until existing.length()) rules.put(existing.getJSONObject(index))
-            dns.put("strategy", "ipv4_only").put("rules", rules)
-        }
-
-        private fun tunAddresses(ipv6Enabled: Boolean): List<String> =
-            if (ipv6Enabled) RoutePlan.SINGBOX_TUN_ADDRESSES else listOf(RoutePlan.SINGBOX_TUN_ADDRESSES.first())
-
-        private fun isIpv4Literal(address: String): Boolean =
-            SingboxDesktopConfigInspector.parseIpv4(address) != null
-
-        private fun supportsIpv6(
-            usedTags: Set<String>,
-            tagsByEngineId: Map<String, String>,
-            targets: List<DesktopPolicyTunOutboundTarget>,
-        ): Boolean = usedTags.all { tag ->
-            tag in setOf("direct", "block") ||
-                targets.any { target -> tagsByEngineId[target.engineId] == tag && target.supportsIpv6 }
-        }
-
-        private fun supportsIpv6(
-            usedTags: Set<String>,
-            targetsByTag: Map<String, DesktopPolicyTunOutboundTarget>,
-        ): Boolean = usedTags.all { tag ->
-            tag in setOf("direct", "block") || targetsByTag[tag]?.supportsIpv6 == true
-        }
-
-        private fun validateOutboundReferences(tags: Map<String, JSONObject>) {
-            tags.values.forEach { outbound ->
-                if (outbound.has("detour")) {
-                    val detour = outbound.opt("detour") as? String
-                        ?: throw IllegalArgumentException("sing-box outbound detour must be a string.")
-                    require(detour in tags) { "sing-box outbound detour references an unknown outbound." }
-                }
-                val nested: JSONArray = outbound.optJSONArray("outbounds") ?: return@forEach
-                for (index in 0 until nested.length()) {
-                    val tag = nested.opt(index) as? String
-                        ?: throw IllegalArgumentException("sing-box selector entries must be strings.")
-                    require(tag in tags) { "sing-box selector references an unknown outbound." }
-                }
-            }
-        }
-
-        private fun targetOutbounds(
-            targets: List<DesktopPolicyTunOutboundTarget>,
-            tagsByEngineId: Map<String, String>,
-        ): JSONArray {
-            val outbounds = JSONArray()
-            var bridgeIndex = 0
-            targets.forEach { target ->
-                val outbound = target.outboundJson().put("tag", tagsByEngineId.getValue(target.engineId))
-                require(outbound.optString("type") == if (target.isBridge) "bridge" else "socks") {
-                    "The selected engine target has an incompatible sing-box outbound type."
-                }
-                if (target.isBridge) {
-                    outbound.put("iproute2_table_index", BRIDGE_TABLE_INDEX_BASE + bridgeIndex)
-                    outbound.put("iproute2_rule_index", BRIDGE_RULE_INDEX_BASE + bridgeIndex * 2)
-                    bridgeIndex++
-                }
-                outbounds.put(outbound)
-            }
-            return outbounds
-        }
-
-        private fun normalizeTargets(
-            activeTarget: DesktopPolicyTunOutboundTarget,
-            availableTargets: List<DesktopPolicyTunOutboundTarget>,
-        ): List<DesktopPolicyTunOutboundTarget> {
-            require(availableTargets.size in 1..16) { "Policy TUN supports one to sixteen live engine targets." }
-            require(availableTargets.count { it.engineId == activeTarget.engineId } == 1) {
-                "The active policy engine must be included among live targets."
-            }
-            require(
-                availableTargets.map(DesktopPolicyTunOutboundTarget::engineId).distinct().size == availableTargets.size
-            ) {
-                "Live policy engine identifiers must be unique."
-            }
-            val targets = listOf(activeTarget) + availableTargets.filterNot { it.engineId == activeTarget.engineId }
-            require(targets.count { it.isBridge && it.parentHelperLeaseId != null } <= 1) {
-                "Linux policy TUN supports one helper-owned egress target at a time."
-            }
-            require(!isLinuxHost() || targets.count(DesktopPolicyTunOutboundTarget::isBridge) <= 1) {
-                "Linux supports one helper-owned bridge egress target at a time."
-            }
-            return targets
-        }
-
-        private fun targetTag(engineId: String): String {
-            val digest = MessageDigest.getInstance("SHA-256").digest(engineId.toByteArray(Charsets.UTF_8))
-            return "ozero-engine-" + digest.take(12).joinToString("") { "%02x".format(it) }
-        }
-
-        private fun isWindowsHost(): Boolean = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
-        private fun isLinuxHost(): Boolean = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
-
         const val BRIDGE_TABLE_INDEX_BASE = RoutePlan.SINGBOX_BRIDGE_TABLE_INDEX_BASE
         const val BRIDGE_RULE_INDEX_BASE = 18_000
-
-        private fun usesDirect(policy: DesktopRoutingPolicy): Boolean =
-            policy.defaultAction == DesktopRoutingAction.DIRECT ||
-                policy.rules.any { it.enabled && it.action == DesktopRoutingAction.DIRECT }
     }
 }
 
@@ -735,3 +628,110 @@ private fun compiledOutboundTags(rules: JSONArray): Set<String> = buildSet {
         if (tag.isNotBlank()) add(tag)
     }
 }
+
+private fun configureIpv4Dns(dns: JSONObject, ipv6Enabled: Boolean) {
+    if (ipv6Enabled) return
+    val existing = dns.getJSONArray("rules")
+    val rules = JSONArray().put(
+        JSONObject()
+            .put("query_type", JSONArray().put("AAAA"))
+            .put("action", "predefined")
+            .put("rcode", "NOERROR"),
+    )
+    for (index in 0 until existing.length()) rules.put(existing.getJSONObject(index))
+    dns.put("strategy", "ipv4_only").put("rules", rules)
+}
+
+private fun tunAddresses(ipv6Enabled: Boolean): List<String> =
+    if (ipv6Enabled) RoutePlan.SINGBOX_TUN_ADDRESSES else listOf(RoutePlan.SINGBOX_TUN_ADDRESSES.first())
+
+private fun isIpv4Literal(address: String): Boolean =
+    SingboxDesktopConfigInspector.parseIpv4(address) != null
+
+private fun supportsIpv6(
+    usedTags: Set<String>,
+    tagsByEngineId: Map<String, String>,
+    targets: List<DesktopPolicyTunOutboundTarget>,
+): Boolean = usedTags.all { tag ->
+    tag in setOf("direct", "block") ||
+        targets.any { target -> tagsByEngineId[target.engineId] == tag && target.supportsIpv6 }
+}
+
+private fun supportsIpv6(
+    usedTags: Set<String>,
+    targetsByTag: Map<String, DesktopPolicyTunOutboundTarget>,
+): Boolean = usedTags.all { tag ->
+    tag in setOf("direct", "block") || targetsByTag[tag]?.supportsIpv6 == true
+}
+
+private fun validateOutboundReferences(tags: Map<String, JSONObject>) {
+    tags.values.forEach { outbound ->
+        if (outbound.has("detour")) {
+            val detour = outbound.opt("detour") as? String
+                ?: throw IllegalArgumentException("sing-box outbound detour must be a string.")
+            require(detour in tags) { "sing-box outbound detour references an unknown outbound." }
+        }
+        val nested: JSONArray = outbound.optJSONArray("outbounds") ?: return@forEach
+        for (index in 0 until nested.length()) {
+            val tag = nested.opt(index) as? String
+                ?: throw IllegalArgumentException("sing-box selector entries must be strings.")
+            require(tag in tags) { "sing-box selector references an unknown outbound." }
+        }
+    }
+}
+
+private fun targetOutbounds(
+    targets: List<DesktopPolicyTunOutboundTarget>,
+    tagsByEngineId: Map<String, String>,
+): JSONArray {
+    val outbounds = JSONArray()
+    var bridgeIndex = 0
+    targets.forEach { target ->
+        val outbound = target.outboundJson().put("tag", tagsByEngineId.getValue(target.engineId))
+        require(outbound.optString("type") == if (target.isBridge) "bridge" else "socks") {
+            "The selected engine target has an incompatible sing-box outbound type."
+        }
+        if (target.isBridge) {
+            outbound.put("iproute2_table_index", SingboxPolicyTunConfig.BRIDGE_TABLE_INDEX_BASE + bridgeIndex)
+            outbound.put("iproute2_rule_index", SingboxPolicyTunConfig.BRIDGE_RULE_INDEX_BASE + bridgeIndex * 2)
+            bridgeIndex++
+        }
+        outbounds.put(outbound)
+    }
+    return outbounds
+}
+
+private fun normalizeTargets(
+    activeTarget: DesktopPolicyTunOutboundTarget,
+    availableTargets: List<DesktopPolicyTunOutboundTarget>,
+): List<DesktopPolicyTunOutboundTarget> {
+    require(availableTargets.size in 1..16) { "Policy TUN supports one to sixteen live engine targets." }
+    require(availableTargets.count { it.engineId == activeTarget.engineId } == 1) {
+        "The active policy engine must be included among live targets."
+    }
+    require(
+        availableTargets.map(DesktopPolicyTunOutboundTarget::engineId).distinct().size == availableTargets.size
+    ) {
+        "Live policy engine identifiers must be unique."
+    }
+    val targets = listOf(activeTarget) + availableTargets.filterNot { it.engineId == activeTarget.engineId }
+    require(targets.count { it.isBridge && it.parentHelperLeaseId != null } <= 1) {
+        "Linux policy TUN supports one helper-owned egress target at a time."
+    }
+    require(!isLinuxHost() || targets.count(DesktopPolicyTunOutboundTarget::isBridge) <= 1) {
+        "Linux supports one helper-owned bridge egress target at a time."
+    }
+    return targets
+}
+
+private fun targetTag(engineId: String): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(engineId.toByteArray(Charsets.UTF_8))
+    return "ozero-engine-" + digest.take(12).joinToString("") { "%02x".format(it) }
+}
+
+private fun isWindowsHost(): Boolean = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+private fun isLinuxHost(): Boolean = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
+
+private fun usesDirect(policy: DesktopRoutingPolicy): Boolean =
+    policy.defaultAction == DesktopRoutingAction.DIRECT ||
+        policy.rules.any { it.enabled && it.action == DesktopRoutingAction.DIRECT }

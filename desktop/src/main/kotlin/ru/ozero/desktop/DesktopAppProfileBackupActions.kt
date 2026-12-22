@@ -206,10 +206,17 @@ private fun DesktopAppState.launchDesktopBackup(password: CharArray, restoring: 
 
 private val DesktopAppState.backupImportBlocked: Boolean get() = desktopBackupImportBlocked(
     vpnStates = listOf(connectionSnapshot.state, proxyConnectionSnapshot.state, byeDpiState, fptnSnapshot.state),
-    operationPending = desktopBackupBusy || autoConnectPending || autoConnectCoordinator.isClosing ||
-        refreshingSubscriptionId != null || warpRegistrationJob?.isActive == true ||
-        connectionSnapshot.operationPending || warpConnectionSnapshot.operationPending ||
-        proxyConnectionSnapshot.operationPending || byeDpiOperationPending || fptnSnapshot.operationPending,
+    operationPending =
+        desktopBackupBusy ||
+            autoConnectPending ||
+            autoConnectCoordinator.isClosing ||
+            refreshingSubscriptionId != null ||
+            warpRegistrationJob?.isActive == true ||
+            connectionSnapshot.operationPending ||
+            warpConnectionSnapshot.operationPending ||
+            proxyConnectionSnapshot.operationPending ||
+            byeDpiOperationPending ||
+            fptnSnapshot.operationPending,
     warpSessionPresent = warpConnectionSnapshot.sessionPresent,
     urNetworkState = urNetworkSnapshot.state,
     urNetworkCleanupPending = urNetworkSnapshot.cleanupPending,

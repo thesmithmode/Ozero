@@ -529,6 +529,46 @@ private fun DesktopAppState.DesktopSession() {
 
 @Composable
 private fun DesktopAppState.MonitorDesktopConnections() {
+    MonitorDesktopBackgroundTasks()
+    LaunchedEffect(connectionMonitor) {
+        // Engine publishers hold their controller locks. Dispatch collectors outside Compose to avoid
+        // lock inversion when the UI reads a snapshot during a switch.
+        launch(Dispatchers.Default) { connectionMonitor.collectSingboxState() }
+        launch(Dispatchers.Default) { connectionMonitor.collectFptnState() }
+        launch(Dispatchers.Default) { connectionMonitor.collectWarpState() }
+        launch(Dispatchers.IO) {
+            DesktopVpnNetworkChanges.policyEvents().drop(1).collect { policyRuntime.networkChanged() }
+        }
+        val wakeDetector = PolicyWakeDetector()
+        connectionMonitor.run { tick ->
+            if (wakeDetector.observe(PolicyTime.now())) policyRuntime.networkChanged()
+            withContext(Dispatchers.IO) { scheduleDesktopPolicyRecheck() }
+            for (event in tick.transition.events) {
+                val failure = event.failure
+                if (failure != null) {
+                    recordDesktopFailure(event.component, event.message, failure)
+                } else {
+                    recordDesktopEvent(event.level, event.component, event.message)
+                }
+            }
+            tick.transition.profileError?.let { profileError = it }
+            tick.transition.masterDnsError?.let { masterDnsError = it }
+            tick.traffic.liveTraffic?.let { liveTraffic = it }
+            tick.traffic.sessions?.let { desktopTrafficSessions = it }
+            if (tick.traffic.errorChanged) desktopTrafficStatsError = tick.traffic.error
+            connectionSnapshot = tick.snapshots.singbox
+            warpConnectionSnapshot = tick.snapshots.warp
+            proxyConnectionSnapshot = tick.snapshots.proxy
+            byeDpiState = tick.snapshots.byeDpiState
+            byeDpiFailure = tick.snapshots.byeDpiFailure
+            fptnSnapshot = tick.snapshots.fptn
+            urNetworkSnapshot = tick.snapshots.urNetwork
+        }
+    }
+}
+
+@Composable
+private fun DesktopAppState.MonitorDesktopBackgroundTasks() {
     LaunchedEffect(warpAutoConfig) {
         while (isActive) {
             warpCooldownRemainingMs = warpAutoConfig.remainingCooldownMs()
@@ -566,41 +606,6 @@ private fun DesktopAppState.MonitorDesktopConnections() {
         while (isActive) {
             currentRefreshDueSubscriptions.value()
             delay(SUBSCRIPTION_AUTO_UPDATE_TICK_MS)
-        }
-    }
-    LaunchedEffect(connectionMonitor) {
-        // Engine publishers hold their controller locks. Dispatch collectors outside Compose to avoid
-        // lock inversion when the UI reads a snapshot during a switch.
-        launch(Dispatchers.Default) { connectionMonitor.collectSingboxState() }
-        launch(Dispatchers.Default) { connectionMonitor.collectFptnState() }
-        launch(Dispatchers.Default) { connectionMonitor.collectWarpState() }
-        launch(Dispatchers.IO) {
-            DesktopVpnNetworkChanges.policyEvents().drop(1).collect { policyRuntime.networkChanged() }
-        }
-        val wakeDetector = PolicyWakeDetector()
-        connectionMonitor.run { tick ->
-            if (wakeDetector.observe(PolicyTime.now())) policyRuntime.networkChanged()
-            withContext(Dispatchers.IO) { scheduleDesktopPolicyRecheck() }
-            for (event in tick.transition.events) {
-                val failure = event.failure
-                if (failure != null) {
-                    recordDesktopFailure(event.component, event.message, failure)
-                } else {
-                    recordDesktopEvent(event.level, event.component, event.message)
-                }
-            }
-            tick.transition.profileError?.let { profileError = it }
-            tick.transition.masterDnsError?.let { masterDnsError = it }
-            tick.traffic.liveTraffic?.let { liveTraffic = it }
-            tick.traffic.sessions?.let { desktopTrafficSessions = it }
-            if (tick.traffic.errorChanged) desktopTrafficStatsError = tick.traffic.error
-            connectionSnapshot = tick.snapshots.singbox
-            warpConnectionSnapshot = tick.snapshots.warp
-            proxyConnectionSnapshot = tick.snapshots.proxy
-            byeDpiState = tick.snapshots.byeDpiState
-            byeDpiFailure = tick.snapshots.byeDpiFailure
-            fptnSnapshot = tick.snapshots.fptn
-            urNetworkSnapshot = tick.snapshots.urNetwork
         }
     }
 }

@@ -584,7 +584,8 @@ class SingboxDesktopConnection internal constructor(
         linuxHelperInstallHint(failure)?.let { return it }
         return when (failure) {
             is UnsupportedOperationException ->
-                failure.message?.let(DesktopLogStore::sanitizeNetworkOutput) ?: "Подключение на этой платформе недоступно."
+                failure.message?.let(DesktopLogStore::sanitizeNetworkOutput)
+                    ?: "Подключение на этой платформе недоступно."
             is IllegalArgumentException ->
                 failure.message?.let(DesktopLogStore::sanitizeNetworkOutput) ?: "Профиль sing-box не поддерживается."
             else -> when {
