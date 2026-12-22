@@ -48,10 +48,7 @@ internal class UrnetworkPacketTunnelBridge(
             }
             return failure
         } catch (startFailure: Throwable) {
-            running.set(false)
-            runCatching { receiveSubscription?.close() }.onFailure(startFailure::addSuppressed)
-            receiveSubscription = null
-            runCatching { tunnel.close() }.onFailure(startFailure::addSuppressed)
+            runCatching { close() }.onFailure(startFailure::addSuppressed)
             throw startFailure
         }
     }

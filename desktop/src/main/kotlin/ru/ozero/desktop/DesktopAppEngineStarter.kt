@@ -344,7 +344,9 @@ internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() 
                                     onFailure = { failedBeforeStart("Не удалось подготовить runtime gfVPN.") },
                                 )
                             },
-                            onFailure = { failedBeforeStart(it.message ?: DesktopGfVpnController.MISSING_NODES_MESSAGE) },
+                            onFailure = {
+                                failedBeforeStart(it.message ?: DesktopGfVpnController.MISSING_NODES_MESSAGE)
+                            },
                         )
                     }
             }

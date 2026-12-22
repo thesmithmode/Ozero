@@ -4,20 +4,29 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 MAIN_FILE = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/Main.kt"
+CONTROLLER_FILE = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopShutdownSequence.kt"
 SEQUENCE_TEST_FILE = ROOT / "desktop/src/test/kotlin/ru/ozero/desktop/DesktopShutdownSequenceTest.kt"
 
 
 class DesktopShutdownContractTest(unittest.TestCase):
     def test_window_close_uses_bounded_background_shutdown(self):
         main = MAIN_FILE.read_text(encoding="utf-8")
-        self.assertIn("onCloseRequest = ::requestShutdown", main)
-        self.assertIn("shutdownExecutor.submit<Boolean>", main)
-        self.assertIn("stopTask.get(DESKTOP_SHUTDOWN_BUDGET_SECONDS, TimeUnit.SECONDS)", main)
-        self.assertIn("stopTask.cancel(true)", main)
-        self.assertIn("private const val DESKTOP_SHUTDOWN_BUDGET_SECONDS = 60L", main)
+        controller = CONTROLLER_FILE.read_text(encoding="utf-8")
+        self.assertIn("DesktopShutdownController(", main)
+        self.assertIn("onCloseRequest = shutdown::requestShutdown", main)
+        self.assertIn("executor = shutdownExecutor", main)
+        self.assertIn("DesktopShutdownSequence(", main)
+        self.assertIn("executor.submit<Boolean> { stop() }", controller)
+        self.assertIn("stopTask.get(DESKTOP_SHUTDOWN_BUDGET_SECONDS, TimeUnit.SECONDS)", controller)
+        self.assertIn("stopTask.cancel(true)", controller)
+        self.assertIn("private const val DESKTOP_SHUTDOWN_BUDGET_SECONDS = 60L", controller)
 
     def test_shutdown_failure_keeps_user_informed_and_allows_retry_or_explicit_exit(self):
         main = MAIN_FILE.read_text(encoding="utf-8")
+        controller = CONTROLLER_FILE.read_text(encoding="utf-8")
+        self.assertIn("state.value = DesktopShutdownUiState.FAILED", controller)
+        self.assertIn("shutdown::requestShutdown, shutdown::leaveWithLeaseWarning", main)
+        self.assertIn("executor.shutdownNow()", controller)
         self.assertIn('Text("Останавливаю подключения")', main)
         self.assertIn('Text("Повторить остановку")', main)
         self.assertIn('Text("Закрыть приложение")', main)

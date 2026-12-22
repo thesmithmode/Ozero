@@ -11,6 +11,32 @@ import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 
 class UrnetworkPacketBridgeCleanupBoundaryTest {
     @Test
+    fun `failed subscription retains tunnel when startup cleanup fails`() {
+        val subscribeError = IOException("subscribe failed")
+        var tunnelCloses = 0
+        val tunnel = object : PacketTunnelDevice {
+            override val name = "test"
+            override fun readPacket(): ByteArray? = null
+            override fun writePacket(packet: ByteArray) = Unit
+            override fun close() {
+                if (++tunnelCloses == 1) throw IOException("tunnel busy")
+            }
+        }
+        val port = object : UrnetworkPacketBatchPort {
+            override fun send(batch: ByteArray): Int = error("Unexpected send")
+            override fun subscribe(onBatch: (ByteArray) -> Unit): AutoCloseable = throw subscribeError
+        }
+        val bridge = UrnetworkPacketTunnelBridge(tunnel, port)
+        val failure = assertThrows(IOException::class.java) { bridge.start() }
+        assertSame(subscribeError, failure)
+        assertEquals(1, failure.suppressed.size)
+        assertFalse(bridge.isHealthy())
+        bridge.close()
+        bridge.close()
+        assertEquals(2, tunnelCloses)
+    }
+
+    @Test
     fun `failed tunnel close retries only the remaining resource`() {
         var tunnelCloses = 0
         var subscriptionCloses = 0

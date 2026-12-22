@@ -70,6 +70,42 @@ class UrnetworkDesktopConnectionCancellationTest {
     }
 
     @Test
+    fun `cancelled startup closes a session returned after interruption`() {
+        val directory = Files.createTempDirectory("ozero-urnetwork-late-cancel-")
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        var closed = 0
+        val session = object : UrnetworkDesktopRuntimeSession {
+            override fun isReady() = true
+            override fun exitSignal() = CompletableFuture<Throwable>()
+            override fun close() { closed++ }
+        }
+        val connection = UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(directory, "test")) {
+            entered.countDown()
+            try {
+                release.await()
+            } catch (_: InterruptedException) {
+                // A native startup can return a session despite cancellation.
+            }
+            session
+        }
+        try {
+            val attempt = CompletableFuture.supplyAsync { connection.connect(termsAccepted = true) }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertTrue(connection.cancelConnect())
+            release.countDown()
+            assertEquals(UrnetworkDesktopConnection.ConnectResult.CANCELLED, attempt.get(5, TimeUnit.SECONDS))
+            assertEquals(1, closed)
+            assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
+            assertFalse(connection.cancelConnect())
+        } finally {
+            release.countDown()
+            assertTrue(connection.stopAndClose())
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
     fun `failed snapshot exposes retained cleanup but not clean startup failure`() {
         val directory = Files.createTempDirectory("ozero-urnetwork-failed-snapshot-test-")
         val adapter = UrnetworkDesktopHostAdapter(directory, "test")

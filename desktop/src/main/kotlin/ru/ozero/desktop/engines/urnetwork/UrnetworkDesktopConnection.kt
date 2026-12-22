@@ -19,6 +19,7 @@ internal class UrnetworkDesktopConnection(
     )
 
     private val state = AtomicReference(State.STOPPED)
+    private val startupLock = Any()
 
     @Volatile private var session: UrnetworkDesktopRuntimeSession? = null
 
@@ -41,18 +42,27 @@ internal class UrnetworkDesktopConnection(
         check(session == null && egressTarget == null && pendingStartupCleanup == null) {
             "URnetwork cleanup must complete before another start"
         }
-        check(state.compareAndSet(State.STOPPED, State.STARTING) || state.compareAndSet(State.FAILED, State.STARTING)) {
-            "URnetwork is already starting or connected"
+        synchronized(startupLock) {
+            check(state.compareAndSet(State.STOPPED, State.STARTING) || state.compareAndSet(State.FAILED, State.STARTING)) {
+                "URnetwork is already starting or connected"
+            }
+            cancelConnectRequested = false
+            startupThread = Thread.currentThread()
         }
         failureMessage = null
         diagnosticFailure = null
         verified = false
-        cancelConnectRequested = false
-        startupThread = Thread.currentThread()
-        if (cancelConnectRequested) startupThread?.interrupt()
         try {
             val started = startSession(termsAccepted)
-            if (cancelConnectRequested) {
+            val cancelled = synchronized(startupLock) {
+                if (!cancelConnectRequested) {
+                    session = started
+                    state.set(State.CONNECTED)
+                    startupThread = null
+                }
+                cancelConnectRequested
+            }
+            if (cancelled) {
                 try {
                     started.close()
                     state.set(State.STOPPED)
@@ -65,8 +75,6 @@ internal class UrnetworkDesktopConnection(
                     throw cleanupFailure
                 }
             }
-            session = started
-            state.set(State.CONNECTED)
             return ConnectResult.CONNECTED
         } catch (failure: Throwable) {
             val retainedCleanup = (failure as? UrnetworkStartupCleanupException)?.pendingCleanup
@@ -82,15 +90,17 @@ internal class UrnetworkDesktopConnection(
             state.set(State.FAILED)
             throw failure
         } finally {
-            startupThread = null
+            synchronized(startupLock) { startupThread = null }
         }
     }
 
-    fun cancelConnect(): Boolean {
-        if (state.get() != State.STARTING) return false
-        cancelConnectRequested = true
-        startupThread?.interrupt()
-        return true
+    fun cancelConnect(): Boolean = synchronized(startupLock) {
+        if (state.get() != State.STARTING) return@synchronized false
+        if (!cancelConnectRequested) {
+            cancelConnectRequested = true
+            startupThread?.interrupt()
+        }
+        true
     }
 
     @Synchronized

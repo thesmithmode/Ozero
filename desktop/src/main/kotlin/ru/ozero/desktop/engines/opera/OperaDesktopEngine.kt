@@ -125,17 +125,9 @@ class OperaDesktopEngine internal constructor(
     private fun createServerCsv(config: OperaDesktopConfig, workDir: Path): Path? {
         val address = config.serverAddress ?: return null
         val (host, ip, port) = OperaServerAddress.parse(address)
-        val csv = Files.createTempFile(workDir.parent, "opera-endpoint-", ".csv")
-        try {
-            Files.writeString(
-                csv,
-                "country_code,host,ip_address,port\n${config.region.name},$host,$ip,$port\n",
-            )
-            return csv
-        } catch (error: Exception) {
-            Files.deleteIfExists(csv)
-            throw error
-        }
+        val csv = Files.createTempFile(workDir, "opera-endpoint-", ".csv")
+        Files.writeString(csv, "country_code,host,ip_address,port\n${config.region.name},$host,$ip,$port\n")
+        return csv
     }
 
     private fun awaitSocksReady(process: Process, port: Int) {

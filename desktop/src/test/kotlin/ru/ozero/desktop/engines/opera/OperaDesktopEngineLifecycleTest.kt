@@ -2,8 +2,12 @@ package ru.ozero.desktop.engines.opera
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
@@ -12,12 +16,89 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
 class OperaDesktopEngineLifecycleTest {
     @TempDir
     lateinit var directory: Path
+
+    @Test
+    fun `Linux readiness and client traffic use the owned loopback listener`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        val loopback = InetAddress.getByName("127.0.0.1")
+        ServerSocket(0, 2, loopback).use { listener ->
+            listener.soTimeout = 5_000
+            val peer = CompletableFuture.runAsync {
+                serveSocksGreeting(listener)
+                serveSocksTraffic(listener)
+            }
+            val process = FakeProcess()
+            val runtime = OperaDesktopRuntime(
+                launch = { _, _ -> process },
+                reserveEphemeralPort = { listener.localPort },
+                isSocks5Ready = OperaDesktopRuntime.system().isSocks5Ready,
+                nanoTime = System::nanoTime,
+                sleep = Thread::sleep,
+                stopProcess = { it.destroy() },
+                isWindows = { false },
+                isSupportedPlatform = { true },
+            )
+            val binary = Files.createFile(directory.resolve("opera-proxy"))
+            assertTrue(binary.toFile().setExecutable(true))
+            val session = OperaDesktopEngine(binary, workingRoot(), 5_000, runtime).start("{}")
+            try {
+                Socket(loopback, session.port).use { socket ->
+                    socket.soTimeout = 5_000
+                    val input = DataInputStream(socket.getInputStream())
+                    val output = socket.getOutputStream()
+                    output.write(byteArrayOf(5, 1, 0))
+                    assertEquals(5, input.readUnsignedByte())
+                    assertEquals(0, input.readUnsignedByte())
+                    output.write(byteArrayOf(5, 1, 0, 1, 192.toByte(), 0, 2, 1, 1, 187.toByte()))
+                    val reply = ByteArray(10)
+                    input.readFully(reply)
+                    assertEquals(0, reply[1].toInt())
+                    output.write("traffic".toByteArray())
+                    val echoed = ByteArray(7)
+                    input.readFully(echoed)
+                    assertEquals("traffic", echoed.toString(Charsets.UTF_8))
+                }
+                peer.get(5, TimeUnit.SECONDS)
+            } finally {
+                session.close()
+            }
+            assertFalse(process.isAlive)
+            assertTrue(Files.list(workingRoot()).use { it.findAny().isEmpty })
+        }
+    }
+
+    private fun serveSocksGreeting(listener: ServerSocket) {
+        listener.accept().use { socket ->
+            socket.soTimeout = 5_000
+            val input = DataInputStream(socket.getInputStream())
+            check(input.readUnsignedByte() == 5 && input.readUnsignedByte() == 1 && input.readUnsignedByte() == 0)
+            socket.getOutputStream().write(byteArrayOf(5, 0))
+        }
+    }
+
+    private fun serveSocksTraffic(listener: ServerSocket) {
+        listener.accept().use { socket ->
+            socket.soTimeout = 5_000
+            val input = DataInputStream(socket.getInputStream())
+            val output = socket.getOutputStream()
+            check(input.readUnsignedByte() == 5 && input.readUnsignedByte() == 1 && input.readUnsignedByte() == 0)
+            output.write(byteArrayOf(5, 0))
+            val request = ByteArray(10)
+            input.readFully(request)
+            check(request.contentEquals(byteArrayOf(5, 1, 0, 1, 192.toByte(), 0, 2, 1, 1, 187.toByte())))
+            output.write(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 0))
+            val payload = ByteArray(7)
+            input.readFully(payload)
+            output.write(payload)
+        }
+    }
 
     @Test
     fun `startup failure stops process and removes session files`() {
@@ -64,7 +145,10 @@ class OperaDesktopEngineLifecycleTest {
         val engine = engine(fakeRuntime(process, socksReady = { true }))
         val session = engine.start("""{"serverAddress":"vpn.example,198.51.100.8:443"}""")
 
-        assertTrue(Files.list(workingRoot()).use { it.count() >= 2 })
+        val hasCsv = Files.walk(workingRoot()).use { paths ->
+            paths.anyMatch { it.fileName.toString().endsWith(".csv") }
+        }
+        assertTrue(hasCsv)
         session.close()
 
         assertFalse(process.isAlive)
@@ -149,6 +233,7 @@ class OperaDesktopEngineLifecycleTest {
         assertTrue(arguments.contains("-bootstrap-dns"))
         assertTrue(arguments.contains("https://example.com/"))
         val csvPath = Path.of(arguments[arguments.indexOf("-discover-csv") + 1])
+        assertEquals(workingRoot(), csvPath.parent.parent)
         assertEquals(
             "country_code,host,ip_address,port\nAS,vpn.example,198.51.100.8,443\n",
             Files.readString(csvPath),
