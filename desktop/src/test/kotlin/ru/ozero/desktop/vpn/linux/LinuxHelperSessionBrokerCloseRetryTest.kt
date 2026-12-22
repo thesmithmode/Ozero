@@ -48,10 +48,10 @@ class LinuxHelperSessionBrokerCloseRetryTest {
     }
 
     @Test
-    fun `launch completing after close timeout closes its input without signaling`() {
+    fun `late launch after close timeout terminates once without submitting a lease`() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val process = FakeBrokerProcess()
+        val process = FakeBrokerProcess(stayAliveOnClose = true)
         val failure = AtomicReference<Throwable?>()
         val client = LinuxHelperSessionBrokerClient(
             launchBroker = {
@@ -78,9 +78,12 @@ class LinuxHelperSessionBrokerCloseRetryTest {
             release.countDown()
             start.join(2_000)
             assertFalse(start.isAlive)
-            assertTrue(failure.get() is LinuxHelperBrokerException)
+            assertTrue((failure.get() as? LinuxHelperBrokerException)?.helperDidNotRun == true)
+            assertFalse(process.isAlive)
             client.close()
-            assertEquals(0, process.destroyCalls.get())
+            client.close()
+            assertEquals(1, process.destroyCalls.get())
+            assertEquals(0, process.requestCount.get())
         } finally {
             release.countDown()
             process.destroy()

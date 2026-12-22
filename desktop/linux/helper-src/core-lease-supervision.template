@@ -64,22 +64,11 @@ def create_bydpi_lease(lease_id, uid, gid, request):
         state["startTicks"] = start_ticks
         write_state(state)
         return process, start_ticks
-    except HelperError:
-        if process is not None:
-            terminate_started_process(process)
-        try:
-            remove_state(lease_id)
-        except HelperError:
-            pass
+    except BaseException as failure:
+        rollback_child_launch(state, process)
+        if isinstance(failure, (OSError, subprocess.SubprocessError)):
+            raise HelperError("The packaged ByeDPI runtime could not be started") from None
         raise
-    except (OSError, subprocess.SubprocessError):
-        if process is not None:
-            terminate_started_process(process)
-        try:
-            remove_state(lease_id)
-        except HelperError:
-            pass
-        raise HelperError("The packaged ByeDPI runtime could not be started") from None
 
 
 def create_hev_lease(lease_id, uid, gid, request):
@@ -146,30 +135,31 @@ def create_hev_lease(lease_id, uid, gid, request):
         state["startTicks"] = start_ticks
         write_state(state)
         return process, start_ticks
-    except HelperError:
-        if process is not None:
-            terminate_started_process(process)
-        try:
-            remove_hev_config(lease_id, uid)
-        except HelperError:
-            pass
-        try:
-            remove_state(lease_id)
-        except HelperError:
-            pass
+    except BaseException as failure:
+        rollback_child_launch(state, process)
+        if isinstance(failure, (OSError, subprocess.SubprocessError)):
+            raise HelperError("The pinned HEV runtime could not be started") from None
         raise
-    except (OSError, subprocess.SubprocessError):
-        if process is not None:
+
+
+def rollback_child_launch(state, process):
+    # The caller still holds lease_lock. Do not re-enter it via stop_owned_lease.
+    lease_id = state["uuid"]
+    if process is not None:
+        try:
             terminate_started_process(process)
-        try:
-            remove_hev_config(lease_id, uid)
         except HelperError:
-            pass
-        try:
-            remove_state(lease_id)
-        except HelperError:
-            pass
-        raise HelperError("The pinned HEV runtime could not be started") from None
+            ticks = state["startTicks"]
+            if ticks is None:
+                ticks = proc_start_ticks(process.pid)
+            state.update(pid=process.pid, startTicks=ticks, phase="untracked" if ticks is None else "failed")
+            with FAILED_START_CLEANUPS_LOCK:
+                FAILED_START_CLEANUPS[lease_id] = (state["uid"], state["mode"], process, ticks)
+            write_state(state)
+            raise
+    if state["mode"] == "hev":
+        remove_hev_config(lease_id, state["uid"])
+    remove_state(lease_id)
 
 
 def terminate_started_process(process):
@@ -177,15 +167,14 @@ def terminate_started_process(process):
         return
     try:
         process.terminate()
-        process.wait(timeout=HEV_STOP_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired:
-        process.kill()
         try:
             process.wait(timeout=HEV_STOP_TIMEOUT_SECONDS)
         except subprocess.TimeoutExpired:
-            pass
-    except OSError:
-        pass
+            process.kill()
+            process.wait(timeout=HEV_STOP_TIMEOUT_SECONDS)
+    except (OSError, subprocess.TimeoutExpired):
+        if process.poll() is None:
+            raise HelperError("The tunnel process did not stop") from None
 
 
 def active_interface(interface_name):
@@ -209,7 +198,7 @@ def active_interface(interface_name):
 def terminate_started_child(process, start_ticks):
     if process.poll() is not None:
         return
-    if proc_start_ticks(process.pid) != start_ticks:
+    if start_ticks is not None and proc_start_ticks(process.pid) != start_ticks:
         if process.poll() is not None:
             return
         raise HelperError("The tunnel process identity changed during cleanup")
@@ -230,6 +219,22 @@ def stop_lease(lease_id, uid, started_process=None, started_mode=None, start_tic
         if started_process is not None:
             terminate_started_child(started_process, start_ticks)
         raise HelperError("The route lease belongs to another user")
+    # A failed first write may leave only the original starting record.
+    # Only the broker holding the exact Popen can retry without a start time.
+    if state["mode"] in {"hev", "byedpi"} and (
+        state.get("phase") == "untracked"
+        or (started_process is not None and state.get("phase") == "starting" and state["pid"] is None)
+    ):
+        if started_process is None:
+            terminate_owned_process(state)
+        else:
+            if started_mode != state["mode"] or state["pid"] not in (None, started_process.pid):
+                raise HelperError("The route lease identity changed during cleanup")
+            terminate_started_child(started_process, start_ticks)
+        if state["mode"] == "hev":
+            remove_hev_config(lease_id, uid)
+        remove_state(lease_id)
+        return
     if started_process is not None and (
         state["mode"] != started_mode
         or state["pid"] != started_process.pid

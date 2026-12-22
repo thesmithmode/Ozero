@@ -253,7 +253,7 @@ def validate_hev_state(value, lease_id):
         or type(value["uid"]) is not int
         or value["uid"] <= 0
         or value["mode"] != "hev"
-        or value["phase"] not in {"starting", "active", "failed", "stopping"}
+        or value["phase"] not in {"starting", "active", "failed", "stopping", "untracked"}
     ):
         raise HelperError("The HEV lease state is invalid")
     interface_name = validate_interface_name(value["interfaceName"])
@@ -265,7 +265,10 @@ def validate_hev_state(value, lease_id):
         raise HelperError("The HEV lease state is invalid")
     if start_ticks is not None and (type(start_ticks) is not int or start_ticks < 0):
         raise HelperError("The HEV lease state is invalid")
-    if (pid is None) != (start_ticks is None):
+    if value["phase"] == "untracked":
+        if pid is None or start_ticks is not None:
+            raise HelperError("An untracked lease must contain only the child PID")
+    elif (pid is None) != (start_ticks is None):
         raise HelperError("The HEV lease state is invalid")
     if value["phase"] in {"active", "failed"} and pid is None:
         raise HelperError("The HEV lease state is invalid")
@@ -389,7 +392,7 @@ def validate_bydpi_state(value, lease_id):
         or type(value["uid"]) is not int
         or value["uid"] <= 0
         or value["mode"] != "byedpi"
-        or value["phase"] not in {"starting", "active", "failed", "stopping"}
+        or value["phase"] not in {"starting", "active", "failed", "stopping", "untracked"}
         or type(value["listenPort"]) is not int
         or not 1024 <= value["listenPort"] <= 65535
     ):
@@ -400,7 +403,10 @@ def validate_bydpi_state(value, lease_id):
         raise HelperError("The ByeDPI lease state is invalid")
     if start_ticks is not None and (type(start_ticks) is not int or start_ticks < 0):
         raise HelperError("The ByeDPI lease state is invalid")
-    if (pid is None) != (start_ticks is None):
+    if value["phase"] == "untracked":
+        if pid is None or start_ticks is not None:
+            raise HelperError("An untracked lease must contain only the child PID")
+    elif (pid is None) != (start_ticks is None):
         raise HelperError("The ByeDPI lease state is invalid")
     if value["phase"] in {"active", "failed"} and pid is None:
         raise HelperError("The ByeDPI lease state is invalid")

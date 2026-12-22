@@ -7,6 +7,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class WindowsEgressRecoveryRecordTest {
@@ -43,11 +44,12 @@ class WindowsEgressRecoveryRecordTest {
             routes = listOf(WindowsEgressGuard.OwnedRoute("0.0.0.0/0", 12, "2001:db8::1", 25)),
         )
 
-        assertThrows(IllegalArgumentException::class.java) {
+        val failure = assertThrows(WindowsEgressGuardException::class.java) {
             WindowsEgressGuard.RecoveryRecord.decode(
                 WindowsEgressGuard.RECOVERY_PREFIX + record.encode(),
             )
         }
+        assertTrue(failure.cause is IllegalArgumentException)
     }
 
     @Test
@@ -69,26 +71,26 @@ class WindowsEgressRecoveryRecordTest {
     fun `recovery marker rejects malformed ownership metadata before route recovery`() {
         val owner = "34f3cfb4-10aa-4024-b1c3-41a2b3604e11"
         val invalidDocuments = listOf(
-            WindowsEgressGuardException::class.java to document(version = 2, owner = owner),
-            WindowsEgressGuardException::class.java to document(owner = "not-a-uuid"),
-            WindowsEgressGuardException::class.java to document(
+            document(version = 2, owner = owner),
+            document(owner = "not-a-uuid"),
+            document(
                 filters = listOf(
                     WindowsEgressGuard.MARKER_FILTER_KEY,
                     WindowsEgressGuard.MARKER_FILTER_KEY,
                 ),
             ),
-            IllegalArgumentException::class.java to document(
+            document(
                 routes = listOf(route("10.0.0.1/24", 2, "10.0.0.1", 1)),
             ),
-            IllegalArgumentException::class.java to document(
+            document(
                 routes = listOf(route("10.0.0.0/24", 0, "10.0.0.1", 1)),
             ),
         )
 
-        invalidDocuments.forEach { (exceptionType, document) ->
+        invalidDocuments.forEach { document ->
             val encoded = Base64.getUrlEncoder().withoutPadding()
                 .encodeToString(document.toByteArray(StandardCharsets.UTF_8))
-            assertThrows(exceptionType) {
+            assertThrows(WindowsEgressGuardException::class.java) {
                 WindowsEgressGuard.RecoveryRecord.decode(WindowsEgressGuard.RECOVERY_PREFIX + encoded)
             }
         }

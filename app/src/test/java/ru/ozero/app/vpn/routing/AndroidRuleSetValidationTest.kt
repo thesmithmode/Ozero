@@ -108,6 +108,10 @@ class AndroidRuleSetValidationTest {
     @Test
     fun `rejects malformed item lengths modes addresses and flags`() {
         val invalid = listOf(
+            octets(1, 2), // Unknown rule type.
+            itemPayload(8, octets(1, 3, 47, 58, 49)), // Non-digit below ASCII zero.
+            itemPayload(1, octets(1, 128, 128, 128, 128, 1)), // Length exceeds the remaining decode budget.
+            itemPayload(1, octets(1, 129, 128, 128, 128, 1)), // Length exceeds the absolute decode budget.
             octets(1, 1, 2, 1, 0, 255, 0, 0), // Invalid logical mode.
             octets(1, 1, 0, 0, 0), // Empty logical rule.
             octets(1, 0, 255, 2), // Invalid invert flag.

@@ -33,6 +33,6 @@ class AndroidRoutingPolicyPresentationTest {
                 "процессов: 1, UID: 1, протоколов: 1",
             routingGroupSourceSummary(group),
         )
-        assertEquals("пусто", routingGroupSourceSummary(group.copy(sources = RoutingGroupSources())))
+        assertEquals("пусто", routingGroupSourceSummary(group.copy(enabled = false, sources = RoutingGroupSources())))
     }
 }

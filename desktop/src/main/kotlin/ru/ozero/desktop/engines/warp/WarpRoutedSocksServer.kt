@@ -113,12 +113,14 @@ internal class WarpRoutedSocksServer(
             startedServer.reuseAddress = false
             startedServer.soTimeout = ROUTE_POLL_TIMEOUT_MS
             startedServer.bind(InetSocketAddress(LOOPBACK, 0), MAX_CLIENTS)
+            // An immediate accept failure can close the socket and invalidate its port.
+            val boundEndpoint = endpoint(startedServer.localPort)
             listener = startedServer
             acceptor = Thread({ accept(startedServer) }, "ozero-warp-routed-socks").apply {
                 isDaemon = true
                 start()
             }
-            return endpoint(startedServer.localPort)
+            return boundEndpoint
         } catch (failure: Throwable) {
             listener = null
             server?.let { runCatching { it.close() }.onFailure(failure::addSuppressed) }

@@ -200,7 +200,8 @@ $f.status = 'Running'
 $f.stopError = $true
 Expect-Error 'Stop request failed' { & $update $pin $hash }
 if (!$f.paths.Ozero -or $f.paths['Ozero.update-backup']) { throw 'Failed stop changed the installed version' }
-if (($f.log -join ',') -match 'move Ozero|restart') { throw 'Failed stop changed the service' }
+Check-Log 'stop,remove Ozero\.update-staged$'
+if ($f.log -match '^(move |restart$)') { throw 'Failed stop changed the service' }
 
 Reset-Fixture
 $f = $global:ozFake

@@ -32,7 +32,12 @@ internal class RemoteRuleSetsEditorDesktopTest {
     @Test
     fun `remote list form validates edits selection and removal`() = runComposeUiTest {
         var draft by mutableStateOf(
-            RoutingGroupDraft(RoutingGroup("group", "Group", true, RoutingGroupAction.Block, RoutingGroupSources()))
+            RoutingGroupDraft(
+                RoutingGroup(
+                    "group", "Group", true, RoutingGroupAction.Block,
+                    RoutingGroupSources(domains = listOf("example.org")),
+                ),
+            ),
         )
         var form by mutableStateOf<RemoteRuleSetForm?>(null)
         setContent {
@@ -65,6 +70,10 @@ internal class RemoteRuleSetsEditorDesktopTest {
             assertEquals(setOf("renamed"), draft.remoteRuleSetIds)
         }
         onNodeWithText("Удалить").performScrollTo().performClick()
-        runOnIdle { assertTrue(draft.remoteRuleSets.isEmpty()) }
+        runOnIdle {
+            assertTrue(draft.remoteRuleSets.isEmpty())
+            assertTrue(draft.remoteRuleSetIds.isEmpty())
+            assertEquals("example.org", draft.domains)
+        }
     }
 }

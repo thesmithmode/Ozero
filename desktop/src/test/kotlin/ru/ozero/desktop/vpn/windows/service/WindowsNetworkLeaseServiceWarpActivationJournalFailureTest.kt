@@ -109,7 +109,8 @@ class WindowsNetworkLeaseServiceWarpActivationJournalFailureTest {
             interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,
             fwmark = null,
             tunnelRoutes = emptyList(),
-            bypassRoutes = emptyList(),
+            bypassRoutes = listOf("192.0.2.1/32"),
+            egressOnly = true,
         )
         val journal = object : WindowsNetworkLeaseJournal {
             override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) = error("no routes")

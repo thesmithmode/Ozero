@@ -73,7 +73,8 @@ class WarpRoutedSocksListenerTest {
             }
         }
         WarpRoutedSocksServer({ true }, warpTargetSocketConnector = route).use { server ->
-            server.start { listener }
+            val endpoint = server.start { listener }
+            assertTrue(endpoint.port in 1..65_535)
             assertTrue(route.released.await(3, TimeUnit.SECONDS))
             assertTrue(peer.isClosed)
             assertTrue(listener.isClosed)

@@ -22,6 +22,14 @@ class RoutingConfigCodecBoundaryTest {
     private val config = RoutingConfig(groups = listOf(group))
 
     @Test
+    fun `selector parsing distinguishes host punctuation and keeps the first equal IPv6 zero run`() {
+        assertEquals(true, RoutingHostname.isValidAscii("a-b.example"))
+        assertEquals(false, RoutingHostname.isValidAscii("a_b.example"))
+        assertEquals("2001::1:0:0:2:3", RoutingAddresses.ip("2001:0:0:1:0:0:2:3").literal)
+        assertThrows(IllegalArgumentException::class.java) { RoutingAddresses.ip("192..2.1") }
+    }
+
+    @Test
     fun `rejects unknown fields versions and mistyped values`() {
         val source = RoutingConfigCodec.toJson(config)
         assertEquals(config, RoutingConfigCodec.fromJson(source))

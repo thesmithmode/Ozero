@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class WindowsWfpOrphanRecoveryInterruptionTest {
@@ -118,9 +119,10 @@ class WindowsWfpOrphanRecoveryInterruptionTest {
     @Test
     fun `single invalid metric rejects the entire marker before the first route callback`() {
         stage(listOf(routes.first().copy(routeMetric = -1), routes.last()))
-        assertThrows(IllegalArgumentException::class.java) {
+        val failure = assertThrows(WindowsEgressGuardException::class.java) {
             recover { throw AssertionError("Unexpected route change") }
         }
+        assertTrue(failure.cause is IllegalArgumentException)
         assertEquals(listOf("FwpmEngineOpen0", "FwpmFilterGetByKey0", "FwpmFreeMemory0", "FwpmEngineClose0"), calls)
     }
 }
