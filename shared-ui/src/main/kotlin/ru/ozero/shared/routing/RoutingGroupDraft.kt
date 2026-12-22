@@ -18,6 +18,7 @@ data class RoutingGroupDraft(
     val engineId: String? = original.action.engineId,
     val dnsMode: RoutingDnsMode = original.dnsMode,
     val ruleSets: Set<String> = original.sources.ruleSets.toSet(),
+    val remoteRuleSetIds: Set<String> = original.sources.remoteRuleSets.map { it.id }.toSet(),
     val domains: String = original.sources.domains.joinToString("\n"),
     val domainSuffixes: String = original.sources.domainSuffixes.joinToString("\n"),
     val domainKeywords: String = original.sources.domainKeywords.joinToString("\n"),
@@ -44,6 +45,7 @@ data class RoutingGroupDraft(
         val sources = original.sources.copy(
             ruleSets = original.sources.ruleSets.filter { it in ruleSets } +
                 (ruleSets - original.sources.ruleSets.toSet()).sorted(),
+            remoteRuleSets = original.sources.remoteRuleSets.filter { it.id in remoteRuleSetIds },
             domains = canonical(domains, "домен", RoutingConfigCodec::canonicalDomain),
             domainSuffixes = canonical(
                 domainSuffixes,

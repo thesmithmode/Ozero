@@ -126,6 +126,12 @@ fun RoutingGroupEditor(
     Card(modifier = Modifier.fillMaxWidth().testTag(tags.editor)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
+            if (draft.original.matchAll) {
+                Text(
+                    "Для этой группы должны совпасть все виды условий.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             OutlinedTextField(
                 value = draft.name,
                 onValueChange = { onDraftChange(draft.copy(name = it)) },
@@ -180,6 +186,7 @@ fun RoutingGroupEditor(
             if (matches.size > shown.size) {
                 Text("Ещё ${matches.size - shown.size} — уточните поиск", style = MaterialTheme.typography.bodySmall)
             }
+            ImportedRuleSets(draft, onDraftChange)
             RoutingListField("Домены (точное совпадение)", draft.domains) {
                 onDraftChange(draft.copy(domains = it))
             }
@@ -232,6 +239,28 @@ fun RoutingGroupEditor(
                 Button(onClick = onSave) { Text("Сохранить") }
                 TextButton(onClick = onCancel) { Text("Отмена") }
             }
+        }
+    }
+}
+
+@Composable
+private fun ImportedRuleSets(draft: RoutingGroupDraft, onDraftChange: (RoutingGroupDraft) -> Unit) {
+    if (draft.original.sources.remoteRuleSets.isEmpty()) return
+    Text("Импортированные внешние списки")
+    draft.original.sources.remoteRuleSets.forEach { ruleSet ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(
+                checked = ruleSet.id in draft.remoteRuleSetIds,
+                onCheckedChange = { checked ->
+                    val ids = if (checked) {
+                        draft.remoteRuleSetIds + ruleSet.id
+                    } else {
+                        draft.remoteRuleSetIds - ruleSet.id
+                    }
+                    onDraftChange(draft.copy(remoteRuleSetIds = ids))
+                },
+            )
+            Text("${ruleSet.id} · ${ruleSet.kind.name}")
         }
     }
 }

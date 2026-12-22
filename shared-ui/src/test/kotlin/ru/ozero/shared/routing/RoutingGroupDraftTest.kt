@@ -46,6 +46,9 @@ class RoutingGroupDraftTest {
         assertEquals(listOf("quic", "tls"), edited.sources.protocols)
         assertEquals(listOf(remote), edited.sources.remoteRuleSets)
         assertTrue(edited.matchAll)
+        val withoutRemote = RoutingGroupDraft(original).copy(remoteRuleSetIds = emptySet()).toGroup()
+        assertTrue(withoutRemote.sources.remoteRuleSets.isEmpty())
+        assertEquals(original.sources.networks, withoutRemote.sources.networks)
         val config = RoutingConfig(groups = listOf(edited), dnsProvider = DnsProvider.QUAD9)
         assertEquals(config, RoutingConfigCodec.fromJson(RoutingConfigCodec.toJson(config)))
     }

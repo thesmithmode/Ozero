@@ -183,7 +183,15 @@ internal fun AndroidRoutingPolicyScreen(
         AlertDialog(
             onDismissRequest = { preset = null },
             title = { Text("Заменить группы правил?") },
-            text = { Text("Текущие группы будут заменены выбранным набором. DNS сохранится.") },
+            text = {
+                Text(
+                    if (selected == "russia") {
+                        "Группы будут заменены. Трафик вне групп пойдёт напрямую. DNS сохранится."
+                    } else {
+                        "Группы будут удалены. Трафик пойдёт через VPN. DNS сохранится."
+                    },
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     if (config != null && enabled) {
