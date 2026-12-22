@@ -3,6 +3,7 @@ import importlib.util
 import io
 from pathlib import Path
 import signal
+import subprocess
 import unittest
 from unittest import mock
 
@@ -15,6 +16,20 @@ loader.exec_module(helper)
 
 
 class HelperProcessCleanupTest(unittest.TestCase):
+    def test_managed_child_is_reaped_after_stopping_its_owned_lease(self):
+        process = mock.Mock()
+        with mock.patch.object(helper, "stop_owned_lease") as stop:
+            helper.stop_managed_child_lease("lease", 1000, process, "byedpi", 42)
+        stop.assert_called_once_with("lease", 1000, process, "byedpi", 42)
+        process.wait.assert_called_once_with(timeout=helper.HEV_STOP_TIMEOUT_SECONDS)
+
+    def test_managed_child_reaping_timeout_keeps_cleanup_retryable(self):
+        process = mock.Mock()
+        process.wait.side_effect = subprocess.TimeoutExpired("child", 1)
+        with mock.patch.object(helper, "stop_owned_lease"), \
+                self.assertRaisesRegex(helper.HelperError, "did not stop"):
+            helper.stop_managed_child_lease("lease", 1000, process, "byedpi", 42)
+
     def test_recovery_stops_remaining_leases_until_the_state_directory_is_empty(self):
         state = {"uid": 1000}
         with mock.patch.object(helper, "lease_files", side_effect=[["lease-a"], [], []]), \

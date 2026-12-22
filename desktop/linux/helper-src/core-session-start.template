@@ -93,6 +93,15 @@ def stop_owned_lease(lease_id, uid, started_process=None, started_mode=None, sta
                 rollback_tgwss_underlay_routes(remaining)
 
 
+def stop_managed_child_lease(lease_id, uid, process, mode, start_ticks):
+    stop_owned_lease(lease_id, uid, process, mode, start_ticks)
+    # pidfd readiness confirms exit, but the broker must also reap its own child.
+    try:
+        process.wait(timeout=HEV_STOP_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        raise HelperError("The tunnel process did not stop") from None
+
+
 def cleanup_failed_managed_start(lease_id, uid, mode, process, start_ticks):
     identity = (uid, mode, process, start_ticks)
     with FAILED_START_CLEANUPS_LOCK:
@@ -551,7 +560,7 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
             raise
         return SessionBrokerLease(
             {"ready": ready, "pid": process.pid},
-            cleanup,
+            lambda: stop_managed_child_lease(lease_id, uid, process, mode, start_ticks),
             monitor_managed_process(lease_id, uid, process, mode),
         )
     if mode == "hev":

@@ -177,10 +177,14 @@ def exercise(uid):
                 check_https(port)
                 verify_listener()
         finally:
-            with stage("stop-cleanup"):
-                deb.stop_lease_twice(broker, lease)
+            with stage("stop-request"):
+                require(broker.request("stop", lease, None).get("ok") is True)
+                require(broker.request("stop", lease, None).get("ok") is True)
+            with stage("stop-process"):
                 require(helper["proc_start_ticks"](pid) != ticks)
+            with stage("stop-listener"):
                 require(helper["bydpi_listener_state"](pid, ticks, port) == "absent")
+            with stage("stop-lease"):
                 require(helper["read_state"](lease) is None)
 
 
