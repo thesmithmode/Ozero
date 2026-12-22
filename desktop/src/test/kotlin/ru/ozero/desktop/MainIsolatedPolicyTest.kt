@@ -36,7 +36,6 @@ import ru.ozero.desktop.engines.fptn.FptnRunnerSession
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.desktopPolicyRuntimeFakeRunner
 import ru.ozero.desktop.settings.DesktopPreferencesStore
-import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopSessionStatus
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
@@ -52,7 +51,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         saveLocalFptnToken()
         val traffic = DesktopTrafficStatsStore()
         val events = CopyOnWriteArrayList<String>()
-        val policy = DesktopRoutingPolicyStore()
+        val policy = desktopPolicyTestStore()
         val runtime = DesktopPolicyRuntime(policy) { desktopPolicyRuntimeFakeRunner(home.resolve("policy"), events) }
         val fptn = offlineFptn(events)
         val calls = AtomicInteger()
@@ -163,7 +162,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         saveLocalFptnToken()
         DesktopPreferencesStore().save(DesktopUserPreferences(engineAutoPriority = listOf("FPTN")))
         val events = CopyOnWriteArrayList<String>()
-        val policy = DesktopRoutingPolicyStore()
+        val policy = desktopPolicyTestStore()
         val runtime = DesktopPolicyRuntime(policy) { desktopPolicyRuntimeFakeRunner(home.resolve("policy"), events) }
         val fptn = offlineFptn(events)
         val probes = AtomicInteger()

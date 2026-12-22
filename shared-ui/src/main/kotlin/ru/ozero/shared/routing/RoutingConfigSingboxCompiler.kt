@@ -113,14 +113,11 @@ object RoutingConfigSingboxCompiler {
         // (including IP rule-sets) so those predicates can inspect real addresses.
         val hasIpSelectors = compiledGroups.any { group ->
             group.predicates.any { (key, values) ->
-                key == "ip_cidr" ||
-                    (
-                        key == "rule_set" &&
-                            (0 until values.length()).any { index ->
-                                val tag = values.getString(index)
-                                ruleSetKinds[tag] == RuleSetKind.IP || tag.startsWith("remote-")
-                            }
-                    )
+                val isIpRuleSet = key == "rule_set" && (0 until values.length()).any { index ->
+                    val tag = values.getString(index)
+                    ruleSetKinds[tag] == RuleSetKind.IP || tag.startsWith("remote-")
+                }
+                key == "ip_cidr" || isIpRuleSet
             }
         }
         val needsIpResolution = !android && ((config.privateDirect && directAllowed) || hasIpSelectors)
@@ -231,7 +228,9 @@ object RoutingConfigSingboxCompiler {
         val rules = predicates.filterNot { it in portFields }
             .map { (key, value) -> JSONObject().put(key, value) }.toMutableList()
         if (portFields.isNotEmpty()) {
-            rules += JSONObject().apply { portFields.forEach { (key, value) -> put(key, value) } }
+            rules += JSONObject().apply {
+                portFields.forEach { (key, value) -> put(key, value) }
+            }
         }
         return if (rules.size == 1) {
             rules.single()

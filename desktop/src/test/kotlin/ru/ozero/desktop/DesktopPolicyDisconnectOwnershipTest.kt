@@ -15,7 +15,6 @@ import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntimeTestTarget
 import ru.ozero.desktop.engines.singbox.desktopPolicyRuntimeFakeRunner
-import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -28,7 +27,7 @@ class DesktopPolicyDisconnectOwnershipTest {
     private val events = CopyOnWriteArrayList<String>()
 
     private fun runtime() = DesktopPolicyRuntime(
-        policyStore = DesktopRoutingPolicyStore(directory.resolve("policy.json")),
+        policyStore = desktopPolicyTestStore(directory.resolve("policy.json")),
         runnerFactory = { desktopPolicyRuntimeFakeRunner(directory, events) },
     )
 

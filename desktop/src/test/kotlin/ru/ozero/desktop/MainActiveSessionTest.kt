@@ -19,7 +19,6 @@ import ru.ozero.desktop.engines.singbox.desktopPolicyRuntimeFakeRunner
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopRuntimeSession
-import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
@@ -58,7 +57,7 @@ internal class MainActiveSessionTest : MainOrchestrationFixture() {
     @ValueSource(strings = ["masque", "warp", "urnetwork", "fptn", "byedpi-singbox"])
     fun `disconnect releases classifier routes and the selected target exactly once`(engine: String) {
         val events = CopyOnWriteArrayList<String>()
-        val runtime = DesktopPolicyRuntime(DesktopRoutingPolicyStore()) { desktopPolicyRuntimeFakeRunner(home, events) }
+        val runtime = DesktopPolicyRuntime(desktopPolicyTestStore()) { desktopPolicyRuntimeFakeRunner(home, events) }
         val target = DesktopPolicyRuntimeTestTarget(engine, 24001, events)
         val fixture = DesktopAppTestFixture(home, policyRuntime = runtime)
         val outcome = runtime.startTargets(listOf(target), false).get(5, TimeUnit.SECONDS)

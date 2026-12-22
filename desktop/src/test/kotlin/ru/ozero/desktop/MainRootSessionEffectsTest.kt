@@ -17,7 +17,6 @@ import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntimeTestTarget
 import ru.ozero.desktop.engines.singbox.desktopPolicyRuntimeFakeRunner
-import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 
 @OptIn(ExperimentalTestApi::class, InternalComposeApi::class)
@@ -26,7 +25,7 @@ internal class MainRootSessionEffectsTest : MainOrchestrationFixture() {
     @ValueSource(strings = ["warp", "ByEdPi"])
     fun `metadata follows the chain owner and is released on external shutdown`(owner: String) {
         val events = CopyOnWriteArrayList<String>()
-        val policy = DesktopRoutingPolicyStore()
+        val policy = desktopPolicyTestStore()
         val runtime = DesktopPolicyRuntime(policy) { desktopPolicyRuntimeFakeRunner(home, events) }
         val target = DesktopPolicyRuntimeTestTarget("byedpi-singbox", 24001, events)
         val lookup = Job()

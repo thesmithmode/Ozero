@@ -258,7 +258,7 @@ internal class WarpRoutedSocksServer(
         request: SocksRequest,
     ) {
         if (warpTargetSocketConnector != null && request.address.first().toInt() == SOCKS_DOMAIN) {
-            // Scoped routes cannot carry the separate DNS-over-HTTPS connection.
+            // Scoped routes accept resolved addresses only.
             reply(output, SOCKS_ADDRESS_UNSUPPORTED)
             return
         }

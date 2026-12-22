@@ -11,7 +11,6 @@ import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
-import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopTrafficSessionPhase
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -80,7 +79,7 @@ class MainPrivateHelpersTest {
         )
 
         cases.forEach { options ->
-            val runtime = DesktopPolicyRuntime(DesktopRoutingPolicyStore())
+            val runtime = DesktopPolicyRuntime(desktopPolicyTestStore())
             try {
                 val outcome = invokeChainSetup(profile, runtime, options)
                 assertTrue(outcome is DesktopEngineStartOutcome.Failed, options.toString())

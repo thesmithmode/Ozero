@@ -147,11 +147,22 @@ def inside_namespace():
             finally:
                 warp_socket.close()
 
-            denied_socket, denied_result = connect_marked(helper.TGWSS_FWMARK, "1.1.1.1")
+            dns_socket, dns_result = connect_marked(helper.TGWSS_FWMARK, "1.1.1.1")
+            try:
+                if dns_result not in (0, errno.EINPROGRESS):
+                    raise RuntimeError("The pinned DNS mark-439 connection failed")
+                if not receive_ipv4_packet(warp_tun, "1.1.1.1"):
+                    raise RuntimeError("The pinned DNS packet did not use the WARP TUN")
+                if receive_ipv4_packet(policy_tun, "1.1.1.1", timeout=0.1):
+                    raise RuntimeError("The pinned DNS packet leaked into the policy TUN")
+            finally:
+                dns_socket.close()
+
+            denied_socket, denied_result = connect_marked(helper.TGWSS_FWMARK, "8.8.8.8")
             try:
                 if denied_result not in {errno.ENETUNREACH, errno.EHOSTUNREACH}:
                     raise RuntimeError("A non-Telegram mark-439 target did not fail closed")
-                if receive_ipv4_packet(warp_tun, "1.1.1.1", timeout=0.1):
+                if receive_ipv4_packet(warp_tun, "8.8.8.8", timeout=0.1):
                     raise RuntimeError("A denied target packet reached the WARP TUN")
             finally:
                 denied_socket.close()

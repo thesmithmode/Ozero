@@ -4,14 +4,15 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.InetSocketAddress
 import java.net.Socket
-import javax.net.SocketFactory
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import javax.net.SocketFactory
 import org.json.JSONObject
 import ru.ozero.desktop.engines.tgwss.TelegramDestination
 import ru.ozero.desktop.engines.tgwss.TelegramUnderlaySocketFactory
+import ru.ozero.desktop.engines.tgwss.isTelegramWssWarpDnsTarget
 
 private fun InputStream.readExact(size: Int): ByteArray {
     val result = ByteArray(size)
@@ -103,24 +104,34 @@ class LinuxTelegramUnderlayRelay internal constructor(
             require(secret.size == TOKEN_SIZE)
         }
 
-        fun socketFactory(): SocketFactory = TelegramUnderlaySocketFactory(::connectTelegram)
+        fun socketFactory(): SocketFactory = TelegramUnderlaySocketFactory { target, timeout ->
+            connectTelegram(target, timeout)
+        }
 
         internal fun connectWarpTarget(target: InetSocketAddress, timeoutMillis: Int): Socket {
             val address = target.address
                 ?: throw IOException("WARP Telegram target must be resolved")
             if (address !is java.net.Inet4Address ||
                 target.port != TELEGRAM_WSS_PORT ||
-                TelegramDestination.resolve(address.hostAddress.substringBefore('%'), target.port) == null
+                (TelegramDestination.resolve(address.hostAddress.substringBefore('%'), target.port) == null &&
+                    !isTelegramWssWarpDnsTarget(target))
             ) {
-                throw IOException("WARP socket connector only permits allowlisted Telegram IPv4 TCP/443")
+                throw IOException("WARP socket connector only permits allowlisted IPv4 TCP/443")
             }
-            return connectTelegram(target, timeoutMillis)
+            return connectTelegram(target, timeoutMillis, warpEgress = true)
         }
 
-        private fun connectTelegram(destination: InetSocketAddress, timeoutMillis: Int): Socket {
+        private fun connectTelegram(
+            destination: InetSocketAddress,
+            timeoutMillis: Int,
+            warpEgress: Boolean = false,
+        ): Socket {
             val address = destination.address
                 ?: throw IOException("TGWSS underlay requires an already resolved destination")
-            require(TelegramDestination.resolve(address.hostAddress, destination.port) != null) {
+            require(
+                TelegramDestination.resolve(address.hostAddress, destination.port) != null ||
+                    (warpEgress && isTelegramWssWarpDnsTarget(destination)),
+            ) {
                 "TGWSS underlay destination is not an allowed Telegram endpoint"
             }
             check(!closeRequested) { "Linux TGWSS underlay relay is closed" }

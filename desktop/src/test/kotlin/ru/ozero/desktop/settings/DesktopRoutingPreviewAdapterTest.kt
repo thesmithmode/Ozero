@@ -25,10 +25,12 @@ class DesktopRoutingPreviewAdapterTest {
 
     private val calls = mutableListOf<Pair<String, String>>()
     private val checker = DesktopRoutingValueChecker(files) { block ->
-        block(RuleSetDomainMatcher { path, domain ->
-            calls += path to domain
-            domain == "telegram.org"
-        })
+        block(
+            RuleSetDomainMatcher { path, domain ->
+                calls += path to domain
+                domain == "telegram.org"
+            },
+        )
     }
 
     @Test
@@ -79,8 +81,10 @@ class DesktopRoutingPreviewAdapterTest {
             block(RuleSetDomainMatcher { _, _ -> error("Invalid rule-set") })
         }
         val local = group.copy(sources = RoutingGroupSources(ruleSets = listOf("geosite:telegram")))
-        assertTrue(desktopRoutingPreviewMessage(config.copy(groups = listOf(local)), "example.org", failing)
-            .contains("не определён"))
+        assertTrue(
+            desktopRoutingPreviewMessage(config.copy(groups = listOf(local)), "example.org", failing)
+                .contains("не определён"),
+        )
     }
 
     @Test

@@ -75,6 +75,7 @@ FWMARK = 438
 TGWSS_FWMARK = 439
 SO_MARK = 36
 TGWSS_SOCKS_PORTS = {80, 443, 5222}
+TGWSS_WARP_DOH_IP = "1.1.1.1"
 TGWSS_SOCKS_IPS = frozenset({
     "149.154.175.50", "149.154.175.51", "149.154.175.53", "149.154.175.54", "149.154.175.52",
     "149.154.167.41", "149.154.167.50", "149.154.167.51", "149.154.167.220", "149.154.167.151",
@@ -1893,7 +1894,7 @@ def planned_tgwss_route_operations(interface_name):
     operations = [{"kind": "tgwss_guard_route", "family": 4}]
     operations.extend(
         {"kind": "tgwss_target_route", "family": 4, "value": address + "/32"}
-        for address in sorted(TGWSS_SOCKS_IPS, key=lambda value: int(ipaddress.IPv4Address(value)))
+        for address in sorted(TGWSS_SOCKS_IPS | {TGWSS_WARP_DOH_IP}, key=lambda value: int(ipaddress.IPv4Address(value)))
     )
     operations.append({"kind": "tgwss_mark_rule", "family": 4})
     return operations
@@ -2290,10 +2291,17 @@ def validate_tgwss_underlay_state(value, lease_id):
     if (pid is None) != (start_ticks is None):
         raise HelperError("The TGWSS underlay route lease is invalid")
     expected = planned_tgwss_route_operations(interface_name)
+    legacy = [
+        operation for operation in expected
+        if not (operation["kind"] == "tgwss_target_route" and operation["value"] == TGWSS_WARP_DOH_IP + "/32")
+    ]
     applied = value["applied"]
-    if not isinstance(applied, list) or len(applied) > len(expected) or applied != expected[: len(applied)]:
+    if not isinstance(applied, list):
         raise HelperError("The TGWSS underlay route lease is invalid")
-    if value["phase"] == "active" and (pid is None or applied != expected):
+    plans = (expected, legacy)
+    if not any(len(applied) <= len(plan) and applied == plan[: len(applied)] for plan in plans):
+        raise HelperError("The TGWSS underlay route lease is invalid")
+    if value["phase"] == "active" and (pid is None or applied not in plans):
         raise HelperError("The TGWSS underlay route lease is invalid")
     return {
         "version": STATE_VERSION,
@@ -2472,7 +2480,7 @@ def validate_tgwss_local_routes():
     routes = query_ip_json(["-4", "route", "show", "table", "local"])
     if not isinstance(routes, list):
         raise HelperError("The local route table could not be inspected")
-    targets = tuple(ipaddress.IPv4Address(address) for address in TGWSS_SOCKS_IPS)
+    targets = tuple(ipaddress.IPv4Address(address) for address in TGWSS_SOCKS_IPS | {TGWSS_WARP_DOH_IP})
     for route in routes:
         if not isinstance(route, dict) or not isinstance(route.get("dst"), str):
             raise HelperError("The local route table could not be inspected")
@@ -6557,7 +6565,13 @@ def read_socks_exact(connection, size):
     return bytes(result)
 
 
-def tgwss_socks_destination(connection):
+def tgwss_destination_allowed(host, port, socket_mark=None):
+    return (port in TGWSS_SOCKS_PORTS and host in TGWSS_SOCKS_IPS) or (
+        socket_mark == TGWSS_FWMARK and host == TGWSS_WARP_DOH_IP and port == 443
+    )
+
+
+def tgwss_socks_destination(connection, socket_mark=None):
     version, command, reserved, address_type = read_socks_exact(connection, 4)
     if version != 5 or reserved != 0 or command != 1:
         raise HelperError("TGWSS underlay supports SOCKS CONNECT only")
@@ -6568,19 +6582,19 @@ def tgwss_socks_destination(connection):
     else:
         raise HelperError("TGWSS SOCKS requires a Telegram IP address")
     port = struct.unpack("!H", read_socks_exact(connection, 2))[0]
-    if port not in TGWSS_SOCKS_PORTS or host not in TGWSS_SOCKS_IPS:
+    if not tgwss_destination_allowed(host, port, socket_mark):
         raise HelperError("TGWSS SOCKS destination is not allowed")
     return host, port
 
 
 def open_tgwss_underlay_socket(host, port, socket_mark):
-    if host not in TGWSS_SOCKS_IPS or port not in TGWSS_SOCKS_PORTS:
+    if not tgwss_destination_allowed(host, port, socket_mark):
         raise HelperError("TGWSS underlay destination is not allowed")
-    candidates = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    candidates = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, flags=socket.AI_NUMERICHOST)
     last_error = None
     for family, socktype, protocol, _, address in candidates:
         ip = ipaddress.ip_address(address[0])
-        if not ip.is_global or str(ip) not in TGWSS_SOCKS_IPS:
+        if not ip.is_global or str(ip) != host or not tgwss_destination_allowed(str(ip), port, socket_mark):
             continue
         upstream = socket.socket(family, socktype, protocol)
         try:
@@ -6619,7 +6633,7 @@ def relay_tgwss_socks_connection(client, token, socket_mark, closing, connection
         client.sendall(b"\x01\x00" if authenticated else b"\x01\x01")
         if not authenticated or closing.is_set():
             return
-        host, port = tgwss_socks_destination(client)
+        host, port = tgwss_socks_destination(client, socket_mark)
         upstream = open_tgwss_underlay_socket(host, port, socket_mark)
         with upstream_lock:
             connections.add(upstream)

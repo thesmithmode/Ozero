@@ -17,7 +17,6 @@ import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntimeTestTarget
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
-import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -29,7 +28,7 @@ internal class MainOfflineCancellationTest : MainOrchestrationFixture() {
     fun `home cancels a classifier startup initiated outside auto connect and releases the target`(engine: String) {
         val starting = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val runtime = DesktopPolicyRuntime(DesktopRoutingPolicyStore()) {
+        val runtime = DesktopPolicyRuntime(desktopPolicyTestStore()) {
             starting.countDown()
             release.await(20, TimeUnit.SECONDS)
             error("Startup should have been interrupted")

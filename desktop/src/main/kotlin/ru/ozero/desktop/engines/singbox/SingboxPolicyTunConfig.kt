@@ -827,7 +827,8 @@ private fun policyRuleNeedsIpResolution(rule: JSONObject): Boolean {
     val tags = rule.optJSONArray("rule_set")
     val hasIpTags = tags != null && (0 until tags.length()).any { index ->
         val tag = tags.optString(index)
-        !tag.startsWith("rs-geosite-") && !tag.startsWith("rs-karing-geosite-")
+        !tag.startsWith("rs-geosite-") &&
+            !tag.startsWith("rs-karing-geosite-")
     }
     if (hasIpTags) return true
     val children = rule.optJSONArray("rules") ?: return false

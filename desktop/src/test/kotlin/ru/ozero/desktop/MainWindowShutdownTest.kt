@@ -34,7 +34,6 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopRuntimeSession
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
-import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopSessionStatus
 import ru.ozero.desktop.settings.DesktopTrafficSessionObservation
 import ru.ozero.desktop.settings.DesktopTrafficSessionPhase
@@ -56,7 +55,7 @@ internal class MainWindowShutdownTest : MainOrchestrationFixture() {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val state = mutableStateOf(DesktopShutdownUiState.IDLE)
         val phase get() = state.value.toString()
-        private val policy = DesktopPolicyRuntime(DesktopRoutingPolicyStore())
+        private val policy = DesktopPolicyRuntime(desktopPolicyTestStore())
         private val singbox = SingboxDesktopConnection()
         private val warp = DesktopWarpConnection()
         private val proxy = DesktopProxyConnection()

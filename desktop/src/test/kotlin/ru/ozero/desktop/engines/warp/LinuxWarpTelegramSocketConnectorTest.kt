@@ -54,7 +54,28 @@ class LinuxWarpTelegramSocketConnectorTest {
         assertThrows(IOException::class.java) {
             connector.connect(InetSocketAddress(InetAddress.getByName("149.154.175.50"), 5222), 1_000)
         }
+        assertThrows(IOException::class.java) {
+            connector.connect(InetSocketAddress(InetAddress.getByName("1.1.1.1"), 80), 1_000)
+        }
         assertEquals(emptyList<String>(), calls)
+    }
+
+    @Test
+    fun `pinned DNS uses the scoped WARP connector`() {
+        val target = InetSocketAddress(InetAddress.getByName("1.1.1.1"), 443)
+        val socket = Socket()
+        val connector = LinuxWarpTelegramSocketConnector(
+            connectSocket = { requested, timeout ->
+                assertEquals(target, requested)
+                assertEquals(1_000, timeout)
+                socket
+            },
+            closeSession = {},
+        )
+
+        connector.connect(target, 1_000).use { assertSame(socket, it.socket) }
+        assertTrue(socket.isClosed)
+        connector.close()
     }
 
     @Test

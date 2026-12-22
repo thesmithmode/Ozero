@@ -15,7 +15,6 @@ import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntimeTestTarget
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetFactory
 import ru.ozero.desktop.engines.singbox.desktopPolicyRuntimeFakeRunner
-import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 
@@ -35,7 +34,7 @@ internal class DesktopHomeIpRefreshStateTest : MainOrchestrationFixture() {
     @Test
     fun `refresh requires a verified session and probe and retries after failure`() = runBlocking {
         val events = mutableListOf<String>()
-        val store = DesktopRoutingPolicyStore(home.resolve("policy.json"))
+        val store = desktopPolicyTestStore(home.resolve("policy.json"))
         val runtime = DesktopPolicyRuntime(store, runnerFactory = { desktopPolicyRuntimeFakeRunner(home, events) })
         DesktopAppTestFixture(home, routingPolicyStore = store, policyRuntime = runtime).use { fixture ->
             val state = fixture.contentState()
@@ -85,7 +84,7 @@ internal class DesktopHomeIpRefreshStateTest : MainOrchestrationFixture() {
     @Test
     fun `in-flight refresh ignores duplicate clicks and cannot publish after reconnect`() = runBlocking {
         val events = mutableListOf<String>()
-        val store = DesktopRoutingPolicyStore(home.resolve("policy.json"))
+        val store = desktopPolicyTestStore(home.resolve("policy.json"))
         val runtime = DesktopPolicyRuntime(store, runnerFactory = { desktopPolicyRuntimeFakeRunner(home, events) })
         DesktopAppTestFixture(home, routingPolicyStore = store, policyRuntime = runtime).use { fixture ->
             val state = fixture.contentState()
@@ -125,7 +124,7 @@ internal class DesktopHomeIpRefreshStateTest : MainOrchestrationFixture() {
     @Test
     fun `cancelled refresh clears its ownership without publishing a result`() = runBlocking {
         val events = mutableListOf<String>()
-        val store = DesktopRoutingPolicyStore(home.resolve("policy.json"))
+        val store = desktopPolicyTestStore(home.resolve("policy.json"))
         val runtime = DesktopPolicyRuntime(store, runnerFactory = { desktopPolicyRuntimeFakeRunner(home, events) })
         DesktopAppTestFixture(home, routingPolicyStore = store, policyRuntime = runtime).use { fixture ->
             val state = fixture.contentState()

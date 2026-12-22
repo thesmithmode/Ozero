@@ -139,6 +139,9 @@ class LinuxTelegramUnderlayRelayTest {
         assertArrayEquals("ozero-tgwss".toByteArray(), handshake.authentication.copyOfRange(2, 13))
         assertEquals(token.toList(), handshake.authentication.copyOfRange(14, 46).toList())
         assertArrayEquals(
+            byteArrayOf(5, 1, 0, 1) + byteArrayOf(1, 1, 1, 1) + byteArrayOf(1, 0xBB.toByte()),
+            handshake.connectRequest,
+        )
             byteArrayOf(5, 1, 0, 1, 149.toByte(), 154.toByte(), 175.toByte(), 50, 1, 0xBB.toByte()),
             handshake.connectRequest,
         )
@@ -185,11 +188,29 @@ class LinuxTelegramUnderlayRelayTest {
         listOf(
             InetSocketAddress.createUnresolved("149.154.175.50", 443),
             InetSocketAddress(InetAddress.getByName("149.154.175.50"), 80),
-            InetSocketAddress(InetAddress.getByName("1.1.1.1"), 443),
+            InetSocketAddress(InetAddress.getByName("8.8.8.8"), 443),
             InetSocketAddress(InetAddress.getByName("2001:4860:4860::8888"), 443),
         ).forEach { target ->
             assertThrows(IOException::class.java) { session.connectWarpTarget(target, 100) }
         }
+    }
+
+    @Test
+    fun `pinned DNS is accepted through WARP but rejected by the physical underlay`() {
+        val target = InetSocketAddress(InetAddress.getByName("1.1.1.1"), 443)
+        val session = newSession(12345)
+        assertThrows(IllegalArgumentException::class.java) {
+            session.socketFactory().createSocket(target.address, target.port)
+        }
+        val handshake = runSocksHandshake(
+            reply = byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 0),
+        ) { relay ->
+            relay.connectWarpTarget(target, 100).close()
+        }
+        assertArrayEquals(
+            byteArrayOf(5, 1, 0, 1, 1, 1, 1, 1, 1, 0xBB.toByte()),
+            handshake.connectRequest,
+        )
     }
 
     private fun runSocksHandshake(

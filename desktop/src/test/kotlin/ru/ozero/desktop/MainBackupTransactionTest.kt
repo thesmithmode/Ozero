@@ -465,6 +465,13 @@ internal class MainBackupTransactionTest : MainOrchestrationFixture() {
             val state = fixture.contentState()
             assertNull(state.profile)
             assertEquals(warp, state.userPreferences)
+            blockWrites(DesktopPaths.current.preferences()) {
+                click("Сохранить выбранный профиль")
+                awaitMessage("Не удалось сохранить выбор профиля в настройках ПК.")
+                assertNull(state.profile)
+                assertEquals(warp, state.userPreferences)
+            }
+            assertEquals(json, DesktopSingboxProfileStore().load()?.sourceJson)
             click("Сохранить выбранный профиль")
             assertEquals(json, state.profile?.sourceJson)
             assertEquals("singbox", state.userPreferences.lastEngineId)
@@ -512,6 +519,25 @@ internal class MainBackupTransactionTest : MainOrchestrationFixture() {
             assertTrue(state.profileSaveError != null)
         }
         assertEquals(local.sourceJson, DesktopSingboxProfileStore().load()?.sourceJson)
+    }
+
+    @Test
+    fun `local fingerprint must match before a preview can be selected`() {
+        val source = cachedSource("Local").profiles.first().profileJson
+        val original = SingboxDesktopProfile.parse(source)
+        val replacement = SingboxDesktopProfile.parse(source.replace("node0.example", "replacement.example"))
+        DesktopSingboxProfileStore().save(replacement)
+        val preferences = DesktopUserPreferences(lastEngineId = "warp", selectedServerId = original.desktopSelectionId())
+        DesktopPreferencesStore().save(preferences)
+        DesktopAppTestFixture(home).use { fixture ->
+            val state = fixture.contentState()
+            assertTrue(state.canPreviewSavedSingbox(original))
+            assertFalse(state.canPreviewSavedSingbox(replacement))
+            state.saveSavedSingboxPreview(replacement)
+            assertNull(state.profile)
+            assertEquals(preferences, state.userPreferences)
+        }
+        assertEquals(replacement.sourceJson, DesktopSingboxProfileStore().load()?.sourceJson)
     }
 
     private companion object {

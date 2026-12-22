@@ -5,6 +5,7 @@ import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.Socket
 import ru.ozero.desktop.engines.tgwss.TelegramDestination
+import ru.ozero.desktop.engines.tgwss.isTelegramWssWarpDnsTarget
 import ru.ozero.desktop.vpn.linux.LinuxTelegramUnderlayRelay
 
 /** Pins TGWSS WSS sockets to an exact Telegram route lease on the Linux WARP interface. */
@@ -30,9 +31,10 @@ internal class LinuxWarpTelegramSocketConnector internal constructor(
         val address = target.address
         if (address !is Inet4Address ||
             target.port != TELEGRAM_WSS_PORT ||
-            TelegramDestination.resolve(address.hostAddress.substringBefore('%'), target.port) == null
+            (TelegramDestination.resolve(address.hostAddress.substringBefore('%'), target.port) == null &&
+                !isTelegramWssWarpDnsTarget(target))
         ) {
-            throw IOException("WARP socket connector only permits allowlisted Telegram IPv4 TCP/443")
+            throw IOException("WARP socket connector only permits allowlisted IPv4 TCP/443")
         }
         val socket = connectSocket(target, timeoutMillis)
         if (closed) {

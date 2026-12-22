@@ -19,7 +19,6 @@ import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntimeTestTarget
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
-import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
@@ -82,7 +81,7 @@ internal class MainRecoveryEventsTest : MainOrchestrationFixture() {
         val events = CopyOnWriteArrayList<String>()
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val runtime = DesktopPolicyRuntime(DesktopRoutingPolicyStore()) {
+        val runtime = DesktopPolicyRuntime(desktopPolicyTestStore()) {
             entered.countDown()
             check(release.await(15, TimeUnit.SECONDS))
             throw IOException("Не удалось применить правила маршрутизации.")

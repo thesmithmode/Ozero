@@ -39,7 +39,7 @@ def planned_tgwss_route_operations(interface_name):
     operations = [{"kind": "tgwss_guard_route", "family": 4}]
     operations.extend(
         {"kind": "tgwss_target_route", "family": 4, "value": address + "/32"}
-        for address in sorted(TGWSS_SOCKS_IPS, key=lambda value: int(ipaddress.IPv4Address(value)))
+        for address in sorted(TGWSS_SOCKS_IPS | {TGWSS_WARP_DOH_IP}, key=lambda value: int(ipaddress.IPv4Address(value)))
     )
     operations.append({"kind": "tgwss_mark_rule", "family": 4})
     return operations
@@ -436,10 +436,17 @@ def validate_tgwss_underlay_state(value, lease_id):
     if (pid is None) != (start_ticks is None):
         raise HelperError("The TGWSS underlay route lease is invalid")
     expected = planned_tgwss_route_operations(interface_name)
+    legacy = [
+        operation for operation in expected
+        if not (operation["kind"] == "tgwss_target_route" and operation["value"] == TGWSS_WARP_DOH_IP + "/32")
+    ]
     applied = value["applied"]
-    if not isinstance(applied, list) or len(applied) > len(expected) or applied != expected[: len(applied)]:
+    if not isinstance(applied, list):
         raise HelperError("The TGWSS underlay route lease is invalid")
-    if value["phase"] == "active" and (pid is None or applied != expected):
+    plans = (expected, legacy)
+    if not any(len(applied) <= len(plan) and applied == plan[: len(applied)] for plan in plans):
+        raise HelperError("The TGWSS underlay route lease is invalid")
+    if value["phase"] == "active" and (pid is None or applied not in plans):
         raise HelperError("The TGWSS underlay route lease is invalid")
     return {
         "version": STATE_VERSION,

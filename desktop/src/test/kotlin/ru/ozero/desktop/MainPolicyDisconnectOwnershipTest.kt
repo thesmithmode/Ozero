@@ -14,7 +14,6 @@ import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntimeTestTarget
 import ru.ozero.desktop.engines.singbox.desktopPolicyRuntimeFakeRunner
-import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
@@ -23,7 +22,7 @@ internal class MainPolicyDisconnectOwnershipTest : MainOrchestrationFixture() {
     @ValueSource(strings = ["byedpi-singbox", "fptn"])
     fun `failed cleanup remains visible and can be retried`(owner: String) {
         val events = CopyOnWriteArrayList<String>()
-        val policy = DesktopRoutingPolicyStore()
+        val policy = desktopPolicyTestStore()
         val runtime = DesktopPolicyRuntime(policy) { desktopPolicyRuntimeFakeRunner(home.resolve("runner"), events) }
         val target = DesktopPolicyRuntimeTestTarget(owner, 24001, events, failFirstClose = true)
         DesktopAppTestFixture(home, policy, policyRuntime = runtime).use { fixture ->
@@ -55,7 +54,7 @@ internal class MainPolicyDisconnectOwnershipTest : MainOrchestrationFixture() {
     @ValueSource(strings = ["fptn", "byedpi-singbox"])
     fun `settings disconnect acts on its live owner and leaves a replacement engine alone`(owner: String) {
         val events = CopyOnWriteArrayList<String>()
-        val policy = DesktopRoutingPolicyStore()
+        val policy = desktopPolicyTestStore()
         val runtime = DesktopPolicyRuntime(policy) { desktopPolicyRuntimeFakeRunner(home.resolve("runner"), events) }
         fun start(id: String): DesktopPolicyRuntimeTestTarget {
             val target = DesktopPolicyRuntimeTestTarget(id, 24001, events)

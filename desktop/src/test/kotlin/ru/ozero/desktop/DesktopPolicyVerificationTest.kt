@@ -40,7 +40,7 @@ import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 internal class DesktopPolicyVerificationTest : MainOrchestrationFixture() {
     private val events = CopyOnWriteArrayList<String>()
     private val success = LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.3", null, null, null))
-    private fun runtime() = DesktopPolicyRuntime(DesktopRoutingPolicyStore()) {
+    private fun runtime() = DesktopPolicyRuntime(desktopPolicyTestStore()) {
         desktopPolicyRuntimeFakeRunner(home.resolve("policy"), events)
     }
 

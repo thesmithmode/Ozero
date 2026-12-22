@@ -137,7 +137,7 @@ def validate_tgwss_local_routes():
     routes = query_ip_json(["-4", "route", "show", "table", "local"])
     if not isinstance(routes, list):
         raise HelperError("The local route table could not be inspected")
-    targets = tuple(ipaddress.IPv4Address(address) for address in TGWSS_SOCKS_IPS)
+    targets = tuple(ipaddress.IPv4Address(address) for address in TGWSS_SOCKS_IPS | {TGWSS_WARP_DOH_IP})
     for route in routes:
         if not isinstance(route, dict) or not isinstance(route.get("dst"), str):
             raise HelperError("The local route table could not be inspected")

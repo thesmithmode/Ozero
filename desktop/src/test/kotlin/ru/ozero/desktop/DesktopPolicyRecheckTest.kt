@@ -16,7 +16,6 @@ import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntimeTestTarget
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetFactory
 import ru.ozero.desktop.engines.singbox.desktopPolicyRuntimeFakeRunner
-import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
@@ -28,7 +27,7 @@ class DesktopPolicyRecheckTest {
     private val verified = LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.1", null, null, null))
 
     private fun runtime() = DesktopPolicyRuntime(
-        policyStore = DesktopRoutingPolicyStore(directory.resolve("policy.json")),
+        policyStore = desktopPolicyTestStore(directory.resolve("policy.json")),
         runnerFactory = { desktopPolicyRuntimeFakeRunner(directory, events) },
     )
 

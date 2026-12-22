@@ -26,7 +26,6 @@ import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.desktopPolicyRuntimeFakeRunner
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopPreferencesStore
-import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileStore
@@ -43,7 +42,7 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
     }
     private val connection =
         DesktopWarpConnection(egressStartupOutcomeProvider = { profile, consent -> egressOutcome(profile, consent) })
-    private val policy by lazy { DesktopRoutingPolicyStore() }
+    private val policy by lazy { desktopPolicyTestStore() }
     private val runtime by lazy {
         DesktopPolicyRuntime(policy) { desktopPolicyRuntimeFakeRunner(home.resolve("runner"), events) }
     }

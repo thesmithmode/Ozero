@@ -18,7 +18,6 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopLogStore
-import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
@@ -34,7 +33,7 @@ internal abstract class MainDesktopActionFixture : MainOrchestrationFixture() {
         UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(home.resolve("urnetwork"), "desktop-test"))
 
     private val state = lazy {
-        val policy = DesktopRoutingPolicyStore()
+        val policy = desktopPolicyTestStore()
         DesktopAppState(
             SingboxDesktopConnection(),
             createWarpConnection(),

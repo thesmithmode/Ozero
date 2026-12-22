@@ -21,7 +21,6 @@ import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.settings.DesktopMasqueProfileStore
 import ru.ozero.desktop.settings.DesktopMasqueSettings
 import ru.ozero.desktop.settings.DesktopPreferencesStore
-import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -43,7 +42,7 @@ internal fun saveLocalMasqueProfile(): MasqueProfile {
 @OptIn(ExperimentalTestApi::class)
 internal class MainFptnPolicyHandoffTest : MainOrchestrationFixture() {
     private val events = CopyOnWriteArrayList<String>()
-    private val policy by lazy { DesktopRoutingPolicyStore() }
+    private val policy by lazy { desktopPolicyTestStore() }
     private val runtime by lazy {
         DesktopPolicyRuntime(policy) {
             events += "classifier"

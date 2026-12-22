@@ -295,7 +295,7 @@ class TgwssUnderlayTest(unittest.TestCase):
         self.assertEqual(operations[-1], {"kind": "tgwss_mark_rule", "family": 4})
         self.assertEqual(
             {item["value"] for item in operations if item["kind"] == "tgwss_target_route"},
-            {address + "/32" for address in helper.TGWSS_SOCKS_IPS},
+            {address + "/32" for address in helper.TGWSS_SOCKS_IPS | {helper.TGWSS_WARP_DOH_IP}},
         )
         calls = []
         with mock.patch.object(helper.socket, "if_nametoindex", return_value=42), \
@@ -336,6 +336,20 @@ class TgwssUnderlayTest(unittest.TestCase):
         validated = helper.validate_tgwss_underlay_state(state, lease_id)
         self.assertEqual(validated["applied"], operations)
 
+        legacy = [
+            operation for operation in operations
+            if not (operation["kind"] == "tgwss_target_route" and operation["value"] == "1.1.1.1/32")
+        ]
+        self.assertEqual(
+            helper.validate_tgwss_underlay_state(dict(state, applied=legacy), lease_id)["applied"],
+            legacy,
+        )
+        self.assertEqual(
+            helper.validate_tgwss_underlay_state(
+                dict(state, phase="stopping", applied=legacy[:3]), lease_id
+            )["applied"],
+            legacy[:3],
+        )
         tampered = dict(state, applied=[dict(operations[0], kind="tunnel_route"), *operations[1:]])
         with self.assertRaisesRegex(helper.HelperError, "TGWSS underlay route lease is invalid"):
             helper.validate_tgwss_underlay_state(tampered, lease_id)
@@ -453,6 +467,20 @@ class TgwssUnderlayTest(unittest.TestCase):
         source = DESTINATION_PATH.read_text(encoding="utf-8")
         engine_addresses = set(re.findall(r'"([0-9.]+)" to TelegramDestination', source))
         self.assertEqual(engine_addresses, set(helper.TGWSS_SOCKS_IPS))
+
+    def test_pinned_dns_is_allowed_only_for_warp_egress_on_https(self):
+        request = b"\x05\x01\x00\x01" + socket.inet_aton("1.1.1.1") + struct.pack("!H", 443)
+        self.assertEqual(
+            helper.tgwss_socks_destination(RequestSocket(request), helper.TGWSS_FWMARK),
+            ("1.1.1.1", 443),
+        )
+        for mark in (None, helper.FWMARK):
+            with self.assertRaises(helper.HelperError):
+                helper.tgwss_socks_destination(RequestSocket(request), mark)
+            with self.assertRaises(helper.HelperError):
+                helper.open_tgwss_underlay_socket("1.1.1.1", 443, mark)
+        self.assertFalse(helper.tgwss_destination_allowed("1.1.1.1", 80, helper.TGWSS_FWMARK))
+        self.assertFalse(helper.tgwss_destination_allowed("1.0.0.1", 443, helper.TGWSS_FWMARK))
 
     def test_mark_is_applied_before_connect_and_non_global_addresses_are_rejected(self):
         events = []

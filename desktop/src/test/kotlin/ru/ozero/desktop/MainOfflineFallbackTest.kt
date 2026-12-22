@@ -17,7 +17,6 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.urnetwork.UrnetworkTunnelFactory
 import ru.ozero.desktop.settings.DesktopPreferencesStore
-import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -81,7 +80,7 @@ internal class MainOfflineFallbackTest : MainOrchestrationFixture() {
             "MASQUE" -> saveLocalMasqueProfile()
         }
         DesktopPreferencesStore().save(settings)
-        val runtime = DesktopPolicyRuntime(DesktopRoutingPolicyStore())
+        val runtime = DesktopPolicyRuntime(desktopPolicyTestStore())
         assertTrue(runtime.stopAndClose())
         app(fixture = DesktopAppTestFixture(home, policyRuntime = runtime)) { fixture ->
             onNodeWithContentDescription("Подключить VPN").performSemanticsAction(SemanticsActions.OnClick)

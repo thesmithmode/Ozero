@@ -32,7 +32,6 @@ import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopMasqueSettings
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopRoutingEditorState
-import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
@@ -51,7 +50,7 @@ internal const val POLICY_TEST_SINGBOX_PROFILE =
 
 internal class MainPolicyStartOutcomeMatrixTest : MainOrchestrationFixture() {
     private val events = CopyOnWriteArrayList<String>()
-    private val policy by lazy { DesktopRoutingPolicyStore() }
+    private val policy by lazy { desktopPolicyTestStore() }
     private var routingState: DesktopRoutingEditorState? = null
     private val routing: DesktopRoutingEditorState
         get() = routingState ?: DesktopRoutingEditorState(policy, "Linux").also { routingState = it }
