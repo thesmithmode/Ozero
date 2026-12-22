@@ -1,8 +1,13 @@
 package ru.ozero.enginescore
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -80,7 +85,7 @@ class ChainOrchestratorTest {
     }
 
     @Test
-    fun start_engineThrows_returnsFailureWithMessage() = runTest {
+    fun start_engineThrows_returnsSanitizedFailure() = runTest {
         val a = FakePlugin(EngineId.BYEDPI, listOf(StartResult.Success(socksPort = 1080)))
         val b = ThrowingPlugin(EngineId.FPTN, IllegalStateException("fptn boom"))
         val orch = ChainOrchestrator(setOf(a, b))
@@ -92,7 +97,42 @@ class ChainOrchestratorTest {
         )
         assertIs<ChainResult.Failure>(r)
         assertEquals(1, r.failedAtIndex)
-        assertTrue(r.reason.contains("fptn boom"))
+        assertEquals("step 1 FPTN failed", r.reason)
+        assertEquals(1, a.stopCalls)
+    }
+
+    @Test
+    fun start_cancelledDuringSecondStep_rollsBackFirst() = runTest {
+        val entered = CompletableDeferred<Unit>()
+        var stopped = false
+        val first = object : EnginePlugin by FakePlugin(
+            EngineId.BYEDPI,
+            listOf(StartResult.Success(socksPort = 1080)),
+        ) {
+            override suspend fun stop() {
+                yield()
+                stopped = true
+            }
+        }
+        val second = object : EnginePlugin by ThrowingPlugin(EngineId.SINGBOX, IllegalStateException()) {
+            override suspend fun start(config: EngineConfig, upstream: Upstream): StartResult {
+                entered.complete(Unit)
+                awaitCancellation()
+            }
+        }
+        val orch = ChainOrchestrator(setOf(first, second))
+        val job = launch {
+            orch.start(
+                listOf(
+                    ChainStep(EngineId.BYEDPI, EngineConfig.ByeDpi()),
+                    ChainStep(EngineId.SINGBOX, EngineConfig.Singbox(ByteArray(0), 0)),
+                ),
+            )
+        }
+        entered.await()
+        job.cancelAndJoin()
+        assertTrue(stopped)
+        assertTrue(orch.activeEngines().isEmpty())
     }
 
     @Test

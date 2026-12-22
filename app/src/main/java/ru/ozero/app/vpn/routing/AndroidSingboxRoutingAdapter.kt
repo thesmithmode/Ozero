@@ -18,6 +18,7 @@ import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RuleSetCatalog
 import ru.ozero.shared.routingui.RuleSetKind
 import ru.ozero.shared.routingui.RoutingConfig
+import ru.ozero.shared.routingui.RoutingGroupActionKind
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -36,13 +37,23 @@ class AndroidSingboxRoutingAdapter @Inject constructor(
     ): String =
         withContext(Dispatchers.IO) {
             val config = RoutingConfigCodec.fromJson(routingJson)
-            val usesPackages = config.enabledGroups.any { it.sources.processNames.isNotEmpty() }
-            require(!usesPackages || (!proxyMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)) {
-                "Application routing requires Android 10 or newer and a VPN interface"
-            }
+            validateAndroidRouting(config, proxyMode, Build.VERSION.SDK_INT)
             store.prepare(config)
-            applyAndroidRouting(json, config, store, ipv6Enabled)
+            applyAndroidRouting(json, config, store, ipv6Enabled, proxyMode)
         }
+}
+
+internal fun validateAndroidRouting(config: RoutingConfig, proxyMode: Boolean, sdk: Int) {
+    val usesPackages = config.enabledGroups.any { it.sources.processNames.isNotEmpty() }
+    require(!usesPackages || (!proxyMode && sdk >= Build.VERSION_CODES.Q)) {
+        "Application routing requires Android 10 or newer and a VPN interface"
+    }
+    require(
+        config.finalAction.kind != RoutingGroupActionKind.ENGINE &&
+            config.enabledGroups.none { it.action.kind == RoutingGroupActionKind.ENGINE },
+    ) {
+        "Selecting a different routing engine is unavailable on Android"
+    }
 }
 
 internal fun applyAndroidRouting(
@@ -50,7 +61,9 @@ internal fun applyAndroidRouting(
     config: RoutingConfig,
     files: RoutingRuleSetFiles,
     ipv6Enabled: Boolean,
+    proxyMode: Boolean = false,
 ): String {
+    validateAndroidRouting(config, proxyMode, Build.VERSION_CODES.Q)
     val active = RoutingEngineOutbound(PROXY)
     val compiled = RoutingConfigSingboxCompiler.compile(
         config = config,
@@ -78,6 +91,10 @@ internal fun applyAndroidRouting(
     val tunnelDns = config.dnsProvider.toSingboxServer(TUNNEL_DNS, detour = PROXY)
         ?: existingTunnelDns?.let { JSONObject(it.toString()).put("tag", TUNNEL_DNS) }
         ?: checkNotNull(DnsProvider.QUAD9.toSingboxServer(TUNNEL_DNS, detour = PROXY))
+    if (tunnelDns.has("domain_resolver")) {
+        servers.put(checkNotNull(DnsProvider.QUAD9.toSingboxServer(BOOTSTRAP_DNS, detour = PROXY)))
+        tunnelDns.put("domain_resolver", BOOTSTRAP_DNS)
+    }
     servers.put(tunnelDns)
     val tunnelTag = TUNNEL_DNS
     val fake = JSONObject()
@@ -87,8 +104,12 @@ internal fun applyAndroidRouting(
     if (ipv6Enabled) fake.put("inet6_range", "fc00::/18")
     servers.put(fake)
     if (compiled.usesDirectDns) {
-        val provider = config.dnsProvider.takeUnless { it == DnsProvider.ENGINE } ?: DnsProvider.QUAD9
-        servers.put(provider.toSingboxServer(DIRECT_DNS))
+        val directDns = if (config.dnsProvider == DnsProvider.ENGINE) {
+            JSONObject(tunnelDns.toString()).put("tag", DIRECT_DNS).apply { remove("detour") }
+        } else {
+            checkNotNull(config.dnsProvider.toSingboxServer(DIRECT_DNS))
+        }
+        servers.put(directDns)
         dns.put("reverse_mapping", true)
         for (index in 0 until outbounds.length()) {
             val outbound = outbounds.getJSONObject(index)
@@ -112,7 +133,7 @@ internal fun applyAndroidRouting(
             group.sources.ruleSets.any { RuleSetCatalog.find(it)?.kind == RuleSetKind.IP } ||
             group.sources.remoteRuleSets.any { it.kind == RuleSetKind.IP }
     }
-    if (usesIpRules) rules.put(JSONObject().put("action", "resolve").put("server", tunnelTag))
+    if (usesIpRules || proxyMode) rules.put(JSONObject().put("action", "resolve").put("server", tunnelTag))
     for (index in 0 until compiled.routeRules.length()) {
         val rule = compiled.routeRules.getJSONObject(index)
         // Current sing-box uses the reject action instead of the legacy block outbound.
@@ -133,7 +154,7 @@ internal fun applyAndroidRouting(
     route.put("default_domain_resolver", resolver)
         .put("find_process", usesPackages)
         .put("rules", rules)
-        .put("final", compiled.finalTag)
+        .put("final", compiled.finalTag.takeUnless { it == "block" } ?: PROXY)
     if (compiled.ruleSets.length() > 0) route.put("rule_set", compiled.ruleSets)
     return root.toString()
 }
@@ -142,3 +163,4 @@ private const val PROXY = "proxy"
 private const val FAKE_DNS = "ozero-fakeip"
 private const val DIRECT_DNS = "ozero-direct-dns"
 private const val TUNNEL_DNS = "ozero-tunnel-dns"
+private const val BOOTSTRAP_DNS = "ozero-bootstrap-dns"

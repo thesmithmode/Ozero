@@ -239,6 +239,14 @@ class SingboxEngine @Inject constructor(
                     "chainCount=${config.chainBeanBlobs.size} " +
                     "hasWireGuard=${config.wireGuardConfig != null} beanBytes=${config.beanBlob.size}",
             )
+            if (config.localSocksBridge) {
+                val socks = upstream as? Upstream.Socks5
+                    ?: return@withLock StartResult.Failure("local SOCKS bridge requires an upstream")
+                if (socks.host != "127.0.0.1" || socks.port !in 1..65535 || config.routingConfigJson == null) {
+                    return@withLock StartResult.Failure("invalid local SOCKS bridge")
+                }
+                return@withLock startLocalSocksBridge(config, socks, generation)
+            }
             if (config.proxyMode && upstream is Upstream.None) {
                 return@withLock startProxyMode(config, upstream = null)
             }
@@ -290,6 +298,37 @@ class SingboxEngine @Inject constructor(
             pendingRuntimeOwnerId = newRuntimeOwnerId()
             StartResult.Success(socksPort = 0)
         }
+    }
+
+    private suspend fun startLocalSocksBridge(
+        config: EngineConfig.Singbox,
+        socks: Upstream.Socks5,
+        generation: Long,
+    ): StartResult {
+        chainMode = config.proxyMode
+        runtimeIpv6Enabled = config.ipv6Enabled
+        clearPendingStart()
+        activeSocksPort = 0
+        activeAutoSelect = false
+        activeTunAutoSelect = false
+        val port = allocateChainPort()
+        if (port == socks.port) return StartResult.Failure("local SOCKS bridge port collision")
+        val raw = ConfigBuilder.buildLocalSocksBridgeConfig(
+            socksPort = socks.port,
+            listenPort = port.takeIf { config.proxyMode },
+            probeSocksPort = port.takeUnless { config.proxyMode },
+            dnsServers = config.dnsServers,
+            ipv6Enabled = config.ipv6Enabled,
+        )
+        val json = routingAdapter.applyPolicy(raw, config, proxyMode = config.proxyMode)
+            ?: return StartResult.Failure("routing policy unavailable")
+        bindOrFail()?.let { return it }
+        if (config.proxyMode) return startProxyRuntime(json, generation, port, proxyAutoSelect = false)
+        pendingConfig = json
+        pendingSocksPort = port
+        pendingTunAutoSelect = false
+        pendingRuntimeOwnerId = newRuntimeOwnerId()
+        return StartResult.Success(socksPort = port)
     }
 
     private fun buildPendingConfig(config: EngineConfig.Singbox, probeSocksPort: Int): BuildConfigResult {

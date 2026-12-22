@@ -43,7 +43,8 @@ class StartSequenceCoordinatorContractTest {
         EngineId.entries.filterNot { it in budgets }.forEach {
             assertEquals(30_000L, StartSequenceCoordinator.chainStartTimeoutMs(it))
         }
-        assertTrue(source.contains("withTimeoutOrNull(chainStartTimeoutMs(engineId))"))
+        assertTrue(source.contains("withTimeoutOrNull(timeoutMs)"))
+        assertTrue(source.contains("if (bridge != null) BRIDGE_START_TIMEOUT_MS else 0L"))
     }
 
     @Test

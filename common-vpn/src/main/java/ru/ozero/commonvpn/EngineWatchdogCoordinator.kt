@@ -135,9 +135,9 @@ class EngineWatchdogCoordinator(
         peerWatchJobRef.set(job)
     }
 
-    fun startRoutedProbeWatchdog(engineId: EngineId) {
+    fun startRoutedProbeWatchdog(engineId: EngineId, probeEngineId: EngineId = engineId) {
         routedProbeWatchJobRef.getAndSet(null)?.cancel()
-        val plugin = enginePlugins.firstOrNull { it.id == engineId } ?: return
+        val plugin = enginePlugins.firstOrNull { it.id == probeEngineId } ?: return
         val job = scope.launch {
             try {
                 var consecutiveFailures = 0

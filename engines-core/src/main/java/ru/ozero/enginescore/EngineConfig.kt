@@ -50,6 +50,7 @@ sealed class EngineConfig {
         val ipv6Enabled: Boolean = false,
         val profileId: Long? = null,
         val routingConfigJson: String? = null,
+        val localSocksBridge: Boolean = false,
     ) : EngineConfig() {
         override val engineId = EngineId.SINGBOX
         override fun toString(): String =
@@ -74,7 +75,8 @@ sealed class EngineConfig {
                 proxyMode == other.proxyMode &&
                 dnsServers == other.dnsServers &&
                 ipv6Enabled == other.ipv6Enabled &&
-                routingConfigJson == other.routingConfigJson
+                routingConfigJson == other.routingConfigJson &&
+                localSocksBridge == other.localSocksBridge
         }
 
         override fun hashCode(): Int {
@@ -90,6 +92,7 @@ sealed class EngineConfig {
             result = 31 * result + dnsServers.hashCode()
             result = 31 * result + ipv6Enabled.hashCode()
             result = 31 * result + (routingConfigJson?.hashCode() ?: 0)
+            result = 31 * result + localSocksBridge.hashCode()
             return result
         }
 

@@ -67,6 +67,26 @@ object ConfigBuilder {
     private const val MAX_PROBE_OUTBOUNDS = 50
     private const val MAX_AUTO_CONFIG_BYTES = 512 * 1024
 
+    /** Wrap an engine's loopback SOCKS endpoint without changing its own network configuration. */
+    fun buildLocalSocksBridgeConfig(
+        socksPort: Int,
+        listenPort: Int? = null,
+        probeSocksPort: Int? = null,
+        dnsServers: List<String> = EngineConfig.Singbox.DEFAULT_DNS_SERVERS,
+        ipv6Enabled: Boolean = true,
+    ): String {
+        require(socksPort in MIN_PORT..MAX_PORT)
+        require(listenPort == null || (listenPort in MIN_PORT..MAX_PORT && listenPort != socksPort))
+        require(probeSocksPort == null || (probeSocksPort in MIN_PORT..MAX_PORT && probeSocksPort != socksPort))
+        require(listenPort == null || probeSocksPort == null)
+        val outbound = listOf(socksOutbound("proxy", "127.0.0.1", socksPort))
+        return if (listenPort == null) {
+            buildFullConfig(outbound, probeSocksPort, dnsServers, ipv6Enabled)
+        } else {
+            buildChainFullConfig(listenPort, outbound, null, dnsServers, ipv6Enabled)
+        }
+    }
+
     fun buildSingboxConfig(
         bean: AbstractBean,
         probeSocksPort: Int? = null,

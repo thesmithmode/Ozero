@@ -1,8 +1,10 @@
 package ru.ozero.enginescore
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 class ChainOrchestrator(
@@ -46,15 +48,15 @@ class ChainOrchestrator(
                 plugin.start(step.config, upstream)
             } catch (ce: CancellationException) {
                 PersistentLoggers.warn(TAG, "step $idx ${step.engineId} cancelled, rollback")
-                stopInternal()
+                withContext(NonCancellable) { stopInternal() }
                 throw ce
             } catch (t: Throwable) {
-                PersistentLoggers.error(TAG, "step $idx ${step.engineId} threw: ${t.message}")
-                return@withLock rollback(idx, "step $idx ${step.engineId} threw: ${t.message}")
+                PersistentLoggers.error(TAG, "step $idx ${step.engineId} threw: ${t.javaClass.simpleName}")
+                return@withLock rollback(idx, "step $idx ${step.engineId} failed")
             }
             when (r) {
                 is StartResult.Failure -> {
-                    PersistentLoggers.warn(TAG, "step $idx ${step.engineId} failed: ${r.reason}")
+                    PersistentLoggers.warn(TAG, "step $idx ${step.engineId} failed")
                     return@withLock rollback(idx, r.reason)
                 }
                 is StartResult.Success -> {
@@ -110,7 +112,7 @@ class ChainOrchestrator(
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                PersistentLoggers.warn(TAG, "stop ${plugin.id} threw: ${t.message}")
+                PersistentLoggers.warn(TAG, "stop ${plugin.id} threw: ${t.javaClass.simpleName}")
             }
         }
     }

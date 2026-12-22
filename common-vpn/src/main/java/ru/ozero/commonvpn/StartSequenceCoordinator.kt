@@ -84,7 +84,11 @@ class StartSequenceCoordinator(
             stopVpnRequest()
             return
         }
-        val splitConfig = readSplitConfig(effectiveSettings.splitMode)
+        val splitConfig = readSplitConfig(effectiveSettings.splitMode) ?: run {
+            PersistentLoggers.error(TAG, "Split tunnel settings unavailable; startup aborted")
+            stopVpnRequest()
+            return
+        }
         if (state.stopping.get()) return
         val trafficMode = effectiveSettings.trafficMode
         val killswitch = effectiveSettings.killswitchEnabled
@@ -201,10 +205,12 @@ class StartSequenceCoordinator(
     ): Boolean {
         if (state.stopping.get()) return false
         deps.tunnelController.onProbing(activeEngineId)
+        val bridge = policyBridgeConfig(activeEngineId, settings)
         if (trafficMode == TrafficMode.PROXY) {
-            return runSingleProxy(activeEngineId, activeConfig, notifyFailure)
+            return runSingleProxy(activeEngineId, activeConfig, bridge, notifyFailure)
         }
-        val usesCustomTun = engineNeedsCustomTun(activeEngineId)
+        val nativeTun = bridge == null && engineNeedsCustomTun(activeEngineId)
+        val usesCustomTun = nativeTun || bridge != null
         val ipv6Enabled = settings.ipv6Enabled
         val established = establishTunAndChain(
             activeEngineId = activeEngineId,
@@ -212,7 +218,8 @@ class StartSequenceCoordinator(
             splitConfig = splitConfig,
             ipv6Enabled = ipv6Enabled,
             customDns = settings.customDnsServers,
-            usesCustomTun = usesCustomTun,
+            usesCustomTun = nativeTun,
+            bridge = bridge,
             notifyFailure = notifyFailure,
         ) ?: return false
         val fd = established.first
@@ -224,12 +231,13 @@ class StartSequenceCoordinator(
                 chainResult.finalSocksPort,
                 notifyFailure,
                 preserveTunOnFailure,
+                routingEngineId = if (bridge != null) EngineId.SINGBOX else activeEngineId,
             )
         ) {
             return false
         }
 
-        if (!awaitEngineReady(activeEngineId)) {
+        if (!awaitEngineReady(activeEngineId) || (bridge != null && !awaitEngineReady(EngineId.SINGBOX))) {
             runCatching { deps.chainOrchestrator.stop() }
             reportEngineFailure(
                 activeEngineId,
@@ -253,9 +261,13 @@ class StartSequenceCoordinator(
                 }
         }
         if (!usesCustomTun) deps.engineWatchdog.startHealthKillswitchWatcher(activeEngineId)
-        val customRoutedProbe = usesCustomTun && activeEngineId in setOf(EngineId.SINGBOX, EngineId.OPERA)
+        val customRoutedProbe = bridge != null ||
+            (usesCustomTun && activeEngineId in setOf(EngineId.SINGBOX, EngineId.OPERA))
         if (customRoutedProbe || activeEngineId.manualStandaloneOnly || needsRoutedProbe(activeEngineId)) {
-            deps.engineWatchdog.startRoutedProbeWatchdog(activeEngineId)
+            deps.engineWatchdog.startRoutedProbeWatchdog(
+                activeEngineId,
+                if (bridge != null) EngineId.SINGBOX else activeEngineId,
+            )
         } else if (usesCustomTun) {
             deps.engineWatchdog.startPeerWatchdog(activeEngineId)
         }
@@ -267,16 +279,23 @@ class StartSequenceCoordinator(
     private suspend fun runSingleProxy(
         engineId: EngineId,
         config: EngineConfig,
+        bridge: EngineConfig.Singbox?,
         notifyFailure: Boolean,
     ): Boolean {
-        val chainResult = startChain(engineId, config, notifyFailure) ?: return false
-        return finishProxyOnly(engineId, chainResult.finalSocksPort, notifyFailure)
+        val chainResult = startChain(engineId, config, notifyFailure, bridge) ?: return false
+        if (bridge != null && !awaitEngineReady(EngineId.SINGBOX)) {
+            runCatching { deps.chainOrchestrator.stop() }
+            reportEngineFailure(engineId, "routing proxy awaitReady fail", notifyFailure)
+            return false
+        }
+        return finishProxyOnly(engineId, chainResult.finalSocksPort, notifyFailure, bridge != null)
     }
 
     private suspend fun finishProxyOnly(
         engineId: EngineId,
         socksPort: Int,
         notifyFailure: Boolean,
+        bridged: Boolean = false,
     ): Boolean {
         if (socksPort <= 0) {
             runCatching { deps.chainOrchestrator.stop() }
@@ -300,8 +319,8 @@ class StartSequenceCoordinator(
                 PersistentLoggers.warn(TAG, "proxy healthMonitor.start threw: ${t.message}")
             }
         deps.engineWatchdog.startHealthKillswitchWatcher(engineId)
-        if (engineId == EngineId.OPERA || engineId.manualStandaloneOnly || needsRoutedProbe(engineId)) {
-            deps.engineWatchdog.startRoutedProbeWatchdog(engineId)
+        if (bridged || engineId == EngineId.OPERA || engineId.manualStandaloneOnly || needsRoutedProbe(engineId)) {
+            deps.engineWatchdog.startRoutedProbeWatchdog(engineId, if (bridged) EngineId.SINGBOX else engineId)
         }
         deps.statsLogger.start()
         return true
@@ -322,6 +341,7 @@ class StartSequenceCoordinator(
         ipv6Enabled: Boolean,
         customDns: List<String>,
         usesCustomTun: Boolean,
+        bridge: EngineConfig.Singbox?,
         notifyFailure: Boolean = true,
     ): Pair<ParcelFileDescriptor, ChainResult.Success>? {
         if (usesCustomTun) {
@@ -335,7 +355,7 @@ class StartSequenceCoordinator(
             val chain = startChain(activeEngineId, activeConfig, notifyFailure) ?: return null
             return tun to chain
         }
-        val chain = startChain(activeEngineId, activeConfig, notifyFailure) ?: return null
+        val chain = startChain(activeEngineId, activeConfig, notifyFailure, bridge) ?: return null
         val tun = establishTun(splitConfig, ipv6 = ipv6Enabled, customDns = customDns) ?: run {
             runCatching { deps.chainOrchestrator.stop() }
             reportEngineFailure(
@@ -366,18 +386,16 @@ class StartSequenceCoordinator(
             }
         }
 
-    private suspend fun readSplitConfig(mode: SplitTunnelMode): SplitTunnelConfig {
+    private suspend fun readSplitConfig(mode: SplitTunnelMode): SplitTunnelConfig? {
         val allowlist = if (mode == SplitTunnelMode.ALLOWLIST) {
             val r = readStartupSetting { deps.splitTunnelRulesProvider.allowlistPackages() }
-            if (r == null) PersistentLoggers.warn(TAG, "allowlist read timeout — fallback emptySet")
-            r ?: emptySet()
+            r ?: return null
         } else {
             emptySet()
         }
         val blocklist = if (mode == SplitTunnelMode.BLOCKLIST) {
             val r = readStartupSetting { deps.splitTunnelRulesProvider.blocklistPackages() }
-            if (r == null) PersistentLoggers.warn(TAG, "blocklist read timeout — fallback emptySet")
-            r ?: emptySet()
+            r ?: return null
         } else {
             emptySet()
         }
@@ -403,13 +421,33 @@ class StartSequenceCoordinator(
         settings: SettingsModel,
         trafficMode: TrafficMode = TrafficMode.TUN,
     ): EngineConfig? {
-        if (settings.routingConfigJson != null && engineId != EngineId.SINGBOX) return null
         val plugin = deps.enginePlugins.firstOrNull { it.id == engineId } ?: return null
-        return if (trafficMode == TrafficMode.PROXY) {
+        val needsBridge = settings.routingConfigJson != null && engineId != EngineId.SINGBOX
+        if (needsBridge && (
+                engineId.manualStandaloneOnly ||
+                    !plugin.capabilities.providesLocalSocksWithoutUpstream ||
+                    deps.enginePlugins.none { it.id == EngineId.SINGBOX }
+            )
+        ) return null
+        return if (trafficMode == TrafficMode.PROXY || needsBridge) {
             plugin.buildProxyConfigAwaitingStorage(settings)
         } else {
             plugin.buildManualConfigAwaitingStorage(settings)
         }
+    }
+
+    private fun policyBridgeConfig(engineId: EngineId, settings: SettingsModel): EngineConfig.Singbox? {
+        val policy = settings.routingConfigJson ?: return null
+        if (engineId == EngineId.SINGBOX) return null
+        return EngineConfig.Singbox(
+            beanBlob = ByteArray(0),
+            protocolType = 0,
+            proxyMode = settings.trafficMode == TrafficMode.PROXY,
+            dnsServers = settings.customDnsServers,
+            ipv6Enabled = settings.ipv6Enabled,
+            routingConfigJson = policy,
+            localSocksBridge = true,
+        )
     }
 
     private fun resolveTargetForUi(manualEngine: EngineId?, settings: SettingsModel): EngineId? {
@@ -579,18 +617,24 @@ class StartSequenceCoordinator(
         engineId: EngineId,
         config: EngineConfig,
         notifyFailure: Boolean = true,
+        bridge: EngineConfig.Singbox? = null,
     ): ChainResult.Success? {
-        val chainResult = withTimeoutOrNull(chainStartTimeoutMs(engineId)) {
+        val timeoutMs = chainStartTimeoutMs(engineId) + if (bridge != null) BRIDGE_START_TIMEOUT_MS else 0L
+        val chainResult = withTimeoutOrNull(timeoutMs) {
             try {
-                deps.chainOrchestrator.start(listOf(ChainStep(engineId, config)))
+                val steps = buildList {
+                    add(ChainStep(engineId, config))
+                    if (bridge != null) add(ChainStep(EngineId.SINGBOX, bridge))
+                }
+                deps.chainOrchestrator.start(steps)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                PersistentLoggers.error(TAG, "chain.start threw: ${t.message}")
+                PersistentLoggers.error(TAG, "chain.start threw: ${t.javaClass.simpleName}")
                 null
             }
         }
-        Log.i(TAG, "chain result=$chainResult engineId=$engineId")
+        Log.i(TAG, "chain started=${chainResult is ChainResult.Success} engineId=$engineId")
         if (chainResult !is ChainResult.Success) {
             val reason = when (chainResult) {
                 is ChainResult.Failure -> chainResult.reason
@@ -609,8 +653,9 @@ class StartSequenceCoordinator(
         socksPort: Int,
         notifyFailure: Boolean = true,
         preserveTunOnFailure: Boolean = false,
+        routingEngineId: EngineId = engineId,
     ): Boolean {
-        val engine = deps.enginePlugins.firstOrNull { it.id == engineId }
+        val engine = deps.enginePlugins.firstOrNull { it.id == routingEngineId }
         if (engine is TunFdAcceptor) {
             val rawDupFd = fd.dup().detachFd()
             val result = try {
@@ -702,6 +747,7 @@ class StartSequenceCoordinator(
         const val SETTINGS_READ_TIMEOUT_MS = 1_500L
         const val CHAIN_START_TIMEOUT_MS = EngineStartupBudget.DEFAULT_CHAIN_TIMEOUT_MS
         const val PREFLIGHT_HARD_TIMEOUT_MS = 7_000L
+        private const val BRIDGE_START_TIMEOUT_MS = 60_000L
 
         internal fun chainStartTimeoutMs(engineId: EngineId): Long = EngineStartupBudget.chainTimeoutMs(engineId)
     }
