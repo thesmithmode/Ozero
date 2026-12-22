@@ -1,5 +1,13 @@
 package ru.ozero.desktop
 
+import androidx.compose.runtime.MutableState
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 
 internal class DesktopShutdownSequence(
@@ -49,3 +57,52 @@ internal class DesktopShutdownSequence(
         }
     }
 }
+
+internal class DesktopShutdownController(
+    private val state: MutableState<DesktopShutdownUiState>,
+    private val scope: CoroutineScope,
+    private val executor: ExecutorService,
+    private val blocked: () -> Boolean,
+    private val beginShutdown: () -> Unit,
+    private val closeCoordinator: () -> Unit,
+    private val stop: () -> Boolean,
+    private val exit: () -> Unit,
+) {
+    fun requestShutdown() {
+        if (blocked() || state.value == DesktopShutdownUiState.STOPPING) return
+        state.value = DesktopShutdownUiState.STOPPING
+        beginShutdown()
+        val stopTask = executor.submit<Boolean> { stop() }
+        scope.launch {
+            val stopped = withContext(Dispatchers.IO) {
+                try {
+                    stopTask.get(DESKTOP_SHUTDOWN_BUDGET_SECONDS, TimeUnit.SECONDS)
+                } catch (_: TimeoutException) {
+                    stopTask.cancel(true)
+                    false
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    false
+                } catch (failure: Exception) {
+                    DesktopApplicationExceptionLogging.recordCaught("Desktop", "Wait for shutdown", failure)
+                    false
+                }
+            }
+            if (stopped) {
+                executor.shutdown()
+                closeCoordinator()
+                exit()
+            } else {
+                state.value = DesktopShutdownUiState.FAILED
+            }
+        }
+    }
+
+    fun leaveWithLeaseWarning() {
+        executor.shutdownNow()
+        closeCoordinator()
+        exit()
+    }
+}
+
+private const val DESKTOP_SHUTDOWN_BUDGET_SECONDS = 60L

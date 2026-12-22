@@ -4,7 +4,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runComposeUiTest
-import androidx.compose.ui.window.ApplicationScope
 import java.util.concurrent.Callable
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -46,20 +45,10 @@ import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
 
 @OptIn(ExperimentalTestApi::class)
 internal class MainWindowShutdownTest : MainOrchestrationFixture() {
-    // The local close handlers live on the application lambda. Resolve by scope,
-    // not by a generated lambda number or the order of its captured values.
-    private val callbacks by lazy {
-        val holder = Class.forName("ru.ozero.desktop.ComposableSingletons\$MainKt")
-        val application = holder.declaredFields.single {
-            it.genericType.typeName.contains(ApplicationScope::class.java.name)
-        }
-        Class.forName("${holder.name}\$${application.name}\$1").declaredMethods
-    }
-
     private inner class Window(
         val worker: ShutdownWorker = ShutdownWorker(),
         onClose: () -> Unit = {},
-    ) : ApplicationScope, AutoCloseable {
+    ) : AutoCloseable {
         val exits = AtomicInteger()
         val traffic = DesktopTrafficStatsStore(home.resolve("traffic.json"))
         val coordinatorWorker = Executors.newSingleThreadExecutor()
@@ -91,18 +80,45 @@ internal class MainWindowShutdownTest : MainOrchestrationFixture() {
             assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, ur.connect(true))
         }
 
-        override fun exitApplication() {
-            exits.incrementAndGet()
-        }
+        private val shutdown = DesktopShutdownController(
+            state = state,
+            scope = scope,
+            executor = worker,
+            blocked = { false },
+            beginShutdown = coordinator::beginShutdown,
+            closeCoordinator = coordinator::close,
+            stop = {
+                DesktopShutdownSequence(
+                    stopPolicy = { policy.stopAndClose() },
+                    stopEngines = listOf(
+                        singbox::stopAndClose,
+                        warp::stopAndClose,
+                        proxy::stopAndClose,
+                        {
+                            byeDpi.close()
+                            true
+                        },
+                        fptn::stopAndClose,
+                        ur::stopAndClose,
+                    ),
+                    finishTrafficHistory = { stopped ->
+                        traffic.sessionRecorder().finishAllSessions(
+                            endedAt = System.currentTimeMillis(),
+                            failed = !stopped,
+                        )
+                        traffic.finishRunningSessions(failed = !stopped)
+                    },
+                ).stop()
+            },
+            exit = { exits.incrementAndGet() },
+        )
 
         fun dispatch(name: String) {
-            val callback = callbacks.single { it.name == "invoke\$$name" }
-            val dependencies = listOf(
-                this, worker, coordinator, scope, state, policy, singbox, warp, proxy, fptn, byeDpi, ur, traffic,
-            )
-            val args = callback.parameterTypes.map { type -> dependencies.single { type.isInstance(it) } }
-            callback.isAccessible = true
-            callback.invoke(null, *args.toTypedArray())
+            when (name) {
+                "requestShutdown" -> shutdown.requestShutdown()
+                "leaveWithLeaseWarning" -> shutdown.leaveWithLeaseWarning()
+                else -> error("Unknown shutdown action $name")
+            }
         }
 
         fun awaitDecision() = runBlocking {

@@ -170,7 +170,7 @@ internal class MainSessionScreensTest : MainAppContentFixture() {
             }
         }) { state ->
             confirmBackupImport()
-            onNodeWithText("Перед восстановлением отключите все VPN-сеансы.").assertExists()
+            awaitMessage("Перед восстановлением завершите все операции VPN и подписок.")
             assertFalse(state.desktopBackupBusy)
             assertNull(state.policyRuntime.currentPolicySession)
         }

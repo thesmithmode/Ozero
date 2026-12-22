@@ -2,15 +2,21 @@ package ru.ozero.desktop
 
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.BackupCategory
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 internal class MainBackupGuardBoundaryTest : MainDesktopActionFixture() {
+    override fun createWarpConnection() = DesktopWarpConnection(
+        startupOutcomeProvider = { _, _ -> DesktopWarpConnection.StartupOutcome.Started(AutoCloseable {}) },
+    )
+
     private val noDialogs = object : DesktopBackupDialogLauncher {
         override fun chooseBackupFile(save: Boolean): File? = error("Unexpected file dialog")
         override fun requestPassword(confirm: Boolean): CharArray? = error("Unexpected password dialog")
@@ -28,6 +34,23 @@ internal class MainBackupGuardBoundaryTest : MainDesktopActionFixture() {
                 "Не удалось прочитать подписки, поэтому резервная копия не создана.",
                 desktopBackupMessage,
             )
+            assertFalse(desktopBackupBusy)
+        }
+    }
+
+    @Test
+    fun `restore checks the live WARP owner before the UI monitor publishes it`() {
+        with(desktop) {
+            backupDialogLauncher = noDialogs
+            val slot = localWarpSlot("Local")
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                warpConnection.connect(slot.profile, slot.name).get(5, TimeUnit.SECONDS),
+            )
+            assertFalse(warpConnectionSnapshot.sessionPresent)
+            assertEquals(true, warpConnection.snapshot().sessionPresent)
+            importDesktopBackup()
+            assertEquals("Перед восстановлением завершите все операции VPN и подписок.", desktopBackupMessage)
             assertFalse(desktopBackupBusy)
         }
     }
@@ -73,7 +96,7 @@ internal class MainBackupGuardBoundaryTest : MainDesktopActionFixture() {
                 desktopBackupMessage = null
                 change()
                 importDesktopBackup()
-                assertEquals("Перед восстановлением отключите все VPN-сеансы.", desktopBackupMessage)
+                assertEquals("Перед восстановлением завершите все операции VPN и подписок.", desktopBackupMessage)
                 assertFalse(desktopBackupBusy)
             }
         }
