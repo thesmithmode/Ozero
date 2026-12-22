@@ -71,10 +71,7 @@ class DesktopRoutingMigrationBoundaryTest {
         assertNull(result.group)
         assertEquals(RoutingGroupAction.Block, result.action)
         assertEquals(listOf(remote.url), result.missingRuleSets)
-        val compiled = compile(config)
-        assertEquals(listOf(group.id), compiled.skippedGroups)
-        assertEquals(result.missingRuleSets, compiled.missingRuleSets)
-        assertFalse(compiled.usesDirectDns)
+        assertThrows(IllegalArgumentException::class.java) { compile(config) }
     }
 
     @Test

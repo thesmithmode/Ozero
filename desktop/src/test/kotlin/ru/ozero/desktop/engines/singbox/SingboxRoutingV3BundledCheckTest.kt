@@ -11,7 +11,9 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.routing.AvailableRoutingRuleSetFiles
 import ru.ozero.desktop.vpn.routing.RoutingRuleSetFiles
+import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RemoteRuleSet
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
@@ -29,19 +31,22 @@ import ru.ozero.shared.routingui.RuleSetKind
  */
 class SingboxRoutingV3BundledCheckTest {
     @Test
-    fun `v3 build without rule-set files still yields a parseable config`() = withRoutingHost("Linux") {
-        val json = SingboxPolicyTunConfig.build(RoutingPresets.russia(), socksTarget(), probeHosts = listOf("ipapi.co"))
+    fun `v3 build requires every enabled rule-set`() = withRoutingHost("Linux") {
+        assertThrows(IllegalArgumentException::class.java) {
+            SingboxPolicyTunConfig.build(RoutingPresets.russia(), socksTarget())
+        }
+        val json = SingboxPolicyTunConfig.build(
+            RoutingPresets.russia(), socksTarget(), ruleSetFiles = AvailableRoutingRuleSetFiles,
+            probeHosts = listOf("ipapi.co"),
+        )
         val root = JSONObject(json)
-        assertFalse(root.getJSONObject("route").has("rule_set"))
-        assertTrue(root.getJSONObject("dns").getBoolean("reverse_mapping"))
-        val servers = root.getJSONObject("dns").getJSONArray("servers")
-        assertEquals(SingboxPolicyTunConfig.DIRECT_DNS_TAG, servers.getJSONObject(2).getString("tag"))
-        assertFalse(servers.getJSONObject(2).has("detour"), "direct DNS must use physical egress")
+        assertTrue(root.getJSONObject("route").has("rule_set"))
+        assertFalse(root.getJSONObject("dns").has("reverse_mapping"))
+        assertEquals(2, root.getJSONObject("dns").getJSONArray("servers").length())
         val direct = (0 until root.getJSONArray("outbounds").length()).map {
             root.getJSONArray("outbounds").getJSONObject(it)
-        }
-            .single { it.getString("tag") == "direct" }
-        assertEquals(SingboxPolicyTunConfig.DIRECT_DNS_TAG, direct.getString("domain_resolver"))
+        }.single { it.getString("tag") == "direct" }
+        assertFalse(direct.has("domain_resolver"))
         assertEquals("direct", root.getJSONObject("route").getString("final"))
         SingboxPolicyTunConfig.parse(json, socksTarget())
     }
@@ -49,7 +54,7 @@ class SingboxRoutingV3BundledCheckTest {
     @Test
     fun `Windows kill switch rejects v3 Direct routing`() = withRoutingHost("Windows 11") {
         val failure = assertThrows(IllegalArgumentException::class.java) {
-            SingboxPolicyTunConfig.build(RoutingPresets.russia(), socksTarget())
+            SingboxPolicyTunConfig.build(RoutingPresets.russia(), socksTarget(), ruleSetFiles = AvailableRoutingRuleSetFiles)
         }
         assertTrue(failure.message.orEmpty().contains("Direct routing is unavailable on Windows"))
     }
@@ -90,7 +95,10 @@ class SingboxRoutingV3BundledCheckTest {
                 finalAction = RoutingGroupAction.Direct,
             )
             for (target in listOf(warpBridge(), socksTarget())) {
-                for (config in listOf(RoutingPresets.russia(), everything, RoutingPresets.fullTunnel())) {
+                for (config in listOf(
+                    RoutingPresets.russia(), everything, RoutingPresets.fullTunnel(),
+                    RoutingPresets.russia().copy(dnsProvider = DnsProvider.CLOUDFLARE),
+                )) {
                     val json = SingboxPolicyTunConfig.build(
                         config,
                         target,

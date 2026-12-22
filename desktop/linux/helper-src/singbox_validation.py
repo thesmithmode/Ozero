@@ -91,6 +91,51 @@ def validate_singbox_rule_set_references(values, rule_set_tags):
         raise HelperError("sing-box rule references an unknown rule-set")
 
 
+def validate_singbox_dns_server(server, dial_fields):
+    """Accept only the generated UDP resolver or an explicitly supported HTTPS resolver."""
+    if not isinstance(server, dict):
+        raise HelperError("sing-box policy DNS server is invalid")
+    base = {"type", "tag", "server", "server_port"} | dial_fields
+    if server.get("type") == "udp":
+        require_exact_keys(server, base, "sing-box policy DNS server is invalid")
+        if (server["server"] not in SINGBOX_REAL_DNS_SERVERS
+                or type(server["server_port"]) is not int or server["server_port"] != 53):
+            raise HelperError("sing-box policy DNS server is invalid")
+        return None
+    require_exact_keys(server, base | {"path", "tls"}, "sing-box policy DNS server is invalid")
+    providers = {
+        "1.1.1.1": "cloudflare-dns.com",
+        "8.8.8.8": "dns.google",
+        "9.9.9.9": "dns.quad9.net",
+        "94.140.14.14": "dns.adguard-dns.com",
+    }
+    name = providers.get(server["server"]) if isinstance(server["server"], str) else None
+    tls = server["tls"]
+    if (server["type"] != "https" or name is None
+            or type(server["server_port"]) is not int or server["server_port"] != 443
+            or server["path"] != "/dns-query" or not isinstance(tls, dict)
+            or set(tls) != {"enabled", "server_name"} or tls["enabled"] is not True
+            or tls["server_name"] != name):
+        raise HelperError("sing-box policy DNS server is invalid")
+    return name
+
+
+def validate_singbox_logical_rule(rule, allowed_fields, rule_set_tags):
+    if rule.get("type") != "logical" or rule.get("mode") != "and":
+        raise HelperError("sing-box logical rule is invalid")
+    children = rule.get("rules")
+    if not isinstance(children, list) or not 2 <= len(children) <= len(allowed_fields):
+        raise HelperError("sing-box logical rule is invalid")
+    for child in children:
+        if not isinstance(child, dict) or not child or not set(child) <= allowed_fields:
+            raise HelperError("sing-box logical rule is invalid")
+        for field in child:
+            if field == "rule_set":
+                validate_singbox_rule_set_references(child[field], rule_set_tags)
+            else:
+                validate_singbox_match_values(field, child[field])
+
+
 def validate_singbox_dns_rules(rules, fakeip_tag, direct_dns_tag, rule_set_tags):
     """Split DNS: domain predicates choose FakeIP or the direct resolver; the last rule is a catch-all."""
     if not isinstance(rules, list) or not rules or len(rules) > SINGBOX_MAX_ROUTE_RULES:
@@ -102,6 +147,9 @@ def validate_singbox_dns_rules(rules, fakeip_tag, direct_dns_tag, rule_set_tags)
         if index == len(rules) - 1:
             if predicates:
                 raise HelperError("sing-box policy DNS rules must end with a catch-all")
+            continue
+        if predicates == {"type", "mode", "rules"}:
+            validate_singbox_logical_rule(rule, SINGBOX_DNS_MATCH_FIELDS, rule_set_tags)
             continue
         if not predicates or not predicates <= SINGBOX_DNS_MATCH_FIELDS:
             raise HelperError("sing-box policy DNS rule is unsupported")
@@ -286,17 +334,8 @@ def validate_singbox_policy_config(config):
     fakeip, real_dns = servers[:2]
     direct_dns_tag = None
     if len(servers) == 3:
-        # Resolver for DIRECT traffic: plain UDP over physical egress, a fixed public server, no detour/bind.
-        direct_dns = require_exact_keys(
-            servers[2], {"type", "tag", "server", "server_port"}, "sing-box direct DNS is invalid"
-        )
-        if (
-            direct_dns["type"] != "udp"
-            or direct_dns["server"] not in SINGBOX_REAL_DNS_SERVERS
-            or type(direct_dns["server_port"]) is not int
-            or direct_dns["server_port"] != 53
-        ):
-            raise HelperError("sing-box direct DNS is invalid")
+        direct_dns = servers[2]
+        direct_dns_provider = validate_singbox_dns_server(direct_dns, set())
         direct_dns_tag = require_singbox_tag(direct_dns["tag"])
         if "reverse_mapping" in dns and dns["reverse_mapping"] is not True:
             raise HelperError("sing-box policy DNS reverse mapping is invalid")
@@ -313,22 +352,15 @@ def validate_singbox_policy_config(config):
     if not isinstance(real_dns, dict):
         raise HelperError("sing-box real DNS is invalid")
     if "bind_interface" in real_dns:
-        require_exact_keys(
-            real_dns, {"type", "tag", "server", "server_port", "bind_interface"}, "sing-box real DNS is invalid"
-        )
+        real_dns_provider = validate_singbox_dns_server(real_dns, {"bind_interface"})
         if bridge_interface is None or real_dns["bind_interface"] != bridge_interface:
             raise HelperError("sing-box real DNS may bind only to the leased Bridge interface")
     else:
-        require_exact_keys(real_dns, {"type", "tag", "server", "server_port", "detour"}, "sing-box real DNS is invalid")
+        real_dns_provider = validate_singbox_dns_server(real_dns, {"detour"})
         if outbound_types.get(real_dns["detour"]) not in {"socks", "bridge"}:
             raise HelperError("sing-box real DNS must use a protected engine outbound")
-    if (
-        real_dns["type"] != "udp"
-        or real_dns["server"] not in SINGBOX_REAL_DNS_SERVERS
-        or type(real_dns["server_port"]) is not int
-        or real_dns["server_port"] != 53
-    ):
-        raise HelperError("sing-box real DNS is invalid")
+    if direct_dns_tag is not None and real_dns_provider != direct_dns_provider:
+        raise HelperError("sing-box DNS providers must agree")
     real_dns_tag = require_singbox_tag(real_dns["tag"])
     if real_dns_tag == fakeip_tag or dns["final"] != real_dns_tag:
         raise HelperError("sing-box policy DNS default is invalid")
@@ -369,13 +401,20 @@ def validate_singbox_policy_config(config):
             continue
         if rule == {"action": "resolve", "server": real_dns_tag}:
             continue
-        if action != "route" or not set(rule).issubset({"action", "outbound", "preferred_by", "rule_set"} | SINGBOX_MATCH_FIELDS):
+        logical = rule.get("type") == "logical"
+        allowed = {"action", "outbound", "preferred_by"} | (
+            {"type", "mode", "rules"} if logical else {"rule_set"} | SINGBOX_MATCH_FIELDS
+        )
+        if action != "route" or not set(rule).issubset(allowed):
             raise HelperError("sing-box policy route rule is unsupported")
         outbound = rule.get("outbound")
         if outbound not in outbound_types:
             raise HelperError("sing-box policy route rule references an unknown outbound")
         if "preferred_by" in rule and (outbound_types[outbound] != "bridge" or rule["preferred_by"] != [outbound]):
             raise HelperError("sing-box policy preferred_by is invalid")
+        if logical:
+            validate_singbox_logical_rule(rule, SINGBOX_MATCH_FIELDS | {"rule_set"}, rule_set_tags)
+            continue
         for field in SINGBOX_MATCH_FIELDS & set(rule):
             validate_singbox_match_values(field, rule[field])
         if "rule_set" in rule:

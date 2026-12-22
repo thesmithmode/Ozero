@@ -71,7 +71,7 @@ class DesktopPolicyRuntimeRoutingV3Test {
             val config = JSONObject(checkNotNull(process.configJson))
             val servers = config.getJSONObject("dns").getJSONArray("servers")
             val serverTags = (0 until servers.length()).map { servers.getJSONObject(it).getString("tag") }
-            assertTrue(SingboxPolicyTunConfig.DIRECT_DNS_TAG in serverTags, serverTags.toString())
+            assertTrue(SingboxPolicyTunConfig.DIRECT_DNS_TAG !in serverTags, serverTags.toString())
             val route = config.getJSONObject("route")
             assertEquals("direct", route.getString("final"))
             val ruleSets = route.getJSONArray("rule_set")

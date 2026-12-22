@@ -17,14 +17,7 @@ enum class DesktopRoutingMatchMode {
     ANY,
 }
 
-data class DesktopRoutingEngineOutbound(
-    val tag: String,
-    val isBridge: Boolean = false,
-) {
-    init {
-        require(DesktopRoutingPolicySingboxCompiler.isValidOutboundTag(tag)) { "A sing-box outbound tag is invalid" }
-    }
-}
+typealias DesktopRoutingEngineOutbound = ru.ozero.shared.routing.RoutingEngineOutbound
 
 data class DesktopRoutingRule(
     val id: String,

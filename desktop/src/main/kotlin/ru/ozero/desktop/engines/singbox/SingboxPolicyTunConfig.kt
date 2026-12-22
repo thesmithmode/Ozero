@@ -13,6 +13,9 @@ import ru.ozero.desktop.vpn.routing.DesktopRoutingProxyTarget
 import ru.ozero.desktop.vpn.routing.WarpTelegramRoute
 import ru.ozero.desktop.vpn.routing.RoutingConfigSingboxCompiler
 import ru.ozero.desktop.vpn.routing.RoutingRuleSetFiles
+import ru.ozero.shared.routing.matchesSingboxServer
+import ru.ozero.shared.routing.toSingboxServer
+import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RoutingConfig
 
 private fun JSONObject.policyInt(key: String): Int? = (opt(key) as? Number)?.exactSingboxInt()
@@ -52,7 +55,7 @@ internal class SingboxPolicyTunConfig private constructor(
 
         /**
          * Builds the policy TUN config from routing model v3 (Karing-style groups, rule-sets, split DNS).
-         * Groups whose rule-set files are not available yet are skipped instead of matching everything.
+         * Missing rule-set files prevent starting the policy.
          */
         fun build(
             config: RoutingConfig,
@@ -101,6 +104,22 @@ internal class SingboxPolicyTunConfig private constructor(
             val effectiveTags = usedTags + "engine"
             val effectiveIpv6Enabled = ipv6Enabled && supportsIpv6(effectiveTags, tagsByEngineId, targets)
             val realDnsTag = if (usedBridge) RESOLVE_DNS_TAG else ENGINE_DNS_TAG
+            require(!activeTarget.isBridge || activeTarget.interfaceName != null) {
+                "The active bridge must provide its protected DNS interface."
+            }
+            val realDns = config.dnsProvider.toSingboxServer(
+                realDnsTag,
+                detour = if (activeTarget.isBridge) null else tagsByEngineId.getValue(activeTarget.engineId),
+                bindInterface = activeTarget.interfaceName.takeIf { activeTarget.isBridge },
+            ) ?: JSONObject()
+                .put("type", "udp")
+                .put("tag", realDnsTag)
+                .put("server", dnsServerAddress)
+                .put("server_port", 53)
+                .apply {
+                    if (activeTarget.isBridge) put("bind_interface", activeTarget.interfaceName)
+                    else put("detour", tagsByEngineId.getValue(activeTarget.engineId))
+                }
             val servers = JSONArray()
                 .put(
                     JSONObject()
@@ -109,24 +128,10 @@ internal class SingboxPolicyTunConfig private constructor(
                         .put("inet4_range", FAKEIP_INET4_RANGE)
                         .put("inet6_range", FAKEIP_INET6_RANGE),
                 )
-                .put(
-                    JSONObject()
-                        .put("type", "udp")
-                        .put("tag", realDnsTag)
-                        .put("server", dnsServerAddress)
-                        .put("server_port", 53)
-                        .apply {
-                            val bridgeInterface = activeTarget.interfaceName
-                            if (activeTarget.isBridge && bridgeInterface != null) {
-                                put("bind_interface", bridgeInterface)
-                            } else {
-                                put("detour", tagsByEngineId.getValue(activeTarget.engineId))
-                            }
-                        },
-                )
+                .put(realDns)
             if (compiled.usesDirectDns) {
                 servers.put(
-                    JSONObject()
+                    config.dnsProvider.toSingboxServer(DIRECT_DNS_TAG) ?: JSONObject()
                         .put("type", "udp")
                         .put("tag", DIRECT_DNS_TAG)
                         .put("server", directDnsAddress)
@@ -141,7 +146,7 @@ internal class SingboxPolicyTunConfig private constructor(
             if (compiled.usesDirectDns) dns.put("reverse_mapping", true)
             val rules = JSONArray()
             // Protocol matchers need sniffed metadata even when a bridge carries the traffic.
-            val needsSniff = (0 until routeRules.length()).any { routeRules.getJSONObject(it).has("protocol") }
+            val needsSniff = (0 until routeRules.length()).any { hasProtocolMatcher(routeRules.getJSONObject(it)) }
             if (!usedBridge || needsSniff) rules.put(JSONObject().put("action", "sniff"))
             rules.put(JSONObject().put("protocol", JSONArray().put("dns")).put("action", "hijack-dns"))
             rules.put(JSONObject().put("port", JSONArray().put(53)).put("action", "hijack-dns"))
@@ -486,18 +491,53 @@ internal class SingboxPolicyTunConfig private constructor(
             }
             val dnsServers = dns.optJSONArray("servers")
                 ?: throw IllegalArgumentException("sing-box policy DNS servers must be an array.")
+            require(dnsServers.length() in 2..3) { "The policy DNS server list is invalid." }
+            val serverObjects = (0 until dnsServers.length()).map { index ->
+                dnsServers.optJSONObject(index)
+                    ?: throw IllegalArgumentException("The policy DNS server is invalid.")
+            }
+            require(serverObjects.map { it.optString("tag") }.distinct().size == serverObjects.size) {
+                "The policy DNS server tags must be unique."
+            }
+            val fakeIp = serverObjects.singleOrNull { it.optString("tag") == FAKEIP_DNS_TAG }
+            require(fakeIp != null && fakeIp.keySet() == setOf("type", "tag", "inet4_range", "inet6_range") &&
+                fakeIp.optString("type") == "fakeip" && fakeIp.optString("inet4_range") == FAKEIP_INET4_RANGE &&
+                fakeIp.optString("inet6_range") == FAKEIP_INET6_RANGE) {
+                "The policy FakeIP resolver is invalid."
+            }
             val realDnsTag = if (usedBridge) RESOLVE_DNS_TAG else ENGINE_DNS_TAG
             val resolveServer = (0 until dnsServers.length())
                 .mapNotNull { dnsServers.optJSONObject(it) }
                 .singleOrNull { it.optString("tag") == realDnsTag }
                 ?: throw IllegalArgumentException("The policy configuration requires a protected real-DNS resolver.")
             val dnsServerAddress = resolveServer.optString("server")
-            require(
+            val legacyKeys = setOf("type", "tag", "server", "server_port")
+            val dialKey = if (resolveServer.has("bind_interface")) "bind_interface" else "detour"
+            val validLegacyDns = resolveServer.keySet() == legacyKeys + dialKey &&
                 resolveServer.optString("type") == "udp" &&
-                    isIpv4Literal(dnsServerAddress) &&
-                    resolveServer.policyInt("server_port") == 53 &&
-                    dns.optString("final") == realDnsTag
-            ) { "The policy DNS resolver configuration is invalid." }
+                isIpv4Literal(dnsServerAddress) && resolveServer.policyInt("server_port") == 53
+            val validProtectedDoh = DnsProvider.entries.any { it.matchesSingboxServer(resolveServer) }
+            require((validLegacyDns || validProtectedDoh) && dns.optString("final") == realDnsTag) {
+                "The policy DNS resolver configuration is invalid."
+            }
+            val directDns = (0 until dnsServers.length()).mapNotNull { dnsServers.optJSONObject(it) }
+                .singleOrNull { it.optString("tag") == DIRECT_DNS_TAG }
+            if (directDns != null) {
+                val validDirectDoh = DnsProvider.entries.any {
+                    it.matchesSingboxServer(resolveServer) && it.matchesSingboxServer(directDns)
+                }
+                val validDirectLegacy = validLegacyDns && directDns.keySet() == legacyKeys &&
+                    directDns.optString("type") == "udp" &&
+                    isIpv4Literal(directDns.optString("server")) && directDns.policyInt("server_port") == 53
+                require(!directDns.has("detour") && !directDns.has("bind_interface") &&
+                    (validDirectDoh || validDirectLegacy)) {
+                    "The direct DNS resolver configuration is invalid."
+                }
+            }
+            require(serverObjects.all { it.optString("tag") in setOf(FAKEIP_DNS_TAG, realDnsTag, DIRECT_DNS_TAG) } &&
+                (serverObjects.size == 2 || directDns != null)) {
+                "The policy DNS server tags are invalid."
+            }
             val activeBridgeInterface = target.interfaceName?.takeIf { target.isBridge }
             val protectedResolver = if (resolveServer.has("bind_interface")) {
                 activeBridgeInterface != null &&
@@ -735,3 +775,11 @@ private fun isLinuxHost(): Boolean = System.getProperty("os.name").startsWith("L
 private fun usesDirect(policy: DesktopRoutingPolicy): Boolean =
     policy.defaultAction == DesktopRoutingAction.DIRECT ||
         policy.rules.any { it.enabled && it.action == DesktopRoutingAction.DIRECT }
+
+private fun hasProtocolMatcher(rule: JSONObject): Boolean {
+    if (rule.has("protocol")) return true
+    val children = rule.optJSONArray("rules") ?: return false
+    return (0 until children.length()).any { index ->
+        children.optJSONObject(index)?.let(::hasProtocolMatcher) == true
+    }
+}

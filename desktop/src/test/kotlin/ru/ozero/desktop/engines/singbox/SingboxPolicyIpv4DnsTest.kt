@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.parallel.ResourceLock
 import org.junit.jupiter.api.parallel.Resources
+import ru.ozero.desktop.vpn.routing.AvailableRoutingRuleSetFiles
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 import ru.ozero.shared.routingui.RoutingPresets
@@ -44,7 +45,7 @@ class SingboxPolicyIpv4DnsTest {
     fun `IPv4 policy suppresses AAAA before any DNS route in both builders`() = withRoutingHost("Linux") {
         val target = target()
         val builders = listOf<(Boolean) -> String>(
-            { ipv6 -> SingboxPolicyTunConfig.build(RoutingPresets.russia(), target, ipv6Enabled = ipv6) },
+            { ipv6 -> SingboxPolicyTunConfig.build(RoutingPresets.russia(), target, ipv6Enabled = ipv6, ruleSetFiles = AvailableRoutingRuleSetFiles) },
             { ipv6 ->
                 SingboxPolicyTunConfig.build(
                     DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()),

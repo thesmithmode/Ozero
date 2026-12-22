@@ -85,15 +85,16 @@ class RoutingConfigSingboxCompilerTest {
             matchAll = true,
         )
         val config = RoutingConfig(listOf(group), privateDirect = false)
-        val missing = compile(config, files = RoutingRuleSetFiles.None)
-        assertEquals(listOf(remote.url), missing.missingRuleSets)
-        assertEquals(listOf(group.id), missing.skippedGroups)
-        assertEquals(1, missing.routeRules.length())
-        assertFalse(missing.usesDirectDns)
+        assertThrows(IllegalArgumentException::class.java) {
+            compile(config, files = RoutingRuleSetFiles.None)
+        }
 
         val available = compile(config)
         assertTrue(available.skippedGroups.isEmpty())
-        assertEquals(listOf(remote.tag), available.routeRules.getJSONObject(0).getJSONArray("rule_set").toList())
+        val logical = available.routeRules.getJSONObject(0)
+        assertEquals("logical", logical.getString("type"))
+        assertEquals("and", logical.getString("mode"))
+        assertEquals(listOf(remote.tag), logical.getJSONArray("rules").getJSONObject(0).getJSONArray("rule_set").toList())
         assertFalse(available.usesDirectDns)
     }
 
@@ -146,14 +147,10 @@ class RoutingConfigSingboxCompilerTest {
         assertEquals("direct", out.finalTag)
         assertFalse(out.finalIsBridge)
 
-        assertTrue(out.usesDirectDns)
+        // Earlier IP and process predicates cannot be decided safely from a DNS question.
+        assertFalse(out.usesDirectDns)
         val dns = out.dnsRules.objects()
-        assertEquals("fake", dns.first().getString("server"))
-        val blockedDns = dns.single { it.optJSONArray("rule_set")?.toList()?.contains("rs-geosite-ru-blocked") == true }
-        // IP-only rule-sets are never used for DNS decisions.
-        assertEquals(listOf("rs-geosite-ru-blocked"), blockedDns.getJSONArray("rule_set").toList())
-        assertEquals("fake", blockedDns.getString("server"))
-        assertEquals(JSONObject().put("action", "route").put("server", "direct-dns").toString(), dns.last().toString())
+        assertEquals(listOf("fake"), dns.map { it.getString("server") })
         assertEquals(
             listOf(
                 "rs-geosite-google",
@@ -318,87 +315,58 @@ class RoutingConfigSingboxCompilerTest {
             )
         val out = compile(RoutingConfig(listOf(mixed, pure), RoutingGroupAction.Auto, false))
         val first = out.routeRules.getJSONObject(0)
-        assertTrue(first.has("domain") && first.has("process_name"))
+        assertEquals("logical", first.getString("type"))
+        assertEquals("and", first.getString("mode"))
+        assertEquals(2, first.getJSONArray("rules").length())
         val dns = out.dnsRules.objects()
-        assertEquals(2, dns.size)
-        assertTrue(dns[0].has("domain") && dns[0].has("domain_suffix"))
-        assertEquals("direct-dns", dns[0].getString("server"))
+        // The earlier process matcher prevents selecting direct DNS for the later group.
+        assertEquals(listOf("fake"), dns.map { it.getString("server") })
     }
 
     @Test
-    fun `match all group with unavailable rule set is skipped without direct DNS broadening`() {
-        val group = RoutingGroup(
-            "google",
-            "Google",
-            true,
-            RoutingGroupAction.Direct,
-            RoutingGroupSources(ruleSets = listOf("geosite:google"), domains = listOf("example.com")),
-            matchAll = true,
-        )
-        val config = RoutingConfig(listOf(group), RoutingGroupAction.Auto, false)
-
-        val out = compile(config, files = RoutingRuleSetFiles.None)
-
-        assertEquals(listOf("google"), out.skippedGroups)
-        assertEquals(listOf("geosite:google"), out.missingRuleSets)
-        assertTrue(out.routeRules.objects().none { it.has("rule_set") || it.has("domain") })
-        assertFalse(out.usesDirectDns)
-        assertTrue(out.dnsRules.objects().none { it.optString("server") == "direct-dns" })
+    fun `missing rule sets reject both AND and OR groups before routing`() {
+        for (matchAll in listOf(true, false)) {
+            val group = RoutingGroup(
+                "google", "Google", true, RoutingGroupAction.Direct,
+                RoutingGroupSources(ruleSets = listOf("geosite:google"), domains = listOf("example.com")),
+                matchAll = matchAll,
+            )
+            assertThrows(IllegalArgumentException::class.java) {
+                compile(RoutingConfig(listOf(group), RoutingGroupAction.Auto, false), files = RoutingRuleSetFiles.None)
+            }
+        }
     }
 
     @Test
-    fun `non match all group retains domain when rule set is unavailable`() {
-        val group = RoutingGroup(
-            "google",
-            "Google",
-            true,
-            RoutingGroupAction.Direct,
-            RoutingGroupSources(
-                ruleSets = listOf("geosite:google"),
-                domains = listOf("example.com"),
-            ),
-            matchAll = false,
-        )
-        val out = compile(
-            RoutingConfig(listOf(group), RoutingGroupAction.Auto, false),
-            files = RoutingRuleSetFiles.None,
-        )
-
-        assertTrue(out.skippedGroups.isEmpty())
-        assertEquals(listOf("geosite:google"), out.missingRuleSets)
-        assertTrue(out.routeRules.objects().any { it.optJSONArray("domain")?.toList() == listOf("example.com") })
+    fun `removed and unavailable engines are never replaced with direct routing`() {
+        for (id in listOf("masterdns", "MasterDNS", "unknown")) {
+            val group = RoutingGroup("engine", "Engine", true, RoutingGroupAction.engine(id),
+                RoutingGroupSources(domains = listOf("example.com")))
+            assertThrows(IllegalArgumentException::class.java) {
+                compile(RoutingConfig(listOf(group), RoutingGroupAction.Direct, false))
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            compile(RoutingConfig(finalAction = RoutingGroupAction.engine("masterdns")),
+                engines = mapOf("masterdns" to engine))
+        }
     }
 
     @Test
-    fun `missing rule-set files skip only what is unavailable`() {
-        val config = RoutingConfig(
-            groups = listOf(
-                RoutingGroup(
-                    "only-lists",
-                    "L",
-                    true,
-                    RoutingGroupAction.Auto,
-                    RoutingGroupSources(
-                        ruleSets = listOf("geosite:google"),
-                        remoteRuleSets = listOf(RemoteRuleSet("r", "https://e.com/r.srs", RuleSetKind.IP)),
-                    ),
-                ),
-                RoutingGroup(
-                    "mixed",
-                    "M",
-                    true,
-                    RoutingGroupAction.Auto,
-                    RoutingGroupSources(ruleSets = listOf("geosite:discord"), processNames = listOf("Discord")),
-                ),
-            ),
-            finalAction = RoutingGroupAction.Direct,
+    fun `Android uses package names and rejects unsupported selectors`() {
+        val group = RoutingGroup("app", "App", true, RoutingGroupAction.Auto,
+            RoutingGroupSources(processNames = listOf("org.example.app")))
+        fun androidCompile(group: RoutingGroup) = RoutingConfigSingboxCompiler.compile(
+            RoutingConfig(listOf(group), privateDirect = false), engine,
+            fakeipServerTag = "fake", directDnsServerTag = "direct-dns", android = true,
         )
-        val out = compile(config, files = RoutingRuleSetFiles.None)
-        assertEquals(listOf("only-lists"), out.skippedGroups)
-        assertEquals(listOf("geosite:google", "https://e.com/r.srs", "geosite:discord"), out.missingRuleSets)
-        assertEquals(0, out.ruleSets.length())
-        assertTrue(out.routeRules.objects().none { it.has("rule_set") })
-        assertTrue(out.routeRules.objects().any { it.has("process_name") })
+        assertTrue(androidCompile(group).routeRules.getJSONObject(0).has("package_name"))
+        for (sources in listOf(
+            RoutingGroupSources(processPaths = listOf("/usr/bin/app")),
+            RoutingGroupSources(userIds = listOf(1000)),
+        )) {
+            assertThrows(IllegalArgumentException::class.java) { androidCompile(group.copy(sources = sources)) }
+        }
     }
 
     @Test

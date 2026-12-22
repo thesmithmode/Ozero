@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RemoteRuleSet
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingDnsMode
@@ -55,6 +56,28 @@ class DesktopRoutingConfigJsonTest {
         assertEquals(config, DesktopRoutingConfigJson.fromJson(json))
         val preset = RoutingPresets.russia()
         assertEquals(preset, DesktopRoutingConfigJson.fromJson(DesktopRoutingConfigJson.toJson(preset)))
+    }
+
+    @Test
+    fun `DNS provider round trips and older policies retain engine DNS`() {
+        val config = RoutingConfig(groups = listOf(full), dnsProvider = DnsProvider.QUAD9)
+        val root = JSONObject(DesktopRoutingConfigJson.toJson(config))
+        assertEquals(config, DesktopRoutingConfigJson.fromJson(root.toString()))
+        root.remove("dnsProvider")
+        assertEquals(DnsProvider.ENGINE, DesktopRoutingConfigJson.fromJson(root.toString()).dnsProvider)
+        root.put("dnsProvider", "UNKNOWN")
+        assertThrows(IllegalArgumentException::class.java) { DesktopRoutingConfigJson.fromJson(root.toString()) }
+    }
+
+    @Test
+    fun `removed engine is rejected even in disabled groups and final action`() {
+        val root = JSONObject(DesktopRoutingConfigJson.toJson(RoutingConfig(groups = listOf(full.copy(enabled = false)))))
+        val removed = JSONObject().put("kind", "ENGINE").put("engineId", "MasterDNS")
+        root.getJSONArray("groups").getJSONObject(0).put("action", removed)
+        assertThrows(IllegalArgumentException::class.java) { DesktopRoutingConfigJson.fromJson(root.toString()) }
+        root.getJSONArray("groups").getJSONObject(0).put("action", JSONObject().put("kind", "AUTO"))
+        root.put("final", removed)
+        assertThrows(IllegalArgumentException::class.java) { DesktopRoutingConfigJson.fromJson(root.toString()) }
     }
 
     @Test
