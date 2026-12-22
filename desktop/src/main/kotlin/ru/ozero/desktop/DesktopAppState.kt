@@ -276,6 +276,7 @@ internal class DesktopAppState(
     var liveTraffic by run { mutableStateOf(DesktopLiveTraffic.EMPTY) }
     var desktopBackupMessage by run { mutableStateOf<String?>(null) }
     var desktopBackupBusy by run { mutableStateOf(false) }
+    var desktopBackupRestoring by run { mutableStateOf(false) }
     val desktopGfVpnServers = run { desktopGfVpnServerOptions() }
     var selectedDesktopServerId by run { mutableStateOf(savedDesktopServerId) }
     var desktopServerSelectionError by run { mutableStateOf<String?>(null) }

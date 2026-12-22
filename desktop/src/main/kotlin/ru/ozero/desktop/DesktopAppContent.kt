@@ -6,6 +6,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -353,7 +356,17 @@ internal fun DesktopAppState.DesktopAppContent() {
     DesktopVpnTakeoverEffect()
     OzeroDesktopTheme(languageTag = DesktopStrings.resolveTag(userPreferences.languageTag)) {
         Surface(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize()
+                .onPreviewKeyEvent { desktopBackupRestoring }
+                .pointerInput(desktopBackupRestoring) {
+                    if (desktopBackupRestoring) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                            }
+                        }
+                    }
+                },
             color = OzeroDesktopPalette.Bg0,
         ) {
             if (onboarding) {

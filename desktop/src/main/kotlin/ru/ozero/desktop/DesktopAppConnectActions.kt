@@ -35,6 +35,9 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
         engineId,
         consentHandover
     ->
+    if (desktopBackupRestoring) {
+        return@attempt CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
+    }
     val warpCancellation = AtomicBoolean(false).takeIf { engineId == DesktopEngineOption.WARP.name }
     if (warpCancellation != null && !warpFirstConnectCancellation.compareAndSet(null, warpCancellation)) {
         return@attempt CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
@@ -423,7 +426,7 @@ internal val DesktopAppState.autoConnectDesktopEngine: () -> Unit get() = connec
 private fun DesktopAppState.connectDesktopEngineWithConsent(
     consentHandover: Boolean,
 ): () -> Unit = connectDesktopEngine@{
-    if (autoConnectPending || autoConnectCoordinator.isClosing) return@connectDesktopEngine
+    if (desktopBackupRestoring || autoConnectPending || autoConnectCoordinator.isClosing) return@connectDesktopEngine
     val manualEngineId = userPreferences.manualEngineId
     val setupMessage = manualEngineId?.let(manualEngineSetupMessage)
     if (setupMessage != null) {

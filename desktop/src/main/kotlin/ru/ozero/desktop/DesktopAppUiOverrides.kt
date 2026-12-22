@@ -6,6 +6,7 @@ import androidx.compose.runtime.compositionLocalOf
 import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 
 /** Missing screen states are remembered by the app, independently of tab visibility. */
@@ -22,6 +23,7 @@ internal data class DesktopAppUiOverrides(
     val trafficStatsListState: LazyListState? = null,
     val navigationState: DesktopAppNavigationState? = null,
     val backupDialogLauncher: DesktopBackupDialogLauncher = SystemDesktopBackupDialogLauncher,
+    val backupRestoration: AtomicBoolean = AtomicBoolean(false),
     val chooseSingboxProfileFile: () -> File? = ::chooseSingboxProfileFile,
     val chooseWarpProfileFile: () -> File? = ::chooseWarpProfileFile,
     val initialOnboarding: Boolean = false,

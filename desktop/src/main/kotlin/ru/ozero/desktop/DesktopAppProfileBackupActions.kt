@@ -5,9 +5,11 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.util.Arrays
+import javax.swing.SwingUtilities
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
@@ -185,7 +187,36 @@ internal fun CoroutineScope.launchWithPassword(password: CharArray, block: suspe
         job.invokeOnCompletion { Arrays.fill(password, '\u0000') }
     }
 
-internal val DesktopAppState.exportDesktopBackup get() = { categories: Set<BackupCategory> ->
+private fun DesktopAppState.launchDesktopBackup(password: CharArray, restoring: Boolean, block: suspend () -> Unit) {
+    if (restoring) ui.backupRestoration.set(true)
+    desktopBackupBusy = true
+    desktopBackupRestoring = restoring
+    desktopBackupMessage = null
+    coroutineScope.launchWithPassword(password, block).invokeOnCompletion { failure ->
+        SwingUtilities.invokeLater {
+            if (failure != null && desktopBackupMessage == null) {
+                desktopBackupMessage = "Операция резервного копирования прервана."
+            }
+            desktopBackupBusy = false
+            desktopBackupRestoring = false
+            if (restoring) ui.backupRestoration.set(false)
+        }
+    }
+}
+
+private val DesktopAppState.backupImportBlocked: Boolean get() = desktopBackupImportBlocked(
+    vpnStates = listOf(connectionSnapshot.state, proxyConnectionSnapshot.state, byeDpiState, fptnSnapshot.state),
+    operationPending = desktopBackupBusy || autoConnectPending || autoConnectCoordinator.isClosing ||
+        refreshingSubscriptionId != null || warpRegistrationJob?.isActive == true ||
+        connectionSnapshot.operationPending || warpConnectionSnapshot.operationPending ||
+        proxyConnectionSnapshot.operationPending || byeDpiOperationPending || fptnSnapshot.operationPending,
+    warpSessionPresent = warpConnectionSnapshot.sessionPresent,
+    urNetworkState = urNetworkSnapshot.state,
+    urNetworkCleanupPending = urNetworkSnapshot.cleanupPending,
+)
+
+internal val DesktopAppState.exportDesktopBackup get() = export@{ categories: Set<BackupCategory> ->
+    if (desktopBackupBusy) return@export
     if (BackupCategory.CORE in categories && loadedSubscriptionGroups.isFailure) {
         desktopBackupMessage = "Не удалось прочитать подписки, поэтому резервная копия не создана."
     } else {
@@ -193,6 +224,10 @@ internal val DesktopAppState.exportDesktopBackup get() = { categories: Set<Backu
         if (target != null) {
             val password = backupDialogLauncher.requestPassword(confirm = true)
             if (password != null) {
+                if (desktopBackupBusy) {
+                    Arrays.fill(password, '\u0000')
+                    return@export
+                }
                 val backup = DesktopBackupData(
                     categories = categories,
                     preferences = userPreferences,
@@ -206,20 +241,17 @@ internal val DesktopAppState.exportDesktopBackup get() = { categories: Set<Backu
                     subscriptionGroups = subscriptionGroups,
                     byeDpiSettings = byeDpiSettings,
                 )
-                desktopBackupBusy = true
-                desktopBackupMessage = null
-                coroutineScope.launchWithPassword(password) {
+                launchDesktopBackup(password, restoring = false) {
                     val saved = runCatching {
                         DesktopBackupArchive.write(target.toPath(), backup, password)
                     }.isSuccess
                     Arrays.fill(password, '\u0000')
-                    withContext(Dispatchers.Main) {
+                    withContext(NonCancellable + Dispatchers.Main) {
                         desktopBackupMessage = if (saved) {
                             "Зашифрованная резервная копия сохранена."
                         } else {
                             "Не удалось создать резервную копию. Проверьте пароль и место сохранения."
                         }
-                        desktopBackupBusy = false
                     }
                 }
             }
@@ -227,30 +259,20 @@ internal val DesktopAppState.exportDesktopBackup get() = { categories: Set<Backu
     }
 }
 
-internal val DesktopAppState.importDesktopBackup get() = {
-    val vpnIsActive = desktopBackupImportBlocked(
-        vpnStates = listOf(
-            connectionSnapshot.state,
-            proxyConnectionSnapshot.state,
-            byeDpiState,
-            fptnSnapshot.state,
-        ),
-        operationPending = connectionSnapshot.operationPending ||
-            warpConnectionSnapshot.operationPending ||
-            proxyConnectionSnapshot.operationPending ||
-            byeDpiOperationPending ||
-            fptnSnapshot.operationPending,
-        warpSessionPresent = warpConnectionSnapshot.sessionPresent,
-        urNetworkState = urNetworkSnapshot.state,
-        urNetworkCleanupPending = urNetworkSnapshot.cleanupPending,
-    )
-    if (vpnIsActive) {
-        desktopBackupMessage = "Перед восстановлением отключите все VPN-сеансы."
+internal val DesktopAppState.importDesktopBackup get() = import@{
+    if (backupImportBlocked) {
+        desktopBackupMessage = "Перед восстановлением завершите все операции VPN и подписок."
     } else {
         val source = backupDialogLauncher.chooseBackupFile(save = false)
         if (source != null) {
             val password = backupDialogLauncher.requestPassword(confirm = false)
             if (password != null) {
+                // A modal dialog can run the event loop while a connection or refresh starts.
+                if (backupImportBlocked) {
+                    Arrays.fill(password, '\u0000')
+                    desktopBackupMessage = "Перед восстановлением завершите все операции VPN и подписок."
+                    return@import
+                }
                 val originalProfiles = warpProfiles
                 val originalMasqueSettings = masqueSettings
                 val originalFptnToken = fptnRawToken
@@ -259,9 +281,7 @@ internal val DesktopAppState.importDesktopBackup get() = {
                 val originalUserPreferences = userPreferences
                 val onboardingImport = onboarding
                 val originalByeDpiSettings = byeDpiSettings
-                desktopBackupBusy = true
-                desktopBackupMessage = null
-                coroutineScope.launchWithPassword(password) {
+                launchDesktopBackup(password, restoring = true) {
                     val restored = runCatching {
                         val backup = DesktopBackupArchive.read(source.toPath(), password)
                         val restoredSingboxProfile = backup.singboxProfileJson
@@ -389,7 +409,7 @@ internal val DesktopAppState.importDesktopBackup get() = {
                         )
                     }
                     Arrays.fill(password, '\u0000')
-                    withContext(Dispatchers.Main) {
+                    withContext(NonCancellable + Dispatchers.Main) {
                         restored.onSuccess { (backup, preferences, restoredProfiles) ->
                             val (restoredSingboxProfile, restoredMasqueSettings, restoredTokenAndDns) =
                                 restoredProfiles
@@ -454,7 +474,6 @@ internal val DesktopAppState.importDesktopBackup get() = {
                                 "Не удалось восстановить копию. Проверьте файл и пароль."
                             }
                         }
-                        desktopBackupBusy = false
                     }
                 }
             }

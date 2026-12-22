@@ -274,7 +274,10 @@ internal fun runDesktopApplication(
     }
     val windowIcon = remember { BitmapPainter(desktopLauncherIcon().toComposeImageBitmap()) }
 
+    val uiOverrides = remember(initialOnboarding) { DesktopAppUiOverrides(initialOnboarding = initialOnboarding) }
+
     fun requestShutdown() {
+        if (uiOverrides.backupRestoration.get()) return
         if (shutdownState == DesktopShutdownUiState.STOPPING) return
         shutdownState = DesktopShutdownUiState.STOPPING
         autoConnectCoordinator.beginShutdown()
@@ -332,7 +335,6 @@ internal fun runDesktopApplication(
         exitApplication()
     }
 
-    val uiOverrides = remember(initialOnboarding) { DesktopAppUiOverrides(initialOnboarding = initialOnboarding) }
     CompositionLocalProvider(
         LocalWindowExceptionHandlerFactory provides windowExceptionHandlerFactory,
         LocalDesktopAppUiOverrides provides uiOverrides,

@@ -136,6 +136,7 @@ class DesktopBackupArchiveTest {
                 splitTunnelMode = DesktopSplitTunnelMode.BYPASS_LAN,
                 ipv6Enabled = true,
                 dnsPresetId = "yandex",
+                fptnSniDomain = "sni.example.org",
                 desktopProxyChainEnabled = true,
                 singboxChainProfileIds = listOf("wrapper-profile-1", "wrapper-profile-2"),
                 manualEngineId = DesktopEngineOption.OPERA.name,
@@ -616,6 +617,7 @@ class DesktopBackupArchiveTest {
         assertEquals(DesktopSplitTunnelMode.ALL, restored.preferences.splitTunnelMode)
         assertTrue(restored.preferences.autoConnect)
         assertTrue(restored.preferences.desktopProxyChainEnabled)
+        assertEquals(DEFAULT_FPTN_SNI_DOMAIN, restored.preferences.fptnSniDomain)
     }
 
     @Test
@@ -633,6 +635,8 @@ class DesktopBackupArchiveTest {
             "unknown DNS preset" to JSONObject()
                 .put("autoConnect", false)
                 .put("dnsPresetId", "not-a-preset"),
+            "invalid FPTN SNI" to JSONObject()
+                .put("fptnSniDomain", "invalid domain"),
         )
 
         malformedPreferences.forEach { (description, preferences) ->

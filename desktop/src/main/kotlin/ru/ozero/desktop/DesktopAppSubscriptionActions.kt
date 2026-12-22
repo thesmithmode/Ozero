@@ -48,7 +48,7 @@ internal val DesktopAppState.setSubscriptionProfileSortByName: (Boolean) -> Unit
 }
 
 internal val DesktopAppState.refreshSubscription: (String, Boolean?) -> Unit get() = refresh@{ id, allowInsecureTls ->
-    if (refreshingSubscriptionId != null) return@refresh
+    if (desktopBackupRestoring || refreshingSubscriptionId != null) return@refresh
     val existingGroup = subscriptionGroups.firstOrNull { it.id == id } ?: return@refresh
     val group = allowInsecureTls?.let { existingGroup.copy(allowInsecureTls = it) } ?: existingGroup
     refreshingSubscriptionId = id
@@ -110,7 +110,7 @@ internal val DesktopAppState.refreshSubscriptionBatch:
             requested,
             busyId
         ->
-        if (refreshingSubscriptionId != null || requested.isEmpty()) return@refreshBatch
+        if (desktopBackupRestoring || refreshingSubscriptionId != null || requested.isEmpty()) return@refreshBatch
         val groupsToRefresh = requested
         refreshingSubscriptionId = busyId
         subscriptionError = null
