@@ -1,0 +1,91 @@
+package ru.ozero.singboxprocess
+
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import io.mockk.Called
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.net.InetSocketAddress
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], manifest = Config.NONE)
+class AndroidConnectionOwnerTest {
+    private val context = mockk<Context>()
+    private val connectivity = mockk<ConnectivityManager>()
+    private val packages = mockk<PackageManager>()
+
+    @Test
+    fun `returns all packages belonging to the socket owner`() {
+        val source = InetSocketAddress("192.0.2.1", 1234)
+        val destination = InetSocketAddress("198.51.100.2", 443)
+        every { connectivity.getConnectionOwnerUid(6, source, destination) } returns 10042
+        every { context.packageManager } returns packages
+        every { packages.getPackagesForUid(10042) } returns arrayOf("org.example.one", "org.example.two")
+
+        assertEquals(
+            listOf("org.example.one", "org.example.two"),
+            connectionOwnerPackages(context, connectivity, 6, "192.0.2.1", 1234, "198.51.100.2", 443),
+        )
+    }
+
+    @Test
+    fun `unknown uid and package lookup failure remain unidentified`() {
+        val source = InetSocketAddress("192.0.2.1", 1234)
+        val destination = InetSocketAddress("198.51.100.2", 443)
+        every { connectivity.getConnectionOwnerUid(17, source, destination) } returnsMany listOf(-1, 10042)
+        every { context.packageManager } returns packages
+        every { packages.getPackagesForUid(10042) } throws SecurityException()
+        repeat(2) {
+            val result = connectionOwnerPackages(context, connectivity, 17, "192.0.2.1", 1234, "198.51.100.2", 443)
+            assertTrue(result.isEmpty())
+        }
+        verify(exactly = 1) { context.packageManager }
+    }
+
+    @Test
+    fun `ipv6 owner without packages remains unidentified`() {
+        val source = InetSocketAddress("2001:db8::1", 1234)
+        val destination = InetSocketAddress("2001:db8::2", 443)
+        every { connectivity.getConnectionOwnerUid(17, source, destination) } returns 10042
+        every { context.packageManager } returns packages
+        every { packages.getPackagesForUid(10042) } returns null
+
+        assertTrue(
+            connectionOwnerPackages(context, connectivity, 17, "2001:db8::1", 1234, "2001:db8::2", 443).isEmpty(),
+        )
+    }
+
+    @Test
+    fun `invalid addresses ports and protocols never query ownership`() {
+        assertTrue(connectionOwnerPackages(context, connectivity, 1, "192.0.2.1", 1, "198.51.100.2", 2).isEmpty())
+        val badPort = connectionOwnerPackages(context, connectivity, 6, "192.0.2.1", -1, "198.51.100.2", 2)
+        val badAddress = connectionOwnerPackages(context, connectivity, 6, "example.org", 1, "198.51.100.2", 2)
+        assertTrue(badPort.isEmpty())
+        assertTrue(badAddress.isEmpty())
+        verify { connectivity wasNot Called }
+    }
+
+    @Test
+    fun `vpn ownership denial remains unidentified`() {
+        val source = InetSocketAddress("192.0.2.1", 1234)
+        val destination = InetSocketAddress("198.51.100.2", 443)
+        every { connectivity.getConnectionOwnerUid(6, source, destination) } throws SecurityException()
+        assertTrue(connectionOwnerPackages(context, connectivity, 6, "192.0.2.1", 1234, "198.51.100.2", 443).isEmpty())
+        verify { context wasNot Called }
+    }
+
+    @Test
+    @Config(sdk = [28])
+    fun `older Android never queries ownership`() {
+        assertTrue(connectionOwnerPackages(context, connectivity, 6, "192.0.2.1", 1234, "198.51.100.2", 443).isEmpty())
+        verify { connectivity wasNot Called }
+    }
+}

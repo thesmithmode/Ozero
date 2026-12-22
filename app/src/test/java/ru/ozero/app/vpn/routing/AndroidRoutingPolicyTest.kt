@@ -72,7 +72,7 @@ class AndroidRoutingPolicyTest {
         var downloads = 0
         val good = AndroidRuleSetStore(directory) { _, file, _ ->
             downloads++
-            file.writeBytes(byteArrayOf(83, 82, 83, 1))
+            file.writeBytes(testRuleSetBytes())
         }
         good.prepare(config)
         good.prepare(config)

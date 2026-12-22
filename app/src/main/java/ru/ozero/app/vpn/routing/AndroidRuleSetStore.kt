@@ -1,8 +1,11 @@
 package ru.ozero.app.vpn.routing
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -15,49 +18,92 @@ import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RuleSetCatalog
 import ru.ozero.shared.routingui.RuleSetEntry
 import java.io.File
-import java.io.InputStream
-import java.io.OutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.UnknownHostException
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.net.SocketFactory
 
 /** Private, bounded cache. A policy never starts with a missing or invalid rule-set. */
 internal class AndroidRuleSetStore(
     private val directory: File,
+    private val nowMillis: () -> Long = System::currentTimeMillis,
     private val fetch: (String, File, Long) -> Unit = ::downloadRuleSet,
 ) : RoutingRuleSetFiles {
+    private val prepareMutex = Mutex()
+    private val verified = ConcurrentHashMap<File, FileStamp>()
+
     override fun catalogPath(entry: RuleSetEntry): String? =
-        fileFor(entry.url).takeIf(::isValidRuleSet)?.absolutePath
+        fileFor(entry.url).takeIf(::valid)?.absolutePath
 
     override fun remotePath(remote: RemoteRuleSet): String? =
-        fileFor(remote.url).takeIf(::isValidRuleSet)?.absolutePath
+        fileFor(remote.url).takeIf(::valid)?.absolutePath
 
-    suspend fun prepare(config: RoutingConfig) {
+    suspend fun prepare(config: RoutingConfig) = prepareMutex.withLock {
         val urls = config.enabledGroups.flatMap { group ->
             group.sources.ruleSets.map { id -> requireNotNull(RuleSetCatalog.find(id)).url } +
                 group.sources.remoteRuleSets.map(RemoteRuleSet::url)
         }.distinct()
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(BOOTSTRAP_TIMEOUT_MS)
-        for (url in urls) {
+        val (missing, cached) = urls.partition { !valid(fileFor(it)) }
+        for (url in missing) {
             currentCoroutineContext().ensureActive()
-            val destination = fileFor(url)
-            if (isValidRuleSet(destination)) continue
-            val remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
-            check(remaining > 0) { "Rule-set preparation timed out" }
-            check(directory.isDirectory || directory.mkdirs()) { "Rule-set storage unavailable" }
-            val temporary = File.createTempFile("rules-", ".tmp", directory)
-            try {
-                fetch(url, temporary, minOf(remaining, DOWNLOAD_TIMEOUT_MS))
-                check(isValidRuleSet(temporary)) { "Invalid rule-set" }
-                check(temporary.renameTo(destination)) { "Rule-set storage unavailable" }
-            } finally {
-                temporary.delete()
-            }
+            refresh(url, deadline, required = true)
         }
+        for (url in cached) {
+            currentCoroutineContext().ensureActive()
+            if (!fresh(fileFor(url))) refresh(url, deadline, required = false)
+        }
+    }
+
+    private suspend fun refresh(url: String, deadline: Long, required: Boolean) {
+        val remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+        if (remaining <= 0 && !required) return
+        try {
+            check(remaining > 0) { "Rule-set preparation timed out" }
+            downloadAndPublish(url, minOf(remaining, DOWNLOAD_TIMEOUT_MS))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            check(!required && valid(fileFor(url))) { "Rule-set preparation failed" }
+        }
+    }
+
+    private suspend fun downloadAndPublish(url: String, timeout: Long) {
+        check(directory.isDirectory || directory.mkdirs()) { "Rule-set storage unavailable" }
+        val temporary = File.createTempFile("rules-", ".tmp", directory)
+        try {
+            fetch(url, temporary, timeout)
+            currentCoroutineContext().ensureActive()
+            check(isValidRuleSet(temporary)) { "Invalid rule-set" }
+            check(temporary.setLastModified(nowMillis())) { "Rule-set storage unavailable" }
+            val destination = fileFor(url)
+            check(temporary.renameTo(destination)) { "Rule-set storage unavailable" }
+            verified.remove(destination)
+        } finally {
+            temporary.delete()
+        }
+    }
+
+    private fun fresh(file: File): Boolean {
+        val now = nowMillis()
+        val modified = file.lastModified()
+        return modified > 0 && modified <= now && now - modified < REFRESH_INTERVAL_MS
+    }
+
+    private fun valid(file: File): Boolean {
+        val stamp = FileStamp(file.length(), file.lastModified())
+        if (verified[file] == stamp) return true
+        if (!isValidRuleSet(file)) {
+            verified.remove(file)
+            return false
+        }
+        verified[file] = stamp
+        return true
     }
 
     private fun fileFor(url: String): File {
@@ -68,19 +114,13 @@ internal class AndroidRuleSetStore(
 
     companion object {
         internal const val MAX_RULE_SET_BYTES = 32 * 1024 * 1024
+        internal const val REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000L
         private const val BOOTSTRAP_TIMEOUT_MS = 60_000L
         private const val DOWNLOAD_TIMEOUT_MS = 30_000L
     }
 }
 
-private fun isValidRuleSet(file: File): Boolean {
-    if (!file.isFile || file.length() !in 4L..AndroidRuleSetStore.MAX_RULE_SET_BYTES.toLong()) return false
-    return try {
-        file.inputStream().use { it.read() == 'S'.code && it.read() == 'R'.code && it.read() == 'S'.code }
-    } catch (_: java.io.IOException) {
-        false
-    }
-}
+private data class FileStamp(val length: Long, val modified: Long)
 
 /** Protect only the asset download socket while the startup lockdown is active. */
 private object RuleSetSocketFactory : SocketFactory() {

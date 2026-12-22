@@ -7,6 +7,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import org.junit.jupiter.api.Test
+import ru.ozero.enginescore.UNKNOWN_ANDROID_PACKAGE
 import java.lang.reflect.Constructor
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -90,6 +91,10 @@ class SingboxRuntimeCallbacksMatrixTest {
         val owner = platform.call("findConnectionOwner", 6, "192.0.2.1", 1234, "198.51.100.2", 443)!!
         assertEquals(-1, owner.readProperty("userId", "getUserId"))
         assertEquals("", owner.readProperty("userName", "getUserName"))
+        val names = (owner as io.nekohasekai.libbox.ConnectionOwner).packageNames!!
+        assertTrue(names.hasNext())
+        assertEquals(UNKNOWN_ANDROID_PACKAGE, names.next())
+        assertFalse(names.hasNext())
         assertFalse((platform.call("getInterfaces") as io.nekohasekai.libbox.NetworkInterfaceIterator).hasNext())
 
         val tunOptions = mockk<io.nekohasekai.libbox.TunOptions>(relaxed = true)
