@@ -51,6 +51,13 @@ class AndroidNetworkRegistrationTest {
     }
 
     @Test
+    @Config(sdk = [26])
+    fun `Oreo registers default network callback with handler`() {
+        every { connectivity.registerDefaultNetworkCallback(capture(callback), any<Handler>()) } returns Unit
+        registerAndClose()
+    }
+
+    @Test
     @Config(sdk = [24])
     fun `Nougat uses default network callback without a handler`() {
         every { connectivity.registerDefaultNetworkCallback(capture(callback)) } returns Unit
