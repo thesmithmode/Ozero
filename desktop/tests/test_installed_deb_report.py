@@ -35,7 +35,8 @@ def local_result():
 
 def live_result():
     return {"schemaVersion": 1, "sha": SHA, "scenarios": [
-        {"engine": "byedpi", "level": "installed-helper-native", "status": "passed"}]}
+        {"engine": "byedpi", "level": "installed-helper-native", "status": "passed"},
+        {"engine": "sing-box", "level": "installed-native-socks", "status": "passed", "cycles": 2}]}
 
 
 def handover_result():
@@ -69,7 +70,7 @@ class InstalledDebReportTest(unittest.TestCase):
         self.assertTrue(result["evidenceValid"])
         self.assertEqual(result["engines"]["SINGBOX"]["installation"], "passed")
         self.assertEqual(result["engines"]["SINGBOX"]["localTraffic"], "passed")
-        self.assertEqual(result["engines"]["SINGBOX"]["liveTraffic"], "not-run")
+        self.assertEqual(result["engines"]["SINGBOX"]["liveTraffic"], "passed")
         self.assertEqual(result["engines"]["BYEDPI"]["liveTraffic"], "passed")
         self.assertEqual(result["engines"]["AUTO"]["installation"], "not-run")
         self.assertEqual(result["handover"], {"fixture": "passed", "karing": "not-run"})
@@ -120,6 +121,23 @@ class InstalledDebReportTest(unittest.TestCase):
         live["scenarios"].append(live["scenarios"][0])
         self.write("live.json", live)
         self.assertFalse(self.aggregate()["evidenceValid"])
+
+    def test_live_requires_two_completed_singbox_cycles_and_keeps_independent_status(self):
+        for cycles in (None, True, 0, 1, 3):
+            with self.subTest(cycles=cycles):
+                self.complete()
+                live = live_result()
+                live["scenarios"][1]["cycles"] = cycles
+                self.write("live.json", live)
+                self.assertFalse(self.aggregate()["evidenceValid"])
+        self.complete()
+        live = live_result()
+        live["scenarios"][0]["status"] = "failed"
+        self.write("live.json", live)
+        result = self.aggregate()
+        self.assertFalse(result["evidenceValid"])
+        self.assertEqual(result["engines"]["BYEDPI"]["liveTraffic"], "failed")
+        self.assertEqual(result["engines"]["SINGBOX"]["liveTraffic"], "passed")
 
     def test_handover_requires_all_stages_and_distinguishes_fixture(self):
         for status in ("unsupported", "failed", "not-run"):

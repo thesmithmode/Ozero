@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify external HTTPS through the installed Debian helper's ByeDPI process.
+"""Verify external HTTPS through installed ByeDPI and sing-box runtimes.
 
 Run only on an ephemeral GitHub Actions runner with sudo. No routes, DNS
 settings or profiles are changed. This checks the helper/native path, not UI.
@@ -11,12 +11,16 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import runpy
 import socket
 import ssl
+import stat
 import subprocess
 import sys
+import tempfile
+import time
 import uuid
 
 if __package__:
@@ -28,6 +32,16 @@ else:
 
 HOST = "github.com"
 TIMEOUT = 15
+SINGBOX = "/usr/libexec/ozero/sing-box"
+SINGBOX_CYCLES = 2
+MAX_RESPONSE = 1024 * 1024
+FAILURE_STAGES = frozenset({
+    "internal", "preflight", "installed-package", "helper-start", "proxy-start",
+    "listener", "https", "stop-request", "stop-process", "stop-listener",
+    "stop-lease", "broker-cleanup", "native-profile", "native-start",
+    "native-listener", "native-exit", "native-port-busy", "native-timeout",
+    "native-https", "native-stop", "native-cleanup",
+})
 
 
 def require(condition):
@@ -69,14 +83,19 @@ def package_owner(path):
 
 
 def installed_helper():
+    helper, package = installed_runtime_helper()
+    require(helper["BYEDPI_PATH"] == "/usr/libexec/ozero/ciadpi")
+    require(package_owner(helper["BYEDPI_PATH"]) == package)
+    return helper
+
+
+def installed_runtime_helper():
     package = package_owner(deb.HELPER)
     status = subprocess.run(["dpkg-query", "-W", "-f=${Status}", package],
                             capture_output=True, text=True, check=True, timeout=10).stdout
     require(status == "install ok installed")
     helper = runpy.run_path(deb.HELPER)
-    require(helper["BYEDPI_PATH"] == "/usr/libexec/ozero/ciadpi")
-    require(package_owner(helper["BYEDPI_PATH"]) == package)
-    return helper
+    return helper, package
 
 
 def reserve_port():
@@ -114,12 +133,14 @@ def check_https(port):
             length = 4 if header[3] == 1 else 16
         read_exact(connection, length + 2)
         with ssl.create_default_context().wrap_socket(connection, server_hostname=HOST) as tls:
-            tls.sendall(b"HEAD / HTTP/1.1\r\nHost: github.com\r\n"
+            tls.sendall(b"GET /robots.txt HTTP/1.1\r\nHost: github.com\r\n"
                         b"User-Agent: Ozero-Desktop-Smoke/1.0\r\nConnection: close\r\n\r\n")
             response = http.client.HTTPResponse(tls)
             try:
                 response.begin()
                 require(response.status == 200)
+                body = response.read(MAX_RESPONSE + 1)
+                require(len(body) <= MAX_RESPONSE and b"User-agent:" in body and b"Disallow:" in body)
             finally:
                 response.close()
 
@@ -138,7 +159,7 @@ def close_broker(broker):
             process.stdout.close()
 
 
-def exercise(uid):
+def exercise_byedpi(uid):
     with stage("installed-package"):
         helper = installed_helper()
     port = reserve_port()
@@ -188,6 +209,138 @@ def exercise(uid):
                 require(helper["read_state"](lease) is None)
 
 
+def installed_singbox():
+    helper, package = installed_runtime_helper()
+    require(helper["SINGBOX_PATH"] == SINGBOX)
+    require(package_owner(SINGBOX) == package)
+    metadata = os.lstat(SINGBOX)
+    require(stat.S_ISREG(metadata.st_mode) and metadata.st_uid == 0
+            and not metadata.st_mode & 0o022 and os.access(SINGBOX, os.X_OK))
+    return helper
+
+
+def singbox_profile(port):
+    return {
+        "log": {"disabled": True},
+        "inbounds": [{"type": "socks", "tag": "smoke-in", "listen": "127.0.0.1",
+                      "listen_port": port}],
+        "outbounds": [{"type": "direct", "tag": "direct"}],
+        "route": {"final": "direct"},
+    }
+
+
+def wait_for_singbox(helper, process, ticks, port):
+    deadline = time.monotonic() + TIMEOUT
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise SmokeFailure("native-exit")
+        listener = helper["bydpi_listener_state"](process.pid, ticks, port)
+        if listener == "occupied":
+            raise SmokeFailure("native-port-busy")
+        if listener == "owned":
+            require(os.path.realpath(f"/proc/{process.pid}/exe") == SINGBOX)
+            return
+        time.sleep(0.05)
+    raise SmokeFailure("native-timeout")
+
+
+def stop_singbox(helper, process, ticks, port, require_running=True):
+    forced = False
+    running = process.poll() is None
+    try:
+        if running:
+            process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            forced = True
+            process.kill()
+            process.wait(timeout=5)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+    require(ticks is None or helper["proc_start_ticks"](process.pid) != ticks)
+    require(helper["bydpi_listener_state"](process.pid, ticks, port) == "absent")
+    require(not forced and (not require_running or running))
+    require(not running or process.returncode == 0)
+
+
+def singbox_cycle(helper, uid, gid):
+    port = reserve_port()
+    with stage("native-cleanup"):
+        with tempfile.TemporaryDirectory(prefix="ozero-live-") as directory:
+            with stage("native-profile"):
+                profile = Path(directory) / "config.json"
+                profile.write_text(json.dumps(singbox_profile(port)), encoding="utf-8")
+                profile.chmod(0o600)
+                os.chown(profile, uid, gid)
+                os.chown(directory, uid, gid)
+            process = None
+            ticks = None
+            verified = False
+            try:
+                with stage("native-start"):
+                    process = subprocess.Popen(
+                        [SINGBOX, "run", "--disable-color", "-c", str(profile)],
+                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL, cwd=directory, start_new_session=True,
+                        user=uid, group=gid, extra_groups=[],
+                        env={"PATH": "/usr/bin:/bin", "HOME": directory, "LC_ALL": "C"},
+                    )
+                    ticks = helper["proc_start_ticks"](process.pid)
+                    require(ticks is not None)
+                with stage("native-listener"):
+                    wait_for_singbox(helper, process, ticks, port)
+                with stage("native-https"):
+                    check_https(port)
+                    require(process.poll() is None)
+                    require(helper["bydpi_listener_state"](process.pid, ticks, port) == "owned")
+                    require(os.path.realpath(f"/proc/{process.pid}/exe") == SINGBOX)
+                    verified = True
+            finally:
+                if process is not None:
+                    with stage("native-stop"):
+                        stop_singbox(helper, process, ticks, port, require_running=verified)
+
+
+def exercise_singbox(uid, progress):
+    with stage("installed-package"):
+        helper = installed_singbox()
+        account = pwd.getpwuid(uid)
+        require(account.pw_uid == uid and account.pw_gid > 0)
+    for _ in range(SINGBOX_CYCLES):
+        singbox_cycle(helper, uid, account.pw_gid)
+        progress["cycles"] += 1
+
+
+def run_scenarios(uid):
+    progress = {"cycles": 0}
+    scenarios = [
+        {"engine": "byedpi", "level": "installed-helper-native", "status": "failed"},
+        {"engine": "sing-box", "level": "installed-native-socks", "status": "failed",
+         "cycles": 0},
+    ]
+    for scenario, exercise in zip(scenarios, (
+        lambda: exercise_byedpi(uid), lambda: exercise_singbox(uid, progress),
+    )):
+        failure_stage = "internal"
+        try:
+            exercise()
+            scenario["status"] = "passed"
+        except SmokeFailure as failure:
+            if failure.stage in FAILURE_STAGES:
+                failure_stage = failure.stage
+        except Exception:
+            # Child output, addresses and exception details must remain private.
+            pass
+        if scenario["engine"] == "sing-box":
+            scenario["cycles"] = progress["cycles"]
+        print("Installed " + scenario["engine"] + " external HTTPS: " + scenario["status"]
+              + ("" if scenario["status"] == "passed" else " stage=" + failure_stage))
+    return scenarios
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sha", required=True)
@@ -195,27 +348,23 @@ def main():
     args = parser.parse_args()
     if not re.fullmatch(r"[0-9a-f]{40}", args.sha):
         parser.error("Expected a full lowercase commit SHA")
-    status = "failed"
-    failure_stage = "internal"
     try:
         with stage("preflight"):
             require(os.geteuid() == 0 and os.environ.get("GITHUB_ACTIONS") == "true")
             raw_uid = os.environ.get("SUDO_UID", "")
             require(raw_uid.isdecimal() and int(raw_uid) > 0)
-        exercise(int(raw_uid))
-        status = "passed"
-    except SmokeFailure as failure:
-        failure_stage = failure.stage
-    except Exception:
-        # Never print exception details, resolved addresses or child output.
-        pass
-    report = {"schemaVersion": 1, "sha": args.sha,
-              "scenarios": [{"engine": "byedpi", "level": "installed-helper-native",
-                             "status": status}]}
+    except SmokeFailure:
+        scenarios = [
+            {"engine": "byedpi", "level": "installed-helper-native", "status": "failed"},
+            {"engine": "sing-box", "level": "installed-native-socks", "status": "failed",
+             "cycles": 0},
+        ]
+        print("Installed live traffic: failed stage=preflight")
+    else:
+        scenarios = run_scenarios(int(raw_uid))
+    report = {"schemaVersion": 1, "sha": args.sha, "scenarios": scenarios}
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print("Installed ByeDPI external HTTPS: " + status +
-          ("" if status == "passed" else " stage=" + failure_stage))
-    return 0 if status == "passed" else 1
+    return 0 if all(s["status"] == "passed" for s in scenarios) else 1
 
 
 if __name__ == "__main__":

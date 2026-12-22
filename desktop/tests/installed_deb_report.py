@@ -112,16 +112,31 @@ def aggregate(directory, sha, require_live=False, require_handover=False):
         try:
             live = read_evidence(live_path, sha)
             scenarios = live.get("scenarios")
-            if not isinstance(scenarios, list) or len(scenarios) != 1:
+            if not isinstance(scenarios, list) or len(scenarios) != 2:
                 raise ValueError("invalid live scenarios")
-            scenario = scenarios[0]
-            if (not isinstance(scenario, dict) or scenario.get("engine") != "byedpi"
-                    or scenario.get("level") != "installed-helper-native"
-                    or scenario.get("status") not in ("passed", "failed")):
-                raise ValueError("invalid live evidence")
-            rows["BYEDPI"]["liveTraffic"] = scenario["status"]
-            if scenario["status"] != "passed":
-                invalid = True
+            levels = {"byedpi": ("BYEDPI", "installed-helper-native"),
+                      "sing-box": ("SINGBOX", "installed-native-socks")}
+            statuses = {}
+            for scenario in scenarios:
+                if not isinstance(scenario, dict):
+                    raise ValueError("invalid live evidence")
+                engine = scenario.get("engine")
+                if not isinstance(engine, str) or engine not in levels or engine in statuses:
+                    raise ValueError("invalid live engine")
+                row, level = levels[engine]
+                status = scenario.get("status")
+                if scenario.get("level") != level or status not in ("passed", "failed"):
+                    raise ValueError("invalid live evidence")
+                if engine == "sing-box":
+                    cycles = scenario.get("cycles")
+                    if (type(cycles) is not int or not 0 <= cycles <= 2
+                            or (status == "passed" and cycles != 2)):
+                        raise ValueError("invalid sing-box cycles")
+                statuses[engine] = (row, status)
+            for row, status in statuses.values():
+                rows[row]["liveTraffic"] = status
+                if status != "passed":
+                    invalid = True
         except errors:
             invalid = True
     elif require_live:
@@ -158,7 +173,8 @@ def markdown(report):
     for engine, row in report["engines"].items():
         lines.append("| " + " | ".join((engine, *(row[field] for field in FIELDS))) + " |")
     lines.extend(("", "Local acceptance: " + report["localAcceptance"] + ".",
-                  "External BYEDPI: installed helper/native HTTPS.",
+                  "External BYEDPI: installed helper/native HTTPS. "
+                  "External SINGBOX: installed native SOCKS HTTPS, two starts and stops.",
                   "Not-run means no verified installed evidence for that field.",
                   "VPN handover (bidirectional): fixture " + report["handover"]["fixture"]
                   + ", real Karing " + report["handover"]["karing"] + "."))
