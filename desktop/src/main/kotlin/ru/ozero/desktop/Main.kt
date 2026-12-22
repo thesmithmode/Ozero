@@ -99,6 +99,7 @@ internal class DesktopCommandRunner(
     private val byeDpi: () -> Unit = { runByeDpiPackageUiSmoke() },
     private val linuxPackage: () -> Unit = { DesktopLinuxPackageSmoke.run(installedPackageSmoke = true) },
     private val linuxVpn: () -> Unit = { InstalledLinuxVpnLifecycleSmoke.run() },
+    private val linuxHandover: () -> Unit = { InstalledLinuxVpnHandoverSmoke.run() },
     private val windowsPackage: ((String) -> Unit) -> Unit = { DesktopWindowsPackageSmoke.run(it) },
     private val service: () -> Unit = { ru.ozero.desktop.vpn.windows.service.WindowsNetworkServiceHost.run() },
     private val health: (java.util.UUID, (String) -> Unit) -> Unit = { id, report ->
@@ -115,6 +116,17 @@ internal class DesktopCommandRunner(
                 exit(0)
             }
             DesktopCliCommand.LINUX_INSTALLED_VPN_SMOKE -> runLinuxVpn()
+            DesktopCliCommand.LINUX_INSTALLED_VPN_HANDOVER_SMOKE -> {
+                try {
+                    linuxHandover()
+                } catch (_: Throwable) {
+                    System.out.println("OZERO_HANDOVER_FAILED")
+                    System.out.flush()
+                    exit(1)
+                }
+                System.out.flush()
+                exit(0)
+            }
             DesktopCliCommand.WINDOWS_PACKAGE_SMOKE -> runWindowsPackage()
             DesktopCliCommand.WINDOWS_NETWORK_SERVICE -> service()
             DesktopCliCommand.WINDOWS_NETWORK_SERVICE_HEALTHCHECK -> checkHealth()
@@ -195,6 +207,7 @@ internal enum class DesktopCliCommand(val argument: String) {
     LINUX_BYE_DPI_UI_SMOKE("--linux-bye-dpi-ui-smoke"),
     LINUX_PACKAGE_SMOKE("--linux-package-smoke"),
     LINUX_INSTALLED_VPN_SMOKE("--linux-installed-vpn-smoke"),
+    LINUX_INSTALLED_VPN_HANDOVER_SMOKE("--linux-installed-vpn-handover-smoke"),
     WINDOWS_PACKAGE_SMOKE("--windows-package-smoke"),
     WINDOWS_NETWORK_SERVICE("--windows-network-service"),
     WINDOWS_NETWORK_SERVICE_HEALTHCHECK("--windows-network-service-healthcheck"),

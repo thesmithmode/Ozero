@@ -105,4 +105,24 @@ internal class DesktopCommandRunnerTest : MainOrchestrationFixture() {
             assertEquals(1, exit.code)
         }
     }
+
+    @Test
+    fun `installed handover exits after its own handler succeeds or fails`() {
+        for (fail in listOf(false, true)) {
+            var invoked = 0
+            val runner = DesktopCommandRunner(
+                linuxVpn = { error("unexpected lifecycle handler") },
+                linuxHandover = {
+                    invoked++
+                    if (fail) throw IOException("private")
+                },
+                exit = { throw Exit(it) },
+            )
+            val exit = assertThrows(Exit::class.java) {
+                runner.run(DesktopCliCommand.LINUX_INSTALLED_VPN_HANDOVER_SMOKE)
+            }
+            assertEquals(if (fail) 1 else 0, exit.code)
+            assertEquals(1, invoked)
+        }
+    }
 }

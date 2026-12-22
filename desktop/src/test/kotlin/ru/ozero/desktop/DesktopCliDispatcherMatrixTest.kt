@@ -10,6 +10,7 @@ class DesktopCliDispatcherMatrixTest {
             DesktopCliCommand.LINUX_BYE_DPI_UI_SMOKE,
             DesktopCliCommand.LINUX_PACKAGE_SMOKE,
             DesktopCliCommand.LINUX_INSTALLED_VPN_SMOKE,
+            DesktopCliCommand.LINUX_INSTALLED_VPN_HANDOVER_SMOKE,
             DesktopCliCommand.WINDOWS_PACKAGE_SMOKE,
             DesktopCliCommand.WINDOWS_NETWORK_SERVICE,
             DesktopCliCommand.WINDOWS_NETWORK_SERVICE_HEALTHCHECK,
