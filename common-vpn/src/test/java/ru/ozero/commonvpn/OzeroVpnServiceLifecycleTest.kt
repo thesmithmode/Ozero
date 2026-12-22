@@ -22,6 +22,20 @@ class OzeroVpnServiceLifecycleTest {
         f.readText()
     }
 
+    private val tunSource by lazy {
+        File(
+            System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/commonvpn/StartTunEstablisher.kt",
+        ).readText()
+    }
+
+    private val preflightSource by lazy {
+        File(
+            System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/commonvpn/StartCandidatePreflight.kt",
+        ).readText()
+    }
+
     private val actionDispatcherSource by lazy {
         val moduleRoot = File(System.getProperty("user.dir") ?: ".")
         val f = File(moduleRoot, "src/main/java/ru/ozero/commonvpn/OzeroVpnServiceActionDispatcher.kt")
@@ -294,10 +308,10 @@ class OzeroVpnServiceLifecycleTest {
     @Test
     fun `establishTun сохраняет tunIfaceNameRef после establish — оба пути`() {
         assertTrue(
-            startSequenceSource.contains("captureTunIfaceName(before)"),
+            tunSource.contains("captureTunIfaceName(before)"),
             "После establish() обоих путей (engineTun и обычный) должен вызываться captureTunIfaceName",
         )
-        val callCount = startSequenceSource.split("captureTunIfaceName(before)").size - 1
+        val callCount = tunSource.split("captureTunIfaceName(before)").size - 1
         assertTrue(
             callCount >= 2,
             "captureTunIfaceName должен вызываться в обоих establish — establishTun и establishTunForEngine. Найдено: $callCount",
@@ -401,11 +415,11 @@ class OzeroVpnServiceLifecycleTest {
     @Test
     fun `autoCandidatesWithPreflight вызывает plugin preflight с no-op protector`() {
         assertTrue(
-            startSequenceSource.contains("plugin.preflight()"),
+            preflightSource.contains("plugin.preflight()") &&
+                startSequenceSource.contains("StartCandidatePreflight(deps, state).filter(candidates)"),
             "autoCandidatesWithPreflight обязан брать EnginePreflight через plugin.preflight()",
         )
-        val preflightFn = startSequenceSource.substringAfter("private suspend fun autoCandidatesWithPreflight")
-            .substringBefore("private suspend fun establishTunForEngine")
+        val preflightFn = preflightSource
         assertTrue(
             preflightFn.contains("SocketProtector { _ -> true }"),
             "preflight использует no-op protector: TUN ещё не создан при preflight — " +
@@ -529,13 +543,14 @@ class OzeroVpnServiceLifecycleTest {
             "private suspend fun autoCandidatesWithPreflight",
             "private suspend fun autoCandidates",
             "private fun resolveTargetForUi(",
-            "private fun establishTun(",
-            "private suspend fun establishTunForEngine(",
         ).forEach { anchor ->
             assertTrue(
                 startSequenceSource.contains(anchor),
                 "Anchor потерян в StartSequenceCoordinator.kt: '$anchor'",
             )
+        }
+        listOf("fun establishTun(", "suspend fun establishTunForEngine(").forEach { anchor ->
+            assertTrue(tunSource.contains(anchor), "Anchor потерян в StartTunEstablisher.kt: '$anchor'")
         }
         listOf(
             "fun start()",
@@ -598,8 +613,8 @@ class OzeroVpnServiceLifecycleTest {
 
     @Test
     fun `establishTunForEngine excludeSelf true для всех движков без исключений`() {
-        val body = startSequenceSource
-            .substringAfter("private suspend fun establishTunForEngine(")
+        val body = tunSource
+            .substringAfter("suspend fun establishTunForEngine(")
             .substringBefore("private fun captureTunIfaceName(")
         assertTrue(
             body.contains("excludeSelf = true"),

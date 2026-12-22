@@ -36,13 +36,13 @@ class SplitTunnelVpnServiceSentinelTest {
     }
 
     private val tunBlock by lazy {
-        require("private suspend fun establishTunForEngine(" in startSequenceSource) {
-            "anchor 'private suspend fun establishTunForEngine(' исчез — обнови sentinel"
-        }
-        require("private fun captureTunIfaceName(" in startSequenceSource) {
-            "anchor 'private fun captureTunIfaceName(' исчез — обнови sentinel"
-        }
-        startSequenceSource.substringAfter("private suspend fun establishTunForEngine(")
+        val source = File(
+            System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/commonvpn/StartTunEstablisher.kt",
+        ).readText()
+        require("suspend fun establishTunForEngine(" in source)
+        require("private fun captureTunIfaceName(" in source)
+        source.substringAfter("suspend fun establishTunForEngine(")
             .substringBefore("private fun captureTunIfaceName(")
     }
 
@@ -76,20 +76,20 @@ class SplitTunnelVpnServiceSentinelTest {
     }
 
     @Test
-    fun `readSplitConfig логирует warn при timeout allowlist`() {
+    fun `readSplitConfig отказывает при timeout allowlist`() {
         val allowlistBlock = readSplitConfigBlock.substringBefore("val blocklist")
         assertTrue(
-            allowlistBlock.contains("allowlist read timeout"),
-            "readSplitConfig обязан логировать warn при fallback allowlist",
+            allowlistBlock.contains("readStartupSetting") && allowlistBlock.contains("r ?: return null"),
+            "Неизвестный allowlist не должен заменяться пустым списком",
         )
     }
 
     @Test
-    fun `readSplitConfig логирует warn при timeout blocklist`() {
+    fun `readSplitConfig отказывает при timeout blocklist`() {
         val blocklistBlock = readSplitConfigBlock.substringAfter("val blocklist")
         assertTrue(
-            blocklistBlock.contains("blocklist read timeout"),
-            "readSplitConfig обязан логировать warn при fallback blocklist",
+            blocklistBlock.contains("readStartupSetting") && blocklistBlock.contains("r ?: return null"),
+            "Неизвестный blocklist не должен заменяться пустым списком",
         )
     }
 

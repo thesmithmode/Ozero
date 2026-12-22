@@ -252,8 +252,11 @@ class OzeroVpnServiceLockdownKillswitchTest {
 
     @Test
     fun `lockdownStartupTun устанавливается до auto candidate selection в StartSequenceCoordinator run`() {
-        val lockdownIdx = runBody.indexOf("lockdownStartupFdRef.set")
-        val pickIdx = runBody.indexOf("val autoPicks =")
+        val lockdownIdx = runBody.indexOf("establishStartupLockdown(")
+        val pickIdx = runBody.indexOf("val picks = resolveEnginePicks(")
+        val lockdownBody = startSequenceSource.substringAfter("private suspend fun establishStartupLockdown(")
+            .substringBefore("private suspend fun resolveEnginePicks(")
+        assertTrue(lockdownBody.contains("lockdownStartupFdRef.set"), "Lockdown fd must be retained")
         assertTrue(lockdownIdx >= 0, "lockdownStartupFdRef.set не найден в run. Body:\n$runBody")
         assertTrue(pickIdx >= 0, "val autoPicks не найден в run. Body:\n$runBody")
         assertTrue(
@@ -329,9 +332,9 @@ class OzeroVpnServiceLockdownKillswitchTest {
 
     @Test
     fun `killswitch=on lockdownStartupTun establish выполняется ДО pickAutoCandidate`() {
-        val lockdownEstablishIdx = runBody.indexOf("lockdownStartupFdRef.set")
-        val pickIdx = runBody.indexOf("val autoPicks =")
-        val manualIdx = runBody.indexOf("settings?.manualEngine")
+        val lockdownEstablishIdx = runBody.indexOf("establishStartupLockdown(")
+        val pickIdx = runBody.indexOf("val picks = resolveEnginePicks(")
+        val manualIdx = runBody.indexOf("val manualEngine =")
         val anyPickIdx = listOf(pickIdx, manualIdx).filter { it >= 0 }.minOrNull() ?: -1
         assertTrue(
             lockdownEstablishIdx >= 0 && anyPickIdx >= 0,

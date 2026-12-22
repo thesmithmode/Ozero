@@ -150,11 +150,14 @@ class StartSequenceCoordinatorContractTest {
     @Test
     fun `run ветка killswitch строит instant lockdown TUN ДО pickAuto`() {
         val body = source.substringAfter("suspend fun run(").substringBefore("suspend fun engineNeedsCustomTun(")
-        val killswitchIdx = body.indexOf("if (trafficMode == TrafficMode.TUN && killswitch) {")
-        val pickIdx = body.indexOf("val autoPicks =")
+        val killswitchIdx = body.indexOf("establishStartupLockdown(effectiveSettings, trafficMode, killswitch)")
+        val pickIdx = body.indexOf("val picks = resolveEnginePicks(")
         assertTrue(killswitchIdx in 0 until pickIdx, "Killswitch lockdown TUN строится ДО auto pick.")
+        val lockdown = source.substringAfter("private suspend fun establishStartupLockdown(")
+            .substringBefore("private suspend fun resolveEnginePicks(")
         assertTrue(
-            body.contains("state.lockdownStartupFdRef.set(fd)"),
+            lockdown.contains("if (trafficMode == TrafficMode.TUN && killswitch)") &&
+                lockdown.contains("state.lockdownStartupFdRef.set(fd)"),
             "Killswitch ветка обязана сохранять lockdownStartupFdRef.",
         )
     }
@@ -162,7 +165,7 @@ class StartSequenceCoordinatorContractTest {
     @Test
     fun `proxy mode игнорирует Android killswitch и не строит lockdown TUN`() {
         val body = source.substringAfter("suspend fun run(").substringBefore("suspend fun engineNeedsCustomTun(")
-        val tunKillswitchIdx = body.indexOf("if (trafficMode == TrafficMode.TUN && killswitch)")
+        val tunKillswitchIdx = body.indexOf("establishStartupLockdown(")
         val setterIdx = body.indexOf("killswitchSetter(trafficMode == TrafficMode.TUN && killswitch)")
         assertTrue(
             setterIdx in 0 until tunKillswitchIdx,
@@ -214,7 +217,7 @@ class StartSequenceCoordinatorContractTest {
             source.contains("engineAllowedForTrafficMode(manualEngine, trafficMode)"),
             "manual engine в PROXY mode должен проходить capability gate до start().",
         )
-        val autoBody = source.substringAfter("private fun autoCandidates(")
+        val autoBody = source.substringAfter("private suspend fun autoCandidates(")
             .substringBefore("private fun engineAllowedForTrafficMode(")
         assertTrue(
             autoBody.contains("engineAllowedForTrafficMode(id, trafficMode)"),
@@ -308,7 +311,7 @@ class StartSequenceCoordinatorContractTest {
             "non-final auto retry должен вычислять preserveTunOnFailure только для effective TUN killswitch.",
         )
         val preserveBody = source.substringAfter("private fun shouldPreserveTunOnAutoRetry(")
-            .substringBefore("private fun autoCandidates(")
+            .substringBefore("private suspend fun autoCandidates(")
         assertTrue(
             preserveBody.contains("manualEngine == null") &&
                 preserveBody.contains("!isLast") &&

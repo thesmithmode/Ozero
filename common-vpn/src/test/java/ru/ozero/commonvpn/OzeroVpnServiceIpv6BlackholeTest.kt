@@ -15,8 +15,8 @@ class OzeroVpnServiceIpv6BlackholeTest {
 
     private val coordinatorSource by lazy {
         val moduleRoot = File(System.getProperty("user.dir") ?: ".")
-        val f = File(moduleRoot, "src/main/java/ru/ozero/commonvpn/StartSequenceCoordinator.kt")
-        assertTrue(f.exists(), "StartSequenceCoordinator.kt не найден: $f")
+        val f = File(moduleRoot, "src/main/java/ru/ozero/commonvpn/StartTunEstablisher.kt")
+        assertTrue(f.exists(), "StartTunEstablisher.kt не найден: $f")
         f.readText()
     }
 
@@ -30,12 +30,12 @@ class OzeroVpnServiceIpv6BlackholeTest {
             assertTrue(helperSource.contains(anchor), "Anchor потерян в TunBuilderHelper.kt: '$anchor'")
         }
         listOf(
-            "private suspend fun establishTunForEngine(",
+            "suspend fun establishTunForEngine(",
             "private fun captureTunIfaceName(",
         ).forEach { anchor ->
             assertTrue(
                 coordinatorSource.contains(anchor),
-                "Anchor потерян в StartSequenceCoordinator.kt: '$anchor'",
+                "Anchor потерян в StartTunEstablisher.kt: '$anchor'",
             )
         }
     }
@@ -93,7 +93,7 @@ class OzeroVpnServiceIpv6BlackholeTest {
     @Test
     fun `establishTunForEngine принимает ipv6Enabled и пропускает в applyEngineTunSpec`() {
         val sig = coordinatorSource
-            .substringAfter("private suspend fun establishTunForEngine")
+            .substringAfter("suspend fun establishTunForEngine")
             .substringBefore("): ParcelFileDescriptor?")
         assertTrue(
             sig.contains("ipv6Enabled"),
@@ -101,7 +101,7 @@ class OzeroVpnServiceIpv6BlackholeTest {
                 "уважал пользовательский switch IPv6.",
         )
         val body = coordinatorSource
-            .substringAfter("private suspend fun establishTunForEngine")
+            .substringAfter("suspend fun establishTunForEngine")
             .substringBefore("private fun captureTunIfaceName")
         assertTrue(
             body.contains("applyEngineTunSpec(routedSpec, ipv6Enabled)"),
