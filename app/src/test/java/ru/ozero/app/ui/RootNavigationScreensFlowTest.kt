@@ -26,7 +26,6 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -59,8 +58,6 @@ import ru.ozero.app.ui.settings.SettingsUiState
 import ru.ozero.app.ui.settings.SettingsViewModel
 import ru.ozero.app.ui.settings.engines.ByeDpiEngineSettingsViewModel
 import ru.ozero.app.ui.settings.engines.ByeDpiSettingsUiState
-import ru.ozero.app.ui.settings.engines.FptnEngineSettingsViewModel
-import ru.ozero.app.ui.settings.engines.FptnSettingsUiState
 import ru.ozero.app.ui.settings.engines.GfVpnSettingsViewModel
 import ru.ozero.app.ui.settings.engines.UrnetworkEngineSettingsViewModel
 import ru.ozero.app.ui.settings.engines.UrnetworkLocationItem

@@ -97,22 +97,25 @@ object RoutingConfigCodec {
             },
             finalAction = parseAction(root.objectValue("final")),
             privateDirect = root.booleanValue("privateDirect"),
-            dnsProvider = if (root.has("dnsProvider")) enumValue<DnsProvider>(root.stringValue("dnsProvider")) else DnsProvider.ENGINE,
+            dnsProvider = if (root.has("dnsProvider")) {
+                enumValue<DnsProvider>(root.stringValue("dnsProvider"))
+            } else {
+                DnsProvider.ENGINE
+            },
         )
     }
 
     private fun parseAction(value: JSONObject): RoutingGroupAction {
         val kind = enumValue<RoutingGroupActionKind>(value.stringValue("kind"))
+        val keys = if (kind == RoutingGroupActionKind.ENGINE) {
+            setOf("kind", "engineId")
+        } else {
+            setOf("kind")
+        }
         requireExactKeys(
             value,
-            if (kind ==
-                RoutingGroupActionKind.ENGINE
-            ) {
-                setOf("kind", "engineId")
-            } else {
-                setOf("kind")
-            },
-            "Routing action"
+            keys,
+            "Routing action",
         )
         return RoutingGroupAction(
             kind,
@@ -238,8 +241,13 @@ object RoutingConfigCodec {
     private val PROCESS_NAME = Regex("[^/\\\\\\u0000-\\u001f\\u007f]{1,255}")
 
     private fun normalizeDomain(value: String): String {
-        require(value.length <= 2048 && value == value.trim() && value.isNotEmpty() &&
-            !value.startsWith('.') && !value.endsWith('.')) { "Domain selector is invalid" }
+        require(
+            value.length <= 2048 &&
+                value == value.trim() &&
+                value.isNotEmpty() &&
+                !value.startsWith('.') &&
+                !value.endsWith('.'),
+        ) { "Domain selector is invalid" }
         val ascii = try {
             IDN.toASCII(value, IDN.USE_STD3_ASCII_RULES).lowercase(Locale.ROOT)
         } catch (_: IllegalArgumentException) {
@@ -265,8 +273,10 @@ object RoutingConfigCodec {
         value.length <= 2048 && value == value.trim() && PROCESS_NAME.matches(value)
 
     private fun isProcessPath(value: String): Boolean =
-        value.length <= 2048 && value == value.trim() &&
-            (value.startsWith('/') || WINDOWS_ABSOLUTE_PATH.matches(value)) && value.none(Char::isISOControl)
+        value.length <= 2048 &&
+            value == value.trim() &&
+            (value.startsWith('/') || WINDOWS_ABSOLUTE_PATH.matches(value)) &&
+            value.none(Char::isISOControl)
 
     private inline fun <reified T : Enum<T>> enumValue(value: String): T =
         runCatching {

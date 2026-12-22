@@ -256,6 +256,15 @@ class EngineScreenRecompositionTest {
     private fun profile(id: Long, name: String, group: Long = 1) =
         ProxyProfile(id, group, name, byteArrayOf(), 0, latencyMs = 22)
 
+    private class SingboxOwner(initial: SingboxSettingsUiState) {
+        val state = MutableStateFlow(initial)
+        val model = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
+
+        init {
+            every { model.state } returns state
+        }
+    }
+
     @Test
     fun removedSelectionDisappearsAndThePickerAllowsProfilesWhenNoServerIsSelected() {
         val server = profile(1, "North")

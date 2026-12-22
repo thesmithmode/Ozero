@@ -123,7 +123,10 @@ class SplitTunnelViewModel @Inject constructor(
             try {
                 if (tunnelController.state.value !is TunnelState.Idle) {
                     pendingRoutingWrite = null
-                    _routingPolicy.value = _routingPolicy.value.copy(saving = false, error = "Остановите VPN для изменения правил.")
+                    _routingPolicy.value = _routingPolicy.value.copy(
+                        saving = false,
+                        error = "Остановите VPN для изменения правил.",
+                    )
                     return@launch
                 }
                 settingsRepository.setRoutingConfigJson(json)
@@ -131,7 +134,10 @@ class SplitTunnelViewModel @Inject constructor(
                 throw cancelled
             } catch (_: Exception) {
                 pendingRoutingWrite = null
-                _routingPolicy.value = _routingPolicy.value.copy(saving = false, error = "Не удалось сохранить правила.")
+                _routingPolicy.value = _routingPolicy.value.copy(
+                    saving = false,
+                    error = "Не удалось сохранить правила.",
+                )
             }
         }
     }

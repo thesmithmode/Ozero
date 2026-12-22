@@ -177,8 +177,11 @@ object RoutingMigration {
 
     /** A disabled rule whose only selector is the placeholder the old editor inserted (N-21). */
     private fun RoutingPolicyRuleModel.isN21Placeholder(): Boolean =
-        processNames == listOf(N21_PLACEHOLDER) && processPaths.isEmpty() && domains.isEmpty() &&
-            domainSuffixes.isEmpty() && ipCidrs.isEmpty()
+        processNames == listOf(N21_PLACEHOLDER) &&
+            processPaths.isEmpty() &&
+            domains.isEmpty() &&
+            domainSuffixes.isEmpty() &&
+            ipCidrs.isEmpty()
 
     const val N21_PLACEHOLDER = "ozero-new-rule.exe"
 }

@@ -323,12 +323,12 @@ internal object DesktopBackupArchive {
                 .takeIf { preferencesJson.has("engineAutoPriority") }
                 ?.split(',')
                 ?.let { priority ->
-                    if (priority.any {
-                            it !in DESKTOP_SELECTABLE_ENGINE_IDS &&
-                                it !in DESKTOP_UNAVAILABLE_ENGINE_IDS && !LegacyEngineMigration.isRemoved(it)
-                        } ||
-                        priority.distinct().size != priority.size
-                    ) {
+                    val hasUnsupported = priority.any {
+                        it !in DESKTOP_SELECTABLE_ENGINE_IDS &&
+                            it !in DESKTOP_UNAVAILABLE_ENGINE_IDS &&
+                            !LegacyEngineMigration.isRemoved(it)
+                    }
+                    if (hasUnsupported || priority.distinct().size != priority.size) {
                         throw IllegalArgumentException("Unsupported desktop engine priority")
                     }
                     priority.filterNot { it in DESKTOP_UNAVAILABLE_ENGINE_IDS || LegacyEngineMigration.isRemoved(it) }

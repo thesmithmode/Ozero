@@ -163,8 +163,10 @@ fun RoutingGroupEditor(
                 modifier = Modifier.fillMaxWidth().testTag(tags.catalogSearch),
             )
             val matches = RuleSetCatalog.search(catalogQuery)
-            val shown = (matches.filter { it.id in draft.ruleSets } +
-                matches.filterNot { it.id in draft.ruleSets }).take(12)
+            val shown = (
+                matches.filter { it.id in draft.ruleSets } +
+                    matches.filterNot { it.id in draft.ruleSets }
+            ).take(12)
             shown.forEach { entry ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(
@@ -178,9 +180,15 @@ fun RoutingGroupEditor(
             if (matches.size > shown.size) {
                 Text("Ещё ${matches.size - shown.size} — уточните поиск", style = MaterialTheme.typography.bodySmall)
             }
-            RoutingListField("Домены (точное совпадение)", draft.domains) { onDraftChange(draft.copy(domains = it)) }
-            RoutingListField("Домены с поддоменами", draft.domainSuffixes) { onDraftChange(draft.copy(domainSuffixes = it)) }
-            RoutingListField("Ключевые слова в домене", draft.domainKeywords) { onDraftChange(draft.copy(domainKeywords = it)) }
+            RoutingListField("Домены (точное совпадение)", draft.domains) {
+                onDraftChange(draft.copy(domains = it))
+            }
+            RoutingListField("Домены с поддоменами", draft.domainSuffixes) {
+                onDraftChange(draft.copy(domainSuffixes = it))
+            }
+            RoutingListField("Ключевые слова в домене", draft.domainKeywords) {
+                onDraftChange(draft.copy(domainKeywords = it))
+            }
             RoutingListField("Регулярные выражения", draft.domainRegexes) { onDraftChange(draft.copy(domainRegexes = it)) }
             RoutingListField("IP-адреса и подсети", draft.ipCidrs) { onDraftChange(draft.copy(ipCidrs = it)) }
             RoutingListField("Порты (443 или 1000:2000)", draft.ports) { onDraftChange(draft.copy(ports = it)) }
@@ -190,7 +198,11 @@ fun RoutingGroupEditor(
                     FilterChip(
                         selected = network in draft.networks,
                         onClick = {
-                            val next = if (network in draft.networks) draft.networks - network else draft.networks + network
+                            val next = if (network in draft.networks) {
+                                draft.networks - network
+                            } else {
+                                draft.networks + network
+                            }
                             onDraftChange(draft.copy(networks = next))
                         },
                         label = { Text(network.singboxName.uppercase()) },
@@ -203,7 +215,11 @@ fun RoutingGroupEditor(
                     FilterChip(
                         selected = protocol in draft.protocols,
                         onClick = {
-                            val next = if (protocol in draft.protocols) draft.protocols - protocol else draft.protocols + protocol
+                            val next = if (protocol in draft.protocols) {
+                                draft.protocols - protocol
+                            } else {
+                                draft.protocols + protocol
+                            }
                             onDraftChange(draft.copy(protocols = next))
                         },
                         label = { Text(protocol.uppercase()) },
@@ -257,7 +273,11 @@ fun RoutingGroupRow(
             Column(Modifier.weight(1f).padding(end = 8.dp)) {
                 Text(priority, style = MaterialTheme.typography.labelSmall)
                 Text(name, style = MaterialTheme.typography.titleSmall)
-                Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             androidx.compose.material3.Switch(
                 checked = enabled,

@@ -42,8 +42,11 @@ data class RoutingPolicyRuleModel(
     }
 
     fun hasSelectors(): Boolean =
-        processNames.isNotEmpty() || processPaths.isNotEmpty() || domains.isNotEmpty() ||
-            domainSuffixes.isNotEmpty() || ipCidrs.isNotEmpty()
+        processNames.isNotEmpty() ||
+            processPaths.isNotEmpty() ||
+            domains.isNotEmpty() ||
+            domainSuffixes.isNotEmpty() ||
+            ipCidrs.isNotEmpty()
 }
 
 data class RoutingPolicyModel(
@@ -76,7 +79,10 @@ object RoutingPolicyEditorEvents {
 
     fun rulesForDisplay(policy: RoutingPolicyModel): List<RoutingPolicyRuleModel> =
         policy.rules.withIndex()
-            .sortedWith(compareByDescending<IndexedValue<RoutingPolicyRuleModel>> { it.value.priority }.thenBy { it.index })
+            .sortedWith(
+                compareByDescending<IndexedValue<RoutingPolicyRuleModel>> { it.value.priority }
+                    .thenBy { it.index },
+            )
             .map { it.value }
 
     fun isValidSelectorValues(values: List<String>): Boolean =

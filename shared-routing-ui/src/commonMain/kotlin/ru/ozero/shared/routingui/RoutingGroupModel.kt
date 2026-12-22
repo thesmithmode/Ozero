@@ -114,16 +114,27 @@ data class RoutingGroupSources(
         )
         require(textLists.all(RoutingModelRules::isValidValues)) { "A routing source list is invalid" }
         require(ruleSets.all { RuleSetCatalog.find(it) != null }) { "Unknown rule-set in a routing group" }
-        require(remoteRuleSets.size <= RoutingModelRules.MAX_VALUES && remoteRuleSets.map { it.id }.distinct().size == remoteRuleSets.size) {
+        require(
+            remoteRuleSets.size <= RoutingModelRules.MAX_VALUES &&
+                remoteRuleSets.map { it.id }.distinct().size == remoteRuleSets.size,
+        ) {
             "Remote rule-sets must be unique"
         }
-        require(ports.size <= RoutingModelRules.MAX_VALUES && ports.all { it in 1..65535 } && ports.distinct().size == ports.size) {
+        require(
+            ports.size <= RoutingModelRules.MAX_VALUES &&
+                ports.all { it in 1..65535 } &&
+                ports.distinct().size == ports.size,
+        ) {
             "Ports must be unique numbers in 1..65535"
         }
         require(portRanges.all(RoutingModelRules::isPortRange)) { "Port range must look like 1000:2000" }
         require(networks.distinct().size == networks.size) { "Networks must be unique" }
         require(protocols.all { it in RoutingModelRules.PROTOCOLS }) { "Unsupported sniffed protocol" }
-        require(userIds.size <= RoutingModelRules.MAX_VALUES && userIds.all { it >= 0 } && userIds.distinct().size == userIds.size) {
+        require(
+            userIds.size <= RoutingModelRules.MAX_VALUES &&
+                userIds.all { it >= 0 } &&
+                userIds.distinct().size == userIds.size,
+        ) {
             "User IDs must be unique non-negative numbers"
         }
     }
@@ -168,7 +179,11 @@ data class RoutingGroup(
     /** DNS that resolves names of this group after AUTO is applied. */
     val effectiveDnsMode: RoutingDnsMode
         get() = when (dnsMode) {
-            RoutingDnsMode.AUTO -> if (action.kind == RoutingGroupActionKind.DIRECT) RoutingDnsMode.DIRECT else RoutingDnsMode.TUNNEL
+            RoutingDnsMode.AUTO -> if (action.kind == RoutingGroupActionKind.DIRECT) {
+                RoutingDnsMode.DIRECT
+            } else {
+                RoutingDnsMode.TUNNEL
+            }
             else -> dnsMode
         }
 }
@@ -185,7 +200,9 @@ data class RoutingConfig(
         require(groups.size <= RoutingModelRules.MAX_GROUPS) { "Too many routing groups" }
         require(groups.map(RoutingGroup::id).distinct().size == groups.size) { "Routing group IDs must be unique" }
         val remoteRuleSets = groups.flatMap { it.sources.remoteRuleSets }
-        require(remoteRuleSets.groupBy(RemoteRuleSet::id).values.all { definitions -> definitions.distinct().size == 1 }) {
+        require(remoteRuleSets.groupBy(RemoteRuleSet::id).values.all { definitions ->
+            definitions.distinct().size == 1
+        }) {
             "A remote rule-set identifier cannot refer to different definitions"
         }
     }

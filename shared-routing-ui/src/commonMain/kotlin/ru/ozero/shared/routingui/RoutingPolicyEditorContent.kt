@@ -176,7 +176,9 @@ fun RoutingPolicyEditorContent(
             }
         }
         Button(
-            onClick = { onPolicyChange(RoutingPolicyEditorEvents.addRule(policy, "rule-${kotlin.random.Random.nextLong()}")) },
+            onClick = {
+                onPolicyChange(RoutingPolicyEditorEvents.addRule(policy, "rule-${kotlin.random.Random.nextLong()}"))
+            },
             enabled = editable && policy.rules.size < RoutingPolicyModelLimits.MAX_RULES,
             modifier = Modifier.align(Alignment.End).padding(horizontal = 16.dp, vertical = 10.dp)
                 .testTag(RoutingPolicyEditorTags.ADD_RULE),
@@ -197,7 +199,8 @@ private fun RoutingRuleCard(
 ) {
     var priorityText by remember(rule.id, rule.priority) { mutableStateOf(rule.priority.toString()) }
     Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag(RoutingPolicyEditorTags.RULE_PREFIX + rule.id),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+            .testTag(RoutingPolicyEditorTags.RULE_PREFIX + rule.id),
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
     ) {
@@ -318,7 +321,9 @@ private fun RoutingPolicyActionEditor(
             }
         }
         if (target.kind == RoutingPolicyActionKind.ENGINE) {
-            val choices = (listOf(RoutingEngineOption(null, labels.activeEngine)) + engineOptions.filter { it.id != null })
+            val choices = (
+                listOf(RoutingEngineOption(null, labels.activeEngine)) + engineOptions.filter { it.id != null }
+            )
                 .distinctBy { it.id }
             var expanded by remember { mutableStateOf(false) }
             val selectedLabel = choices.firstOrNull { it.id == target.engineId }?.label ?: labels.activeEngine

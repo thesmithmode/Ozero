@@ -7,6 +7,12 @@ internal object BackupSettingsSerializer {
 
     fun serialize(s: BackupSettings): JSONObject {
         val obj = JSONObject()
+        writeGeneralSettings(s, obj)
+        writeEngineSettings(s, obj)
+        return obj
+    }
+
+    private fun writeGeneralSettings(s: BackupSettings, obj: JSONObject) {
         s.splitMode?.let { obj.put("splitMode", it) }
         s.ipv6Enabled?.let { obj.put("ipv6Enabled", it) }
         s.autoStart?.let { obj.put("autoStart", it) }
@@ -21,6 +27,9 @@ internal object BackupSettingsSerializer {
         s.appMode?.let { obj.put("appMode", it) }
         s.engineAutoPriority?.let { obj.put("engineAutoPriority", it) }
         s.trafficMode?.let { obj.put("trafficMode", it) }
+    }
+
+    private fun writeEngineSettings(s: BackupSettings, obj: JSONObject) {
         s.bydpiUseUiMode?.let { obj.put("bydpiUseUiMode", it) }
         s.bydpiUiSettingsJson?.let { obj.put("bydpiUiSettingsJson", it) }
         s.bydpiDefaultAccepted?.let { obj.put("bydpiDefaultAccepted", it) }
@@ -32,7 +41,6 @@ internal object BackupSettingsSerializer {
         s.operaAutoEnabled?.let { obj.put("operaAutoEnabled", it) }
         s.gfVpnOptions?.let { obj.put("gfVpnOptions", it) }
         s.routingConfigJson?.let { obj.put("routingConfigJson", it) }
-        return obj
     }
 
     fun deserialize(s: JSONObject): BackupSettings =

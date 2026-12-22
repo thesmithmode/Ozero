@@ -241,7 +241,9 @@ private fun ModeCards(
                     Text(
                         if (option.enabled) {
                             if (option.id == selectedModeId) labels.selected else labels.available
-                        } else labels.unavailableMode,
+                        } else {
+                            labels.unavailableMode
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.secondary,
                     )

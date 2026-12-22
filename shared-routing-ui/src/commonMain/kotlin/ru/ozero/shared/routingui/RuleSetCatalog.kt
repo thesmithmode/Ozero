@@ -27,7 +27,7 @@ data class RuleSetEntry(
     val kind: RuleSetKind get() = if (family == "geoip") RuleSetKind.IP else RuleSetKind.DOMAIN
 
     /** File name of the rule-set in the package and in the local cache. */
-    val fileName: String get() = "${family}-${name}.srs"
+    val fileName: String get() = "$family-$name.srs"
 
     /** Tag of the rule-set inside the generated sing-box configuration. */
     val tag: String

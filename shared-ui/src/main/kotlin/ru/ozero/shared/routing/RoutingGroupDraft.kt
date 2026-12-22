@@ -42,8 +42,7 @@ data class RoutingGroupDraft(
         val portLines = RoutingGroupOps.lines(ports)
         val singlePorts = parseSinglePorts(portLines)
         val sources = original.sources.copy(
-            ruleSets =
-            original.sources.ruleSets.filter { it in ruleSets } +
+            ruleSets = original.sources.ruleSets.filter { it in ruleSets } +
                 (ruleSets - original.sources.ruleSets.toSet()).sorted(),
             domains = canonical(domains, "домен", RoutingConfigCodec::canonicalDomain),
             domainSuffixes = canonical(
@@ -111,5 +110,4 @@ data class RoutingGroupDraft(
         RoutingGroupOps.lines(text).map {
             normalize(it) ?: throw RoutingDraftFailure("Проверьте поле «$what».")
         }.distinct()
-
 }
