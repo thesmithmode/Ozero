@@ -70,6 +70,11 @@ internal class GfVpnE2eSupport : AutoCloseable {
         return server.localPort
     }
 
+    fun localTrafficProbe(targetPort: Int): (Int, SocksCredentials) -> Boolean = { port, credentials ->
+        val marker = "gfVPN local readiness".toByteArray()
+        runCatching { socksRoundTrip(port, credentials, targetPort, marker).contentEquals(marker) }.getOrDefault(false)
+    }
+
     /** RFC 1928/1929 CONNECT to 127.0.0.1:[targetPort] through the engine, then echoes [payload]. */
     fun socksRoundTrip(socksPort: Int, credentials: SocksCredentials, targetPort: Int, payload: ByteArray): ByteArray {
         Socket().use { socket ->

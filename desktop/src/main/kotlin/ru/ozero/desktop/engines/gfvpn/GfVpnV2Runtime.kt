@@ -11,6 +11,7 @@ import ru.ozero.desktop.settings.parentBoundCommand
 import ru.ozero.desktop.settings.startParentBoundProcess
 import ru.ozero.desktop.vpn.core.DesktopLoopbackOnlyProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
+import ru.ozero.desktop.vpn.core.SocksCredentials
 
 /**
  * Stages the packaged gfVPN v2 runtimes (Xray-core, hysteria2, and the shared sing-box binary used for
@@ -36,6 +37,7 @@ class GfVpnV2Runtime internal constructor(
     fun createEngine(
         ipv4Hosts: Map<String, List<String>>? = null,
         processStarter: (ProcessBuilder) -> Process = ::startParentBound,
+        trafficProbe: (Int, SocksCredentials) -> Boolean = GfVpnTrafficProbe::verify,
     ): StagedGfVpnV2Engine {
         if (!supported) throw UnsupportedOperationException(UNSUPPORTED_MESSAGE)
         val workspace = createWorkspace()
@@ -45,6 +47,7 @@ class GfVpnV2Runtime internal constructor(
         }
         val engine = GfVpnV2Engine(
             binaries, workspace.resolve("sessions"), ipv4Hosts = ipv4Hosts, processStarter = processStarter,
+            trafficProbe = trafficProbe,
         )
         return StagedGfVpnV2Engine(engine, workspace)
     }

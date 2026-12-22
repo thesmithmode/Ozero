@@ -51,6 +51,7 @@ class GfVpnV2EngineHysteriaEndToEndTest {
             binaries = { kind -> if (kind == GfVpnRuntimeKind.HYSTERIA) hysteria else null },
             workingRoot = tempDir.resolve("client"),
             startupTimeoutMs = 15_000,
+            trafficProbe = support.localTrafficProbe(echo),
         )
         val base = "hy2://hy-secret@127.0.0.1:$serverPort/?sni=hy.test&obfs=salamander&obfs-password=obfs-pass"
         val session = engine.start(GfVpnV2Engine.configJson(listOf("$base&pinSHA256=$pin#HY%20Local")))
@@ -66,7 +67,11 @@ class GfVpnV2EngineHysteriaEndToEndTest {
             engine.start(GfVpnV2Engine.configJson(listOf("$base&pinSHA256=$wrongPin#bad")))
         }
         // Runtime output is deliberately discarded because it may contain credentials.
-        assertTrue(failure.message.orEmpty().contains("Runtime завершился при запуске"), failure.message)
+        assertTrue(
+            failure.message.orEmpty().contains("HTTPS") ||
+                failure.message.orEmpty().contains("Runtime завершился при запуске"),
+            failure.message,
+        )
         assertNull(engine.activeNode)
         Files.list(tempDir.resolve("client")).use { assertEquals(0L, it.count()) }
 

@@ -57,14 +57,6 @@ internal class DesktopInternetVerifier(
         }
     }
 
-    private fun parseTrace(text: String): DesktopIpInfo? {
-        val fields = text.lineSequence()
-            .filter { '=' in it }
-            .associate { it.substringBefore('=') to it.substringAfter('=').trim() }
-        val ip = fields["ip"]?.takeIf(::isGlobalAddress) ?: return null
-        return DesktopIpInfo(ip = ip, country = null, countryCode = countryCode(fields["loc"]), city = null)
-    }
-
     private fun parseJson(text: String): DesktopIpInfo? {
         val value = runCatching { JSONObject(text) }.getOrNull() ?: return null
         val ip = value.optString("ip").takeIf(::isGlobalAddress) ?: return null
@@ -80,11 +72,19 @@ internal class DesktopInternetVerifier(
         .trim()
         .takeIf { it.isNotEmpty() && it != "null" && it.length <= MAX_TEXT && it.all { char -> !char.isISOControl() } }
 
-    private fun countryCode(value: String?): String? = value
-        ?.takeIf { it.length == 2 && it.all(Char::isLetter) }
-        ?.uppercase(Locale.ROOT)
-
     companion object {
+        internal fun parseTrace(text: String): DesktopIpInfo? {
+            val fields = text.lineSequence()
+                .filter { '=' in it }
+                .associate { it.substringBefore('=') to it.substringAfter('=').trim() }
+            val ip = fields["ip"]?.takeIf(::isGlobalAddress) ?: return null
+            return DesktopIpInfo(ip = ip, country = null, countryCode = countryCode(fields["loc"]), city = null)
+        }
+
+        private fun countryCode(value: String?): String? = value
+            ?.takeIf { it.length == 2 && it.all(Char::isLetter) }
+            ?.uppercase(Locale.ROOT)
+
         val DEFAULT_ENDPOINTS = listOf(
             "https://ipapi.co/json/",
             "https://ifconfig.co/json",

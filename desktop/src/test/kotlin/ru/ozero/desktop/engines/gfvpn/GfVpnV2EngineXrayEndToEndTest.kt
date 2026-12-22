@@ -49,17 +49,26 @@ class GfVpnV2EngineXrayEndToEndTest {
             tempDir,
         ) { support.tcpOpen(serverPort) }
 
+        var probes = 0
+        val localProbe = support.localTrafficProbe(echo)
         val engine = GfVpnV2Engine(
             binaries = { kind -> if (kind == GfVpnRuntimeKind.XRAY) xray else null },
             workingRoot = tempDir.resolve("client"),
+            latencyProbe = GfVpnLatencyProbe { node -> if (node.name == "First") 1L else 2L },
+            trafficProbe = { port, credentials ->
+                probes++
+                probes > 1 && localProbe(port, credentials)
+            },
         )
         val link = "vless://" + uuid + "@127.0.0.1:" + serverPort + "?type=tcp&security=none#E2E%20Local"
-        val session = engine.start(GfVpnV2Engine.configJson(listOf(link)))
+        val first = link.substringBefore('#') + "#First"
+        val session = engine.start(GfVpnV2Engine.configJson(listOf(first, link)))
         support.register(session)
 
         assertEquals("127.0.0.1", session.host)
         val payload = ("ozero-gfvpn-v2-" + UUID.randomUUID()).toByteArray(StandardCharsets.UTF_8)
         assertArrayEquals(payload, support.socksRoundTrip(session.port, session.socksCredentials!!, echo, payload))
         assertEquals("E2E Local", engine.activeNode?.name)
+        assertEquals(2, probes)
     }
 }

@@ -47,7 +47,10 @@ class GfVpnV2EngineLifecycleTest {
         startupTimeoutMs: Long = 3_000,
         shutdownTimeoutMs: Long = 500,
         maxAttempts: Int = GfVpnV2Engine.DEFAULT_MAX_ATTEMPTS,
-    ) = GfVpnV2Engine(binaries, tempDir.resolve("work"), probe, startupTimeoutMs, shutdownTimeoutMs, maxAttempts)
+    ) = GfVpnV2Engine(
+        binaries, tempDir.resolve("work"), probe, startupTimeoutMs, shutdownTimeoutMs, maxAttempts,
+        trafficProbe = { _, _ -> true },
+    )
 
     @Test
     fun interruptedProcessCreationCleansFilesWithoutRetrying() {

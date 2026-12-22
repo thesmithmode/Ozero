@@ -1,7 +1,6 @@
 package ru.ozero.desktop.engines.gfvpn
 
 import java.io.ByteArrayInputStream
-import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -59,7 +58,7 @@ class GfVpnV2RuntimeTest {
         val emptyFailure = assertThrows(IllegalStateException::class.java) {
             empty.start(GfVpnV2Engine.configJson(listOf(link)))
         }
-        assertTrue(emptyFailure.cause is IOException)
+        assertTrue(emptyFailure.message!!.contains("ошибка запуска runtime"))
         empty.close()
         val large = runtime({ ByteArrayInputStream(ByteArray(64)) }, maxBytes = 8).createEngine()
         assertThrows(IllegalStateException::class.java) { large.start(GfVpnV2Engine.configJson(listOf(link))) }
@@ -73,9 +72,10 @@ class GfVpnV2RuntimeTest {
         val xray = GfVpnRuntimeConfigsTest.binary("ozero.gfvpn.xray", "xray")
         assumeTrue(xray != null, "Xray runtime is staged only on Linux x64")
         val resources = Paths.get("src/main/resources").toAbsolutePath()
+        val echo = support.startEcho()
         val staged = runtime({ resource ->
             resources.resolve(resource.removePrefix("/")).takeIf(Files::isRegularFile)?.let(Files::newInputStream)
-        }).createEngine()
+        }).createEngine(trafficProbe = support.localTrafficProbe(echo))
         support.register(staged)
         assertEquals("GFVPN", staged.id)
         val uuid = UUID.randomUUID().toString()
@@ -89,7 +89,6 @@ class GfVpnV2RuntimeTest {
         support.startProcess(listOf(xray.toString(), "run", "-c", "server.json"), tempDir.resolve("s.log"), tempDir) {
             support.tcpOpen(serverPort)
         }
-        val echo = support.startEcho()
         val session = staged.start(GfVpnV2Engine.configJson(listOf("vless://$uuid@127.0.0.1:$serverPort?type=tcp#R")))
         support.register(session)
         val payload = ("staged-" + UUID.randomUUID()).toByteArray(StandardCharsets.UTF_8)

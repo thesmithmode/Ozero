@@ -40,6 +40,9 @@ class GfVpnV2CatalogTest {
         val config = JSONObject(catalog().engineConfig(result.settings)!!)
         assertEquals(3, config.getJSONArray("links").length())
         assertEquals("country:NL", config.getString("selection"))
+        val engine = GfVpnV2Engine({ null }, java.nio.file.Path.of("unused"))
+        val (decoded, selection) = engine.parseConfig(config.toString())
+        assertEquals(listOf("Backend"), GfVpnNodeSelector.filter(decoded, selection).map { it.name })
         assertEquals(listOf("m.example", "s.example", "b.example"), catalog().upstreamHosts(result.settings))
         assertEquals("GfVpnV2Settings(<redacted>)", settings.toString())
     }
@@ -57,8 +60,8 @@ class GfVpnV2CatalogTest {
         )
         val result = catalog(subFails = true, backendFails = true).refresh(previous, 1)
         assertEquals(2, result.errors.size)
-        assertTrue(result.errors[0].startsWith("Подписка https://sub.example/a: offline"))
-        assertTrue(result.errors[1].startsWith("get_config: 401"))
+        assertEquals("Подписка 1: не удалось загрузить серверы", result.errors[0])
+        assertEquals("get_config: не удалось загрузить серверы", result.errors[1])
         assertEquals(previous.cachedLinks, result.settings.cachedLinks)
         assertEquals(listOf("Sub", "Backend"), catalog().nodes(result.settings).map { it.name })
         assertEquals("FI", catalog().nodes(result.settings).last().country)
@@ -71,6 +74,6 @@ class GfVpnV2CatalogTest {
         assertEquals(expected, catalog().refresh(GfVpnV2Settings(), 5))
         val generic = GfVpnV2Catalog(GfVpnSubscriptionSource { _, _ -> throw IllegalStateException() })
         val errors = generic.refresh(GfVpnV2Settings(subscriptionUrls = listOf("https://x.example")), 1).errors
-        assertTrue(errors.single().endsWith("IllegalStateException"), errors.toString())
+        assertEquals("Подписка 1: не удалось загрузить серверы", errors.single())
     }
 }

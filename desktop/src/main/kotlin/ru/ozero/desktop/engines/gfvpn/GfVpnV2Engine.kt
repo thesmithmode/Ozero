@@ -36,6 +36,7 @@ class GfVpnV2Engine(
     private val maxAttempts: Int = DEFAULT_MAX_ATTEMPTS,
     private val ipv4Hosts: Map<String, List<String>>? = null,
     private val processStarter: (ProcessBuilder) -> Process = { it.start() },
+    private val trafficProbe: (Int, SocksCredentials) -> Boolean = GfVpnTrafficProbe::verify,
 ) : DesktopLoopbackOnlyProxyEngine {
     override val id: String = ID
 
@@ -60,9 +61,7 @@ class GfVpnV2Engine(
         val probe = if (ipv4Hosts == null) latencyProbe else ipv4Probe(ipv4Hosts, latencyProbe)
         val candidates = GfVpnNodeSelector.candidates(eligible, selection, probe)
         check(candidates.isNotEmpty()) { "Нет доступных серверов gfVPN для выбранного режима" }
-        val attempts = candidates.flatMap { node ->
-            ipv4Hosts?.get(node.host)?.map { node to node.withIpv4Address(it) } ?: listOf(node to node)
-        }.take(maxAttempts)
+        val attempts = candidateAttempts(candidates)
         var lastFailure: Exception? = null
         for ((node, runtimeNode) in attempts) {
             try {
@@ -78,9 +77,27 @@ class GfVpnV2Engine(
             }
         }
         throw IllegalStateException(
-            "Не удалось подключиться к серверу gfVPN: " + (lastFailure?.message ?: "неизвестная ошибка"),
-            lastFailure,
+            "Не удалось подключиться к серверу gfVPN: " + safeStartReason(lastFailure),
         )
+    }
+
+    private fun safeStartReason(failure: Exception?): String {
+        val message = failure?.message.orEmpty()
+        return when {
+            message.matches(Regex("Runtime завершился при запуске: код -?[0-9]+")) -> message
+            message.matches(Regex("Runtime (xray|hysteria|singbox) отсутствует в пакете")) -> message
+            message == "Истекло время ожидания SOCKS5 gfVPN" -> message
+            message == "Не удалось подтвердить HTTPS через runtime gfVPN" -> message
+            else -> "ошибка запуска runtime"
+        }
+    }
+
+    private fun candidateAttempts(nodes: List<GfVpnNode>): List<Pair<GfVpnNode, GfVpnNode>> {
+        val addresses = nodes.map { node ->
+            ipv4Hosts?.get(node.host)?.map { node to node.withIpv4Address(it) } ?: listOf(node to node)
+        }
+        val count = addresses.maxOfOrNull { it.size } ?: 0
+        return (0 until count).flatMap { index -> addresses.mapNotNull { it.getOrNull(index) } }.take(maxAttempts)
     }
 
     private fun startNode(node: GfVpnNode, runtimeNode: GfVpnNode): ProxyEngineSession {
@@ -106,6 +123,9 @@ class GfVpnV2Engine(
             ownedDirectory = workDir
             drainRuntimeOutput(launched)
             awaitSocks(launched, port, credentials)
+            check(trafficProbe(port, credentials) && launched.isAlive) {
+                "Не удалось подтвердить HTTPS через runtime gfVPN"
+            }
             activeNode = node
             return ProxyEngineSession(
                 GfVpnRuntimeConfigs.LOOPBACK,
@@ -206,7 +226,7 @@ class GfVpnV2Engine(
     private class GfVpnStopFailure(cause: Throwable) :
         IllegalStateException("Не удалось остановить runtime gfVPN", cause)
 
-    private fun parseConfig(source: String): Pair<List<GfVpnNode>, String> {
+    internal fun parseConfig(source: String): Pair<List<GfVpnNode>, String> {
         require(source.length <= MAX_CONFIG_LENGTH) { "Конфигурация gfVPN слишком большая" }
         val json = try {
             JSONObject(source)
@@ -215,8 +235,12 @@ class GfVpnV2Engine(
         }
         val links =
             json.opt("links") as? JSONArray ?: throw IllegalArgumentException("В конфигурации gfVPN нет серверов")
+        val countries = json.optJSONObject("countries")
         val nodes = (0 until links.length()).mapNotNull { index ->
-            (links.opt(index) as? String)?.let { runCatching { GfVpnShareLinks.parse(it) }.getOrNull() }
+            (links.opt(index) as? String)?.let { runCatching { GfVpnShareLinks.parse(it) }.getOrNull() }?.let { node ->
+                val country = countries?.optString(node.key)?.let(GfVpnCountries::normalize)
+                if (country == null) node else node.copy(countryCode = country)
+            }
         }.distinctBy(GfVpnNode::key)
         require(nodes.isNotEmpty()) { "В конфигурации gfVPN нет поддерживаемых серверов" }
         return nodes to json.optString("selection", GfVpnNodeSelector.AUTO)
@@ -255,8 +279,12 @@ class GfVpnV2Engine(
         private val random = SecureRandom()
 
         /** Builds the engine config JSON from share links and a selection. */
-        fun configJson(links: List<String>, selection: String = GfVpnNodeSelector.AUTO): String =
-            JSONObject().put("links", JSONArray(links)).put("selection", selection).toString()
+        fun configJson(
+            links: List<String>,
+            selection: String = GfVpnNodeSelector.AUTO,
+            countries: Map<String, String> = emptyMap(),
+        ): String = JSONObject().put("links", JSONArray(links)).put("selection", selection)
+            .put("countries", JSONObject(countries)).toString()
 
         private fun randomSecret(): String = HexFormat.of().formatHex(ByteArray(SECRET_BYTES).also(random::nextBytes))
 

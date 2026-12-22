@@ -39,11 +39,12 @@ class GfVpnV2Catalog(
         val errors = mutableListOf<String>()
         val sources = settings.subscriptionUrls.filter(String::isNotBlank).map { url -> SUBSCRIPTION + url.trim() }
             .let { if (settings.backendSpec.isNotBlank()) it + BACKEND else it }
-        val refreshed = sources.flatMap { source ->
+        val refreshed = sources.flatMapIndexed { index, source ->
             try {
                 fetch(source, settings).map { node -> GfVpnCachedLink(node.link, source, node.countryCode) }
-            } catch (failure: Exception) {
-                errors += sourceLabel(source) + ": " + (failure.message ?: failure.javaClass.simpleName)
+            } catch (_: Exception) {
+                val label = if (source == BACKEND) "get_config" else "Подписка ${index + 1}"
+                errors += "$label: не удалось загрузить серверы"
                 settings.cachedLinks.filter { it.source == source }
             }
         }
@@ -52,8 +53,9 @@ class GfVpnV2Catalog(
 
     /** Config for [GfVpnV2Engine]; null when no usable node is configured. */
     fun engineConfig(settings: GfVpnV2Settings): String? {
-        val links = nodes(settings).map(GfVpnNode::link).filter(String::isNotEmpty)
-        return if (links.isEmpty()) null else GfVpnV2Engine.configJson(links, settings.selection)
+        val nodes = nodes(settings).filter { it.link.isNotEmpty() }
+        val countries = nodes.mapNotNull { node -> node.countryCode?.let { node.key to it } }.toMap()
+        return if (nodes.isEmpty()) null else GfVpnV2Engine.configJson(nodes.map(GfVpnNode::link), settings.selection, countries)
     }
 
     /** Servers whose traffic must bypass the policy TUN so the runtime can reach them directly. */
@@ -65,9 +67,6 @@ class GfVpnV2Catalog(
         } else {
             subscriptions.fetch(source.removePrefix(SUBSCRIPTION))
         }
-
-    private fun sourceLabel(source: String): String =
-        if (source == BACKEND) "get_config" else "Подписка " + source.removePrefix(SUBSCRIPTION)
 
     companion object {
         const val SUBSCRIPTION: String = "sub:"

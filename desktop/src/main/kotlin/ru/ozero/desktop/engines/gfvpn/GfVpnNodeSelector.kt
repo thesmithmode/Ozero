@@ -4,6 +4,8 @@ import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -42,6 +44,7 @@ object GfVpnNodeSelector {
     const val AUTO: String = "auto"
     private const val COUNTRY_PREFIX = "country:"
     private const val MAX_PARALLEL = 16
+    private const val RANK_TIMEOUT_MS = 5_000L
 
     fun filter(nodes: List<GfVpnNode>, selection: String): List<GfVpnNode> = when {
         selection.isBlank() || selection == AUTO -> nodes
@@ -53,18 +56,42 @@ object GfVpnNodeSelector {
     }
 
     /** Ranks candidates by measured latency; unreachable nodes are dropped. Probes run in parallel. */
-    fun rank(nodes: List<GfVpnNode>, probe: GfVpnLatencyProbe): List<Pair<GfVpnNode, Long>> {
+    fun rank(nodes: List<GfVpnNode>, probe: GfVpnLatencyProbe): List<Pair<GfVpnNode, Long>> =
+        rankWithin(nodes, probe, RANK_TIMEOUT_MS)
+
+    internal fun rankWithin(
+        nodes: List<GfVpnNode>,
+        probe: GfVpnLatencyProbe,
+        timeoutMillis: Long,
+    ): List<Pair<GfVpnNode, Long>> {
         if (nodes.isEmpty()) return emptyList()
+        require(timeoutMillis > 0)
         val pool = Executors.newFixedThreadPool(nodes.size.coerceAtMost(MAX_PARALLEL)) { runnable ->
             Thread(runnable, "ozero-gfvpn-urltest").apply { isDaemon = true }
         }
+        val completion = ExecutorCompletionService<Pair<Int, Long?>>(pool)
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        val futures = nodes.mapIndexed { index, node -> completion.submit(Callable { index to probe.latencyMs(node) }) }
         try {
-            val futures = nodes.map { node -> pool.submit(Callable { node to probe.latencyMs(node) }) }
-            return futures.mapNotNull { future ->
-                val (node, latency) = future.get()
-                latency?.let { node to it }
-            }.sortedBy { it.second }
+            val results = mutableListOf<Pair<Int, Long>>()
+            repeat(nodes.size) {
+                val remaining = deadline - System.nanoTime()
+                if (remaining <= 0) return@repeat
+                val finished = completion.poll(remaining, TimeUnit.NANOSECONDS) ?: return@repeat
+                try {
+                    val (index, latency) = finished.get()
+                    if (latency != null) results += index to latency
+                } catch (_: ExecutionException) {
+                    // A failed probe must not discard other reachable nodes.
+                }
+            }
+            return results.sortedWith(compareBy<Pair<Int, Long>> { it.second }.thenBy { it.first })
+                .map { (index, latency) -> nodes[index] to latency }
+        } catch (failure: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw IllegalStateException("Проверка серверов gfVPN прервана", failure)
         } finally {
+            futures.forEach { it.cancel(true) }
             pool.shutdownNow()
         }
     }

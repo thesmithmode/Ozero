@@ -11,10 +11,12 @@ class GfVpnIpv4EndpointsTest {
     @Test
     fun `resolution retains only IPv4 and skips unavailable endpoints`() {
         val ipv4 = InetAddress.getByAddress(byteArrayOf(192.toByte(), 0, 2, 1))
-        val ipv6 = InetAddress.getByAddress(ByteArray(16).apply {
-            this[0] = 0x20
-            this[1] = 0x01
-        })
+        val ipv6 = InetAddress.getByAddress(
+            ByteArray(16).apply {
+                this[0] = 0x20
+                this[1] = 0x01
+            },
+        )
         val resolver = GfVpnIpv4Endpoints(lookup = { host, _ ->
             if (host == "unavailable.example") error("Unavailable")
             arrayOf(ipv6, ipv4)

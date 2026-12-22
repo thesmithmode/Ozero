@@ -142,8 +142,21 @@ class DesktopGfVpnControllerTest {
             val config = JSONObject(plan.configJson)
             assertEquals("country:NL", config.getString("selection"))
             assertEquals(2, config.getJSONArray("links").length())
-            assertEquals(listOf("fast.example", "slow.example"), plan.upstreamHosts.sorted())
+            assertEquals(listOf("slow.example"), plan.upstreamHosts)
         }
+    }
+
+    @Test
+    fun firstStartLoadsAnUncachedSubscriptionWithoutAllocatingDuringValidation() {
+        val controller = controller()
+        val settings = GfVpnV2Settings(subscriptionUrls = listOf("https://sub.example/private"))
+        assertTrue(controller.validateStart(settings).isSuccess)
+        val plan = controller.prepareStart(settings).getOrThrow()
+        plan.engine.use {
+            assertEquals(listOf("fast.example"), plan.upstreamHosts)
+            assertEquals(1, JSONObject(plan.configJson).getJSONArray("links").length())
+        }
+        assertEquals(GfVpnV2Settings(), controller.load().getOrThrow())
     }
 
     @Test

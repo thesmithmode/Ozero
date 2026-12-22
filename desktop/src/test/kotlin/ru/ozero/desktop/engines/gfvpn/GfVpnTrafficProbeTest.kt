@@ -1,0 +1,197 @@
+package ru.ozero.desktop.engines.gfvpn
+
+import java.io.DataInputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.KeyStore
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509TrustManager
+import kotlin.concurrent.thread
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.core.SocksCredentials
+
+class GfVpnTrafficProbeTest {
+    @Test
+    fun `requires authenticated SOCKS and verifies TLS and response`() {
+        val tls = localTls
+        MockWebServer().use { server ->
+            server.useHttps(tls.server.socketFactory, false)
+            server.start(LOOPBACK, 0)
+            LocalSocks(server.port).use { proxy ->
+                val target = GfVpnTrafficProbe.Endpoint(
+                    "https://127.0.0.1:${server.port}/trace",
+                    GfVpnTrafficProbe.Format.TRACE,
+                )
+                val trust = GfVpnTrafficProbe.TestTrust(tls.client.socketFactory, tls.manager)
+                val credentials = SocksCredentials("user", "password")
+                assertFalse(
+                    GfVpnTrafficProbe.verify(proxy.port, SocksCredentials("user", "wrong"), listOf(target), trust),
+                )
+                assertEquals(0, server.requestCount)
+                server.enqueue(MockResponse().setBody("ip=8.8.8.8\n").addHeader("Connection", "close"))
+                assertTrue(GfVpnTrafficProbe.verify(proxy.port, credentials, listOf(target), trust))
+                assertEquals(1, server.requestCount)
+                val wrongName = target.copy(url = "https://127.0.0.2:${server.port}/trace")
+                assertFalse(GfVpnTrafficProbe.verify(proxy.port, credentials, listOf(wrongName), trust))
+                assertEquals(1, server.requestCount)
+            }
+        }
+    }
+
+    @Test
+    fun `rejects redirects private addresses and oversized responses and tries next target`() {
+        val tls = localTls
+        MockWebServer().use { server ->
+            server.useHttps(tls.server.socketFactory, false)
+            server.start(LOOPBACK, 0)
+            LocalSocks(server.port).use { proxy ->
+                val target = GfVpnTrafficProbe.Endpoint(
+                    "https://127.0.0.1:${server.port}/trace",
+                    GfVpnTrafficProbe.Format.TRACE,
+                )
+                val trust = GfVpnTrafficProbe.TestTrust(tls.client.socketFactory, tls.manager)
+                val credentials = SocksCredentials("user", "password")
+                server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", target.url))
+                server.enqueue(MockResponse().setBody("ip=10.0.0.1"))
+                server.enqueue(MockResponse().setBody("ip=8.8.8.8\n" + "x".repeat(9000)))
+                val dnsBody = """{"Status":0,"Answer":[{"name":"example.com.","type":1,"data":"8.8.8.8"}]}"""
+                server.enqueue(MockResponse().setBody(dnsBody))
+                val dns = target.copy(format = GfVpnTrafficProbe.Format.DNS)
+                assertTrue(
+                    GfVpnTrafficProbe.verify(proxy.port, credentials, listOf(target, target, target, dns), trust),
+                )
+                assertEquals(4, server.requestCount)
+                val name = target.copy(url = "https://localhost:${server.port}/trace")
+                assertFalse(GfVpnTrafficProbe.verify(proxy.port, credentials, listOf(name), trust))
+                assertEquals(4, server.requestCount)
+            }
+        }
+    }
+
+    private class LocalSocks(private val destinationPort: Int) : AutoCloseable {
+        private val listener = ServerSocket(0, 20, LOOPBACK)
+        private val sockets = java.util.concurrent.ConcurrentHashMap.newKeySet<Socket>()
+        val port: Int get() = listener.localPort
+
+        init {
+            thread(isDaemon = true) {
+                try {
+                    while (!listener.isClosed) {
+                        val socket = listener.accept()
+                        sockets.add(socket)
+                        thread(isDaemon = true) { serve(socket) }
+                    }
+                } catch (_: java.io.IOException) {
+                    // Listener closed.
+                }
+            }
+        }
+
+        private fun serve(socket: Socket) {
+            try {
+                socket.use {
+                    val input = DataInputStream(socket.getInputStream())
+                    val output = socket.getOutputStream()
+                    check(input.readUnsignedByte() == 5)
+                    val methods = ByteArray(input.readUnsignedByte()).also(input::readFully)
+                    check(2.toByte() in methods)
+                    output.write(byteArrayOf(5, 2))
+                    check(input.readUnsignedByte() == 1)
+                    val user = ByteArray(input.readUnsignedByte()).also(input::readFully).toString(Charsets.US_ASCII)
+                    val pass = ByteArray(input.readUnsignedByte()).also(input::readFully).toString(Charsets.US_ASCII)
+                    val accepted = user == "user" && pass == "password"
+                    output.write(byteArrayOf(1, (if (accepted) 0 else 1).toByte()))
+                    if (!accepted) return
+                    check(input.readUnsignedByte() == 5 && input.readUnsignedByte() == 1)
+                    check(input.readUnsignedByte() == 0)
+                    val size = when (input.readUnsignedByte()) {
+                        1 -> 4
+                        3 -> input.readUnsignedByte()
+                        4 -> 16
+                        else -> return
+                    }
+                    input.readFully(ByteArray(size))
+                    input.readUnsignedShort()
+                    Socket(LOOPBACK, destinationPort).use { upstream ->
+                        sockets.add(upstream)
+                        output.write(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 0))
+                        thread(isDaemon = true) {
+                            try {
+                                socket.getInputStream().copyTo(upstream.getOutputStream())
+                            } catch (_: java.io.IOException) {
+                                // Either peer may close first.
+                            }
+                        }
+                        upstream.getInputStream().copyTo(output)
+                        sockets.remove(upstream)
+                    }
+                }
+            } catch (_: java.io.IOException) {
+                // A failed TLS handshake or rejected client may close early.
+            } finally {
+                sockets.remove(socket)
+            }
+        }
+
+        override fun close() {
+            listener.close()
+            sockets.forEach { runCatching { it.close() } }
+        }
+    }
+
+    private data class LocalTls(val server: SSLContext, val client: SSLContext, val manager: X509TrustManager)
+
+    private companion object {
+        val LOOPBACK: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+        val localTls: LocalTls by lazy { createTls() }
+
+        fun createTls(): LocalTls {
+            val directory = Files.createTempDirectory("oz-gfvpn-tls-")
+            val store = directory.resolve("peer.p12")
+            val password = "local-test-password"
+            try {
+                val keytool = Path.of(System.getProperty("java.home"), "bin", "keytool")
+                val process = ProcessBuilder(
+                    keytool.toString(), "-genkeypair", "-alias", "peer", "-keyalg", "RSA", "-keysize", "2048",
+                    "-storetype", "PKCS12", "-keystore", store.toString(), "-storepass", password,
+                    "-keypass", password, "-dname", "CN=Local test", "-ext", "SAN=ip:127.0.0.1",
+                    "-validity", "2", "-noprompt",
+                ).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
+                if (!process.waitFor(30, TimeUnit.SECONDS)) {
+                    process.destroyForcibly()
+                    error("Timed out creating TLS fixture")
+                }
+                check(process.exitValue() == 0) { "Could not create TLS fixture" }
+                val keys = KeyStore.getInstance("PKCS12")
+                Files.newInputStream(store).use { keys.load(it, password.toCharArray()) }
+                val keyManagers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
+                keyManagers.init(keys, password.toCharArray())
+                val server = SSLContext.getInstance("TLS")
+                server.init(keyManagers.keyManagers, null, null)
+                val trusted = KeyStore.getInstance("PKCS12")
+                trusted.load(null, null)
+                trusted.setCertificateEntry("peer", keys.getCertificate("peer"))
+                val managers = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
+                managers.init(trusted)
+                val manager = managers.trustManagers.filterIsInstance<X509TrustManager>().single()
+                val client = SSLContext.getInstance("TLS")
+                client.init(null, arrayOf(manager), null)
+                return LocalTls(server, client, manager)
+            } finally {
+                Files.deleteIfExists(store)
+                Files.deleteIfExists(directory)
+            }
+        }
+    }
+}

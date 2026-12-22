@@ -305,19 +305,20 @@ internal val DesktopAppState.refreshGfVpn: () -> Unit get() = {
     gfVpnBusy = true
     gfVpnError = null
     gfVpnMessage = "Обновление подписок…"
-    CompletableFuture.supplyAsync { gfVpnController.refresh(current) }.whenComplete { result, failure ->
+    CompletableFuture.supplyAsync { gfVpnController.refresh(current, persist = false) }.whenComplete { result, _ ->
         SwingUtilities.invokeLater {
             gfVpnBusy = false
             val refreshed = result?.getOrNull()
-            if (refreshed != null) {
+            if (gfVpnSettings != current) {
+                gfVpnMessage = null
+            } else if (refreshed != null && gfVpnController.save(refreshed.first).isSuccess) {
                 gfVpnSettings = refreshed.first
                 gfVpnLatencies = emptyMap()
                 gfVpnMessage = "Подписки обновлены: серверов — " + gfVpnController.nodes(refreshed.first).size + "."
                 gfVpnError = refreshed.second.takeIf { it.isNotEmpty() }?.joinToString(separator = "; ")
             } else {
                 gfVpnMessage = null
-                gfVpnError = (failure ?: result?.exceptionOrNull())?.message
-                    ?: "Не удалось обновить подписки gfVPN."
+                gfVpnError = "Не удалось обновить подписки gfVPN."
             }
         }
     }

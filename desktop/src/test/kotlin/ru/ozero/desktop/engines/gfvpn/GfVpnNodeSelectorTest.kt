@@ -2,6 +2,7 @@ package ru.ozero.desktop.engines.gfvpn
 
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.util.concurrent.CountDownLatch
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
@@ -32,6 +33,26 @@ class GfVpnNodeSelectorTest {
         assertEquals(listOf(nl, de), GfVpnNodeSelector.candidates(listOf(de, nl, fi), "auto") { latencies[it] })
         // A single explicit choice is started without probing, so UDP or slow nodes stay usable.
         assertEquals(listOf(fi), GfVpnNodeSelector.candidates(listOf(de, nl, fi), fi.key) { null })
+    }
+
+    @Test
+    fun keepsCompletedProbesWhenAnotherFailsOrTimesOut() {
+        val blocked = CountDownLatch(1)
+        val probe = GfVpnLatencyProbe { node ->
+            when (node) {
+                de -> 15L
+                nl -> throw IllegalStateException("probe failed")
+                else -> {
+                    blocked.await()
+                    null
+                }
+            }
+        }
+        try {
+            assertEquals(listOf(de to 15L), GfVpnNodeSelector.rankWithin(listOf(de, nl, fi), probe, 1_000))
+        } finally {
+            blocked.countDown()
+        }
     }
 
     @Test
