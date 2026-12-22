@@ -68,7 +68,7 @@ jobs:
           [[ "$(dpkg-deb --field "$package" Package)" == ozero ]]
           [[ "$(dpkg-deb --field "$package" Architecture)" == amd64 ]]
           sudo apt-get update > "$RUNNER_TEMP/acceptance-apt.log" 2>&1
-          sudo apt-get install -y --no-install-recommends iproute2 nftables curl python3 xvfb xauth dbus-x11 wireguard-tools "$package" >> "$RUNNER_TEMP/acceptance-apt.log" 2>&1
+          sudo apt-get install -y --no-install-recommends iproute2 nftables curl python3 xvfb xauth dbus-x11 xdg-utils libglib2.0-bin wireguard-tools "$package" >> "$RUNNER_TEMP/acceptance-apt.log" 2>&1
           launcher="$(dpkg-query -L ozero | grep -E '/bin/Ozero$')"
           [[ "$launcher" == /*/bin/Ozero && -x "$launcher" ]]
           printf 'launcher=%s\n' "$launcher" >> "$GITHUB_OUTPUT"
