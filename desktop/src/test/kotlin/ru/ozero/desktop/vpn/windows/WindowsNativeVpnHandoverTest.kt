@@ -128,6 +128,9 @@ class WindowsNativeVpnHandoverTest {
         assertTrue(script.contains("}\nif ("))
         assertTrue(script.contains("OZERO_VPN_GUID"))
         assertTrue(script.indexOf("OZERO_VPN_GUID") < script.indexOf("rasdial.exe"))
+        assertTrue(script.indexOf("ConnectionStatus -eq 'Disconnected'") > script.indexOf("rasdial.exe"))
+        assertTrue(script.contains("Native VPN disconnect timed out"))
+        assertTrue(script.contains("Native VPN profile changed during disconnect"))
     }
 
     @Test

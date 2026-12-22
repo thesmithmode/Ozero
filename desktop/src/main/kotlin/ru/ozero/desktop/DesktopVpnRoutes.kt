@@ -4,7 +4,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import ru.ozero.desktop.vpn.windows.BoundedProcessOutput
 
-internal data class DesktopVpnRouteOwner(val interfaceName: String, val displayName: String)
+internal data class DesktopVpnRouteOwner(
+    val interfaceName: String,
+    val displayName: String,
+    val interfaceIndex: Int? = null,
+)
 
 internal object DesktopVpnRoutes {
     fun snapshot(): Set<DesktopVpnRouteOwner>? = runCatching {
@@ -37,7 +41,7 @@ internal object DesktopVpnRoutes {
             }.keys.map { it.first }.toSet()
             if (candidates.isEmpty()) continue
             val selected = selectedLinuxDevices(family, destinations, runCommand)
-            owners += candidates.intersect(selected).map { DesktopVpnRouteOwner(it, tunnels.getValue(it)) }
+            owners += candidates.intersect(selected).map { tunnels.getValue(it) }
 
             owners += markedTunnelOwners(family, destinations, prefixes, tunnels, runCommand)
         }
@@ -45,7 +49,7 @@ internal object DesktopVpnRoutes {
         return owners
     }
 
-    private fun linuxTunnels(links: JSONArray): Map<String, String> = buildMap {
+    private fun linuxTunnels(links: JSONArray): Map<String, DesktopVpnRouteOwner> = buildMap {
         for (index in 0 until links.length()) {
             val link = links.getJSONObject(index)
             val kind = link.optJSONObject("linkinfo")?.optString("info_kind").orEmpty()
@@ -53,12 +57,15 @@ internal object DesktopVpnRoutes {
             val up = flags != null && (0 until flags.length()).any { flags.optString(it) == "UP" }
             val name = link.optString("ifname")
             if (up && name.isNotBlank() && kind in setOf("tun", "wireguard", "vti", "vti6", "xfrm", "ovpn")) {
-                put(name, name)
+                put(name, DesktopVpnRouteOwner(name, name, link.optInt("ifindex").takeIf { it > 0 }))
             }
         }
     }
 
-    private fun tunnelPrefixes(array: JSONArray, tunnels: Map<String, String>): Map<Pair<String, String>, Set<String>> {
+    private fun tunnelPrefixes(
+        array: JSONArray,
+        tunnels: Map<String, DesktopVpnRouteOwner>,
+    ): Map<Pair<String, String>, Set<String>> {
         val prefixes = mutableMapOf<Pair<String, String>, MutableSet<String>>()
         for (index in 0 until array.length()) {
             val route = array.getJSONObject(index)
@@ -94,7 +101,7 @@ internal object DesktopVpnRoutes {
         family: String,
         destinations: List<String>,
         prefixes: Map<Pair<String, String>, Set<String>>,
-        tunnels: Map<String, String>,
+        tunnels: Map<String, DesktopVpnRouteOwner>,
         runCommand: (List<String>) -> String,
     ): Set<DesktopVpnRouteOwner> {
         val rules = JSONArray(runCommand(listOf("ip", "-j", family, "rule", "show")))
@@ -109,7 +116,7 @@ internal object DesktopVpnRoutes {
             markedLinuxDevices(family, address, marked, runCommand)
         }.toSet()
         require(devices.size == 1) { "Marked VPN route is ambiguous" }
-        return devices.map { DesktopVpnRouteOwner(it, tunnels.getValue(it)) }.toSet()
+        return devices.map { tunnels.getValue(it) }.toSet()
     }
 
     private fun markedLinuxDevices(
@@ -200,6 +207,7 @@ internal object DesktopVpnRoutes {
                     @{
                         name = ${'$'}adapters[[int]${'$'}_.InterfaceIndex].name
                         description = ${'$'}adapters[[int]${'$'}_.InterfaceIndex].description
+                        index = [int]${'$'}_.InterfaceIndex
                         prefix = ${'$'}_.DestinationPrefix
                         family = ${'$'}_.AddressFamily.ToString()
                     }
@@ -212,7 +220,9 @@ internal object DesktopVpnRoutes {
         val prefixes = mutableMapOf<Pair<DesktopVpnRouteOwner, String>, MutableSet<String>>()
         for (index in 0 until rows.length()) {
             val row: JSONObject = rows.getJSONObject(index)
-            val owner = DesktopVpnRouteOwner(row.getString("name"), row.getString("description"))
+            val owner = DesktopVpnRouteOwner(
+                row.getString("name"), row.getString("description"), row.optInt("index").takeIf { it > 0 },
+            )
             if (owner.interfaceName.startsWith("ozero", ignoreCase = true)) continue
             prefixes.getOrPut(owner to row.getString("family")) { mutableSetOf() }.add(row.getString("prefix"))
         }
@@ -244,6 +254,11 @@ internal object DesktopVpnRoutes {
 /** Ozero's own interface can never be an external route baseline. */
 internal fun desktopTakeoverBaseline(routes: Set<DesktopVpnRouteOwner>?): Set<DesktopVpnRouteOwner> =
     routes.orEmpty().filterNot { it.interfaceName.startsWith("ozero", ignoreCase = true) }.toSet()
+
+internal fun desktopTakeoverBaselineAfterStart(
+    routes: Set<DesktopVpnRouteOwner>,
+    consentHandover: Boolean,
+): Set<DesktopVpnRouteOwner> = if (consentHandover) emptySet() else routes
 
 internal class DesktopVpnTakeoverDetector(initialBaseline: Set<DesktopVpnRouteOwner>? = null) {
     private var baseline: Set<DesktopVpnRouteOwner>? = initialBaseline

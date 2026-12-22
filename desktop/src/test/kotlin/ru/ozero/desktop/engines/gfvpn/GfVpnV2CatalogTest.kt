@@ -1,9 +1,11 @@
 package ru.ozero.desktop.engines.gfvpn
 
 import java.io.IOException
+import java.util.concurrent.CancellationException
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -75,5 +77,45 @@ class GfVpnV2CatalogTest {
         val generic = GfVpnV2Catalog(GfVpnSubscriptionSource { _, _ -> throw IllegalStateException() })
         val errors = generic.refresh(GfVpnV2Settings(subscriptionUrls = listOf("https://x.example")), 1).errors
         assertEquals("Подписка 1: не удалось загрузить серверы", errors.single())
+    }
+
+    @Test
+    fun interruptedBackendRefreshDoesNotTryMirrorOrPublishStaleResult() {
+        var requests = 0
+        val backend = GfVpnBackendSource { _, _ ->
+            requests++
+            Thread.currentThread().interrupt()
+            throw IOException("interrupted")
+        }
+        val settings = GfVpnV2Settings(backendSpec = "https://primary.example/cfg;mirror.example")
+        try {
+            assertThrows(CancellationException::class.java) {
+                GfVpnV2Catalog(backend = backend).refresh(settings, 42)
+            }
+            assertEquals(1, requests)
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
+    fun refreshPassesIpv4OnlyModeToBothSources() {
+        val modes = mutableListOf<Boolean>()
+        val http = object : GfVpnHttpGet {
+            override fun get(uri: java.net.URI, headers: Map<String, String>): String = error("Mode required")
+
+            override fun get(uri: java.net.URI, headers: Map<String, String>, ipv6Enabled: Boolean): String {
+                modes += ipv6Enabled
+                return "vless://b831381d-6324-4d53-ad4f-8cda48b30811@node.example:443?security=tls"
+            }
+        }
+        val catalog = GfVpnV2Catalog(GfVpnSubscriptionSource(http), GfVpnBackendSource(http))
+        val settings = GfVpnV2Settings(
+            subscriptionUrls = listOf("https://sub.example"),
+            backendSpec = "https://backend.example",
+        )
+        assertTrue(catalog.refresh(settings, 42, ipv6Enabled = false).errors.isEmpty())
+        assertEquals(listOf(false, false), modes)
     }
 }

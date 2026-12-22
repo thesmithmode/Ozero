@@ -15,5 +15,4 @@ class DesktopRoutingGroupDraftTest {
         assertEquals("telegram-desktop", draft.processNames)
         assertEquals("ssh\ntelegram-desktop", draft.copy(processNames = "ssh").withProcess(process).processNames)
     }
-
 }

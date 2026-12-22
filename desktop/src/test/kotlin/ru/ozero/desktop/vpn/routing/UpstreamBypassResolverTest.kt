@@ -12,6 +12,30 @@ import org.junit.jupiter.api.Test
 
 class UpstreamBypassResolverTest {
     @Test
+    fun `disabled IPv6 selects the IPv4 only upstream lookup`() {
+        val ipv4 = InetAddress.getByAddress(byteArrayOf(192.toByte(), 0, 2, 19))
+        val usedNormal = AtomicBoolean(false)
+        val usedIpv4 = AtomicBoolean(false)
+        val resolver = UpstreamBypassResolver(
+            scopedLookup = { _, _ ->
+                usedNormal.set(true)
+                arrayOf(ipv4, ipv6Address())
+            },
+            ipv4Lookup = { _, _ ->
+                usedIpv4.set(true)
+                arrayOf(ipv4)
+            },
+        )
+
+        assertEquals(listOf("192.0.2.19/32"), resolver.resolve(listOf("proxy.example"), ipv6Enabled = false))
+        assertTrue(usedIpv4.get())
+        assertFalse(usedNormal.get())
+
+        resolver.resolve(listOf("proxy.example"), ipv6Enabled = true)
+        assertTrue(usedNormal.get())
+    }
+
+    @Test
     fun `disabled IPv6 removes AAAA bypasses while keeping required IPv4 endpoints`() {
         val ipv4 = InetAddress.getByAddress(byteArrayOf(192.toByte(), 0, 2, 19))
         val ipv6 = ipv6Address()

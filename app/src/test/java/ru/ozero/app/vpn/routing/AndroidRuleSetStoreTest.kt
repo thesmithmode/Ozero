@@ -1,11 +1,30 @@
 package ru.ozero.app.vpn.routing
 
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkConstructor
+import io.mockk.mockkObject
+import io.mockk.unmockkConstructor
+import io.mockk.unmockkObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import okhttp3.Call
+import okhttp3.Dns
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Timeout
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.commondns.DohResolver
+import ru.ozero.commondns.DohResult
+import ru.ozero.enginescore.VpnSocketProtectorHolder
 import ru.ozero.shared.routingui.RemoteRuleSet
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
@@ -17,8 +36,12 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.Inet6Address
+import java.net.Socket
+import java.net.UnknownHostException
 import java.nio.file.Files
 import java.util.zip.DeflaterOutputStream
+import javax.net.SocketFactory
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -272,6 +295,27 @@ class AndroidRuleSetStoreTest {
     }
 
     @Test
+    fun `missing sets are required before refreshing stale cached sets`() = runTest {
+        var now = 1_800_000_000_000L
+        val second = remote.copy(id = "second", url = "https://example.org/second.srs")
+        val calls = mutableListOf<String>()
+        val store = AndroidRuleSetStore(directory, nowMillis = { now }) { url, file, _ ->
+            calls += url
+            if (url == second.url) error("unavailable")
+            file.writeBytes(testRuleSetBytes())
+        }
+        store.prepare(config)
+        now += AndroidRuleSetStore.REFRESH_INTERVAL_MS
+        val group = config.groups.single().copy(
+            sources = RoutingGroupSources(remoteRuleSets = listOf(remote, second)),
+        )
+        assertFailsWith<IllegalStateException> { store.prepare(config.copy(groups = listOf(group))) }
+        assertEquals(listOf(remote.url, second.url), calls)
+        assertNotNull(store.remotePath(remote))
+        assertEquals(null, store.remotePath(second))
+    }
+
+    @Test
     fun `cancellation after download cannot publish over the previous cache`() = runTest {
         var now = 1_800_000_000_000L
         var cancel = false
@@ -384,11 +428,77 @@ class AndroidRuleSetStoreTest {
     }
 
     @Test
+    fun `failed optional refresh cannot use a cache corrupted during download`() = runTest {
+        var now = 1_800_000_000_000L
+        var cached: File? = null
+        val store = AndroidRuleSetStore(directory, nowMillis = { now }) { _, temporary, _ ->
+            cached?.let {
+                it.writeBytes(byteArrayOf(1, 2, 3))
+                error("download failed")
+            }
+            temporary.writeBytes(testRuleSetBytes())
+        }
+        store.prepare(config)
+        val cacheFile = File(assertNotNull(store.remotePath(remote)))
+        cached = cacheFile
+        now += AndroidRuleSetStore.REFRESH_INTERVAL_MS
+        assertFailsWith<IllegalStateException> { store.prepare(config) }
+        assertEquals(null, store.remotePath(remote))
+        assertEquals(listOf(cacheFile.name), directory.listFiles()!!.map(File::getName))
+    }
+
+    @Test
+    fun `a cache entry with zero timestamp is refreshed`() = runTest {
+        var downloads = 0
+        val store = AndroidRuleSetStore(directory, nowMillis = { 1_800_000_000_000L }) { _, temporary, _ ->
+            downloads++
+            temporary.writeBytes(testRuleSetBytes())
+        }
+        store.prepare(config)
+        val cached = File(assertNotNull(store.remotePath(remote)))
+        assertTrue(cached.setLastModified(0))
+        store.prepare(config)
+        assertEquals(2, downloads)
+    }
+
+    @Test
+    fun `failure while timestamping a new download removes the temporary file`() = runTest {
+        val store = AndroidRuleSetStore(
+            directory,
+            nowMillis = { throw SecurityException("clock denied") },
+            fetch = { _, temporary, _ -> temporary.writeBytes(testRuleSetBytes()) },
+        )
+        assertFailsWith<IllegalStateException> { store.prepare(config) }
+        assertEquals(null, store.remotePath(remote))
+        assertTrue(directory.listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun `directory replaced by a link during download cannot publish`() = runTest {
+        val cache = File(directory, "cache")
+        val displaced = File(directory, "displaced")
+        val outside = File(directory, "outside").also { it.mkdir() }
+        val store = AndroidRuleSetStore(cache) { _, temporary, _ ->
+            temporary.writeBytes(testRuleSetBytes())
+            assertTrue(cache.renameTo(displaced))
+            Files.createSymbolicLink(cache.toPath(), outside.toPath())
+        }
+        assertFailsWith<IllegalStateException> { store.prepare(config) }
+        assertEquals(null, store.remotePath(remote))
+        assertTrue(outside.listFiles()!!.isEmpty())
+        // The temporary path is no longer reachable through the replaced directory.
+        assertTrue(displaced.listFiles()!!.none { it.extension == "srs" })
+    }
+
+    @Test
     fun `missing catalog identifier fails before fetching`() = runTest {
-        val group = config.groups.single().copy(sources = RoutingGroupSources(ruleSets = listOf("missing-rule-set")))
         var fetched = false
         val store = AndroidRuleSetStore(directory) { _, _, _ -> fetched = true }
-        assertFailsWith<IllegalArgumentException> { store.prepare(config.copy(groups = listOf(group))) }
+        assertFailsWith<IllegalArgumentException> {
+            val sources = RoutingGroupSources(ruleSets = listOf("missing-rule-set"))
+            val group = config.groups.single().copy(sources = sources)
+            store.prepare(config.copy(groups = listOf(group)))
+        }
         assertFalse(fetched)
         assertTrue(directory.listFiles()!!.isEmpty())
     }
@@ -407,7 +517,6 @@ class AndroidRuleSetStoreTest {
         assertTrue(entries.single().isDirectory)
         assertEquals(null, store.remotePath(remote))
     }
-
 
     @Test
     fun `streaming download enforces its limit before writing excess bytes`() {
@@ -430,8 +539,12 @@ class AndroidRuleSetStoreTest {
         }
         var written = 0
         val output = object : OutputStream() {
-            override fun write(value: Int) { written++ }
-            override fun write(buffer: ByteArray, offset: Int, length: Int) { written += length }
+            override fun write(value: Int) {
+                written++
+            }
+            override fun write(buffer: ByteArray, offset: Int, length: Int) {
+                written += length
+            }
         }
         copyRuleSet(input(AndroidRuleSetStore.MAX_RULE_SET_BYTES), output)
         assertEquals(AndroidRuleSetStore.MAX_RULE_SET_BYTES, written)
@@ -442,7 +555,6 @@ class AndroidRuleSetStoreTest {
         assertEquals(AndroidRuleSetStore.MAX_RULE_SET_BYTES, written)
     }
 
-
     @Test
     fun `download refuses unencrypted URLs before creating a destination`() {
         val destination = File(directory, "download.srs")
@@ -452,4 +564,99 @@ class AndroidRuleSetStoreTest {
         }
     }
 
+    @Test
+    fun `resolver accepts numeric answers and fails closed on invalid or missing addresses`() {
+        val owner = Class.forName("ru.ozero.app.vpn.routing.AndroidRuleSetStoreKt")
+        fun dns(name: String): Dns = owner.getDeclaredField(name).let {
+            it.isAccessible = true
+            it.get(null) as Dns
+        }
+        val bootstrap = dns("bootstrapDns")
+        assertEquals(listOf("1.1.1.1", "1.0.0.1"), bootstrap.lookup("cloudflare-dns.com").map { it.hostAddress })
+        assertFailsWith<UnknownHostException> { bootstrap.lookup("example.org") }
+
+        mockkConstructor(DohResolver::class)
+        try {
+            var ipv4: DohResult = DohResult.Ok(listOf("192.0.2.1", "::1", "1.2.3", "256.1.2.3", "x.2.3.4"))
+            var ipv6: DohResult = DohResult.Failure("missing")
+            coEvery { anyConstructed<DohResolver>().resolve(any()) } answers { ipv4 }
+            coEvery { anyConstructed<DohResolver>().resolveAAAA(any()) } answers { ipv6 }
+            val resolver = dns("ruleSetDns")
+            val addresses = resolver.lookup("example.org")
+            assertEquals(2, addresses.size)
+            assertEquals("192.0.2.1", addresses.first().hostAddress)
+            assertTrue(addresses.last().isLoopbackAddress)
+            ipv4 = DohResult.Failure("no A")
+            ipv6 = DohResult.Ok(listOf("2001:db8::1"))
+            assertTrue(resolver.lookup("example.org").single() is Inet6Address)
+            ipv6 = DohResult.Ok(listOf("1.2.3", "256.1.2.3"))
+            assertFailsWith<UnknownHostException> { resolver.lookup("example.org") }
+            ipv6 = DohResult.Failure("no AAAA")
+            assertFailsWith<UnknownHostException> { resolver.lookup("example.org") }
+        } finally {
+            unmockkConstructor(DohResolver::class)
+        }
+    }
+
+    @Test
+    fun `socket factory refuses unprotected sockets and hostnames`() {
+        val factory = Class.forName("ru.ozero.app.vpn.routing.RuleSetSocketFactory")
+            .getDeclaredField("INSTANCE").let {
+                it.isAccessible = true
+                it.get(null) as SocketFactory
+            }
+        mockkObject(VpnSocketProtectorHolder)
+        try {
+            every { VpnSocketProtectorHolder.isBound() } returns false
+            factory.createSocket().use { assertFalse(it.isClosed) }
+            every { VpnSocketProtectorHolder.isBound() } returns true
+            var attempted: Socket? = null
+            every { VpnSocketProtectorHolder.protectSocket(any()) } answers {
+                attempted = firstArg()
+                false
+            }
+            assertFailsWith<java.io.IOException> { factory.createSocket() }
+            assertTrue(assertNotNull(attempted).isClosed)
+            every { VpnSocketProtectorHolder.protectSocket(any()) } returns true
+            factory.createSocket().use { assertFalse(it.isClosed) }
+            assertFailsWith<java.io.IOException> { factory.createSocket("example.org", 443) }
+        } finally {
+            unmockkObject(VpnSocketProtectorHolder)
+        }
+    }
+
+    @Test
+    fun `download checks response and size before publishing bytes`() {
+        val client = mockk<OkHttpClient>()
+        val call = mockk<Call>()
+        val request = Request.Builder().url("https://example.org/rules.srs").build()
+        fun response(code: Int, body: ResponseBody?): Response = Response.Builder()
+            .request(request)
+            .protocol(Protocol.HTTP_1_1)
+            .code(code)
+            .message("test")
+            .body(body)
+            .build()
+        every { client.newCall(any()) } returns call
+        every { call.timeout() } returns Timeout()
+        val destination = File(directory, "download.srs")
+        every { call.execute() } answers { response(503, "unavailable".toResponseBody()) }
+        assertFailsWith<IllegalStateException> { downloadRuleSet(request.url.toString(), destination, 1000, client) }
+        assertFalse(destination.exists())
+
+        every { call.execute() } answers { response(200, null) }
+        assertFailsWith<IllegalStateException> { downloadRuleSet(request.url.toString(), destination, 1000, client) }
+        assertFalse(destination.exists())
+
+        val oversized = mockk<ResponseBody>(relaxed = true)
+        every { oversized.contentLength() } returns AndroidRuleSetStore.MAX_RULE_SET_BYTES.toLong() + 1
+        every { call.execute() } answers { response(200, oversized) }
+        assertFailsWith<IllegalStateException> { downloadRuleSet(request.url.toString(), destination, 1000, client) }
+        assertFalse(destination.exists())
+
+        val bytes = testRuleSetBytes()
+        every { call.execute() } answers { response(200, bytes.toResponseBody()) }
+        downloadRuleSet(request.url.toString(), destination, 1000, client)
+        assertContentEquals(bytes, destination.readBytes())
+    }
 }

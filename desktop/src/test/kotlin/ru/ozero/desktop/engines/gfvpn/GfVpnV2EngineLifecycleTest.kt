@@ -81,6 +81,35 @@ class GfVpnV2EngineLifecycleTest {
     }
 
     @Test
+    fun interruptionWhileStagingRuntimePreventsProcessLaunch() {
+        val binary = script("runtime", "exit 0")
+        var launches = 0
+        val engine = GfVpnV2Engine(
+            binaries = {
+                Thread.currentThread().interrupt()
+                binary
+            },
+            workingRoot = tempDir.resolve("work"),
+            latencyProbe = GfVpnLatencyProbe { 1L },
+            processStarter = {
+                launches++
+                throw AssertionError("cancelled startup launched a process")
+            },
+        )
+        try {
+            assertThrows(IllegalStateException::class.java) {
+                engine.start(GfVpnV2Engine.configJson(listOf(vless)))
+            }
+            assertEquals(0, launches)
+            assertTrue(Thread.currentThread().isInterrupted)
+            assertFalse(Files.exists(tempDir.resolve("work")))
+        } finally {
+            Thread.interrupted()
+            engine.closeOwnedProcess()
+        }
+    }
+
+    @Test
     fun failedDirectoryCleanupBeforeLaunchRetainsOwnershipUntilRetried() {
         val binary = script("runtime", "exit 0")
         val work = tempDir.resolve("work")

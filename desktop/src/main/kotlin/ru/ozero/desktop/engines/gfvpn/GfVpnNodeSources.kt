@@ -2,9 +2,6 @@ package ru.ozero.desktop.engines.gfvpn
 
 import java.io.IOException
 import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
 import java.security.KeyFactory
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
@@ -19,6 +16,8 @@ import org.json.JSONObject
 fun interface GfVpnHttpGet {
     @Throws(IOException::class)
     fun get(uri: URI, headers: Map<String, String>): String
+
+    fun get(uri: URI, headers: Map<String, String>, ipv6Enabled: Boolean): String = get(uri, headers)
 }
 
 /** Default HTTPS client: bounded body, short timeouts, no cookies, follows normal redirects. */
@@ -26,44 +25,25 @@ class GfVpnHttpClient(
     private val timeout: Duration = Duration.ofSeconds(DEFAULT_TIMEOUT_SECONDS),
     private val maxBytes: Int = MAX_BODY_BYTES,
 ) : GfVpnHttpGet {
-    private val client: HttpClient = HttpClient.newBuilder()
-        .connectTimeout(timeout)
-        .followRedirects(HttpClient.Redirect.NORMAL)
-        .build()
+    private val transport = GfVpnSecureHttp(timeout, maxBytes)
 
-    override fun get(uri: URI, headers: Map<String, String>): String {
-        val builder = HttpRequest.newBuilder(uri).timeout(timeout).GET().header("User-Agent", USER_AGENT)
-        headers.forEach { (name, value) -> builder.header(name, value) }
-        val response = try {
-            client.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream())
-        } catch (interrupted: InterruptedException) {
-            Thread.currentThread().interrupt()
-            throw IOException("Запрос прерван", interrupted)
-        }
-        response.body().use { input ->
-            val bytes = input.readNBytes(maxBytes + 1)
-            if (response.statusCode() !in HTTP_OK..HTTP_LAST_SUCCESS) {
-                throw IOException("Сервер ответил HTTP " + response.statusCode())
-            }
-            if (bytes.size > maxBytes) throw IOException("Ответ источника слишком большой")
-            return String(bytes, Charsets.UTF_8)
-        }
-    }
+    override fun get(uri: URI, headers: Map<String, String>): String = get(uri, headers, true)
+
+    override fun get(uri: URI, headers: Map<String, String>, ipv6Enabled: Boolean): String =
+        transport.get(uri, headers, ipv6Enabled)
 
     companion object {
         const val USER_AGENT: String = "v2rayNG/1.9 (Ozero gfVPN v2)"
         const val MAX_BODY_BYTES: Int = 2 * 1024 * 1024
         private const val DEFAULT_TIMEOUT_SECONDS = 15L
-        private const val HTTP_OK = 200
-        private const val HTTP_LAST_SUCCESS = 299
     }
 }
 
 /** Standard v2ray/Hiddify subscription: an http(s) URL returning a plain or base64 list of share links. */
 class GfVpnSubscriptionSource(private val http: GfVpnHttpGet = GfVpnHttpClient()) {
-    fun fetch(url: String): List<GfVpnNode> {
+    fun fetch(url: String, ipv6Enabled: Boolean = true): List<GfVpnNode> {
         val uri = GfVpnSources.requireHttpUri(url)
-        val nodes = GfVpnShareLinks.parseAll(http.get(uri, emptyMap()))
+        val nodes = GfVpnShareLinks.parseAll(http.get(uri, emptyMap(), ipv6Enabled))
         if (nodes.isEmpty()) throw IOException("Подписка не содержит поддерживаемых серверов")
         return nodes
     }
@@ -100,7 +80,7 @@ data class GfVpnBackendSpec(
 }
 
 class GfVpnBackendSource(private val http: GfVpnHttpGet = GfVpnHttpClient()) {
-    fun fetch(spec: GfVpnBackendSpec, country: String = ""): List<GfVpnNode> {
+    fun fetch(spec: GfVpnBackendSpec, country: String = "", ipv6Enabled: Boolean = true): List<GfVpnNode> {
         require(spec.enabled) { "Источник get_config не настроен" }
         val primary = GfVpnSources.requireHttpUri(spec.url)
         val query = country.takeIf { it.matches(COUNTRY) }?.let { "country=" + it }
@@ -111,13 +91,14 @@ class GfVpnBackendSource(private val http: GfVpnHttpGet = GfVpnHttpClient()) {
             mapOf("apikey" to spec.apiKey, "Authorization" to "Bearer " + spec.apiKey)
         }
         val body = try {
-            http.get(target, headers)
+            http.get(target, headers, ipv6Enabled)
         } catch (failure: IOException) {
+            if (Thread.currentThread().isInterrupted) throw failure
             if (spec.front.isBlank()) throw failure
             val origin = URI(target.scheme, null, spec.front.trim(), target.port, null, null, null)
             val suffix = target.toString().removePrefix(target.scheme + "://" + target.rawAuthority)
             val mirror = origin.toString() + suffix
-            http.get(GfVpnSources.requireHttpUri(mirror), headers)
+            http.get(GfVpnSources.requireHttpUri(mirror), headers, ipv6Enabled)
         }
         return parseResponse(body, spec.publicKey)
     }

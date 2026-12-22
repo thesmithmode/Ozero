@@ -99,6 +99,67 @@ class KaringPreflightTest(unittest.TestCase):
         with mock.patch.object(helper.os, "readlink", side_effect=OSError):
             self.assertFalse(helper.karing_executable_verified(owner))
 
+    def test_packaged_nobody_owned_executable_is_pinned_and_bounded(self):
+        fixtures = (
+            ("karing", 24640, "88f5f71dbd1573e3b288ffaa38b8520c8cfc10091c39513581d83bb49c7f13f6"),
+            ("karingService", 73728248, "d3943acf7684995c9f4655c396fb5cc0c98e0c985d23cba8b054a7b0be185e12"),
+        )
+
+        class BoundedSource:
+            def __init__(self, size):
+                self.remaining = size
+                self.read_bytes = 0
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def fileno(self):
+                return 8
+
+            def read(self, size):
+                self.assert_bounded(size)
+                length = min(size, self.remaining)
+                self.remaining -= length
+                self.read_bytes += length
+                return b"x" * length
+
+            @staticmethod
+            def assert_bounded(size):
+                if size > 1024 * 1024:
+                    raise AssertionError("unbounded read")
+
+        for name, size, digest in fixtures:
+            for case in ("valid", "path", "permissions", "owner", "size", "hash", "inode", "start", "short"):
+                with self.subTest(name=name, case=case):
+                    target = "/opt/karing/" + name
+                    if case == "path":
+                        target = "/tmp/" + name
+                    identity = SimpleNamespace(st_mode=helper.stat.S_IFREG | (0o775 if case == "permissions" else 0o755),
+                                               st_uid=1234 if case == "owner" else 65534,
+                                               st_size=size + (1 if case == "size" else 0), st_dev=1, st_ino=2,
+                                               st_mtime_ns=3, st_ctime_ns=4)
+                    opened = SimpleNamespace(**vars(identity))
+                    if case == "inode":
+                        opened.st_ino = 9
+                    source = BoundedSource(size - (1 if case == "short" else 0))
+                    digest_state = SimpleNamespace(
+                        update=lambda _: None,
+                        hexdigest=lambda: "0" * 64 if case == "hash" else digest,
+                    )
+                    with (
+                        mock.patch.object(helper.os, "readlink", return_value=target),
+                        mock.patch.object(helper.os, "stat", return_value=identity),
+                        mock.patch.object(helper.os, "fstat", return_value=opened),
+                        mock.patch.object(helper, "proc_start_ticks", return_value=43 if case == "start" else 42),
+                        mock.patch.object(helper.hashlib, "sha256", return_value=digest_state),
+                        mock.patch("builtins.open", return_value=source),
+                    ):
+                        self.assertEqual(case == "valid", helper.karing_executable_verified((123, 1000, name, 42)))
+                    self.assertLessEqual(source.read_bytes, size)
+
     def test_preflight_binds_the_selected_tun_to_the_live_executable(self):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)

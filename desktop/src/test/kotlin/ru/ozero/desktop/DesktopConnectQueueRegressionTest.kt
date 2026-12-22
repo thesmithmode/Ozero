@@ -17,6 +17,20 @@ import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 
 internal class DesktopConnectQueueRegressionTest : MainDesktopActionFixture() {
     @Test
+    fun `retry is enabled only after a confirmed clean failure`() {
+        with(desktop) {
+            finishDesktopConnect(Result.Exhausted("offline", true), null, null, emptyList())
+            assertTrue(homeFailureCleanupComplete)
+            finishDesktopConnect(Result.Exhausted("no candidates"), null, null, emptyList())
+            assertFalse(homeFailureCleanupComplete)
+            finishDesktopConnect(Result.Blocked("WARP", "cleanup required"), null, null, emptyList())
+            assertFalse(homeFailureCleanupComplete)
+            finishDesktopConnect(Result.Exhausted("offline", true), IOException("unknown"), null, emptyList())
+            assertFalse(homeFailureCleanupComplete)
+        }
+    }
+
+    @Test
     fun `completed and cancelled attempts resume the latest selection without starting an unconfigured engine`() {
         with(desktop) {
             userPreferences = userPreferences.copy(manualEngineId = "OPERA", operaServerAddress = null)

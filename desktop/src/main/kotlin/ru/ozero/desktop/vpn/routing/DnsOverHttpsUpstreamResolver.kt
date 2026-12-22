@@ -40,10 +40,17 @@ internal class DnsOverHttpsUpstreamResolver(
     }
 
     /** OkHttp DNS adapter that preserves fail-closed behavior and never consults system DNS. */
-    fun asOkHttpDns(): Dns = object : Dns {
+    fun asOkHttpDns(
+        ipv6Enabled: Boolean = true,
+        cancellation: UpstreamDnsCancellation = UpstreamDnsCancellation(),
+    ): Dns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
             try {
-                return this@DnsOverHttpsUpstreamResolver.lookup(hostname)
+                return (if (ipv6Enabled) {
+                    this@DnsOverHttpsUpstreamResolver.lookup(hostname, cancellation)
+                } else {
+                    this@DnsOverHttpsUpstreamResolver.lookupIpv4(hostname, cancellation)
+                })
                     .toList()
                     .takeIf { it.isNotEmpty() }
                     ?: throw UnknownHostException("Secure upstream DNS returned no addresses")
@@ -104,11 +111,11 @@ internal class DnsOverHttpsUpstreamResolver(
             byteArrayOf(1, 0, 0, 1),
             byteArrayOf(
                 0x26, 0x06, 0x47, 0x00, 0x47, 0x00, 0x00, 0x00,
-                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x11, 0x11
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x11, 0x11,
             ),
             byteArrayOf(
                 0x26, 0x06, 0x47, 0x00, 0x47, 0x00, 0x00, 0x00,
-                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x01
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x01,
             ),
         )
 

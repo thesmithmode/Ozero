@@ -36,6 +36,7 @@ class GfVpnV2Runtime internal constructor(
 
     fun createEngine(
         ipv4Hosts: Map<String, List<String>>? = null,
+        ipv6Enabled: Boolean = ipv4Hosts == null,
         processStarter: (ProcessBuilder) -> Process = ::startParentBound,
         trafficProbe: (Int, SocksCredentials) -> Boolean = GfVpnTrafficProbe::verify,
     ): StagedGfVpnV2Engine {
@@ -46,7 +47,8 @@ class GfVpnV2Runtime internal constructor(
             synchronized(staged) { staged.getOrPut(kind) { stage(kind, workspace) } }
         }
         val engine = GfVpnV2Engine(
-            binaries, workspace.resolve("sessions"), ipv4Hosts = ipv4Hosts, processStarter = processStarter,
+            binaries, workspace.resolve("sessions"), ipv4Hosts = ipv4Hosts, ipv6Enabled = ipv6Enabled,
+            processStarter = processStarter,
             trafficProbe = trafficProbe,
         )
         return StagedGfVpnV2Engine(engine, workspace)

@@ -1,6 +1,7 @@
 package ru.ozero.desktop.vpn.windows.service
 
 import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
+import ru.ozero.desktop.vpn.routing.RouteInputs
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.windows.WindowsAmneziaWarpSessionProvider
 import ru.ozero.enginewarp.WarpConfParser
@@ -25,6 +26,9 @@ internal class WindowsWarpTunnelServiceBackend(
         }
         val config = WarpConfParser.parse(configIni).getOrNull()
             ?: throw IllegalArgumentException("The WARP profile is invalid")
+        // The unprivileged client resolves the peer with its IPv6 policy before sending the profile.
+        // Never repeat hostname DNS in the privileged service, where that policy is unavailable.
+        RouteInputs.ip(DesktopWarpRoutePlanFactory.parseEndpoint(config.peerEndpoint).first)
         return DesktopWarpRoutePlanFactory.create(
             config = config,
             linux = false,

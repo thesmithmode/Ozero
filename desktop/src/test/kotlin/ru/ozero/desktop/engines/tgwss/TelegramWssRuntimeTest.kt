@@ -32,7 +32,7 @@ class TelegramWssRuntimeTest {
             Endpoint = 198.51.100.1:2408
             """.trimIndent(),
         ) as DesktopWarpProfileResult.Parsed
-    ).profile
+        ).profile
 
     @Test
     fun `proxy and underlay close before egress and failed cleanup can be retried`() {

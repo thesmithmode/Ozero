@@ -39,8 +39,15 @@ class HandoffIdentityTest(unittest.TestCase):
                     mock.patch.object(helper, "active_network_manager_vpns", return_value=active), \
                     mock.patch.object(helper.subprocess, "run", return_value=result) as run:
                 with self.assertRaisesRegex(helper.HelperError, message):
-                    helper.disconnect_network_manager_vpn(VPN_ID, "tun0")
+                    helper.disconnect_network_manager_vpn(VPN_ID, "tun0", "vpn")
                 self.assertEqual(run.call_args.args[0], [helper.NMCLI_PATH, "connection", "down", "uuid", VPN_ID])
+
+    def test_disconnect_refuses_changed_connection_type(self):
+        with mock.patch.object(helper, "active_network_manager_vpns", return_value=[(VPN_ID, "wireguard", "tun0")]), \
+                mock.patch.object(helper.subprocess, "run") as run:
+            with self.assertRaisesRegex(helper.HelperError, "changed before handover"):
+                helper.disconnect_network_manager_vpn(VPN_ID, "tun0", "vpn")
+            run.assert_not_called()
 
     def test_restoration_rejects_changed_connection_type(self):
         state = {"handoffConnections": [{"uuid": VPN_ID, "type": "vpn", "device": "tun0"}]}

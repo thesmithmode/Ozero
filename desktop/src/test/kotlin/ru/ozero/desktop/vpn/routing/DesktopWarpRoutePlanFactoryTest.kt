@@ -8,8 +8,29 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.tgwss.TelegramDestination
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
+import java.net.InetAddress
 
 class DesktopWarpRoutePlanFactoryTest {
+    @Test
+    fun `peer lookup selects the resolver for the enabled address families`() {
+        val resolver = UpstreamBypassResolver(
+            scopedLookup = { _, _ -> arrayOf(InetAddress.getByName("2001:db8::1")) },
+            ipv4Lookup = { _, _ -> arrayOf(InetAddress.getByName("198.51.100.1")) },
+        )
+
+        assertEquals(
+            listOf("198.51.100.1/32"),
+            DesktopWarpRoutePlanFactory.resolvePeer("example.org", false, resolver),
+        )
+        assertEquals(
+            listOf("2001:db8::1/128"),
+            DesktopWarpRoutePlanFactory.resolvePeer("example.org", true, resolver),
+        )
+        assertThrows(RouteConfigurationException::class.java) {
+            DesktopWarpRoutePlanFactory.resolvePeer("2001:db8::1", false, resolver)
+        }
+    }
+
     @Test
     fun `disabled IPv6 rejects IPv6 peer and removes IPv6 tunnel settings`() {
         val dualStack = parseProfile().copy(
@@ -18,7 +39,7 @@ class DesktopWarpRoutePlanFactoryTest {
             dnsServers = listOf("1.1.1.1", "2001:db8::53"),
         )
         val ipv6Peer = dualStack.copy(peerEndpoint = "[2001:db8::1]:2408")
-        assertThrows(IllegalArgumentException::class.java) {
+        assertThrows(RouteConfigurationException::class.java) {
             DesktopWarpRoutePlanFactory.create(ipv6Peer, linux = true, ipv6Enabled = false)
         }
         val enabled = DesktopWarpRoutePlanFactory.create(ipv6Peer, linux = true, ipv6Enabled = true)

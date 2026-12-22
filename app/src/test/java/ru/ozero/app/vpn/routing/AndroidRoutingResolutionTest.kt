@@ -275,6 +275,39 @@ class AndroidRoutingResolutionTest {
     }
 
     @Test
+    fun `only IP rule sets trigger address resolution for catalog and remote sources`() {
+        val remoteDomain = RemoteRuleSet("domain", "https://example.org/domain.srs", RuleSetKind.DOMAIN)
+        val remoteIp = RemoteRuleSet("ip", "https://example.org/ip.srs", RuleSetKind.IP)
+        val available = object : RoutingRuleSetFiles {
+            override fun catalogPath(entry: RuleSetEntry): String = "/private/${entry.fileName}"
+            override fun remotePath(remote: RemoteRuleSet): String = "/private/${remote.id}.srs"
+        }
+        val cases = listOf(
+            RoutingGroupSources(ruleSets = listOf("geosite:google")) to false,
+            RoutingGroupSources(ruleSets = listOf("geoip:telegram")) to true,
+            RoutingGroupSources(remoteRuleSets = listOf(remoteDomain)) to false,
+            RoutingGroupSources(remoteRuleSets = listOf(remoteIp)) to true,
+        )
+        val original = ConfigBuilder.buildLocalSocksBridgeConfig(socksPort = 1081, dnsServers = emptyList())
+        for ((sources, expectResolve) in cases) {
+            val policy = RoutingConfig(
+                groups = listOf(RoutingGroup("set", "Set", true, RoutingGroupAction.Block, sources)),
+                privateDirect = false,
+            )
+            val root = JSONObject(applyAndroidRouting(original, policy, available, ipv6Enabled = true))
+            val rules = rules(root)
+            val resolve = rules.indexOfFirst { it.optString("action") == "resolve" }
+            val ruleSet = rules.indexOfFirst { it.has("rule_set") }
+            assertTrue(ruleSet >= 0)
+            if (expectResolve) {
+                assertTrue(resolve >= 0 && resolve < ruleSet)
+            } else {
+                assertEquals(-1, resolve)
+            }
+        }
+    }
+
+    @Test
     fun `engine direct DNS preserves the engine server without its tunnel detour`() {
         val policy = RoutingConfig(
             groups = listOf(

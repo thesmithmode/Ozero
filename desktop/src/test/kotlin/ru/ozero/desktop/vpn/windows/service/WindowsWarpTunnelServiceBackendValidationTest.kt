@@ -7,6 +7,14 @@ import org.junit.jupiter.api.Test
 
 class WindowsWarpTunnelServiceBackendValidationTest {
     @Test
+    fun `service requires a previously resolved numeric WARP peer`() {
+        val unresolved = profile.replace("162.159.192.1:2408", "example.org:2408")
+        assertThrows(IllegalArgumentException::class.java) {
+            WindowsWarpTunnelServiceBackend().validateAndBuildPlan(unresolved, "ozero123456789", false, false)
+        }
+    }
+
+    @Test
     fun `install checks byte budget before parsing and rejects an invalid identity before runtime setup`() {
         val backend = WindowsWarpTunnelServiceBackend()
         val atLimit = "Я".repeat(30 * 1024)

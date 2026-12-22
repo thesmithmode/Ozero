@@ -1,5 +1,7 @@
 package ru.ozero.desktop.engines.gfvpn
 
+import java.util.concurrent.CancellationException
+
 /** A node remembered from a refreshable source, stored as its standard share link. */
 data class GfVpnCachedLink(val link: String, val source: String, val country: String? = null)
 
@@ -35,11 +37,12 @@ class GfVpnV2Catalog(
         return (manual + cached).distinctBy(GfVpnNode::key).take(GfVpnShareLinks.MAX_NODES)
     }
 
-    fun refresh(settings: GfVpnV2Settings, nowMs: Long): GfVpnRefreshResult {
+    fun refresh(settings: GfVpnV2Settings, nowMs: Long, ipv6Enabled: Boolean = true): GfVpnRefreshResult {
         val errors = mutableListOf<String>()
         val sources = settings.subscriptionUrls.filter(String::isNotBlank).map { url -> SUBSCRIPTION + url.trim() }
             .let { if (settings.backendSpec.isNotBlank()) it + BACKEND else it }
         val refreshed = sources.flatMapIndexed { index, source ->
+            checkRefreshCancelled()
             if (source != BACKEND) {
                 val validation = runCatching { GfVpnSources.requireHttpUri(source.removePrefix(SUBSCRIPTION)) }
                 if (validation.isFailure) {
@@ -48,14 +51,23 @@ class GfVpnV2Catalog(
                 }
             }
             try {
-                fetch(source, settings).map { node -> GfVpnCachedLink(node.link, source, node.countryCode) }
-            } catch (_: Exception) {
+                fetch(source, settings, ipv6Enabled).map { node ->
+                    GfVpnCachedLink(node.link, source, node.countryCode)
+                }
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                checkRefreshCancelled()
                 val label = if (source == BACKEND) "get_config" else "Подписка ${index + 1}"
                 errors += "$label: не удалось загрузить серверы"
                 settings.cachedLinks.filter { it.source == source }
             }
         }
+        checkRefreshCancelled()
         return GfVpnRefreshResult(settings.copy(cachedLinks = refreshed, lastRefreshMs = nowMs), errors)
+    }
+
+    private fun checkRefreshCancelled() {
+        if (Thread.currentThread().isInterrupted) throw CancellationException("gfVPN refresh interrupted")
     }
 
     /** Config for [GfVpnV2Engine]; null when no usable node is configured. */
@@ -69,11 +81,14 @@ class GfVpnV2Catalog(
     /** Servers whose traffic must bypass the policy TUN so the runtime can reach them directly. */
     fun upstreamHosts(settings: GfVpnV2Settings): List<String> = nodes(settings).map(GfVpnNode::host).distinct()
 
-    private fun fetch(source: String, settings: GfVpnV2Settings): List<GfVpnNode> =
+    private fun fetch(source: String, settings: GfVpnV2Settings, ipv6Enabled: Boolean): List<GfVpnNode> =
         if (source == BACKEND) {
-            backend.fetch(GfVpnBackendSpec.parse(settings.backendSpec, settings.backendApiKey))
+            backend.fetch(
+                GfVpnBackendSpec.parse(settings.backendSpec, settings.backendApiKey),
+                ipv6Enabled = ipv6Enabled,
+            )
         } else {
-            subscriptions.fetch(source.removePrefix(SUBSCRIPTION))
+            subscriptions.fetch(source.removePrefix(SUBSCRIPTION), ipv6Enabled)
         }
 
     companion object {

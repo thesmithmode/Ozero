@@ -48,12 +48,10 @@ internal fun standaloneByeDpiPolicyFailure(config: RoutingConfig, bypassLan: Boo
 internal fun DesktopAppState.desktopRoutingSetupFailure(engineId: String): String? {
     if (!routingEditor.valid) return "Исправьте ошибки правил маршрутизации перед подключением."
     val linux = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
-    if (
-        engineId == DesktopEngineOption.BYEDPI.name &&
-        linux &&
-        userPreferences.desktopProxyChainEnabled &&
-        profile == null
-    ) return SINGBOX_SETUP
+    val missingChainProfile = userPreferences.desktopProxyChainEnabled && profile == null
+    if (engineId == DesktopEngineOption.BYEDPI.name && linux && missingChainProfile) {
+        return SINGBOX_SETUP
+    }
     val chained = linux &&
         shouldUseByeDpiSingboxChain(profile != null, userPreferences.desktopProxyChainEnabled)
     if (engineId != DesktopEngineOption.BYEDPI.name || chained) return null
@@ -69,8 +67,11 @@ internal fun requiresDesktopSystemVpn(
     linux: Boolean,
     byeDpiFullTunnelAvailable: Boolean,
 ): Boolean = expectedPolicyEngineId != null ||
-    (engineId == DesktopEngineOption.BYEDPI.name &&
-        linux && byeDpiFullTunnelAvailable)
+    (
+        engineId == DesktopEngineOption.BYEDPI.name &&
+            linux &&
+            byeDpiFullTunnelAvailable
+        )
 
 internal fun DesktopAppState.karingStartupSetupFailure(engineId: String): String? = when (engineId) {
     DesktopEngineOption.FPTN.name -> FPTN_SETUP.takeIf { fptnToken == null || selectedFptnServer == null }
@@ -371,35 +372,7 @@ internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() 
                     )
                 }
             }
-            DesktopEngineOption.GFVPN.name -> {
-                val settings = gfVpnSettings
-                val ipv6Enabled = userPreferences.ipv6Enabled
-                val bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN
-                CompletableFuture.supplyAsync { gfVpnController.prepareStart(settings, ipv6Enabled) }
-                    .thenCompose { result ->
-                        result.fold(
-                            onSuccess = { plan ->
-                                runCatching { plan.engine }.fold(
-                                    onSuccess = { engine ->
-                                        connectPolicyProxyEngine(
-                                            engine,
-                                            plan.configJson,
-                                            plan.upstreamHosts,
-                                            bypassLan,
-                                            GFVPN_ENGINE_ID,
-                                            consentHandover,
-                                            ipv6Enabled,
-                                        )
-                                    },
-                                    onFailure = { failedBeforeStart("Не удалось подготовить runtime gfVPN.") },
-                                )
-                            },
-                            onFailure = {
-                                failedBeforeStart(it.message ?: DesktopGfVpnController.MISSING_NODES_MESSAGE)
-                            },
-                        )
-                    }
-            }
+            DesktopEngineOption.GFVPN.name -> startGfVpnEngine(consentHandover)
             else -> failedBeforeStart("Для этого движка на ПК ещё не подключён runtime.")
         }
     }

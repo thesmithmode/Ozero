@@ -158,4 +158,31 @@ class AndroidRoutingTransferComposeTest {
         compose.onNodeWithText("Скрыть экспорт").assertDoesNotExist()
     }
 
+    @Test
+    fun closingImportClearsInputAndExportReplacesTheOpenEditor() {
+        val config = mutableStateOf<RoutingConfig?>(RoutingConfig())
+        compose.setContent {
+            OzeroTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    AndroidRoutingPolicyTransfer(config.value, true) { config.value = it }
+                }
+            }
+        }
+        compose.onNodeWithText("Импорт").performClick()
+        compose.onNodeWithText("Вставьте JSON правил").performTextInput("{broken")
+        compose.onNodeWithText("Проверить импорт").performScrollTo().performClick()
+        compose.onNodeWithText("Некорректный или неподдерживаемый формат JSON.").performScrollTo().assertExists()
+        compose.onNodeWithText("Закрыть").performScrollTo().performClick()
+        compose.onNodeWithText("Вставьте JSON правил").assertDoesNotExist()
+        compose.onNodeWithText("Импорт").performScrollTo().performClick()
+        compose.onNodeWithText("Проверить импорт").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Некорректный или неподдерживаемый формат JSON.").assertDoesNotExist()
+        compose.onNodeWithText("Экспорт").performScrollTo().performClick()
+        compose.onNodeWithText("Показать").performClick()
+        compose.onNodeWithText("Вставьте JSON правил").assertDoesNotExist()
+        compose.onNodeWithText("Скрыть экспорт").performScrollTo().performClick()
+        compose.onNodeWithText("Скрыть экспорт").assertDoesNotExist()
+        compose.runOnIdle { config.value = null }
+        compose.onNodeWithText("Экспорт").performScrollTo().assertIsNotEnabled()
+    }
 }

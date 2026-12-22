@@ -249,7 +249,10 @@ internal val DesktopAppState.refreshGfVpn: () -> Unit get() = {
     gfVpnBusy = true
     gfVpnError = null
     gfVpnMessage = "Обновление подписок…"
-    CompletableFuture.supplyAsync { gfVpnController.refresh(current, persist = false) }.whenComplete { result, _ ->
+    val ipv6Enabled = userPreferences.ipv6Enabled
+    CompletableFuture.supplyAsync {
+        gfVpnController.refresh(current, persist = false, ipv6Enabled = ipv6Enabled)
+    }.whenComplete { result, _ ->
         SwingUtilities.invokeLater {
             gfVpnBusy = false
             val refreshed = result?.getOrNull()

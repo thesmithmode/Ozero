@@ -69,11 +69,13 @@ internal data class WarpRoutedSocksEndpoint(
 
 internal class WarpRoutedSocksServer(
     private val routeActive: () -> Boolean,
-    private val hostnameResolver: (String) -> Array<InetAddress> = DnsOverHttpsUpstreamResolver()::lookup,
+    hostnameResolver: ((String) -> Array<InetAddress>)? = null,
     private val warpTargetSocketConnector: WarpTargetSocketConnector? = null,
     private val destinationAllowed: (InetAddress) -> Boolean = ::isPublicUnicast,
     private val ipv4Only: Boolean = false,
 ) : Closeable {
+    private val hostnameResolver = hostnameResolver ?: DnsOverHttpsUpstreamResolver(ipv4Only = ipv4Only)
+        .asOkHttpDns(ipv6Enabled = !ipv4Only).let { dns -> { host: String -> dns.lookup(host).toTypedArray() } }
     private val closed = AtomicBoolean(false)
     private val clients = ConcurrentHashMap.newKeySet<Socket>()
     private val warpConnections = ConcurrentHashMap<Socket, WarpTargetSocketConnection>()

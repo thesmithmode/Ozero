@@ -140,7 +140,7 @@ class DesktopAutoConnectCoordinatorEdgeTest {
             ).get(5, TimeUnit.SECONDS)
 
             assertEquals(listOf("WARP"), starts)
-            assertEquals(DesktopAutoConnectCoordinator.Result.Exhausted("engine failed"), result)
+            assertEquals(DesktopAutoConnectCoordinator.Result.Exhausted("engine failed", true), result)
         } finally {
             coordinator.close()
         }

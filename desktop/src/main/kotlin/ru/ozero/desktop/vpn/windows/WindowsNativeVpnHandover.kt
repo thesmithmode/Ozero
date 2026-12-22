@@ -1,14 +1,17 @@
 package ru.ozero.desktop.vpn.windows
 
+import java.time.Duration
+import java.util.Base64
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.WindowsRouteConfigurator
-import java.util.Base64
 
 internal object WindowsNativeVpnHandover {
     private val discover = """
         ${'$'}ErrorActionPreference = 'Stop'
         ${'$'}unique = @()
-        if (-not (Get-Command Get-VpnConnection -Module VpnClient -ErrorAction SilentlyContinue)) { return }
+        if (-not (Get-Command Get-VpnConnection -Module VpnClient -ErrorAction SilentlyContinue)) {
+            throw 'Native VPN discovery is unavailable'
+        }
         ${'$'}profiles = @(Get-VpnConnection) + @(Get-VpnConnection -AllUserConnection)
         ${'$'}connected = @(${'$'}profiles | Where-Object { ${'$'}_.ConnectionStatus -eq 'Connected' -and -not ${'$'}_.SplitTunneling })
         ${'$'}candidates = @()
@@ -52,12 +55,29 @@ internal object WindowsNativeVpnHandover {
             ${'$'}book = Join-Path ([Environment]::GetFolderPath(${'$'}folder)) 'Microsoft\Network\Connections\Pbk\rasphone.pbk'
             & (Join-Path ${'$'}env:SystemRoot 'System32\rasdial.exe') ${'$'}env:OZERO_VPN_NAME "/phonebook:${'$'}book" /disconnect *> ${'$'}null
             if (${'$'}LASTEXITCODE -ne 0) { throw 'Native VPN disconnect failed' }
-    """.trimIndent()
+            ${'$'}deadline = [Diagnostics.Stopwatch]::StartNew()
+            do {
+                ${'$'}profiles = @(Get-VpnConnection) + @(Get-VpnConnection -AllUserConnection)
+                ${'$'}matches = @(${'$'}profiles | Where-Object { [guid]${'$'}_.Guid -eq [guid]${'$'}env:OZERO_VPN_GUID })
+                if (${'$'}matches.Count -ne 1 -or ${'$'}matches[0].Name -ne ${'$'}env:OZERO_VPN_NAME) {
+                    throw 'Native VPN profile changed during disconnect'
+                }
+                if (${'$'}matches[0].ConnectionStatus -eq 'Disconnected') { break }
+                Start-Sleep -Milliseconds 200
+            } while (${'$'}deadline.Elapsed.TotalSeconds -lt 15)
+            if (${'$'}matches[0].ConnectionStatus -ne 'Disconnected') { throw 'Native VPN disconnect timed out' }
+    """.trimIndent() + "\n. {\n" + discover + "\n}\n" +
+        "if (${'$'}unique.Count -ne 0) { throw 'Another native VPN became active during disconnect' }"
 
     fun <T> withHandover(consent: Boolean, onStage: (String) -> Unit = {}, start: () -> T): T {
         if (!System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) return start()
         return withRasProbe(consent, WindowsRasConnections::hasConnections, onStage, { script, environment ->
-            WindowsRouteConfigurator.PowerShellRunner().run(script, environment)
+            val runner = WindowsRouteConfigurator.PowerShellRunner()
+            if (script == disconnectScript) {
+                runner.run(script, environment, timeout = Duration.ofSeconds(30))
+            } else {
+                runner.run(script, environment)
+            }
         }, start)
     }
 

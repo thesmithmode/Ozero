@@ -78,6 +78,30 @@ class SplitTunnelRowsComposeTest {
     private fun mode(value: SplitTunnelMode) = rule.onNodeWithTag(SplitTunnelTestTags.MODE_SEGMENT_PREFIX + value.name)
 
     @Test
+    fun loadingTransitionsToContentAndKeepsBackAvailable() {
+        val current = mutableStateOf<SplitTunnelUiState>(SplitTunnelUiState.Loading)
+        rule.setContent {
+            OzeroTheme {
+                SplitTunnelScreenContent(
+                    state = current.value,
+                    onBack = { backCount++ },
+                    onModeChange = {},
+                    onToggleApp = { _, _ -> },
+                    onQuery = {},
+                )
+            }
+        }
+        rule.onNodeWithTag(SplitTunnelTestTags.LOADING).assertExists()
+        rule.onNodeWithTag(SplitTunnelTestTags.CLEAR_ALL).assertDoesNotExist()
+        rule.onNodeWithTag(SplitTunnelTestTags.BACK).performClick()
+        rule.runOnIdle { current.value = state.value }
+        rule.onNodeWithTag(SplitTunnelTestTags.LOADING).assertDoesNotExist()
+        checkbox(first).assertIsOn()
+        rule.onNodeWithTag(SplitTunnelTestTags.CLEAR_ALL).assertExists()
+        rule.runOnIdle { assertEquals(1, backCount) }
+    }
+
+    @Test
     fun withoutAnIconProviderCheckboxUpdatesStayScopedToTheSelectedPackage() {
         rule.setContent {
             OzeroTheme {

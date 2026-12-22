@@ -70,8 +70,9 @@ internal fun DesktopVpnController.State.toDesktopPowerDiscState(
     operationPending: Boolean = false,
     disconnecting: Boolean = false,
 ): DesktopPowerDiscState = when {
+    disconnecting || this == DesktopVpnController.State.STOPPING -> DesktopPowerDiscState.Off
     this == DesktopVpnController.State.VERIFIED -> DesktopPowerDiscState.Connected
-    operationPending || disconnecting || isConnectingState() -> DesktopPowerDiscState.Connecting
+    operationPending || isConnectingState() -> DesktopPowerDiscState.Connecting
     isUnverifiedState() -> DesktopPowerDiscState.Connecting
     else -> DesktopPowerDiscState.Off
 }

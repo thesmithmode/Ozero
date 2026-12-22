@@ -348,6 +348,7 @@ internal fun DesktopAppState.homeModel(
         ),
         autoConnectAtLaunch = autoConnectAtLaunch && !autoConnectStartupHandled && !awaitingWarp,
         showCancelConnect = homeShowsCancel(access),
+        failureCleanupComplete = homeFailureCleanupComplete,
     )
 }
 

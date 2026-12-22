@@ -41,7 +41,7 @@ class HelperHandoverRecheckTest(unittest.TestCase):
                 journal = mock.Mock()
                 helper.validate_route_network_state("ozero0", True, journal)
                 journal.assert_called_once_with({"uuid": "profile", "type": "vpn", "device": "tun0"})
-                disconnect.assert_called_once_with("profile", "tun0")
+                disconnect.assert_called_once_with("profile", "tun0", "vpn")
 
     def test_missing_manager_dependency_is_reported_without_handover(self):
         with mock.patch.object(helper.os.path, "exists", return_value=True), \

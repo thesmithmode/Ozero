@@ -1,0 +1,178 @@
+package ru.ozero.desktop.engines.gfvpn
+
+import java.io.IOException
+import java.net.InetAddress
+import java.net.Proxy
+import java.net.URI
+import java.net.UnknownHostException
+import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Dns
+import okhttp3.HttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import ru.ozero.desktop.vpn.routing.DnsOverHttpsUpstreamResolver
+import ru.ozero.desktop.vpn.routing.RouteInputs
+import ru.ozero.desktop.vpn.routing.RoutingHostname
+import ru.ozero.desktop.vpn.routing.UpstreamDnsCancellation
+
+/** Subscription transport with pinned bootstrap DNS and normal TLS hostname verification. */
+internal class GfVpnSecureHttp(
+    timeout: Duration,
+    private val maxBytes: Int,
+    private val dnsFactory: (Boolean, UpstreamDnsCancellation) -> Dns = { ipv6Enabled, cancellation ->
+        val secure = DnsOverHttpsUpstreamResolver(ipv4Only = !ipv6Enabled).asOkHttpDns(ipv6Enabled, cancellation)
+        gfVpnBootstrapDns(secure)
+    },
+) {
+    private val timeoutMillis = timeout.toMillis().also { require(it > 0) }
+    private val client by lazy { client() }
+
+    init {
+        require(maxBytes in 1 until Int.MAX_VALUE)
+    }
+
+    private fun client(): OkHttpClient = OkHttpClient.Builder()
+        .proxy(Proxy.NO_PROXY)
+        .connectTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
+        .readTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
+        .callTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
+        .retryOnConnectionFailure(false)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
+
+    fun get(uri: URI, headers: Map<String, String>, ipv6Enabled: Boolean): String {
+        val startedAtNanos = System.nanoTime()
+        var target = GfVpnSources.requireHttpUri(uri.toString())
+        var forwardedHeaders = headers
+        repeat(MAX_REDIRECTS + 1) { redirects ->
+            if (!ipv6Enabled && ':' in target.host.removeSurrounding("[", "]")) {
+                throw IOException("IPv6 отключён")
+            }
+            val request = Request.Builder().url(target.toString()).get()
+                .header("User-Agent", GfVpnHttpClient.USER_AGENT)
+                .apply { forwardedHeaders.forEach { (name, value) -> header(name, value) } }
+                .build()
+            val cancellation = UpstreamDnsCancellation()
+            val requestClient = client.newBuilder().dns(dnsFactory(ipv6Enabled, cancellation)).build()
+            val response = execute(requestClient.newCall(request), cancellation, startedAtNanos)
+            if (response.code in REDIRECT_CODES) {
+                if (redirects == MAX_REDIRECTS) throw IOException("Слишком много перенаправлений")
+                val location = response.location
+                    ?: throw IOException("Нет адреса перенаправления")
+                val nextUrl = response.url.resolve(location)
+                    ?: throw IOException("Некорректное перенаправление")
+                val next = GfVpnSources.requireHttpUri(nextUrl.toString())
+                if (target.scheme.equals("https", true) && !next.scheme.equals("https", true)) {
+                    throw IOException("Небезопасное перенаправление")
+                }
+                if (
+                    request.url.scheme != nextUrl.scheme ||
+                    request.url.host != nextUrl.host ||
+                    request.url.port != nextUrl.port
+                ) {
+                    forwardedHeaders = emptyMap()
+                }
+                target = next
+            } else {
+                return response.body ?: throw IOException("Пустой ответ источника")
+            }
+        }
+        throw IOException("Слишком много перенаправлений")
+    }
+
+    private data class HttpResult(val code: Int, val url: HttpUrl, val location: String?, val body: String?)
+
+    private fun execute(call: Call, cancellation: UpstreamDnsCancellation, startedAtNanos: Long): HttpResult {
+        if (Thread.currentThread().isInterrupted) throw IOException("Запрос прерван")
+        if (remainingNanos(startedAtNanos) <= 0) {
+            throw IOException("Время загрузки источника истекло")
+        }
+        val result = CompletableFuture<HttpResult>()
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                result.completeExceptionally(e)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    result.complete(readResponse(response))
+                } catch (failure: Exception) {
+                    result.completeExceptionally(failure)
+                }
+            }
+        })
+        return try {
+            val remaining = remainingNanos(startedAtNanos)
+            if (remaining <= 0) throw TimeoutException()
+            result.get(remaining, TimeUnit.NANOSECONDS).also {
+                if (Thread.currentThread().isInterrupted) throw IOException("Запрос прерван")
+            }
+        } catch (failure: InterruptedException) {
+            result.cancel(false)
+            cancellation.cancel()
+            call.cancel()
+            Thread.currentThread().interrupt()
+            throw IOException("Запрос прерван", failure)
+        } catch (failure: TimeoutException) {
+            result.cancel(false)
+            cancellation.cancel()
+            call.cancel()
+            throw IOException("Время загрузки источника истекло", failure)
+        } catch (failure: ExecutionException) {
+            cancellation.cancel()
+            throw IOException("Не удалось загрузить источник", failure.cause)
+        }
+    }
+
+    private fun remainingNanos(startedAtNanos: Long): Long =
+        TimeUnit.MILLISECONDS.toNanos(timeoutMillis) - (System.nanoTime() - startedAtNanos)
+
+    private fun readResponse(response: Response): HttpResult = response.use {
+        val code = it.code
+        val body = if (code in REDIRECT_CODES) {
+            null
+        } else {
+            if (code !in 200..299) throw IOException("Сервер ответил HTTP " + code)
+            val source = it.body ?: throw IOException("Пустой ответ источника")
+            if (source.contentLength() > maxBytes) {
+                throw IOException("Ответ источника слишком большой")
+            }
+            val bytes = source.byteStream().readNBytes(maxBytes + 1)
+            if (bytes.size > maxBytes) throw IOException("Ответ источника слишком большой")
+            String(bytes, Charsets.UTF_8)
+        }
+        HttpResult(code, it.request.url, it.header("Location"), body)
+    }
+
+    private companion object {
+        const val MAX_REDIRECTS = 20
+        val REDIRECT_CODES = setOf(300, 301, 302, 303, 307, 308)
+    }
+}
+
+/** Numeric addresses are parsed locally; names use only the injected secure resolver. */
+internal fun gfVpnBootstrapDns(secure: Dns): Dns = object : Dns {
+    override fun lookup(hostname: String): List<InetAddress> = when {
+        hostname.equals("localhost", ignoreCase = true) ->
+            listOf(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
+        RoutingHostname.isNumericCandidate(hostname) -> {
+            val address = try {
+                RouteInputs.ip(hostname)
+            } catch (failure: IllegalArgumentException) {
+                throw UnknownHostException("Некорректный IP источника").apply {
+                    initCause(failure)
+                }
+            }
+            listOf(InetAddress.getByName(address.literal))
+        }
+        else -> secure.lookup(hostname)
+    }
+}

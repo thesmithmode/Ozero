@@ -59,6 +59,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
         with (
             mock.patch.object(helper.os.path, "exists", return_value=False),
             mock.patch.object(helper, "active_network_manager_vpns", side_effect=[[], [(connection_uuid, "vpn", "karing0")]]),
+            mock.patch.object(helper, "describe_tunnel_device", return_value=("main", "karing0", None)) as describe,
             mock.patch.object(helper.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"", b"")) as run,
             mock.patch.object(helper, "write_state"),
         ):
@@ -75,6 +76,8 @@ class SplitTunnelRouteTest(unittest.TestCase):
             env=helper.SAFE_ENVIRONMENT,
             shell=False,
         )
+        describe.assert_called_once_with("main", "karing0")
+        self.assertEqual([], state["handoffConnections"])
 
     def test_restore_handed_off_vpn_refuses_to_replace_another_active_profile(self):
         connection_uuid = "12345678-1234-4234-8234-123456789abc"
@@ -378,7 +381,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
                     "ozero-sbox", allow_managed_vpn_handover=True, on_handoff=journal.append,
                 )
 
-        disconnect.assert_called_once_with(first[0], first[2])
+        disconnect.assert_called_once_with(first[0], first[2], first[1])
         self.assertEqual([{"uuid": first[0], "type": "vpn", "device": first[2]}], journal)
 
     def test_connect_handover_leaves_non_networkmanager_tunnel_untouched(self):
@@ -435,7 +438,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
             mock.patch.object(helper.subprocess, "run") as run,
         ):
             with self.assertRaisesRegex(helper.HelperError, "changed before handover"):
-                helper.disconnect_network_manager_vpn(old_uuid, "karing0")
+                helper.disconnect_network_manager_vpn(old_uuid, "karing0", "vpn")
 
         run.assert_not_called()
 

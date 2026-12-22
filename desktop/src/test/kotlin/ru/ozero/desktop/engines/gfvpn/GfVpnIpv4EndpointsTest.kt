@@ -42,7 +42,7 @@ class GfVpnIpv4EndpointsTest {
     }
 
     @Test
-    fun `wireguard runtime excludes IPv6 and system DNS only when disabled`() {
+    fun `wireguard runtime uses tunnel DNS and excludes IPv6 when disabled`() {
         val node = GfVpnNode(
             GfVpnProtocol.WIREGUARD, "node", "192.0.2.1", 443, "secret",
             localAddresses = listOf("10.0.0.2/32", "2001:db8::2/128"),
@@ -61,8 +61,33 @@ class GfVpnIpv4EndpointsTest {
         assertEquals("udp", dns.getJSONArray("servers").getJSONObject(0).getString("type"))
         val dual = JSONObject(GfVpnRuntimeConfigs.build(node, 1080, credentials))
         assertEquals(2, dual.getJSONArray("endpoints").getJSONObject(0).getJSONArray("address").length())
+        assertEquals(1, dual.getJSONObject("dns").getJSONArray("servers").length())
+        val dualDns = dual.getJSONObject("dns")
+        assertEquals("wg", dualDns.getJSONArray("servers").getJSONObject(0).getString("detour"))
+        assertEquals("tunnel", dual.getJSONObject("route").getString("default_domain_resolver"))
         assertThrows(IllegalArgumentException::class.java) {
             GfVpnRuntimeConfigs.build(node.copy(localAddresses = listOf("2001:db8::2/128")), 1080, credentials, false)
         }
+    }
+
+    @Test
+    fun `dual stack resolution retains both families without resolving numeric literals`() {
+        val ipv4 = InetAddress.getByAddress(byteArrayOf(192.toByte(), 0, 2, 1))
+        val ipv6 = InetAddress.getByAddress(
+            ByteArray(16).apply {
+                this[0] = 0x20
+                this[1] = 0x01
+            },
+        )
+        val resolver = GfVpnIpv4Endpoints(
+            lookup = { host, _ ->
+                assertEquals("node.example", host)
+                arrayOf(ipv4, ipv6)
+            },
+            ipv6Enabled = true,
+        )
+        val result = resolver.resolve(listOf("node.example", "2001:db8::1"))
+        assertEquals(listOf(ipv4.hostAddress, ipv6.hostAddress), result["node.example"])
+        assertEquals(1, result.getValue("2001:db8::1").size)
     }
 }

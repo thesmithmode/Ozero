@@ -149,6 +149,35 @@ class BackupDocumentRecoveryComposeTest {
     }
 
     @Test
+    fun cancellingDocumentPickersDoesNotReadOrWriteAndAllowsAnotherAttempt() {
+        render()
+        text(R.string.backup_export_button).performClick()
+        toggle(split)
+        confirm().performClick()
+        rule.runOnIdle {
+            val (code, _) = checkNotNull(request)
+            request = null
+            assertTrue(picker.activityResultRegistry.dispatchResult(code, Activity.RESULT_CANCELED, null))
+        }
+        rule.waitForIdle()
+        assertEquals(BackupUiState.Idle, model.uiState.value)
+        coVerify(exactly = 0) { manager.export(any()) }
+
+        text(R.string.backup_import_button).performClick()
+        rule.runOnIdle {
+            val (code, _) = checkNotNull(request)
+            request = null
+            assertTrue(picker.activityResultRegistry.dispatchResult(code, Activity.RESULT_CANCELED, null))
+        }
+        rule.waitForIdle()
+        assertEquals(BackupUiState.Idle, model.uiState.value)
+        coVerify(exactly = 0) { manager.import(any(), any()) }
+        text(R.string.backup_export_button).assertIsEnabled().performClick()
+        checkBox(split).assertIsOn()
+        cancel().performClick()
+    }
+
+    @Test
     fun documentReturnedAfterRecreationCannotExportWithoutAnActiveCategorySelection() {
         val restoration = render()
         text(R.string.backup_export_button).performClick()

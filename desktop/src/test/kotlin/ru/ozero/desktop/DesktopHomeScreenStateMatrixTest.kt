@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -21,6 +22,43 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopHomeScreenStateMatrixTest {
+    @Test
+    fun `failed sessions retry only after confirmed cleanup for automatic and manual selection`() {
+        listOf(null, "SINGBOX").forEach { engine ->
+            assertEquals(
+                DesktopPowerAction.STOP,
+                model(retry = RetryScenario(DesktopVpnController.State.FAILED, engine, false)).powerAction(),
+            )
+            assertEquals(
+                DesktopPowerAction.START,
+                model(
+                    retry = RetryScenario(DesktopVpnController.State.FAILED, engine, true),
+                ).powerAction(),
+            )
+            assertEquals(
+                DesktopPowerAction.STOP_OTHER,
+                model(otherSessionActive = true, otherSessionState = DesktopVpnController.State.FAILED).powerAction(),
+            )
+            assertEquals(
+                DesktopPowerAction.START,
+                model(
+                    otherSessionActive = true,
+                    otherSessionState = DesktopVpnController.State.FAILED,
+                    retry = RetryScenario(manualEngineId = engine, cleanupComplete = true),
+                ).powerAction(),
+            )
+        }
+        assertEquals(
+            DesktopPowerAction.BUSY,
+            model(
+                otherSessionActive = true,
+                otherSessionState = DesktopVpnController.State.FAILED,
+                otherSessionOperationPending = true,
+                retry = RetryScenario(cleanupComplete = true),
+            ).powerAction(),
+        )
+    }
+
     @Test
     fun `other engine status matrix prioritizes stopping and pending operation states`() = runComposeUiTest {
         var otherState by mutableStateOf(DesktopVpnController.State.STOPPED)
@@ -77,18 +115,25 @@ class DesktopHomeScreenStateMatrixTest {
         onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertTextEquals("WARP")
     }
 
+    private data class RetryScenario(
+        val connectionState: DesktopVpnController.State = DesktopVpnController.State.STOPPED,
+        val manualEngineId: String? = null,
+        val cleanupComplete: Boolean = false,
+    )
+
     private fun model(
         otherSessionActive: Boolean = false,
         otherSessionLabel: String? = null,
         otherSessionState: DesktopVpnController.State = DesktopVpnController.State.STOPPED,
         otherSessionOperationPending: Boolean = false,
         switching: Boolean = false,
+        retry: RetryScenario = RetryScenario(),
     ) = DesktopHomePageModel(
         profileError = null,
         session = DesktopHomePageSession(
             connection = DesktopHomePageConnection(
                 snapshot = SingboxDesktopConnection.Snapshot(
-                    state = DesktopVpnController.State.STOPPED,
+                    state = retry.connectionState,
                     operationPending = false,
                     disconnecting = false,
                     errorMessage = null,
@@ -116,13 +161,14 @@ class DesktopHomeScreenStateMatrixTest {
             switchingFrom = "WARP".takeIf { switching },
         ),
         controls = DesktopHomePageControls(
-            manualEngineId = null,
+            manualEngineId = retry.manualEngineId,
             engineAutoPriority = emptyList(),
             selectedEngineAvailable = true,
             selectedEngineSupported = false,
         ),
         autoConnectAtLaunch = false,
         showCancelConnect = false,
+        failureCleanupComplete = retry.cleanupComplete,
     )
 
     private fun actions(onConnect: () -> Unit = {}) = DesktopHomePageActions(

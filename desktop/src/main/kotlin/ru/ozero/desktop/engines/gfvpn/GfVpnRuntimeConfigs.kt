@@ -211,7 +211,6 @@ object GfVpnRuntimeConfigs {
                 ),
             )
         val servers = JSONArray()
-        if (ipv6Enabled) servers.put(JSONObject().put("type", "local").put("tag", "local"))
         servers.put(
             JSONObject()
                 .put("type", "udp")
@@ -228,7 +227,7 @@ object GfVpnRuntimeConfigs {
             .put("endpoints", JSONArray().put(endpoint))
             .put(
                 "route",
-                JSONObject().put("final", "wg").put("default_domain_resolver", if (ipv6Enabled) "local" else "tunnel"),
+                JSONObject().put("final", "wg").put("default_domain_resolver", "tunnel"),
             )
             .toString()
     }

@@ -14,9 +14,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
-import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
@@ -163,6 +163,10 @@ class AndroidRoutingPolicyScreenComposeTest {
         compose.onNodeWithTag("android_routing_package_org.example.app35").performScrollTo().assertIsOn()
         compose.onNodeWithTag("android_routing_package_missing.package").performScrollTo().assertIsOn().performClick()
         compose.onNodeWithTag("android_routing_package_missing.package").assertDoesNotExist()
+        compose.onNodeWithText("Поиск приложения").performScrollTo().performTextClearance()
+        compose.onNodeWithText("Поиск приложения").performTextInput("нет такого приложения")
+        compose.onNodeWithText("Других приложений не найдено").performScrollTo().assertExists()
+        compose.onNodeWithTag("android_routing_package_org.example.app35").performScrollTo().assertIsOn()
         compose.onNodeWithText("Сохранить").performScrollTo().performClick()
         compose.runOnIdle {
             assertEquals(listOf("org.example.app35"), config.value.groups.single().sources.processNames)
@@ -326,7 +330,10 @@ class AndroidRoutingPolicyScreenComposeTest {
         compose.onNodeWithText("Название группы").performTextInput("Черновик")
         compose.onNodeWithText("Отмена").performScrollTo().performClick()
         compose.runOnIdle { assertEquals("Рабочие сайты", config.value.groups.single().name) }
+        compose.onNode(hasText("Редактировать") and group).performScrollTo().performClick()
+        compose.onNodeWithTag("routing_group_editor").assertExists()
         compose.onNode(hasText("Удалить") and group).performScrollTo().performClick()
+        compose.onNodeWithTag("routing_group_editor").assertDoesNotExist()
         compose.runOnIdle { assertTrue(config.value.groups.isEmpty()) }
     }
 

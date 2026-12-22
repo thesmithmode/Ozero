@@ -11,12 +11,16 @@ import ru.ozero.desktop.vpn.routing.RouteInputs
 import ru.ozero.desktop.vpn.routing.RoutingHostname
 import ru.ozero.desktop.vpn.routing.UpstreamDnsCancellation
 
-/** Resolves the selected endpoints before handover using IPv4-only, pinned HTTPS DNS. */
+/** Resolves selected endpoints before handover using pinned HTTPS DNS. */
 internal class GfVpnIpv4Endpoints(
-    private val lookup: (String, UpstreamDnsCancellation) -> Array<InetAddress> =
-        DnsOverHttpsUpstreamResolver(ipv4Only = true)::lookupIpv4,
+    lookup: ((String, UpstreamDnsCancellation) -> Array<InetAddress>)? = null,
     private val timeoutMillis: Long = 15_000,
+    private val ipv6Enabled: Boolean = false,
 ) {
+    private val resolver = DnsOverHttpsUpstreamResolver(ipv4Only = !ipv6Enabled)
+    private val lookup: (String, UpstreamDnsCancellation) -> Array<InetAddress> =
+        lookup ?: if (ipv6Enabled) resolver::lookup else resolver::lookupIpv4
+
     fun resolve(hosts: List<String>): Map<String, List<String>> {
         val unique = hosts.distinct()
         if (unique.isEmpty()) return emptyMap()
@@ -55,9 +59,10 @@ internal class GfVpnIpv4Endpoints(
     private fun resolveHost(host: String, cancellation: UpstreamDnsCancellation): List<String> {
         if (RoutingHostname.isNumericCandidate(host)) {
             val address = RouteInputs.ip(host)
-            return if (address.family == 4) listOf(address.literal) else emptyList()
+            return if (ipv6Enabled || address.family == 4) listOf(address.literal) else emptyList()
         }
-        return lookup(host, cancellation).filterIsInstance<Inet4Address>().map { it.hostAddress }.distinct()
+        return lookup(host, cancellation).filter { ipv6Enabled || it is Inet4Address }
+            .map { it.hostAddress }.distinct()
     }
 
     private companion object {

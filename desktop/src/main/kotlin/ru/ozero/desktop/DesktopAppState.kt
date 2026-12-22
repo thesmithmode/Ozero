@@ -243,6 +243,7 @@ internal class DesktopAppState(
         mutableStateOf(if (loadedByeDpiSettings.isFailure) "Не удалось загрузить параметры ByeDPI." else null)
     }
     var autoConnectPending by run { mutableStateOf(false) }
+    var homeFailureCleanupComplete by mutableStateOf(false)
     var homeSwitchSelection by run { mutableStateOf<DesktopHomeSwitchSelection?>(null) }
     var homeSwitchQueued by run { mutableStateOf(false) }
     var fptnSnapshot by run { mutableStateOf(fptnConnection.snapshot()) }

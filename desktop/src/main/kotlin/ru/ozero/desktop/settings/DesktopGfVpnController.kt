@@ -29,6 +29,8 @@ class DesktopGfVpnController(
     private val runtime: () -> GfVpnV2Runtime = GfVpnV2Runtime::bundled,
     private val clock: () -> Long = System::currentTimeMillis,
     private val resolveIpv4: (List<String>) -> Map<String, List<String>> = GfVpnIpv4Endpoints()::resolve,
+    private val resolveDual: (List<String>) -> Map<String, List<String>> =
+        GfVpnIpv4Endpoints(ipv6Enabled = true)::resolve,
 ) {
     val supported: Boolean get() = runtime().supported
 
@@ -45,15 +47,18 @@ class DesktopGfVpnController(
     fun refresh(
         settings: GfVpnV2Settings,
         persist: Boolean = true,
+        ipv6Enabled: Boolean = true,
     ): Result<Pair<GfVpnV2Settings, List<String>>> = runCatching {
-        val result = catalog.refresh(settings, clock())
+        val result = catalog.refresh(settings, clock(), ipv6Enabled)
         if (persist) store.save(result.settings)
         result.settings to result.errors
     }
 
     fun measure(settings: GfVpnV2Settings, ipv6Enabled: Boolean = true): Map<String, Long?> {
         val nodes = catalog.nodes(settings)
-        val effectiveProbe = if (ipv6Enabled) probe else ipv4Probe(resolveIpv4(nodes.map { it.host }), probe)
+        val hosts = nodes.map { it.host }
+        val addresses = if (ipv6Enabled) resolveDual(hosts) else resolveIpv4(hosts)
+        val effectiveProbe = ipv4Probe(addresses, probe)
         val ranked = GfVpnNodeSelector.rank(nodes, effectiveProbe).toMap()
         return nodes.associate { node -> node.key to ranked[node] }
     }
@@ -73,20 +78,23 @@ class DesktopGfVpnController(
         settings: GfVpnV2Settings,
         ipv6Enabled: Boolean = true,
     ): Result<DesktopGfVpnStartPlan> = runCatching {
-        val effective = if (needsInitialRefresh(settings)) catalog.refresh(settings, clock()).settings else settings
-        val start = resolveStart(effective)
-        if (ipv6Enabled) {
-            DesktopGfVpnStartPlan({ start.runtime.createEngine() }, start.config, start.upstreamHosts)
+        val effective = if (needsInitialRefresh(settings)) {
+            catalog.refresh(settings, clock(), ipv6Enabled).settings
         } else {
-            val selected = GfVpnNodeSelector.filter(catalog.nodes(effective), effective.selection)
-                .filter { node ->
-                    node.protocol != GfVpnProtocol.WIREGUARD || node.localAddresses.any { address -> ':' !in address }
-                }
-            val addresses = resolveIpv4(selected.map { it.host })
-            val hosts = addresses.values.flatten().distinct()
-            check(hosts.isNotEmpty()) { "Нет доступных серверов gfVPN с IPv4." }
-            DesktopGfVpnStartPlan({ start.runtime.createEngine(addresses) }, start.config, hosts)
+            settings
         }
+        val start = resolveStart(effective)
+        val selected = GfVpnNodeSelector.filter(catalog.nodes(effective), effective.selection)
+            .filter { node ->
+                ipv6Enabled ||
+                    node.protocol != GfVpnProtocol.WIREGUARD ||
+                    node.localAddresses.any { address -> ':' !in address }
+            }
+        val selectedHosts = selected.map { it.host }
+        val addresses = if (ipv6Enabled) resolveDual(selectedHosts) else resolveIpv4(selectedHosts)
+        val hosts = addresses.values.flatten().distinct()
+        check(hosts.isNotEmpty()) { "Нет доступных адресов серверов gfVPN." }
+        DesktopGfVpnStartPlan({ start.runtime.createEngine(addresses, ipv6Enabled) }, start.config, hosts)
     }
 
     private fun needsInitialRefresh(settings: GfVpnV2Settings): Boolean {

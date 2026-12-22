@@ -19,6 +19,7 @@ class UpstreamBypassResolver private constructor(
     private val totalTimeoutMillis: Long,
     private val executor: ExecutorService = LOOKUP_EXECUTOR,
     private val nanoTime: () -> Long = System::nanoTime,
+    private val ipv4Backend: LookupBackend? = null,
 ) {
     constructor(
         lookup: (String) -> Array<InetAddress>,
@@ -33,7 +34,16 @@ class UpstreamBypassResolver private constructor(
         nanoTime: () -> Long = System::nanoTime,
     ) : this(LookupBackend(scopedLookup, {}), totalTimeoutMillis, executor, nanoTime)
 
-    constructor() : this(defaultBackend(), DEFAULT_TOTAL_TIMEOUT_MILLIS)
+    constructor() : this(defaultBackend(), DEFAULT_TOTAL_TIMEOUT_MILLIS, ipv4Backend = defaultBackend(true))
+
+    internal constructor(
+        scopedLookup: (String, UpstreamDnsCancellation) -> Array<InetAddress>,
+        ipv4Lookup: (String, UpstreamDnsCancellation) -> Array<InetAddress>,
+    ) : this(
+        LookupBackend(scopedLookup, {}),
+        DEFAULT_TOTAL_TIMEOUT_MILLIS,
+        ipv4Backend = LookupBackend(ipv4Lookup, {}),
+    )
 
     internal constructor(ipv4Only: Boolean) : this(defaultBackend(ipv4Only), DEFAULT_TOTAL_TIMEOUT_MILLIS)
 
@@ -148,7 +158,7 @@ class UpstreamBypassResolver private constructor(
         cancellation: UpstreamDnsCancellation,
         ipv6Enabled: Boolean,
     ): List<String> {
-        val routes = lookupHostname(hostname, cancellation)
+        val routes = lookupHostname(hostname, cancellation, ipv6Enabled)
             .map(::routeForAddress)
             .filter { ipv6Enabled || ':' !in it }
         if (routes.isEmpty()) {
@@ -215,8 +225,12 @@ class UpstreamBypassResolver private constructor(
         }
     }
 
-    private fun lookupHostname(hostname: String, cancellation: UpstreamDnsCancellation): Array<InetAddress> = try {
-        backend.lookup(hostname, cancellation)
+    private fun lookupHostname(
+        hostname: String,
+        cancellation: UpstreamDnsCancellation,
+        ipv6Enabled: Boolean,
+    ): Array<InetAddress> = try {
+        (if (ipv6Enabled) backend else ipv4Backend ?: backend).lookup(hostname, cancellation)
     } catch (failure: Exception) {
         throw RouteConfigurationException("Could not resolve an explicit upstream hostname", failure)
     }

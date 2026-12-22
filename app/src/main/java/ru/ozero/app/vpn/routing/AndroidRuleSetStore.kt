@@ -216,9 +216,12 @@ private val ruleSetClient = OkHttpClient.Builder()
     .retryOnConnectionFailure(false)
     .build()
 
-internal fun downloadRuleSet(url: String, destination: File, timeoutMs: Long) {
+internal fun downloadRuleSet(url: String, destination: File, timeoutMs: Long) =
+    downloadRuleSet(url, destination, timeoutMs, ruleSetClient)
+
+internal fun downloadRuleSet(url: String, destination: File, timeoutMs: Long, client: OkHttpClient) {
     require(url.startsWith("https://")) { "Rule-set URL must use HTTPS" }
-    val call = ruleSetClient.newCall(Request.Builder().url(url).build())
+    val call = client.newCall(Request.Builder().url(url).build())
     call.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS)
     call.execute().use { response ->
         check(response.isSuccessful) { "Rule-set download failed" }

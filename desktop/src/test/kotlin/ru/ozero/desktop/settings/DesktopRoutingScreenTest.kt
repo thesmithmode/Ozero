@@ -320,5 +320,4 @@ class DesktopRoutingScreenTest {
         }
         onNodeWithTag(DesktopRoutingScreenTags.CHECK_RESULT).assertTextEquals("Не удалось проверить.")
     }
-
 }

@@ -3,8 +3,8 @@ package ru.ozero.desktop.vpn.routing
 import java.net.InetAddress
 import java.net.Proxy
 import java.net.UnknownHostException
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
@@ -17,6 +17,41 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
 class DnsOverHttpsUpstreamResolverTest {
+    @Test
+    fun `IPv4 only lookup requests A records and has no IPv6 bootstrap addresses`() {
+        MockWebServer().use { server ->
+            server.dispatcher = dnsDispatcher { query, type ->
+                validResponse(query, type, byteArrayOf(192.toByte(), 0, 2, 19))
+            }
+            server.start()
+
+            val addresses = resolver(server).lookupIpv4("proxy.example", UpstreamDnsCancellation())
+
+            assertEquals(listOf("192.0.2.19"), addresses.map(InetAddress::getHostAddress))
+            assertEquals(A_TYPE, queryType(server.takeRequest().body.readByteArray()))
+            assertEquals(1, server.requestCount)
+        }
+        val bootstrap = DnsOverHttpsUpstreamResolver.createPinnedClient(ipv4Only = true)
+        assertEquals(
+            setOf("1.1.1.1", "1.0.0.1"),
+            bootstrap.dns.lookup("cloudflare-dns.com").map { it.hostAddress }.toSet(),
+        )
+    }
+
+    @Test
+    fun `IPv4 only OkHttp adapter requests only A records`() {
+        MockWebServer().use { server ->
+            server.dispatcher = dnsDispatcher { query, type ->
+                validResponse(query, type, byteArrayOf(192.toByte(), 0, 2, 19))
+            }
+            server.start()
+            val addresses = resolver(server).asOkHttpDns(ipv6Enabled = false).lookup("proxy.example")
+            assertEquals(listOf("192.0.2.19"), addresses.map(InetAddress::getHostAddress))
+            assertEquals(A_TYPE, queryType(server.takeRequest().body.readByteArray()))
+            assertEquals(1, server.requestCount)
+        }
+    }
+
     @Test
     fun `resolves ipv4 and ipv6 over HTTPS DNS messages`() {
         MockWebServer().use { server ->

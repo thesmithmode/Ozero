@@ -993,6 +993,24 @@ class SingboxEngineSettingsViewModelCoverageTest {
     }
 
     @Test
+    fun `successful refresh clears the previous error without changing another group error`() = runTest {
+        val harness = Harness(initialGroups = listOf(group(id = 1L, userOrder = 0), group(id = 2L, userOrder = 1)))
+        coEvery { harness.rawUpdater.refresh(any()) } returns Result.failure(IllegalStateException("offline"))
+        harness.startStateCollection(backgroundScope)
+        advanceUntilIdle()
+
+        harness.viewModel.onRefresh()
+        advanceUntilIdle()
+        assertEquals(mapOf(1L to "offline", 2L to "offline"), harness.viewModel.state.value.groupRefreshErrors)
+
+        coEvery { harness.rawUpdater.refresh(match { it.id == 1L }) } returns Result.success(1)
+        harness.viewModel.onRefresh(1L)
+        advanceUntilIdle()
+        assertEquals(mapOf(2L to "offline"), harness.viewModel.state.value.groupRefreshErrors)
+        assertTrue(harness.viewModel.state.value.isRefreshing.isEmpty())
+    }
+
+    @Test
     fun `manual import maps all supported protocols to protocol types`() = runTest {
         val harness = Harness()
         harness.startStateCollection(backgroundScope)

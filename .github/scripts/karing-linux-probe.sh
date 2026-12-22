@@ -6,42 +6,91 @@ stage() { printf '%s\n' "$1" > "$directory/stage"; }
 
 if [[ "${2:-}" == isolated ]]; then
   # This process has a private network, PID and mount namespace and no inherited credentials.
-  stage WINDOW
-  desktop="$3"
-  binary="$4"
-  xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp" dbus-run-session -- bash -c '
+  stage XVFB
+  xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp" \
+    bash "$directory/probe.sh" "$directory" display "$3" "$4" "$5"
+  stage COMPLETE
+  exit 0
+fi
+
+if [[ "${2:-}" == display ]]; then
+  stage DBUS
+  exec dbus-run-session -- bash "$directory/probe.sh" "$directory" session "$3" "$4" "$5"
+fi
+
+if [[ "${2:-}" == session ]]; then
+  bash -c '
     set -Eeuo pipefail
     directory="$1"
     desktop="$2"
     binary="$3"
     bundled="$4"
     stage() { printf "%s\n" "$1" > "$directory/stage"; }
+    stage DBUS
+    gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+      --method org.freedesktop.DBus.ListNames > "$directory/dbus.log" 2>&1
+    stage XDOTOOL
+    xdotool getdisplaygeometry > "$directory/xdotool.log" 2>&1
+    stage GL
+    glxinfo -B > "$directory/gl.log" 2>&1
+    stage WINDOW_MANAGER
+    openbox > "$directory/window-manager.log" 2>&1 &
+    wm=$!
+    app=
+    window_pid=
+    cleanup() {
+      status=$?
+      if [[ -n "$app" ]]; then kill "$app" 2>/dev/null || true; fi
+      if [[ -n "$window_pid" ]]; then kill "$window_pid" 2>/dev/null || true; fi
+      kill "$wm" 2>/dev/null || true
+      exit "$status"
+    }
+    trap cleanup EXIT
+    wm_ready=false
+    for ((attempt=0; attempt<25; attempt++)); do
+      if wmctrl -m > "$directory/wm-check.log" 2>&1; then
+        wm_ready=true
+        break
+      fi
+      kill -0 "$wm" 2>/dev/null || break
+      sleep 0.2
+    done
+    [[ "$wm_ready" == true ]]
     stage DESKTOP
     # Exercise the generic xdg-utils path with the upstream system entry,
     # which does not advertise the scheme in MimeType.
     xdg-mime default "$(basename "$desktop")" x-scheme-handler/karing
     [[ "$(xdg-mime query default x-scheme-handler/karing)" == "$(basename "$desktop")" ]]
-    stage WINDOW
+    stage GUI_EXIT
     "$binary" > "$directory/gui.log" 2>&1 &
     app=$!
-    window_pid=
-    cleanup() {
-      status=$?
-      kill "$app" 2>/dev/null || true
-      if [[ -n "$window_pid" ]]; then kill "$window_pid" 2>/dev/null || true; fi
-      exit "$status"
-    }
-    trap cleanup EXIT
     visible=false
     for ((attempt=0; attempt<30; attempt++)); do
-      if window="$(xdotool search --onlyvisible --name "^Karing" 2>/dev/null)" && [[ -n "$window" ]]; then
-        window="${window%%$'\''\n'\''*}"
-        window_pid="$(xdotool getwindowpid "$window")"
-        if [[ "$(basename "$(readlink "/proc/$window_pid/exe")")" == karing ]]; then
+      if ! kill -0 "$app" 2>/dev/null; then
+        stage GUI_EXIT
+        if grep -Eqi "error while loading shared libraries|cannot open shared object file" "$directory/gui.log"; then
+          stage MISSING_LIB
+        elif grep -Eqi "permission denied|operation not permitted" "$directory/gui.log"; then
+          stage PERMISSION
+        elif grep -Eqi "dbus|d-bus" "$directory/gui.log"; then
+          stage DBUS
+        elif grep -Eqi "egl|opengl|glx|vulkan" "$directory/gui.log"; then
+          stage GL
+        fi
+        exit 1
+      fi
+      stage WINDOW
+      while IFS= read -r window; do
+        [[ -n "$window" ]] || continue
+        window_pid="$(xdotool getwindowpid "$window" 2>/dev/null || true)"
+        if [[ "$window_pid" == "$app" ]] && \
+            [[ "$(readlink -f "/proc/$window_pid/exe" 2>/dev/null || true)" == "$binary" ]]; then
           visible=true
           break
         fi
-      fi
+        window_pid=
+      done < <(xdotool search --onlyvisible --pid "$app" 2>/dev/null || true)
+      [[ "$visible" == true ]] && break
       sleep 1
     done
     [[ "$visible" == true ]]
@@ -52,8 +101,7 @@ if [[ "${2:-}" == isolated ]]; then
     stage DISPATCH_BUNDLED
     gio launch "$bundled" "karing://disconnect?background=true" >> "$directory/launch.log" 2>&1
     kill -0 "$window_pid"
-  ' bash "$directory" "$desktop" "$binary" "$5"
-  stage COMPLETE
+  ' bash "$directory" "$3" "$4" "$5"
   exit 0
 fi
 
@@ -78,13 +126,19 @@ stage DEPENDENCIES
 sudo apt-get update
 # Install the verified package so its declared dependencies and desktop paths match deployment.
 sudo apt-get install -y --no-install-recommends "$package" xvfb xauth dbus-daemon \
-  xdotool desktop-file-utils xdg-utils libglib2.0-bin iproute2
+  xdotool desktop-file-utils xdg-utils libglib2.0-bin iproute2 mesa-utils openbox wmctrl
 
 stage PACKAGE_BINARY
 binary=/opt/karing/karing
+service=/opt/karing/karingService
 [[ "$(readlink -f /usr/bin/karing)" == "$binary" ]]
+[[ -f "$binary" && ! -L "$binary" && "$(stat -c %s "$binary")" == 24640 ]]
 printf '%s  %s\n' '88f5f71dbd1573e3b288ffaa38b8520c8cfc10091c39513581d83bb49c7f13f6' "$binary" | sha256sum --check --status
 [[ "$(dpkg-query -S "$binary")" == "$package_name: $binary" ]]
+stage PACKAGE_SERVICE
+[[ -f "$service" && ! -L "$service" && "$(stat -c %s "$service")" == 73728248 ]]
+printf '%s  %s\n' 'd3943acf7684995c9f4655c396fb5cc0c98e0c985d23cba8b054a7b0be185e12' "$service" | sha256sum --check --status
+[[ "$(dpkg-query -S "$service")" == "$package_name: $service" ]]
 
 stage DESKTOP_SYSTEM
 desktop=/usr/share/applications/karing.desktop
@@ -143,12 +197,14 @@ sudo timeout --signal=TERM --kill-after=5 90 \
     mount --make-rprivate /
     mount --bind "$1" /tmp
     mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs "$2"
+    mount --bind /tmp/home "$2"
     mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs /run
     mkdir -m 1777 /tmp/.X11-unix
     ip link set lo up
     cd /
     exec runuser -u "$3" -- env -i \
-      PATH=/usr/bin:/bin HOME=/tmp/home XDG_RUNTIME_DIR=/tmp/runtime \
+      PATH=/usr/bin:/bin HOME="$2" XDG_RUNTIME_DIR=/tmp/runtime \
       XDG_CONFIG_HOME=/tmp/config XDG_CACHE_HOME=/tmp/cache \
+      LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
       bash /tmp/probe.sh /tmp isolated "$4" "$5" "$6"
   ' bash "$directory" "$runner_home" "$(id -un)" "$desktop" "$binary" "$bundled"

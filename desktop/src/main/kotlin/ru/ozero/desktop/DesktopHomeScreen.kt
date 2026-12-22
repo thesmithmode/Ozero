@@ -186,12 +186,23 @@ private fun HomeAutoConnect(
 }
 
 internal fun DesktopHomePageModel.powerAction() = desktopPowerAction(
-    idle = session.connection.snapshot.state == DesktopVpnController.State.STOPPED,
-    otherActive = session.otherSession.active,
+    idle = session.connection.snapshot.state == DesktopVpnController.State.STOPPED || retryableFailure(),
+    otherActive = session.otherSession.active && !retryableFailure(),
     pending = session.connection.snapshot.operationPending || session.otherSession.operationPending,
     cancel = showCancelConnect,
     canStart = controls.selectedEngineAvailable || controls.selectedEngineSupported || controls.manualEngineId != null,
 )
+
+private fun DesktopHomePageModel.retryableFailure(): Boolean {
+    if (!failureCleanupComplete) return false
+    val connection = session.connection.snapshot.state
+    val other = session.otherSession
+    return if (other.active) {
+        other.state == DesktopVpnController.State.FAILED && connection == DesktopVpnController.State.STOPPED
+    } else {
+        connection == DesktopVpnController.State.FAILED
+    }
+}
 
 @Composable
 private fun HomePowerControl(
@@ -216,7 +227,7 @@ private fun HomePowerControl(
         state = model.session.access.powerState(powerDiscState),
         localOnly = model.session.access == DesktopHomeAccess.Local,
         enabled = action.enabled,
-        willDisconnect = !idle || otherSessionActive,
+        willDisconnect = (!idle || otherSessionActive) && !model.retryableFailure(),
         willCancel = showCancelConnect,
         onClick = { action.perform(actions, onConnect) },
         diameter = if (compact) 204.dp else OzeroDesktopTokens.PowerDiscDiameter,
@@ -266,6 +277,7 @@ internal class DesktopHomePageModel(
     val controls: DesktopHomePageControls,
     val autoConnectAtLaunch: Boolean,
     val showCancelConnect: Boolean,
+    val failureCleanupComplete: Boolean = false,
 )
 
 internal class DesktopHomePageConnection(

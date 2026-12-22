@@ -57,6 +57,21 @@ class SystemdVpnHandoverTest(unittest.TestCase):
                 helper.active_network_manager_vpns(),
             )
 
+    def test_parent_device_and_multiple_matches_are_not_guessed(self):
+        uuid = "12345678-1234-4234-8234-123456789abc"
+        for rows, expected in (
+            ([(uuid, "vpn", "wlan0")], "unsupported"),
+            ([(uuid, "vpn", "tun0"), (uuid, "vpn", "tun0")], "ambiguous"),
+        ):
+            with self.subTest(rows=rows), \
+                    mock.patch.object(helper, "active_network_manager_vpns", return_value=rows), \
+                    mock.patch.object(helper, "describe_tunnel_device", return_value=None), \
+                    mock.patch.object(helper, "openvpn_unit_for_device") as openvpn, \
+                    mock.patch.object(helper, "wgquick_unit_for_device") as wgquick:
+                self.assertEqual((None, None, None, expected), helper.recognize_vpn_handover("tun0", None))
+                openvpn.assert_not_called()
+                wgquick.assert_not_called()
+
     def test_selects_only_the_openvpn_main_process_with_the_tunnel_descriptor(self):
         properties = {"ActiveState": "active", "SubState": "running", "MainPID": "42", "ControlGroup": GROUP}
         with (
@@ -143,6 +158,28 @@ class SystemdVpnHandoverTest(unittest.TestCase):
             )
 
         self.assertEqual([("journal", JOURNAL), ("stop", JOURNAL, OWNER)], events)
+
+    def test_stopped_networkmanager_does_not_block_verified_systemd_vpn(self):
+        result = mock.Mock(returncode=8, stdout=b"", stderr=b"NetworkManager is not running")
+        with (
+            mock.patch.object(helper.subprocess, "run", return_value=result),
+            mock.patch.object(helper, "network_manager_service_active", return_value=False),
+            mock.patch.object(helper, "openvpn_unit_for_device", return_value=(JOURNAL, OWNER)),
+        ):
+            self.assertEqual(
+                ("systemd-openvpn", JOURNAL, OWNER, "confirmed"),
+                helper.recognize_vpn_handover("tun0", "openvpn uid=0"),
+            )
+
+        with (
+            mock.patch.object(helper.subprocess, "run", return_value=result),
+            mock.patch.object(helper, "network_manager_service_active", return_value=False),
+            mock.patch.object(helper, "wgquick_unit_for_device", return_value=WG_JOURNAL),
+        ):
+            self.assertEqual(
+                ("systemd-wg-quick", WG_JOURNAL, None, "confirmed"),
+                helper.recognize_vpn_handover("wg0", "wireguard"),
+            )
 
     def test_preflight_journals_wg_quick_before_stopping_its_matching_unit(self):
         rule = {"priority": 9000, "lookup": 2022}

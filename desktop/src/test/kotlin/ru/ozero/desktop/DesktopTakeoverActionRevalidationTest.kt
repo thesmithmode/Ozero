@@ -20,6 +20,18 @@ import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 
 internal class DesktopTakeoverActionRevalidationTest : MainDesktopActionFixture() {
     @Test
+    fun `manual consent applies only to first attempted engine`() {
+        val manual = DesktopHandoverConsent(true)
+        assertTrue(manual.consume())
+        assertFalse(manual.consume())
+        assertFalse(manual.consume())
+
+        val automatic = DesktopHandoverConsent(false)
+        assertFalse(automatic.consume())
+        assertFalse(automatic.consume())
+    }
+
+    @Test
     fun `manual takeover revalidates the selected engine before sending a command`() {
         with(desktop) {
             userPreferences = userPreferences.copy(

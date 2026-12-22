@@ -26,13 +26,14 @@ class NetworkManagerStateTest(unittest.TestCase):
                     mock.patch.object(helper.subprocess, "run", return_value=completed(stdout=value)):
                 self.assertTrue(helper.network_manager_service_active())
 
-        for value in (b"inactive", b"failed", b"deactivating"):
+        for value in (b"inactive", b"failed"):
             with self.subTest(value=value), \
                     mock.patch.object(helper, "validate_installed_executable"), \
                     mock.patch.object(helper.subprocess, "run", return_value=completed(stdout=value)):
                 self.assertFalse(helper.network_manager_service_active())
 
-        for message in (b"Unit NetworkManager.service could not be found", b"not found"):
+        for message in (b"Unit NetworkManager.service could not be found.\n",
+                        b"Unit NetworkManager.service not found.\n"):
             with self.subTest(message=message), \
                     mock.patch.object(helper, "validate_installed_executable"), \
                     mock.patch.object(helper.subprocess, "run", return_value=completed(stderr=message, code=1)):
@@ -60,7 +61,9 @@ class NetworkManagerStateTest(unittest.TestCase):
             completed(stderr=b"\xff", code=1),
             completed(stdout=b"\xff"),
             completed(stdout=b"activating"),
+            completed(stdout=b"deactivating"),
             completed(code=1, stderr=b"permission denied"),
+            completed(code=1, stderr=b"Failed to connect to bus: No such file or directory, not found"),
         ):
             with self.subTest(result=result.stdout[:10], code=result.returncode), \
                     mock.patch.object(helper, "validate_installed_executable"), \
@@ -82,6 +85,23 @@ class NetworkManagerStateTest(unittest.TestCase):
                 mock.patch.object(helper, "network_manager_service_active", return_value=True), \
                 self.assertRaises(helper.MissingHelperDependency):
             helper.active_network_manager_vpns()
+
+        with mock.patch.object(helper.subprocess, "run", return_value=completed(code=8)), \
+                mock.patch.object(helper, "network_manager_service_active", return_value=False):
+            self.assertEqual([], helper.active_network_manager_vpns())
+        for state in (True, helper.HelperError("state unknown")):
+            with self.subTest(state=state), \
+                    mock.patch.object(helper.subprocess, "run", return_value=completed(code=8)), \
+                    mock.patch.object(helper, "network_manager_service_active", side_effect=(
+                        state if isinstance(state, Exception) else lambda: state
+                    )), self.assertRaises(helper.HelperError):
+                helper.active_network_manager_vpns()
+
+        with mock.patch.object(helper.subprocess, "run", return_value=completed(code=1)), \
+                mock.patch.object(helper, "network_manager_service_active") as inspect, \
+                self.assertRaises(helper.HelperError):
+            helper.active_network_manager_vpns()
+        inspect.assert_not_called()
 
         for failure in (OSError("failed"), subprocess.TimeoutExpired("nmcli", 1)):
             with mock.patch.object(helper.subprocess, "run", side_effect=failure), \

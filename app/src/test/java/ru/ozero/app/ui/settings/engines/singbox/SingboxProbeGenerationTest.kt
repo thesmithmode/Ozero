@@ -124,6 +124,33 @@ class SingboxProbeGenerationTest {
     }
 
     @Test
+    fun duplicateAndUnknownCompletionsCannotFinishAnotherPendingProfile() = runTest(dispatcher) {
+        val second = row.copy(id = 22, name = "second")
+        coEvery { profiles.getByGroupId(group.id) } returns listOf(row, second)
+        lateinit var complete: (Long) -> Unit
+        coEvery { probe.probeAndAutoSelect(any(), any(), any(), false) } coAnswers {
+            complete = arg(2)
+            awaitCancellation()
+        }
+
+        vm.onPing(group.id)
+        advanceUntilIdle()
+        assertEquals(setOf(row.id, second.id), vm.state.value.pendingProfileIds)
+        complete(999L)
+        complete(row.id)
+        complete(row.id)
+        advanceUntilIdle()
+        assertEquals(setOf(second.id), vm.state.value.pendingProfileIds)
+        assertEquals(setOf(group.id), vm.state.value.isPinging)
+
+        complete(second.id)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.pendingProfileIds.isEmpty())
+        assertTrue(vm.state.value.isPinging.isEmpty())
+        vm.onCancel(ping = true)
+    }
+
+    @Test
     fun pendingProfileMovedToAnotherGroupKeepsItsProbeOrderingUntilCancellation() = runTest(dispatcher) {
         val destination = group.copy(id = 6, name = "destination")
         val pending = row.copy(groupId = destination.id, name = "Alpha", latencyMs = 1)

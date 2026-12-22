@@ -36,6 +36,7 @@ class GfVpnV2Engine(
     private val shutdownTimeoutMs: Long = DEFAULT_SHUTDOWN_TIMEOUT_MS,
     private val maxAttempts: Int = DEFAULT_MAX_ATTEMPTS,
     ipv4Hosts: Map<String, List<String>>? = null,
+    private val ipv6Enabled: Boolean = ipv4Hosts == null,
     private val processStarter: (ProcessBuilder) -> Process = { it.start() },
     private val trafficProbe: (Int, SocksCredentials) -> Boolean = GfVpnTrafficProbe::verify,
     private val removeDirectory: (Path) -> Unit = { deleteTree(it) },
@@ -54,17 +55,19 @@ class GfVpnV2Engine(
         require(startupTimeoutMs in 1..MAX_TIMEOUT_MS) { "Invalid gfVPN startup timeout" }
         require(shutdownTimeoutMs in 1..MAX_TIMEOUT_MS) { "Invalid gfVPN shutdown timeout" }
         require(maxAttempts >= 1) { "Invalid gfVPN attempt count" }
-        require(ipv4Hosts.orEmpty().values.all { addresses -> addresses.all(::isIpv4Endpoint) }) {
-            "Invalid gfVPN IPv4 endpoint"
+        require(ipv4Hosts.orEmpty().values.all { addresses -> addresses.all(::isAllowedEndpoint) }) {
+            "Invalid gfVPN endpoint address"
         }
     }
 
-    private fun isIpv4Endpoint(address: String): Boolean =
-        ':' !in address && runCatching { RouteInputs.ip(address).family == 4 }.getOrDefault(false)
+    private fun isAllowedEndpoint(address: String): Boolean =
+        runCatching { RouteInputs.ip(address).family.let { it == 4 || (ipv6Enabled && it == 6) } }
+            .getOrDefault(false)
 
     @Synchronized
     override fun start(configJson: String): ProxyEngineSession {
         check(ownedProcess == null && ownedDirectory == null) { "Предыдущий runtime gfVPN ещё не остановлен" }
+        checkStartupNotInterrupted()
         val (nodes, selection) = parseConfig(configJson)
         val eligible = if (ipv4Hosts == null) nodes else nodes.filter { !ipv4Hosts[it.host].isNullOrEmpty() }
         val probe = if (ipv4Hosts == null) latencyProbe else ipv4Probe(ipv4Hosts, latencyProbe)
@@ -73,6 +76,7 @@ class GfVpnV2Engine(
         val attempts = candidateAttempts(candidates)
         var lastFailure: Exception? = null
         for ((node, runtimeNode) in attempts) {
+            checkStartupNotInterrupted()
             try {
                 return startNode(node, runtimeNode)
             } catch (_: InterruptedException) {
@@ -115,6 +119,7 @@ class GfVpnV2Engine(
         check(binary != null && Files.isRegularFile(binary) && Files.isExecutable(binary)) {
             "Runtime " + node.protocol.runtime.name.lowercase() + " отсутствует в пакете"
         }
+        checkStartupNotInterrupted()
         Files.createDirectories(workingRoot)
         val workDir = createPrivateDirectory(workingRoot)
         ownedDirectory = workDir
@@ -134,6 +139,7 @@ class GfVpnV2Engine(
             check(trafficProbe(port, credentials) && launched.isAlive) {
                 "Не удалось подтвердить HTTPS через runtime gfVPN"
             }
+            checkStartupNotInterrupted()
             activeNode = node
             return ProxyEngineSession(
                 GfVpnRuntimeConfigs.LOOPBACK,
@@ -187,7 +193,7 @@ class GfVpnV2Engine(
     private fun writePrivateConfig(workDir: Path, node: GfVpnNode, port: Int, credentials: SocksCredentials): Path {
         val file = workDir.resolve("config.json")
         Files.createFile(file, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
-        val config = GfVpnRuntimeConfigs.build(node, port, credentials, ipv6Enabled = ipv4Hosts == null)
+        val config = GfVpnRuntimeConfigs.build(node, port, credentials, ipv6Enabled = ipv6Enabled)
         Files.writeString(file, config, StandardCharsets.UTF_8)
         return file
     }

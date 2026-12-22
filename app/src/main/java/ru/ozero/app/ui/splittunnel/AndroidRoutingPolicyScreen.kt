@@ -271,12 +271,12 @@ private fun AndroidRoutingEditorEffects(
         }
     }
     LaunchedEffect(submitted, submittedAfterAttempt, state.config, state.saving, state.error, state.writeAttempt) {
-        if (submitted != null && state.config == submitted) {
-            onFinished(null)
-        } else if (
-            submitted != null && state.writeAttempt > submittedAfterAttempt && !state.saving && state.error != null
-        ) {
-            onFinished(state.error)
+        if (submitted != null) {
+            if (state.config == submitted) {
+                onFinished(null)
+            } else if (state.writeAttempt > submittedAfterAttempt && !state.saving && state.error != null) {
+                onFinished(state.error)
+            }
         }
     }
 }
@@ -371,7 +371,7 @@ private fun AndroidRoutingGroups(
             summary = when {
                 !supported ->
                     "Условия или движок недоступны на этом устройстве. " +
-                    "Отредактируйте или удалите группу."
+                        "Отредактируйте или удалите группу."
                 item.showDetails -> androidGroupSummary(group)
                 else -> ""
             },

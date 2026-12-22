@@ -306,7 +306,7 @@ class HelperRouteNetworkStateTest(unittest.TestCase):
                 mock.patch.object(helper, "disconnect_network_manager_vpn") as disconnect:
             helper.validate_route_network_state("ozero0", True, handoff.append)
         self.assertEqual([{"uuid": "vpn-id", "type": "openvpn", "device": "tun9"}], handoff)
-        disconnect.assert_called_once_with("vpn-id", "tun9")
+        disconnect.assert_called_once_with("vpn-id", "tun9", "openvpn")
 
     def test_fakeip_and_dns_conflicts_are_reported(self):
         for keyword, conflict in (("fake_conflicts", ("main", "tun9", "clash")),

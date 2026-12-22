@@ -105,6 +105,32 @@ class SettingsRepositoryTransactionTest {
     }
 
     @Test
+    fun `persisted and new priorities respect consent and retain eligible engines in order`() = runTest {
+        store.data.value = preferencesOf(
+            SettingsKeys.ENGINE_AUTO_PRIORITY to " OPERA, TGWSS, FPTN, FPTN, unknown ",
+        )
+        val withoutOpera = repository.settings.first().engineAutoPriority
+        assertEquals(EngineId.FPTN, withoutOpera.first())
+        assertEquals(1, withoutOpera.count { it == EngineId.FPTN })
+        assertFalse(EngineId.OPERA in withoutOpera)
+        assertFalse(EngineId.TGWSS in withoutOpera)
+        assertEquals(
+            EngineId.entries.filter { !it.isStub && !it.manualStandaloneOnly && it != EngineId.OPERA }.toSet(),
+            withoutOpera.toSet(),
+        )
+
+        repository.setEngineAutoPriority(listOf(EngineId.OPERA, EngineId.TGWSS, EngineId.WARP, EngineId.WARP))
+        assertEquals("WARP", store.data.value[SettingsKeys.ENGINE_AUTO_PRIORITY])
+        repository.setOperaAutoEnabled(true)
+        repository.setEngineAutoPriority(listOf(EngineId.OPERA, EngineId.WARP, EngineId.OPERA, EngineId.TGWSS))
+        assertEquals("OPERA,WARP", store.data.value[SettingsKeys.ENGINE_AUTO_PRIORITY])
+        val withOpera = repository.settings.first().engineAutoPriority
+        assertEquals(listOf(EngineId.OPERA, EngineId.WARP), withOpera.take(2))
+        assertEquals(1, withOpera.count { it == EngineId.OPERA })
+        assertFalse(EngineId.TGWSS in withOpera)
+    }
+
+    @Test
     fun `reselecting region retains pinned endpoint while explicit clearing removes only the pin`() = runTest {
         val endpoint = "edge.example,192.0.2.10:443"
         repository.setOperaSelection("random")

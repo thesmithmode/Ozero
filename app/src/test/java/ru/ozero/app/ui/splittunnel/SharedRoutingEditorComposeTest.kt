@@ -5,8 +5,10 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -30,9 +32,10 @@ import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.shared.routing.RoutingActionSelector
 import ru.ozero.shared.routing.RoutingGroupDraft
-import ru.ozero.shared.routing.defaultRoutingActionLabel
 import ru.ozero.shared.routing.RoutingGroupEditor
+import ru.ozero.shared.routing.RoutingGroupEditorTags
 import ru.ozero.shared.routing.RoutingRulePreviewCard
+import ru.ozero.shared.routing.defaultRoutingActionLabel
 import ru.ozero.shared.routingui.RemoteRuleSet
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingDnsMode
@@ -160,7 +163,10 @@ class SharedRoutingEditorComposeTest {
 
     @Test
     fun networkAndProtocolChipsCanBeAddedAndRemovedIndependently() {
-        val group = RoutingGroup("group", "Группа", true, RoutingGroupAction.Auto, RoutingGroupSources())
+        val group = RoutingGroup(
+            "group", "Группа", true, RoutingGroupAction.Auto,
+            RoutingGroupSources(domains = listOf("example.org")),
+        )
         val draft = mutableStateOf(RoutingGroupDraft(group))
         compose.setContent {
             OzeroTheme {
@@ -180,6 +186,61 @@ class SharedRoutingEditorComposeTest {
         compose.runOnIdle {
             assertEquals(emptySet<String>(), draft.value.networks.map { it.singboxName }.toSet())
             assertEquals(emptySet<String>(), draft.value.protocols)
+            assertEquals("example.org", draft.value.domains)
+        }
+    }
+
+    @Test
+    fun customizedEditorKeepsSelectedListsVisibleAndHonorsDirectDnsRestriction() {
+        val group = RoutingGroup(
+            "custom", "Работа", true, RoutingGroupAction.Auto,
+            RoutingGroupSources(ruleSets = listOf("geosite:telegram")),
+        )
+        val draft = mutableStateOf(RoutingGroupDraft(group))
+        var saved = 0
+        var cancelled = 0
+        compose.setContent {
+            OzeroTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    RoutingGroupEditor(
+                        draft = draft.value,
+                        availableEngineIds = listOf("warp"),
+                        directAllowed = false,
+                        onDraftChange = { draft.value = it },
+                        onCancel = { cancelled++ },
+                        onSave = { saved++ },
+                        error = "Ошибка проверки",
+                        tags = RoutingGroupEditorTags(catalogSearch = "custom_search", catalogEntry = "custom_"),
+                        nameFieldModifier = Modifier.testTag("custom_name"),
+                        title = "Редактор",
+                        nameLabel = "Имя",
+                        actionLabel = "Маршрут",
+                        actionText = { "Выбор ${it.kind}" },
+                        platformFields = { Text("Параметры платформы") },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Редактор").assertExists()
+        compose.onNodeWithTag("custom_name").performScrollTo().performTextClearance()
+        compose.onNodeWithTag("custom_name").performTextInput("Новая группа")
+        compose.onNodeWithText("Все типы условий").performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithTag("routing_dns_mode_direct").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag("routing_dns_mode_tunnel").performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithTag("custom_search").performScrollTo().performTextInput("no-such-catalog-entry")
+        compose.onNodeWithText("Других совпадений нет").performScrollTo().assertExists()
+        compose.onNodeWithTag("custom_geosite:telegram").performScrollTo().assertIsOn().performClick()
+        compose.onNodeWithText("Параметры платформы").performScrollTo().assertExists()
+        compose.onNodeWithText("Ошибка проверки").performScrollTo().assertExists()
+        compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+        compose.onNodeWithText("Отмена").performClick()
+        compose.runOnIdle {
+            assertEquals("Новая группа", draft.value.name)
+            assertEquals(true, draft.value.matchAll)
+            assertEquals(RoutingDnsMode.TUNNEL, draft.value.dnsMode)
+            assertEquals(emptySet<String>(), draft.value.ruleSets)
+            assertEquals(1, saved)
+            assertEquals(1, cancelled)
         }
     }
 

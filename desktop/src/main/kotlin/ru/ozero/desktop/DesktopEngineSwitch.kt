@@ -25,9 +25,30 @@ internal class DesktopEngineSwitch(
     private val lock = Any()
     class Cancellation internal constructor(val engineId: String) {
         private val state = AtomicInteger(OPEN)
+        private val callbackLock = Any()
+        private var cancelCallback: (() -> Unit)? = null
         val isCancelled: Boolean get() = state.get() == CANCELLED
-        internal fun cancel(): Boolean = state.compareAndSet(OPEN, CANCELLED)
-        internal fun commit(): Boolean = state.compareAndSet(OPEN, COMMITTED)
+
+        internal fun cancel(): Boolean = synchronized(callbackLock) {
+            if (!state.compareAndSet(OPEN, CANCELLED)) return false
+            cancelCallback?.invoke()
+            cancelCallback = null
+            true
+        }
+
+        internal fun commit(): Boolean = synchronized(callbackLock) { state.compareAndSet(OPEN, COMMITTED) }
+
+        internal fun onCancel(callback: () -> Unit): Boolean = synchronized(callbackLock) {
+            if (state.get() != OPEN) return false
+            cancelCallback = callback
+            true
+        }
+
+        internal fun clearCancelCallback() = synchronized(callbackLock) { cancelCallback = null }
+
+        internal fun <T> whileActive(action: () -> T): T? = synchronized(callbackLock) {
+            if (state.get() == OPEN) action() else null
+        }
 
         private companion object {
             const val OPEN = 0

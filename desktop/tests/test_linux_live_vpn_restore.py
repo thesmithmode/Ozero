@@ -125,7 +125,7 @@ class LiveVpnRestoreTest(unittest.TestCase):
             mock.patch.object(helper.subprocess, "run") as run,
             self.assertRaisesRegex(helper.HelperError, "changed before handover"),
         ):
-            helper.disconnect_network_manager_vpn(UUID, "tun0")
+            helper.disconnect_network_manager_vpn(UUID, "tun0", "vpn")
         run.assert_not_called()
 
     def test_restore_refuses_unrelated_link_at_the_old_device_name(self):
@@ -142,6 +142,7 @@ class LiveVpnRestoreTest(unittest.TestCase):
         state = {"handoffConnections": [CONNECTION.copy()]}
         with (
             mock.patch.object(helper, "active_network_manager_vpns", return_value=[(UUID, "vpn", "tun7")]),
+            mock.patch.object(helper, "describe_tunnel_device", return_value=("main", "tun7", None)),
             mock.patch.object(helper.subprocess, "run") as run,
             mock.patch.object(helper, "write_state") as write_state,
         ):
@@ -156,12 +157,36 @@ class LiveVpnRestoreTest(unittest.TestCase):
         with (
             mock.patch.object(helper.os.path, "exists", return_value=False),
             mock.patch.object(helper, "active_network_manager_vpns", side_effect=[[], [(UUID, "vpn", "tun7")]]),
+            mock.patch.object(helper, "describe_tunnel_device", return_value=("main", "tun7", None)),
             mock.patch.object(helper.subprocess, "run", return_value=response) as run,
             mock.patch.object(helper, "write_state"),
         ):
             helper.restore_network_manager_vpns(state)
         self.assertEqual([helper.NMCLI_PATH, "connection", "up", "uuid", UUID], run.call_args.args[0])
         self.assertEqual([], state["handoffConnections"])
+
+    def test_physical_parent_requires_verified_tunnel_on_restore(self):
+        active = [(UUID, "vpn", "wlan0")]
+        for confirmed in (False, True):
+            state = {"handoffConnections": [CONNECTION.copy()]}
+            match = (UUID, "vpn", "tun0") if confirmed else None
+            with (
+                self.subTest(confirmed=confirmed),
+                mock.patch.object(helper, "active_network_manager_vpns", return_value=active),
+                mock.patch.object(helper, "describe_tunnel_device", return_value=None),
+                mock.patch.object(helper, "network_manager_vpn_by_address", return_value=match) as lookup,
+                mock.patch.object(helper, "write_state") as write,
+            ):
+                if confirmed:
+                    helper.restore_network_manager_vpns(state)
+                    self.assertEqual([], state["handoffConnections"])
+                    write.assert_called_once()
+                else:
+                    with self.assertRaisesRegex(helper.HelperError, "device could not be verified"):
+                        helper.restore_network_manager_vpns(state)
+                    self.assertEqual([CONNECTION], state["handoffConnections"])
+                    write.assert_not_called()
+                lookup.assert_called_once_with("tun0", active)
 
     def test_changed_type_or_duplicate_uuid_is_rejected(self):
         for active in ([(UUID, "wireguard", "wg0")], [(UUID, "vpn", "tun0"), (UUID, "vpn", "tun7")]):

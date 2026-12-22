@@ -15,6 +15,33 @@ import org.junit.jupiter.api.io.TempDir
 
 class GfVpnIpv4StartupTest {
     @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `dual stack startup dials resolved addresses and retains TLS hostname`(@TempDir temp: Path) {
+        val attempts = mutableListOf<Pair<String, String>>()
+        val engine = GfVpnV2Engine(
+            binaries = { Path.of("/bin/true") },
+            workingRoot = temp,
+            latencyProbe = GfVpnLatencyProbe { 1L },
+            maxAttempts = 2,
+            ipv4Hosts = mapOf("one.example" to listOf("192.0.2.1", "2001:db8::1")),
+            ipv6Enabled = true,
+            processStarter = { builder ->
+                val config = JSONObject(Files.readString(Path.of(builder.command().last())))
+                val outbound = config.getJSONArray("outbounds").getJSONObject(0)
+                val address = outbound.getJSONObject("settings").getJSONArray("vnext").getJSONObject(0)
+                    .getString("address")
+                val name = outbound.getJSONObject("streamSettings").getJSONObject("tlsSettings").getString("serverName")
+                attempts += address to name
+                throw IOException("failed")
+            },
+        )
+        val link = "vless://b831381d-6324-4d53-ad4f-8cda48b30811@one.example:443?type=tcp&security=tls"
+        assertThrows(IllegalStateException::class.java) { engine.start(GfVpnV2Engine.configJson(listOf(link))) }
+        assertEquals(listOf("192.0.2.1" to "one.example", "2001:db8::1" to "one.example"), attempts)
+        assertTrue(Files.list(temp).use { it.findAny().isEmpty })
+    }
+
+    @Test
     fun `non IPv4 endpoints are rejected before startup`(@TempDir temp: Path) {
         for (address in listOf("2001:db8::1", "edge.example", "192.0.2.01", "256.0.0.1")) {
             assertThrows(IllegalArgumentException::class.java) {

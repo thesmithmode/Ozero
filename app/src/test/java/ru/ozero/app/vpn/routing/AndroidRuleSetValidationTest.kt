@@ -251,6 +251,41 @@ class AndroidRuleSetValidationTest {
         assertFalse(isUnlinkedEntry(unresolved))
     }
 
+    @Test
+    fun `prefix and address boundaries are validated for both address families`() {
+        val valid = listOf(
+            itemPayload(22, octets(1, 4, 192, 0, 2, 1, 0)),
+            itemPayload(22, octets(1, 4, 192, 0, 2, 1, 32)),
+            itemPayload(22, octets(1, 16) + ByteArray(16) + octets(128)),
+            itemPayload(5, octets(1, 0, 0, 0, 0, 0, 0, 0, 1, 4, 1, 2, 3, 4, 4, 1, 2, 3, 4)),
+        )
+        for ((index, payload) in valid.withIndex()) {
+            file.writeBytes(testRuleSetBytes(4, payload))
+            assertTrue(isValidRuleSet(file), "valid case=$index")
+        }
+        val invalid = listOf(
+            itemPayload(22, octets(1, 4, 192, 0, 2, 1, 33)),
+            itemPayload(22, octets(1, 16) + ByteArray(16) + octets(129)),
+            itemPayload(22, octets(1, 0)),
+            itemPayload(5, octets(1, 0, 0, 0, 0, 0, 0, 0, 1, 4, 1, 2, 3, 5, 4, 1, 2, 3, 4)),
+        )
+        for ((index, payload) in invalid.withIndex()) {
+            file.writeBytes(testRuleSetBytes(4, payload))
+            assertFalse(isValidRuleSet(file), "invalid case=$index")
+        }
+    }
+
+    @Test
+    fun `short files and a root path cannot be cache entries`() {
+        assertFalse(isUnlinkedEntry(directory.toPath().root.toFile()))
+        val cache = RuleSetValidationCache()
+        for (size in 0..7) {
+            file.writeBytes(ByteArray(size))
+            assertFalse(isValidRuleSet(file), "size=$size")
+            assertFalse(cache.isValid(file), "size=$size")
+        }
+    }
+
     private fun itemPayload(item: Int, data: ByteArray): ByteArray = octets(1, 0, item) + data + octets(255, 0)
 
     private fun matcher(leaves: List<Long>, bitmap: List<Long>, labels: ByteArray): ByteArray =

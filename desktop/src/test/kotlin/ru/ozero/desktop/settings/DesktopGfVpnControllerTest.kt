@@ -45,13 +45,31 @@ class DesktopGfVpnControllerTest {
         ),
         probe = GfVpnLatencyProbe { node ->
             when (node.host) {
-                "fast.example" -> 10L
-                "slow.example" -> 90L
+                "192.0.2.1" -> 10L
+                "192.0.2.2" -> 90L
                 else -> null
             }
         },
         runtime = { runtime(os) },
         clock = { 7L },
+        resolveIpv4 = { hosts ->
+            hosts.mapNotNull { host ->
+                when (host) {
+                    "fast.example" -> host to listOf("192.0.2.1")
+                    "slow.example" -> host to listOf("192.0.2.2")
+                    else -> null
+                }
+            }.toMap()
+        },
+        resolveDual = { hosts ->
+            hosts.mapNotNull { host ->
+                when (host) {
+                    "fast.example" -> host to listOf("192.0.2.1", "2001:db8::1")
+                    "slow.example" -> host to listOf("192.0.2.2", "2001:db8::2")
+                    else -> null
+                }
+            }.toMap()
+        },
     )
 
     @Test
@@ -142,7 +160,7 @@ class DesktopGfVpnControllerTest {
             val config = JSONObject(plan.configJson)
             assertEquals("country:NL", config.getString("selection"))
             assertEquals(2, config.getJSONArray("links").length())
-            assertEquals(listOf("slow.example"), plan.upstreamHosts)
+            assertEquals(listOf("192.0.2.2", "2001:db8::2"), plan.upstreamHosts)
         }
     }
 
@@ -153,10 +171,18 @@ class DesktopGfVpnControllerTest {
         assertTrue(controller.validateStart(settings).isSuccess)
         val plan = controller.prepareStart(settings).getOrThrow()
         plan.engine.use {
-            assertEquals(listOf("fast.example"), plan.upstreamHosts)
+            assertEquals(listOf("192.0.2.1", "2001:db8::1"), plan.upstreamHosts)
             assertEquals(1, JSONObject(plan.configJson).getJSONArray("links").length())
         }
         assertEquals(GfVpnV2Settings(), controller.load().getOrThrow())
+    }
+
+    @Test
+    fun prepareStartInIpv4ModeUsesOnlyResolvedIpv4Addresses() {
+        val plan = controller().prepareStart(GfVpnV2Settings(manualLinks = fast), ipv6Enabled = false).getOrThrow()
+        plan.engine.use {
+            assertEquals(listOf("192.0.2.1"), plan.upstreamHosts)
+        }
     }
 
     @Test

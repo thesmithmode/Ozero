@@ -28,7 +28,7 @@ internal class DesktopAutoConnectCoordinator(
 ) : AutoCloseable {
     sealed interface Result {
         data class Connected(val engineId: String) : Result
-        data class Exhausted(val lastFailure: String) : Result
+        data class Exhausted(val lastFailure: String, val cleanupComplete: Boolean = false) : Result
         data class Blocked(val engineId: String, val message: String) : Result
         data object AlreadyRunning : Result
         data object Cancelled : Result
@@ -147,7 +147,7 @@ internal class DesktopAutoConnectCoordinator(
                 is EngineDecision.Retry -> lastFailure = decision.failureMessage
             }
         }
-        return Result.Exhausted(lastFailure)
+        return Result.Exhausted(lastFailure, cleanupComplete = true)
     }
 
     private fun attemptEngine(
@@ -259,7 +259,7 @@ internal class DesktopAutoConnectCoordinator(
             return EngineDecision.Finished(Result.Blocked(engineId, failure.message))
         }
         if (!allowFallback || isLastCandidate) {
-            return EngineDecision.Finished(Result.Exhausted(failure.message))
+            return EngineDecision.Finished(Result.Exhausted(failure.message, cleanupComplete = true))
         }
         return EngineDecision.Retry(failure.message)
     }

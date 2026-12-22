@@ -34,7 +34,7 @@ internal class UrnetworkDesktopHostAdapter(
     },
     private val tunnelFactory: UrnetworkTunnelFactory = UrnetworkTunnelFactory(::openPlatformTunnel),
     private val routePlanFactory: (String, Boolean) -> RoutePlan = ::createRoutePlan,
-    private val endpointResolver: (String) -> List<String> = secureEndpointResolver(),
+    private val endpointResolver: ((String) -> List<String>)? = null,
 ) {
     fun start(termsAccepted: Boolean): UrnetworkDesktopSdkSession {
         require(termsAccepted) { "URnetwork terms must be accepted before connecting" }
@@ -95,7 +95,7 @@ internal class UrnetworkDesktopHostAdapter(
             tunnel = activeTunnel
             val metadata = createEgressMetadata(
                 activeTunnel.name,
-                resolveControlPlaneEndpoints(ipv6Enabled, endpointResolver),
+                resolveControlPlaneEndpoints(ipv6Enabled, endpointResolver ?: secureEndpointResolver(ipv6Enabled)),
                 (tunLease as? LinuxHelperLease)?.leaseId,
             )
             val preparedTunLease = tunLease
@@ -151,7 +151,9 @@ internal class UrnetworkDesktopHostAdapter(
         )
 
         internal fun secureEndpointResolver(
-            lookup: (String) -> Array<java.net.InetAddress> = DnsOverHttpsUpstreamResolver()::lookup,
+            ipv6Enabled: Boolean = true,
+            lookup: (String) -> Array<java.net.InetAddress> = DnsOverHttpsUpstreamResolver(ipv4Only = !ipv6Enabled)
+                .asOkHttpDns(ipv6Enabled).let { dns -> { host: String -> dns.lookup(host).toTypedArray() } },
         ): (String) -> List<String> = { hostname ->
             if (isNumericIpLiteral(hostname)) {
                 listOf(RouteInputs.ip(hostname).literal)

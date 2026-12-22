@@ -31,7 +31,7 @@ def validate_route_network_state(
                     "type": handover_connection[1],
                     "device": device,
                 })
-                disconnect_network_manager_vpn(connection_uuid, device)
+                disconnect_network_manager_vpn(connection_uuid, device, handover_connection[1])
             except HelperError:
                 raise RouteConflictError(
                     "The recognized NetworkManager VPN could not be handed over",
@@ -340,19 +340,18 @@ def karing_executable_verified(owner, proc_root="/proc"):
     try:
         target = os.readlink(executable)
         identity = os.stat(executable)
-        return (os.path.isabs(target) and os.path.basename(target).lower() == name.lower()
+        if not (os.path.isabs(target) and os.path.basename(target).lower() == name.lower()
                 and stat.S_ISREG(identity.st_mode) and bool(identity.st_mode & 0o111)
-                and not identity.st_mode & 0o022 and identity.st_uid in {0, uid}
-                and proc_start_ticks(pid, proc_root) == start_ticks)
+                and not identity.st_mode & 0o022):
+            return False
+        if identity.st_uid == 65534:
+            if not karing_packaged_executable_matches(executable, target, identity):
+                return False
+        elif identity.st_uid not in {0, uid}:
+            return False
+        return proc_start_ticks(pid, proc_root) == start_ticks
     except OSError:
         return False
-
-
-def find_tunnel_fd_owner(interface_name, proc_root="/proc"):
-    owners = list(itertools.islice(tunnel_fd_owners(interface_name, proc_root), 2))
-    if len(owners) > 1:
-        raise HelperError("The tunnel owner is ambiguous")
-    return (owners[0][1], owners[0][2]) if len(owners) == 1 else None
 
 
 def tunnel_fd_is_device(path):

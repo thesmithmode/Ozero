@@ -44,11 +44,16 @@ internal fun policyTakeoverOwner(
     return if (verified || retained) "policy:${session.engineId}" else null
 }
 
-internal data class DesktopTakeoverBaseline(
+internal class DesktopTakeoverBaseline(
     val owner: String,
     val session: PolicySession?,
     val routes: Set<DesktopVpnRouteOwner>,
 )
+
+internal fun isCurrentTakeoverGeneration(
+    expected: DesktopTakeoverBaseline?,
+    current: DesktopTakeoverBaseline?,
+): Boolean = expected === current
 
 internal fun takeoverOwner(
     verifiedOwner: String?,
@@ -81,15 +86,20 @@ internal fun DesktopAppState.DesktopVpnTakeoverEffect() {
     SideEffect { verifiedSession = stableSession.takeIf { policyOwner != null } }
     val owner = takeoverOwner(verifiedOwner, policyOwner)
     val ownerSession = stableSession.takeIf { policyOwner != null && owner == policyOwner }
+    val baseline = takeoverBaseline.get()
     val currentOwner by rememberUpdatedState(owner)
-    LaunchedEffect(owner, ownerSession) {
+    LaunchedEffect(owner, ownerSession, baseline) {
         if (owner == null) return@LaunchedEffect
         val monitor = DesktopVpnTakeoverMonitor(
             snapshot = { runInterruptible(Dispatchers.IO) { DesktopVpnRoutes.snapshot() } },
             pause = { delay(2_000) },
-            isCurrentOwner = { currentOwner == owner && isCurrentTakeoverOwner(owner, ownerSession) },
+            isCurrentOwner = {
+                currentOwner == owner &&
+                    isCurrentTakeoverGeneration(baseline, takeoverBaseline.get()) &&
+                    isCurrentTakeoverOwner(owner, ownerSession)
+            },
             onTakeover = { yieldToExternalVpn(owner, ownerSession) },
-            baseline = takeoverBaseline.get()?.takeIf { it.owner == owner && it.session === ownerSession }?.routes,
+            baseline = baseline?.takeIf { it.owner == owner && it.session === ownerSession }?.routes,
         )
         monitor.onNetworkChange()
         DesktopVpnNetworkChanges.events().collect {

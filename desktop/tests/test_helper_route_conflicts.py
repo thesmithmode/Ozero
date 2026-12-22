@@ -236,7 +236,7 @@ class HelperRouteConflictTest(unittest.TestCase):
                 return [] if connected else [VPN_RULE]
             return []
 
-        def disconnect(_uuid, _device):
+        def disconnect(_uuid, _device, _type):
             nonlocal connected
             connected = True
 

@@ -34,16 +34,19 @@ class SingboxPolicyDnsOwnershipTest {
         matchAll = all,
     )
 
-    private fun build(groups: List<RoutingGroup>, ipv6: Boolean = true): JSONObject = withRoutingHost("Linux") {
+    private fun build(groups: List<RoutingGroup>, ipv6: Boolean = true): JSONObject =
         JSONObject(
             SingboxPolicyTunConfig.build(
-                RoutingConfig(groups, finalAction = RoutingGroupAction.Direct, privateDirect = false,
-                    dnsProvider = DnsProvider.CLOUDFLARE),
+                RoutingConfig(
+                    groups,
+                    finalAction = RoutingGroupAction.Direct,
+                    privateDirect = false,
+                    dnsProvider = DnsProvider.CLOUDFLARE,
+                ),
                 target,
                 ipv6Enabled = ipv6,
             ),
         )
-    }
 
     private fun JSONObject.dnsRules(): List<JSONObject> = getJSONObject("dns").getJSONArray("rules").let { rules ->
         (0 until rules.length()).map(rules::getJSONObject).filter { it.optString("action") == "route" }
@@ -51,10 +54,12 @@ class SingboxPolicyDnsOwnershipTest {
 
     @Test
     fun `tunnel DNS remains protected when another group explicitly selects direct DNS`() = withRoutingHost("Linux") {
-        val root = build(listOf(
-            group("tunnel", RoutingGroupAction.Direct, RoutingDnsMode.TUNNEL),
-            group("direct", RoutingGroupAction.Auto, RoutingDnsMode.DIRECT),
-        ))
+        val root = build(
+            listOf(
+                group("tunnel", RoutingGroupAction.Direct, RoutingDnsMode.TUNNEL),
+                group("direct", RoutingGroupAction.Auto, RoutingDnsMode.DIRECT),
+            ),
+        )
         val dns = root.getJSONObject("dns")
         val servers = dns.getJSONArray("servers")
         assertTrue(dns.getBoolean("reverse_mapping"))
@@ -79,10 +84,12 @@ class SingboxPolicyDnsOwnershipTest {
     @Test
     fun `ambiguous earlier IP conditions prevent later direct DNS even with direct final`() = withRoutingHost("Linux") {
         for (all in listOf(false, true)) {
-            val root = build(listOf(
-                group("mixed", RoutingGroupAction.Auto, mixed = true, all = all),
-                group("later", RoutingGroupAction.Direct),
-            ))
+            val root = build(
+                listOf(
+                    group("mixed", RoutingGroupAction.Auto, mixed = true, all = all),
+                    group("later", RoutingGroupAction.Direct),
+                ),
+            )
             assertEquals(2, root.getJSONObject("dns").getJSONArray("servers").length())
             assertEquals(listOf("ozero-fakeip"), root.dnsRules().map { it.getString("server") })
             assertEquals("direct", root.getJSONObject("route").getString("final"))

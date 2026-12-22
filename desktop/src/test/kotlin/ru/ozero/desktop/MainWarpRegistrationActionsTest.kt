@@ -5,6 +5,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
@@ -22,6 +23,7 @@ import ru.ozero.desktop.engines.warp.DesktopWarpAutoConfig
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.KaringHandover
 
 internal class MainWarpRegistrationActionsTest : MainDesktopActionFixture() {
     private val starts = AtomicInteger()
@@ -57,6 +59,41 @@ internal class MainWarpRegistrationActionsTest : MainDesktopActionFixture() {
             assertNull(warpFirstConnectCancellation.get())
             assertNull(policyRuntime.currentPolicySession)
             assertEquals(0, starts.get())
+        }
+    }
+
+    @Test
+    fun `replacement during first registration does not inherit handover consent`() {
+        val original = DesktopVpnRouteOwner("Karing", "Karing", 7)
+        val replacement = DesktopVpnRouteOwner("Karing", "Karing", 8)
+        val owner = AtomicReference(setOf(original))
+        val snapshots = AtomicInteger()
+        val dispatches = AtomicInteger()
+        configure {
+            owner.set(setOf(replacement))
+            Result.success(offlineWarpIni)
+        }
+        with(desktop) {
+            takeoverRouteSnapshot = {
+                snapshots.incrementAndGet()
+                owner.get()
+            }
+            karingHandover = KaringHandover(
+                linuxPreflight = null,
+                snapshot = { owner.get() },
+                send = {
+                    dispatches.incrementAndGet()
+                    true
+                },
+                windows = { true },
+                windowsOwnerVerified = { true },
+                pause = {},
+            )
+            val result = startDesktopEngineAttempt("WARP", true).get(10, TimeUnit.SECONDS)
+            assertTrue(result is DesktopEngineStartOutcome.Failed)
+            assertEquals(2, snapshots.get())
+            assertEquals(0, dispatches.get())
+            assertEquals(1, starts.get())
         }
     }
 

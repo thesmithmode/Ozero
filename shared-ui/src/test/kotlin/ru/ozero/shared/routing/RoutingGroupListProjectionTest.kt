@@ -1,11 +1,9 @@
-package ru.ozero.desktop.settings
+package ru.ozero.shared.routing
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import ru.ozero.shared.routing.RoutingGroupListProjection
-import ru.ozero.shared.routing.RoutingGroupListVisibility
 import ru.ozero.shared.routingui.RemoteRuleSet
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup

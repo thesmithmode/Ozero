@@ -78,8 +78,11 @@ internal object KaringScheme {
                     .start(),
             )
         },
-        ready = ::linuxExecutableReady,
-        packageReady = { token -> resolveLinuxExecutable(token)?.let { verifiedKaringDeb(it) } == true },
+        ready = KaringLinuxExecutable::linuxExecutableReady,
+        packageReady = { token ->
+            KaringLinuxExecutable.resolveLinuxExecutable(token)
+                ?.let { KaringLinuxExecutable.verifiedKaringDeb(it) } == true
+        },
     )
 
     private fun sendWindows(connect: Boolean): Boolean = windows(
@@ -111,104 +114,10 @@ internal object KaringScheme {
             val handler = queryHandler().trim()
             if (handler != "karing.desktop") return false
             val desktop = readDesktop(handler) ?: return false
-            val lines = desktop.content.lineSequence().map { it.trim() }
-            var inEntry = false
-            var foundEntry = false
-            val fields = mutableMapOf<String, String>()
-            for (line in lines) {
-                if (line.startsWith("[")) {
-                    inEntry = line == "[Desktop Entry]"
-                    if (inEntry && foundEntry) return false
-                    if (inEntry) foundEntry = true
-                } else if (inEntry && !line.startsWith("#") && '=' in line) {
-                    val key = line.substringBefore('=')
-                    if (fields.put(key, line.substringAfter('=')) != null) return false
-                }
-            }
-            if (fields["Type"] != "Application") return false
-            if (fields["Hidden"]?.equals("true", true) == true) return false
-            if (fields["DBusActivatable"]?.equals("true", true) == true) return false
-            val mime = fields["MimeType"]
-            val packageProof = mime == null
-            if (packageProof && desktop.path != "/usr/share/applications/karing.desktop") return false
-            if (mime != null && "x-scheme-handler/karing" !in mime.split(';')) return false
-            val value = fields["Exec"]?.trim() ?: return false
-            // Only a single executable and a URI field code are supported.
-            val match = Regex("""^(?:"([^"\\]+)"|([^\\\s"']+))\s+%[uU]$""").matchEntire(value)
-                ?: return false
-            val token = match.groupValues[1].ifEmpty { match.groupValues[2] }
-            if (token != "karing" && !(token.startsWith("/") && token.substringAfterLast('/') == "karing")) {
-                return false
-            }
-            if (!ready(token) || (packageProof && !packageReady(token))) return false
+            val candidate = KaringLinuxDesktop.candidate(desktop) ?: return false
+            if (!ready(candidate.token) || (candidate.packageProof && !packageReady(candidate.token))) return false
             launch(desktop.path, if (connect) CONNECT else DISCONNECT)
         }.getOrDefault(false)
-    }
-
-    private fun linuxExecutableReady(token: String): Boolean {
-        val executable = resolveLinuxExecutable(token) ?: return false
-        return ProcessHandle.allProcesses().use { processes ->
-            processes.anyMatch { process ->
-                val info = process.info()
-                matchesLinuxProcess(executable, info.user().orElse(null), info.command().orElse(null))
-            }
-        }
-    }
-
-    internal fun matchesLinuxProcess(
-        executable: Path,
-        user: String?,
-        command: String?,
-        currentUser: String = System.getProperty("user.name"),
-    ): Boolean = user == currentUser && command != null &&
-        runCatching { Path.of(command).toRealPath() == executable }.getOrDefault(false)
-
-    internal fun resolveLinuxExecutable(token: String, path: String? = System.getenv("PATH")): Path? {
-        val candidates = if (token.startsWith("/")) {
-            sequenceOf(Path.of(token))
-        } else {
-            path.orEmpty().split(':').asSequence()
-                .filter { it.startsWith("/") }
-                .map { Path.of(it, token) }
-        }
-        return candidates.firstOrNull { Files.isRegularFile(it) && Files.isExecutable(it) }?.toRealPath()
-    }
-
-    internal fun verifiedKaringDeb(
-        executable: Path,
-        regularFile: (Path) -> Boolean = { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) },
-        query: (List<String>) -> String = ::linuxPackageQuery,
-        sha256: (Path) -> String = ::sha256File,
-    ): Boolean {
-        if (executable != Path.of("/opt/karing/karing") ||
-            !regularFile(executable)
-        ) return false
-        val metadata = query(
-            listOf("dpkg-query", "-W", "-f=\${Status}\\n\${Version}\\n\${Architecture}\\n", "karing"),
-        ).lines()
-        if (metadata.take(3) != listOf("install ok installed", "1.2.28+3100", "amd64")) return false
-        val owner = query(listOf("dpkg-query", "-S", executable.toString())).trim()
-        if (owner != "karing: $executable") return false
-        return sha256(executable) == "88f5f71dbd1573e3b288ffaa38b8520c8cfc10091c39513581d83bb49c7f13f6"
-    }
-
-    private fun linuxPackageQuery(command: List<String>): String = BoundedProcessOutput.run(
-        { ProcessBuilder(command).redirectErrorStream(true).start() },
-        3_000,
-        1_024,
-    )
-
-    internal fun sha256File(executable: Path): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        Files.newInputStream(executable).use { input ->
-            val buffer = ByteArray(8192)
-            while (true) {
-                val size = input.read(buffer)
-                if (size < 0) break
-                digest.update(buffer, 0, size)
-            }
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     internal fun readDesktop(
@@ -326,6 +235,117 @@ internal object KaringScheme {
     }.getOrDefault(false)
 }
 
+internal object KaringLinuxDesktop {
+    data class Candidate(val token: String, val packageProof: Boolean)
+
+    fun candidate(desktop: KaringScheme.DesktopEntry): Candidate? {
+        val fields = fields(desktop.content) ?: return null
+        if (fields["Type"] != "Application") return null
+        if (fields["Hidden"]?.equals("true", true) == true) return null
+        if (fields["DBusActivatable"]?.equals("true", true) == true) return null
+        val mime = fields["MimeType"]
+        val packageProof = mime == null
+        if (packageProof && desktop.path != "/usr/share/applications/karing.desktop") return null
+        if (mime != null && "x-scheme-handler/karing" !in mime.split(';')) return null
+        val token = fields["Exec"]?.let(::executable) ?: return null
+        return Candidate(token, packageProof)
+    }
+
+    private fun fields(content: String): Map<String, String>? {
+        var inEntry = false
+        var foundEntry = false
+        val fields = mutableMapOf<String, String>()
+        for (line in content.lineSequence().map { it.trim() }) {
+            if (line.startsWith("[")) {
+                inEntry = line == "[Desktop Entry]"
+                if (inEntry && foundEntry) return null
+                if (inEntry) foundEntry = true
+            } else if (inEntry && !line.startsWith("#") && '=' in line) {
+                val key = line.substringBefore('=')
+                if (fields.put(key, line.substringAfter('=')) != null) return null
+            }
+        }
+        return fields
+    }
+
+    private fun executable(value: String): String? {
+        // Only a single executable and a URI field code are supported.
+        val match = Regex("""^(?:"([^"\\]+)"|([^\\\s"']+))\s+%[uU]$""").matchEntire(value.trim())
+            ?: return null
+        val token = match.groupValues[1].ifEmpty { match.groupValues[2] }
+        return token.takeIf { it == "karing" || (it.startsWith("/") && it.substringAfterLast('/') == "karing") }
+    }
+}
+
+internal object KaringLinuxExecutable {
+    fun linuxExecutableReady(token: String): Boolean {
+        val executable = resolveLinuxExecutable(token) ?: return false
+        return ProcessHandle.allProcesses().use { processes ->
+            processes.anyMatch { process ->
+                val info = process.info()
+                matchesLinuxProcess(executable, info.user().orElse(null), info.command().orElse(null))
+            }
+        }
+    }
+
+    internal fun matchesLinuxProcess(
+        executable: Path,
+        user: String?,
+        command: String?,
+        currentUser: String = System.getProperty("user.name"),
+    ): Boolean = user == currentUser &&
+        command != null &&
+        runCatching { Path.of(command).toRealPath() == executable }.getOrDefault(false)
+
+    internal fun resolveLinuxExecutable(token: String, path: String? = System.getenv("PATH")): Path? {
+        val candidates = if (token.startsWith("/")) {
+            sequenceOf(Path.of(token))
+        } else {
+            path.orEmpty().split(':').asSequence()
+                .filter { it.startsWith("/") }
+                .map { Path.of(it, token) }
+        }
+        return candidates.firstOrNull { Files.isRegularFile(it) && Files.isExecutable(it) }?.toRealPath()
+    }
+
+    internal fun verifiedKaringDeb(
+        executable: Path,
+        regularFile: (Path) -> Boolean = { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) },
+        query: (List<String>) -> String = ::linuxPackageQuery,
+        sha256: (Path) -> String = ::sha256File,
+    ): Boolean {
+        if (executable != Path.of("/opt/karing/karing") || !regularFile(executable)) {
+            return false
+        }
+        val metadata = query(
+            listOf("dpkg-query", "-W", "-f=\${Status}\\n\${Version}\\n\${Architecture}\\n", "karing"),
+        ).lines()
+        if (metadata.take(3) != listOf("install ok installed", "1.2.28+3100", "amd64")) return false
+        val owner = query(listOf("dpkg-query", "-S", executable.toString())).trim()
+        if (owner != "karing: $executable") return false
+        return sha256(executable) == "88f5f71dbd1573e3b288ffaa38b8520c8cfc10091c39513581d83bb49c7f13f6"
+    }
+
+    private fun linuxPackageQuery(command: List<String>): String = BoundedProcessOutput.run(
+        { ProcessBuilder(command).redirectErrorStream(true).start() },
+        3_000,
+        1_024,
+    )
+
+    internal fun sha256File(executable: Path): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        Files.newInputStream(executable).use { input ->
+            val buffer = ByteArray(8192)
+            while (true) {
+                val size = input.read(buffer)
+                if (size < 0) break
+                digest.update(buffer, 0, size)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+}
+
 internal enum class KaringRestoreResult { SKIPPED, RESTORED, FAILED }
 
 internal class KaringCancellationRegistry {
@@ -395,10 +415,19 @@ internal class KaringHandover(
         onStarting: () -> Unit = {},
         onHandoverReleased: () -> Unit = {},
         validateBeforeHandover: () -> String? = { null },
+        expectedRoute: DesktopVpnRouteOwner? = null,
         start: suspend () -> DesktopEngineStartOutcome,
     ): DesktopEngineStartOutcome {
         startGuard(isCancelled)?.let { return it }
-        val preflight = preparePreflight(consent, systemVpn, isCancelled)
+        var preflightObserved = false
+        var preflightOwner: DesktopVpnRouteOwner? = null
+        val preflight = preparePreflight(consent, systemVpn, isCancelled) {
+            preflightObserved = true
+            preflightOwner = it
+        }
+        if (expectedRoute != null && (!preflightObserved || preflightOwner != expectedRoute)) {
+            return DesktopEngineStartOutcome.Failed(true, "VPN изменился во время подготовки подключения.")
+        }
         val initial = preflight ?: run {
             onStarting()
             if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
@@ -410,7 +439,8 @@ internal class KaringHandover(
         validateBeforeHandover()?.let { return DesktopEngineStartOutcome.Failed(true, it) }
         if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
         return performHandover(
-            failure, isCancelled, onRestoreFailed, onStarting, onHandoverReleased, validateBeforeHandover, start,
+            failure, preflightObserved, preflightOwner, isCancelled, onRestoreFailed, onStarting,
+            onHandoverReleased, validateBeforeHandover, start,
         )
     }
 
@@ -434,6 +464,7 @@ internal class KaringHandover(
         consent: Boolean,
         systemVpn: Boolean,
         isCancelled: () -> Boolean,
+        onObserved: (DesktopVpnRouteOwner?) -> Unit,
     ): DesktopEngineStartOutcome? {
         val shouldInspectLinux = consent && systemVpn && !windows()
         val verifiedLinuxRoute = if (shouldInspectLinux && linuxPreflight != null) {
@@ -441,6 +472,7 @@ internal class KaringHandover(
                 withContext(Dispatchers.IO) {
                     val localRoutes = snapshot()
                         ?: throw IllegalStateException("Local VPN routes are unavailable")
+                    onObserved(localRoutes.singleOrNull())
                     if (localRoutes.isEmpty()) null else linuxPreflight.invoke()
                 }
             } catch (cancelled: CancellationException) {
@@ -454,7 +486,7 @@ internal class KaringHandover(
         if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
         return if (consent && systemVpn) {
             val route = if (windows()) {
-                routes()?.singleOrNull()?.takeIf { isVerifiedKaring(it) }
+                routes()?.singleOrNull().also(onObserved)?.takeIf { isVerifiedKaring(it) }
             } else {
                 verifiedLinuxRoute
             }
@@ -476,19 +508,24 @@ internal class KaringHandover(
 
     private suspend fun validateConflict(
         failure: DesktopEngineStartOutcome.Failed,
+        preflightObserved: Boolean,
+        preflightOwner: DesktopVpnRouteOwner?,
     ): DesktopEngineStartOutcome.Failed? {
-        val route = routes()?.singleOrNull() ?: return failure
-        if (!route.interfaceName.equals(failure.conflictInterface, true)) return failure
-        if (windows() && !isVerifiedKaring(route)) return failure
-        if (!windows() && linuxPreflight != null) {
-            val verified = try {
+        val verified = if (!windows() && linuxPreflight != null) {
+            try {
                 withContext(Dispatchers.IO) { linuxPreflight.invoke() }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 return preflightFailure(failure)
             }
-            if (!route.interfaceName.equals(verified?.interfaceName, true)) return failure
+        } else null
+        if (windows() && (preflightOwner == null || !isVerifiedKaring(preflightOwner))) return failure
+        val route = routes()?.singleOrNull() ?: return failure
+        if (!route.interfaceName.equals(failure.conflictInterface, true)) return failure
+        if (preflightObserved && route != preflightOwner) return failure
+        if (!windows() && linuxPreflight != null && !route.interfaceName.equals(verified?.interfaceName, true)) {
+            return failure
         }
         return null
     }
@@ -501,6 +538,8 @@ internal class KaringHandover(
 
     private suspend fun performHandover(
         failure: DesktopEngineStartOutcome.Failed,
+        preflightObserved: Boolean,
+        preflightOwner: DesktopVpnRouteOwner?,
         isCancelled: () -> Boolean,
         onRestoreFailed: () -> Unit,
         onStarting: () -> Unit,
@@ -517,7 +556,7 @@ internal class KaringHandover(
             // Verify on the dispatch thread after acquiring ownership. The IO queue can
             // otherwise delay a previously verified disconnect until the owner changes.
             val invalid = withContext(Dispatchers.IO) {
-                val changed = validateConflict(failure)
+                val changed = validateConflict(failure, preflightObserved, preflightOwner)
                 if (changed == null && !isCancelled() && job.isActive) {
                     withContext(NonCancellable) {
                         if (!isCancelled() && job.isActive) progress.dispatched = send(false)
@@ -727,6 +766,7 @@ internal suspend fun startWithKaringHandover(
     handover: KaringHandover = defaultKaringHandover,
     onHandoverReleased: () -> Unit = {},
     validateBeforeHandover: () -> String? = { null },
+    expectedRoute: DesktopVpnRouteOwner? = null,
     start: suspend () -> DesktopEngineStartOutcome,
 ): DesktopEngineStartOutcome {
     val attempt = KaringCancellationRegistry.Attempt(engineId)
@@ -740,6 +780,7 @@ internal suspend fun startWithKaringHandover(
             onStarting = { karingCancellation.release(attempt) },
             onHandoverReleased = onHandoverReleased,
             validateBeforeHandover = validateBeforeHandover,
+            expectedRoute = expectedRoute,
             start = start,
         )
     } finally {

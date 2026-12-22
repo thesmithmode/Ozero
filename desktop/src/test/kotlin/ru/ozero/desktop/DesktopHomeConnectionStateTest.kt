@@ -262,12 +262,20 @@ class DesktopHomeConnectionStateTest {
         assertEquals(DesktopPowerDiscState.Connected, connected.powerDiscState())
         assertEquals(DesktopPowerDiscState.Connecting, connecting.powerDiscState())
         assertEquals(
-            DesktopPowerDiscState.Connecting,
+            DesktopPowerDiscState.Off,
             singbox(DesktopVpnController.State.STOPPING).powerDiscState(),
         )
         assertEquals(
-            DesktopPowerDiscState.Connecting,
+            DesktopPowerDiscState.Off,
             singbox(DesktopVpnController.State.STOPPED, disconnecting = true).powerDiscState(),
+        )
+        assertEquals(
+            DesktopPowerDiscState.Off,
+            DesktopVpnController.State.STOPPING.toDesktopPowerDiscState(operationPending = true),
+        )
+        assertEquals(
+            DesktopPowerDiscState.Off,
+            DesktopVpnController.State.VERIFIED.toDesktopPowerDiscState(disconnecting = true),
         )
         assertEquals(DesktopPowerDiscState.Off, singbox(DesktopVpnController.State.STOPPED).powerDiscState())
         assertEquals("Проверка подключения…", connectionStatusText(checking))

@@ -454,6 +454,14 @@ def recognize_vpn_handover(device, owner):
             return None, None, None, "unavailable"
         if systemd_vpn is not None:
             return "systemd-wg-quick", systemd_vpn, None, "confirmed"
+    try:
+        network_manager_vpn = network_manager_vpn_by_address(device, active)
+    except MissingHelperDependency:
+        return None, None, None, "dependency_missing"
+    except HelperError:
+        return None, None, None, "unavailable"
+    if network_manager_vpn is not None:
+        return "network-manager", network_manager_vpn, None, "confirmed"
     return None, None, None, "unsupported"
 
 
@@ -508,3 +516,109 @@ def describe_fakeip_address_conflict(interface_name):
         if conflict is not None:
             return conflict
     return None
+
+
+def find_tunnel_fd_owner(interface_name, proc_root="/proc"):
+    owners = list(itertools.islice(tunnel_fd_owners(interface_name, proc_root), 2))
+    if len(owners) > 1:
+        raise HelperError("The tunnel owner is ambiguous")
+    return (owners[0][1], owners[0][2]) if len(owners) == 1 else None
+
+
+def karing_packaged_executable_matches(executable, target, identity):
+    # Karing 1.2.28+3100 official amd64 package uses nobody-owned executables.
+    known = {
+        "/opt/karing/karing": (24640, "88f5f71dbd1573e3b288ffaa38b8520c8cfc10091c39513581d83bb49c7f13f6"),
+        "/opt/karing/karingService": (73728248, "d3943acf7684995c9f4655c396fb5cc0c98e0c985d23cba8b054a7b0be185e12"),
+    }
+    expected = known.get(target)
+    if expected is None or identity.st_size != expected[0]:
+        return False
+    with open(executable, "rb") as source:
+        opened = os.fstat(source.fileno())
+        if (opened.st_dev, opened.st_ino, opened.st_mode, opened.st_uid, opened.st_size) != (
+            identity.st_dev, identity.st_ino, identity.st_mode, identity.st_uid, identity.st_size
+        ):
+            return False
+        digest = hashlib.sha256()
+        remaining = expected[0]
+        while remaining:
+            chunk = source.read(min(remaining, 1024 * 1024))
+            if not chunk:
+                return False
+            digest.update(chunk)
+            remaining -= len(chunk)
+        after = os.fstat(source.fileno())
+        current = os.stat(executable)
+        return (not source.read(1) and digest.hexdigest() == expected[1]
+                and (after.st_dev, after.st_ino, after.st_mode, after.st_uid, after.st_size,
+                     after.st_mtime_ns, after.st_ctime_ns)
+                == (opened.st_dev, opened.st_ino, opened.st_mode, opened.st_uid, opened.st_size,
+                    opened.st_mtime_ns, opened.st_ctime_ns)
+                and os.readlink(executable) == target
+                and (current.st_dev, current.st_ino) == (opened.st_dev, opened.st_ino))
+
+
+def network_manager_vpn_by_address(device, active):
+    # A generic VPN may expose its physical parent as DEVICE. Only its active
+    # IP configuration can associate that profile with the actual tunnel.
+    if not any(row[1] == "vpn" for row in active):
+        return None
+    tunnel = describe_tunnel_device("main", device)
+    if tunnel is None:
+        return None
+    owner = tunnel[2]
+    if owner == "openvpn uid=0" and openvpn_unit_for_device(device) is not None:
+        return None
+    if owner == "wireguard" and wgquick_unit_for_device(device) is not None:
+        return None
+    interfaces = query_ip_json(["address", "show"])
+    if not isinstance(interfaces, list):
+        raise HelperError("Tunnel addresses could not be inspected")
+    addresses = {}
+    for interface in interfaces:
+        if not isinstance(interface, dict) or not isinstance(interface.get("ifname"), str):
+            raise HelperError("Tunnel addresses could not be inspected")
+        entries = interface.get("addr_info")
+        if not isinstance(entries, list):
+            raise HelperError("Tunnel addresses could not be inspected")
+        for entry in entries:
+            try:
+                address = ipaddress.ip_address(entry["local"])
+            except (KeyError, TypeError, ValueError):
+                raise HelperError("Tunnel addresses could not be inspected") from None
+            addresses.setdefault(address, set()).add(interface["ifname"])
+    matches = []
+    for row in active:
+        if row[1] != "vpn":
+            continue
+        try:
+            result = subprocess.run(
+                [NMCLI_PATH, "--escape", "no", "--get-values", "IP4.ADDRESS,IP6.ADDRESS",
+                 "connection", "show", "--active", "uuid", row[0]],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                timeout=IP_TIMEOUT_SECONDS, check=False, close_fds=True,
+                env=SAFE_ENVIRONMENT, shell=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            raise HelperError("NetworkManager VPN addresses could not be inspected") from None
+        if result.returncode != 0 or len(result.stdout) > MAX_IP_OUTPUT_BYTES or len(result.stderr) > MAX_IP_OUTPUT_BYTES:
+            raise HelperError("NetworkManager VPN addresses could not be inspected")
+        try:
+            values = result.stdout.decode("utf-8", "strict").replace(",", " ").split()
+            vpn_addresses = {ipaddress.ip_interface(value).ip for value in values}
+        except (UnicodeDecodeError, ValueError):
+            raise HelperError("NetworkManager VPN addresses could not be inspected") from None
+        usable = {address for address in vpn_addresses if not (address.is_link_local or address.is_loopback or address.is_unspecified)}
+        if not usable or any(len(addresses.get(address, set())) != 1 for address in usable):
+            return None
+        if any(device in addresses.get(address, set()) for address in usable):
+            if any(addresses.get(address) != {device} for address in usable):
+                return None
+            matches.append(row)
+    if len(matches) != 1 or sum(row[0] == matches[0][0] for row in active) != 1:
+        return None
+    active_path = network_manager_active_path(matches[0][0])
+    if active_path is None or not nm_openvpn_owner_matches(device, active_path):
+        return None
+    return matches[0][0], matches[0][1], device

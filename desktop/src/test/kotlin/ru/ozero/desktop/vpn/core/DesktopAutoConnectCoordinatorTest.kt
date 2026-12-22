@@ -292,7 +292,7 @@ class DesktopAutoConnectCoordinatorTest {
             ).join()
 
             assertEquals(listOf("SINGBOX"), attempted)
-            assertEquals(DesktopAutoConnectCoordinator.Result.Exhausted("profile failed"), result)
+            assertEquals(DesktopAutoConnectCoordinator.Result.Exhausted("profile failed", true), result)
         } finally {
             coordinator.close()
         }

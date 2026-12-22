@@ -113,7 +113,7 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
             assertEquals(DesktopEngineStartOutcome.Failed(true, "Не удалось запустить FPTN."), result)
             assertEquals(
                 listOf(
-                    "observe:0", "verify", "observe:1", "verify", "disconnect", "observe:2", "observe:3",
+                    "observe:0", "verify", "verify", "observe:1", "disconnect", "observe:2", "observe:3",
                     "observe:4", "observe:5", "start", "observe:6", "connect", "observe:7", "verify",
                 ),
                 events.toList(),

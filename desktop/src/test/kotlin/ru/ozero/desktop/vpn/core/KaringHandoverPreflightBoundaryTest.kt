@@ -81,6 +81,43 @@ class KaringHandoverPreflightBoundaryTest {
     }
 
     @Test
+    fun `replacement on the same interface during final verification is not disconnected`() = runBlocking {
+        val initial = route.copy(interfaceIndex = 7)
+        val replacement = route.copy(interfaceIndex = 8)
+        var current = initial
+        var verifications = 0
+        val handover = KaringHandover(
+            linuxPreflight = {
+                if (++verifications == 2) current = replacement
+                route
+            },
+            snapshot = { setOf(current) },
+            send = { error("Unexpected command") },
+            windows = { false },
+        )
+        val result = handover.start(true, true) { error("Unexpected startup") }
+        assertEquals("tun0", (result as DesktopEngineStartOutcome.Failed).conflictInterface)
+        assertEquals(2, verifications)
+    }
+
+    @Test
+    fun `replacement between registration and preflight is not disconnected`() = runBlocking {
+        val initial = route.copy(interfaceIndex = 7)
+        val replacement = route.copy(interfaceIndex = 8)
+        val handover = KaringHandover(
+            linuxPreflight = { route },
+            snapshot = { setOf(replacement) },
+            send = { error("Unexpected command") },
+            windows = { false },
+        )
+        val result = handover.start(true, true, expectedRoute = initial) { error("Unexpected startup") }
+        assertEquals(
+            "VPN изменился во время подготовки подключения.",
+            (result as DesktopEngineStartOutcome.Failed).message,
+        )
+    }
+
+    @Test
     fun `cancellation during final owner verification never dispatches and releases ownership`() = runBlocking {
         var verifications = 0
         var cancelled = false

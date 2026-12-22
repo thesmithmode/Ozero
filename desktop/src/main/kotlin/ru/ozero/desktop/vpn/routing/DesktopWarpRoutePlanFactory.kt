@@ -23,8 +23,7 @@ object DesktopWarpRoutePlanFactory {
     ): DesktopWarpRoutePlan {
         require(!egressOnly || !bypassLan) { "WARP egress targets cannot own LAN routing policy" }
         val (peerHost, peerPort) = parseEndpoint(config.peerEndpoint)
-        val bypassRoutes = UpstreamBypassResolver().resolve(listOf(peerHost))
-            .filter { ipv6Enabled || ':' !in it }
+        val bypassRoutes = resolvePeer(peerHost, ipv6Enabled)
         require(bypassRoutes.isNotEmpty()) { "The WARP peer endpoint did not resolve." }
         val resolvedPeer = bypassRoutes.first().substringBeforeLast('/')
         val endpointHost = if (resolvedPeer.contains(':')) "[$resolvedPeer]" else resolvedPeer
@@ -108,6 +107,12 @@ object DesktopWarpRoutePlanFactory {
             ipv6Enabled,
         )
 
+    internal fun resolvePeer(
+        host: String,
+        ipv6Enabled: Boolean,
+        resolver: UpstreamBypassResolver = UpstreamBypassResolver(),
+    ): List<String> = resolver.resolve(listOf(host), ipv6Enabled)
+
     private fun routedAddresses(
         config: WarpConfig,
         routes: List<String>,
@@ -129,7 +134,7 @@ object DesktopWarpRoutePlanFactory {
         }
     }
 
-    private fun parseEndpoint(value: String): Pair<String, Int> {
+    internal fun parseEndpoint(value: String): Pair<String, Int> {
         require(value.isNotBlank() && value == value.trim()) { "The WARP peer endpoint is invalid." }
         val host: String
         val portText: String

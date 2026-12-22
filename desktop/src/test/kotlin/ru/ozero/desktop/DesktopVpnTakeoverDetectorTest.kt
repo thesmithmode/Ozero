@@ -15,12 +15,13 @@ class DesktopVpnTakeoverDetectorTest {
     private fun linuxSnapshot(
         ipv4: String,
         ipv6: String,
+        links: String = """[{"ifname":"tun0","flags":["UP"],"linkinfo":{"info_kind":"tun"}},
+            {"ifname":"tun1","flags":["UP"],"linkinfo":{"info_kind":"tun"}}]""",
         lookup: (String) -> String,
     ): Set<DesktopVpnRouteOwner> = DesktopVpnRoutes.linux { arguments ->
         when (arguments) {
             listOf("ip", "-j", "-d", "link", "show") ->
-                """[{"ifname":"tun0","flags":["UP"],"linkinfo":{"info_kind":"tun"}},
-                    {"ifname":"tun1","flags":["UP"],"linkinfo":{"info_kind":"tun"}}]"""
+                links
             listOf("ip", "-j", "-4", "route", "show", "table", "all") -> ipv4
             listOf("ip", "-j", "-6", "route", "show", "table", "all") -> ipv6
             listOf("ip", "-j", "-4", "rule", "show"),
@@ -31,6 +32,22 @@ class DesktopVpnTakeoverDetectorTest {
                 lookup(arguments.last())
             }
         }
+    }
+
+    @Test
+    fun `recreated Linux tunnel with same name is a new owner`() {
+        fun snapshot(index: Int) = linuxSnapshot(
+            """[{"dst":"default","dev":"tun0"}]""",
+            "[]",
+            """[{"ifindex":$index,"ifname":"tun0","flags":["UP"],"linkinfo":{"info_kind":"tun"}}]""",
+        ) { """[{"dev":"tun0"}]""" }
+
+        val initial = snapshot(7)
+        val replacement = snapshot(8)
+        assertEquals(setOf(DesktopVpnRouteOwner("tun0", "tun0", 7)), initial)
+        val detector = DesktopVpnTakeoverDetector(initial)
+        assertNull(detector.observe(replacement))
+        assertEquals(DesktopVpnRouteOwner("tun0", "tun0", 8), detector.observe(replacement))
     }
 
     @Test
@@ -120,6 +137,35 @@ class DesktopVpnTakeoverDetectorTest {
             {"name":"ozero0","description":"Ozero","family":"IPv6","prefix":"::/0"}
         ]"""
         assertEquals(setOf(DesktopVpnRouteOwner("tun0", "Karing")), windowsSnapshot(rows))
+    }
+
+    @Test
+    fun `Windows route owner includes adapter index when available`() {
+        val rows = """[{"name":"Karing","description":"Karing","index":42,
+            "family":"IPv4","prefix":"0.0.0.0/0"}]"""
+        assertEquals(setOf(DesktopVpnRouteOwner("Karing", "Karing", 42)), windowsSnapshot(rows))
+    }
+
+    @Test
+    fun `recreated Windows adapter with same name is a new owner`() {
+        fun snapshot(index: Int) = windowsSnapshot(
+            """[{"name":"Karing","description":"Karing","index":$index,
+                "family":"IPv4","prefix":"0.0.0.0/0"}]""",
+        )
+
+        val detector = DesktopVpnTakeoverDetector(snapshot(42))
+        val replacement = snapshot(43)
+        assertNull(detector.observe(replacement))
+        assertEquals(DesktopVpnRouteOwner("Karing", "Karing", 43), detector.observe(replacement))
+    }
+
+    @Test
+    fun `split Windows routes cannot combine different adapter identities`() {
+        val rows = """[
+            {"name":"Karing","description":"Karing","index":42,"family":"IPv4","prefix":"0.0.0.0/1"},
+            {"name":"Karing","description":"Karing","index":43,"family":"IPv4","prefix":"128.0.0.0/1"}
+        ]"""
+        assertTrue(windowsSnapshot(rows).isEmpty())
     }
 
     @Test

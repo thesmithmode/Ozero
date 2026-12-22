@@ -99,6 +99,22 @@ class DesktopVpnTakeoverMonitorTest {
     }
 
     @Test
+    fun `same engine reconnect invalidates a pending takeover confirmation`() = runBlocking {
+        val original = DesktopTakeoverBaseline("byedpi", null, emptySet())
+        var current = original
+        var yields = 0
+        val monitor = DesktopVpnTakeoverMonitor(
+            snapshot = { setOf(first) },
+            pause = { current = DesktopTakeoverBaseline("byedpi", null, emptySet()) },
+            isCurrentOwner = { isCurrentTakeoverGeneration(original, current) },
+            onTakeover = { yields++ },
+            baseline = emptySet(),
+        )
+        monitor.onNetworkChange()
+        assertEquals(0, yields)
+    }
+
+    @Test
     fun `cancelled confirmation never yields`() {
         var reads = 0
         var yields = 0

@@ -1,0 +1,177 @@
+package ru.ozero.desktop.engines.gfvpn
+
+import java.io.IOException
+import java.net.InetAddress
+import java.net.URI
+import java.net.UnknownHostException
+import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import okhttp3.Dns
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class GfVpnSecureHttpTest {
+    private val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+
+    @Test
+    fun `numeric IPv4 and IPv6 never reach the DNS resolver`() {
+        val names = mutableListOf<String>()
+        val dns = gfVpnBootstrapDns(object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> {
+                names += hostname
+                return listOf(loopback)
+            }
+        })
+        assertEquals(loopback, dns.lookup("127.0.0.1").single())
+        assertEquals(InetAddress.getByName("::1"), dns.lookup("::1").single())
+        assertThrows(UnknownHostException::class.java) { dns.lookup("999.0.0.1") }
+        assertTrue(names.isEmpty())
+        assertEquals(listOf(loopback), dns.lookup("source.example"))
+        assertEquals(listOf("source.example"), names)
+    }
+
+    @Test
+    fun `requests use injected DNS and the selected address family`() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("nodes"))
+            val modes = mutableListOf<Boolean>()
+            val names = mutableListOf<String>()
+            val transport = GfVpnSecureHttp(Duration.ofSeconds(5), 100) { ipv6Enabled, _ ->
+                modes += ipv6Enabled
+                object : Dns {
+                    override fun lookup(hostname: String): List<InetAddress> {
+                        names += hostname
+                        return listOf(loopback)
+                    }
+                }
+            }
+            val uri = URI("http://localhost:${server.port}/sub")
+            assertEquals("nodes", transport.get(uri, mapOf("apikey" to "key"), false))
+            assertEquals(listOf(false), modes)
+            assertEquals(listOf("localhost"), names)
+            val request = server.takeRequest()
+            assertEquals("key", request.getHeader("apikey"))
+            assertTrue(request.getHeader("User-Agent")!!.contains("v2rayNG"))
+        }
+    }
+
+    @Test
+    fun `DNS failure never falls back to system resolver`() {
+        var calls = 0
+        val transport = GfVpnSecureHttp(Duration.ofSeconds(2), 100) { _, _ ->
+            object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> {
+                    calls++
+                    throw UnknownHostException("unavailable")
+                }
+            }
+        }
+        assertThrows(IOException::class.java) { transport.get(URI("https://source.example/sub"), emptyMap(), false) }
+        assertEquals(1, calls)
+        assertThrows(IOException::class.java) { transport.get(URI("http://[::1]:1/"), emptyMap(), false) }
+    }
+
+    @Test
+    fun `redirect strips credentials on origin change and body is bounded`() {
+        MockWebServer().use { first ->
+            MockWebServer().use { second ->
+                second.enqueue(MockResponse().setBody("ok"))
+                first.enqueue(MockResponse().setResponseCode(302).setHeader("Location", second.url("/next")))
+                val transport = GfVpnSecureHttp(Duration.ofSeconds(5), 2)
+                assertEquals("ok", transport.get(first.url("/").toUri(), mapOf("apikey" to "secret"), false))
+                assertEquals("secret", first.takeRequest().getHeader("apikey"))
+                assertEquals(null, second.takeRequest().getHeader("apikey"))
+                first.enqueue(MockResponse().setBody("large"))
+                assertThrows(IOException::class.java) { transport.get(first.url("/").toUri(), emptyMap(), false) }
+                first.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "http://remote.example/"))
+                assertThrows(IllegalArgumentException::class.java) {
+                    transport.get(first.url("/").toUri(), emptyMap(), false)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `deadline covers all redirects`() {
+        MockWebServer().use { server ->
+            repeat(3) {
+                server.enqueue(
+                    MockResponse().setResponseCode(302).setHeader("Location", "/next")
+                        .setHeadersDelay(250, TimeUnit.MILLISECONDS),
+                )
+            }
+            val transport = GfVpnSecureHttp(Duration.ofMillis(400), 100)
+            assertThrows(IOException::class.java) { transport.get(server.url("/").toUri(), emptyMap(), false) }
+            assertTrue(server.requestCount < 3)
+        }
+    }
+
+    @Test
+    fun `deadline cancels outstanding secure DNS`() {
+        val entered = CountDownLatch(1)
+        val cancelled = CountDownLatch(1)
+        val transport = GfVpnSecureHttp(Duration.ofSeconds(2), 100) { _, cancellation ->
+            object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> {
+                    cancellation.register { cancelled.countDown() }
+                    entered.countDown()
+                    cancelled.await(5, TimeUnit.SECONDS)
+                    throw UnknownHostException("cancelled")
+                }
+            }
+        }
+        assertThrows(IOException::class.java) { transport.get(URI("https://source.example/"), emptyMap(), false) }
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        assertTrue(cancelled.await(5, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun `interrupt cancels a pending request and preserves interrupt status`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val cancelled = CountDownLatch(1)
+        val failure = AtomicReference<Throwable>()
+        val interrupted = AtomicReference(false)
+        val transport = GfVpnSecureHttp(Duration.ofSeconds(5), 100) { _, cancellation ->
+            object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> {
+                    cancellation.register {
+                        cancelled.countDown()
+                        release.countDown()
+                    }
+                    entered.countDown()
+                    release.await(5, TimeUnit.SECONDS)
+                    throw UnknownHostException("cancelled")
+                }
+            }
+        }
+        val thread = Thread {
+            try {
+                transport.get(URI("https://source.example/"), emptyMap(), false)
+            } catch (error: Throwable) {
+                failure.set(error)
+                interrupted.set(Thread.currentThread().isInterrupted)
+            }
+        }
+        try {
+            thread.start()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            thread.interrupt()
+            thread.join(5000)
+            assertFalse(thread.isAlive)
+            assertTrue(failure.get() is IOException)
+            assertTrue(interrupted.get())
+            assertTrue(cancelled.await(5, TimeUnit.SECONDS))
+        } finally {
+            release.countDown()
+            thread.interrupt()
+        }
+    }
+}

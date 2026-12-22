@@ -129,4 +129,37 @@ class RoutingConfigCodecMalformedFieldsTest {
         }
         assertEquals("2001:db8::1/128", RoutingConfigCodec.canonicalCidr("2001:db8::1"))
     }
+
+    @Test
+    fun `selector validation rejects malformed domains CIDRs and process selectors`() {
+        val sources = listOf(
+            RoutingGroupSources(domains = listOf("a..example")),
+            RoutingGroupSources(domains = listOf("-bad.example")),
+            RoutingGroupSources(domainKeywords = listOf("x\u007fy")),
+            RoutingGroupSources(ipCidrs = listOf("192.0.2.0/33")),
+            RoutingGroupSources(ipCidrs = listOf("2001:db8::/129")),
+            RoutingGroupSources(processNames = listOf("bad\\name")),
+            RoutingGroupSources(processPaths = listOf("C:relative")),
+            RoutingGroupSources(processPaths = listOf("/bad\u007fpath")),
+        )
+        for (source in sources) {
+            val group = RoutingGroup("group", "Group", true, RoutingGroupAction.Auto, source)
+            assertThrows(IllegalArgumentException::class.java) { RoutingConfigCodec.validateGroup(group) }
+        }
+    }
+
+    @Test
+    fun `serialization rejects a valid policy whose encoded JSON exceeds the byte limit`() {
+        val domains = (0 until 128).map { "${"a".repeat(38)}$it.example.org" }
+        val groups = (0 until 128).map { index ->
+            RoutingGroup(
+                "g$index", "Group", true, RoutingGroupAction.Auto,
+                RoutingGroupSources(domains = domains),
+            )
+        }
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            RoutingConfigCodec.toJson(RoutingConfig(groups = groups))
+        }
+        assertEquals("Routing policy JSON exceeds the size limit", failure.message)
+    }
 }
