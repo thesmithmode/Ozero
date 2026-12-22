@@ -698,7 +698,7 @@ class StartSequenceCoordinatorExtraTest {
     }
 
     @Test
-    fun `allowlist failure falls back to empty set and still starts engine`() = runTest {
+    fun `allowlist failure aborts before starting engine`() = runTest {
         val engine = FakeEnginePlugin(
             id = EngineId.BYEDPI,
             socksPort = 2121,
@@ -721,14 +721,9 @@ class StartSequenceCoordinatorExtraTest {
 
         assertEquals(1, splitRules.allowlistReads)
         assertEquals(0, splitRules.blocklistReads)
-        assertEquals(1, engine.startedConfigs.size)
-        verify(exactly = 1) {
-            fixture.tunBuilderHelper.buildTunBuilder(
-                match { it.mode == SplitTunnelMode.ALLOWLIST && it.allowlist.isEmpty() && it.blocklist.isEmpty() },
-                false,
-                emptyList(),
-            )
-        }
+        assertEquals(0, engine.startedConfigs.size)
+        assertTrue(fixture.stopRequested.get())
+        verify(exactly = 0) { fixture.tunnelGateway.start(any()) }
     }
 
     @Test
@@ -1152,7 +1147,7 @@ class StartSequenceCoordinatorExtraTest {
     }
 
     @Test
-    fun `blocklist failure falls back to empty set and still starts engine`() = runTest {
+    fun `blocklist failure aborts before starting engine`() = runTest {
         val engine = FakeEnginePlugin(
             id = EngineId.BYEDPI,
             socksPort = 2122,
@@ -1175,14 +1170,9 @@ class StartSequenceCoordinatorExtraTest {
 
         assertEquals(0, splitRules.allowlistReads)
         assertEquals(1, splitRules.blocklistReads)
-        assertEquals(1, engine.startedConfigs.size)
-        verify(exactly = 1) {
-            fixture.tunBuilderHelper.buildTunBuilder(
-                match { it.mode == SplitTunnelMode.BLOCKLIST && it.allowlist.isEmpty() && it.blocklist.isEmpty() },
-                false,
-                emptyList(),
-            )
-        }
+        assertEquals(0, engine.startedConfigs.size)
+        assertTrue(fixture.stopRequested.get())
+        verify(exactly = 0) { fixture.tunnelGateway.start(any()) }
     }
 
     @Test

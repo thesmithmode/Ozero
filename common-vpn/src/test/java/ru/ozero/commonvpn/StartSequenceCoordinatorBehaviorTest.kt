@@ -491,7 +491,7 @@ class StartSequenceCoordinatorBehaviorTest {
     }
 
     @Test
-    fun `allowlist split mode timeout falls back to empty allowlist`() = runTest {
+    fun `allowlist split mode timeout aborts startup`() = runTest {
         val engine = FakeEnginePlugin(id = EngineId.BYEDPI, socksPort = 2100, capabilities = tunnelCapabilities())
         val splitRules = DelayedSplitTunnelRulesProvider(
             allowlist = setOf("com.example.browser"),
@@ -505,9 +505,6 @@ class StartSequenceCoordinatorBehaviorTest {
             ),
             splitTunnelRulesProvider = splitRules,
         )
-        val tunFd = fixture.establishedTunFd()
-        every { fixture.tunnelGateway.start(any()) } returns 0
-
         val job = backgroundScope.launch { fixture.coordinator.run() }
         advanceTimeBy(StartSequenceCoordinator.SETTINGS_READ_TIMEOUT_MS)
         advanceUntilIdle()
@@ -515,19 +512,9 @@ class StartSequenceCoordinatorBehaviorTest {
 
         assertEquals(1, splitRules.allowlistReads)
         assertEquals(0, splitRules.blocklistReads)
-        verify(exactly = 1) {
-            fixture.tunBuilderHelper.buildTunBuilder(
-                match {
-                    it.mode == SplitTunnelMode.ALLOWLIST &&
-                        it.allowlist.isEmpty() &&
-                        it.blocklist.isEmpty()
-                },
-                false,
-                emptyList(),
-            )
-        }
-        verify(exactly = 1) { fixture.tunnelGateway.start(match { it.tunPfd === tunFd && it.socksPort == 2100 }) }
-        assertEquals(1, engine.startedConfigs.size)
+        verify(exactly = 0) { fixture.tunnelGateway.start(any()) }
+        assertEquals(0, engine.startedConfigs.size)
+        assertTrue(fixture.stopRequested.get())
     }
 
     @Test
@@ -570,7 +557,7 @@ class StartSequenceCoordinatorBehaviorTest {
     }
 
     @Test
-    fun `blocklist split mode timeout falls back to empty blocklist`() = runTest {
+    fun `blocklist split mode timeout aborts startup`() = runTest {
         val engine = FakeEnginePlugin(id = EngineId.BYEDPI, socksPort = 2102, capabilities = tunnelCapabilities())
         val splitRules = DelayedSplitTunnelRulesProvider(
             blocklist = setOf("com.example.blocked"),
@@ -584,9 +571,6 @@ class StartSequenceCoordinatorBehaviorTest {
             ),
             splitTunnelRulesProvider = splitRules,
         )
-        val tunFd = fixture.establishedTunFd()
-        every { fixture.tunnelGateway.start(any()) } returns 0
-
         val job = backgroundScope.launch { fixture.coordinator.run() }
         advanceTimeBy(StartSequenceCoordinator.SETTINGS_READ_TIMEOUT_MS)
         advanceUntilIdle()
@@ -594,19 +578,9 @@ class StartSequenceCoordinatorBehaviorTest {
 
         assertEquals(0, splitRules.allowlistReads)
         assertEquals(1, splitRules.blocklistReads)
-        verify(exactly = 1) {
-            fixture.tunBuilderHelper.buildTunBuilder(
-                match {
-                    it.mode == SplitTunnelMode.BLOCKLIST &&
-                        it.allowlist.isEmpty() &&
-                        it.blocklist.isEmpty()
-                },
-                false,
-                emptyList(),
-            )
-        }
-        verify(exactly = 1) { fixture.tunnelGateway.start(match { it.tunPfd === tunFd && it.socksPort == 2102 }) }
-        assertEquals(1, engine.startedConfigs.size)
+        verify(exactly = 0) { fixture.tunnelGateway.start(any()) }
+        assertEquals(0, engine.startedConfigs.size)
+        assertTrue(fixture.stopRequested.get())
     }
 
     @Test
