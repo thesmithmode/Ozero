@@ -74,7 +74,9 @@ internal object InstalledLinuxPolicyGroupsSmoke {
     private fun routingConfig(blockFirst: Boolean): RoutingConfig {
         val sources = listOf("geosite:telegram", "geoip:telegram")
         val allowed = listOf("geosite:google", "geoip:google")
-        val block = RoutingGroup("block", "Block", true, RoutingGroupAction.Block, RoutingGroupSources(ruleSets = sources))
+        val block = RoutingGroup(
+            "block", "Block", true, RoutingGroupAction.Block, RoutingGroupSources(ruleSets = sources),
+        )
         val auto = RoutingGroup("auto", "Auto", true, RoutingGroupAction.Auto, RoutingGroupSources(ruleSets = allowed))
         val direct = RoutingGroup(
             "direct", "Direct", true, RoutingGroupAction.Direct,

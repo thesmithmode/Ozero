@@ -100,5 +100,4 @@ class DesktopProxyEnginesLiveTest {
             (engine as AutoCloseable).close()
         }
     }
-
 }

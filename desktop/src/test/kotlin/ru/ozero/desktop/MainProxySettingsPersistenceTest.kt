@@ -81,5 +81,4 @@ internal class MainProxySettingsPersistenceTest : MainDesktopActionFixture() {
             assertEquals(original.profile?.exportJson(), masqueProfileStore.load().profile?.exportJson())
         }
     }
-
 }

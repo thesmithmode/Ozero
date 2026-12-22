@@ -71,7 +71,8 @@ class DesktopRoutingConfigJsonTest {
 
     @Test
     fun `removed engine is rejected even in disabled groups and final action`() {
-        val root = JSONObject(DesktopRoutingConfigJson.toJson(RoutingConfig(groups = listOf(full.copy(enabled = false)))))
+        val config = RoutingConfig(groups = listOf(full.copy(enabled = false)))
+        val root = JSONObject(DesktopRoutingConfigJson.toJson(config))
         val removed = JSONObject().put("kind", "ENGINE").put("engineId", "MasterDNS")
         root.getJSONArray("groups").getJSONObject(0).put("action", removed)
         assertThrows(IllegalArgumentException::class.java) { DesktopRoutingConfigJson.fromJson(root.toString()) }

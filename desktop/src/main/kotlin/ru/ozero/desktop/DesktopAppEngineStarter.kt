@@ -18,7 +18,6 @@ import ru.ozero.desktop.settings.DesktopGfVpnController
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
-import ru.ozero.desktop.vpn.core.DesktopLoopbackPorts
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 

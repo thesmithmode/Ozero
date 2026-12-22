@@ -4,7 +4,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import java.nio.file.Files
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.settings.DesktopPaths
@@ -37,5 +36,4 @@ internal class MainIsolatedSettingsTest : MainOrchestrationFixture() {
             assertEquals(previous.copy(dnsPresetId = "google"), store.load())
         }
     }
-
 }

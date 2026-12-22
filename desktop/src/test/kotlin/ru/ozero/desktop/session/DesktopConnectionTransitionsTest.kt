@@ -8,7 +8,6 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopLogStore
-import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 class DesktopConnectionTransitionsTest {
@@ -81,5 +80,4 @@ class DesktopConnectionTransitionsTest {
         assertEquals("Startup failed", event.message)
         assertTrue(desktopConnectionTransition(second, second).events.isEmpty())
     }
-
 }
