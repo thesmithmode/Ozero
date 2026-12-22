@@ -123,6 +123,18 @@ class MasqueCancellationRecoveryTest {
     }
 
     @Test
+    fun `stop waits for the final forced termination before removing the workspace`() {
+        val adapter = adapter(launch = { Child(delayedForce = true) })
+        adapter.start(profileJson = PROFILE)
+
+        adapter.stop()
+
+        assertEquals(3, children.single().forced)
+        assertFalse(children.single().isAlive)
+        assertFalse(Files.exists(workspaces.single()))
+    }
+
+    @Test
     fun `a child dying inside the probe cannot remain ready despite a successful response`() {
         var count = 0
         val adapter = adapter(probe = {
@@ -169,6 +181,7 @@ class MasqueCancellationRecoveryTest {
         var alive: Boolean = true,
         private val interrupted: Boolean = false,
         private val refuseDestroy: Boolean = false,
+        private val delayedForce: Boolean = false,
     ) : Process() {
         var forced = 0
 
@@ -181,17 +194,18 @@ class MasqueCancellationRecoveryTest {
 
         override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
             if (interrupted) throw InterruptedException("cancelled")
+            if (delayedForce && forced >= 3) alive = false
             return !alive
         }
 
         override fun destroy() {
             if (refuseDestroy) throw IOException("shutdown refused")
-            if (!interrupted) alive = false
+            if (!interrupted && !delayedForce) alive = false
         }
 
         override fun destroyForcibly(): Process {
             forced++
-            alive = false
+            if (!delayedForce) alive = false
             return this
         }
     }

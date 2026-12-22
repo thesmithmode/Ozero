@@ -99,7 +99,7 @@ class DesktopMasqueAdapterReadinessMatrixTest {
     fun `a revision changed during a successful probe invalidates readiness`() {
         val process = FakeProcess()
         var replaceRevision = false
-        val desktopAdapter = adapter(runtime(process, writeMarker = true, probe = {
+        val probe = {
             if (replaceRevision) {
                 val revision = Files.list(privateRoot()).use { paths ->
                     paths.findFirst().orElseThrow().resolve("ready.revision")
@@ -107,7 +107,8 @@ class DesktopMasqueAdapterReadinessMatrixTest {
                 Files.writeString(revision, "b".repeat(32))
             }
             true
-        }))
+        }
+        val desktopAdapter = adapter(runtime(process, writeMarker = true, probe = probe))
         desktopAdapter.start(profile(), MasqueTransport.H2, true)
         replaceRevision = true
         assertFalse(desktopAdapter.isReady())

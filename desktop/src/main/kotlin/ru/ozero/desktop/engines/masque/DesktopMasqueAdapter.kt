@@ -35,7 +35,9 @@ internal fun readMasqueRevision(readyMarker: Path): String? {
     return try {
         if (!Files.isRegularFile(readyMarker, LinkOption.NOFOLLOW_LINKS) ||
             !Files.isRegularFile(revision, LinkOption.NOFOLLOW_LINKS)
-        ) return null
+        ) {
+            return null
+        }
         Files.newInputStream(revision, LinkOption.NOFOLLOW_LINKS).use { input ->
             val bytes = input.readNBytes(33)
             bytes.toString(Charsets.US_ASCII).takeIf {
@@ -451,9 +453,8 @@ internal class DesktopMasqueRuntime(
             sleep = Thread::sleep,
             readinessProbe = readinessProbe,
             readyHookAvailable = { hook ->
-                Files.isRegularFile(hook) &&
-                    (System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true) ||
-                        Files.isExecutable(hook))
+                val isWindows = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)
+                Files.isRegularFile(hook) && (isWindows || Files.isExecutable(hook))
             },
         )
 
@@ -604,22 +605,34 @@ private class MasqueProcessCleanup {
 
     fun stopProcess(process: Process) {
         if (!process.isAlive) return
+        // Cleanup must still finish when startup or registration has been cancelled.
+        var interrupted = Thread.interrupted()
         runCatching { process.outputStream.close() }
         runCatching { process.destroy() }.onFailure { runCatching { process.destroyForcibly() } }
         try {
-            stopAttempts(process)
-        } catch (interrupted: InterruptedException) {
-            runCatching { process.destroyForcibly() }
-            Thread.currentThread().interrupt()
-            throw IllegalStateException("MASQUE process cleanup interrupted", interrupted)
+            repeat(3) {
+                if (!process.isAlive) return
+                if (waitForStop(process)) interrupted = true
+            }
+            if (process.isAlive && waitForExit(process)) interrupted = true
+            if (process.isAlive) throw MasqueException("MASQUE process did not stop")
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
         }
-        check(!process.isAlive) { "MASQUE process did not stop" }
     }
 
-    private fun stopAttempts(process: Process) {
-        repeat(3) {
-            if (!process.isAlive) return
-            if (!process.waitFor(1, TimeUnit.SECONDS) && process.isAlive) process.destroyForcibly()
-        }
+    private fun waitForStop(process: Process): Boolean = try {
+        if (!process.waitFor(1, TimeUnit.SECONDS) && process.isAlive) process.destroyForcibly()
+        false
+    } catch (_: InterruptedException) {
+        runCatching { process.destroyForcibly() }
+        true
+    }
+
+    private fun waitForExit(process: Process): Boolean = try {
+        process.waitFor(1, TimeUnit.SECONDS)
+        false
+    } catch (_: InterruptedException) {
+        true
     }
 }
