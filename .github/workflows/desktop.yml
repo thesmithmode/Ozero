@@ -453,15 +453,20 @@ jobs:
             jacocoTestReport jacocoTestCoverageVerification -x test -x :shared-routing-ui:jvmTest
       - name: Summarize desktop Kotlin coverage totals
         if: always()
+        env:
+          COVERAGE_STATUS: ${{ job.status }}
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import os
+          import re
           import xml.etree.ElementTree as ET
 
           report = Path("desktop/build/reports/jacoco/test/jacocoTestReport.xml")
           if report.is_file():
               try:
-                  counters = {node.get("type"): node for node in ET.parse(report).getroot().findall("counter")}
+                  root = ET.parse(report).getroot()
+                  counters = {node.get("type"): node for node in root.findall("counter")}
                   def ratio(kind):
                       counter = counters.get(kind)
                       if counter is None:
@@ -471,6 +476,39 @@ jobs:
                       total = covered + missed
                       return f"{covered / total:.4%}" if total else "no data"
                   print(f"::notice title=Desktop Kotlin coverage totals::LINE={ratio('LINE')} BRANCH={ratio('BRANCH')}")
+                  def counts(counter):
+                      return int(counter.get("covered", "0")), int(counter.get("missed", "0"))
+
+                  branch = counters.get("BRANCH")
+                  instruction = counters.get("INSTRUCTION")
+                  if branch is not None and instruction is not None:
+                      bc, bm = counts(branch)
+                      ic, im = counts(instruction)
+                      total = bc + bm
+                      needed = max(0, (95 * total + 99) // 100 - bc)
+                      if os.environ.get("COVERAGE_STATUS") == "failure" or needed:
+                          print(f"INSTRUCTION={ic}/{ic + im} BRANCH={bc}/{total} branches_to_95_percent={needed}")
+                          files = []
+                          for source in root.findall(".//sourcefile"):
+                              name = source.get("name", "")
+                              if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*\.kt", name):
+                                  continue
+                              counter = source.find("./counter[@type='BRANCH']")
+                              if counter is None:
+                                  continue
+                              _, missed = counts(counter)
+                              if missed <= 0:
+                                  continue
+                              lines = []
+                              for line in source.findall("line"):
+                                  nr = int(line.get("nr", "0"))
+                                  mb = int(line.get("mb", "0"))
+                                  if nr > 0 and mb > 0:
+                                      lines.append((mb, nr))
+                              files.append((missed, name, sorted(lines, key=lambda x: (-x[0], x[1]))[:8]))
+                          for missed, name, lines in sorted(files, key=lambda x: (-x[0], x[1]))[:25]:
+                              details = ", ".join(f"line={nr} mb={mb}" for mb, nr in lines)
+                              print(f"{name} missed_branches={missed} {details}")
               except (ET.ParseError, OSError, ValueError):
                   print("::warning title=Desktop Kotlin coverage totals::JaCoCo XML could not be parsed.")
           else:
@@ -1925,6 +1963,22 @@ jobs:
             desktop/build/compose/binaries/main/deb/THIRD-PARTY-SOURCE.txt
           if-no-files-found: error
           retention-days: 7
+
+  linux-deb-acceptance:
+    name: Installed Debian acceptance
+    needs: [linux-deb-build]
+    if: >-
+      always() &&
+      !cancelled() &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/PC' &&
+      needs.linux-deb-build.result == 'success'
+    uses: ./.github/workflows/desktop-acceptance.yml
+    with:
+      candidate-artifact-id: ${{ needs.linux-deb-build.outputs.candidate_artifact_id }}
+    permissions:
+      contents: read
+      actions: read
 
   linux-deb-replay:
     name: Installed Linux Debian replay
