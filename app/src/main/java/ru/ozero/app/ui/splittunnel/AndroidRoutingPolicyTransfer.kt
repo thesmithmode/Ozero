@@ -118,9 +118,11 @@ internal fun AndroidRoutingPolicyTransfer(
             }
         }
         if (importing) {
-            OutlinedTextField(
-                value = input,
-                onValueChange = { value ->
+            RoutingTransferImportFields(
+                input = input,
+                error = error,
+                enabled = enabled,
+                onInputChange = { value ->
                     if (value.length > RoutingConfigCodec.MAX_JSON_BYTES) {
                         error = RoutingImportError.TOO_LARGE
                     } else {
@@ -128,32 +130,13 @@ internal fun AndroidRoutingPolicyTransfer(
                         error = null
                     }
                 },
-                label = { Text("Вставьте JSON правил") },
-                modifier = Modifier.fillMaxWidth(),
-                minLines = 4,
-                enabled = enabled,
-            )
-            error?.let { reason ->
-                Text(
-                    when (reason) {
-                        RoutingImportError.TOO_LARGE -> "JSON превышает допустимый размер."
-                        RoutingImportError.INVALID -> "Некорректный или неподдерживаемый формат JSON."
-                        RoutingImportError.UNSUPPORTED ->
-                            "Политика содержит неподдерживаемый движок или настольные условия. " +
-                                "Правила по пакетам требуют Android 10 или новее."
-                    },
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-            Button(
-                onClick = {
+                onCheck = {
                     when (val result = parseAndroidRoutingImport(input, Build.VERSION.SDK_INT)) {
                         is RoutingImportResult.Accepted -> pending = PendingRoutingImport(config, result.config)
                         is RoutingImportResult.Rejected -> error = result.reason
                     }
                 },
-                enabled = enabled && input.isNotBlank() && error != RoutingImportError.TOO_LARGE,
-            ) { Text("Проверить импорт") }
+            )
         }
         export?.let { json ->
             SelectionContainer { Text(json, style = MaterialTheme.typography.bodySmall) }
@@ -163,57 +146,97 @@ internal fun AndroidRoutingPolicyTransfer(
     }
 
     if (exportWarning) {
-        AlertDialog(
-            onDismissRequest = { exportWarning = false },
-            title = { Text("Показать JSON правил?") },
-            text = { Text("JSON может содержать частные данные. Копирование выполняется вручную.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (enabled && config != null) {
-                            export = try {
-                                RoutingConfigCodec.toJson(config)
-                            } catch (_: Exception) {
-                                exportFailed = true
-                                null
-                            }
-                            importing = false
-                            input = ""
-                            error = null
-                        }
-                        exportWarning = false
-                    },
-                    enabled = enabled && config != null,
-                ) { Text("Показать") }
+        RoutingTransferDialog(
+            title = "Показать JSON правил?",
+            message = "JSON может содержать частные данные. Копирование выполняется вручную.",
+            confirmLabel = "Показать",
+            enabled = enabled && config != null,
+            onDismiss = { exportWarning = false },
+            onConfirm = {
+                if (enabled && config != null) {
+                    export = try {
+                        RoutingConfigCodec.toJson(config)
+                    } catch (_: Exception) {
+                        exportFailed = true
+                        null
+                    }
+                    importing = false
+                    input = ""
+                    error = null
+                }
+                exportWarning = false
             },
-            dismissButton = { TextButton(onClick = { exportWarning = false }) { Text("Отмена") } },
         )
     }
     pending?.let { candidate ->
-        AlertDialog(
-            onDismissRequest = { pending = null },
-            title = { Text("Заменить текущую политику?") },
-            text = {
-                Text(
-                    "Все группы, маршрут по умолчанию и настройки DNS будут заменены. " +
-                        "Несохранённые изменения редактора будут потеряны.",
-                )
+        RoutingTransferDialog(
+            title = "Заменить текущую политику?",
+            message = "Все группы, маршрут по умолчанию и настройки DNS будут заменены. " +
+                "Несохранённые изменения редактора будут потеряны.",
+            confirmLabel = "Заменить",
+            enabled = canApplyRoutingImport(enabled, config, candidate.previous),
+            onDismiss = { pending = null },
+            onConfirm = {
+                if (canApplyRoutingImport(enabled, config, candidate.previous)) {
+                    onImport(candidate.next)
+                    importing = false
+                    input = ""
+                    error = null
+                }
+                pending = null
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (canApplyRoutingImport(enabled, config, candidate.previous)) {
-                            onImport(candidate.next)
-                            importing = false
-                            input = ""
-                            error = null
-                        }
-                        pending = null
-                    },
-                    enabled = canApplyRoutingImport(enabled, config, candidate.previous),
-                ) { Text("Заменить") }
-            },
-            dismissButton = { TextButton(onClick = { pending = null }) { Text("Отмена") } },
         )
     }
+}
+
+@Composable
+private fun RoutingTransferImportFields(
+    input: String,
+    error: RoutingImportError?,
+    enabled: Boolean,
+    onInputChange: (String) -> Unit,
+    onCheck: () -> Unit,
+) {
+    OutlinedTextField(
+        value = input,
+        onValueChange = onInputChange,
+        label = { Text("Вставьте JSON правил") },
+        modifier = Modifier.fillMaxWidth(),
+        minLines = 4,
+        enabled = enabled,
+    )
+    error?.let { reason ->
+        Text(
+            when (reason) {
+                RoutingImportError.TOO_LARGE -> "JSON превышает допустимый размер."
+                RoutingImportError.INVALID -> "Некорректный или неподдерживаемый формат JSON."
+                RoutingImportError.UNSUPPORTED ->
+                    "Политика содержит неподдерживаемый движок или настольные условия. " +
+                        "Правила по пакетам требуют Android 10 или новее."
+            },
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
+    Button(
+        onClick = onCheck,
+        enabled = enabled && input.isNotBlank() && error != RoutingImportError.TOO_LARGE,
+    ) { Text("Проверить импорт") }
+}
+
+@Composable
+private fun RoutingTransferDialog(
+    title: String,
+    message: String,
+    confirmLabel: String,
+    enabled: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(message) },
+        confirmButton = { TextButton(onClick = onConfirm, enabled = enabled) { Text(confirmLabel) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+    )
 }
