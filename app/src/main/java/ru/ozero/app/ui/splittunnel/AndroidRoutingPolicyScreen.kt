@@ -179,6 +179,23 @@ internal fun AndroidRoutingPolicyScreen(
                     )
                 }
             }
+            if (state.loaded) {
+                AndroidRoutingPolicyTransfer(
+                    config = config,
+                    enabled = enabled,
+                    onImport = { next ->
+                        if (enabled) {
+                            if (next == config) {
+                                draft = null
+                                draftError = null
+                            } else {
+                                submitted = next
+                                onChange(next)
+                            }
+                        }
+                    },
+                )
+            }
         }
     }
     preset?.let { selected ->
