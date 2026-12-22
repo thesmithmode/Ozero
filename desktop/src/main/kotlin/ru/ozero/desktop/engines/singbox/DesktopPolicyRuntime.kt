@@ -62,6 +62,7 @@ internal class DesktopPolicyRuntime(
     }
 
     private var operationPending = false
+    private var startupCommitted = false
     private var disconnecting = false
     private var closed = false
     private var errorMessage: String? = null
@@ -249,6 +250,7 @@ internal class DesktopPolicyRuntime(
                 return outcome
             }
             operationPending = true
+            startupCommitted = false
             disconnecting = false
             engineId = activeEngineId ?: targets.firstOrNull()?.engineId ?: targetFactories.first().engineId
             liveEngineIds = emptyList()
@@ -281,8 +283,8 @@ internal class DesktopPolicyRuntime(
                 )
                 targetOwnershipTransferred = true
                 val result = activeRunner.start(config, liveTargets, bypassLan, consentHandover, ipv6Enabled)
-                if (cancelStartRequested) throw kotlinx.coroutines.CancellationException("Connection cancelled")
                 synchronized(lock) {
+                    if (cancelStartRequested) throw kotlinx.coroutines.CancellationException("Connection cancelled")
                     if (result == SingboxPolicyTunRunner.State.Active || activeRunner.hasPendingCleanup()) {
                         runner = activeRunner
                         liveEngineIds = liveTargets.map(PolicyTunTarget::engineId)
@@ -307,6 +309,7 @@ internal class DesktopPolicyRuntime(
                         )
                         recordDiagnosticFailure(failed?.failure)
                     }
+                    startupCommitted = true
                 }
                 activeRunner?.let { unused ->
                     if (!releaseRunner(unused, ::recordDiagnosticFailure)) {
@@ -336,6 +339,7 @@ internal class DesktopPolicyRuntime(
             } finally {
                 synchronized(lock) {
                     operationPending = false
+                    startupCommitted = false
                     cancelStartRequested = false
                     if (startupThread === currentThread) startupThread = null
                 }
@@ -389,7 +393,7 @@ internal class DesktopPolicyRuntime(
             it.cancel()
             return@synchronized true
         }
-        if (!operationPending || disconnecting) return@synchronized false
+        if (!operationPending || disconnecting || startupCommitted) return@synchronized false
         cancelStartRequested = true
         startupThread?.interrupt()
         LinuxHelperSessionBroker.cancelPendingStartsAsync(setOf("singbox-tun", "routes"))

@@ -2801,6 +2801,7 @@ jobs:
       - linux-deb-build
       - linux-deb
       - linux-deb-replay
+      - linux-deb-acceptance
       - linux-deb-distro-matrix
       - windows-routing-smokes
       - windows-functional-smokes
@@ -2858,6 +2859,9 @@ jobs:
           DEBIAN_RESULT: ${{ needs.linux-deb.result }}
           DEBIAN_DISTRO_RESULT: ${{ needs.linux-deb-distro-matrix.result }}
           DEBIAN_REPLAY_RESULT: ${{ needs.linux-deb-replay.result }}
+          DEBIAN_ACCEPTANCE_RESULT: ${{ needs.linux-deb-acceptance.result }}
+          DEBIAN_ACCEPTANCE_REQUIRED: ${{ github.event_name == 'push' && github.ref == 'refs/heads/PC' }}
+          WARP_HTTPS_REQUIRED: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot')) || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC') }}
           WINDOWS_ROUTING_RESULT: ${{ needs.windows-routing-smokes.result }}
           WINDOWS_FUNCTIONAL_RESULT: ${{ needs.windows-functional-smokes.result }}
           WINDOWS_TESTS_RESULT: ${{ needs.windows-tests.result }}
@@ -2926,6 +2930,26 @@ jobs:
           else
             echo "Installed Debian replay: $DEBIAN_REPLAY_RESULT"
           fi
+          if [[ "$DEBIAN_ACCEPTANCE_REQUIRED" == true && "$DEBIAN_ACCEPTANCE_RESULT" != success ]]; then
+            echo "Installed Debian acceptance: $DEBIAN_ACCEPTANCE_RESULT (required)"
+            failed=1
+          elif [[ "$DEBIAN_ACCEPTANCE_REQUIRED" != true && "$DEBIAN_ACCEPTANCE_RESULT" != skipped ]]; then
+            echo "Installed Debian acceptance: $DEBIAN_ACCEPTANCE_RESULT (unexpected)"
+            failed=1
+          else
+            echo "Installed Debian acceptance: $DEBIAN_ACCEPTANCE_RESULT"
+          fi
+          warp_local=unconfirmed
+          warp_https=not-run
+          if [[ "$DEBIAN_RESULT" == success ]]; then
+            warp_local=passed
+            if [[ "$WARP_HTTPS_REQUIRED" == true ]]; then warp_https=passed; fi
+          elif [[ "$WARP_HTTPS_REQUIRED" == true ]]; then
+            warp_https=unconfirmed
+          fi
+          printf 'WARP local traffic: %s\nWARP GitHub HTTPS: %s\n' "$warp_local" "$warp_https"
+          printf '### Installed Debian evidence\n\n- WARP local traffic: %s\n- WARP GitHub HTTPS: %s\n- Acceptance job: %s\n' \
+            "$warp_local" "$warp_https" "$DEBIAN_ACCEPTANCE_RESULT" >> "$GITHUB_STEP_SUMMARY"
           if [[ "$COVERAGE_REPORT_RESULT" != success ]]; then
             echo "Desktop Kotlin coverage report verification: $COVERAGE_REPORT_RESULT"
             failed=1

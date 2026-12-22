@@ -13,6 +13,38 @@ import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 
 class SingboxPolicyTunRunnerStopFailureTest {
     @Test
+    fun `interruption after device acquisition releases it before starting routes or process`() {
+        val events = mutableListOf<String>()
+        val target = target(events)
+        val runner = SingboxPolicyTunRunner(
+            process = process(events) {},
+            deviceFactory = PolicyTunDeviceLeaseFactory {
+                events += "device.create"
+                Thread.currentThread().interrupt()
+                AutoCloseable { events += "device.close" }
+            },
+            routeFactory = PolicyTunRouteLeaseFactory { _, _ ->
+                events += "routes.activate"
+                AutoCloseable { events += "routes.close" }
+            },
+            privateDataDirectory = Path.of("/private"),
+            interfaceProbe = PolicyTunInterfaceProbe { true },
+        )
+        val result = try {
+            runner.start(config(target), listOf(target))
+        } finally {
+            Thread.interrupted()
+        }
+        assertTrue(result is SingboxPolicyTunRunner.State.Failed)
+        assertFalse(events.contains("process.start"))
+        assertFalse(events.contains("routes.activate"))
+        assertEquals(1, events.count { it == "device.close" })
+        assertEquals(1, events.count { it == "target.close" })
+        assertFalse(runner.hasPendingCleanup())
+        assertEquals(SingboxPolicyTunRunner.State.Stopped, runner.stop())
+    }
+
+    @Test
     fun `process stop failure retains every lease until process stop succeeds`() {
         val events = mutableListOf<String>()
         val stopAttempts = AtomicInteger()

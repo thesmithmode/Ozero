@@ -119,7 +119,9 @@ internal class SingboxPolicyTunRunner(
         }
         currentState = State.Starting
         return try {
+            checkStartupInterrupted()
             deviceLease = deviceFactory.create(config)
+            checkStartupInterrupted()
             val deferredTargets = this.targets.filter(PolicyTunTarget::startsAfterProtectedRoutes)
             if (deferredTargets.isEmpty()) {
                 if (config.bridgeRouteTables.isNotEmpty()) {
@@ -128,6 +130,7 @@ internal class SingboxPolicyTunRunner(
                     }
                     routeLease = routeFactory.activate(config, consentHandover)
                 }
+                checkStartupInterrupted()
                 val processState = process.start(
                     config.sourceJson,
                     privateDataDirectory,
@@ -145,6 +148,7 @@ internal class SingboxPolicyTunRunner(
                 if (process.state() !is PolicyTunProcess.State.Running || this.targets.any(PolicyTunTarget::isExited)) {
                     return failStartup("sing-box or an engine target exited before protected routes were installed.")
                 }
+                checkStartupInterrupted()
                 if (routeLease == null) routeLease = routeFactory.activate(config, consentHandover)
             } else {
                 if (!interfaceProbe.isConfigured(config.interfaceName)) {
@@ -153,6 +157,7 @@ internal class SingboxPolicyTunRunner(
                 routeLease = routeFactory.activate(config, consentHandover)
                 val bypassRoutes = UpstreamBypassResolver().resolve(config.upstreamHosts, config.upstreamIpv6Enabled)
                 deferredTargets.forEach { it.startAfterProtectedRoutes(bypassRoutes) }
+                checkStartupInterrupted()
                 if (this.targets.any(PolicyTunTarget::isExited)) {
                     return failStartup("An engine target exited before sing-box started.")
                 }
@@ -171,6 +176,7 @@ internal class SingboxPolicyTunRunner(
                     return failStartup("The owned sing-box TUN interface did not become ready.")
                 }
             }
+            checkStartupInterrupted()
             val current = process.state()
             if (current !is PolicyTunProcess.State.Running || this.targets.any(PolicyTunTarget::isExited)) {
                 currentState = State.Failed("sing-box exited during route activation; protected routes remain leased.")
@@ -192,6 +198,10 @@ internal class SingboxPolicyTunRunner(
             currentState = State.Failed(message, failure)
             currentState
         }
+    }
+
+    private fun checkStartupInterrupted() {
+        if (Thread.currentThread().isInterrupted) throw InterruptedException("Policy TUN startup cancelled.")
     }
 
     /** On process failure, leave routes/guard active. Explicit stop removes process → routes → device. */
