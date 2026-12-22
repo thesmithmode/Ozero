@@ -19,6 +19,7 @@ internal class UrnetworkPacketTunnelBridge(
     private val tunnel: PacketTunnelDevice,
     private val sdkPort: UrnetworkPacketBatchPort,
     private val pollIntervalMillis: Long = DEFAULT_POLL_INTERVAL_MILLIS,
+    private var ownsTunnel: Boolean = true,
 ) : AutoCloseable {
     private val running = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
@@ -59,6 +60,13 @@ internal class UrnetworkPacketTunnelBridge(
         senderThread?.isAlive == true &&
         receiveSubscription != null
 
+    /** Transfers the tunnel only after the SDK session has been established. */
+    @Synchronized
+    fun takeTunnelOwnership() {
+        check(!closed.get()) { "URnetwork packet bridge is already closed" }
+        ownsTunnel = true
+    }
+
     @Synchronized
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
@@ -80,7 +88,7 @@ internal class UrnetworkPacketTunnelBridge(
         } catch (error: Throwable) {
             if (closeFailure == null) closeFailure = error else closeFailure.addSuppressed(error)
         }
-        if (receiveSubscription == null && senderThread == null) {
+        if (ownsTunnel && receiveSubscription == null && senderThread == null) {
             try {
                 tunnel.close()
             } catch (error: Throwable) {

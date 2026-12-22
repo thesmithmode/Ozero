@@ -62,10 +62,13 @@ internal class UrnetworkDesktopHostAdapter(
             val pendingRoutes = routeLease ?: (failure as? RouteConfigurationException)?.pendingCleanup
             val routeAndTunCleanup = pendingRoutes?.let { CompositeRouteLease(it, tunLease) } ?: tunLease
             val priorCleanup = (failure as? UrnetworkStartupCleanupException)?.pendingCleanup
-            val cleanup = if (priorCleanup == null) {
-                RetryableUrnetworkStartupCleanup(listOfNotNull(tunnel, routeAndTunCleanup))
-            } else {
-                SequentialStartupCleanup(listOfNotNull(priorCleanup, tunnel, routeAndTunCleanup))
+            val cleanup = when {
+                // No tunnel was acquired. The independent Linux helper lease can be released
+                // even if the tunnel factory still has partial resources to clean up.
+                tunnel == null && priorCleanup != null ->
+                    SequentialStartupCleanup(listOfNotNull(tunLease, priorCleanup))
+                priorCleanup == null -> RetryableUrnetworkStartupCleanup(listOfNotNull(tunnel, routeAndTunCleanup))
+                else -> SequentialStartupCleanup(listOfNotNull(priorCleanup, tunnel, routeAndTunCleanup))
             }
             try {
                 cleanup.close()

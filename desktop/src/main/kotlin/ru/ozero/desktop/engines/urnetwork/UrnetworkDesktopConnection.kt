@@ -43,7 +43,10 @@ internal class UrnetworkDesktopConnection(
             "URnetwork cleanup must complete before another start"
         }
         synchronized(startupLock) {
-            check(state.compareAndSet(State.STOPPED, State.STARTING) || state.compareAndSet(State.FAILED, State.STARTING)) {
+            check(
+                state.compareAndSet(State.STOPPED, State.STARTING) ||
+                    state.compareAndSet(State.FAILED, State.STARTING),
+            ) {
                 "URnetwork is already starting or connected"
             }
             cancelConnectRequested = false

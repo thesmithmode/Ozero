@@ -11,6 +11,52 @@ import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 
 class UrnetworkPacketBridgeCleanupBoundaryTest {
     @Test
+    fun `failed startup leaves a caller-owned tunnel for the caller to close`() {
+        var tunnelCloses = 0
+        val tunnel = object : PacketTunnelDevice {
+            override val name = "test"
+            override fun readPacket(): ByteArray? = null
+            override fun writePacket(packet: ByteArray) = Unit
+            override fun close() {
+                tunnelCloses++
+            }
+        }
+        val port = object : UrnetworkPacketBatchPort {
+            override fun send(batch: ByteArray): Int = error("Unexpected send")
+            override fun subscribe(onBatch: (ByteArray) -> Unit): AutoCloseable = throw IOException("subscribe")
+        }
+        val bridge = UrnetworkPacketTunnelBridge(tunnel, port, ownsTunnel = false)
+        assertThrows(IOException::class.java) { bridge.start() }
+        bridge.close()
+        assertEquals(0, tunnelCloses)
+        tunnel.close()
+        assertEquals(1, tunnelCloses)
+    }
+
+    @Test
+    fun `successful startup transfers tunnel ownership exactly once`() {
+        var tunnelCloses = 0
+        val tunnel = object : PacketTunnelDevice {
+            override val name = "test"
+            override fun readPacket(): ByteArray? = null
+            override fun writePacket(packet: ByteArray) = Unit
+            override fun close() {
+                tunnelCloses++
+            }
+        }
+        val port = object : UrnetworkPacketBatchPort {
+            override fun send(batch: ByteArray): Int = error("Unexpected send")
+            override fun subscribe(onBatch: (ByteArray) -> Unit): AutoCloseable = AutoCloseable { }
+        }
+        val bridge = UrnetworkPacketTunnelBridge(tunnel, port, ownsTunnel = false)
+        bridge.start()
+        bridge.takeTunnelOwnership()
+        bridge.close()
+        bridge.close()
+        assertEquals(1, tunnelCloses)
+    }
+
+    @Test
     fun `failed subscription retains tunnel when startup cleanup fails`() {
         val subscribeError = IOException("subscribe failed")
         var tunnelCloses = 0

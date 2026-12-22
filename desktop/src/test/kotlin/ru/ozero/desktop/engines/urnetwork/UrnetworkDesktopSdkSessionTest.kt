@@ -32,6 +32,23 @@ class UrnetworkDesktopSdkSessionTest {
         assertEquals(1, calls.count { it == "urnet_device_close" })
         assertEquals(1, calls.count { it == "urnet_network_space_close" })
         assertEquals(1, calls.count { it == "urnet_network_space_manager_close" })
+        assertEquals(1, calls.count { it == "urnet_connect_view_controller_disconnect" })
+    }
+
+    @Test
+    fun `manager release retry never deactivates the closed manager`() {
+        val calls = mutableListOf<String>()
+        var fail = true
+        val api = nativeApi(calls) { name, args ->
+            if (name == "urnet_release" && args.first() == 1L && fail) 0.toByte() else null
+        }
+        val bridge = UrnetworkPacketTunnelBridge(TestTunnel(), TestPacketPort())
+        val session = newSession(api, bootstrap(), bridge, calls, bridge.start())
+        assertThrows(IllegalStateException::class.java) { session.close() }
+        fail = false
+        session.close()
+        assertEquals(1, calls.count { it == "urnet_network_space_manager_set_active_network_space" })
+        assertEquals(1, calls.count { it == "urnet_network_space_manager_close" })
     }
 
     @Test

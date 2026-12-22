@@ -56,8 +56,10 @@ internal class UrnetworkDesktopSdkSession private constructor(
         }
         var failure: Throwable? = null
         if (connectController != 0L) {
-            runCatching { nativeApi.urnet_connect_view_controller_disconnect(connectController) }
-                .onFailure { next -> failure = failure.withCleanupFailure(next) }
+            if (connectController !in nativeClosedHandles) {
+                runCatching { nativeApi.urnet_connect_view_controller_disconnect(connectController) }
+                    .onFailure { next -> failure = failure.withCleanupFailure(next) }
+            }
             closeNative(connectController, nativeApi::urnet_connect_view_controller_close)
                 .onSuccess { connectController = 0L }
                 .onFailure { next -> failure = failure.withCleanupFailure(next) }
@@ -67,7 +69,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
                 .onSuccess { deviceHandle = 0L }
                 .onFailure { next -> failure = failure.withCleanupFailure(next) }
         }
-        if (managerHandle != 0L) {
+        if (managerHandle != 0L && managerHandle !in nativeClosedHandles) {
             runCatching { nativeApi.urnet_network_space_manager_set_active_network_space(managerHandle, 0L) }
                 .onFailure { next -> failure = failure.withCleanupFailure(next) }
         }
@@ -211,7 +213,8 @@ internal class UrnetworkDesktopSdkSession private constructor(
                 controller = api.urnet_device_local_open_connect_view_controller(device)
                 check(controller != 0L) { "URnetwork connection controller could not be opened" }
                 val port = NativePacketBatchPort(api, device)
-                val activeBridge = UrnetworkPacketTunnelBridge(tunnel, port)
+                // The caller retains the tunnel during startup. The bridge takes it only on success.
+                val activeBridge = UrnetworkPacketTunnelBridge(tunnel, port, ownsTunnel = false)
                 bridge = activeBridge
                 // GetConnected means a destination was selected. A provider may still be pending.
                 val providerReady = AtomicBoolean(false)
@@ -223,7 +226,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
                     if (hasConnectedProvider(api, controller, starting = true)) {
                         check(activeBridge.isHealthy()) { "URnetwork packet bridge is not ready" }
                         providerReady.set(true)
-                        return UrnetworkDesktopSdkSession(
+                        val session = UrnetworkDesktopSdkSession(
                             api,
                             bootstrap,
                             device,
@@ -232,6 +235,8 @@ internal class UrnetworkDesktopSdkSession private constructor(
                             pumpFailure,
                             routeLease,
                         )
+                        activeBridge.takeTunnelOwnership()
+                        return session
                     }
                     Thread.sleep(START_POLL_INTERVAL_MILLIS)
                 }
