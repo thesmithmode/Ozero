@@ -209,18 +209,17 @@ private val DesktopAppState.backupImportBlocked: Boolean get() {
     val liveWarp = warpConnection.snapshot()
     return desktopBackupImportBlocked(
         vpnStates = listOf(connectionSnapshot.state, proxyConnectionSnapshot.state, byeDpiState, fptnSnapshot.state),
-        operationPending =
-            desktopBackupBusy ||
-                autoConnectPending ||
-                autoConnectCoordinator.isClosing ||
-                refreshingSubscriptionId != null ||
-                warpRegistrationJob?.isActive == true ||
-                connectionSnapshot.operationPending ||
-                warpConnectionSnapshot.operationPending ||
-                liveWarp.operationPending ||
-                proxyConnectionSnapshot.operationPending ||
-                byeDpiOperationPending ||
-                fptnSnapshot.operationPending,
+        operationPending = desktopBackupBusy ||
+            autoConnectPending ||
+            autoConnectCoordinator.isClosing ||
+            refreshingSubscriptionId != null ||
+            warpRegistrationJob?.isActive == true ||
+            connectionSnapshot.operationPending ||
+            warpConnectionSnapshot.operationPending ||
+            liveWarp.operationPending ||
+            proxyConnectionSnapshot.operationPending ||
+            byeDpiOperationPending ||
+            fptnSnapshot.operationPending,
         warpSessionPresent = warpConnectionSnapshot.sessionPresent || liveWarp.sessionPresent,
         urNetworkState = urNetworkSnapshot.state,
         urNetworkCleanupPending = urNetworkSnapshot.cleanupPending,

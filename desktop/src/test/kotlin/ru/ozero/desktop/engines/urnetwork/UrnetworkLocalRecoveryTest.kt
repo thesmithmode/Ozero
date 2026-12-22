@@ -149,15 +149,20 @@ class UrnetworkLocalRecoveryTest {
         for (stage in listOf("silent-device", "connect")) {
             reject = stage
             events.clear()
-            val failure = assertThrows(Exception::class.java) { start() }
+            val failure = assertThrows(UrnetworkStartupCleanupException::class.java) { start() }
+            val cause = checkNotNull(failure.cause)
             if (stage == "silent-device") {
-                assertEquals("URnetwork device could not be created", failure.message)
-                assertEquals("busy tunnel", failure.suppressed.single().message)
+                assertEquals("URnetwork device could not be created", cause.message)
             } else {
-                assertTrue(failure is InterruptedException)
-                assertEquals("busy tunnel", failure.suppressed.single().cause?.message)
+                assertTrue(cause is InterruptedException)
             }
+            assertEquals("busy tunnel", cause.suppressed.single().message)
             assertEquals(listOf("tunnel"), events)
+            tunnelBusy = false
+            failure.pendingCleanup.close()
+            failure.pendingCleanup.close()
+            assertEquals(listOf("tunnel", "tunnel", "route"), events)
+            tunnelBusy = true
         }
     }
 
@@ -226,7 +231,7 @@ class UrnetworkLocalRecoveryTest {
                 "subscription" -> assertTrue(failure.message.orEmpty().contains("registration failed"))
             }
             assertEquals(expected, auth.released, stage)
-            assertEquals(setOf("tunnel"), events.toSet())
+            assertEquals(listOf("tunnel", "route"), events)
         }
     }
 
@@ -377,10 +382,10 @@ class UrnetworkLocalRecoveryTest {
         val error = assertThrows(IllegalStateException::class.java) { start().close() }
         assertTrue(error.message.orEmpty().contains("provider"))
         assertEquals(listOf(3L, 6L, 5L, 4L, 2L, 1L), auth.released)
-        assertEquals(listOf("tunnel"), events)
+        assertEquals(listOf("tunnel", "route"), events)
         auth.connectionStatus = { "CONNECTED" }
         start().use { assertTrue(it.isReady()) }
-        assertEquals(listOf("tunnel", "tunnel", "route"), events)
+        assertEquals(listOf("tunnel", "route", "tunnel", "route"), events)
     }
 
     @Test

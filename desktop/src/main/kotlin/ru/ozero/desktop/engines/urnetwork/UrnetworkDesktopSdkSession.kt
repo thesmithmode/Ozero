@@ -151,6 +151,31 @@ internal class UrnetworkDesktopSdkSession private constructor(
             storageDirectory: Path,
             appVersion: String,
             termsAccepted: Boolean,
+            callerOwnsStartupResources: Boolean = false,
+        ): UrnetworkDesktopSdkSession {
+            require(termsAccepted) { "URnetwork terms must be accepted before loading the SDK" }
+            try {
+                return startSession(tunnel, routeLease, storageDirectory, appVersion, termsAccepted)
+            } catch (failure: Throwable) {
+                if (callerOwnsStartupResources) throw failure
+                val prior = (failure as? UrnetworkStartupCleanupException)?.pendingCleanup
+                val cleanup = SequentialStartupCleanup(listOfNotNull(prior, tunnel, routeLease))
+                try {
+                    cleanup.close()
+                } catch (cleanupFailure: Throwable) {
+                    failure.addSuppressed(cleanupFailure)
+                    throw UrnetworkStartupCleanupException(failure, cleanup)
+                }
+                throw failure
+            }
+        }
+
+        private fun startSession(
+            tunnel: PacketTunnelDevice,
+            routeLease: AutoCloseable,
+            storageDirectory: Path,
+            appVersion: String,
+            termsAccepted: Boolean,
         ): UrnetworkDesktopSdkSession {
             require(termsAccepted) { "URnetwork terms must be accepted before loading the SDK" }
             val loaded = UrnetworkNativeLibrary.load(storageDirectory.toAbsolutePath().toString())

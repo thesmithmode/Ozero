@@ -56,6 +56,7 @@ internal class UrnetworkDesktopHostAdapter(
                 storageDirectory = storageDirectory,
                 appVersion = appVersion,
                 termsAccepted = termsAccepted,
+                callerOwnsStartupResources = true,
             )
         } catch (failure: Throwable) {
             val pendingRoutes = routeLease ?: (failure as? RouteConfigurationException)?.pendingCleanup
@@ -106,6 +107,7 @@ internal class UrnetworkDesktopHostAdapter(
                     storageDirectory = storageDirectory,
                     appVersion = appVersion,
                     termsAccepted = termsAccepted,
+                    callerOwnsStartupResources = true,
                 )
             }
         } catch (failure: Throwable) {

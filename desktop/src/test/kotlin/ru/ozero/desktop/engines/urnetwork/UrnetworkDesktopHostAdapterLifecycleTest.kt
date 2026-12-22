@@ -425,7 +425,7 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
                     if (egress) host.prepareEgressTarget(true) else host.start(true)
                 }
                 assertSame(cause, error.cause?.cause)
-                assertEquals("still busy", error.cause?.suppressed?.single()?.cause?.message)
+                assertEquals("still busy", error.cause?.suppressed?.single()?.message)
                 assertEquals(listOf("start", "stop"), requests(process).map { it.getString("operation") })
                 error.pendingCleanup.close()
                 error.pendingCleanup.close()
