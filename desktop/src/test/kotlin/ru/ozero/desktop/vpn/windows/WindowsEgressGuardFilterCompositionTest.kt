@@ -1,6 +1,7 @@
 package ru.ozero.desktop.vpn.windows
 
 import java.net.InetAddress
+import java.nio.ByteBuffer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -61,7 +62,7 @@ class WindowsEgressGuardFilterCompositionTest {
                 it.label == "block unleased Telegram TCP on WARP interface 12" && hasRemoteAddress(it, address)
             }
             assertEquals(WindowsEgressGuard.FWP_ACTION_BLOCK, deny.action)
-            assertEquals(1, deny.weight)
+            assertEquals(3, deny.weight)
             assertEquals(1_012L, interfaceLuid(deny))
         }
 
@@ -80,9 +81,13 @@ class WindowsEgressGuardFilterCompositionTest {
     private fun hasRemoteAddress(filter: WindowsEgressGuard.FilterSpec, address: String): Boolean {
         val expected = InetAddress.getByName(address).address
         val condition = filter.conditions.single { it.fieldKey.toString() == REMOTE_ADDRESS_CONDITION }
-        val addressMask = checkNotNull(condition.value.pointer)
-        val actual = addressMask.getByteArray(0L, expected.size)
-        return expected.contentEquals(actual)
+        return when (val mask = condition.retained.single()) {
+            is WindowsEgressGuard.V4AddressMask ->
+                mask.address == ByteBuffer.wrap(expected).int && mask.mask == -1
+            is WindowsEgressGuard.V6AddressMask ->
+                expected.contentEquals(mask.address) && (mask.prefixLength.toInt() and 0xFF) == 128
+            else -> false
+        }
     }
 
     private companion object {

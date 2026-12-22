@@ -5,6 +5,7 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.UnknownHostException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -12,6 +13,7 @@ import java.util.Comparator
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -115,6 +117,9 @@ internal object InstalledLinuxGfVpnSmoke {
         val client = OkHttpClient.Builder()
             .socketFactory(WarpSocksSocketFactory(session.port, credentials.username, credentials.password))
             .proxy(Proxy.NO_PROXY)
+            .dns(object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> = markerAddress(hostname)
+            })
             .followRedirects(false)
             .followSslRedirects(false)
             .retryOnConnectionFailure(false)
@@ -132,6 +137,11 @@ internal object InstalledLinuxGfVpnSmoke {
         } finally {
             client.connectionPool.evictAll()
         }
+    }
+
+    internal fun markerAddress(host: String): List<InetAddress> {
+        if (host != HOST) throw UnknownHostException("Only the loopback marker address is allowed")
+        return listOf(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
     }
 
     internal class MarkerEndpoint : AutoCloseable {

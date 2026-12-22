@@ -51,15 +51,17 @@ class RoutingConfigEdgeCoverageTest {
     }
 
     @Test
-    fun `rule sets with the same tag cannot disagree on their kind`() {
+    fun `remote rule sets with the same identifier must have the same definition`() {
         fun group(id: String, kind: RuleSetKind) = RoutingGroup(
             id, id, true, RoutingGroupAction.Auto,
             RoutingGroupSources(remoteRuleSets = listOf(RemoteRuleSet("same", "https://example.org/a.srs", kind))),
         )
         val failure = assertThrows(IllegalArgumentException::class.java) {
-            compile(RoutingConfig(listOf(group("domain", RuleSetKind.DOMAIN), group("ip", RuleSetKind.IP))))
+            RoutingConfig(listOf(group("domain", RuleSetKind.DOMAIN), group("ip", RuleSetKind.IP)))
         }
-        assertEquals("Rule-set tags must have unique definitions", failure.message)
+        assertEquals("A remote rule-set identifier cannot refer to different definitions", failure.message)
+        val matching = RoutingConfig(listOf(group("first", RuleSetKind.DOMAIN), group("second", RuleSetKind.DOMAIN)))
+        assertEquals(2, matching.groups.size)
     }
 
     @Test

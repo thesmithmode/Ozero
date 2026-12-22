@@ -6,6 +6,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -14,6 +15,39 @@ import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
 
 class LinuxHelperSessionBrokerRecoveryLifecycleTest {
+    @Test
+    fun `partial orphan cleanup retains only unfinished leases and their yield decisions`() {
+        val registry = LinuxHelperLeaseRecoveryRegistry()
+        val first = uuid()
+        val second = uuid()
+        val third = uuid()
+        val unknown = uuid()
+        listOf(first, second, third).forEach { registry.track(it) }
+        registry.yielded(second)
+        registry.yielded(third)
+        registry.yielded(unknown)
+        assertFalse(registry.isYielding(unknown))
+        registry.brokerFailed(helperMayHaveOwnedLeases = false)
+        assertTrue(registry.orphanedInCleanupOrder().isEmpty())
+        registry.brokerFailed(helperMayHaveOwnedLeases = true)
+        val attempts = mutableListOf<String>()
+        assertThrows(IllegalStateException::class.java) {
+            registry.recoverOrphaned {
+                attempts += it
+                if (it == second) error("cleanup failed")
+            }
+        }
+        assertEquals(listOf(third, second), attempts)
+        assertEquals(listOf(second, first), registry.orphanedInCleanupOrder())
+        assertFalse(registry.contains(third))
+        assertFalse(registry.isYielding(third))
+        assertTrue(registry.isYielding(second))
+        registry.recoverOrphaned { attempts += it }
+        assertEquals(listOf(third, second, second, first), attempts)
+        assertTrue(registry.orphanedInCleanupOrder().isEmpty())
+        assertFalse(registry.isYielding(second))
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
     fun `orphan recovery retains the yield decision across a failed stop`(yielded: Boolean) {

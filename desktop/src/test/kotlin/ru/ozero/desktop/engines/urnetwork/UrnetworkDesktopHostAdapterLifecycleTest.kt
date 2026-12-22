@@ -411,12 +411,13 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
             val process = FakeBrokerProcess()
             InstalledBroker(process).use {
                 val cause = IllegalStateException("opening tunnel")
+                val busy = IllegalStateException("still busy")
                 var closes = 0
                 val host = UrnetworkDesktopHostAdapter(
                     Path.of("."), "test",
                     tunnelFactory = UrnetworkTunnelFactory {
                         throw UrnetworkStartupCleanupException(cause) {
-                            if (++closes == 1) error("still busy")
+                            if (++closes == 1) throw busy
                         }
                     },
                     endpointResolver = { error("Unexpected DNS") },
@@ -426,8 +427,12 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
                 }
                 assertSame(cause, error.cause?.cause)
                 val cleanupFailure = error.cause?.suppressed?.single()
-                assertEquals("URnetwork startup cleanup is still pending", cleanupFailure?.message)
-                assertEquals("still busy", cleanupFailure?.cause?.message)
+                if (egress) {
+                    assertEquals("URnetwork startup cleanup is still pending", cleanupFailure?.message)
+                    assertSame(busy, cleanupFailure?.cause)
+                } else {
+                    assertSame(busy, cleanupFailure)
+                }
                 assertEquals(listOf("start", "stop"), requests(process).map { it.getString("operation") })
                 error.pendingCleanup.close()
                 error.pendingCleanup.close()

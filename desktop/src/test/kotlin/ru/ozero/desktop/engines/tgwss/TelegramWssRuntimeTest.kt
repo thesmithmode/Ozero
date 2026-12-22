@@ -78,6 +78,164 @@ class TelegramWssRuntimeTest {
     }
 
     @Test
+    fun `cancel failure does not hide stop future or prevent later cleanup`() {
+        for (explicitStop in listOf(false, true)) {
+            val events = Collections.synchronizedList(mutableListOf<String>())
+            val egress = FakeEgress(events).apply {
+                blockStart = true
+                failCancel = true
+            }
+            val runtime = TelegramWssRuntime(egress, FakeProxy(events))
+            try {
+                val start = runtime.start(profile, "test", false, false)
+                assertTrue(egress.entered.await(5, TimeUnit.SECONDS))
+                val stopped = if (explicitStop) {
+                    runtime.stop()
+                } else {
+                    runtime.cancelStart()
+                    null
+                }
+                assertEquals(TelegramWssRuntime.Result.Cancelled, start.get(5, TimeUnit.SECONDS))
+                assertTrue((stopped ?: runtime.stop()).get(5, TimeUnit.SECONDS))
+                assertEquals(listOf("egress.start", "egress.cancel", "egress.close"), events.toList())
+            } finally {
+                assertTrue(runtime.stopAndClose())
+            }
+        }
+    }
+
+    @Test
+    fun `a pending cancellation cannot reach the next session`() {
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val egress = FakeEgress(events).apply {
+            blockStart = true
+            blockCancel = true
+        }
+        val runtime = TelegramWssRuntime(egress, FakeProxy(events))
+        try {
+            val first = runtime.start(profile, "first", false, false)
+            assertTrue(egress.entered.await(5, TimeUnit.SECONDS))
+            val cancellation = CompletableFuture.runAsync { runtime.cancelStart() }
+            assertTrue(egress.cancelEntered.await(5, TimeUnit.SECONDS))
+            assertEquals(TelegramWssRuntime.Result.Cancelled, first.get(5, TimeUnit.SECONDS))
+            assertEquals(TelegramWssRuntime.State.STOPPED, runtime.state)
+            assertEquals(
+                TelegramWssRuntime.Result.Rejected,
+                runtime.start(profile, "second", false, false).get(5, TimeUnit.SECONDS),
+            )
+            egress.releaseCancel.countDown()
+            cancellation.get(5, TimeUnit.SECONDS)
+            assertEquals(
+                TelegramWssRuntime.Result.Active,
+                runtime.start(profile, "second", false, false).get(5, TimeUnit.SECONDS),
+            )
+        } finally {
+            egress.releaseCancel.countDown()
+            assertTrue(runtime.stopAndClose())
+        }
+    }
+
+    @Test
+    fun `loss reported during watch setup fails the startup and releases its lease`() {
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val egress = FakeEgress(events).apply { loseOnWatch = true }
+        val runtime = TelegramWssRuntime(egress, FakeProxy(events))
+        try {
+            assertEquals(
+                TelegramWssRuntime.Result.Failed(true),
+                runtime.start(profile, "test", false, false).get(5, TimeUnit.SECONDS),
+            )
+            assertNull(runtime.listenPort)
+            assertTrue(runtime.stop().get(5, TimeUnit.SECONDS))
+            assertEquals(
+                listOf(
+                    "egress.start", "egress.config", "proxy.start", "watch",
+                    "unwatch", "proxy.close", "egress.close",
+                ),
+                events.toList(),
+            )
+        } finally {
+            assertTrue(runtime.stopAndClose())
+        }
+    }
+
+    @Test
+    fun `proxy exit during startup reports failure and cleans up`() {
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val proxy = FakeProxy(events).apply { exit = CompletableFuture.completedFuture(1) }
+        val runtime = TelegramWssRuntime(FakeEgress(events), proxy)
+        try {
+            assertEquals(
+                TelegramWssRuntime.Result.Failed(true),
+                runtime.start(profile, "test", false, false).get(5, TimeUnit.SECONDS),
+            )
+            assertNull(runtime.listenPort)
+            assertTrue(runtime.stop().get(5, TimeUnit.SECONDS))
+            assertEquals(1, events.count { it == "proxy.close" })
+            assertEquals(1, events.count { it == "egress.close" })
+        } finally {
+            assertTrue(runtime.stopAndClose())
+        }
+    }
+
+    @Test
+    fun `old loss callback cannot stop a later session`() {
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val egress = FakeEgress(events)
+        val runtime = TelegramWssRuntime(egress, FakeProxy(events))
+        try {
+            assertEquals(
+                TelegramWssRuntime.Result.Active,
+                runtime.start(profile, "first", false, false).get(5, TimeUnit.SECONDS),
+            )
+            val oldLoss = checkNotNull(egress.loss)
+            assertTrue(runtime.stop().get(5, TimeUnit.SECONDS))
+            assertEquals(
+                TelegramWssRuntime.Result.Active,
+                runtime.start(profile, "second", false, false).get(5, TimeUnit.SECONDS),
+            )
+            oldLoss()
+            assertEquals(TelegramWssRuntime.State.ACTIVE, runtime.state)
+            assertEquals(12345, runtime.listenPort)
+            assertEquals(1, events.count { it == "egress.close" })
+        } finally {
+            assertTrue(runtime.stopAndClose())
+        }
+    }
+
+    @Test
+    fun `repeated stop waits for held cleanup without closing the lease twice`() {
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val egress = FakeEgress(events)
+        val proxy = FakeProxy(events).apply { blockClose = true }
+        val runtime = TelegramWssRuntime(egress, proxy)
+        try {
+            assertEquals(
+                TelegramWssRuntime.Result.Active,
+                runtime.start(profile, "test", false, false).get(5, TimeUnit.SECONDS),
+            )
+            val first = runtime.stop()
+            assertTrue(proxy.closeEntered.await(5, TimeUnit.SECONDS))
+            val second = runtime.stop()
+            assertTrue(first === second)
+            assertFalse(first.isDone)
+            assertFalse(second.isDone)
+            assertEquals(
+                TelegramWssRuntime.Result.Rejected,
+                runtime.start(profile, "new", false, false).get(5, TimeUnit.SECONDS),
+            )
+            proxy.releaseClose.countDown()
+            assertTrue(first.get(5, TimeUnit.SECONDS))
+            assertTrue(second.get(5, TimeUnit.SECONDS))
+            assertEquals(1, events.count { it == "proxy.close" })
+            assertEquals(1, events.count { it == "egress.close" })
+        } finally {
+            proxy.releaseClose.countDown()
+            assertTrue(runtime.stopAndClose())
+        }
+    }
+
+    @Test
     fun `rejected egress never closes another owners lease`() {
         val events = Collections.synchronizedList(mutableListOf<String>())
         val egress = FakeEgress(events).apply { result = TelegramWssRuntime.LeaseResult.REJECTED }
@@ -231,6 +389,11 @@ class TelegramWssRuntimeTest {
         val closed = CountDownLatch(1)
         private val release = CountDownLatch(1)
         var blockStart = false
+        val cancelEntered = CountDownLatch(1)
+        val releaseCancel = CountDownLatch(1)
+        var blockCancel = false
+        var failCancel = false
+        var loseOnWatch = false
         var failClose = false
         var loss: (() -> Unit)? = null
         var result = TelegramWssRuntime.LeaseResult.ACTIVE
@@ -248,6 +411,9 @@ class TelegramWssRuntimeTest {
         override fun cancel() {
             events += "egress.cancel"
             release.countDown()
+            cancelEntered.countDown()
+            if (blockCancel) check(releaseCancel.await(5, TimeUnit.SECONDS))
+            if (failCancel) throw IOException("synthetic cancellation failure")
         }
 
         override fun config(): String {
@@ -257,6 +423,7 @@ class TelegramWssRuntimeTest {
         override fun watchLoss(onLoss: () -> Unit): AutoCloseable {
             events += "watch"
             loss = onLoss
+            if (loseOnWatch) onLoss()
             return AutoCloseable { events += "unwatch" }
         }
         override fun close() {
@@ -267,6 +434,9 @@ class TelegramWssRuntimeTest {
     }
 
     private class FakeProxy(private val events: MutableList<String>) : TelegramWssRuntime.Proxy {
+        val closeEntered = CountDownLatch(1)
+        val releaseClose = CountDownLatch(1)
+        var blockClose = false
         var failClose = false
         var failStart = false
         var exit: CompletableFuture<Int>? = null
@@ -277,6 +447,8 @@ class TelegramWssRuntimeTest {
         }
         override fun close() {
             events += "proxy.close"
+            closeEntered.countDown()
+            if (blockClose) check(releaseClose.await(5, TimeUnit.SECONDS))
             if (failClose) throw IOException("synthetic cleanup failure")
         }
     }

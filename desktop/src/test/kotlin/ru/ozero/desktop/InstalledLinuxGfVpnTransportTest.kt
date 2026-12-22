@@ -5,6 +5,7 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.UnknownHostException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -15,6 +16,23 @@ import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import ru.ozero.desktop.vpn.core.SocksCredentials
 
 class InstalledLinuxGfVpnTransportTest {
+    @Test
+    fun `marker resolver rejects names and other addresses without DNS`() {
+        assertEquals("127.0.0.1", InstalledLinuxGfVpnSmoke.markerAddress("127.0.0.1").single().hostAddress)
+        for (host in listOf("localhost", "example.com", "127.0.0.2", "::1", "")) {
+            assertThrows(UnknownHostException::class.java) { InstalledLinuxGfVpnSmoke.markerAddress(host) }
+        }
+    }
+
+    @Test
+    fun `marker request rejects missing credentials and nonloopback proxy before connecting`() {
+        val noAuth = ProxyEngineSession("127.0.0.1", 1) {}
+        val remote = ProxyEngineSession("localhost", 1, socksCredentials = SocksCredentials("user", "password")) {}
+        for (session in listOf(noAuth, remote)) {
+            assertThrows(IllegalStateException::class.java) { InstalledLinuxGfVpnSmoke.requestMarker(session, 1) }
+        }
+    }
+
     @Test
     fun `peer permits only marker and readiness destinations`() {
         val outbound = InstalledLinuxGfVpnSmoke.peerOutbound(12345)

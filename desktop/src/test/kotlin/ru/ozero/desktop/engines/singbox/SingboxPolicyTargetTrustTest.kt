@@ -33,22 +33,21 @@ class SingboxPolicyTargetTrustTest {
     }
 
     @Test
-    fun `selector and detour references are validated against the entire outbound table`() {
-        val root = JSONObject(SingboxPolicyTunConfig.build(policy, active))
-        val entries = root.getJSONArray("outbounds")
-        val selector = JSONObject()
-            .put("type", "selector")
-            .put("tag", "fallback")
-            .put("outbounds", JSONArray().put("engine").put("block"))
-        entries.put(selector)
-        entries.put(JSONObject().put("type", "socks").put("tag", "extra").put("detour", "fallback"))
-        val valid = SingboxPolicyTunConfig.parse(root.toString(), active)
-        assertEquals(active.upstreamHosts, valid.upstreamHosts)
-        selector.getJSONArray("outbounds").put("removed")
-        val failure = assertThrows(IllegalArgumentException::class.java) {
-            SingboxPolicyTunConfig.parse(root.toString(), active)
+    fun `unregistered selector and detour outbounds cannot bypass the selected engine`() {
+        val source = SingboxPolicyTunConfig.build(policy, active)
+        val extras = listOf(
+            JSONObject().put("type", "selector").put("tag", "fallback")
+                .put("outbounds", JSONArray().put("engine").put("block")),
+            JSONObject().put("type", "socks").put("tag", "extra").put("detour", "engine"),
+        )
+        for (extra in extras) {
+            val root = JSONObject(source)
+            root.getJSONArray("outbounds").put(extra)
+            val failure = assertThrows(IllegalArgumentException::class.java) {
+                SingboxPolicyTunConfig.parse(root.toString(), active)
+            }
+            assertEquals("Policy outbounds must belong to a selected engine or a reserved action.", failure.message)
         }
-        assertEquals("sing-box selector references an unknown outbound.", failure.message)
     }
 
     @Test
@@ -154,12 +153,15 @@ class SingboxPolicyTargetTrustTest {
     }
 
     @Test
-    fun `omitting optional rules still requires an explicit final destination`() {
+    fun `DNS interception and an explicit final destination are required`() {
         val json = JSONObject(SingboxPolicyTunConfig.build(policy, active))
         val route = json.getJSONObject("route")
-        route.remove("rules")
-        val parsed = SingboxPolicyTunConfig.parse(json.toString(), active)
-        assertEquals(active.upstreamHosts, parsed.upstreamHosts)
+        val rules = route.remove("rules")
+        val missingRules = assertThrows(IllegalArgumentException::class.java) {
+            SingboxPolicyTunConfig.parse(json.toString(), active)
+        }
+        assertEquals("Policy DNS interception rules are required.", missingRules.message)
+        route.put("rules", rules)
         route.remove("final")
         val failure = assertThrows(IllegalArgumentException::class.java) {
             SingboxPolicyTunConfig.parse(json.toString(), active)

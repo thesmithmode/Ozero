@@ -12,6 +12,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import org.json.JSONTokener
 import ru.ozero.desktop.engines.tgwss.WarpSocksSocketFactory
 import ru.ozero.desktop.vpn.core.DesktopInternetVerifier
 import ru.ozero.desktop.vpn.core.SocksCredentials
@@ -75,33 +76,49 @@ internal object GfVpnTrafficProbe {
                 val source = response.body?.source() ?: return false
                 if (source.request(MAX_BYTES + 1L)) return false
                 val text = source.readUtf8()
-                when (target.format) {
-                    Format.TRACE -> DesktopInternetVerifier.parseTrace(text) != null
-                    Format.DNS -> validDns(text)
-                }
+                validResponse(target.format, text)
             }
         } catch (_: IOException) {
             false
         }
     }
 
+    internal fun validResponse(format: Format, text: String): Boolean = when (format) {
+        Format.TRACE -> validTrace(text)
+        Format.DNS -> validDns(text)
+    }
+
+    private fun validTrace(text: String): Boolean {
+        if (DesktopInternetVerifier.parseTrace(text) == null) return false
+        val fields = text.lineSequence().filter { '=' in it }
+            .associate { it.substringBefore('=') to it.substringAfter('=').trim() }
+        val timestamp = fields["ts"]?.toDoubleOrNull() ?: return false
+        return timestamp.isFinite() && timestamp > 0 && fields["colo"]?.matches(Regex("[A-Z]{3}")) == true
+    }
+
     private fun validDns(text: String): Boolean = try {
-        val json = JSONObject(text)
+        val input = JSONTokener(text)
+        val json = JSONObject(input)
         val answers = json.optJSONArray("Answer")
-        val validStatus = json.optInt("Status", -1) == 0
+        val questions = json.optJSONArray("Question")
+        val question = questions?.optJSONObject(0)
+        val validQuestion = questions?.length() == 1 && question != null &&
+            question.opt("type") == 1 && question.optString("name").equals("example.com.", ignoreCase = true)
+        val validStatus = json.opt("Status") == 0
         val validAnswer = answers?.let {
             (0 until it.length()).any { index -> validDnsAnswer(it.optJSONObject(index)) }
         } ?: false
-        validStatus && validAnswer
+        input.nextClean() == '\u0000' && validStatus && json.opt("TC") == false && validQuestion && validAnswer
     } catch (_: org.json.JSONException) {
         false
     }
 
     private fun validDnsAnswer(answer: JSONObject?): Boolean {
-        if (answer == null || answer.optInt("type") != 1) return false
+        if (answer == null || answer.opt("type") != 1) return false
         val name = answer.optString("name")
+        val address = answer.optString("data")
         return name.equals("example.com.", ignoreCase = true) &&
-            DesktopInternetVerifier.isGlobalAddress(answer.optString("data"))
+            numericAddress(address) != null && DesktopInternetVerifier.isGlobalAddress(address)
     }
 
     private fun numericAddress(host: String): InetAddress? {

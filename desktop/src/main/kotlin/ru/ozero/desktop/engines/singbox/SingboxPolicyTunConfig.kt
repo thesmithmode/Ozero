@@ -459,8 +459,11 @@ internal class SingboxPolicyTunConfig private constructor(
             require(tags.getValue("engine").optString("type") !in setOf("direct", "block")) {
                 "sing-box engine outbound must not be direct or block."
             }
-            require(tags.getValue("direct").optString("type") == "direct") {
-                "The direct policy outbound must use the direct type."
+            require(
+                tags.getValue("direct").optString("type") == "direct" &&
+                    tags.getValue("direct").keySet() == setOf("type", "tag"),
+            ) {
+                "The direct policy outbound must use the unmodified direct type."
             }
             require(tags.getValue("block").optString("type") == "block") {
                 "The block policy outbound must use the block type."
@@ -500,6 +503,9 @@ internal class SingboxPolicyTunConfig private constructor(
             }
             val dns = root.optJSONObject("dns")
                 ?: throw IllegalArgumentException("sing-box policy TUN must contain DNS settings.")
+            require(!isWindowsHost() || !hasDirectDns(dns)) {
+                "Direct DNS is unavailable on Windows while the full-tunnel kill switch is active."
+            }
             require(dns.opt("reverse_mapping") == true) {
                 "The policy DNS must retain domain metadata for real DNS responses."
             }
@@ -826,6 +832,16 @@ private fun targetTag(engineId: String): String {
 
 private fun isWindowsHost(): Boolean = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
 private fun isLinuxHost(): Boolean = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
+
+private fun hasDirectDns(value: Any?, depth: Int = 0): Boolean = when {
+    depth >= 32 && (value is JSONObject || value is JSONArray) -> true
+    value is JSONObject -> value.keys().asSequence().any { key ->
+        (key == "tag" || key == "server") && value.opt(key) == SingboxPolicyTunConfig.DIRECT_DNS_TAG ||
+            hasDirectDns(value.opt(key), depth + 1)
+    }
+    value is JSONArray -> (0 until value.length()).any { hasDirectDns(value.opt(it), depth + 1) }
+    else -> false
+}
 
 private fun usesDirect(policy: DesktopRoutingPolicy): Boolean =
     policy.defaultAction == DesktopRoutingAction.DIRECT ||

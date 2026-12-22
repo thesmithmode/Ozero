@@ -284,6 +284,33 @@ class FptnDesktopConnection private constructor(
         }
     }
 
+    /** Waits for the queued disconnect, including route and TUN cleanup. */
+    fun disconnectAndWait(): Boolean {
+        disconnect()
+        val task = try {
+            synchronized(lock) {
+                if (closed) {
+                    return state == DesktopVpnController.State.STOPPED && operation == null && !hasPendingCleanup()
+                }
+                executor.submit<Boolean> {
+                    state == DesktopVpnController.State.STOPPED && operation == null && !hasPendingCleanup()
+                }
+            }
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("FPTN", "Queue FPTN cleanup", failure)
+            return false
+        }
+        return try {
+            task.get(STOP_TIMEOUT_SECONDS + 5L, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("FPTN", "Wait for FPTN cleanup", failure)
+            false
+        }
+    }
+
     fun stopAndClose(): Boolean {
         val task = synchronized(lock) {
             if (closed && !hasPendingCleanup()) return true

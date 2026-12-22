@@ -2,14 +2,51 @@ package ru.ozero.desktop.vpn.core
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.DesktopVpnRouteOwner
 import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
+import ru.ozero.desktop.vpn.linux.linuxHelperFailureText
+import ru.ozero.desktop.vpn.linux.linuxLocalAuthorizationErrorCodes
 
 class KaringHandoverRevalidationFailureTest {
     private val route = DesktopVpnRouteOwner("tun0", "Karing")
+
+    @ParameterizedTest
+    @ValueSource(ints = [1, 2])
+    fun `preflight errors do not dispatch or expose helper details`(failureCheck: Int) = runBlocking {
+        val codes = linuxLocalAuthorizationErrorCodes.toList() + listOf("ROUTES_UNAVAILABLE", null)
+        for (code in codes) {
+            var checks = 0
+            val handover = KaringHandover(
+                linuxPreflight = {
+                    if (++checks == failureCheck) {
+                        throw LinuxHelperBrokerException("private helper details", errorCode = code)
+                    }
+                    route
+                },
+                snapshot = { setOf(route) },
+                send = { error("Unexpected command") },
+                windows = { false },
+            )
+            val failure = handover.start(true, true) { error("Unexpected start") } as DesktopEngineStartOutcome.Failed
+            val expected = if (code != null && code in linuxLocalAuthorizationErrorCodes) {
+                linuxHelperFailureText(code, JSONObject())
+            } else {
+                "Не удалось проверить маршруты VPN."
+            }
+            assertEquals(failureCheck, checks)
+            assertEquals("ROUTING_POLICY_UNVERIFIED", failure.errorCode)
+            assertEquals(expected, failure.message)
+            assertFalse(failure.message.contains("private helper details"))
+            assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        }
+    }
 
     @Test
     fun `authorization failure on revalidation never dispatches a disconnect`() = runBlocking {

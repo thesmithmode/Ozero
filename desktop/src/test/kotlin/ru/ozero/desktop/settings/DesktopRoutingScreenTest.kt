@@ -296,7 +296,10 @@ class DesktopRoutingScreenTest {
         waitUntil(timeoutMillis = 5_000) {
             onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
         }
-        result.assertTextContains("Группа 1: Списки. Результат не определён")
+        result.assertTextContains(
+            "Группа 1: Списки. Результат не определён по одному домену. " +
+                "Нужны данные: списки GeoSite/GeoIP или SRS.",
+        )
 
         onNodeWithText("Обновить").performScrollTo().performClick()
         waitUntil(timeoutMillis = 10_000) {

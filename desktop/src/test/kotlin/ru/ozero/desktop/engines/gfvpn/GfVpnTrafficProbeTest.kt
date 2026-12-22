@@ -23,6 +23,51 @@ import ru.ozero.desktop.vpn.core.SocksCredentials
 
 class GfVpnTrafficProbeTest {
     @Test
+    fun `trace needs a complete recognized public response`() {
+        val format = GfVpnTrafficProbe.Format.TRACE
+        val accepted = listOf(
+            "ip=8.8.8.8\nts=1700000000.1\ncolo=AMS\n",
+            "ip=2001:4860:4860::8888\nts=1700000000\ncolo=SJC\n",
+        )
+        val rejected = listOf(
+            "", "ip=8.8.8.8\n", "ts=1\ncolo=AMS\n", "ip=10.0.0.1\nts=1\ncolo=AMS\n",
+            "ip=8.8.8.8\nts=0\ncolo=AMS\n", "ip=8.8.8.8\nts=NaN\ncolo=AMS\n",
+            "ip=8.8.8.8\nts=1\ncolo=\n", "ip=8.8.8.8\nts=1\ncolo=ams\n",
+        )
+        accepted.forEach { assertTrue(GfVpnTrafficProbe.validResponse(format, it), it) }
+        rejected.forEach { assertFalse(GfVpnTrafficProbe.validResponse(format, it), it) }
+    }
+
+    @Test
+    fun `DNS response requires successful complete matching global IPv4 answer`() {
+        val format = GfVpnTrafficProbe.Format.DNS
+        val answer = """{"name":"example.com.","type":1,"data":"8.8.8.8"}"""
+        val header = """"Status":0,"TC":false,"Question":[{"name":"example.com.","type":1}]"""
+        val valid = """{$header,"Answer":[$answer]}"""
+        val accepted = listOf(
+            valid,
+            """{$header,"Answer":[null,{"name":"EXAMPLE.COM.","type":1,"data":"8.8.4.4"}]}""",
+        )
+        val rejected = listOf(
+            "", "{}", "{", """{$header,"Answer":[]}""",
+            valid.replace("\"Status\":0", "\"Status\":3"),
+            valid.replace("\"Status\":0", "\"Status\":\"0\""),
+            valid.replace("\"TC\":false", "\"TC\":true"),
+            valid.replace("\"TC\":false,", ""),
+            valid.replace("\"Question\":[{\"name\":\"example.com.\",\"type\":1}]", "\"Question\":[]"),
+            "$valid trailing",
+            """{$header,"Answer":[{"name":"other.example.","type":1,"data":"8.8.8.8"}]}""",
+            """{$header,"Answer":[{"name":"example.com.","type":28,"data":"8.8.8.8"}]}""",
+            """{$header,"Answer":[{"name":"example.com.","type":1,"data":"2001:4860:4860::8888"}]}""",
+            """{$header,"Answer":[{"name":"example.com.","type":1,"data":"10.0.0.1"}]}""",
+            """{$header,"Answer":[{"name":"example.com.","type":1,"data":"example.com"}]}""",
+            """{$header,"Answer":[{"name":"example.com.","type":1,"data":"256.1.1.1"}]}""",
+        )
+        accepted.forEach { assertTrue(GfVpnTrafficProbe.validResponse(format, it), it) }
+        rejected.forEach { assertFalse(GfVpnTrafficProbe.validResponse(format, it), it) }
+    }
+
+    @Test
     fun `invalid proxy parameters and unsafe targets fail without a connection`() {
         val credentials = SocksCredentials("user", "password")
         val targets = listOf(
@@ -54,7 +99,10 @@ class GfVpnTrafficProbeTest {
                     GfVpnTrafficProbe.verify(proxy.port, SocksCredentials("user", "wrong"), listOf(target), trust),
                 )
                 assertEquals(0, server.requestCount)
-                server.enqueue(MockResponse().setBody("ip=8.8.8.8\n").addHeader("Connection", "close"))
+                server.enqueue(
+                    MockResponse().setBody("ip=8.8.8.8\nts=1700000000\ncolo=AMS\n")
+                        .addHeader("Connection", "close"),
+                )
                 assertTrue(GfVpnTrafficProbe.verify(proxy.port, credentials, listOf(target), trust))
                 assertEquals(1, server.requestCount)
                 val wrongName = target.copy(url = "https://127.0.0.2:${server.port}/trace")
@@ -80,7 +128,8 @@ class GfVpnTrafficProbeTest {
                 server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", target.url))
                 server.enqueue(MockResponse().setBody("ip=10.0.0.1"))
                 server.enqueue(MockResponse().setBody("ip=8.8.8.8\n" + "x".repeat(9000)))
-                val dnsBody = """{"Status":0,"Answer":[{"name":"example.com.","type":1,"data":"8.8.8.8"}]}"""
+                val dnsBody = """{"Status":0,"TC":false,"Question":[{"name":"example.com.","type":1}],""" +
+                    """"Answer":[{"name":"example.com.","type":1,"data":"8.8.8.8"}]}"""
                 server.enqueue(MockResponse().setBody(dnsBody))
                 val dns = target.copy(format = GfVpnTrafficProbe.Format.DNS)
                 assertTrue(

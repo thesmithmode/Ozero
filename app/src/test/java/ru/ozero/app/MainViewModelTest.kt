@@ -890,8 +890,11 @@ class MainViewModelTest {
             route = { IpProbeRoute.Default },
             strategy = {
                 attempts++
-                if (attempts < 3) ExitNodeStrategy.Unavailable("temporarily unavailable")
-                else ExitNodeStrategy.DirectHttp
+                if (attempts < 3) {
+                    ExitNodeStrategy.Unavailable("temporarily unavailable")
+                } else {
+                    ExitNodeStrategy.DirectHttp
+                }
             },
         )
         val vm = newViewModel(plugins = setOf(recoveringWarp))

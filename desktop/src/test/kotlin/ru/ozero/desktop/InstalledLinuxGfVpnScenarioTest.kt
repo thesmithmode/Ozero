@@ -12,6 +12,7 @@ class InstalledLinuxGfVpnScenarioTest {
         NONE,
         PEER_START,
         ENGINE_START,
+        SECOND_ENGINE_START,
         WRONG_MARKER,
         MISSING_HIT,
         DIRECT_BYPASS,
@@ -28,6 +29,7 @@ class InstalledLinuxGfVpnScenarioTest {
         var engineUp = false
         var closed = false
         private var peerStarts = 0
+        private var engineStarts = 0
         private var count = 0
 
         override fun startPeer() {
@@ -47,8 +49,10 @@ class InstalledLinuxGfVpnScenarioTest {
 
         override fun startEngine() {
             calls += "engine-start"
+            engineStarts++
             check(peerUp && !engineUp)
             check(fault != Fault.ENGINE_START)
+            check(fault != Fault.SECOND_ENGINE_START || engineStarts == 1)
             engineUp = true
         }
 
@@ -110,6 +114,19 @@ class InstalledLinuxGfVpnScenarioTest {
             assertTrue(ports.closed)
             assertFalse(ports.engineUp || ports.peerUp)
         }
+    }
+
+    @Test
+    fun `failed second engine start closes the restarted peer`() {
+        val ports = Ports(Fault.SECOND_ENGINE_START)
+        val stages = mutableListOf<String>()
+        assertThrows(IllegalStateException::class.java) {
+            InstalledLinuxGfVpnScenario(ports) { stages.add(it) }.runScenarios()
+        }
+        assertEquals("engine-start", stages.last())
+        assertEquals(listOf("engine-stop", "engine-start", "close"), ports.calls.takeLast(3))
+        assertTrue(ports.closed)
+        assertFalse(ports.engineUp || ports.peerUp)
     }
 
     @Test

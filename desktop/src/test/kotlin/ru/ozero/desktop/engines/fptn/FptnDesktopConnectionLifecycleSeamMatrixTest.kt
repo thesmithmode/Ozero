@@ -26,6 +26,29 @@ import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class FptnDesktopConnectionLifecycleSeamMatrixTest {
     @Test
+    fun `egress handoff waits for cleanup and reports a retained lease`() {
+        val fixture = FakeRunnerFixture(includeEgressTarget = true, failRouteCloseCount = 1)
+        val connection = connection(fixture)
+        try {
+            val cleaned = connection.connectEgressAsync(token, server, "example.org")
+                .thenComposeAsync { result ->
+                    assertEquals(FptnDesktopConnection.StartAttemptResult.ACTIVE, result)
+                    CompletableFuture.completedFuture(connection.disconnectAndWait())
+                }
+            assertFalse(cleaned.get(3, TimeUnit.SECONDS))
+            assertEquals(DesktopVpnController.State.FAILED, connection.snapshot().state)
+            assertEquals(0, fixture.tunCloseCount.get())
+
+            assertTrue(connection.disconnectAndWait())
+            assertEquals(DesktopVpnController.State.STOPPED, connection.snapshot().state)
+            assertEquals(2, fixture.routeCloseCount.get())
+            assertEquals(1, fixture.tunCloseCount.get())
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
     fun `active egress lease becomes verified and disconnect releases all resources`() {
         val fixture = FakeRunnerFixture(includeEgressTarget = true)
         val connection = connection(fixture)

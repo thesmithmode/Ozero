@@ -30,6 +30,11 @@ internal object WindowsEgressGuard {
     private const val FWP_UINT32 = 3
     private const val FWP_UINT64 = 4
     private const val FWP_UINT16 = 2
+
+    // FWP_UINT8 filter weights select one of sixteen ordered BFE ranges.
+    private const val WEIGHT_GENERAL_PERMIT = 2
+    private const val WEIGHT_TELEGRAM_BLOCK = 3
+    private const val WEIGHT_SCOPED_PERMIT = 15
     private const val FWP_V4_ADDR_MASK = 0x100
     private const val FWP_V6_ADDR_MASK = 0x101
 
@@ -499,7 +504,7 @@ internal object WindowsEgressGuard {
                 "permit tunnel IPv$family",
                 FWP_ACTION_PERMIT,
                 FWP_UINT8,
-                0xFF,
+                WEIGHT_GENERAL_PERMIT,
                 FWPM_FILTER_FLAG_PERSISTENT,
                 listOf(interfaceCondition(tunnelLuid, FWP_MATCH_EQUAL)),
             )
@@ -510,7 +515,7 @@ internal object WindowsEgressGuard {
                     "permit bridge egress interface $interfaceIndex IPv$family",
                     FWP_ACTION_PERMIT,
                     FWP_UINT8,
-                    0xFF,
+                    WEIGHT_GENERAL_PERMIT,
                     FWPM_FILTER_FLAG_PERSISTENT,
                     listOf(interfaceCondition(luidFor(interfaceIndex), FWP_MATCH_EQUAL)),
                 )
@@ -521,7 +526,7 @@ internal object WindowsEgressGuard {
                 "permit loopback IPv$family",
                 FWP_ACTION_PERMIT,
                 FWP_UINT8,
-                0xFF,
+                WEIGHT_GENERAL_PERMIT,
                 FWPM_FILTER_FLAG_PERSISTENT,
                 listOf(loopbackCondition(FWP_MATCH_FLAGS_ALL_SET)),
             )
@@ -531,7 +536,7 @@ internal object WindowsEgressGuard {
                 "permit tunnel TCP/UDP IPv$family",
                 FWP_ACTION_PERMIT,
                 FWP_UINT8,
-                0xFF,
+                WEIGHT_GENERAL_PERMIT,
                 FWPM_FILTER_FLAG_PERSISTENT,
                 listOf(interfaceCondition(tunnelLuid, FWP_MATCH_EQUAL)),
             )
@@ -542,7 +547,7 @@ internal object WindowsEgressGuard {
                     "permit bridge TCP/UDP egress interface $interfaceIndex IPv$family",
                     FWP_ACTION_PERMIT,
                     FWP_UINT8,
-                    0xFF,
+                    WEIGHT_GENERAL_PERMIT,
                     FWPM_FILTER_FLAG_PERSISTENT,
                     listOf(interfaceCondition(luidFor(interfaceIndex), FWP_MATCH_EQUAL)),
                 )
@@ -553,7 +558,7 @@ internal object WindowsEgressGuard {
                 "permit TCP/UDP loopback IPv$family",
                 FWP_ACTION_PERMIT,
                 FWP_UINT8,
-                0xFF,
+                WEIGHT_GENERAL_PERMIT,
                 FWPM_FILTER_FLAG_PERSISTENT,
                 listOf(loopbackCondition(FWP_MATCH_FLAGS_ALL_SET)),
             )
@@ -567,7 +572,7 @@ internal object WindowsEgressGuard {
                 "block unleased Telegram TCP on WARP interface ${endpoint.interfaceIndex}",
                 FWP_ACTION_BLOCK,
                 FWP_UINT8,
-                1,
+                WEIGHT_TELEGRAM_BLOCK,
                 FWPM_FILTER_FLAG_PERSISTENT or FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT,
                 listOf(
                     interfaceCondition(luidFor(endpoint.interfaceIndex), FWP_MATCH_EQUAL),
@@ -586,7 +591,7 @@ internal object WindowsEgressGuard {
                 "permit upstream ${address.literal} on interface ${endpoint.interfaceIndex}",
                 FWP_ACTION_PERMIT,
                 FWP_UINT8,
-                0xFF,
+                WEIGHT_GENERAL_PERMIT,
                 FWPM_FILTER_FLAG_PERSISTENT,
                 listOf(
                     interfaceCondition(luidFor(endpoint.interfaceIndex), FWP_MATCH_EQUAL),
@@ -599,7 +604,7 @@ internal object WindowsEgressGuard {
                 "permit upstream TCP/UDP ${address.literal} on interface ${endpoint.interfaceIndex}",
                 FWP_ACTION_PERMIT,
                 FWP_UINT8,
-                0xFF,
+                WEIGHT_GENERAL_PERMIT,
                 FWPM_FILTER_FLAG_PERSISTENT,
                 listOf(
                     interfaceCondition(luidFor(endpoint.interfaceIndex), FWP_MATCH_EQUAL),
@@ -863,7 +868,7 @@ internal object WindowsEgressGuard {
             "permit one scoped TCP underlay flow",
             FWP_ACTION_PERMIT,
             FWP_UINT8,
-            0xFF,
+            WEIGHT_SCOPED_PERMIT,
             // A lower-weight full-tunnel block clears the action right. This permit is
             // safe to terminate arbitration only because every socket tuple condition
             // below is mandatory and validated before the filter is installed.
@@ -893,7 +898,7 @@ internal object WindowsEgressGuard {
             "permit one scoped WARP Telegram TCP flow",
             FWP_ACTION_PERMIT,
             FWP_UINT8,
-            0xFF,
+            WEIGHT_SCOPED_PERMIT,
             FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT,
             listOf(
                 interfaceCondition(resolvedInterfaceLuid ?: interfaceLuid(flow.interfaceIndex), FWP_MATCH_EQUAL),
@@ -1072,6 +1077,9 @@ internal object WindowsEgressGuard {
         filterProvider: Guid? = providerKey,
         filterSubLayer: Guid = subLayerKey,
     ): Pair<WfpFilter, List<Any>> {
+        require(spec.weightType == FWP_UINT8 && spec.weight in 0..15) {
+            "WFP filter weight must be a UINT8 range identifier from 0 to 15"
+        }
         val filter = WfpFilter()
         val nameMemory = wideString("Ozero WFP ${spec.label.take(180)}")
         val descriptionMemory = wideString(spec.descriptionOverride ?: "Owner-scoped persistent egress guard filter")

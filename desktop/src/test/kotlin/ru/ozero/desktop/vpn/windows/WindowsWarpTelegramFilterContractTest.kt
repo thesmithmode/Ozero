@@ -26,7 +26,7 @@ class WindowsWarpTelegramFilterContractTest {
         val tuplePermit = WindowsEgressGuard.buildWarpTelegramFlowPermitForTest(flow, WARP_INTERFACE_LUID)
         val staticFilters = WindowsEgressGuard.buildFiltersForTest(
             tunnelInterfaceIndex = POLICY_TUNNEL_INTERFACE_INDEX,
-            permittedEgressInterfaceIndices = emptyList(),
+            permittedEgressInterfaceIndices = listOf(flow.interfaceIndex),
             bypassEndpoints = emptyList(),
             protectedNetworks = emptyList(),
             interfaceLuidResolver = { it.toLong() },
@@ -37,7 +37,7 @@ class WindowsWarpTelegramFilterContractTest {
         val endpointDeny = staticFilters.single { it.label.startsWith("block unleased Telegram TCP") }
 
         assertEquals(WindowsEgressGuard.FWP_ACTION_PERMIT, tuplePermit.action)
-        assertEquals(0xFF, tuplePermit.weight)
+        assertEquals(15, tuplePermit.weight)
         assertEquals(WindowsEgressGuard.FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT, tuplePermit.flags)
         assertEquals(
             setOf(
@@ -74,7 +74,27 @@ class WindowsWarpTelegramFilterContractTest {
         assertAddressCondition(tuplePermit, LOCAL_ADDRESS_CONDITION, flow.localAddress)
         assertAddressCondition(tuplePermit, REMOTE_ADDRESS_CONDITION, flow.remoteAddress)
         assertEquals(WindowsEgressGuard.FWP_ACTION_BLOCK, endpointDeny.action)
+        val bridgePermit = staticFilters.single {
+            it.label == "permit bridge TCP/UDP egress interface ${flow.interfaceIndex} IPv4"
+        }
+        assertTrue(tuplePermit.weight > endpointDeny.weight)
+        assertTrue(endpointDeny.weight > bridgePermit.weight)
+        assertTrue(staticFilters.all { it.weightType == 1 && it.weight in 0..15 })
+        val (nativeFilter, retained) = WindowsEgressGuard.filterStructureForTest(tuplePermit)
+        assertEquals(1, nativeFilter.weight.type)
+        assertEquals(15, nativeFilter.weight.value.uint8.toInt() and 0xFF)
+        java.lang.ref.Reference.reachabilityFence(retained)
         assertTrue(endpointDeny.flags and WindowsEgressGuard.FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT != 0)
+    }
+
+    @Test
+    fun `invalid filter weight ranges fail before calling WFP`() {
+        val valid = WindowsEgressGuard.buildWarpTelegramFlowPermitForTest(flow(), WARP_INTERFACE_LUID)
+        listOf(-1, 16, 255).forEach { weight ->
+            assertThrows(IllegalArgumentException::class.java) {
+                WindowsEgressGuard.filterStructureForTest(valid.copy(weight = weight))
+            }
+        }
     }
 
     @Test

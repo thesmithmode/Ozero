@@ -20,7 +20,7 @@ class WindowsUnderlayFlowFilterTest {
 
         assertEquals("09e61aea-d214-46e2-9b21-b26b0b2f28c8", filter.layer.toString())
         assertEquals(0x1002, filter.action)
-        assertEquals(0xFF, filter.weight, "the exact flow permit must outrank Ozero's same-sublayer block")
+        assertEquals(15, filter.weight, "the exact flow permit must outrank Ozero's same-sublayer block")
         assertEquals(8, filter.flags, "only the exact socket tuple may clear lower-weight block actions")
         assertEquals(
             setOf(
@@ -128,7 +128,7 @@ class WindowsUnderlayFlowFilterTest {
 
         assertEquals("09e61aea-d214-46e2-9b21-b26b0b2f28c8", endpointBlock.layer.toString())
         assertEquals(0x1001, endpointBlock.action)
-        assertEquals(1, endpointBlock.weight)
+        assertEquals(3, endpointBlock.weight)
         assertEquals(9, endpointBlock.flags)
         assertEquals(
             setOf(

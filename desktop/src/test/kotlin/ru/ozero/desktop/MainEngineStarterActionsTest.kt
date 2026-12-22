@@ -120,10 +120,17 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
                 gfVpnSettings = GfVpnV2Settings(manualLinks = "trojan://pw@192.0.2.1:443#Manual")
                 assertTrue(failure("GFVPN").contains("unavailable live targets: warp"))
             }
-            profile = SingboxDesktopProfile.parse(cachedSource("Chain").profiles.first().profileJson)
+            val chainProfile = org.json.JSONObject(cachedSource("Chain").profiles.first().profileJson)
+            chainProfile.getJSONArray("outbounds").getJSONObject(0).put("tag", "proxy")
+            chainProfile.put("route", org.json.JSONObject().put("final", "proxy"))
+            profile = SingboxDesktopProfile.parse(chainProfile.toString())
             userPreferences = userPreferences.copy(desktopProxyChainEnabled = true)
             if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
-                assertTrue(failure("BYEDPI").contains("unavailable live targets: warp"))
+                assertEquals(
+                    "Routing policy references unavailable live targets: warp. " +
+                        "Only configured SOCKS engines can be started alongside the selected Bridge target.",
+                    failure("BYEDPI"),
+                )
                 byeDpiSettings = DesktopByeDpiSettings(hostsMode = DesktopByeDpiHostsMode.WHITELIST)
                 assertEquals("Параметры ByeDPI некорректны.", failure("BYEDPI"))
             }

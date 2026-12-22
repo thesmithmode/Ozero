@@ -355,7 +355,7 @@ internal fun DesktopAppState.startIdleDesktopEngineAttempt(
                         token,
                         server,
                         fptnSni,
-                    ).thenCompose { result ->
+                    ).thenComposeAsync { result ->
                         when (result) {
                             FptnDesktopConnection.StartAttemptResult.ACTIVE -> {
                                 val target = fptnConnection.activeEgressTarget()
@@ -370,7 +370,7 @@ internal fun DesktopAppState.startIdleDesktopEngineAttempt(
                                     val policyTarget = PolicyTunTargetBridge.fromFptn(
                                         engineId = "fptn",
                                         target = target,
-                                        owner = AutoCloseable { fptnConnection.disconnect() },
+                                        owner = AutoCloseable { check(fptnConnection.disconnectAndWait()) },
                                     )
                                     startPreparedPolicyTarget(
                                         cancellation,

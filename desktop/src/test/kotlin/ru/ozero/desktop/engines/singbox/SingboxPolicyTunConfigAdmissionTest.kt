@@ -12,12 +12,13 @@ import org.junit.jupiter.api.parallel.Resources
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 import ru.ozero.desktop.vpn.routing.DesktopRoutingRule
-import ru.ozero.shared.routingui.RoutingPresets
+import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingDnsMode
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupSources
+import ru.ozero.shared.routingui.RoutingPresets
 
 class SingboxPolicyTunConfigAdmissionTest {
     @Test
@@ -561,6 +562,164 @@ class SingboxPolicyTunConfigAdmissionTest {
                     }
                 }
             }
+        }
+    }
+
+    @Test
+    fun `reserved direct outbound rejects dial overrides`() {
+        val target = socks("masque")
+        val source = JSONObject(build(target))
+        val overrides = listOf(
+            "bind_interface" to "eth0",
+            "override_address" to "192.0.2.1",
+            "override_port" to 53,
+            "detour" to "engine",
+            "domain_resolver" to SingboxPolicyTunConfig.DIRECT_DNS_TAG,
+        )
+        for ((key, value) in overrides) {
+            val invalid = mutate(source) { getJSONArray("outbounds").getJSONObject(1).put(key, value) }
+            val failure = assertThrows(IllegalArgumentException::class.java) {
+                SingboxPolicyTunConfig.parse(invalid, target)
+            }
+            assertTrue(failure.message.orEmpty().contains("unmodified direct"), key)
+        }
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `Windows rejects direct DNS servers and dangling direct DNS rules while Linux permits explicit direct DNS`() {
+        val previous = System.setProperty("os.name", "Linux")
+        try {
+            val target = socks("masque")
+            val config = RoutingConfig(
+                groups = listOf(
+                    RoutingGroup(
+                        "direct-dns", "Direct DNS", true, RoutingGroupAction.Auto,
+                        RoutingGroupSources(domains = listOf("example.org")),
+                        dnsMode = RoutingDnsMode.DIRECT,
+                    ),
+                ),
+                privateDirect = false,
+            )
+            val source = SingboxPolicyTunConfig.build(config, target)
+            SingboxPolicyTunConfig.parse(source, target)
+            val noDirectServer = mutate(JSONObject(source)) {
+                val servers = getJSONObject("dns").getJSONArray("servers")
+                servers.remove(2)
+            }
+            System.setProperty("os.name", "Windows 11")
+            for (invalid in listOf(source, noDirectServer)) {
+                val failure = assertThrows(IllegalArgumentException::class.java) {
+                    SingboxPolicyTunConfig.parse(invalid, target)
+                }
+                assertTrue(failure.message.orEmpty().contains("Direct DNS is unavailable on Windows"))
+            }
+            val windowsSource = SingboxPolicyTunConfig.build(config, target)
+            SingboxPolicyTunConfig.parse(windowsSource, target)
+        } finally {
+            if (previous == null) System.clearProperty("os.name") else System.setProperty("os.name", previous)
+        }
+    }
+
+    @Test
+    fun `protected DNS rejects altered provider endpoints TLS and fake ranges`() {
+        val targets = listOf(
+            socks("masque", supportsIpv6 = true),
+            DesktopPolicyTunBridgeTarget("warp", "ozeroWarp1", listOf("192.0.2.1"), supportsIpv6 = true),
+        )
+        for (target in targets) {
+            val source = JSONObject(
+                SingboxPolicyTunConfig.build(
+                    RoutingConfig(privateDirect = false, dnsProvider = DnsProvider.CLOUDFLARE),
+                    target,
+                ),
+            )
+            val cases: List<Pair<String, JSONObject.() -> Unit>> = listOf(
+                "resolver" to {
+                    getJSONObject("dns").getJSONArray("servers").getJSONObject(1).put("server", "8.8.8.8")
+                },
+                "resolver" to { getJSONObject("dns").getJSONArray("servers").getJSONObject(1).put("path", "/") },
+                "resolver" to {
+                    getJSONObject("dns").getJSONArray("servers").getJSONObject(1)
+                        .getJSONObject("tls").put("enabled", false)
+                },
+                "resolver" to {
+                    getJSONObject("dns").getJSONArray("servers").getJSONObject(1)
+                        .getJSONObject("tls").put("server_name", "other.example")
+                },
+                "FakeIP" to {
+                    getJSONObject("dns").getJSONArray("servers").getJSONObject(0)
+                        .put("inet4_range", "203.0.113.0/24")
+                },
+                "FakeIP" to {
+                    getJSONObject("dns").getJSONArray("servers").getJSONObject(0)
+                        .put("inet6_range", "2001:db8::/32")
+                },
+            )
+            for ((reason, change) in cases) {
+                val failure = assertThrows(IllegalArgumentException::class.java) {
+                    SingboxPolicyTunConfig.parse(mutate(source, change), target)
+                }
+                assertTrue(failure.message.orEmpty().contains(reason), "${target.engineId}: $reason")
+            }
+        }
+    }
+
+    @Test
+    fun `route resolution and DNS guards cannot be moved behind policy decisions`() {
+        val target = socks("masque", supportsIpv6 = true)
+        val source = JSONObject(SingboxPolicyTunConfig.build(RoutingConfig(privateDirect = false), target))
+        val realTag = SingboxPolicyTunConfig.ENGINE_DNS_TAG
+        val cases: List<Pair<String, JSONObject.() -> Unit>> = listOf(
+            "interception" to {
+                val rules = getJSONObject("route").getJSONArray("rules")
+                rules.put(0, JSONObject().put("action", "route").put("outbound", "engine"))
+            },
+            "resolution" to {
+                getJSONObject("route").getJSONArray("rules").put(
+                    JSONObject().put("action", "resolve").put("server", "ozero-direct-dns"),
+                )
+            },
+            "resolution" to {
+                val rules = getJSONObject("route").getJSONArray("rules")
+                rules.put(JSONObject().put("action", "route").put("outbound", "engine"))
+                rules.put(JSONObject().put("action", "resolve").put("server", realTag))
+            },
+            "require protected DNS resolution" to {
+                getJSONObject("route").getJSONArray("rules").put(
+                    JSONObject().put("action", "route").put("outbound", "engine")
+                        .put("ip_cidr", JSONArray().put("203.0.113.0/24")),
+                )
+            },
+            "query guards" to {
+                getJSONObject("dns").getJSONArray("rules").getJSONObject(0).put("rcode", "NXDOMAIN")
+            },
+        )
+        for ((reason, change) in cases) {
+            val failure = assertThrows(IllegalArgumentException::class.java) {
+                SingboxPolicyTunConfig.parse(mutate(source, change), target)
+            }
+            assertTrue(failure.message.orEmpty().contains(reason), reason)
+        }
+    }
+
+    @Test
+    fun `IPv4 only DNS cannot admit altered AAAA guard or strategy`() {
+        val target = socks("masque", supportsIpv6 = true)
+        val source = JSONObject(
+            SingboxPolicyTunConfig.build(RoutingConfig(privateDirect = false), target, ipv6Enabled = false),
+        )
+        val changes: List<JSONObject.() -> Unit> = listOf(
+            { getJSONObject("dns").put("strategy", "prefer_ipv6") },
+            { getJSONObject("dns").getJSONArray("rules").getJSONObject(0).put("rcode", "NXDOMAIN") },
+            { getJSONObject("dns").getJSONArray("rules").getJSONObject(0).put("query_type", JSONArray().put("A")) },
+            { getJSONObject("dns").getJSONArray("rules").getJSONObject(0).put("domain", JSONArray().put("x")) },
+        )
+        for (change in changes) {
+            val failure = assertThrows(IllegalArgumentException::class.java) {
+                SingboxPolicyTunConfig.parse(mutate(source, change), target, ipv6Enabled = false)
+            }
+            assertTrue(failure.message.orEmpty().contains("must suppress AAAA"))
         }
     }
 

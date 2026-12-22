@@ -61,6 +61,9 @@ internal class TelegramWssRuntime internal constructor(
         private set
 
     private var cancelled = false
+    private var lostEgress = false
+    private var cancellationRequests = 0
+    private var pendingStop: CompletableFuture<Boolean>? = null
     private var closed = false
     private var generation = 0L
 
@@ -75,8 +78,11 @@ internal class TelegramWssRuntime internal constructor(
         consent: Boolean,
         ipv6: Boolean,
     ): CompletableFuture<Result> = synchronized(lock) {
-        if (closed || state != State.STOPPED) return@synchronized CompletableFuture.completedFuture(Result.Rejected)
+        if (closed || state != State.STOPPED || cancellationRequests != 0) {
+            return@synchronized CompletableFuture.completedFuture(Result.Rejected)
+        }
         cancelled = false
+        lostEgress = false
         state = State.STARTING
         val attempt = ++generation
         val result = CompletableFuture<Result>()
@@ -145,29 +151,46 @@ internal class TelegramWssRuntime internal constructor(
                 false
             } else {
                 cancelled = true
+                cancellationRequests++
                 true
             }
         }
-        if (cancel) egress.cancel()
+        if (cancel) requestEgressCancellation()
     }
 
     fun stop(): CompletableFuture<Boolean> {
         val cancel: Boolean
         val result = CompletableFuture<Boolean>()
         synchronized(lock) {
+            pendingStop?.let { return it }
             if (state == State.STOPPED) return CompletableFuture.completedFuture(true)
             if (closed && executor.isShutdown) return CompletableFuture.completedFuture(state == State.STOPPED)
             cancel = state == State.STARTING
+            if (cancel) cancellationRequests++
+            pendingStop = result
             cancelled = true
             state = State.STOPPING
             executor.execute {
                 val complete = cleanup()
-                synchronized(lock) { state = if (complete) State.STOPPED else State.FAILED }
+                synchronized(lock) {
+                    state = if (complete) State.STOPPED else State.FAILED
+                    pendingStop = null
+                }
                 result.complete(complete)
             }
         }
-        if (cancel) egress.cancel()
+        if (cancel) requestEgressCancellation()
         return result
+    }
+
+    private fun requestEgressCancellation() {
+        try {
+            egress.cancel()
+        } catch (_: Exception) {
+            // The owner still completes its pending start and reports the cleanup result.
+        } finally {
+            synchronized(lock) { cancellationRequests-- }
+        }
     }
 
     fun stopAndClose(): Boolean {
@@ -185,6 +208,7 @@ internal class TelegramWssRuntime internal constructor(
         synchronized(lock) {
             if (generation != attempt || state !in setOf(State.STARTING, State.ACTIVE)) return
             cancelled = true
+            lostEgress = true
             state = State.STOPPING
             executor.execute {
                 cleanup()
@@ -195,9 +219,11 @@ internal class TelegramWssRuntime internal constructor(
 
     private fun finishCancelled(): Result {
         val complete = cleanup()
-        synchronized(lock) {
+        val lost = synchronized(lock) {
             if (state != State.STOPPING) state = if (complete) State.STOPPED else State.FAILED
+            lostEgress
         }
+        if (lost) return Result.Failed(complete)
         return if (complete) Result.Cancelled else Result.Failed(false)
     }
 
