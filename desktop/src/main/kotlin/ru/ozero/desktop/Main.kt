@@ -32,11 +32,15 @@ import java.util.concurrent.TimeoutException
 import javax.swing.JOptionPane
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
+import ru.ozero.desktop.engines.singbox.PolicyTime
+import ru.ozero.desktop.engines.singbox.PolicyWakeDetector
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
@@ -570,7 +574,12 @@ private fun DesktopAppState.MonitorDesktopConnections() {
         launch(Dispatchers.Default) { connectionMonitor.collectSingboxState() }
         launch(Dispatchers.Default) { connectionMonitor.collectFptnState() }
         launch(Dispatchers.Default) { connectionMonitor.collectWarpState() }
+        launch(Dispatchers.IO) {
+            DesktopVpnNetworkChanges.policyEvents().drop(1).collect { policyRuntime.networkChanged() }
+        }
+        val wakeDetector = PolicyWakeDetector()
         connectionMonitor.run { tick ->
+            if (wakeDetector.observe(PolicyTime.now())) policyRuntime.networkChanged()
             withContext(Dispatchers.IO) { scheduleDesktopPolicyRecheck() }
             for (event in tick.transition.events) {
                 val failure = event.failure

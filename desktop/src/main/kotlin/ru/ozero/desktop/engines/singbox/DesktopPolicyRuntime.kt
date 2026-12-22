@@ -59,6 +59,9 @@ internal class DesktopPolicyRuntime(
         val probeResult: LinuxPolicyProbeResult? get() = evidence.result
 
         internal var probe: Job? = null
+        internal val networkProof = PolicyNetworkProof()
+        internal var probeNetworkGeneration = 0L
+        internal var probeNetworkClaimed = false
     }
 
     private var operationPending = false
@@ -115,8 +118,23 @@ internal class DesktopPolicyRuntime(
                 return@synchronized false
             }
             session.probe = job
+            session.probeNetworkGeneration = session.networkProof.generation
             session.proof.capture(revisions)
             true
+        }
+    }
+
+    /** A local network change invalidates traffic evidence without stopping the route lease. */
+    fun networkChanged(): Unit = synchronized(lock) {
+        val session = policySession ?: return@synchronized
+        if (closed || disconnecting || runner?.state() != SingboxPolicyTunRunner.State.Active) return@synchronized
+        session.networkProof.changed(PolicyTime.now())
+        if (verified) {
+            verified = false
+            session.evidence = PolicySession.Evidence(
+                ++proofGeneration,
+                LinuxPolicyProbeResult.Unavailable("Соединение требует повторной проверки."),
+            )
         }
     }
 
@@ -137,11 +155,18 @@ internal class DesktopPolicyRuntime(
             if (runner?.state() != SingboxPolicyTunRunner.State.Active) return@synchronized false
             if (session.probe?.isCompleted == false) return@synchronized false
             val now = System.nanoTime()
-            if (!session.proof.claimable(now, revisions)) return@synchronized false
+            val networkNow = PolicyTime.now()
+            val revisionClaimable = session.proof.claimable(now, revisions)
+            val networkClaimable = (session.proof.startupCurrent(revisions) || revisionClaimable) &&
+                session.networkProof.claimable(networkNow)
+            if (!revisionClaimable && !networkClaimable) return@synchronized false
             if (job == null) return@synchronized true
-            session.proof.claim(now)
+            if (revisionClaimable) session.proof.claim(now)
+            if (networkClaimable) session.networkProof.claim(networkNow)
             session.proof.capture(revisions)
             session.probe = job
+            session.probeNetworkGeneration = session.networkProof.generation
+            session.probeNetworkClaimed = networkClaimable
             true
         }
     }
@@ -153,6 +178,17 @@ internal class DesktopPolicyRuntime(
             if (operationPending || disconnecting) return@synchronized
             if (runner?.state() != SingboxPolicyTunRunner.State.Active) return@synchronized
             if (!session.proof.matches(revisions)) return@synchronized
+            val now = PolicyTime.now()
+            if (!session.networkProof.current(session.probeNetworkGeneration, now, session.probeNetworkClaimed)) {
+                return@synchronized
+            }
+            if (session.probeNetworkClaimed) {
+                session.networkProof.finish(
+                    session.probeNetworkGeneration,
+                    now,
+                    result is LinuxPolicyProbeResult.Verified,
+                )
+            }
             session.evidence = PolicySession.Evidence(++proofGeneration, result)
             verified = result is LinuxPolicyProbeResult.Verified
         }
@@ -171,7 +207,8 @@ internal class DesktopPolicyRuntime(
             }
             if (expected != null) {
                 expected.proof.started = true
-                val current = expected.proof.startupCurrent(revisions)
+                val current = expected.proof.startupCurrent(revisions) &&
+                    expected.networkProof.current(expected.probeNetworkGeneration, PolicyTime.now(), false)
                 verified = current && (!expected.proof.hasReaders() || result is LinuxPolicyProbeResult.Verified)
                 val proofResult = if (current && (result != null || !expected.proof.hasReaders())) {
                     result

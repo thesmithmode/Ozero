@@ -8,24 +8,70 @@ import com.sun.jna.ptr.PointerByReference
 import com.sun.jna.win32.StdCallLibrary
 import java.io.IOException
 import java.lang.ref.Reference
+import java.net.NetworkInterface
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 
 internal object DesktopVpnNetworkChanges {
     internal val linuxMonitorCommand = listOf("ip", "monitor", "link", "address", "route", "rule")
 
+    private val shared by lazy {
+        changes(System.getProperty("os.name"), ::startLinuxMonitor).shareIn(
+            CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            SharingStarted.WhileSubscribed(replayExpirationMillis = 0),
+            replay = 1,
+        )
+    }
+
+    fun events(): Flow<Unit> = shared.map { Unit }
+
+    /** Polling remains useful to takeover detection. Recheck traffic only when local interfaces change. */
+    fun policyEvents(): Flow<Unit> = flow {
+        var lastFingerprint: List<String>? = null
+        var initialized = false
+        shared.collect { native ->
+            if (native) {
+                initialized = true
+                emit(Unit)
+            } else {
+                val fingerprint = interfaceFingerprint()
+                if (!initialized || (fingerprint != null && fingerprint != lastFingerprint)) {
+                    initialized = true
+                    lastFingerprint = fingerprint
+                    emit(Unit)
+                }
+            }
+        }
+    }
+
+    private fun interfaceFingerprint(): List<String>? = runCatching {
+        NetworkInterface.getNetworkInterfaces().toList().map { network ->
+            val addresses = network.inetAddresses.toList().map { it.hostAddress }.sorted()
+            "${network.name}:${network.isUp}:$addresses"
+        }.sorted()
+    }.getOrNull()
+
     fun events(
-        osName: String = System.getProperty("os.name"),
+        osName: String,
         launchLinuxMonitor: () -> Process = ::startLinuxMonitor,
-    ): Flow<Unit> {
+    ): Flow<Unit> = changes(osName, launchLinuxMonitor).map { Unit }
+
+    private fun changes(osName: String, launchLinuxMonitor: () -> Process): Flow<Boolean> {
         val changes = when {
             osName.startsWith("Linux", ignoreCase = true) -> linux(launchLinuxMonitor)
             osName.startsWith("Windows", ignoreCase = true) -> windows()
@@ -33,11 +79,11 @@ internal object DesktopVpnNetworkChanges {
         }
         val polling = flow {
             while (true) {
-                emit(Unit)
+                emit(false)
                 delay(30_000)
             }
         }
-        return (changes ?: polling).catch { failure ->
+        return (changes?.map { true } ?: polling).catch { failure ->
             if (failure is CancellationException || (failure !is Exception && failure !is LinkageError)) throw failure
             emitAll(polling)
         }.buffer(Channel.CONFLATED)

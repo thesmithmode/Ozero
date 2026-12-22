@@ -201,4 +201,51 @@ class DesktopPolicyRuntimeRevisionTest {
             assertFalse(events.contains("routes:close"))
         }
     }
+
+    @Test
+    fun `network changes preserve routes and reject stale traffic results`() {
+        runtime().use { runtime ->
+            val session = runtime.start { "first" }
+            val startup = Job()
+            assertTrue(runtime.attachProbe(session, startup))
+            startup.complete()
+            assertTrue(runtime.markVerified(session, result))
+
+            runtime.networkChanged()
+            assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+            val offline = Job()
+            assertTrue(runtime.recheck(session, offline))
+            runtime.networkChanged()
+            runtime.completeRecheck(session, offline, result)
+            offline.complete()
+            assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+
+            val online = Job()
+            assertTrue(runtime.recheck(session, online))
+            runtime.completeRecheck(session, online, result)
+            online.complete()
+            assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
+            assertFalse(runtime.recheck(session))
+            assertFalse(events.contains("routes:close"))
+        }
+    }
+
+    @Test
+    fun `network change during startup requires fresh traffic proof`() {
+        runtime().use { runtime ->
+            val session = runtime.start { "first" }
+            val startup = Job()
+            assertTrue(runtime.attachProbe(session, startup))
+            runtime.networkChanged()
+            startup.complete()
+            assertTrue(runtime.markVerified(session, result))
+            assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+            val retry = Job()
+            assertTrue(runtime.recheck(session, retry))
+            assertTrue(runtime.disconnectSession(session).get(5, TimeUnit.SECONDS))
+            assertTrue(retry.isCancelled)
+            runtime.completeRecheck(session, retry, result)
+            assertEquals(DesktopVpnController.State.STOPPED, runtime.snapshot().state)
+        }
+    }
 }

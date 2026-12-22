@@ -9,7 +9,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 
-/** Called by the existing local connection monitor. No probe runs without a changed revision. */
+/** Called by the local connection monitor. Traffic probes require changed evidence or a network event. */
 internal fun DesktopAppState.scheduleDesktopPolicyRecheck() {
     val session = policyRuntime.currentPolicySession ?: return
     val probe = policyProbe ?: return
