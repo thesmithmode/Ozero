@@ -299,10 +299,7 @@ internal class KaringHandover(
         if (!onWaiting() || isCancelled()) return DesktopEngineStartOutcome.Cancelled
         validateBeforeHandover()?.let { return DesktopEngineStartOutcome.Failed(true, it) }
         if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
-        // Setup validation may take time. Verify the current owner after it, immediately
-        // before sending the disconnect to the scheme handler.
-        return validateConflict(failure)
-            ?: performHandover(failure, isCancelled, onRestoreFailed, onStarting, onHandoverReleased, start)
+        return performHandover(failure, isCancelled, onRestoreFailed, onStarting, onHandoverReleased, start)
     }
 
     private fun startGuard(isCancelled: () -> Boolean): DesktopEngineStartOutcome? = when {
@@ -404,11 +401,20 @@ internal class KaringHandover(
         try {
             currentCoroutineContext().ensureActive()
             if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
-            withContext(NonCancellable + Dispatchers.IO) {
-                if (!isCancelled() && job.isActive) progress.dispatched = send(false)
+            // Verify on the dispatch thread after acquiring ownership. The IO queue can
+            // otherwise delay a previously verified disconnect until the owner changes.
+            val invalid = withContext(Dispatchers.IO) {
+                val changed = validateConflict(failure)
+                if (changed == null && !isCancelled() && job.isActive) {
+                    withContext(NonCancellable) {
+                        if (!isCancelled() && job.isActive) progress.dispatched = send(false)
+                    }
+                }
+                changed
             }
             currentCoroutineContext().ensureActive()
             if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
+            if (invalid != null) return invalid
             if (!progress.dispatched) {
                 return failure.copy(message = "Не удалось отправить команду отключения Karing.")
             }

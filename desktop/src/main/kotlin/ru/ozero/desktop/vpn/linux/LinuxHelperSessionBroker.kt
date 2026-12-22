@@ -677,8 +677,10 @@ internal class LinuxHelperSessionBrokerClient(
     private val yieldingLeases = ConcurrentHashMap.newKeySet<String>()
 
     fun markYieldForActiveLeases() {
-        leases.forEach { (id, state) ->
-            if (!state.startPending && !state.stopped) yieldingLeases.add(id)
+        synchronized(stateLock) {
+            leases.forEach { (id, state) ->
+                if (!state.startPending && !state.stopped) yieldingLeases.add(id)
+            }
         }
     }
 
@@ -835,9 +837,9 @@ internal class LinuxHelperSessionBrokerClient(
     }
 
     private fun completeLeaseStop(leaseId: String, leaseState: LeaseState, stopFuture: CompletableFuture<Unit>) {
-        yieldingLeases.remove(leaseId)
         synchronized(stateLock) {
             leaseState.stopped = true
+            yieldingLeases.remove(leaseId)
             // A failed broker cannot accept new leases. Keep the stopped state so a racing
             // caller cannot start another privileged recovery for this lease.
             if (failure.get() == null) leases.remove(leaseId, leaseState)

@@ -81,6 +81,52 @@ class KaringHandoverPreflightBoundaryTest {
     }
 
     @Test
+    fun `cancellation during final owner verification never dispatches and releases ownership`() = runBlocking {
+        var verifications = 0
+        var cancelled = false
+        val handover = KaringHandover(
+            linuxPreflight = {
+                if (++verifications == 2) cancelled = true
+                route
+            },
+            snapshot = { setOf(route) },
+            send = { error("Unexpected command") },
+            windows = { false },
+        )
+
+        val result = handover.start(true, true, isCancelled = { cancelled }) { error("Unexpected startup") }
+        assertEquals(DesktopEngineStartOutcome.Cancelled, result)
+        assertEquals(2, verifications)
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(
+            DesktopEngineStartOutcome.Started,
+            handover.start(false, false) { DesktopEngineStartOutcome.Started },
+        )
+    }
+
+    @Test
+    fun `failure during final owner verification releases ownership without disconnect`() = runBlocking {
+        var verifications = 0
+        val handover = KaringHandover(
+            linuxPreflight = {
+                if (++verifications == 2) throw IllegalStateException("Owner unavailable")
+                route
+            },
+            snapshot = { setOf(route) },
+            send = { error("Unexpected command") },
+            windows = { false },
+        )
+
+        val result = handover.start(true, true) { error("Unexpected startup") } as DesktopEngineStartOutcome.Failed
+        assertEquals("ROUTING_POLICY_UNVERIFIED", result.errorCode)
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(
+            DesktopEngineStartOutcome.Started,
+            handover.start(false, false) { DesktopEngineStartOutcome.Started },
+        )
+    }
+
+    @Test
     fun `waiting rejection and failed disconnect never retry startup`() = runBlocking {
         val commands = mutableListOf<Boolean>()
         val handover = KaringHandover(

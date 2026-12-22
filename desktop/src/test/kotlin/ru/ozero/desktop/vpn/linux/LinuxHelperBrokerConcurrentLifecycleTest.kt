@@ -74,6 +74,31 @@ class LinuxHelperBrokerConcurrentLifecycleTest {
     }
 
     @Test
+    fun `failed yield stop retains intent for retry without affecting later leases`() {
+        val process = FakeBrokerProcess(stopFailureCount = 1)
+        LinuxHelperSessionBrokerClient(launchBroker = { process }, expectedUid = { 1000L }).use { client ->
+            val first = client.start(uuid(), JSONObject().put("mode", "warp"))
+            client.markYieldForActiveLeases()
+            val second = client.start(uuid(), JSONObject().put("mode", "hev"))
+
+            assertThrows(LinuxHelperBrokerException::class.java) { first.stop() }
+            first.stop()
+            second.stop()
+            first.stop()
+
+            val stops = process.requestBytes.toByteArray().toString(Charsets.UTF_8).lineSequence()
+                .filter(String::isNotBlank).map(::JSONObject)
+                .filter { it.getString("operation") == "stop" }.toList()
+            assertEquals(
+                listOf(first.leaseId, first.leaseId, second.leaseId),
+                stops.map { it.getString("leaseId") },
+            )
+            assertTrue(stops.take(2).all { it.getJSONObject("payload").getBoolean("yieldToOtherVpn") })
+            assertTrue(stops.last().isNull("payload"))
+        }
+    }
+
+    @Test
     fun `cancelling one mode during launch preserves another pending mode`() {
         val process = FakeBrokerProcess()
         val launchEntered = CountDownLatch(1)
