@@ -1,0 +1,84 @@
+package ru.ozero.desktop.engines.gfvpn
+
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import ru.ozero.desktop.vpn.routing.DnsOverHttpsUpstreamResolver
+import ru.ozero.desktop.vpn.routing.RouteInputs
+import ru.ozero.desktop.vpn.routing.RoutingHostname
+import ru.ozero.desktop.vpn.routing.UpstreamDnsCancellation
+
+/** Resolves the selected endpoints before handover using IPv4-only, pinned HTTPS DNS. */
+internal class GfVpnIpv4Endpoints(
+    private val lookup: (String, UpstreamDnsCancellation) -> Array<InetAddress> =
+        DnsOverHttpsUpstreamResolver(ipv4Only = true)::lookupIpv4,
+    private val timeoutMillis: Long = 15_000,
+) {
+    fun resolve(hosts: List<String>): Map<String, List<String>> {
+        val unique = hosts.distinct()
+        if (unique.isEmpty()) return emptyMap()
+        val executor = Executors.newFixedThreadPool(unique.size.coerceAtMost(MAX_WORKERS)) { task ->
+            Thread(task, "ozero-gfvpn-bootstrap").apply { isDaemon = true }
+        }
+        val cancellation = UpstreamDnsCancellation()
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        val pending = unique.associateWith { host -> executor.submit<List<String>> { resolveHost(host, cancellation) } }
+        try {
+            return pending.mapNotNull { (host, future) ->
+                val remaining = deadline - System.nanoTime()
+                try {
+                    val addresses = when {
+                        future.isDone -> future.get()
+                        remaining > 0 -> future.get(remaining, TimeUnit.NANOSECONDS)
+                        else -> emptyList()
+                    }
+                    addresses.takeIf { it.isNotEmpty() }?.let { host to it }
+                } catch (_: ExecutionException) {
+                    null
+                } catch (_: TimeoutException) {
+                    null
+                }
+            }.toMap()
+        } catch (failure: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw failure
+        } finally {
+            cancellation.cancel()
+            pending.values.forEach { it.cancel(true) }
+            executor.shutdownNow()
+        }
+    }
+
+    private fun resolveHost(host: String, cancellation: UpstreamDnsCancellation): List<String> {
+        if (RoutingHostname.isNumericCandidate(host)) {
+            val address = RouteInputs.ip(host)
+            return if (address.family == 4) listOf(address.literal) else emptyList()
+        }
+        return lookup(host, cancellation).filterIsInstance<Inet4Address>().map { it.hostAddress }.distinct()
+    }
+
+    private companion object {
+        const val MAX_WORKERS = 8
+    }
+}
+
+/** Keeps the original hostname for TLS and transport headers when replacing the dial address. */
+internal fun GfVpnNode.withIpv4Address(address: String): GfVpnNode = copy(
+    host = address,
+    sni = sni.ifEmpty {
+        if (protocol == GfVpnProtocol.HYSTERIA2) host else hostHeader.ifEmpty { host }
+    },
+    hostHeader = hostHeader.ifEmpty { host },
+)
+
+internal fun ipv4Probe(
+    addresses: Map<String, List<String>>,
+    probe: GfVpnLatencyProbe,
+): GfVpnLatencyProbe = GfVpnLatencyProbe { node ->
+    addresses[node.host].orEmpty().firstNotNullOfOrNull { address ->
+        probe.latencyMs(node.withIpv4Address(address))
+    }
+}

@@ -120,7 +120,7 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
             userPreferences = userPreferences.copy(splitTunnelMode = mode)
             assertEquals("Offline ByeDPI", failure("BYEDPI"))
             if (gfVpnController.supported) {
-                gfVpnSettings = GfVpnV2Settings(manualLinks = "trojan://pw@node.example:443#Manual")
+                gfVpnSettings = GfVpnV2Settings(manualLinks = "trojan://pw@192.0.2.1:443#Manual")
                 assertTrue(failure("GFVPN").contains("unavailable live targets: warp"))
             }
             profile = SingboxDesktopProfile.parse(cachedSource("Chain").profiles.first().profileJson)

@@ -6,6 +6,7 @@ import javax.swing.SwingUtilities
 import ru.ozero.desktop.engines.byedpi.shouldUseByeDpiSingboxChain
 import ru.ozero.desktop.engines.byedpi.startStandaloneByeDpi
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
+import ru.ozero.desktop.engines.masterdns.masterDnsNetworkPlan
 import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
 import ru.ozero.desktop.engines.singbox.DesktopSingboxChainConfig
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetBridge
@@ -317,39 +318,68 @@ internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() 
                 if (masterDnsConfig.configToml.isBlank() || masterDnsConfig.resolvers.isEmpty()) {
                     failedBeforeStart(MASTER_DNS_SETUP)
                 } else {
-                    val upstreamHosts = masterDnsConfig.resolvers.map(::masterDnsResolverHost)
+                    startMasterDnsWithPolicy(consentHandover)
+                }
+            }
+            DesktopEngineOption.GFVPN.name -> {
+                val settings = gfVpnSettings
+                val ipv6Enabled = userPreferences.ipv6Enabled
+                val bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN
+                CompletableFuture.supplyAsync { gfVpnController.prepareStart(settings, ipv6Enabled) }
+                    .thenCompose { result ->
+                        result.fold(
+                            onSuccess = { plan ->
+                                runCatching { plan.engine }.fold(
+                                    onSuccess = { engine ->
+                                        connectPolicyProxyEngine(
+                                            engine,
+                                            plan.configJson,
+                                            plan.upstreamHosts,
+                                            bypassLan,
+                                            GFVPN_ENGINE_ID,
+                                            consentHandover,
+                                            ipv6Enabled,
+                                        )
+                                    },
+                                    onFailure = { failedBeforeStart("Не удалось подготовить runtime gfVPN.") },
+                                )
+                            },
+                            onFailure = { failedBeforeStart(it.message ?: DesktopGfVpnController.MISSING_NODES_MESSAGE) },
+                        )
+                    }
+            }
+            else -> failedBeforeStart("Для этого движка на ПК ещё не подключён runtime.")
+        }
+    }
+}
+
+private fun DesktopAppState.startMasterDnsWithPolicy(
+    consentHandover: Boolean,
+): CompletableFuture<DesktopEngineStartOutcome> {
+    val settings = masterDnsConfig
+    val ipv6Enabled = userPreferences.ipv6Enabled
+    val bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN
+    return CompletableFuture.supplyAsync { runCatching { masterDnsNetworkPlan(settings.resolvers, ipv6Enabled) } }
+        .thenCompose { result ->
+            result.fold(
+                onSuccess = { network ->
                     val config = org.json.JSONObject()
-                        .put("configToml", masterDnsConfig.configToml)
-                        .put("resolvers", org.json.JSONArray(masterDnsConfig.resolvers))
+                        .put("configToml", settings.configToml)
+                        .put("resolvers", org.json.JSONArray(network.resolvers))
                         .put("socksPort", DesktopLoopbackPorts.allocate())
                         .toString()
                     connectProxyEngine(
                         DesktopProxyEngineFactory.MASTER_DNS_ID,
                         config,
-                        upstreamHosts,
-                        userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                        network.upstreamHosts,
+                        bypassLan,
                         consentHandover,
-                        userPreferences.ipv6Enabled,
-                    )
-                }
-            }
-            DesktopEngineOption.GFVPN.name -> gfVpnController.prepareStart(gfVpnSettings).fold(
-                onSuccess = { plan ->
-                    connectPolicyProxyEngine(
-                        plan.engine,
-                        plan.configJson,
-                        plan.upstreamHosts,
-                        userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-                        GFVPN_ENGINE_ID,
-                        consentHandover,
-                        userPreferences.ipv6Enabled,
+                        ipv6Enabled,
                     )
                 },
-                onFailure = { failedBeforeStart(it.message ?: DesktopGfVpnController.MISSING_NODES_MESSAGE) },
+                onFailure = { failedBeforeStart(it.message ?: MASTER_DNS_SETUP) },
             )
-            else -> failedBeforeStart("Для этого движка на ПК ещё не подключён runtime.")
         }
-    }
 }
 
 private fun DesktopAppState.startConfiguredByeDpiChain(

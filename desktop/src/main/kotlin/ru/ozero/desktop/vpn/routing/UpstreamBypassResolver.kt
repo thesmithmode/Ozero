@@ -35,6 +35,8 @@ class UpstreamBypassResolver private constructor(
 
     constructor() : this(defaultBackend(), DEFAULT_TOTAL_TIMEOUT_MILLIS)
 
+    internal constructor(ipv4Only: Boolean) : this(defaultBackend(ipv4Only), DEFAULT_TOTAL_TIMEOUT_MILLIS)
+
     fun resolve(hostnames: List<String>): List<String> = resolve(hostnames, emptyList())
 
     fun resolve(hostnames: List<String>, ipv6Enabled: Boolean): List<String> =
@@ -274,9 +276,11 @@ class UpstreamBypassResolver private constructor(
             ThreadPoolExecutor.AbortPolicy(),
         )
 
-        fun defaultBackend(): LookupBackend {
-            val resolver = DnsOverHttpsUpstreamResolver()
-            return LookupBackend(resolver::lookup, {})
+        fun defaultBackend(ipv4Only: Boolean = false): LookupBackend {
+            val resolver = DnsOverHttpsUpstreamResolver(ipv4Only = ipv4Only)
+            val lookup: (String, UpstreamDnsCancellation) -> Array<InetAddress> =
+                if (ipv4Only) resolver::lookupIpv4 else resolver::lookup
+            return LookupBackend(lookup, {})
         }
     }
 

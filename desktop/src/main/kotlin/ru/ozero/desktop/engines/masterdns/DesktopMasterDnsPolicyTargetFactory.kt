@@ -11,16 +11,17 @@ internal fun createMasterDnsPolicyTargetFactory(
     neededEngineIds: Set<String>,
     configToml: String,
     resolvers: List<String>,
-    upstreamHosts: List<String>,
+    ipv6Enabled: Boolean = true,
 ): PolicyTunTargetFactory? {
     if ("masterdns" !in neededEngineIds || configToml.isBlank() || resolvers.isEmpty()) return null
     return PolicyTunTargetFactory("masterdns") {
+        val network = masterDnsNetworkPlan(resolvers, ipv6Enabled)
         val engine = DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.MASTER_DNS_ID)
         val config = JSONObject()
             .put("configToml", configToml)
-            .put("resolvers", JSONArray(resolvers))
+            .put("resolvers", JSONArray(network.resolvers))
             .put("socksPort", DesktopLoopbackPorts.allocate())
             .toString()
-        PolicyTunTargetProxy.start(engine, config, upstreamHosts, "masterdns")
+        PolicyTunTargetProxy.start(engine, config, network.upstreamHosts, "masterdns")
     }
 }

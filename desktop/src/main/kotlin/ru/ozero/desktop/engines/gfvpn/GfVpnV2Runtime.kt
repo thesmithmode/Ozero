@@ -33,14 +33,19 @@ class GfVpnV2Runtime internal constructor(
         return resourceOpener(resource)?.use { it.read() != -1 } ?: false
     }
 
-    fun createEngine(processStarter: (ProcessBuilder) -> Process = ::startParentBound): StagedGfVpnV2Engine {
+    fun createEngine(
+        ipv4Hosts: Map<String, List<String>>? = null,
+        processStarter: (ProcessBuilder) -> Process = ::startParentBound,
+    ): StagedGfVpnV2Engine {
         if (!supported) throw UnsupportedOperationException(UNSUPPORTED_MESSAGE)
         val workspace = createWorkspace()
         val staged = mutableMapOf<GfVpnRuntimeKind, Path?>()
         val binaries: (GfVpnRuntimeKind) -> Path? = { kind ->
             synchronized(staged) { staged.getOrPut(kind) { stage(kind, workspace) } }
         }
-        val engine = GfVpnV2Engine(binaries, workspace.resolve("sessions"), processStarter = processStarter)
+        val engine = GfVpnV2Engine(
+            binaries, workspace.resolve("sessions"), ipv4Hosts = ipv4Hosts, processStarter = processStarter,
+        )
         return StagedGfVpnV2Engine(engine, workspace)
     }
 

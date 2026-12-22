@@ -1,20 +1,25 @@
 package ru.ozero.desktop.settings
 
+import ru.ozero.desktop.engines.gfvpn.GfVpnIpv4Endpoints
 import ru.ozero.desktop.engines.gfvpn.GfVpnLatencyProbe
 import ru.ozero.desktop.engines.gfvpn.GfVpnNode
 import ru.ozero.desktop.engines.gfvpn.GfVpnNodeSelector
+import ru.ozero.desktop.engines.gfvpn.GfVpnProtocol
 import ru.ozero.desktop.engines.gfvpn.GfVpnTcpLatencyProbe
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Catalog
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.engines.gfvpn.StagedGfVpnV2Engine
+import ru.ozero.desktop.engines.gfvpn.ipv4Probe
 
 /** Everything the policy runtime needs to start gfVPN v2. */
 class DesktopGfVpnStartPlan(
-    val engine: StagedGfVpnV2Engine,
+    createEngine: () -> StagedGfVpnV2Engine,
     val configJson: String,
     val upstreamHosts: List<String>,
-)
+) {
+    val engine: StagedGfVpnV2Engine by lazy(createEngine)
+}
 
 /** Non-UI logic behind the gfVPN settings screen: persistence, refresh, latency and start planning. */
 class DesktopGfVpnController(
@@ -23,6 +28,7 @@ class DesktopGfVpnController(
     private val probe: GfVpnLatencyProbe = GfVpnTcpLatencyProbe(),
     private val runtime: () -> GfVpnV2Runtime = GfVpnV2Runtime::bundled,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val resolveIpv4: (List<String>) -> Map<String, List<String>> = GfVpnIpv4Endpoints()::resolve,
 ) {
     val supported: Boolean get() = runtime().supported
 
@@ -42,9 +48,10 @@ class DesktopGfVpnController(
         result.settings to result.errors
     }
 
-    fun measure(settings: GfVpnV2Settings): Map<String, Long?> {
+    fun measure(settings: GfVpnV2Settings, ipv6Enabled: Boolean = true): Map<String, Long?> {
         val nodes = catalog.nodes(settings)
-        val ranked = GfVpnNodeSelector.rank(nodes, probe).toMap()
+        val effectiveProbe = if (ipv6Enabled) probe else ipv4Probe(resolveIpv4(nodes.map { it.host }), probe)
+        val ranked = GfVpnNodeSelector.rank(nodes, effectiveProbe).toMap()
         return nodes.associate { node -> node.key to ranked[node] }
     }
 
@@ -55,9 +62,21 @@ class DesktopGfVpnController(
     }
 
     /** Returns a start plan, or a user-facing reason why gfVPN cannot start. */
-    fun prepareStart(settings: GfVpnV2Settings): Result<DesktopGfVpnStartPlan> = runCatching {
+    fun prepareStart(
+        settings: GfVpnV2Settings,
+        ipv6Enabled: Boolean = true,
+    ): Result<DesktopGfVpnStartPlan> = runCatching {
         val start = resolveStart(settings)
-        DesktopGfVpnStartPlan(start.runtime.createEngine(), start.config, start.upstreamHosts)
+        if (ipv6Enabled) {
+            DesktopGfVpnStartPlan({ start.runtime.createEngine() }, start.config, start.upstreamHosts)
+        } else {
+            val selected = GfVpnNodeSelector.filter(catalog.nodes(settings), settings.selection)
+                .filter { it.protocol != GfVpnProtocol.WIREGUARD || it.localAddresses.any { address -> ':' !in address } }
+            val addresses = resolveIpv4(selected.map { it.host })
+            val hosts = addresses.values.flatten().distinct()
+            check(hosts.isNotEmpty()) { "Нет доступных серверов gfVPN с IPv4." }
+            DesktopGfVpnStartPlan({ start.runtime.createEngine(addresses) }, start.config, hosts)
+        }
     }
 
     private fun resolveStart(settings: GfVpnV2Settings): StartConfiguration {

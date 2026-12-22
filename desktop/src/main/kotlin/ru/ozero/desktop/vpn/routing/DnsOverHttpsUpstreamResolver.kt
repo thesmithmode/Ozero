@@ -22,10 +22,14 @@ internal class DnsOverHttpsUpstreamResolver(
     private val endpoint: HttpUrl = DEFAULT_ENDPOINT,
     private val transactionId: () -> Int = { secureRandom.nextInt(1 shl 16) },
     socketFactory: SocketFactory? = null,
+    ipv4Only: Boolean = false,
 ) {
-    private val client = client ?: createPinnedClient(socketFactory)
+    private val client = client ?: createPinnedClient(socketFactory, ipv4Only)
 
     fun lookup(hostname: String): Array<InetAddress> = lookup(hostname, UpstreamDnsCancellation())
+
+    internal fun lookupIpv4(hostname: String, cancellation: UpstreamDnsCancellation): Array<InetAddress> =
+        queryAddress(hostname, DnsMessage.A_TYPE, cancellation).toTypedArray()
 
     internal fun lookup(hostname: String, cancellation: UpstreamDnsCancellation): Array<InetAddress> {
         val queryTypes: List<Int> = listOf(DnsMessage.A_TYPE, DnsMessage.AAAA_TYPE)
@@ -108,26 +112,29 @@ internal class DnsOverHttpsUpstreamResolver(
             ),
         )
 
-        internal fun createPinnedClient(socketFactory: SocketFactory? = null): OkHttpClient = OkHttpClient.Builder()
-            .proxy(Proxy.NO_PROXY)
-            .dns(object : Dns {
-                override fun lookup(hostname: String): List<InetAddress> {
-                    if (!hostname.equals(DOH_HOSTNAME, ignoreCase = true)) {
-                        throw UnknownHostException("Unexpected secure DNS bootstrap host")
+        internal fun createPinnedClient(socketFactory: SocketFactory? = null, ipv4Only: Boolean = false): OkHttpClient {
+            return OkHttpClient.Builder()
+                .proxy(Proxy.NO_PROXY)
+                .dns(object : Dns {
+                    override fun lookup(hostname: String): List<InetAddress> {
+                        if (!hostname.equals(DOH_HOSTNAME, ignoreCase = true)) {
+                            throw UnknownHostException("Unexpected secure DNS bootstrap host")
+                        }
+                        return bootstrapAddresses.filter { !ipv4Only || it.size == 4 }
+                            .map { InetAddress.getByAddress(DOH_HOSTNAME, it) }
                     }
-                    return bootstrapAddresses.map { InetAddress.getByAddress(DOH_HOSTNAME, it) }
+                })
+                .connectTimeout(CONNECT_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+                .readTimeout(READ_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+                .callTimeout(CALL_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .retryOnConnectionFailure(false)
+                .apply {
+                    if (socketFactory != null) this.socketFactory(socketFactory)
                 }
-            })
-            .connectTimeout(CONNECT_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
-            .readTimeout(READ_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
-            .callTimeout(CALL_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .retryOnConnectionFailure(false)
-            .apply {
-                if (socketFactory != null) this.socketFactory(socketFactory)
-            }
-            .build()
+                .build()
+        }
 
         private fun readBounded(input: java.io.InputStream): ByteArray {
             input.use { stream ->

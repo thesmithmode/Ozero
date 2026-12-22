@@ -34,6 +34,7 @@ class GfVpnV2Engine(
     private val startupTimeoutMs: Long = DEFAULT_STARTUP_TIMEOUT_MS,
     private val shutdownTimeoutMs: Long = DEFAULT_SHUTDOWN_TIMEOUT_MS,
     private val maxAttempts: Int = DEFAULT_MAX_ATTEMPTS,
+    private val ipv4Hosts: Map<String, List<String>>? = null,
     private val processStarter: (ProcessBuilder) -> Process = { it.start() },
 ) : DesktopLoopbackOnlyProxyEngine {
     override val id: String = ID
@@ -55,12 +56,17 @@ class GfVpnV2Engine(
     override fun start(configJson: String): ProxyEngineSession {
         check(ownedProcess == null) { "Предыдущий runtime gfVPN ещё не остановлен" }
         val (nodes, selection) = parseConfig(configJson)
-        val candidates = GfVpnNodeSelector.candidates(nodes, selection, latencyProbe)
+        val eligible = if (ipv4Hosts == null) nodes else nodes.filter { !ipv4Hosts[it.host].isNullOrEmpty() }
+        val probe = if (ipv4Hosts == null) latencyProbe else ipv4Probe(ipv4Hosts, latencyProbe)
+        val candidates = GfVpnNodeSelector.candidates(eligible, selection, probe)
         check(candidates.isNotEmpty()) { "Нет доступных серверов gfVPN для выбранного режима" }
+        val attempts = candidates.flatMap { node ->
+            ipv4Hosts?.get(node.host)?.map { node to node.withIpv4Address(it) } ?: listOf(node to node)
+        }.take(maxAttempts)
         var lastFailure: Exception? = null
-        for (node in candidates.take(maxAttempts)) {
+        for ((node, runtimeNode) in attempts) {
             try {
-                return startNode(node)
+                return startNode(node, runtimeNode)
             } catch (interrupted: InterruptedException) {
                 Thread.currentThread().interrupt()
                 throw IllegalStateException("Запуск gfVPN прерван", interrupted)
@@ -77,7 +83,7 @@ class GfVpnV2Engine(
         )
     }
 
-    private fun startNode(node: GfVpnNode): ProxyEngineSession {
+    private fun startNode(node: GfVpnNode, runtimeNode: GfVpnNode): ProxyEngineSession {
         val binary = binaries(node.protocol.runtime)?.toAbsolutePath()?.normalize()
         check(binary != null && Files.isRegularFile(binary) && Files.isExecutable(binary)) {
             "Runtime " + node.protocol.runtime.name.lowercase() + " отсутствует в пакете"
@@ -88,7 +94,7 @@ class GfVpnV2Engine(
         try {
             val port = reserveLoopbackPort()
             val credentials = SocksCredentials("ozero", randomSecret())
-            val configFile = writePrivateConfig(workDir, node, port, credentials)
+            val configFile = writePrivateConfig(workDir, runtimeNode, port, credentials)
             val builder = ProcessBuilder(
                 GfVpnRuntimeConfigs.command(node.protocol.runtime, binary.toString(), configFile.toString()),
             ).directory(workDir.toFile()).redirectErrorStream(true)
@@ -154,7 +160,8 @@ class GfVpnV2Engine(
     private fun writePrivateConfig(workDir: Path, node: GfVpnNode, port: Int, credentials: SocksCredentials): Path {
         val file = workDir.resolve("config.json")
         Files.createFile(file, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
-        Files.writeString(file, GfVpnRuntimeConfigs.build(node, port, credentials), StandardCharsets.UTF_8)
+        val config = GfVpnRuntimeConfigs.build(node, port, credentials, ipv6Enabled = ipv4Hosts == null)
+        Files.writeString(file, config, StandardCharsets.UTF_8)
         return file
     }
 

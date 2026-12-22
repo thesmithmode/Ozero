@@ -1,0 +1,66 @@
+package ru.ozero.desktop.engines.gfvpn
+
+import java.net.InetAddress
+import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.core.SocksCredentials
+
+class GfVpnIpv4EndpointsTest {
+    @Test
+    fun `resolution retains only IPv4 and skips unavailable endpoints`() {
+        val ipv4 = InetAddress.getByAddress(byteArrayOf(192.toByte(), 0, 2, 1))
+        val ipv6 = InetAddress.getByAddress(ByteArray(16).apply {
+            this[0] = 0x20
+            this[1] = 0x01
+        })
+        val resolver = GfVpnIpv4Endpoints(lookup = { host, _ ->
+            if (host == "unavailable.example") error("Unavailable")
+            arrayOf(ipv6, ipv4)
+        })
+
+        val result = resolver.resolve(listOf("node.example", "2001:db8::1", "192.0.2.2", "unavailable.example"))
+
+        assertEquals(mapOf("node.example" to listOf("192.0.2.1"), "192.0.2.2" to listOf("192.0.2.2")), result)
+    }
+
+    @Test
+    fun `dial address preserves TLS names and transport headers`() {
+        val node = GfVpnNode(GfVpnProtocol.VLESS, "node", "node.example", 443, "secret")
+        val dial = node.withIpv4Address("192.0.2.1")
+        assertEquals("192.0.2.1", dial.host)
+        assertEquals("node.example", dial.sni)
+        assertEquals("node.example", dial.hostHeader)
+        assertEquals("node.example", node.host)
+
+        val hysteria = node.copy(protocol = GfVpnProtocol.HYSTERIA2, hostHeader = "header.example")
+        assertEquals("node.example", hysteria.withIpv4Address("192.0.2.1").sni)
+        assertEquals("tls.example", node.copy(sni = "tls.example").withIpv4Address("192.0.2.1").sni)
+    }
+
+    @Test
+    fun `wireguard runtime excludes IPv6 and system DNS only when disabled`() {
+        val node = GfVpnNode(
+            GfVpnProtocol.WIREGUARD, "node", "192.0.2.1", 443, "secret",
+            localAddresses = listOf("10.0.0.2/32", "2001:db8::2/128"),
+        )
+        val credentials = SocksCredentials("user", "password")
+        val config = JSONObject(GfVpnRuntimeConfigs.build(node, 1080, credentials, false))
+        val endpoint = config.getJSONArray("endpoints").getJSONObject(0)
+        assertEquals(1, endpoint.getJSONArray("address").length())
+        val allowed = endpoint.getJSONArray("peers").getJSONObject(0).getJSONArray("allowed_ips")
+        assertEquals(1, allowed.length())
+        assertEquals("0.0.0.0/0", allowed.getString(0))
+        val dns = config.getJSONObject("dns")
+        assertEquals("ipv4_only", dns.getString("strategy"))
+        assertEquals(1, dns.getJSONArray("servers").length())
+        assertEquals("wg", dns.getJSONArray("servers").getJSONObject(0).getString("detour"))
+        assertEquals("udp", dns.getJSONArray("servers").getJSONObject(0).getString("type"))
+        val dual = JSONObject(GfVpnRuntimeConfigs.build(node, 1080, credentials))
+        assertEquals(2, dual.getJSONArray("endpoints").getJSONObject(0).getJSONArray("address").length())
+        assertThrows(IllegalArgumentException::class.java) {
+            GfVpnRuntimeConfigs.build(node.copy(localAddresses = listOf("2001:db8::2/128")), 1080, credentials, false)
+        }
+    }
+}

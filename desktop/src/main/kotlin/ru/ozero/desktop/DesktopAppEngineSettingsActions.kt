@@ -327,7 +327,8 @@ internal val DesktopAppState.measureGfVpn: () -> Unit get() = {
     val current = gfVpnSettings
     gfVpnBusy = true
     gfVpnMessage = "Проверка задержки…"
-    CompletableFuture.supplyAsync { gfVpnController.measure(current) }.whenComplete { result, _ ->
+    val ipv6Enabled = userPreferences.ipv6Enabled
+    CompletableFuture.supplyAsync { gfVpnController.measure(current, ipv6Enabled) }.whenComplete { result, _ ->
         SwingUtilities.invokeLater {
             gfVpnBusy = false
             gfVpnLatencies = result.orEmpty()

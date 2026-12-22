@@ -14,10 +14,15 @@ object GfVpnRuntimeConfigs {
     private const val WG_KEEPALIVE_SECONDS = 25
     private const val TUNNEL_DNS = "1.1.1.1"
 
-    fun build(node: GfVpnNode, socksPort: Int, credentials: SocksCredentials): String = when (node.protocol.runtime) {
+    fun build(
+        node: GfVpnNode,
+        socksPort: Int,
+        credentials: SocksCredentials,
+        ipv6Enabled: Boolean = true,
+    ): String = when (node.protocol.runtime) {
         GfVpnRuntimeKind.XRAY -> xray(node, socksPort, credentials)
         GfVpnRuntimeKind.HYSTERIA -> hysteria(node, socksPort, credentials)
-        GfVpnRuntimeKind.SINGBOX -> singbox(node, socksPort, credentials)
+        GfVpnRuntimeKind.SINGBOX -> singbox(node, socksPort, credentials, ipv6Enabled)
     }
 
     fun xray(node: GfVpnNode, socksPort: Int, credentials: SocksCredentials): String {
@@ -170,21 +175,28 @@ object GfVpnRuntimeConfigs {
         return config.toString()
     }
 
-    fun singbox(node: GfVpnNode, socksPort: Int, credentials: SocksCredentials): String {
+    fun singbox(
+        node: GfVpnNode,
+        socksPort: Int,
+        credentials: SocksCredentials,
+        ipv6Enabled: Boolean = true,
+    ): String {
         require(node.protocol == GfVpnProtocol.WIREGUARD) { "Node is not a WireGuard node" }
         val peer = JSONObject()
             .put("address", node.host)
             .put("port", node.port)
             .put("public_key", node.publicKey)
-            .put("allowed_ips", JSONArray(listOf("0.0.0.0/0", "::/0")))
+            .put("allowed_ips", JSONArray(if (ipv6Enabled) listOf("0.0.0.0/0", "::/0") else listOf("0.0.0.0/0")))
             .put("persistent_keepalive_interval", WG_KEEPALIVE_SECONDS)
         if (node.reserved.isNotEmpty()) peer.put("reserved", JSONArray(node.reserved))
+        val addresses = if (ipv6Enabled) node.localAddresses else node.localAddresses.filter { ':' !in it }
+        require(ipv6Enabled || addresses.isNotEmpty()) { "WireGuard requires an IPv4 local address" }
         val endpoint = JSONObject()
             .put("type", "wireguard")
             .put("tag", "wg")
             .put("system", false)
             .put("mtu", if (node.mtu > 0) node.mtu else DEFAULT_WG_MTU)
-            .put("address", JSONArray(node.localAddresses))
+            .put("address", JSONArray(addresses))
             .put("private_key", node.secret)
             .put("peers", JSONArray().put(peer))
         val inbound = JSONObject()
@@ -198,26 +210,26 @@ object GfVpnRuntimeConfigs {
                     JSONObject().put("username", credentials.username).put("password", credentials.password),
                 ),
             )
-        val dns = JSONObject()
-            .put(
-                "servers",
-                JSONArray()
-                    .put(JSONObject().put("type", "local").put("tag", "local"))
-                    .put(
-                        JSONObject()
-                            .put("type", "udp")
-                            .put("tag", "tunnel")
-                            .put("server", TUNNEL_DNS)
-                            .put("detour", "wg"),
-                    ),
-            )
-            .put("final", "tunnel")
+        val servers = JSONArray()
+        if (ipv6Enabled) servers.put(JSONObject().put("type", "local").put("tag", "local"))
+        servers.put(
+            JSONObject()
+                .put("type", "udp")
+                .put("tag", "tunnel")
+                .put("server", TUNNEL_DNS)
+                .put("detour", "wg"),
+        )
+        val dns = JSONObject().put("servers", servers).put("final", "tunnel")
+        if (!ipv6Enabled) dns.put("strategy", "ipv4_only")
         return JSONObject()
             .put("log", JSONObject().put("level", "warn"))
             .put("dns", dns)
             .put("inbounds", JSONArray().put(inbound))
             .put("endpoints", JSONArray().put(endpoint))
-            .put("route", JSONObject().put("final", "wg").put("default_domain_resolver", "local"))
+            .put(
+                "route",
+                JSONObject().put("final", "wg").put("default_domain_resolver", if (ipv6Enabled) "local" else "tunnel"),
+            )
             .toString()
     }
 

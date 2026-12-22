@@ -143,7 +143,7 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
             needed,
             masterDnsConfig.configToml,
             masterDnsConfig.resolvers,
-            masterDnsConfig.resolvers.map(::masterDnsResolverHost),
+            ipv6Enabled,
         )?.let(::add)
     }
     val available = factories.map(PolicyTunTargetFactory::engineId).toSet()

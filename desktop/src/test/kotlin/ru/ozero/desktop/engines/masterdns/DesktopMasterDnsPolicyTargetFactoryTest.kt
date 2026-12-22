@@ -31,6 +31,6 @@ class DesktopMasterDnsPolicyTargetFactoryTest {
         neededEngineIds = neededEngineIds,
         configToml = configToml,
         resolvers = resolvers,
-        upstreamHosts = resolvers,
+        ipv6Enabled = true,
     )
 }
