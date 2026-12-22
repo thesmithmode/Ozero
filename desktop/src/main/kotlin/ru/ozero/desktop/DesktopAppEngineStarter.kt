@@ -35,9 +35,11 @@ private const val URNETWORK_TERMS = "Подтвердите условия URnet
 
 /** Standalone ByeDPI has no policy classifier or configurable tunnel DNS. */
 internal fun standaloneByeDpiPolicyFailure(config: RoutingConfig, bypassLan: Boolean): String? = when {
-    config.enabledGroups.isNotEmpty() || config.finalAction != RoutingGroupAction.Auto ||
+    config.enabledGroups.isNotEmpty() ||
+        config.finalAction != RoutingGroupAction.Auto ||
         config.dnsProvider != DnsProvider.ENGINE ->
-        "Для правил маршрутизации и DNS требуется ByeDPI в цепочке с sing-box или другой движок."
+        "Полный туннель ByeDPI требует DNS движка и изменения правил. " +
+            "Чтобы сохранить правила, включите цепочку с профилем sing-box."
     bypassLan && !config.privateDirect ->
         "Обход локальной сети несовместим с запретом прямого доступа к ней."
     else -> null
@@ -45,7 +47,14 @@ internal fun standaloneByeDpiPolicyFailure(config: RoutingConfig, bypassLan: Boo
 
 internal fun DesktopAppState.desktopRoutingSetupFailure(engineId: String): String? {
     if (!routingEditor.valid) return "Исправьте ошибки правил маршрутизации перед подключением."
-    val chained = System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
+    val linux = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
+    if (
+        engineId == DesktopEngineOption.BYEDPI.name &&
+        linux &&
+        userPreferences.desktopProxyChainEnabled &&
+        profile == null
+    ) return SINGBOX_SETUP
+    val chained = linux &&
         shouldUseByeDpiSingboxChain(profile != null, userPreferences.desktopProxyChainEnabled)
     if (engineId != DesktopEngineOption.BYEDPI.name || chained) return null
     return standaloneByeDpiPolicyFailure(
@@ -60,7 +69,8 @@ internal fun requiresDesktopSystemVpn(
     linux: Boolean,
     byeDpiFullTunnelAvailable: Boolean,
 ): Boolean = expectedPolicyEngineId != null ||
-    (engineId == DesktopEngineOption.BYEDPI.name && linux && byeDpiFullTunnelAvailable)
+    (engineId == DesktopEngineOption.BYEDPI.name &&
+        linux && byeDpiFullTunnelAvailable)
 
 internal fun DesktopAppState.karingStartupSetupFailure(engineId: String): String? = when (engineId) {
     DesktopEngineOption.FPTN.name -> FPTN_SETUP.takeIf { fptnToken == null || selectedFptnServer == null }
@@ -74,9 +84,12 @@ internal fun DesktopAppState.karingStartupSetupFailure(engineId: String): String
         it.message ?: SINGBOX_SETUP
     }
     DesktopEngineOption.BYEDPI.name -> {
-        val chained = System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
-            shouldUseByeDpiSingboxChain(profile != null, userPreferences.desktopProxyChainEnabled)
-        if (!chained && !byeDpiCapabilities.availableForFullTunnel) {
+        val chainRequested = System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
+            userPreferences.desktopProxyChainEnabled
+        if (chainRequested) {
+            resolveConfiguredSingbox().exceptionOrNull()?.let { it.message ?: SINGBOX_SETUP }
+                ?: runCatching { byeDpiSettings.runtimeConfig() }.exceptionOrNull()?.let { BYEDPI_CONFIG }
+        } else if (!byeDpiCapabilities.availableForFullTunnel) {
             byeDpiCapabilities.reason
         } else {
             runCatching { byeDpiSettings.runtimeConfig() }.exceptionOrNull()?.let { BYEDPI_CONFIG }
@@ -243,11 +256,13 @@ internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() 
                 }
             }
             DesktopEngineOption.BYEDPI.name -> {
-                val selected = profile
                 if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
-                    shouldUseByeDpiSingboxChain(selected != null, userPreferences.desktopProxyChainEnabled)
+                    userPreferences.desktopProxyChainEnabled
                 ) {
-                    startConfiguredByeDpiChain(checkNotNull(selected), consentHandover)
+                    resolveConfiguredSingbox().fold(
+                        onSuccess = { startConfiguredByeDpiChain(it, consentHandover) },
+                        onFailure = { failedBeforeStart(it.message ?: SINGBOX_SETUP) },
+                    )
                 } else {
                     startStandaloneByeDpi(
                         capabilities = byeDpiCapabilities,
@@ -418,7 +433,7 @@ private fun DesktopAppState.startConfiguredByeDpiChain(
     )
 }
 
-private fun DesktopAppState.resolveConfiguredSingbox(): Result<SingboxDesktopProfile> = runCatching {
+internal fun DesktopAppState.resolveConfiguredSingbox(): Result<SingboxDesktopProfile> = runCatching {
     val selected = checkNotNull(profile) { SINGBOX_SETUP }
     val selectedId = selectedSubscriptionProfileId
     val wrapperIds = if (selectedId == null) {

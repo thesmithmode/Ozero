@@ -50,9 +50,7 @@ private fun isNumericIpv6Literal(address: String): Boolean {
 
 private fun isNumericIpv4Literal(address: String): Boolean {
     val parts = address.split('.')
-    return parts.size == 4 && parts.all { part ->
-        isIpv4Octet(part)
-    }
+    return parts.size == 4 && parts.all(::isIpv4Octet)
 }
 
 private fun isIpv4Octet(part: String): Boolean =

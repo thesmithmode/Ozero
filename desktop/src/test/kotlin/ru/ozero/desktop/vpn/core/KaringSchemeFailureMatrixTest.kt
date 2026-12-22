@@ -83,7 +83,8 @@ class KaringSchemeFailureMatrixTest {
             "[Desktop Entry]\nExec=\"unterminated",
             "[Desktop Entry]\nExec=karing-other %U",
             "[Desktop Entry]\nExec=karing\n[Desktop Entry]\nExec=karing",
-            "[Desktop Entry]\nExec=\"/opt/Karing App/karing\" %U\n[Desktop Action Other]\nExec=other",
+            "[Desktop Entry]\nType=Application\nMimeType=x-scheme-handler/karing;\n" +
+                "Exec=\"/opt/Karing App/karing\" %U\n[Desktop Action Other]\nExec=other",
         )
         for ((index, content) in entries.withIndex()) {
             val result = KaringScheme.linux(

@@ -34,16 +34,18 @@ class DesktopPolicyRuntimeCancellationCleanupMatrixTest {
             val attempt = runtime.startTargets(
                 targets = emptyList(),
                 bypassLan = false,
-                targetFactories = listOf(PolicyTunTargetFactory("masque") {
-                    entered.countDown()
-                    try {
-                        check(release.await(5, TimeUnit.SECONDS))
-                    } catch (_: InterruptedException) {
-                        interrupted.countDown()
-                        check(release.await(5, TimeUnit.SECONDS))
-                    }
-                    target
-                }),
+                targetFactories = listOf(
+                    PolicyTunTargetFactory("masque") {
+                        entered.countDown()
+                        try {
+                            check(release.await(5, TimeUnit.SECONDS))
+                        } catch (_: InterruptedException) {
+                            interrupted.countDown()
+                            check(release.await(5, TimeUnit.SECONDS))
+                        }
+                        target
+                    },
+                ),
             )
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             val closing = CompletableFuture.supplyAsync { runtime.stopAndClose(5) }

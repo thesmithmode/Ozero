@@ -40,6 +40,8 @@ class DesktopCoverageWorkflowContractTest(unittest.TestCase):
 
         self.assertIn("sourceDirectories.setFrom(desktopCoverageSources)", build)
         self.assertIn("classDirectories.setFrom(desktopCoverageClasses)", build)
+        self.assertIn('layout.buildDirectory.dir("classes/java/main")', build)
+        self.assertIn('sharedRoutingUi.layout.buildDirectory.dir("classes/java/jvm/main")', build)
         self.assertIn('counter = "LINE"', build)
         self.assertIn('counter = "BRANCH"', build)
         self.assertEqual(2, build.count('minimum = BigDecimal("0.95")'))

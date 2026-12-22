@@ -567,6 +567,34 @@ std::string ExtractErrorMessage"""
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
+def patch_local_time_source(source: Path) -> None:
+    # The desktop owns network routing. An upstream NTP lookup would bypass it.
+    root = source / "src/fptn-protocol-lib/time"
+    replace_once(
+        root / "time_provider.h",
+        '  explicit TimeProvider(\n'
+        '      NtpServers servers = {\n'
+        '        {"pool.ntp.org", 123},\n'
+        '        {"ru.pool.ntp.org", 123},\n'
+        '        {"ntp.ix.ru", 123}\n'
+        '      });',
+        '  explicit TimeProvider(NtpServers servers = {});',
+    )
+    replace_once(
+        root / "time_provider.cpp",
+        '  ntp_thread_ = std::thread([this] {\n'
+        '    const std::scoped_lock lock(mutex_);\n'
+        '    Refresh();\n'
+        '  });',
+        '  if (!servers_.empty()) {\n'
+        '    ntp_thread_ = std::thread([this] {\n'
+        '      const std::scoped_lock lock(mutex_);\n'
+        '      Refresh();\n'
+        '    });\n'
+        '  }',
+    )
+
+
 def copy_overlay(source: Path) -> None:
     host_dir = source / "src/fptn-client/host_api"
     host_dir.mkdir(parents=True, exist_ok=True)
@@ -889,6 +917,7 @@ def build(
 
         patch_vpn_manager(source)
         patch_login_source(source)
+        patch_local_time_source(source)
         patch_external_build_files(source, dependencies)
         copy_overlay(source)
 

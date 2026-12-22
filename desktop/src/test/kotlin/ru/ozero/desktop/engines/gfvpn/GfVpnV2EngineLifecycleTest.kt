@@ -2,6 +2,7 @@ package ru.ozero.desktop.engines.gfvpn
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.nio.file.Files
@@ -77,6 +78,38 @@ class GfVpnV2EngineLifecycleTest {
             Thread.interrupted()
             engine.closeOwnedProcess()
         }
+    }
+
+    @Test
+    fun failedDirectoryCleanupBeforeLaunchRetainsOwnershipUntilRetried() {
+        val binary = script("runtime", "exit 0")
+        val work = tempDir.resolve("work")
+        var launches = 0
+        var removals = 0
+        val engine = GfVpnV2Engine(
+            binaries = { binary },
+            workingRoot = work,
+            latencyProbe = GfVpnLatencyProbe { 1L },
+            processStarter = {
+                launches++
+                throw IOException("launch failed")
+            },
+            removeDirectory = { directory ->
+                removals++
+                if (removals == 1) throw IOException("removal failed")
+                Files.deleteIfExists(directory.resolve("config.json"))
+                Files.deleteIfExists(directory)
+            },
+        )
+        val config = GfVpnV2Engine.configJson(listOf(vless, hy2))
+        assertThrows(IllegalStateException::class.java) { engine.start(config) }
+        assertEquals(1, launches)
+        assertTrue(Files.list(work).use { it.findAny().isPresent })
+        assertThrows(IllegalStateException::class.java) { engine.start(config) }
+        assertEquals(1, launches)
+        engine.closeOwnedProcess()
+        assertEquals(2, removals)
+        assertTrue(Files.list(work).use { it.findAny().isEmpty })
     }
 
     @Test

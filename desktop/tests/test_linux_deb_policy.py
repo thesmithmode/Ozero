@@ -107,7 +107,10 @@ class LinuxPolicyPeerTest(unittest.TestCase):
             (b"\x03\x0aozero.test", b"policy-domain"),
         )
         remaining = self.peer.EXPECTED.copy()
-        with socket.socket(socket.AF_UNIX) as listener:
+        with socket.socket(socket.AF_INET) as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            endpoint = listener.getsockname()
             for address, expected in destinations:
                 with self.subTest(marker=expected):
                     requester, client = socket.socketpair()
@@ -123,9 +126,12 @@ class LinuxPolicyPeerTest(unittest.TestCase):
                         self.assertTrue(response.endswith(b"\r\n\r\n" + expected))
                         self.assertEqual(listener.fileno() == -1, not remaining)
         self.assertEqual({}, remaining)
+        with socket.socket() as probe:
+            with self.assertRaises(ConnectionRefusedError):
+                probe.connect(endpoint)
 
-    def test_synthetic_connect_requires_a_matching_lab_dns_answer(self):
-        for address in ("203.0.113.10", "ozero.test", "203.0.113.11", "203.0.113.200"):
+    def test_numeric_domain_connect_requires_its_matching_lab_dns_answer(self):
+        for address in ("203.0.113.10", "203.0.113.11", "203.0.113.200"):
             if address == "ozero.test":
                 encoded = b"\x03\x0aozero.test"
             else:
@@ -136,3 +142,19 @@ class LinuxPolicyPeerTest(unittest.TestCase):
                                   + b"GET /ozero-vpn-smoke HTTP/1.1\r\nHost: ozero.test\r\n\r\n")
                 with self.assertRaises(RuntimeError):
                     self.peer.serve_marker(listener, client, self.peer.EXPECTED.copy(), resolved=set())
+
+    def test_fakeip_domain_connect_needs_no_upstream_dns_query(self):
+        requester, client = socket.socketpair()
+        with requester, client, socket.socket(socket.AF_UNIX) as listener:
+            requester.sendall(b"\x05\x01\x00\x05\x01\x00\x03\x0aozero.test" + (18080).to_bytes(2, "big")
+                              + b"GET /ozero-vpn-smoke HTTP/1.1\r\nHost: ozero.test\r\n\r\n")
+            remaining = self.peer.EXPECTED.copy()
+            self.assertFalse(self.peer.serve_marker(listener, client, remaining, resolved=set()))
+            self.assertNotIn("ozero.test", remaining)
+
+    def test_numeric_domain_cannot_borrow_another_names_dns_answer(self):
+        resolved = {"203.0.113.10"}
+        self.assertEqual(self.peer.policy_destination("203.0.113.10", resolved), "ozero.test")
+        with self.assertRaises(RuntimeError):
+            self.peer.policy_destination("203.0.113.11", resolved)
+        self.assertEqual(self.peer.policy_destination("203.0.113.200", resolved), "203.0.113.200")

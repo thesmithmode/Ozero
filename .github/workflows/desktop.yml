@@ -1960,6 +1960,18 @@ jobs:
           sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_policy.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee -a "$smoke_log"
           grep -Fqx 'OZERO_INSTALLED_LINUX_POLICY_LAB_OK' "$smoke_log"
+      - name: Verify installed Debian IPv6 blocking in isolated namespaces
+        if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          test -x "$OZERO_INSTALLED_LAUNCHER"
+          smoke_log="$RUNNER_TEMP/installed-linux-ipv6-block-smoke.log"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_ipv6_block.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee -a "$smoke_log"
+          grep -Fqx 'OZERO_INSTALLED_LINUX_IPV6_BLOCK_LAB_OK' "$smoke_log"
       - name: Verify installed Debian helper rollback in an isolated network namespace
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 8

@@ -12,6 +12,7 @@ import java.net.SocketAddress
 import java.net.UnknownHostException
 import java.nio.channels.SocketChannel
 import javax.net.SocketFactory
+import ru.ozero.desktop.vpn.routing.RouteInputs
 
 /** Makes OkHttp CONNECT sockets through the authenticated WARP SOCKS endpoint. */
 internal class WarpSocksSocketFactory(
@@ -27,7 +28,17 @@ internal class WarpSocksSocketFactory(
 
     override fun createSocket(): Socket = AuthenticatedWarpSocksSocket(proxyPort, username, password)
 
-    override fun createSocket(host: String, port: Int): Socket = connect(InetSocketAddress(host, port))
+    override fun createSocket(host: String, port: Int): Socket {
+        // Never resolve a hostname on the physical network. Scoped WARP rejects domain
+        // destinations, so callers must resolve names through their secure DNS path.
+        val literal = runCatching { RouteInputs.ip(host).literal }.getOrNull()
+        val destination = if (literal == null) {
+            InetSocketAddress.createUnresolved(host, port)
+        } else {
+            InetSocketAddress(InetAddress.getByName(literal), port)
+        }
+        return connect(destination)
+    }
 
     override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket {
         if (localPort != 0 || !localHost.isAnyLocalAddress) {

@@ -8,10 +8,100 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
+import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RoutingConfig
+import ru.ozero.shared.routingui.RoutingDnsMode
+import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
+import ru.ozero.shared.routingui.RoutingGroupSources
 
 class SingboxPolicyDnsOwnershipTest {
+    private val target = DesktopPolicyRuntimeTestTarget("test", 24000, mutableListOf())
+
+    private fun group(
+        id: String,
+        action: RoutingGroupAction,
+        dns: RoutingDnsMode = RoutingDnsMode.AUTO,
+        mixed: Boolean = false,
+        all: Boolean = false,
+    ) = RoutingGroup(
+        id, id, true, action,
+        RoutingGroupSources(
+            domains = listOf("$id.example"),
+            ipCidrs = if (mixed) listOf("203.0.113.0/24") else emptyList(),
+        ),
+        dnsMode = dns,
+        matchAll = all,
+    )
+
+    private fun build(groups: List<RoutingGroup>, ipv6: Boolean = true): JSONObject = withRoutingHost("Linux") {
+        JSONObject(
+            SingboxPolicyTunConfig.build(
+                RoutingConfig(groups, finalAction = RoutingGroupAction.Direct, privateDirect = false,
+                    dnsProvider = DnsProvider.CLOUDFLARE),
+                target,
+                ipv6Enabled = ipv6,
+            ),
+        )
+    }
+
+    private fun JSONObject.dnsRules(): List<JSONObject> = getJSONObject("dns").getJSONArray("rules").let { rules ->
+        (0 until rules.length()).map(rules::getJSONObject).filter { it.optString("action") == "route" }
+    }
+
+    @Test
+    fun `tunnel DNS remains protected when another group explicitly selects direct DNS`() = withRoutingHost("Linux") {
+        val root = build(listOf(
+            group("tunnel", RoutingGroupAction.Direct, RoutingDnsMode.TUNNEL),
+            group("direct", RoutingGroupAction.Auto, RoutingDnsMode.DIRECT),
+        ))
+        val dns = root.getJSONObject("dns")
+        val servers = dns.getJSONArray("servers")
+        assertTrue(dns.getBoolean("reverse_mapping"))
+        assertEquals("engine", servers.getJSONObject(1).getString("detour"))
+        assertFalse(servers.getJSONObject(2).has("detour"))
+        assertEquals("cloudflare-dns.com", servers.getJSONObject(2).getJSONObject("tls").getString("server_name"))
+        assertEquals(
+            listOf("ozero-engine-dns", "ozero-direct-dns", "ozero-direct-dns"),
+            root.dnsRules().map { it.getString("server") },
+        )
+        val route = root.getJSONObject("route")
+        assertEquals("ozero-engine-dns", route.getString("default_domain_resolver"))
+        val outbounds = root.getJSONArray("outbounds")
+        val direct = (0 until outbounds.length()).map(outbounds::getJSONObject)
+            .single { it.getString("tag") == "direct" }
+        assertFalse(direct.has("domain_resolver"))
+        SingboxPolicyTunConfig.parse(root.toString(), target)
+        direct.put("domain_resolver", "ozero-direct-dns")
+        assertThrows(IllegalArgumentException::class.java) { SingboxPolicyTunConfig.parse(root.toString(), target) }
+    }
+
+    @Test
+    fun `ambiguous earlier IP conditions prevent later direct DNS even with direct final`() = withRoutingHost("Linux") {
+        for (all in listOf(false, true)) {
+            val root = build(listOf(
+                group("mixed", RoutingGroupAction.Auto, mixed = true, all = all),
+                group("later", RoutingGroupAction.Direct),
+            ))
+            assertEquals(2, root.getJSONObject("dns").getJSONArray("servers").length())
+            assertEquals(listOf("ozero-fakeip"), root.dnsRules().map { it.getString("server") })
+            assertEquals("direct", root.getJSONObject("route").getString("final"))
+        }
+    }
+
+    @Test
+    fun `IPv4 only guards AAAA before explicit DNS choices`() = withRoutingHost("Linux") {
+        val root = build(listOf(group("direct", RoutingGroupAction.Direct)), ipv6 = false)
+        val dns = root.getJSONObject("dns")
+        val guard = dns.getJSONArray("rules").getJSONObject(0)
+        assertEquals("AAAA", guard.getJSONArray("query_type").getString(0))
+        assertEquals("predefined", guard.getString("action"))
+        assertEquals("NOERROR", guard.getString("rcode"))
+        assertEquals("ipv4_only", dns.getString("strategy"))
+        assertEquals("ozero-direct-dns", root.dnsRules().first().getString("server"))
+        SingboxPolicyTunConfig.parse(root.toString(), target, ipv6Enabled = false)
+    }
+
     @Test
     fun `active bridge remains protected when another engine owns the default route`() {
         val bridge = DesktopPolicyTunBridgeTarget(

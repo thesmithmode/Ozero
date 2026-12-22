@@ -51,10 +51,12 @@ internal class TelegramWssRuntime internal constructor(
     private val executor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "ozero-tgwss-owner").apply { isDaemon = true }
     }
-    @Volatile var state: State = State.STOPPED
+    @Volatile
+    var state: State = State.STOPPED
         private set
 
-    @Volatile var listenPort: Int? = null
+    @Volatile
+    var listenPort: Int? = null
         private set
 
     private var cancelled = false

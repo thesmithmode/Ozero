@@ -19,6 +19,22 @@ import org.junit.jupiter.api.Test
 
 class WarpSocksSocketFactoryLifecycleTest {
     @Test
+    fun `hostname overload sends names to SOCKS without physical DNS`() {
+        for ((host, type) in listOf("telegram.invalid" to DOMAIN, "192.0.2.8" to IPV4)) {
+            SocksProxy(authMethod = USERNAME_PASSWORD).use { proxy ->
+                val factory = WarpSocksSocketFactory(proxy.port, USERNAME, PASSWORD)
+                factory.createSocket(host, 443).use { socket ->
+                    val request = proxy.request.get(2, TimeUnit.SECONDS)
+                    assertEquals(type, request.addressType)
+                    assertEquals(host, request.domain)
+                    socket.getOutputStream().write(byteArrayOf(1, 2, 3, 4))
+                    assertArrayEquals(byteArrayOf(1, 2, 3, 4), socket.getInputStream().readNBytes(4))
+                }
+            }
+        }
+    }
+
+    @Test
     @Suppress("NestedBlockDepth")
     fun `authenticated socket encodes domain IPv4 and IPv6 destinations and relays data`() {
         val destinations = listOf(

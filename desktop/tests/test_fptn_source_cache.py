@@ -26,6 +26,41 @@ loader.exec_module(stage)
 
 
 class FptnSourceCacheTest(unittest.TestCase):
+    def test_native_time_patch_disables_default_ntp_network_access(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            time_dir = root / "src/fptn-protocol-lib/time"
+            time_dir.mkdir(parents=True)
+            header = time_dir / "time_provider.h"
+            implementation = time_dir / "time_provider.cpp"
+            header.write_text(
+                '  explicit TimeProvider(\n'
+                '      NtpServers servers = {\n'
+                '        {"pool.ntp.org", 123},\n'
+                '        {"ru.pool.ntp.org", 123},\n'
+                '        {"ntp.ix.ru", 123}\n'
+                '      });',
+                encoding="utf-8",
+            )
+            implementation.write_text(
+                '  ntp_thread_ = std::thread([this] {\n'
+                '    const std::scoped_lock lock(mutex_);\n'
+                '    Refresh();\n'
+                '  });',
+                encoding="utf-8",
+            )
+
+            stage.patch_local_time_source(root)
+
+            self.assertIn("NtpServers servers = {}", header.read_text(encoding="utf-8"))
+            self.assertNotIn("pool.ntp.org", header.read_text(encoding="utf-8"))
+            self.assertIn(
+                "if (!servers_.empty())",
+                implementation.read_text(encoding="utf-8"),
+            )
+            with self.assertRaises(RuntimeError):
+                stage.patch_local_time_source(root)
+
     def test_windows_build_profile_matches_native_cpp_standard(self):
         self.assertEqual(
             stage.conan_build_profile_args("windows-x86_64"),

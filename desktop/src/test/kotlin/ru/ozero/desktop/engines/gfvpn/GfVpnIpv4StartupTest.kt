@@ -18,7 +18,11 @@ class GfVpnIpv4StartupTest {
     fun `non IPv4 endpoints are rejected before startup`(@TempDir temp: Path) {
         for (address in listOf("2001:db8::1", "edge.example", "192.0.2.01", "256.0.0.1")) {
             assertThrows(IllegalArgumentException::class.java) {
-                GfVpnV2Engine({ error("Unexpected runtime") }, temp, ipv4Hosts = mapOf("edge.example" to listOf(address)))
+                GfVpnV2Engine(
+                    { error("Unexpected runtime") },
+                    temp,
+                    ipv4Hosts = mapOf("edge.example" to listOf(address)),
+                )
             }
         }
         assertTrue(Files.list(temp).use { it.findAny().isEmpty })
@@ -40,7 +44,8 @@ class GfVpnIpv4StartupTest {
             processStarter = { builder ->
                 val config = JSONObject(Files.readString(Path.of(builder.command().last())))
                 val outbound = config.getJSONArray("outbounds").getJSONObject(0)
-                val address = outbound.getJSONObject("settings").getJSONArray("vnext").getJSONObject(0).getString("address")
+                val address = outbound.getJSONObject("settings").getJSONArray("vnext").getJSONObject(0)
+                    .getString("address")
                 val name = outbound.getJSONObject("streamSettings").getJSONObject("tlsSettings").getString("serverName")
                 attempts += address to name
                 throw IOException("sensitive runtime detail")

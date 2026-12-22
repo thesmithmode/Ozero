@@ -148,7 +148,9 @@ class RoutingRulePreviewTest {
         assertEquals(rule, result.group)
         assertEquals(1, result.priority)
         assertEquals(
-            listOf("регулярное выражение", "IP-адрес", "порт", "сеть TCP/UDP", "протокол", "приложение", "пользователь"),
+            listOf(
+                "регулярное выражение", "IP-адрес", "порт", "сеть TCP/UDP", "протокол", "приложение", "пользователь",
+            ),
             result.reasons,
         )
         assertEquals(null, result.fallback)

@@ -42,7 +42,7 @@ def v3_config():
         }],
         "outbounds": [
             {"type": "socks", "tag": "engine", "server": "127.0.0.1", "server_port": 24000},
-            {"type": "direct", "tag": "direct", "domain_resolver": "ozero-direct-dns"},
+            {"type": "direct", "tag": "direct"},
             {"type": "block", "tag": "block"},
         ],
         "dns": {
@@ -149,7 +149,6 @@ class RoutingV3ValidationTest(unittest.TestCase):
         config["inbounds"][0]["address"] = ["10.89.0.1/30"]
         del config["dns"]["servers"][2]
         del config["dns"]["reverse_mapping"]
-        del config["outbounds"][1]["domain_resolver"]
         config["dns"]["strategy"] = "ipv4_only"
         config["dns"]["rules"] = [
             {"query_type": ["AAAA"], "action": "predefined", "rcode": "NOERROR"},
@@ -165,7 +164,6 @@ class RoutingV3ValidationTest(unittest.TestCase):
         config = v3_config()
         del config["dns"]["servers"][2]
         del config["dns"]["reverse_mapping"]
-        del config["outbounds"][1]["domain_resolver"]
         config["dns"]["rules"] = dns_query_guards("ozero-engine-dns") + [{"action": "route", "server": "ozero-fakeip"}]
         self.helper.validate_singbox_policy_config(config)
         config["dns"]["rules"].insert(0, {"domain": ["a.ru"], "action": "route", "server": "ozero-fakeip"})
@@ -178,7 +176,6 @@ class RoutingV3ValidationTest(unittest.TestCase):
                 config = v3_config()
                 if not split:
                     del config["dns"]["servers"][2]
-                    del config["outbounds"][1]["domain_resolver"]
                     config["dns"]["rules"] = dns_query_guards("ozero-engine-dns") + [
                         {"action": "route", "server": "ozero-fakeip"},
                     ]
@@ -269,8 +266,10 @@ class RoutingV3ValidationTest(unittest.TestCase):
             del dns(c)["servers"][2]
             del dns(c)["reverse_mapping"]
             dns(c)["rules"] = dns_query_guards("ozero-engine-dns") + [{"action": "route", "server": "ozero-fakeip"}]
+            c["outbounds"][1]["domain_resolver"] = "ozero-direct-dns"
         self.assert_rejected(direct_resolver_without_server)
         self.assert_rejected(lambda c: c["outbounds"][1].update(domain_resolver="ozero-engine-dns"))
+        self.assert_rejected(lambda c: c["outbounds"][1].update(domain_resolver="ozero-direct-dns"))
         self.assert_rejected(lambda c: c["outbounds"][2].update(domain_resolver="ozero-direct-dns"))
 
     def test_logical_dns_conjunction_cannot_be_broadened(self):

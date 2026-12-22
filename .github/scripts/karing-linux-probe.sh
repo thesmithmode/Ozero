@@ -14,8 +14,11 @@ if [[ "${2:-}" == isolated ]]; then
     directory="$1"
     desktop="$2"
     binary="$3"
+    bundled="$4"
     stage() { printf "%s\n" "$1" > "$directory/stage"; }
     stage DESKTOP
+    # Exercise the generic xdg-utils path with the upstream system entry,
+    # which does not advertise the scheme in MimeType.
     xdg-mime default "$(basename "$desktop")" x-scheme-handler/karing
     [[ "$(xdg-mime query default x-scheme-handler/karing)" == "$(basename "$desktop")" ]]
     stage WINDOW
@@ -46,7 +49,10 @@ if [[ "${2:-}" == isolated ]]; then
     # No account, profile, consent or tunnel is configured.
     gio launch "$desktop" "karing://disconnect?background=true" > "$directory/launch.log" 2>&1
     kill -0 "$window_pid"
-  ' bash "$directory" "$desktop" "$binary"
+    stage DISPATCH_BUNDLED
+    gio launch "$bundled" "karing://disconnect?background=true" >> "$directory/launch.log" 2>&1
+    kill -0 "$window_pid"
+  ' bash "$directory" "$desktop" "$binary" "$5"
   stage COMPLETE
   exit 0
 fi
@@ -61,11 +67,8 @@ printf '%s  %s\n' '6a24db3732cbd64ebe07c7db91280b1d8dbc1fd46757386a0f734d835f215
 stage PACKAGE_ARCH
 [[ "$(dpkg-deb --field "$package" Architecture)" == amd64 ]]
 stage PACKAGE_VERSION
-# The release asset name uses the release tag. The upstream pubspec and
-# Debian control Version can use a different build-number representation.
-# The pinned digest above identifies the exact release artifact.
 version="$(dpkg-deb --field "$package" Version)"
-[[ -n "$version" ]]
+[[ "$version" == 1.2.28+3100 ]]
 dpkg --validate-version "$version" >/dev/null 2>&1
 stage PACKAGE_NAME
 package_name="$(dpkg-deb --field "$package" Package)"
@@ -77,35 +80,53 @@ sudo apt-get update
 sudo apt-get install -y --no-install-recommends "$package" xvfb xauth dbus-daemon \
   xdotool desktop-file-utils xdg-utils libglib2.0-bin iproute2
 
-stage DESKTOP
-mapfile -t handlers < <(dpkg-query -L "$package_name" | grep -E '^/usr/share/applications/[^/]+\.desktop$' || true)
-[[ "${#handlers[@]}" == 1 ]]
-desktop="${handlers[0]}"
-[[ "$(basename "$desktop")" == karing.desktop ]]
-desktop-file-validate "$desktop"
+stage PACKAGE_BINARY
+binary=/opt/karing/karing
+[[ "$(readlink -f /usr/bin/karing)" == "$binary" ]]
+printf '%s  %s\n' '88f5f71dbd1573e3b288ffaa38b8520c8cfc10091c39513581d83bb49c7f13f6' "$binary" | sha256sum --check --status
+[[ "$(dpkg-query -S "$binary")" == "$package_name: $binary" ]]
+
+stage DESKTOP_SYSTEM
+desktop=/usr/share/applications/karing.desktop
+bundled=/opt/karing/data/applications/karing.desktop
+stage DESKTOP_NORMALIZE
+mkdir -p "$directory/normalized/system" "$directory/normalized/bundled"
+python3 - "$desktop" "$bundled" "$directory/normalized" <<'PY'
+from pathlib import Path
+import sys
+
+for source, subdir in zip(sys.argv[1:3], ("system", "bundled")):
+    data = Path(source).read_bytes().replace(b"\r\n", b"\n")
+    if b"\r" in data:
+        raise ValueError("Invalid desktop line ending")
+    (Path(sys.argv[3]) / subdir / "karing.desktop").write_bytes(data)
+PY
+desktop-file-validate "$directory/normalized/system/karing.desktop"
+stage DESKTOP_BUNDLED
+desktop-file-validate "$directory/normalized/bundled/karing.desktop"
+stage DESKTOP_ENTRIES
 # Parse the Desktop Entry command without evaluating shell syntax.
-binary="$(python3 - "$desktop" <<'PY'
+python3 - "$desktop" "$bundled" <<'PY'
 import configparser
 import os
 import shlex
 import shutil
 import sys
 
-entry = configparser.ConfigParser(interpolation=None, strict=True)
-entry.optionxform = str
-with open(sys.argv[1], encoding="utf-8") as source:
-    entry.read_file(source)
-desktop = entry["Desktop Entry"]
-assert desktop["Type"] == "Application"
-assert "x-scheme-handler/karing" in desktop["MimeType"].split(";")
-command = shlex.split(desktop["Exec"])
-assert command and os.path.basename(command[0]) == "karing"
-assert len(command) == 2 and command[1] in ("%u", "%U")
-binary = shutil.which(command[0])
-assert binary and os.path.isfile(binary) and os.access(binary, os.X_OK)
-print(os.path.abspath(binary))
+for path in sys.argv[1:]:
+    entry = configparser.ConfigParser(interpolation=None, strict=True)
+    entry.optionxform = str
+    with open(path, encoding="utf-8") as source:
+        entry.read_file(source)
+    desktop = entry["Desktop Entry"]
+    assert desktop["Type"] == "Application"
+    if path == sys.argv[2]:
+        assert "x-scheme-handler/karing" in desktop["MimeType"].split(";")
+    command = shlex.split(desktop["Exec"])
+    assert len(command) == 2 and command[1] in ("%u", "%U")
+    assert command[0] == "karing"
+    assert os.path.realpath(shutil.which(command[0]) or "") == "/opt/karing/karing"
 PY
-)"
 [[ -x "$binary" ]]
 
 stage ISOLATION
@@ -129,5 +150,5 @@ sudo timeout --signal=TERM --kill-after=5 90 \
     exec runuser -u "$3" -- env -i \
       PATH=/usr/bin:/bin HOME=/tmp/home XDG_RUNTIME_DIR=/tmp/runtime \
       XDG_CONFIG_HOME=/tmp/config XDG_CACHE_HOME=/tmp/cache \
-      bash /tmp/probe.sh /tmp isolated "$4" "$5"
-  ' bash "$directory" "$runner_home" "$(id -un)" "$desktop" "$binary"
+      bash /tmp/probe.sh /tmp isolated "$4" "$5" "$6"
+  ' bash "$directory" "$runner_home" "$(id -un)" "$desktop" "$binary" "$bundled"

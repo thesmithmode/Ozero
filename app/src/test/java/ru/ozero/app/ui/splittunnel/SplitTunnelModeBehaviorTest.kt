@@ -34,9 +34,13 @@ class SplitTunnelModeBehaviorTest {
             .takeIf { it.exists() }
             ?.readText()
             ?: error("SplitTunnelScreen.kt not found at expected path")
+        val shared = File("../shared-routing-ui/src/commonMain/kotlin/ru/ozero/shared/routingui/SplitTunnelContent.kt")
+            .readText()
         assertTrue(
-            source.contains("requiresAppList()"),
-            "SplitTunnelScreen.kt обязан использовать requiresAppList() как gate для рендера " +
+            shared.contains("selectedMode?.id?.lowercase() in setOf(\"allowlist\", \"blocklist\")") &&
+                source.contains("SplitTunnelContent(") &&
+                source.contains("selectedModeId = state.mode.name"),
+            "SplitTunnelScreen.kt обязан передавать режим в общий компонент для рендера " +
                 "AppsList — иначе при mode=ALL/BYPASS_LAN список приложений видим, что " +
                 "противоречит UX (все идут через VPN, выбора нет).",
         )

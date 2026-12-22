@@ -72,3 +72,61 @@ class RoutingConfigCodecBoundaryTest {
         )
     }
 }
+
+class RoutingConfigCodecMalformedFieldsTest {
+    @Test
+    fun `rejects invalid object and remote list fields`() {
+        val config = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    "group", "Group", true, RoutingGroupAction.Auto,
+                    RoutingGroupSources(domains = listOf("example.org")),
+                ),
+            ),
+        )
+        val source = RoutingConfigCodec.toJson(config)
+        val changes = listOf<(JSONObject) -> Unit>(
+            { it.put("final", "direct") },
+            { it.put("privateDirect", "true") },
+            { it.put("dnsProvider", 123) },
+            { it.getJSONArray("groups").getJSONObject(0).put("id", 1) },
+            { it.getJSONArray("groups").getJSONObject(0).put("action", false) },
+            { it.getJSONArray("groups").getJSONObject(0).put("sources", false) },
+            {
+                it.getJSONArray("groups").getJSONObject(0).getJSONObject("sources")
+                    .put("remoteRuleSets", JSONArray().put("invalid"))
+            },
+            {
+                it.getJSONArray("groups").getJSONObject(0).getJSONObject("sources")
+                    .put("remoteRuleSets", JSONArray().put(JSONObject().put("id", "remote")))
+            },
+        )
+        for (change in changes) {
+            val json = JSONObject(source)
+            change(json)
+            assertThrows(IllegalArgumentException::class.java) { RoutingConfigCodec.fromJson(json.toString()) }
+        }
+    }
+
+    @Test
+    fun `invalid selectors are rejected on serialization`() {
+        val sources = listOf(
+            RoutingGroupSources(domains = listOf(".example.org")),
+            RoutingGroupSources(domains = listOf("example.org.")),
+            RoutingGroupSources(domains = listOf("192.0.2.1")),
+            RoutingGroupSources(domainSuffixes = listOf("Example.org")),
+            RoutingGroupSources(ipCidrs = listOf("1.2.3.4")),
+            RoutingGroupSources(domainKeywords = listOf("a\tb")),
+            RoutingGroupSources(processNames = listOf("usr/bin/app")),
+            RoutingGroupSources(processPaths = listOf("usr/bin/app")),
+            RoutingGroupSources(processPaths = listOf("/usr/\u0001bin/app")),
+        )
+        for (source in sources) {
+            assertThrows(IllegalArgumentException::class.java) {
+                val group = RoutingGroup("group", "Group", true, RoutingGroupAction.Auto, source)
+                RoutingConfigCodec.toJson(RoutingConfig(groups = listOf(group)))
+            }
+        }
+        assertEquals("2001:db8::1/128", RoutingConfigCodec.canonicalCidr("2001:db8::1"))
+    }
+}

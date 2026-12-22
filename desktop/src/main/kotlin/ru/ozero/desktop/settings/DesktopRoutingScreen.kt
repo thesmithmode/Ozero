@@ -186,6 +186,7 @@ internal fun DesktopRoutingScreen(
                     canMoveUp = item.canMoveUp,
                     canMoveDown = item.canMoveDown,
                     showDetails = item.showDetails,
+                    directAllowed = state.directAllowed,
                     onToggle = { state.setEnabled(group.id, it) },
                     onMove = { state.move(group.id, it) },
                     onEdit = {
@@ -399,6 +400,7 @@ private fun GroupRow(
     canMoveUp: Boolean,
     canMoveDown: Boolean,
     showDetails: Boolean,
+    directAllowed: Boolean,
     onToggle: (Boolean) -> Unit,
     onMove: (Int) -> Unit,
     onEdit: () -> Unit,
@@ -408,11 +410,17 @@ private fun GroupRow(
     RoutingGroupRow(
         name = group.name,
         priority = desktopString("desktop_route_priority", priority),
-        summary = if (showDetails) routingGroupSummary(group, languageTag) else "",
+        summary = when {
+            !directAllowed && group.action.kind == RoutingGroupActionKind.DIRECT ->
+                DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE
+            showDetails -> routingGroupSummary(group, languageTag)
+            else -> ""
+        },
         enabled = group.enabled,
         canMoveUp = canMoveUp,
         canMoveDown = canMoveDown,
         editable = true,
+        canEnable = !group.sources.isEmpty() && (directAllowed || group.action.kind != RoutingGroupActionKind.DIRECT),
         onToggle = onToggle,
         onMove = onMove,
         onEdit = onEdit,

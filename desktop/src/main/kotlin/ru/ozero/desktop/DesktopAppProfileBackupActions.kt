@@ -314,8 +314,10 @@ internal val DesktopAppState.importDesktopBackup get() = import@{
                         }
                         val localSingboxProfile = explicitLocalProfile?.takeIf {
                             backup.preferences.lastEngineId != SINGBOX_ENGINE_ID ||
-                                (backup.preferences.isLocalSingboxSelection() &&
-                                    backup.preferences.selectedServerId == it.desktopSelectionId())
+                                (
+                                    backup.preferences.isLocalSingboxSelection() &&
+                                        backup.preferences.selectedServerId == it.desktopSelectionId()
+                                )
                         } ?: selectedLocalProfile
                         val selectedSubscriptionProfile = if (backup.preferences.lastEngineId == SINGBOX_ENGINE_ID) {
                             val selectedId = backup.preferences.selectedSingboxSubscriptionId()

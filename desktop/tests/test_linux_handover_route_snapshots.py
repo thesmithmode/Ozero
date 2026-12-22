@@ -2,6 +2,8 @@ import contextlib
 import importlib.util
 import io
 from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 from unittest import mock
 
@@ -18,6 +20,14 @@ FIXTURE_SPEC.loader.exec_module(fixture)
 
 
 class HandoverRouteSnapshotTest(unittest.TestCase):
+    def test_handler_build_failure_cannot_leave_a_script_fallback(self):
+        with tempfile.TemporaryDirectory() as temporary, \
+                mock.patch.object(handover, "ROOT", Path(temporary)), \
+                mock.patch.object(handover.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "cc")):
+            with self.assertRaises(subprocess.CalledProcessError):
+                handover.install_handler()
+            self.assertFalse((Path(temporary) / "handler/karing").exists())
+
     def test_ipv6_dad_must_finish_before_snapshot(self):
         policy = handover.policy
         with (
@@ -124,6 +134,7 @@ class HandoverRouteSnapshotTest(unittest.TestCase):
         with contextlib.redirect_stdout(output):
             handover.report_diagnostics(
                 "OZERO_HANDOVER_APP_ERROR traffic-ipv6\n"
+                "OZERO_HANDOVER_APP_ERROR final-owner\n"
                 "OZERO_HANDOVER_APP_ERROR private-address\n"
                 "OZERO_HANDOVER_APP_ERROR traffic-dns secret\n"
                 "OZERO_HANDOVER_CODE DNS_REVERSE_MAPPING_INVALID\n"
@@ -131,6 +142,7 @@ class HandoverRouteSnapshotTest(unittest.TestCase):
                 "OZERO_HANDOVER_CODE DNS_SETUP_FAILED secret\n"
             )
         self.assertEqual(
-            "OZERO_HANDOVER_APP_ERROR traffic-ipv6\nOZERO_HANDOVER_CODE DNS_REVERSE_MAPPING_INVALID\n",
+            "OZERO_HANDOVER_APP_ERROR traffic-ipv6\nOZERO_HANDOVER_APP_ERROR final-owner\n"
+            "OZERO_HANDOVER_CODE DNS_REVERSE_MAPPING_INVALID\n",
             output.getvalue(),
         )

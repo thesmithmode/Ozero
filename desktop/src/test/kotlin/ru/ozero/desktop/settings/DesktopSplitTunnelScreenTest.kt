@@ -54,7 +54,8 @@ class DesktopSplitTunnelScreenTest {
 
     private fun ComposeUiTest.show(
         state: DesktopRoutingEditorState,
-        mode: androidx.compose.runtime.MutableState<DesktopSplitTunnelMode> = mutableStateOf(DesktopSplitTunnelMode.ALL),
+        mode: androidx.compose.runtime.MutableState<DesktopSplitTunnelMode> =
+            mutableStateOf(DesktopSplitTunnelMode.ALL),
         error: String? = null,
         fontScale: Float = 1f,
     ) {
@@ -96,7 +97,8 @@ class DesktopSplitTunnelScreenTest {
         val mode = mutableStateOf(DesktopSplitTunnelMode.ALL)
         show(state, mode)
         val all = "Правила действуют для всех приложений. Если совпадений нет, используется маршрут по умолчанию."
-        val lan = "Локальные и специальные адреса обходят туннель. Для остальных действуют правила и маршрут по умолчанию."
+        val lan = "Локальные и специальные адреса обходят туннель. " +
+            "Для остальных действуют правила и маршрут по умолчанию."
         onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertTextEquals(all)
         onNodeWithTag(SplitTunnelContentTags.MODE_SEGMENT_PREFIX + "bypass_lan").performClick()
         onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertTextEquals(lan)
@@ -146,8 +148,10 @@ class DesktopSplitTunnelScreenTest {
         val state = DesktopRoutingEditorState(store(), "Linux")
         show(state)
         fun edit(id: String) {
-            onNode(hasText("Изменить") and hasClickAction() and
-                hasAnyAncestor(hasTestTag(DesktopRoutingScreenTags.GROUP + id)))
+            onNode(
+                hasText("Изменить") and hasClickAction() and
+                    hasAnyAncestor(hasTestTag(DesktopRoutingScreenTags.GROUP + id)),
+            )
                 .performScrollTo().performClick()
         }
         fun chip(label: String) = onNode(
@@ -190,8 +194,10 @@ class DesktopSplitTunnelScreenTest {
         )
         store().saveConfig(RoutingConfig(groups = listOf(group)))
         show(DesktopRoutingEditorState(store(), "Linux"))
-        onNode(hasText("Изменить") and hasClickAction() and
-            hasAnyAncestor(hasTestTag(DesktopRoutingScreenTags.GROUP + group.id)))
+        onNode(
+            hasText("Изменить") and hasClickAction() and
+                hasAnyAncestor(hasTestTag(DesktopRoutingScreenTags.GROUP + group.id)),
+        )
             .performScrollTo().performClick()
         val domain = onNode(hasSetTextAction() and hasText("Домены (точное совпадение)"))
         val port = onNode(hasSetTextAction() and hasText("Порты (443 или 1000:2000)"))

@@ -709,6 +709,29 @@ class SingboxEngineSettingsViewModelCoverageTest {
     }
 
     @Test
+    fun `failed file import preserves existing groups until the user corrects the links`() = runTest {
+        val existing = group(id = 7L, userOrder = 2)
+        val harness = Harness(initialGroups = listOf(existing))
+        harness.startStateCollection(backgroundScope)
+        advanceUntilIdle()
+
+        harness.viewModel.onImportFromFile("invalid", "Region.txt")
+        advanceUntilIdle()
+        assertTrue(harness.insertedGroups.isEmpty())
+        assertTrue(harness.profileDao.insertedProfiles.isEmpty())
+        assertEquals("parse", harness.viewModel.state.value.manualLinksError)
+        assertEquals(listOf(existing), harness.viewModel.state.value.groups)
+
+        val link = "vless://12345678-1234-1234-1234-123456789abc@host.example.com:443?type=tcp#East"
+        harness.viewModel.onManualLinksFieldChanged(input = link)
+        harness.viewModel.onConfirmManualLinks()
+        advanceUntilIdle()
+        assertEquals("Region", harness.insertedGroups.single().name)
+        assertEquals("East", harness.profileDao.insertedProfiles.single().name)
+        assertNull(harness.viewModel.state.value.manualLinksError)
+    }
+
+    @Test
     fun `import from file creates group and profiles from valid links`() = runTest {
         val harness = Harness()
         harness.startStateCollection(backgroundScope)

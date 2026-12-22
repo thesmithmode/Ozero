@@ -176,7 +176,9 @@ class InstalledLinuxPolicySessionTest {
             // The isolated lab has no default route in either family.
             if (args == listOf("-4", "route", "show", "default") ||
                 args == listOf("-6", "route", "show", "default")
-            ) return CommandResult(0, "")
+            ) {
+                return CommandResult(0, "")
+            }
             val destination = args.last()
             routes += destination
             if (args == listOf("route", "get", destination)) {

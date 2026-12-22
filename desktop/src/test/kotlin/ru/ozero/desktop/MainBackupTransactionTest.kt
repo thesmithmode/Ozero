@@ -300,7 +300,10 @@ internal class MainBackupTransactionTest : MainOrchestrationFixture() {
              "outbounds":[{"type":"shadowsocks","server":"proxy.example","server_port":443}]}
         """.trimIndent()
         val profile = SingboxDesktopProfile.parse(json)
-        val preferences = DesktopUserPreferences(lastEngineId = "singbox", selectedServerId = profile.desktopSelectionId())
+        val preferences = DesktopUserPreferences(
+            lastEngineId = "singbox",
+            selectedServerId = profile.desktopSelectionId(),
+        )
         val target = home.resolve("local-profile.ozbk")
         DesktopBackupArchive.write(
             target,
@@ -504,7 +507,9 @@ internal class MainBackupTransactionTest : MainOrchestrationFixture() {
     fun `explicit subscription selection prevents restoring an unrelated local preview`() {
         val group = cachedSource("Selected")
         val selected = "sb-${group.profiles.first().id}"
-        val local = SingboxDesktopProfile.parse(group.profiles.first().profileJson.replace("node0.example", "local.example"))
+        val local = SingboxDesktopProfile.parse(
+            group.profiles.first().profileJson.replace("node0.example", "local.example"),
+        )
         DesktopSubscriptionStore().save(listOf(group))
         DesktopSingboxProfileStore().save(local)
         val preferences = DesktopUserPreferences(lastEngineId = "warp", selectedServerId = selected)
@@ -527,7 +532,10 @@ internal class MainBackupTransactionTest : MainOrchestrationFixture() {
         val original = SingboxDesktopProfile.parse(source)
         val replacement = SingboxDesktopProfile.parse(source.replace("node0.example", "replacement.example"))
         DesktopSingboxProfileStore().save(replacement)
-        val preferences = DesktopUserPreferences(lastEngineId = "warp", selectedServerId = original.desktopSelectionId())
+        val preferences = DesktopUserPreferences(
+            lastEngineId = "warp",
+            selectedServerId = original.desktopSelectionId(),
+        )
         DesktopPreferencesStore().save(preferences)
         DesktopAppTestFixture(home).use { fixture ->
             val state = fixture.contentState()

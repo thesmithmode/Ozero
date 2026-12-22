@@ -19,18 +19,20 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class TelegramWssRuntimeTest {
-    private val profile = (DesktopWarpProfile.parse(
-        """
-        [Interface]
-        PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
-        Address = 10.64.0.2/32, fd00::2/128
-        DNS = 1.1.1.1
-        [Peer]
-        PublicKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
-        AllowedIPs = 0.0.0.0/0, ::/0
-        Endpoint = 198.51.100.1:2408
-        """.trimIndent(),
-    ) as DesktopWarpProfileResult.Parsed).profile
+    private val profile = (
+        DesktopWarpProfile.parse(
+            """
+            [Interface]
+            PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+            Address = 10.64.0.2/32, fd00::2/128
+            DNS = 1.1.1.1
+            [Peer]
+            PublicKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+            AllowedIPs = 0.0.0.0/0, ::/0
+            Endpoint = 198.51.100.1:2408
+            """.trimIndent(),
+        ) as DesktopWarpProfileResult.Parsed
+    ).profile
 
     @Test
     fun `proxy and underlay close before egress and failed cleanup can be retried`() {
@@ -39,7 +41,8 @@ class TelegramWssRuntimeTest {
         val proxy = FakeProxy(events).apply { failClose = true }
         val runtime = TelegramWssRuntime(egress, proxy)
         try {
-            assertEquals(TelegramWssRuntime.Result.Active, runtime.start(profile, "test", false, true).get(5, TimeUnit.SECONDS))
+            val result = runtime.start(profile, "test", false, true).get(5, TimeUnit.SECONDS)
+            assertEquals(TelegramWssRuntime.Result.Active, result)
             assertEquals(12345, runtime.listenPort ?: -1)
             assertFalse(runtime.stop().get(5, TimeUnit.SECONDS))
             assertFalse(events.contains("egress.close"))
@@ -47,7 +50,10 @@ class TelegramWssRuntimeTest {
             assertTrue(runtime.stop().get(5, TimeUnit.SECONDS))
             assertNull(runtime.listenPort)
             assertEquals(
-                listOf("egress.start", "egress.config", "proxy.start", "watch", "unwatch", "proxy.close", "proxy.close", "egress.close"),
+                listOf(
+                    "egress.start", "egress.config", "proxy.start", "watch",
+                    "unwatch", "proxy.close", "proxy.close", "egress.close",
+                ),
                 events.toList(),
             )
         } finally {
@@ -77,7 +83,8 @@ class TelegramWssRuntimeTest {
         val egress = FakeEgress(events).apply { result = TelegramWssRuntime.LeaseResult.REJECTED }
         val runtime = TelegramWssRuntime(egress, FakeProxy(events))
         try {
-            assertEquals(TelegramWssRuntime.Result.Rejected, runtime.start(profile, "test", false, false).get(5, TimeUnit.SECONDS))
+            val result = runtime.start(profile, "test", false, false).get(5, TimeUnit.SECONDS)
+            assertEquals(TelegramWssRuntime.Result.Rejected, result)
             assertEquals(listOf("egress.start"), events.toList())
         } finally {
             assertTrue(runtime.stopAndClose())
@@ -102,11 +109,15 @@ class TelegramWssRuntimeTest {
         val proxy = FakeProxy(events).apply { failStart = true }
         val runtime = TelegramWssRuntime(egress, proxy)
         try {
-            assertEquals(TelegramWssRuntime.Result.Failed(false), runtime.start(profile, "test", false, false).get(5, TimeUnit.SECONDS))
+            val result = runtime.start(profile, "test", false, false).get(5, TimeUnit.SECONDS)
+            assertEquals(TelegramWssRuntime.Result.Failed(false), result)
             assertEquals(TelegramWssRuntime.State.FAILED, runtime.state)
             egress.failClose = false
             assertTrue(runtime.stop().get(5, TimeUnit.SECONDS))
-            assertEquals(listOf("egress.start", "egress.config", "proxy.start", "proxy.close", "egress.close", "egress.close"), events.toList())
+            assertEquals(
+                listOf("egress.start", "egress.config", "proxy.start", "proxy.close", "egress.close", "egress.close"),
+                events.toList(),
+            )
         } finally {
             assertTrue(runtime.stopAndClose())
         }
@@ -118,7 +129,8 @@ class TelegramWssRuntimeTest {
         val egress = FakeEgress(events).apply { result = TelegramWssRuntime.LeaseResult.CLEANUP_PENDING }
         val runtime = TelegramWssRuntime(egress, FakeProxy(events))
         try {
-            assertEquals(TelegramWssRuntime.Result.Failed(true), runtime.start(profile, "test", false, false).get(5, TimeUnit.SECONDS))
+            val result = runtime.start(profile, "test", false, false).get(5, TimeUnit.SECONDS)
+            assertEquals(TelegramWssRuntime.Result.Failed(true), result)
             assertEquals(listOf("egress.start", "egress.close"), events.toList())
         } finally {
             assertTrue(runtime.stopAndClose())
@@ -131,7 +143,8 @@ class TelegramWssRuntimeTest {
         val egress = FakeEgress(events)
         val runtime = TelegramWssRuntime(egress, FakeProxy(events))
         try {
-            assertEquals(TelegramWssRuntime.Result.Active, runtime.start(profile, "test", false, false).get(5, TimeUnit.SECONDS))
+            val result = runtime.start(profile, "test", false, false).get(5, TimeUnit.SECONDS)
+            assertEquals(TelegramWssRuntime.Result.Active, result)
             checkNotNull(egress.loss).invoke()
             assertTrue(egress.closed.await(5, TimeUnit.SECONDS))
             assertTrue(runtime.stop().get(5, TimeUnit.SECONDS))
@@ -168,7 +181,8 @@ class TelegramWssRuntimeTest {
         val proxy = FakeProxy(events).apply { exit = child.onExit().thenApply { it.exitValue() } }
         val runtime = TelegramWssRuntime(egress, proxy)
         try {
-            assertEquals(TelegramWssRuntime.Result.Active, runtime.start(profile, "test", false, true).get(5, TimeUnit.SECONDS))
+            val result = runtime.start(profile, "test", false, true).get(5, TimeUnit.SECONDS)
+            assertEquals(TelegramWssRuntime.Result.Active, result)
             child.destroy()
             assertTrue(egress.closed.await(5, TimeUnit.SECONDS))
             assertTrue(events.indexOf("proxy.close") < events.indexOf("egress.close"))
@@ -188,14 +202,26 @@ class TelegramWssRuntimeTest {
         var failClose = false
         var loss: (() -> Unit)? = null
         var result = TelegramWssRuntime.LeaseResult.ACTIVE
-        override fun start(profile: DesktopWarpProfile, name: String, consent: Boolean, ipv6: Boolean): TelegramWssRuntime.LeaseResult {
+        override fun start(
+            profile: DesktopWarpProfile,
+            name: String,
+            consent: Boolean,
+            ipv6: Boolean,
+        ): TelegramWssRuntime.LeaseResult {
             events += "egress.start"
             entered.countDown()
             if (blockStart) check(release.await(5, TimeUnit.SECONDS))
             return result
         }
-        override fun cancel() { events += "egress.cancel"; release.countDown() }
-        override fun config(): String { events += "egress.config"; return "{}" }
+        override fun cancel() {
+            events += "egress.cancel"
+            release.countDown()
+        }
+
+        override fun config(): String {
+            events += "egress.config"
+            return "{}"
+        }
         override fun watchLoss(onLoss: () -> Unit): AutoCloseable {
             events += "watch"
             loss = onLoss

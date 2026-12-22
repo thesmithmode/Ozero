@@ -155,35 +155,7 @@ class DesktopRuleSetStore(
         val failed = linkedMapOf<String, String>()
         validatorFactory().use { validator ->
             wanted.forEach { (fileName, url) ->
-                try {
-                    val bytes = fetcher.fetch(url, MAX_BYTES)
-                    if (bytes.size > MAX_BYTES) throw IOException("список больше ${MAX_BYTES / 1024 / 1024} МБ")
-                    if (!isRuleSet(bytes)) throw IOException("файл не является списком правил sing-box")
-                    val sha256 = sha256(bytes)
-                    val target = cacheDirectory.resolve(fileName)
-                    val previous = files.optJSONObject(fileName)
-                    val unchanged = previous?.optBoolean("validated", false) == true &&
-                        previous.optString("sha256") == sha256 && validFile(target) != null &&
-                        Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS).use {
-                            it.readNBytes(MAX_BYTES + 1).contentEquals(bytes)
-                        }
-                    if (!unchanged) {
-                        writeAtomically(target, bytes, validator::validate)
-                    }
-                    files.put(
-                        fileName,
-                        JSONObject().put(
-                            "sha256",
-                            sha256,
-                        ).put("size", bytes.size).put("url", url)
-                            .put("validated", true).put("updatedAt", clock().toString()),
-                    )
-                    updated += fileName
-                } catch (failure: IOException) {
-                    failed[fileName] = failure.message ?: failure.javaClass.simpleName
-                } catch (failure: IllegalArgumentException) {
-                    failed[fileName] = failure.message ?: failure.javaClass.simpleName
-                }
+                updateFile(fileName, url, files, validator, updated, failed)
             }
         }
         if (updated.isEmpty()) return RuleSetUpdateReport(updated, failed)
@@ -191,6 +163,46 @@ class DesktopRuleSetStore(
         if (advanceSchedule && updated.isNotEmpty()) state.put(LAST_UPDATE, clock().toString())
         writeAtomically(stateFile, state.toString(2).toByteArray(Charsets.UTF_8))
         return RuleSetUpdateReport(updated, failed)
+    }
+
+    private fun updateFile(
+        fileName: String,
+        url: String,
+        files: JSONObject,
+        validator: RuleSetValidator,
+        updated: MutableList<String>,
+        failed: MutableMap<String, String>,
+    ) {
+        try {
+            val bytes = fetcher.fetch(url, MAX_BYTES)
+            if (bytes.size > MAX_BYTES) throw IOException("список больше ${MAX_BYTES / 1024 / 1024} МБ")
+            if (!isRuleSet(bytes)) throw IOException("файл не является списком правил sing-box")
+            val sha256 = sha256(bytes)
+            val target = cacheDirectory.resolve(fileName)
+            val previous = files.optJSONObject(fileName)
+            val unchanged = previous?.optBoolean("validated", false) == true &&
+                previous.optString("sha256") == sha256 &&
+                validFile(target) != null &&
+                Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS).use {
+                    it.readNBytes(MAX_BYTES + 1).contentEquals(bytes)
+                }
+            if (!unchanged) {
+                writeAtomically(target, bytes, validator::validate)
+            }
+            files.put(
+                fileName,
+                JSONObject().put(
+                    "sha256",
+                    sha256,
+                ).put("size", bytes.size).put("url", url)
+                    .put("validated", true).put("updatedAt", clock().toString()),
+            )
+            updated += fileName
+        } catch (failure: IOException) {
+            failed[fileName] = failure.message ?: failure.javaClass.simpleName
+        } catch (failure: IllegalArgumentException) {
+            failed[fileName] = failure.message ?: failure.javaClass.simpleName
+        }
     }
 
     /** Status rows for every catalog list in use or packaged, and every remote list in [config]. */

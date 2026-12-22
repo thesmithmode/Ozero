@@ -57,6 +57,24 @@ class AndroidRoutingPolicyTransferTest {
     }
 
     @Test
+    fun `Android system package is accepted but executable names are rejected case insensitively`() {
+        val system = RoutingConfig(
+            groups = listOf(group.copy(sources = RoutingGroupSources(processNames = listOf("android")))),
+        )
+        assertEquals(
+            RoutingImportResult.Accepted(system),
+            parseAndroidRoutingImport(RoutingConfigCodec.toJson(system), 29),
+        )
+        val executable = RoutingConfig(
+            groups = listOf(group.copy(sources = RoutingGroupSources(processNames = listOf("browser.EXE")))),
+        )
+        assertEquals(
+            RoutingImportResult.Rejected(RoutingImportError.UNSUPPORTED),
+            parseAndroidRoutingImport(RoutingConfigCodec.toJson(executable), 29),
+        )
+    }
+
+    @Test
     fun `package routing requires Android 10`() {
         val json = RoutingConfigCodec.toJson(RoutingConfig(groups = listOf(group)))
         assertEquals(RoutingImportResult.Rejected(RoutingImportError.UNSUPPORTED), parseAndroidRoutingImport(json, 28))

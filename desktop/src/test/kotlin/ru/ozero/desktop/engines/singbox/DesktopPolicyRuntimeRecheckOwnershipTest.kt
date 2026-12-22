@@ -31,7 +31,7 @@ class DesktopPolicyRuntimeRecheckOwnershipTest {
     private val result = LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.1", null, null, null))
 
     private fun runtime() = DesktopPolicyRuntime(
-            policyStore = desktopPolicyTestStore(directory.resolve("policy.json")),
+        policyStore = desktopPolicyTestStore(directory.resolve("policy.json")),
         runnerFactory = { desktopPolicyRuntimeFakeRunner(directory, events) },
     )
 

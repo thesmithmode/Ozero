@@ -119,6 +119,16 @@ def require_dns_association_address(host, port):
             "Unexpected SOCKS UDP association address")
 
 
+def policy_destination(destination, resolved):
+    # FakeIP can restore a domain locally without issuing an upstream DNS query.
+    # A numeric destination is accepted as a domain only after its exact lab A answer.
+    name = POLICY_IP_DOMAINS.get(destination)
+    if name is None:
+        return destination
+    require(resolved is not None and destination in resolved, "Policy address was not resolved by lab DNS")
+    return name
+
+
 def serve_dns_association(client, stream, kind, resolved=None):
     # The relay is local, accepts only the configured DNS endpoint and never forwards traffic.
     require_dns_association_address(*read_address(stream, kind))
@@ -161,13 +171,7 @@ def serve_marker(listener, client, remaining, ordered=False, lock=None, resolved
         else:
             raise RuntimeError("Malformed HTTP headers")
         with lock or threading.Lock():
-            # sing-box may dial the resolved IP instead of the original SOCKS domain.
-            # Accept either representation only after this lab DNS served its A record.
-            name = POLICY_IP_DOMAINS.get(destination, destination)
-            if name.encode("ascii") in POLICY_DOMAIN_IPS:
-                address = POLICY_DOMAIN_IPS[name.encode("ascii")]
-                require(resolved is not None and address in resolved, "Policy domain was not resolved by lab DNS")
-                destination = name
+            destination = policy_destination(destination, resolved)
             require(destination in remaining, "Unexpected or repeated policy destination")
             if ordered:
                 require(destination == next(iter(remaining)), "Policy group order was not respected")
@@ -175,6 +179,8 @@ def serve_marker(listener, client, remaining, ordered=False, lock=None, resolved
             finished = not remaining
             print(f"OZERO_POLICY_PEER_MARKER={body.decode('ascii')}", file=sys.stderr, flush=True)
             if finished:
+                # Wake a concurrent accept before acknowledging the last marker.
+                listener.shutdown(socket.SHUT_RDWR)
                 listener.close()  # Subsequent requests must fail while the TUN remains in place.
         client.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body))
         return finished
@@ -216,10 +222,13 @@ def peer(groups=False):
             except socket.timeout:
                 continue
             except OSError:
-                if listener.fileno() == -1:
-                    require(done.wait(10), "Final policy marker was not delivered")
-                    break
-                raise
+                # The marker worker shuts down and closes under this lock.
+                with lock:
+                    closed = listener.fileno() == -1
+                if not closed:
+                    raise
+                require(done.wait(10), "Final policy marker was not delivered")
+                break
             if not slots.acquire(blocking=False):
                 client.close()
                 raise RuntimeError("Too many concurrent policy peer connections")

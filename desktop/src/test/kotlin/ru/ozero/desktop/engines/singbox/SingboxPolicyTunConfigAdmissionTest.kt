@@ -36,7 +36,11 @@ class SingboxPolicyTunConfigAdmissionTest {
         for (target in listOf(socks("opera"), bridge)) {
             val source = SingboxPolicyTunConfig.build(policy, target)
             val dns = JSONObject(source).getJSONObject("dns")
-            val protectedTag = if (target.isBridge) SingboxPolicyTunConfig.RESOLVE_DNS_TAG else SingboxPolicyTunConfig.ENGINE_DNS_TAG
+            val protectedTag = if (target.isBridge) {
+                SingboxPolicyTunConfig.RESOLVE_DNS_TAG
+            } else {
+                SingboxPolicyTunConfig.ENGINE_DNS_TAG
+            }
             assertTrue(dns.getBoolean("reverse_mapping"))
             assertEquals(protectedTag, dns.getString("final"))
             val rules = dns.getJSONArray("rules")

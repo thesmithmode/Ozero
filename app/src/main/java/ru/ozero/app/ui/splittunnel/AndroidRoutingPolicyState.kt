@@ -10,6 +10,7 @@ data class AndroidRoutingPolicyState(
     val loaded: Boolean = false,
     val saving: Boolean = false,
     val error: String? = null,
+    val writeAttempt: Long = 0,
 )
 
 /** An unreadable policy must never be replaced with defaults without an explicit reset. */

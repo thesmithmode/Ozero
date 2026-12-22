@@ -237,7 +237,8 @@ internal class UrnetworkDesktopAuthBootstrapper(
 
     private data class AuthResponse(val json: String?, val error: String?)
 
-    private class AuthTransportException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
+    private class AuthTransportException(message: String, cause: Throwable? = null) :
+        IllegalStateException(message, cause)
 
     private fun JSONObject.credential(key: String): String? = (opt(key) as? String)?.takeIf(String::isNotBlank)
 

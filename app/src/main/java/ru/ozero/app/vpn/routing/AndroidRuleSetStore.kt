@@ -75,8 +75,10 @@ internal class AndroidRuleSetStore(
     }
 
     private suspend fun downloadAndPublish(url: String, timeout: Long) {
-        check(isUnlinkedEntry(directory) && (directory.isDirectory || directory.mkdirs()) &&
-            isUnlinkedEntry(directory)
+        check(
+            isUnlinkedEntry(directory) &&
+                (directory.isDirectory || directory.mkdirs()) &&
+                isUnlinkedEntry(directory),
         ) { "Rule-set storage unavailable" }
         val temporary = File.createTempFile("rules-", ".tmp", directory)
         try {
@@ -214,7 +216,7 @@ private val ruleSetClient = OkHttpClient.Builder()
     .retryOnConnectionFailure(false)
     .build()
 
-private fun downloadRuleSet(url: String, destination: File, timeoutMs: Long) {
+internal fun downloadRuleSet(url: String, destination: File, timeoutMs: Long) {
     require(url.startsWith("https://")) { "Rule-set URL must use HTTPS" }
     val call = ruleSetClient.newCall(Request.Builder().url(url).build())
     call.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS)
@@ -230,7 +232,7 @@ private fun downloadRuleSet(url: String, destination: File, timeoutMs: Long) {
     }
 }
 
-private fun copyRuleSet(input: InputStream, output: OutputStream) {
+internal fun copyRuleSet(input: InputStream, output: OutputStream) {
     val buffer = ByteArray(8192)
     var total = 0L
     while (true) {

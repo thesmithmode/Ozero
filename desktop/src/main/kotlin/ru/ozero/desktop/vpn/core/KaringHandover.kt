@@ -5,7 +5,9 @@ import com.sun.jna.platform.win32.Shell32
 import com.sun.jna.platform.win32.WinReg
 import java.nio.ByteBuffer
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -76,6 +78,8 @@ internal object KaringScheme {
                     .start(),
             )
         },
+        ready = ::linuxExecutableReady,
+        packageReady = { token -> resolveLinuxExecutable(token)?.let { verifiedKaringDeb(it) } == true },
     )
 
     private fun sendWindows(connect: Boolean): Boolean = windows(
@@ -99,6 +103,8 @@ internal object KaringScheme {
         connect: Boolean,
         queryHandler: () -> String,
         readDesktop: (String) -> DesktopEntry?,
+        ready: (String) -> Boolean = { true },
+        packageReady: (String) -> Boolean = { true },
         launch: (String, String) -> Boolean,
     ): Boolean {
         return runCatching {
@@ -107,16 +113,26 @@ internal object KaringScheme {
             val desktop = readDesktop(handler) ?: return false
             val lines = desktop.content.lineSequence().map { it.trim() }
             var inEntry = false
-            var exec: String? = null
+            var foundEntry = false
+            val fields = mutableMapOf<String, String>()
             for (line in lines) {
                 if (line.startsWith("[")) {
                     inEntry = line == "[Desktop Entry]"
-                } else if (inEntry && line.startsWith("Exec=")) {
-                    if (exec != null) return false
-                    exec = line.removePrefix("Exec=")
+                    if (inEntry && foundEntry) return false
+                    if (inEntry) foundEntry = true
+                } else if (inEntry && !line.startsWith("#") && '=' in line) {
+                    val key = line.substringBefore('=')
+                    if (fields.put(key, line.substringAfter('=')) != null) return false
                 }
             }
-            val value = exec?.trim() ?: return false
+            if (fields["Type"] != "Application") return false
+            if (fields["Hidden"]?.equals("true", true) == true) return false
+            if (fields["DBusActivatable"]?.equals("true", true) == true) return false
+            val mime = fields["MimeType"]
+            val packageProof = mime == null
+            if (packageProof && desktop.path != "/usr/share/applications/karing.desktop") return false
+            if (mime != null && "x-scheme-handler/karing" !in mime.split(';')) return false
+            val value = fields["Exec"]?.trim() ?: return false
             // Only a single executable and a URI field code are supported.
             val match = Regex("""^(?:"([^"\\]+)"|([^\\\s"']+))\s+%[uU]$""").matchEntire(value)
                 ?: return false
@@ -124,8 +140,75 @@ internal object KaringScheme {
             if (token != "karing" && !(token.startsWith("/") && token.substringAfterLast('/') == "karing")) {
                 return false
             }
+            if (!ready(token) || (packageProof && !packageReady(token))) return false
             launch(desktop.path, if (connect) CONNECT else DISCONNECT)
         }.getOrDefault(false)
+    }
+
+    private fun linuxExecutableReady(token: String): Boolean {
+        val executable = resolveLinuxExecutable(token) ?: return false
+        return ProcessHandle.allProcesses().use { processes ->
+            processes.anyMatch { process ->
+                val info = process.info()
+                matchesLinuxProcess(executable, info.user().orElse(null), info.command().orElse(null))
+            }
+        }
+    }
+
+    internal fun matchesLinuxProcess(
+        executable: Path,
+        user: String?,
+        command: String?,
+        currentUser: String = System.getProperty("user.name"),
+    ): Boolean = user == currentUser && command != null &&
+        runCatching { Path.of(command).toRealPath() == executable }.getOrDefault(false)
+
+    internal fun resolveLinuxExecutable(token: String, path: String? = System.getenv("PATH")): Path? {
+        val candidates = if (token.startsWith("/")) {
+            sequenceOf(Path.of(token))
+        } else {
+            path.orEmpty().split(':').asSequence()
+                .filter { it.startsWith("/") }
+                .map { Path.of(it, token) }
+        }
+        return candidates.firstOrNull { Files.isRegularFile(it) && Files.isExecutable(it) }?.toRealPath()
+    }
+
+    internal fun verifiedKaringDeb(
+        executable: Path,
+        regularFile: (Path) -> Boolean = { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) },
+        query: (List<String>) -> String = ::linuxPackageQuery,
+        sha256: (Path) -> String = ::sha256File,
+    ): Boolean {
+        if (executable != Path.of("/opt/karing/karing") ||
+            !regularFile(executable)
+        ) return false
+        val metadata = query(
+            listOf("dpkg-query", "-W", "-f=\${Status}\\n\${Version}\\n\${Architecture}\\n", "karing"),
+        ).lines()
+        if (metadata.take(3) != listOf("install ok installed", "1.2.28+3100", "amd64")) return false
+        val owner = query(listOf("dpkg-query", "-S", executable.toString())).trim()
+        if (owner != "karing: $executable") return false
+        return sha256(executable) == "88f5f71dbd1573e3b288ffaa38b8520c8cfc10091c39513581d83bb49c7f13f6"
+    }
+
+    private fun linuxPackageQuery(command: List<String>): String = BoundedProcessOutput.run(
+        { ProcessBuilder(command).redirectErrorStream(true).start() },
+        3_000,
+        1_024,
+    )
+
+    internal fun sha256File(executable: Path): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        Files.newInputStream(executable).use { input ->
+            val buffer = ByteArray(8192)
+            while (true) {
+                val size = input.read(buffer)
+                if (size < 0) break
+                digest.update(buffer, 0, size)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     internal fun readDesktop(

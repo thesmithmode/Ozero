@@ -91,6 +91,27 @@ class SettingsRepositoryTest {
     }
 
     @Test
+    fun `routing config size is measured in UTF-8 bytes and rejected updates preserve the previous value`() = runTest {
+        val maximum = "é".repeat(262_144)
+        repository.setRoutingConfigJson(maximum)
+        assertEquals(maximum, repository.settings.first().routingConfigJson)
+        assertFailsWith<IllegalArgumentException> { repository.setRoutingConfigJson(maximum + "x") }
+        assertEquals(maximum, repository.settings.first().routingConfigJson)
+        repository.setRoutingConfigJson(null)
+        assertNull(repository.settings.first().routingConfigJson)
+        assertNull(dataStore.data.first()[SettingsKeys.ROUTING_CONFIG_JSON])
+    }
+
+    @Test
+    fun `priority containing only disallowed engines falls back without enabling Opera`() = runTest {
+        repository.setEngineAutoPriority(listOf(EngineId.OPERA, EngineId.TGWSS, EngineId.OPERA))
+        assertNull(dataStore.data.first()[SettingsKeys.ENGINE_AUTO_PRIORITY])
+        assertEquals(SettingsModel.DEFAULT_ENGINE_AUTO_PRIORITY, repository.settings.first().engineAutoPriority)
+        dataStore.edit { it[SettingsKeys.ENGINE_AUTO_PRIORITY] = " TGWSS,OPERA,TGWSS " }
+        assertEquals(SettingsModel.DEFAULT_ENGINE_AUTO_PRIORITY, repository.settings.first().engineAutoPriority)
+    }
+
+    @Test
     fun `setIpv6Enabled persists toggle`() = runTest {
         repository.setIpv6Enabled(true)
         assertTrue(repository.settings.first().ipv6Enabled)

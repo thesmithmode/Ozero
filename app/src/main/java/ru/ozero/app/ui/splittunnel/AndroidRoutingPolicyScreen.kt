@@ -61,6 +61,7 @@ private class AndroidRoutingDraftState {
     var creating by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     var submitted by mutableStateOf<RoutingConfig?>(null)
+    var submittedAfterAttempt by mutableStateOf(0L)
     var preset by mutableStateOf<String?>(null)
     var openRequest by mutableStateOf(0)
 }
@@ -88,6 +89,7 @@ internal fun AndroidRoutingPolicyScreen(
         requester = editorRequester,
         state = state,
         submitted = editor.submitted,
+        submittedAfterAttempt = editor.submittedAfterAttempt,
         onFinished = { error ->
             editor.submitted = null
             editor.error = error
@@ -204,15 +206,7 @@ private fun AndroidRoutingPolicyBody(
                         editor.error = null
                     },
                     onSave = {
-                        saveAndroidDraft(config, current, editor.creating, enabled) { next, error ->
-                            editor.error = error
-                            if (next == config) {
-                                editor.draft = null
-                            } else if (next != null) {
-                                editor.submitted = next
-                                onChange(next)
-                            }
-                        }
+                        submitAndroidDraft(editor, config, current, state.writeAttempt, onChange)
                     },
                 )
             }
@@ -227,12 +221,32 @@ private fun AndroidRoutingPolicyBody(
                             editor.draft = null
                             editor.error = null
                         } else {
+                            editor.submittedAfterAttempt = state.writeAttempt
                             editor.submitted = next
                             onChange(next)
                         }
                     }
                 },
             )
+        }
+    }
+}
+
+private fun submitAndroidDraft(
+    editor: AndroidRoutingDraftState,
+    config: RoutingConfig,
+    current: RoutingGroupDraft,
+    writeAttempt: Long,
+    onChange: (RoutingConfig) -> Unit,
+) {
+    saveAndroidDraft(config, current, editor.creating, true) { next, error ->
+        editor.error = error
+        if (next == config) {
+            editor.draft = null
+        } else if (next != null) {
+            editor.submittedAfterAttempt = writeAttempt
+            editor.submitted = next
+            onChange(next)
         }
     }
 }
@@ -246,6 +260,7 @@ private fun AndroidRoutingEditorEffects(
     requester: BringIntoViewRequester,
     state: AndroidRoutingPolicyState,
     submitted: RoutingConfig?,
+    submittedAfterAttempt: Long,
     onFinished: (String?) -> Unit,
 ) {
     LaunchedEffect(draftId, openRequest, enabled) {
@@ -255,10 +270,12 @@ private fun AndroidRoutingEditorEffects(
             requester.bringIntoView()
         }
     }
-    LaunchedEffect(state.config, state.saving, state.error) {
+    LaunchedEffect(submitted, submittedAfterAttempt, state.config, state.saving, state.error, state.writeAttempt) {
         if (submitted != null && state.config == submitted) {
             onFinished(null)
-        } else if (submitted != null && !state.saving && state.error != null) {
+        } else if (
+            submitted != null && state.writeAttempt > submittedAfterAttempt && !state.saving && state.error != null
+        ) {
             onFinished(state.error)
         }
     }
@@ -352,7 +369,8 @@ private fun AndroidRoutingGroups(
             name = group.name,
             priority = "Приоритет ${item.index + 1}",
             summary = when {
-                !supported -> "Условия или движок недоступны на этом устройстве. " +
+                !supported ->
+                    "Условия или движок недоступны на этом устройстве. " +
                     "Отредактируйте или удалите группу."
                 item.showDetails -> androidGroupSummary(group)
                 else -> ""

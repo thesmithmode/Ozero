@@ -37,17 +37,21 @@ internal class MainRecoveryEventsTest : MainOrchestrationFixture() {
         val release = CountDownLatch(1)
         val starts = AtomicInteger()
         app(
-            fixture = DesktopAppTestFixture(home, routingPolicyStore = desktopPolicyTestStore(), singboxEngineFactory = {
-                if (starts.incrementAndGet() == 2) {
-                    entered.countDown()
-                    check(release.await(15, TimeUnit.SECONDS))
-                    throw IOException("Cancelled startup")
-                }
-                throw LinuxHelperBrokerException(
-                    "Правила маршрутизации не подтверждены.",
-                    errorCode = "ROUTING_POLICY_UNVERIFIED",
-                )
-            }),
+            fixture = DesktopAppTestFixture(
+                home,
+                routingPolicyStore = desktopPolicyTestStore(),
+                singboxEngineFactory = {
+                    if (starts.incrementAndGet() == 2) {
+                        entered.countDown()
+                        check(release.await(15, TimeUnit.SECONDS))
+                        throw IOException("Cancelled startup")
+                    }
+                    throw LinuxHelperBrokerException(
+                        "Правила маршрутизации не подтверждены.",
+                        errorCode = "ROUTING_POLICY_UNVERIFIED",
+                    )
+                },
+            ),
         ) { fixture ->
             val connection = fixture.connection
             fun failureCount() = fixture.logStore.readRecent().count {

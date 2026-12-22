@@ -141,11 +141,19 @@ class SplitTunnelViewModelTest {
         assertEquals(before, viewModel.routingPolicy.value.config)
         assertFalse(viewModel.routingPolicy.value.saving)
         assertTrue(viewModel.routingPolicy.value.error != null)
+        val firstAttempt = viewModel.routingPolicy.value.writeAttempt
+        val firstError = viewModel.routingPolicy.value.error
+        viewModel.onRoutingConfigChange(policy)
+        advanceUntilIdle()
+        assertEquals(firstAttempt + 1, viewModel.routingPolicy.value.writeAttempt)
+        assertEquals(firstError, viewModel.routingPolicy.value.error)
+        assertEquals(before, viewModel.routingPolicy.value.config)
 
         settings.failRoutingWrite = false
         viewModel.onRoutingConfigChange(policy)
         advanceUntilIdle()
         assertEquals(policy, viewModel.routingPolicy.value.config)
+        assertEquals(firstAttempt + 2, viewModel.routingPolicy.value.writeAttempt)
     }
 
     @Test

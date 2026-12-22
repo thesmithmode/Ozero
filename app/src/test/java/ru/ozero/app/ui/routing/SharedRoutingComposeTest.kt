@@ -113,7 +113,8 @@ class SharedRoutingComposeTest {
     fun editorRuleLimit() = editorBranches.ruleLimitDisablesAdditionAndExportStillSeesCurrentSnapshot()
 
     @Test
-    fun editorTargetTransitions() = editorTransitions.ruleTargetChangesLeaveTheDefaultUntouchedAndDeduplicateEngineChoices()
+    fun editorTargetTransitions() =
+        editorTransitions.ruleTargetChangesLeaveTheDefaultUntouchedAndDeduplicateEngineChoices()
 
     @Test
     fun editorSelectorRemoval() =

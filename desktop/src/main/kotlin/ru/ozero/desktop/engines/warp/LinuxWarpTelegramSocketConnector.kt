@@ -44,5 +44,4 @@ internal class LinuxWarpTelegramSocketConnector internal constructor(
         closeSession()
         sessionClosed = true
     }
-
 }

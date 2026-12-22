@@ -28,7 +28,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.shared.routing.RoutingActionSelector
 import ru.ozero.shared.routing.RoutingGroupDraft
+import ru.ozero.shared.routing.defaultRoutingActionLabel
 import ru.ozero.shared.routing.RoutingGroupEditor
 import ru.ozero.shared.routing.RoutingRulePreviewCard
 import ru.ozero.shared.routingui.RemoteRuleSet
@@ -69,8 +71,8 @@ class SharedRoutingEditorComposeTest {
         val domain = compose.onNodeWithTag("routing_catalog_geosite:telegram")
         val ip = compose.onNodeWithTag("routing_catalog_geoip:telegram")
         val remote = compose.onNodeWithTag("routing_remote_list_work-list")
-        domain.performScrollTo().assertIsOn().performClick().assertIsOff()
-        ip.performScrollTo().assertIsOn().performClick().assertIsOff()
+        domain.performScrollTo().assertIsOn().performClick().assertDoesNotExist()
+        ip.performScrollTo().assertIsOn().performClick().assertDoesNotExist()
         remote.performScrollTo().assertIsOn().performClick().assertIsOff()
         compose.runOnIdle {
             assertEquals(emptySet<String>(), draft.value.ruleSets)
@@ -128,6 +130,56 @@ class SharedRoutingEditorComposeTest {
             assertEquals("work-list", saved?.sources?.remoteRuleSets?.single()?.id)
             assertFalse(cancelled)
             assertEquals(emptyList<Any>(), group.sources.remoteRuleSets)
+        }
+    }
+
+    @Test
+    fun unavailableActionsRemainVisibleAndCannotBeSelected() {
+        val selected = mutableStateOf(RoutingGroupAction.engine("missing"))
+        compose.setContent {
+            OzeroTheme {
+                RoutingActionSelector(
+                    selected = selected.value,
+                    engines = listOf("warp", "warp"),
+                    directAllowed = false,
+                    label = ::defaultRoutingActionLabel,
+                    onSelect = { selected.value = it },
+                )
+            }
+        }
+        compose.onNodeWithText("Движок missing").assertIsNotEnabled()
+        compose.onNodeWithText("Выбранный движок недоступен. Выберите доступное действие.").assertExists()
+        compose.onNodeWithText("Движок warp").performClick()
+        compose.runOnIdle { assertEquals(RoutingGroupAction.engine("warp"), selected.value) }
+        compose.runOnIdle { selected.value = RoutingGroupAction.Direct }
+        compose.onNodeWithText("Напрямую").assertIsNotEnabled()
+        compose.onNodeWithText("Прямой маршрут недоступен в текущем режиме.").assertExists()
+        compose.onNodeWithText("Блокировать").performClick()
+        compose.runOnIdle { assertEquals(RoutingGroupAction.Block, selected.value) }
+    }
+
+    @Test
+    fun networkAndProtocolChipsCanBeAddedAndRemovedIndependently() {
+        val group = RoutingGroup("group", "Группа", true, RoutingGroupAction.Auto, RoutingGroupSources())
+        val draft = mutableStateOf(RoutingGroupDraft(group))
+        compose.setContent {
+            OzeroTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    RoutingGroupEditor(draft.value, emptyList(), true, { draft.value = it }, {}, {})
+                }
+            }
+        }
+        compose.onNodeWithText("TCP").performScrollTo().performClick()
+        compose.onNodeWithText("HTTP").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(setOf("tcp"), draft.value.networks.map { it.singboxName }.toSet())
+            assertEquals(setOf("http"), draft.value.protocols)
+        }
+        compose.onNodeWithText("TCP").performScrollTo().performClick()
+        compose.onNodeWithText("HTTP").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(emptySet<String>(), draft.value.networks.map { it.singboxName }.toSet())
+            assertEquals(emptySet<String>(), draft.value.protocols)
         }
     }
 

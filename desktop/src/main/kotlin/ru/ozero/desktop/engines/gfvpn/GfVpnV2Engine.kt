@@ -38,6 +38,7 @@ class GfVpnV2Engine(
     ipv4Hosts: Map<String, List<String>>? = null,
     private val processStarter: (ProcessBuilder) -> Process = { it.start() },
     private val trafficProbe: (Int, SocksCredentials) -> Boolean = GfVpnTrafficProbe::verify,
+    private val removeDirectory: (Path) -> Unit = { deleteTree(it) },
 ) : DesktopLoopbackOnlyProxyEngine {
     override val id: String = ID
     private val ipv4Hosts = ipv4Hosts?.mapValues { (_, addresses) -> addresses.toList() }
@@ -63,7 +64,7 @@ class GfVpnV2Engine(
 
     @Synchronized
     override fun start(configJson: String): ProxyEngineSession {
-        check(ownedProcess == null) { "Предыдущий runtime gfVPN ещё не остановлен" }
+        check(ownedProcess == null && ownedDirectory == null) { "Предыдущий runtime gfVPN ещё не остановлен" }
         val (nodes, selection) = parseConfig(configJson)
         val eligible = if (ipv4Hosts == null) nodes else nodes.filter { !ipv4Hosts[it.host].isNullOrEmpty() }
         val probe = if (ipv4Hosts == null) latencyProbe else ipv4Probe(ipv4Hosts, latencyProbe)
@@ -116,7 +117,7 @@ class GfVpnV2Engine(
         }
         Files.createDirectories(workingRoot)
         val workDir = createPrivateDirectory(workingRoot)
-        var process: Process? = null
+        ownedDirectory = workDir
         try {
             val port = reserveLoopbackPort()
             val credentials = SocksCredentials("ozero", randomSecret())
@@ -127,9 +128,7 @@ class GfVpnV2Engine(
             builder.environment()["XRAY_LOCATION_ASSET"] = workDir.toString()
             builder.environment()["HYSTERIA_DISABLE_UPDATE_CHECK"] = "1"
             val launched = processStarter(builder)
-            process = launched
             ownedProcess = launched
-            ownedDirectory = workDir
             drainRuntimeOutput(launched)
             awaitSocks(launched, port, credentials)
             check(trafficProbe(port, credentials) && launched.isAlive) {
@@ -146,20 +145,20 @@ class GfVpnV2Engine(
             }
         } catch (_: InterruptedException) {
             try {
-                cleanupFailedStart(process, workDir)
+                cleanupFailedStart()
             } finally {
                 Thread.currentThread().interrupt()
             }
             throw IllegalStateException("Запуск gfVPN прерван")
         } catch (failure: Throwable) {
-            cleanupFailedStart(process, workDir)
+            cleanupFailedStart()
             throw failure
         }
     }
 
-    private fun cleanupFailedStart(process: Process?, workDir: Path) {
+    private fun cleanupFailedStart() {
         try {
-            if (process != null) closeOwnedProcess() else deleteTree(workDir)
+            closeOwnedProcess()
         } catch (_: Exception) {
             throw GfVpnStopFailure()
         }
@@ -172,11 +171,11 @@ class GfVpnV2Engine(
     /** Retains ownership on failure so stopping can be retried before staged files are removed. */
     @Synchronized
     internal fun closeOwnedProcess(expected: Process? = null) {
-        val process = ownedProcess ?: return
+        val process = ownedProcess
         if (expected != null && process !== expected) return
         try {
-            stopProcess(process)
-            ownedDirectory?.let(::deleteTree)
+            process?.let(::stopProcess)
+            ownedDirectory?.let(removeDirectory)
         } catch (_: Exception) {
             throw GfVpnStopFailure()
         }

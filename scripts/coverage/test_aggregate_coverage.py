@@ -719,8 +719,16 @@ class AggregateTest(unittest.TestCase):
         self.assertIn("name: coverage-python", desktop)
         self.assertIn("name: coverage-desktop", desktop)
         self.assertIn("desktop/build/jacoco/linux-origin.txt", desktop)
-        self.assertIn('test "$(cat desktop/build/jacoco/linux-origin.txt)" = "$GITHUB_RUN_ID $GITHUB_SHA"', desktop)
-        self.assertIn('("test.exec", "coverage-origin.txt", "completed.txt")', desktop)
+        linux_check = 'if [[ "$(tar -xOf "$archive" desktop/build/jacoco/linux-origin.txt)" != "$GITHUB_RUN_ID $GITHUB_SHA" ]]; then'
+        self.assertIn(linux_check, desktop)
+        self.assertLess(desktop.index(linux_check), desktop.index('tar -xf "$archive"'))
+        self.assertIn('(linux / "linux-origin.txt").read_text().strip() != "${{ github.run_id }} ${{ github.sha }}"', desktop)
+        self.assertIn('(linux / "linux-completed.txt").read_text().strip() != "linux"', desktop)
+        windows_check = 'if not origin.is_file() or origin.read_text().strip() != "${{ github.run_id }} ${{ github.sha }}":'
+        self.assertIn(windows_check, desktop)
+        self.assertLess(desktop.index(windows_check), desktop.index('for name in ("test.exec", "coverage-origin.txt"):'))
+        self.assertIn('if not completed.is_file() or completed.read_text().strip() != shard:', desktop)
+        self.assertIn('(target / "completed.txt").write_bytes(completed.read_bytes())', desktop)
         self.assertIn('target = Path("desktop/build/jacoco/windows") / shard', desktop)
         for artifact in ("coverage-native", "coverage-fptn-${{ matrix.platform }}", "coverage-go", "coverage-powershell"):
             self.assertIn("name: " + artifact, native)

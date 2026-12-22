@@ -22,11 +22,13 @@ class KaringHandoverRestoreMatrixTest {
             val commands = mutableListOf<Boolean>()
             val handover = KaringHandover(
                 linuxPreflight = null,
-                snapshot = { when {
-                    reconnect -> setOf(restored)
-                    dispatched -> emptySet()
-                    else -> setOf(route)
-                } },
+                snapshot = {
+                    when {
+                        reconnect -> setOf(restored)
+                        dispatched -> emptySet()
+                        else -> setOf(route)
+                    }
+                },
                 send = {
                     commands += it
                     if (it) reconnect = true else dispatched = true
@@ -37,9 +39,10 @@ class KaringHandoverRestoreMatrixTest {
                 pause = {},
                 restorePause = {},
             )
-            assertEquals(DesktopEngineStartOutcome.Started, handover.start(true, true) {
-                DesktopEngineStartOutcome.Started
-            })
+            assertEquals(
+                DesktopEngineStartOutcome.Started,
+                handover.start(true, true) { DesktopEngineStartOutcome.Started },
+            )
             assertEquals(expected, handover.finish(false, true))
             assertEquals(listOf(false, true), commands)
             assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
@@ -57,11 +60,13 @@ class KaringHandoverRestoreMatrixTest {
             val commands = mutableListOf<Boolean>()
             val handover = KaringHandover(
                 linuxPreflight = null,
-                snapshot = { when {
-                    reconnect -> observed
-                    dispatched -> emptySet()
-                    else -> setOf(karing)
-                } },
+                snapshot = {
+                    when {
+                        reconnect -> observed
+                        dispatched -> emptySet()
+                        else -> setOf(karing)
+                    }
+                },
                 send = {
                     commands += it
                     if (it) reconnect = true else dispatched = true
@@ -73,11 +78,15 @@ class KaringHandoverRestoreMatrixTest {
             )
             var attempts = 0
             val conflict = DesktopEngineStartOutcome.Failed(true, "conflict", "ROUTE_CONFLICT", "tun0", "karing")
-            assertEquals(DesktopEngineStartOutcome.Started, handover.start(true, true) {
-                if (attempts++ == 0) conflict else DesktopEngineStartOutcome.Started
-            })
+            assertEquals(
+                DesktopEngineStartOutcome.Started,
+                handover.start(true, true) {
+                    if (attempts++ == 0) conflict else DesktopEngineStartOutcome.Started
+                },
+            )
             val result = handover.finish(false, true)
-            assertEquals(if (observed == setOf(karing)) KaringRestoreResult.RESTORED else KaringRestoreResult.FAILED, result)
+            val expected = if (observed == setOf(karing)) KaringRestoreResult.RESTORED else KaringRestoreResult.FAILED
+            assertEquals(expected, result)
             assertEquals(if (observed?.isEmpty() == true) 12 else 0, waits)
             assertEquals(listOf(false, true), commands)
         }

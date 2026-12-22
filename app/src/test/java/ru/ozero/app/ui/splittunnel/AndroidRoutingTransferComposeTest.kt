@@ -55,7 +55,8 @@ class AndroidRoutingTransferComposeTest {
             }
         }
         compose.onNodeWithText("Импорт").performScrollTo().performClick()
-        compose.onNodeWithText("Вставьте JSON правил").performScrollTo().performTextInput(RoutingConfigCodec.toJson(desktop))
+        compose.onNodeWithText("Вставьте JSON правил").performScrollTo()
+            .performTextInput(RoutingConfigCodec.toJson(desktop))
         compose.onNodeWithText("Проверить импорт").performScrollTo().performClick()
         compose.onNodeWithText(
             "Политика содержит неподдерживаемый движок или настольные условия. " +
@@ -130,4 +131,31 @@ class AndroidRoutingTransferComposeTest {
         compose.onNodeWithText("Скрыть экспорт").assertDoesNotExist()
         compose.onNodeWithText("Импорт").performScrollTo().assertIsNotEnabled()
     }
+
+    @Test
+    fun disablingEditingClosesPendingImportAndPolicyChangeHidesExport() {
+        val config = mutableStateOf(RoutingConfig())
+        val enabled = mutableStateOf(true)
+        compose.setContent {
+            OzeroTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    AndroidRoutingPolicyTransfer(config.value, enabled.value) { config.value = it }
+                }
+            }
+        }
+        compose.onNodeWithText("Импорт").performClick()
+        compose.onNodeWithText("Вставьте JSON правил").performTextInput(RoutingConfigCodec.toJson(config.value))
+        compose.onNodeWithText("Проверить импорт").performScrollTo().performClick()
+        compose.onNodeWithText("Заменить текущую политику?").assertExists()
+        compose.runOnIdle { enabled.value = false }
+        compose.onNodeWithText("Заменить текущую политику?").assertDoesNotExist()
+        compose.onNodeWithText("Вставьте JSON правил").assertDoesNotExist()
+        compose.runOnIdle { enabled.value = true }
+        compose.onNodeWithText("Экспорт").performScrollTo().performClick()
+        compose.onNodeWithText("Показать").performClick()
+        compose.onNodeWithText("Скрыть экспорт").performScrollTo().assertExists()
+        compose.runOnIdle { config.value = config.value.copy(dnsProvider = DnsProvider.GOOGLE) }
+        compose.onNodeWithText("Скрыть экспорт").assertDoesNotExist()
+    }
+
 }

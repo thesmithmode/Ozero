@@ -1,6 +1,8 @@
 package ru.ozero.desktop
 
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.PrintStream
 import java.util.Collections
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
@@ -9,6 +11,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.parallel.ResourceLock
+import org.junit.jupiter.api.parallel.Resources
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.KaringHandover
 import ru.ozero.desktop.vpn.routing.RoutePlan
@@ -384,17 +388,26 @@ class InstalledLinuxVpnHandoverSmokeTest {
     }
 
     @Test
+    @ResourceLock(Resources.SYSTEM_OUT)
     fun `failed final restoration checks never reclaim a yielded session`() {
         val cases = listOf(
-            Ports().apply { rejectDisconnectAfterYield = true } to "foreign0",
-            Ports().apply { retainForeignAfterYield = true } to "foreign0",
-            Ports().apply { badUplinkAfterYield = true } to null,
-            Ports().apply { badIpv6AfterYield = true } to null,
+            Triple(Ports().apply { rejectDisconnectAfterYield = true }, "foreign0", "final-dispatch"),
+            Triple(Ports().apply { retainForeignAfterYield = true }, "foreign0", "final-owner"),
+            Triple(Ports().apply { badUplinkAfterYield = true }, null, "final-uplink"),
+            Triple(Ports().apply { badIpv6AfterYield = true }, null, "final-ipv6"),
         )
-        for ((ports, expectedOwner) in cases) {
-            assertThrows(IllegalStateException::class.java) {
-                runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+        for ((ports, expectedOwner, marker) in cases) {
+            val output = ByteArrayOutputStream()
+            val original = System.out
+            try {
+                System.setOut(PrintStream(output))
+                assertThrows(IllegalStateException::class.java) {
+                    runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+                }
+            } finally {
+                System.setOut(original)
             }
+            assertTrue("OZERO_HANDOVER_APP_ERROR $marker" in output.toString().lineSequence())
             assertEquals(1, ports.events.count { it == "yield" })
             assertEquals(2, ports.events.count { it == "stop" })
             assertEquals(3, ports.events.count { it == "foreign-start" })

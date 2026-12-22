@@ -1,6 +1,9 @@
 package ru.ozero.app.vpn.routing
 
+import io.mockk.every
+import io.mockk.mockk
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.util.Base64
@@ -183,6 +186,71 @@ class AndroidRuleSetValidationTest {
         assertFalse(isValidRuleSet(file))
     }
 
+    @Test
+    fun `cache evicts old entries without changing validation results`() {
+        val cache = RuleSetValidationCache()
+        for (value in 0..64) {
+            file.writeBytes(testRuleSetBytes(payload = itemPayload(1, octets(1, 1, value))))
+            assertTrue(cache.isValid(file), "value=$value")
+        }
+        file.writeBytes(testRuleSetBytes(payload = itemPayload(1, octets(1, 1, 0))))
+        assertTrue(cache.isValid(file))
+        file.writeBytes(byteArrayOf(1, 2, 3))
+        assertFalse(cache.isValid(file))
+        RandomAccessFile(file, "rw").use { it.setLength(AndroidRuleSetStore.MAX_RULE_SET_BYTES.toLong() + 1) }
+        assertFalse(cache.isValid(file))
+    }
+
+    @Test
+    fun `rejects malformed headers and checks mixed empty and nonempty fields`() {
+        val valid = testRuleSetBytes()
+        for (offset in 0..2) {
+            val damaged = valid.copyOf().also { it[offset] = 0 }
+            file.writeBytes(damaged)
+            assertFalse(isValidRuleSet(file), "magic offset=$offset")
+        }
+        val mixed = octets(1, 0, 1, 0, 3, 1, 1, 97, 255, 0)
+        file.writeBytes(testRuleSetBytes(payload = mixed))
+        assertTrue(isValidRuleSet(file))
+        val nestedBadInvert = octets(1, 1, 0, 1) + testDefaultRuleBytes() + octets(2)
+        file.writeBytes(testRuleSetBytes(payload = nestedBadInvert))
+        assertFalse(isValidRuleSet(file))
+    }
+
+    @Test
+    fun `checks range overflow and oversized encoded counts`() {
+        val invalid = listOf(
+            itemPayload(8, octets(1, 6, 58, 54, 53, 53, 51, 54)),
+            itemPayload(8, octets(1, 129, 1)),
+            itemPayload(5, octets(1, 0, 0, 0, 0, 0, 76, 75, 65)),
+            itemPayload(2, octets(0, 161, 194, 30)),
+            itemPayload(2, octets(0, 0, 193, 132, 61)),
+        )
+        for ((index, payload) in invalid.withIndex()) {
+            file.writeBytes(testRuleSetBytes(4, payload))
+            assertFalse(isValidRuleSet(file), "case=$index")
+        }
+        for (range in listOf(":", "65535:", ":65535", "0:0")) {
+            val bytes = range.toByteArray()
+            file.writeBytes(testRuleSetBytes(payload = itemPayload(8, octets(1, bytes.size) + bytes)))
+            assertTrue(isValidRuleSet(file), "range=$range")
+        }
+    }
+
+    @Test
+    fun `filesystem failures reject validation without propagating`() {
+        val denied = mockk<File>()
+        every { denied.isFile } throws SecurityException("denied")
+        assertFalse(isValidRuleSet(denied))
+        assertFalse(RuleSetValidationCache().isValid(denied))
+
+        val unresolved = mockk<File>()
+        every { unresolved.absoluteFile } throws IOException("unavailable")
+        assertFalse(isUnlinkedEntry(unresolved))
+        every { unresolved.absoluteFile } throws SecurityException("denied")
+        assertFalse(isUnlinkedEntry(unresolved))
+    }
+
     private fun itemPayload(item: Int, data: ByteArray): ByteArray = octets(1, 0, item) + data + octets(255, 0)
 
     private fun matcher(leaves: List<Long>, bitmap: List<Long>, labels: ByteArray): ByteArray =
@@ -197,14 +265,14 @@ class AndroidRuleSetValidationTest {
     private val upstreamVectors = listOf(
         // KaringX/karing-ruleset, geo/geoip/private.srs, Git blob f825d93c0bd534181b9ff93590b268692c83a639.
         "U1JTAnjaXI4xSgNRGITnD4NFIPjQVshWXkD7eANbuxTuBTzB5h5eIIEcIJ1PkDRewoPojowL8vafYhhm" +
-        "vzf/Bi4Ck25oJyRx6bR06h8A9oPEwd3g7jACPIwSjwXgcS2x+msFnBZOC7GuP2AT6/07bGJ9eoZNrHu/" +
-        "2Es8XwE8Xzvd9bCJn3iBTfzysiQVJOUiCnq9zommmDZcRCZC/yqRr0Tz/o/oElK6aAYmYnVKxOo0I247" +
-        "PO5aYioaYqN0ZaPL+ZVt/tMtNCe+M/GjRIy7RIxviVDeUBZ+AwAA///vr9Xi",
+            "vzf/Bi4Ck25oJyRx6bR06h8A9oPEwd3g7jACPIwSjwXgcS2x+msFnBZOC7GuP2AT6/07bGJ9eoZNrHu/" +
+            "2Es8XwE8Xzvd9bCJn3iBTfzysiQVJOUiCnq9zommmDZcRCZC/yqRr0Tz/o/oElK6aAYmYnVKxOo0I247" +
+            "PO5aYioaYqN0ZaPL+ZVt/tMtNCe+M/GjRIy7RIxviVDeUBZ+AwAA///vr9Xi",
         // KaringX/karing-ruleset, geo/geosite/telegram.srs, Git blob cdf5f90435731994c18008bc99dd3749b92ce80c.
         "U1JTAnjaLMs9TkMxEARgPxQJtKegRoovQocwSFRYfoMTxX+sNwioXkFFlTPQsYiSO+QCOQWHAIXwFVPM" +
-        "aAZzZGaTOTUHMzMZYzbLl5PZ7fDfDdtjfVNV3UyX+nnxeqbq/ui7c+5Gdec+dJ/OfV2vdHfu3OH3fbUd" +
-        "EBe5PTyFXFrlVhvY22rHaoMfa8vyaKu13lor3ZP4kBe5cGPpUYJlit03P9ZYUbpIQY4Aew4CEaAQ2COl" +
-        "yHFOaVWyQJacAERkdMSSyxghkih5QfA1VwshApjGwqGG50QiUeodBV6CaA7a72spifo9jVhTECL6Mb8B" +
-        "AAD//yTOaHk=",
+            "aAZzZGaTOTUHMzMZYzbLl5PZ7fDfDdtjfVNV3UyX+nnxeqbq/ui7c+5Gdec+dJ/OfV2vdHfu3OH3fbUd" +
+            "EBe5PTyFXFrlVhvY22rHaoMfa8vyaKu13lor3ZP4kBe5cGPpUYJlit03P9ZYUbpIQY4Aew4CEaAQ2COl" +
+            "yHFOaVWyQJacAERkdMSSyxghkih5QfA1VwshApjGwqGG50QiUeodBV6CaA7a72spifo9jVhTECL6Mb8B" +
+            "AAD//yTOaHk=",
     )
 }

@@ -3,6 +3,7 @@ package ru.ozero.app.vpn.routing
 import java.io.BufferedInputStream
 import java.io.EOFException
 import java.io.File
+import java.io.FileInputStream
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -33,28 +34,26 @@ internal class RuleSetValidationCache {
     private val validated = LinkedHashSet<String>()
 
     fun isValid(file: File): Boolean = try {
-        if (!isUnlinkedFile(file) || file.length() !in 8L..AndroidRuleSetStore.MAX_RULE_SET_BYTES.toLong()) {
-            false
-        } else {
-            file.inputStream().use { input ->
-                val expected = digest(BoundedRuleSetInputStream(input))
-                val key = expected.joinToString("") { "%02x".format(it.toInt() and 0xff) }
-                if (contains(key)) {
-                    true
-                } else {
-                    input.channel.position(0)
-                    val hash = MessageDigest.getInstance("SHA-256")
-                    val stream = DigestInputStream(BoundedRuleSetInputStream(input), hash).buffered()
-                    val valid = validEnvelope(stream) && MessageDigest.isEqual(expected, hash.digest())
-                    if (valid) remember(key)
-                    valid
-                }
-            }
-        }
+        isEligible(file) && file.inputStream().use(::validateContents)
     } catch (_: IOException) {
         false
     } catch (_: SecurityException) {
         false
+    }
+
+    private fun isEligible(file: File): Boolean =
+        isUnlinkedFile(file) && file.length() in 8L..AndroidRuleSetStore.MAX_RULE_SET_BYTES.toLong()
+
+    private fun validateContents(input: FileInputStream): Boolean {
+        val expected = digest(BoundedRuleSetInputStream(input))
+        val key = expected.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        if (contains(key)) return true
+        input.channel.position(0)
+        val hash = MessageDigest.getInstance("SHA-256")
+        val stream = DigestInputStream(BoundedRuleSetInputStream(input), hash).buffered()
+        val valid = validEnvelope(stream) && MessageDigest.isEqual(expected, hash.digest())
+        if (valid) remember(key)
+        return valid
     }
 
     @Synchronized

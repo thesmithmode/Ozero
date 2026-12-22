@@ -39,7 +39,7 @@ jobs:
           if [[ -f "$RUNNER_TEMP/karing-probe/stage" ]]; then
             read -r candidate < "$RUNNER_TEMP/karing-probe/stage"
             case "$candidate" in
-              DOWNLOAD|PACKAGE_SHA256|PACKAGE_ARCH|PACKAGE_VERSION|PACKAGE_NAME|DEPENDENCIES|DESKTOP|ISOLATION|WINDOW|DISPATCH|COMPLETE) stage="$candidate" ;;
+              DOWNLOAD|PACKAGE_SHA256|PACKAGE_ARCH|PACKAGE_VERSION|PACKAGE_NAME|DEPENDENCIES|PACKAGE_BINARY|DESKTOP_NORMALIZE|DESKTOP_SYSTEM|DESKTOP_BUNDLED|DESKTOP_ENTRIES|DESKTOP|ISOLATION|WINDOW|DISPATCH|DISPATCH_BUNDLED|COMPLETE) stage="$candidate" ;;
             esac
           fi
           {

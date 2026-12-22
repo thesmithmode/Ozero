@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
-import ru.ozero.desktop.vpn.routing.RoutingRuleSetFiles
+import ru.ozero.shared.routing.RoutingRuleSetFiles
 import ru.ozero.shared.routingui.RoutingPresets
 
 class DesktopPolicyMissingRuleSetsTest {

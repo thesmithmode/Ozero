@@ -38,7 +38,8 @@ ERROR_CODES = ("os", "process", "archive", "missing", "invalid", "runtime", "une
 APP_ERRORS = ("guard", "runtime", "bundle", "baseline", "start", "traffic", "restore", "rollback", "takeover",
               "traffic-routes", "traffic-ipv6", "traffic-dns", "traffic-proxy", "traffic-split", "traffic-policy",
               "takeover-start", "takeover-traffic", "takeover-dispatch", "takeover-owner", "takeover-monitor",
-              "takeover-stop", "takeover-stopped", "takeover-confirm", "takeover-restore")
+              "takeover-stop", "takeover-stopped", "takeover-confirm", "takeover-restore",
+              "final-dispatch", "final-owner", "final-uplink", "final-ipv6", "final-policy", "scenario-cleanup")
 APP_DETAILS = ("start-dispatch-failed", "start-disconnect-timeout", "start-route-unverified",
                "start-cleanup-unconfirmed", "start-engine-failed", "start-before-engine",
                "start-engine-exception", "start-handover-exception")
@@ -130,25 +131,20 @@ def install_handler():
     handler = ROOT / "handler/karing"
     for directory in (data, config, handler.parent, ROOT / "home", ROOT / "session"):
         directory.mkdir(parents=True, exist_ok=True)
+    for directory in (data.parent, data, config, handler.parent):
+        directory.chmod(0o755)
     (data / "karing.desktop").write_text(
         f"[Desktop Entry]\nType=Application\nName=Karing lab fixture\nExec={handler} %u\n"
         "NoDisplay=true\nMimeType=x-scheme-handler/karing;\n", encoding="ascii")
     (config / "mimeapps.list").write_text(
         "[Default Applications]\nx-scheme-handler/karing=karing.desktop;\n", encoding="ascii")
-    handler.write_text("""#!/usr/bin/python3
-import socket, sys
-if len(sys.argv) != 2 or sys.argv[1] not in (
-    "karing://connect?background=true", "karing://disconnect?background=true"
-):
-    sys.exit(1)
-with socket.socket(socket.AF_UNIX) as client:
-    client.settimeout(15)
-    client.connect("/run/ozero-handover/control.sock")
-    client.sendall(sys.argv[1].split("/")[2].split("?")[0].encode("ascii") + b"\\n")
-    with client.makefile("rb") as response:
-        sys.exit(0 if response.readline(32) == b"ok\\n" else 1)
-""", encoding="ascii")
+    (data / "karing.desktop").chmod(0o644)
+    (config / "mimeapps.list").chmod(0o644)
+    subprocess.run(["/usr/bin/cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
+                    str(Path(__file__).with_name("smoke_linux_handover_karing.c")), "-o", str(handler)],
+                   check=True, timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     handler.chmod(0o755)
+    return handler
 
 
 def start(stack, arguments):
@@ -219,10 +215,11 @@ def exercise(uid):
     with phase("topology"):
         client, peer = lab.create_pair()
         ROOT.mkdir(mode=0o755)
+        ROOT.chmod(0o755)
     with phase("bundle"):
         executable = extract_fixture()
     with phase("handler"):
-        install_handler()
+        handler = install_handler()
     with phase("resolver-setup"):
         policy.LAB.mkdir()
         namespace = lab.command(*lab.netns(client), "/usr/bin/readlink", "/proc/self/ns/net")
@@ -250,6 +247,10 @@ def exercise(uid):
             start(stack, [*lab.netns(peer), *RUN, script, "peer", str(uid)])
         with phase("supervisor"):
             start(stack, [*lab.netns(client), *RUN, script, "supervisor", str(executable)])
+            ui = start(stack, [*lab.netns(client), "/usr/bin/setpriv", "--reuid", str(uid),
+                               "--regid", str(user.pw_gid), "--clear-groups", str(handler)])
+            require(Path(f"/proc/{ui.pid}/exe").resolve() == handler.resolve(), "Unexpected fixture executable")
+            require(Path(f"/proc/{ui.pid}").stat().st_uid == uid, "Unexpected fixture owner")
         with phase("resolver"):
             resolver = start(stack, [
                 *lab.netns(client), *RUN, script, "resolver", str(uid),
@@ -305,7 +306,7 @@ def exercise(uid):
                     output, _ = process.communicate(timeout=10)
         lines = output.splitlines()
         report_diagnostics(output)
-        if timed_out or (process.returncode != 0 and not any(line.startswith("OZERO_HANDOVER_") for line in lines)):
+        if timed_out or (process.returncode != 0 and not any(line.startswith("OZERO_HANDOVER_APP_ERROR ") for line in lines)):
             print("OZERO_HANDOVER_ERROR application process", flush=True)
         observed = report_stages(output)
         with phase("cleanup"):
@@ -366,7 +367,7 @@ def isolated(uid, descriptors):
     with phase("scripts"):
         scripts = Path("/run/ozero-handover-scripts")
         scripts.mkdir()
-        for name in ("smoke_linux_deb_handover.py", "smoke_linux_handover_fixture.py",
+        for name in ("smoke_linux_deb_handover.py", "smoke_linux_handover_fixture.py", "smoke_linux_handover_karing.c",
                      "smoke_linux_deb_policy.py", "smoke_linux_deb_warp.py",
                      "smoke_linux_deb_helper_cleanup.py"):
             shutil.copyfile(Path(__file__).with_name(name), scripts / name)

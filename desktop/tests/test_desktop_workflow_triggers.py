@@ -223,7 +223,13 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn('file.stat().st_size', coverage)
         self.assertIn('origin.read_text().strip() != "${{ github.run_id }} ${{ github.sha }}"', coverage)
         self.assertIn('completed.read_text().strip() != shard', coverage)
-        self.assertIn("desktop/build/classes/java/main", coverage)
+        # Java output is optional when no Java sources exist. Preserve it in
+        # the Linux archive whenever Gradle produces it, then restore the
+        # complete archive before generating the report.
+        self.assertIn("desktop/build/classes/java/main", package)
+        self.assertIn("shared-routing-ui/build/classes/java/jvm/main", package)
+        self.assertIn('if [[ -e "$path" ]]; then paths+=("$path"); fi', package)
+        self.assertIn('tar -xf "$archive"', coverage)
         self.assertIn("Upload Linux Kotlin test reports", linux)
         self.assertIn("shared-routing-ui/build/reports/tests/jvmTest/**", linux)
         self.assertIn("name: desktop-jacoco-linux", coverage)
@@ -748,6 +754,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         for name in (
             "Verify installed Debian app connects, routes traffic, and restores the namespace",
             "Verify installed Debian policy routing and DNS in isolated namespaces",
+            "Verify installed Debian IPv6 blocking in isolated namespaces",
             "Verify installed Debian helper rollback in an isolated network namespace",
             "Verify installed WARP handshake, traffic and reconnect with an isolated local peer",
             "Verify GitHub HTTPS over installed WARP before and after reconnect",
@@ -763,6 +770,27 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
                 self.assertIn("steps.installed-deb.outcome == 'success'", matching[0])
                 self.assertNotIn("continue-on-error", matching[0])
         self.assertEqual(job.count("desktop/tests/smoke_linux_deb_policy.py"), 1)
+        ipv6_step = next(step for step in steps if step.startswith(
+            "Verify installed Debian IPv6 blocking in isolated namespaces\n"
+        ))
+        self.assertIn("desktop/tests/smoke_linux_deb_ipv6_block.py", ipv6_step)
+        self.assertIn("OZERO_INSTALLED_LINUX_IPV6_BLOCK_LAB_OK", ipv6_step)
+        self.assertEqual(job.count("desktop/tests/smoke_linux_deb_ipv6_block.py"), 1)
+        ipv6_smoke = (REPOSITORY_ROOT / (
+            "desktop/src/main/kotlin/ru/ozero/desktop/InstalledLinuxIpv6BlockSmoke.kt"
+        )).read_text(encoding="utf-8")
+        lifecycle = (REPOSITORY_ROOT / (
+            "desktop/src/main/kotlin/ru/ozero/desktop/InstalledLinuxVpnLifecycleSmoke.kt"
+        )).read_text(encoding="utf-8")
+        for invariant in (
+            "repeat(2)", "ipv6Enabled = false", "check(!udpRequest())",
+            "requireBlocked()", "witnessCount() == accepted", "requirePhysicalPath(dependencies)",
+            "runtime.disconnect()", "Physical IPv6 was not restored",
+        ):
+            with self.subTest(invariant=invariant):
+                self.assertIn(invariant, ipv6_smoke)
+        self.assertIn("InstalledLinuxIpv6BlockSmoke.exercise(dependencies)", lifecycle)
+        self.assertIn("OZERO_INSTALLED_LINUX_IPV6_BLOCK_OK", lifecycle)
 
 if __name__ == "__main__":
     unittest.main()

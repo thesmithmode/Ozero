@@ -152,7 +152,9 @@ private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier) {
     LaunchedEffect(
         profile, userPreferences.lastEngineId, userPreferences.selectedServerId, hasSubscriptionSelection,
     ) {
-        savedPreview = if (profile == null && userPreferences.lastEngineId != SINGBOX_ENGINE_ID &&
+        savedPreview = if (
+            profile == null &&
+            userPreferences.lastEngineId != SINGBOX_ENGINE_ID &&
             !hasSubscriptionSelection
         ) {
             runCatching { singboxProfileStore.load()?.takeIf { canPreviewSavedSingbox(it) } }

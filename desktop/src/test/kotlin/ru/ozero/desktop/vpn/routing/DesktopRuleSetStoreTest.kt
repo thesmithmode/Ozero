@@ -160,9 +160,11 @@ class DesktopRuleSetStoreTest {
         assertEquals("SRSold", Files.readString(target))
         assertEquals(oldState, Files.readString(state))
         assertTrue(closed)
-        assertFalse(Files.list(initial.cacheDirectory).use { paths ->
-            paths.anyMatch { it.fileName.toString().startsWith(".rule-set-") }
-        })
+        assertFalse(
+            Files.list(initial.cacheDirectory).use { paths ->
+                paths.anyMatch { it.fileName.toString().startsWith(".rule-set-") }
+            },
+        )
     }
 
     @Tag("native")

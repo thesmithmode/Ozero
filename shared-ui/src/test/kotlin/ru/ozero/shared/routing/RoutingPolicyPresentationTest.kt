@@ -38,7 +38,10 @@ class RoutingPolicyPresentationTest {
             "DNS через VPN, прямой DNS недоступен",
             routingDnsPreferenceLabel(RoutingDnsMode.DIRECT, RoutingGroupActionKind.AUTO, false),
         )
-        assertEquals("Через VPN", routingDnsPreferenceLabel(RoutingDnsMode.TUNNEL, RoutingGroupActionKind.DIRECT, false))
+        assertEquals(
+            "Через VPN",
+            routingDnsPreferenceLabel(RoutingDnsMode.TUNNEL, RoutingGroupActionKind.DIRECT, false),
+        )
     }
 
     @Test

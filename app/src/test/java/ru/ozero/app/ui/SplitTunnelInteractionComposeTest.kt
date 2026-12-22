@@ -11,6 +11,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -51,6 +52,7 @@ class SplitTunnelInteractionComposeTest {
                     onToggleApp = { name, checked -> events += "$name:$checked" },
                     onQuery = { events += "query:$it" },
                     onClearAll = { events += "clear" },
+                    onOpenRouting = { events += "routing" },
                 )
             }
         }
@@ -98,5 +100,14 @@ class SplitTunnelInteractionComposeTest {
             .assertIsNotEnabled()
         compose.onNodeWithTag(SplitTunnelTestTags.BACK).performClick()
         compose.runOnIdle { assertEquals(listOf("back"), events) }
+    }
+
+    @Test
+    fun lockedConfigurationStillOpensRoutingForInspection() {
+        state.value = state.value.copy(editable = false)
+        render()
+        compose.onNodeWithText("Правила маршрутизации и DNS").performClick()
+        compose.runOnIdle { assertEquals(listOf("routing"), events) }
+        checkbox().assertIsNotEnabled()
     }
 }

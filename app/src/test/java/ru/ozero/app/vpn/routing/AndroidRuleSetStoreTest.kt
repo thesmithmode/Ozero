@@ -15,6 +15,8 @@ import ru.ozero.shared.routingui.RuleSetCatalog
 import ru.ozero.shared.routingui.RuleSetKind
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
 import java.nio.file.Files
 import java.util.zip.DeflaterOutputStream
 import kotlin.test.assertContentEquals
@@ -161,7 +163,12 @@ class AndroidRuleSetStoreTest {
             file.writeBytes(bytes)
             assertFalse(isValidRuleSet(file))
         }
-        file.writeBytes(testRuleSetBytes(version = 4, payload = byteArrayOf(1, 1, 0, 1) + testDefaultRuleBytes() + byteArrayOf(0)))
+        file.writeBytes(
+            testRuleSetBytes(
+                version = 4,
+                payload = byteArrayOf(1, 1, 0, 1) + testDefaultRuleBytes() + byteArrayOf(0),
+            ),
+        )
         assertTrue(isValidRuleSet(file))
     }
 
@@ -239,9 +246,13 @@ class AndroidRuleSetStoreTest {
     fun `a partially downloaded group never prepares successfully and retries only missing sets`() = runTest {
         val second = remote.copy(id = "second", url = "https://example.org/second.srs")
         val group = config.groups.single()
-        val policy = config.copy(groups = listOf(group.copy(sources = RoutingGroupSources(
-            remoteRuleSets = listOf(remote, second),
-        ))))
+        val policy = config.copy(
+            groups = listOf(
+                group.copy(
+                    sources = RoutingGroupSources(remoteRuleSets = listOf(remote, second)),
+                ),
+            ),
+        )
         var failSecond = true
         val downloads = mutableListOf<String>()
         val store = AndroidRuleSetStore(directory) { url, file, _ ->
@@ -335,4 +346,110 @@ class AndroidRuleSetStoreTest {
         assertTrue(cached.setLastModified(modified))
         assertEquals(null, store.remotePath(remote))
     }
+
+    @Test
+    fun `missing directory is created but a regular file cannot hold the cache`() = runTest {
+        val cache = File(directory, "new-cache")
+        val store = AndroidRuleSetStore(cache) { _, file, _ -> file.writeBytes(testRuleSetBytes()) }
+        store.prepare(config)
+        assertNotNull(store.remotePath(remote))
+
+        val blocked = File(directory, "not-a-directory").also { it.writeText("keep") }
+        var fetched = false
+        val failing = AndroidRuleSetStore(blocked) { _, _, _ -> fetched = true }
+        assertFailsWith<IllegalStateException> { failing.prepare(config) }
+        assertFalse(fetched)
+        assertEquals("keep", blocked.readText())
+    }
+
+    @Test
+    fun `future timestamps trigger refresh and failed download removes temporary files`() = runTest {
+        var now = 1_800_000_000_000L
+        var fail = false
+        var count = 0
+        val store = AndroidRuleSetStore(directory, nowMillis = { now }) { _, file, _ ->
+            count++
+            file.writeBytes(testRuleSetBytes())
+            if (fail) error("failed after writing")
+        }
+        store.prepare(config)
+        val cached = File(assertNotNull(store.remotePath(remote)))
+        val original = cached.readBytes()
+        now--
+        fail = true
+        store.prepare(config)
+        assertEquals(2, count)
+        assertContentEquals(original, cached.readBytes())
+        assertEquals(listOf(cached.name), directory.listFiles()!!.map(File::getName))
+    }
+
+    @Test
+    fun `missing catalog identifier fails before fetching`() = runTest {
+        val group = config.groups.single().copy(sources = RoutingGroupSources(ruleSets = listOf("missing-rule-set")))
+        var fetched = false
+        val store = AndroidRuleSetStore(directory) { _, _, _ -> fetched = true }
+        assertFailsWith<IllegalArgumentException> { store.prepare(config.copy(groups = listOf(group))) }
+        assertFalse(fetched)
+        assertTrue(directory.listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun `failed publish preserves existing destination and removes the temporary file`() = runTest {
+        val store = AndroidRuleSetStore(directory) { _, file, _ ->
+            file.writeBytes(testRuleSetBytes())
+            val hash = java.security.MessageDigest.getInstance("SHA-256").digest(remote.url.toByteArray())
+                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            File(directory, "$hash.srs").mkdir()
+        }
+        assertFailsWith<IllegalStateException> { store.prepare(config) }
+        val entries = directory.listFiles()!!
+        assertEquals(1, entries.size)
+        assertTrue(entries.single().isDirectory)
+        assertEquals(null, store.remotePath(remote))
+    }
+
+
+    @Test
+    fun `streaming download enforces its limit before writing excess bytes`() {
+        fun input(size: Int): InputStream = object : InputStream() {
+            var remaining = size
+
+            override fun read(): Int {
+                if (remaining == 0) return -1
+                remaining--
+                return 0
+            }
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                if (remaining == 0) return -1
+                val count = minOf(remaining, length)
+                buffer.fill(0, offset, offset + count)
+                remaining -= count
+                return count
+            }
+        }
+        var written = 0
+        val output = object : OutputStream() {
+            override fun write(value: Int) { written++ }
+            override fun write(buffer: ByteArray, offset: Int, length: Int) { written += length }
+        }
+        copyRuleSet(input(AndroidRuleSetStore.MAX_RULE_SET_BYTES), output)
+        assertEquals(AndroidRuleSetStore.MAX_RULE_SET_BYTES, written)
+        written = 0
+        assertFailsWith<IllegalStateException> {
+            copyRuleSet(input(AndroidRuleSetStore.MAX_RULE_SET_BYTES + 1), output)
+        }
+        assertEquals(AndroidRuleSetStore.MAX_RULE_SET_BYTES, written)
+    }
+
+
+    @Test
+    fun `download refuses unencrypted URLs before creating a destination`() {
+        val destination = File(directory, "download.srs")
+        for (url in listOf("http://example.org/rules", "file:///tmp/rules", "HTTPS://example.org/rules")) {
+            assertFailsWith<IllegalArgumentException> { downloadRuleSet(url, destination, 1000) }
+            assertFalse(destination.exists())
+        }
+    }
+
 }

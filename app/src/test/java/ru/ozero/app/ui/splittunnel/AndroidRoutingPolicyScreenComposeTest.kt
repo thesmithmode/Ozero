@@ -20,6 +20,7 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -157,6 +158,8 @@ class AndroidRoutingPolicyScreenComposeTest {
         compose.onNode(hasText("Редактировать") and hasAnyAncestor(hasTestTag("android_routing_group_group")))
             .performScrollTo().performClick()
         compose.onNodeWithText("Поиск приложения").performScrollTo().performTextInput("App 1")
+        compose.onNodeWithTag("android_routing_package_org.example.app1").performScrollTo().assertIsOff().performClick()
+        compose.onNodeWithTag("android_routing_package_org.example.app1").performScrollTo().assertIsOn().performClick()
         compose.onNodeWithTag("android_routing_package_org.example.app35").performScrollTo().assertIsOn()
         compose.onNodeWithTag("android_routing_package_missing.package").performScrollTo().assertIsOn().performClick()
         compose.onNodeWithTag("android_routing_package_missing.package").assertDoesNotExist()
@@ -196,7 +199,7 @@ class AndroidRoutingPolicyScreenComposeTest {
         compose.onNodeWithText("Группа была изменена. Откройте её заново.").performScrollTo().assertExists()
         compose.runOnIdle { assertEquals("Изменено извне", config.value.groups.single().name) }
         compose.onNode(edit).performScrollTo().performClick()
-        compose.onNodeWithText("Изменено извне").performScrollTo().assertExists()
+        compose.onNode(hasText("Изменено извне") and hasSetTextAction()).performScrollTo().assertExists()
         compose.onNodeWithText("Черновик").assertDoesNotExist()
     }
 
@@ -244,7 +247,9 @@ class AndroidRoutingPolicyScreenComposeTest {
             "group", "Исходная", true, RoutingGroupAction.Direct,
             RoutingGroupSources(domains = listOf("example.org")),
         )
-        val state = mutableStateOf(AndroidRoutingPolicyState(config = RoutingConfig(groups = listOf(group)), loaded = true))
+        val state = mutableStateOf(
+            AndroidRoutingPolicyState(config = RoutingConfig(groups = listOf(group)), loaded = true),
+        )
         val requests = mutableListOf<RoutingConfig>()
         compose.setContent {
             OzeroTheme {
@@ -255,7 +260,12 @@ class AndroidRoutingPolicyScreenComposeTest {
                     onBack = {},
                     onChange = {
                         requests += it
-                        state.value = state.value.copy(saving = true, error = null)
+                        state.value = if (requests.size == 2) {
+                            // A fast failure can hide the intermediate saving state from Compose.
+                            state.value.copy(writeAttempt = state.value.writeAttempt + 1)
+                        } else {
+                            state.value.copy(saving = true, error = null, writeAttempt = state.value.writeAttempt + 1)
+                        }
                     },
                     onReset = {},
                 )
@@ -274,9 +284,12 @@ class AndroidRoutingPolicyScreenComposeTest {
         compose.onNodeWithTag("routing_group_editor").assertExists()
         compose.onNodeWithText("Черновик").performScrollTo().assertExists()
         compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+        compose.onNodeWithTag("routing_group_editor").assertExists()
+        compose.onNodeWithText("Сохранить").performScrollTo().performClick()
         compose.runOnIdle {
-            assertEquals(2, requests.size)
+            assertEquals(3, requests.size)
             assertEquals(requests[0], requests[1])
+            assertEquals(requests[1], requests[2])
             state.value = AndroidRoutingPolicyState(config = requests.last(), loaded = true)
         }
         compose.onNodeWithTag("routing_group_editor").assertDoesNotExist()
@@ -403,9 +416,43 @@ class AndroidRoutingPolicyScreenComposeTest {
         compose.onNodeWithText("Россия").performScrollTo().performClick()
         compose.onNodeWithText("Отмена").performClick()
         compose.runOnIdle { assertEquals(listOf("second", "first"), config.value.groups.map { it.id }) }
+        compose.onNodeWithText("Россия").performScrollTo().performClick()
+        compose.onNodeWithText("Заменить").performClick()
+        compose.runOnIdle {
+            assertTrue(config.value.groups.isNotEmpty())
+            assertTrue(config.value.groups.all { it.sources.processNames.isEmpty() })
+        }
         compose.onNodeWithText("Весь трафик через VPN").performScrollTo().performClick()
         compose.onNodeWithText("Заменить").performClick()
         compose.runOnIdle { assertTrue(config.value.groups.isEmpty()) }
+    }
+
+    @Test
+    fun disabledGroupDetailsAndSearchDoNotModifyPolicy() {
+        val group = RoutingGroup(
+            "group", "Группа", false, RoutingGroupAction.Direct,
+            RoutingGroupSources(domains = listOf("example.org")),
+        )
+        val config = mutableStateOf(RoutingConfig(groups = listOf(group)))
+        compose.setContent {
+            OzeroTheme {
+                AndroidRoutingPolicyScreen(
+                    AndroidRoutingPolicyState(config = config.value, loaded = true),
+                    apps = emptyList(),
+                    editable = true,
+                    onBack = {},
+                    onChange = { config.value = it },
+                    onReset = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Показать подробности").performScrollTo().performClick()
+        compose.onNodeWithText("Свернуть подробности").performScrollTo().performClick()
+        compose.onNodeWithText("Показать подробности").assertExists()
+        compose.onNodeWithText("Поиск групп правил").performScrollTo().performTextInput("нет совпадений")
+        compose.onNodeWithText("Группы не найдены").performScrollTo().assertExists()
+        compose.onNodeWithText("Очистить поиск").performClick()
+        compose.runOnIdle { assertEquals(listOf(group), config.value.groups) }
     }
 
     @Test

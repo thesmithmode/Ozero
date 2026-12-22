@@ -271,7 +271,6 @@ def validate_singbox_policy_config(config):
     if not isinstance(outbounds, list) or not outbounds or len(outbounds) > SINGBOX_MAX_OUTBOUNDS:
         raise HelperError("sing-box policy outbounds are invalid")
     outbound_types = {}
-    outbound_domain_resolvers = {}
     bridge_interface = None
     for outbound in outbounds:
         if not isinstance(outbound, dict):
@@ -322,8 +321,9 @@ def validate_singbox_policy_config(config):
             ):
                 raise HelperError("sing-box Bridge outbound must use the reserved interface table and rules")
         elif kind in {"direct", "block"}:
-            keys = {"type", "tag", "domain_resolver"} if kind == "direct" and "domain_resolver" in outbound else {"type", "tag"}
-            require_exact_keys(outbound, keys, "sing-box policy outbound is invalid")
+            # Dial-side resolution must use the protected route default. Direct DNS
+            # is selected only by ordered DNS rules, never by an outbound override.
+            require_exact_keys(outbound, {"type", "tag"}, "sing-box policy outbound is invalid")
             if kind in outbound_types.values():
                 raise HelperError("sing-box policy outbound is duplicated")
         else:
@@ -332,8 +332,6 @@ def validate_singbox_policy_config(config):
         if tag in outbound_types:
             raise HelperError("sing-box policy outbound tag is duplicated")
         outbound_types[tag] = kind
-        if "domain_resolver" in outbound:
-            outbound_domain_resolvers[tag] = outbound["domain_resolver"]
 
     dns_keys = {"servers", "rules", "final"}
     if isinstance(config["dns"], dict) and "reverse_mapping" in config["dns"]:
@@ -388,10 +386,6 @@ def validate_singbox_policy_config(config):
             raise HelperError("sing-box policy DNS rules are invalid")
     elif direct_dns_tag in {fakeip_tag, real_dns_tag}:
         raise HelperError("sing-box policy DNS tags are duplicated")
-    for name, outbound in outbound_domain_resolvers.items():
-        if direct_dns_tag is None or outbound != direct_dns_tag:
-            raise HelperError("sing-box direct outbound resolver is invalid")
-
     route = config["route"]
     if not isinstance(route, dict) or not set(route).issubset(
         {"find_process", "auto_detect_interface", "default_domain_resolver", "final", "rules", "rule_set"}

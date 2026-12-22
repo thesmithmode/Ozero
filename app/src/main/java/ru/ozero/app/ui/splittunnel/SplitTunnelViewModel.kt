@@ -51,7 +51,9 @@ class SplitTunnelViewModel @Inject constructor(
                 val pending = pendingRoutingWrite
                 if (pending == null || pending.json == json) {
                     pendingRoutingWrite = null
-                    _routingPolicy.value = decodeRoutingPolicy(json)
+                    _routingPolicy.value = decodeRoutingPolicy(json).copy(
+                        writeAttempt = _routingPolicy.value.writeAttempt,
+                    )
                 }
             }.launchIn(viewModelScope)
         loadApps(refresh = false)
@@ -102,7 +104,10 @@ class SplitTunnelViewModel @Inject constructor(
         val json = try {
             if (config == RoutingConfig()) null else RoutingConfigCodec.toJson(config)
         } catch (_: IllegalArgumentException) {
-            _routingPolicy.value = _routingPolicy.value.copy(error = "Проверьте правила маршрутизации.")
+            _routingPolicy.value = _routingPolicy.value.copy(
+                error = "Проверьте правила маршрутизации.",
+                writeAttempt = _routingPolicy.value.writeAttempt + 1,
+            )
             return
         }
         writeRoutingPolicy(json)
@@ -113,12 +118,16 @@ class SplitTunnelViewModel @Inject constructor(
 
     private fun writeRoutingPolicy(json: String?) {
         if (pendingRoutingWrite != null) return
+        val attempt = _routingPolicy.value.writeAttempt + 1
         if (tunnelController.state.value !is TunnelState.Idle) {
-            _routingPolicy.value = _routingPolicy.value.copy(error = "Остановите VPN для изменения правил.")
+            _routingPolicy.value = _routingPolicy.value.copy(
+                error = "Остановите VPN для изменения правил.",
+                writeAttempt = attempt,
+            )
             return
         }
         pendingRoutingWrite = PendingRoutingWrite(json)
-        _routingPolicy.value = _routingPolicy.value.copy(saving = true, error = null)
+        _routingPolicy.value = _routingPolicy.value.copy(saving = true, error = null, writeAttempt = attempt)
         viewModelScope.launch {
             try {
                 if (tunnelController.state.value !is TunnelState.Idle) {

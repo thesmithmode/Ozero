@@ -323,7 +323,12 @@ class UrnetworkAuthRecoveryMatrixTest {
     fun `wallet login timeout stops before creating another network`() {
         val native = FakeNative(loginResult = LOGIN)
         val api = object : UrnetworkNativeApi by native.api {
-            override fun urnet_api_auth_login(api: Long, argsJson: String, callback: AuthCallback, userData: Pointer?) = Unit
+            override fun urnet_api_auth_login(
+                api: Long,
+                argsJson: String,
+                callback: AuthCallback,
+                userData: Pointer?,
+            ) = Unit
         }
         val failure = assertThrows(IllegalStateException::class.java) {
             UrnetworkDesktopAuthBootstrapper(api, storage, "1.0", authTimeoutMillis = 10).bootstrap(true)

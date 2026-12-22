@@ -30,7 +30,7 @@ class DesktopPolicyRuntimeProbeTest {
     private val events = mutableListOf<String>()
 
     private fun runtime() = DesktopPolicyRuntime(
-            policyStore = desktopPolicyTestStore(directory.resolve("policy.json")),
+        policyStore = desktopPolicyTestStore(directory.resolve("policy.json")),
         runnerFactory = { desktopPolicyRuntimeFakeRunner(directory, events) },
     )
 

@@ -171,28 +171,44 @@ internal fun AndroidRoutingPolicyTransfer(
         )
     }
     pending?.let { candidate ->
-        RoutingTransferDialog(
-            title = "Заменить текущую политику?",
-            message = if (canApplyRoutingImport(enabled, config, candidate.previous)) {
-                "Все группы, маршрут по умолчанию и настройки DNS будут заменены. " +
-                    "Несохранённые изменения редактора будут потеряны."
-            } else {
-                "Политика изменилась или редактирование недоступно. Закройте окно и проверьте импорт заново."
-            },
-            confirmLabel = "Заменить",
-            enabled = canApplyRoutingImport(enabled, config, candidate.previous),
+        AndroidRoutingImportConfirmation(
+            candidate = candidate,
+            config = config,
+            enabled = enabled,
             onDismiss = { pending = null },
-            onConfirm = {
-                if (canApplyRoutingImport(enabled, config, candidate.previous)) {
-                    onImport(candidate.next)
-                    importing = false
-                    input = ""
-                    error = null
-                }
+            onImport = {
+                onImport(it)
+                importing = false
+                input = ""
+                error = null
                 pending = null
             },
         )
     }
+}
+
+@Composable
+private fun AndroidRoutingImportConfirmation(
+    candidate: PendingRoutingImport,
+    config: RoutingConfig?,
+    enabled: Boolean,
+    onDismiss: () -> Unit,
+    onImport: (RoutingConfig) -> Unit,
+) {
+    val canApply = canApplyRoutingImport(enabled, config, candidate.previous)
+    RoutingTransferDialog(
+        title = "Заменить текущую политику?",
+        message = if (canApply) {
+            "Все группы, маршрут по умолчанию и настройки DNS будут заменены. " +
+                "Несохранённые изменения редактора будут потеряны."
+        } else {
+            "Политика изменилась или редактирование недоступно. Закройте окно и проверьте импорт заново."
+        },
+        confirmLabel = "Заменить",
+        enabled = canApply,
+        onDismiss = onDismiss,
+        onConfirm = { if (canApply) onImport(candidate.next) },
+    )
 }
 
 @Composable

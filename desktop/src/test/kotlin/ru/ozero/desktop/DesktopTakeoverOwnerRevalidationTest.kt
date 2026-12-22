@@ -48,9 +48,11 @@ class DesktopTakeoverOwnerRevalidationTest {
         assertTrue(checkOwner(null, { session }) { verified })
         assertFalse(checkOwner("policy:opera", { session }) { verified.copy(operationPending = true) })
         var current = session
-        assertFalse(checkOwner("policy:opera", { current }) {
-            current = replacement
-            verified
-        })
+        assertFalse(
+            checkOwner("policy:opera", { current }) {
+                current = replacement
+                verified
+            },
+        )
     }
 }

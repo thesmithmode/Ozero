@@ -206,7 +206,7 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
         try {
             exercise()
         } finally {
-            withContext(NonCancellable) { cleanup() }
+            withContext(NonCancellable) { handoverStep("scenario-cleanup") { cleanup() } }
         }
     }
 
@@ -223,11 +223,11 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
         ports.stage("rollback")
         handoverStep("takeover") { verifyTakeover() }
         ports.stage("takeover")
-        check(ports.send(false))
-        awaitOwner(null)
-        verifyUplink()
-        ports.verifyIpv6Uplink()
-        check(ports.policyUnchanged())
+        handoverStep("final-dispatch") { check(ports.send(false)) }
+        handoverStep("final-owner") { awaitOwner(null) }
+        handoverStep("final-uplink") { verifyUplink() }
+        handoverStep("final-ipv6") { ports.verifyIpv6Uplink() }
+        handoverStep("final-policy") { check(ports.policyUnchanged()) }
     }
 
     private suspend fun startOzero() {

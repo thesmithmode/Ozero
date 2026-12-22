@@ -324,5 +324,43 @@ class AndroidRoutingResolutionTest {
         assertFalse(direct.has("detour"))
     }
 
+    @Test
+    fun `only proxy servers receive physical bootstrap with the requested IP family`() {
+        for (ipv6 in listOf(false, true)) {
+            val original = JSONObject(
+                ConfigBuilder.buildLocalSocksBridgeConfig(socksPort = 1081, dnsServers = emptyList()),
+            )
+            val outbounds = original.getJSONArray("outbounds")
+            val direct = outbounds.items().single { it.optString("tag") == "direct" }
+            direct.put("server", "unused.example")
+            val root = JSONObject(
+                applyAndroidRouting(original.toString(), RoutingConfig(privateDirect = false), files, ipv6),
+            )
+            val result = root.getJSONArray("outbounds").items()
+            assertFalse(result.single { it.optString("tag") == "direct" }.has("domain_resolver"))
+            val proxy = result.single { it.optString("tag") == "proxy" }
+            if (ipv6) {
+                assertEquals("dns-local", proxy.getString("domain_resolver"))
+            } else {
+                val resolver = proxy.getJSONObject("domain_resolver")
+                assertEquals("dns-local", resolver.getString("server"))
+                assertEquals("ipv4_only", resolver.getString("strategy"))
+            }
+        }
+    }
+
+    @Test
+    fun `engine DNS without proxy detour uses protected fallback`() {
+        val original = JSONObject(ConfigBuilder.buildLocalSocksBridgeConfig(socksPort = 1081, dnsServers = emptyList()))
+        val dns = original.getJSONObject("dns")
+        dns.put("servers", JSONArray().put(JSONObject().put("tag", "local").put("server", "192.0.2.1")))
+        dns.put("final", "local")
+        val root = JSONObject(applyAndroidRouting(original.toString(), RoutingConfig(), files, ipv6Enabled = true))
+        val tunnel = root.getJSONObject("dns").getJSONArray("servers").items()
+            .single { it.optString("tag") == "ozero-tunnel-dns" }
+        assertEquals("9.9.9.9", tunnel.getString("server"))
+        assertEquals("proxy", tunnel.getString("detour"))
+    }
+
     private fun JSONArray.items(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
 }

@@ -29,7 +29,10 @@ class KaringSchemeTest {
         queryHandler = { handler },
         readDesktop = {
             assertEquals("karing.desktop", it)
-            KaringScheme.DesktopEntry("/test/karing.desktop", "[Desktop Entry]\n$exec\n")
+            KaringScheme.DesktopEntry(
+                "/test/karing.desktop",
+                "[Desktop Entry]\nType=Application\nMimeType=x-scheme-handler/karing;\n$exec\n",
+            )
         },
         launch = launch,
     )
@@ -85,6 +88,60 @@ class KaringSchemeTest {
         assertFalse(
             KaringScheme.linux(true, { error("query failed") }, { error("Unexpected read") }) { _, _ -> true },
         )
+    }
+
+    @Test
+    fun `linux requires an active scheme association and validates both desktop variants`() {
+        val system = "/usr/share/applications/karing.desktop"
+        val bundled = "/opt/karing/data/applications/karing.desktop"
+        val base = "[Desktop Entry]\nType=Application\nExec=karing %U\n"
+        val mime = "MimeType=x-scheme-handler/karing;\n"
+        fun attempt(
+            path: String,
+            content: String,
+            handler: String = "karing.desktop",
+            ready: Boolean = true,
+            packageReady: Boolean = true,
+        ): Boolean {
+            var launched = false
+            val result = KaringScheme.linux(
+                true,
+                { handler },
+                { KaringScheme.DesktopEntry(path, content) },
+                ready = { token ->
+                    assertEquals("karing", token)
+                    ready
+                },
+                packageReady = { packageReady },
+                launch = { _, _ ->
+                    launched = true
+                    true
+                },
+            )
+            assertEquals(result, launched)
+            return result
+        }
+        assertTrue(attempt(system, base))
+        assertTrue(attempt(bundled, base + mime))
+        assertFalse(attempt(system, base, packageReady = false))
+        assertTrue(attempt(system, base + mime, packageReady = false))
+        assertFalse(attempt(bundled, base))
+        assertFalse(attempt(system, base, handler = ""))
+        assertFalse(attempt(system, base, handler = "other.desktop"))
+        assertFalse(attempt(system, base, ready = false))
+        assertFalse(attempt(bundled, base + mime, ready = false))
+        for (invalid in listOf(
+            base.replace("Type=Application", "Type=Link") + mime,
+            base.replace("Type=Application\n", "") + mime,
+            base + mime + "Hidden=true\n",
+            base + mime + "DBusActivatable=true\n",
+            base + "MimeType=text/plain;\n",
+            base + "MimeType=\n",
+            base + mime + "Exec=other\n",
+            base + mime + "[Desktop Entry]\n",
+        )) {
+            assertFalse(attempt(bundled, invalid))
+        }
     }
 
     @Test

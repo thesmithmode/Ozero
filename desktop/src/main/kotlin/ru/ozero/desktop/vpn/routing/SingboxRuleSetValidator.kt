@@ -50,24 +50,33 @@ internal class SingboxRuleSetValidator : RuleSetValidator {
                     }
                 }
                 .start()
-            try {
-                if (!process.waitFor(30, TimeUnit.SECONDS)) throw IOException("проверка списка правил превысила время ожидания")
-                if (process.exitValue() != 0) throw IOException("sing-box отклонил список правил")
-            } catch (failure: InterruptedException) {
-                Thread.currentThread().interrupt()
-                throw IOException("проверка списка правил прервана", failure)
-            } finally {
-                if (process.isAlive) {
-                    process.destroyForcibly()
-                    try {
-                        process.waitFor(5, TimeUnit.SECONDS)
-                    } catch (_: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                    }
-                }
-            }
+            checkProcess(process)
         } finally {
             Files.deleteIfExists(config)
+        }
+    }
+
+    private fun checkProcess(process: Process) {
+        try {
+            if (!process.waitFor(30, TimeUnit.SECONDS)) {
+                throw IOException("проверка списка правил превысила время ожидания")
+            }
+            if (process.exitValue() != 0) throw IOException("sing-box отклонил список правил")
+        } catch (failure: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw IOException("проверка списка правил прервана", failure)
+        } finally {
+            stopProcess(process)
+        }
+    }
+
+    private fun stopProcess(process: Process) {
+        if (!process.isAlive) return
+        process.destroyForcibly()
+        try {
+            process.waitFor(5, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
         }
     }
 

@@ -102,3 +102,70 @@ class RoutingNetworkHelpersTest {
         }
     }
 }
+
+class RoutingNetworkBoundaryMatrixTest {
+    @Test
+    fun `DNS guard validation rejects each malformed field`() {
+        val changes = listOf<(JSONArray) -> Unit>(
+            { it.put(0, JSONObject.NULL) },
+            { it.put(1, JSONObject.NULL) },
+            { it.getJSONObject(0).remove("query_type") },
+            { it.getJSONObject(1).remove("query_type") },
+            { it.getJSONObject(0).put("extra", true) },
+            { it.getJSONObject(0).put("action", "route") },
+            { it.getJSONObject(0).put("rcode", "NXDOMAIN") },
+            { it.getJSONObject(0).put("query_type", JSONArray().put(65)) },
+            { it.getJSONObject(0).put("query_type", JSONArray().put(64).put(64)) },
+            { it.getJSONObject(0).put("query_type", JSONArray().put(65).put(65)) },
+            { it.getJSONObject(1).put("extra", true) },
+            { it.getJSONObject(1).put("invert", false) },
+            { it.getJSONObject(1).put("action", "reject") },
+            { it.getJSONObject(1).put("server", "other") },
+            { it.getJSONObject(1).put("query_type", JSONArray().put("A")) },
+            { it.getJSONObject(1).put("query_type", JSONArray().put("AAAA").put("AAAA")) },
+            { it.getJSONObject(1).put("query_type", JSONArray().put("A").put("A")) },
+        )
+        for (change in changes) {
+            val rules = SingboxPolicyDnsRules.withQueryTypeGuards(JSONArray(), "protected")
+            change(rules)
+            assertThrows(IllegalArgumentException::class.java) {
+                SingboxPolicyDnsRules.requireQueryTypeGuards(rules, "protected")
+            }
+        }
+        val original = JSONObject().put("server", "tail")
+        val rules = SingboxPolicyDnsRules.withQueryTypeGuards(JSONArray().put(original), "protected")
+        assertEquals("tail", rules.getJSONObject(2).getString("server"))
+    }
+
+    @Test
+    fun `DNS providers reject malformed server properties`() {
+        val provider = DnsProvider.GOOGLE
+        val source = requireNotNull(provider.toSingboxServer("dns"))
+        assertFalse(DnsProvider.ENGINE.matchesSingboxServer(source))
+        val changes = listOf<(JSONObject) -> Unit>(
+            { it.remove("server_port") },
+            { it.put("server_port", "443") },
+            { it.put("extra", true) },
+            { it.put("detour", "engine").put("bind_interface", "tun0") },
+            { it.put("type", "udp") },
+            { it.getJSONObject("tls").put("server_name", "other.example") },
+        )
+        for (change in changes) {
+            val server = JSONObject(source.toString())
+            change(server)
+            assertFalse(provider.matchesSingboxServer(server))
+        }
+    }
+
+    @Test
+    fun `address parser rejects invalid bounds octets and CIDR formatting`() {
+        for (value in listOf("", " ", " 1.2.3.4/24", "1.2.3.4/24\u0000", "1.2.3.4/x")) {
+            assertThrows(IllegalArgumentException::class.java) { RoutingAddresses.network(value) }
+            assertThrows(IllegalArgumentException::class.java) { RoutingAddresses.addressPrefix(value) }
+        }
+        for (value in listOf("1..2.3", "1.a.2.3", "1.999999999999999.2.3", "::ffff:192.0.2.1")) {
+            assertThrows(IllegalArgumentException::class.java) { RoutingAddresses.ip(value) }
+        }
+        assertEquals("1::2:0:0:3:4", RoutingAddresses.ip("1:0:0:2:0:0:3:4").literal)
+    }
+}

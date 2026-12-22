@@ -160,7 +160,8 @@ internal class SingboxPolicyTunConfig private constructor(
             rules.put(JSONObject().put("port", JSONArray().put(53)).put("action", "hijack-dns"))
             for (index in 0 until routeRules.length()) rules.put(routeRules.getJSONObject(index))
             val direct = JSONObject().put("type", "direct").put("tag", "direct")
-            if (compiled.usesDirectDns) direct.put("domain_resolver", DIRECT_DNS_TAG)
+            // Dial-side lookups must use the protected default. Explicit Direct DNS is
+            // selected only by DNS rules, where the question and rule order are known.
             val route = JSONObject()
                 .put("find_process", true)
                 .put("auto_detect_interface", true)
@@ -744,6 +745,9 @@ private fun supportsIpv6(
 
 private fun validateOutboundReferences(tags: Map<String, JSONObject>) {
     tags.values.forEach { outbound ->
+        require(outbound.optString("type") != "direct" || !outbound.has("domain_resolver")) {
+            "Direct outbound must use the protected default domain resolver."
+        }
         if (outbound.has("detour")) {
             val detour = outbound.opt("detour") as? String
                 ?: throw IllegalArgumentException("sing-box outbound detour must be a string.")

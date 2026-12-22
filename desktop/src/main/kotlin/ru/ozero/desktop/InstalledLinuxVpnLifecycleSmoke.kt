@@ -23,7 +23,18 @@ internal object InstalledLinuxVpnLifecycleSmoke {
     private const val HTTP_MARKER = "OZERO_INSTALLED_VPN_TUNNEL_MARKER"
     private const val DIRECT_MARKER = "OZERO_INSTALLED_VPN_DIRECT_MARKER"
 
-    fun run() = run(RealRunDependencies(), System.getenv("OZERO_INSTALLED_POLICY_LAB"), ::exercisePolicy)
+    fun run() {
+        val dependencies = RealRunDependencies()
+        if (System.getenv("OZERO_INSTALLED_IPV6_BLOCK_LAB") != "1") {
+            return run(dependencies, System.getenv("OZERO_INSTALLED_POLICY_LAB"), ::exercisePolicy)
+        }
+        InstalledLinuxIpv6BlockSmoke.requirePrivateLab(dependencies)
+        val before = networkSnapshot(dependencies::ip)
+        val helper = exercisePolicy(dependencies, dependencies.pkexecAuthorizationAvailable())
+        check(helper?.waitFor(10, TimeUnit.SECONDS) == true) { "IPv6 smoke helper broker did not exit" }
+        check(networkSnapshot(dependencies::ip) == before) { "IPv6 smoke did not restore the isolated network" }
+        println("OZERO_INSTALLED_LINUX_IPV6_BLOCK_OK")
+    }
 
     internal fun run(
         dependencies: RunDependencies,
@@ -47,7 +58,13 @@ internal object InstalledLinuxVpnLifecycleSmoke {
             InstalledHelperDiagnosticCapture(),
         )
         LinuxHelperSessionBroker.installClientForPackageSmoke(client).use {
-            client.use { InstalledLinuxPolicyTunSmoke.exercise(dependencies) }
+            client.use {
+                if (System.getenv("OZERO_INSTALLED_IPV6_BLOCK_LAB") == "1") {
+                    InstalledLinuxIpv6BlockSmoke.exercise(dependencies)
+                } else {
+                    InstalledLinuxPolicyTunSmoke.exercise(dependencies)
+                }
+            }
         }
         return helper.get()
     }

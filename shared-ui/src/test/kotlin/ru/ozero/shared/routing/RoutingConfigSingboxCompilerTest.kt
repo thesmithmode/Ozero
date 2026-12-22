@@ -1,4 +1,4 @@
-package ru.ozero.desktop.vpn.routing
+package ru.ozero.shared.routing
 
 import org.json.JSONArray
 import org.json.JSONObject
@@ -19,8 +19,8 @@ import ru.ozero.shared.routingui.RuleSetEntry
 import ru.ozero.shared.routingui.RuleSetKind
 
 class RoutingConfigSingboxCompilerTest {
-    private val engine = DesktopRoutingEngineOutbound("engine")
-    private val bridge = DesktopRoutingEngineOutbound("engine", isBridge = true)
+    private val engine = RoutingEngineOutbound("engine")
+    private val bridge = RoutingEngineOutbound("engine", isBridge = true)
     private val allFiles = object : RoutingRuleSetFiles {
         override fun catalogPath(entry: RuleSetEntry) = "/usr/lib/ozero/rulesets/${entry.fileName}"
         override fun remotePath(remote: RemoteRuleSet) = "/home/u/.local/state/ozero/rulesets/remote-${remote.id}.srs"
@@ -28,11 +28,11 @@ class RoutingConfigSingboxCompilerTest {
 
     private fun compile(
         config: RoutingConfig,
-        active: DesktopRoutingEngineOutbound = engine,
+        active: RoutingEngineOutbound = engine,
         files: RoutingRuleSetFiles = allFiles,
         directAllowed: Boolean = true,
         probe: List<String> = emptyList(),
-        engines: Map<String, DesktopRoutingEngineOutbound> = emptyMap(),
+        engines: Map<String, RoutingEngineOutbound> = emptyMap(),
     ) = RoutingConfigSingboxCompiler.compile(
         config = config,
         activeEngine = active,
@@ -70,7 +70,7 @@ class RoutingConfigSingboxCompilerTest {
                 directDnsServerTag = "direct-dns",
             )
         }
-        val android = ru.ozero.shared.routing.RoutingConfigSingboxCompiler.compile(
+        val android = RoutingConfigSingboxCompiler.compile(
             config = config,
             activeEngine = engine,
             files = allFiles,
@@ -129,7 +129,7 @@ class RoutingConfigSingboxCompilerTest {
         )
         val config = RoutingConfig(listOf(group), privateDirect = false)
         assertThrows(IllegalArgumentException::class.java) {
-            compile(config, files = ru.ozero.shared.routing.RoutingRuleSetFiles.None)
+            compile(config, files = RoutingRuleSetFiles.None)
         }
 
         val available = compile(config)
@@ -382,7 +382,7 @@ class RoutingConfigSingboxCompilerTest {
             assertThrows(IllegalArgumentException::class.java) {
                 compile(
                     RoutingConfig(listOf(group), RoutingGroupAction.Auto, false),
-                    files = ru.ozero.shared.routing.RoutingRuleSetFiles.None,
+                    files = RoutingRuleSetFiles.None,
                 )
             }
         }
@@ -419,7 +419,7 @@ class RoutingConfigSingboxCompilerTest {
             RoutingGroupAction.Auto,
             RoutingGroupSources(processNames = listOf("org.example.app")),
         )
-        fun androidCompile(group: RoutingGroup) = ru.ozero.shared.routing.RoutingConfigSingboxCompiler.compile(
+        fun androidCompile(group: RoutingGroup) = RoutingConfigSingboxCompiler.compile(
             config = RoutingConfig(listOf(group), privateDirect = false),
             activeEngine = engine,
             fakeipServerTag = "fake",
@@ -482,7 +482,7 @@ class RoutingConfigSingboxCompilerTest {
                 false,
             )
         assertThrows(IllegalArgumentException::class.java) { compile(warp) }
-        val other = DesktopRoutingEngineOutbound("ozero-engine-abc")
+        val other = RoutingEngineOutbound("ozero-engine-abc")
         assertEquals(
             "ozero-engine-abc",
             compile(warp, engines = mapOf("warp" to other)).routeRules.getJSONObject(0).getString("outbound"),
