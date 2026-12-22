@@ -45,6 +45,7 @@ import ru.ozero.shared.routing.RoutingDnsProviderSelector
 import ru.ozero.shared.routing.RoutingDraftFailure
 import ru.ozero.shared.routing.RoutingGroupDraft
 import ru.ozero.shared.routing.RoutingGroupEditor
+import ru.ozero.shared.routing.RoutingGroupList
 import ru.ozero.shared.routing.RoutingGroupRow
 import ru.ozero.shared.routing.RoutingListField
 import ru.ozero.shared.routing.RoutingRulePreviewCard
@@ -260,14 +261,15 @@ private fun AndroidRoutingGroups(
     onRemove: (RoutingGroup) -> Unit,
 ) {
     Text("Группы правил", style = MaterialTheme.typography.titleMedium)
-    config.groups.forEachIndexed { index, group ->
+    RoutingGroupList(config.groups) { item ->
+        val group = item.group
         RoutingGroupRow(
             name = group.name,
-            priority = "Приоритет ${index + 1}",
-            summary = androidGroupSummary(group),
+            priority = "Приоритет ${item.index + 1}",
+            summary = if (item.showDetails) androidGroupSummary(group) else "",
             enabled = group.enabled,
-            canMoveUp = index > 0,
-            canMoveDown = index < config.groups.lastIndex,
+            canMoveUp = item.canMoveUp,
+            canMoveDown = item.canMoveDown,
             editable = enabled,
             canEnable = !group.sources.isEmpty(),
             onToggle = { onChange(RoutingGroupOps.setEnabled(config, group.id, it)) },

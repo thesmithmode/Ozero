@@ -50,6 +50,7 @@ import ru.ozero.shared.routing.RoutingActionSelector
 import ru.ozero.shared.routing.RoutingDnsProviderSelector
 import ru.ozero.shared.routing.RoutingGroupEditor
 import ru.ozero.shared.routing.RoutingGroupEditorTags
+import ru.ozero.shared.routing.RoutingGroupList
 import ru.ozero.shared.routing.RoutingGroupRow
 import ru.ozero.shared.routing.RoutingListField
 import ru.ozero.shared.routing.RoutingRulePreviewCard
@@ -205,11 +206,14 @@ internal fun DesktopRoutingScreen(
                     color = OzeroDesktopPalette.Text2,
                 )
             }
-            groups.forEachIndexed { index, group ->
+            RoutingGroupList(groups) { item ->
+                val group = item.group
                 GroupRow(
                     group = group,
-                    priority = index + 1,
-                    last = index == groups.lastIndex,
+                    priority = item.index + 1,
+                    canMoveUp = item.canMoveUp,
+                    canMoveDown = item.canMoveDown,
+                    showDetails = item.showDetails,
                     onToggle = { state.setEnabled(group.id, it) },
                     onMove = { state.move(group.id, it) },
                     onEdit = {
@@ -406,7 +410,9 @@ private fun ActionChips(
 private fun GroupRow(
     group: RoutingGroup,
     priority: Int,
-    last: Boolean,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    showDetails: Boolean,
     onToggle: (Boolean) -> Unit,
     onMove: (Int) -> Unit,
     onEdit: () -> Unit,
@@ -416,10 +422,10 @@ private fun GroupRow(
     RoutingGroupRow(
         name = group.name,
         priority = desktopString("desktop_route_priority", priority),
-        summary = routingGroupSummary(group, languageTag),
+        summary = if (showDetails) routingGroupSummary(group, languageTag) else "",
         enabled = group.enabled,
-        canMoveUp = priority > 1,
-        canMoveDown = !last,
+        canMoveUp = canMoveUp,
+        canMoveDown = canMoveDown,
         editable = true,
         onToggle = onToggle,
         onMove = onMove,
