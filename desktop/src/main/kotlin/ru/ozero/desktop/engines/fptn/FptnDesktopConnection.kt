@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
+import ru.ozero.desktop.vpn.linux.linuxHelperInstallHint
 import ru.ozero.desktop.vpn.routing.PlatformRouteConfigurator
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.RoutePlan
@@ -15,13 +17,13 @@ import ru.ozero.desktop.vpn.routing.DesktopLanRoutePolicy
 import ru.ozero.desktop.vpn.routing.LinuxHelperLease
 import ru.ozero.desktop.vpn.routing.LinuxRouteConfigurator
 import ru.ozero.desktop.vpn.routing.RouteInputs
-import ru.ozero.desktop.vpn.linux.linuxHelperInstallHint
 import java.io.BufferedReader
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
 import java.util.Comparator
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -79,7 +81,7 @@ class FptnDesktopConnection private constructor(
     private var operation: Operation? = null
 
     @Volatile
-    private var cancelConnectRequested = false
+    @Volatile private var cancelConnectRequested = false
 
     @Volatile
     private var state = DesktopVpnController.State.STOPPED
@@ -192,8 +194,8 @@ class FptnDesktopConnection private constructor(
                     try {
                         val active = runnerStarter?.invoke(token, server, sni, bypassLan, routingMode)
                             ?: startRunner(token, server, sni, bypassLan, routingMode)
-                        if (cancelConnectRequested) {
-                            synchronized(lock) { runner = active }
+                        val cancelled = publishStartedRunner(active)
+                        if (cancelled) {
                             try {
                                 stopRunner()
                                 attemptResult = StartAttemptResult.CANCELLED
@@ -204,10 +206,6 @@ class FptnDesktopConnection private constructor(
                                 attemptResult = StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED
                             }
                         } else {
-                            synchronized(lock) {
-                                runner = active
-                                state = DesktopVpnController.State.ACTIVE_UNVERIFIED
-                            }
                             watchUnexpectedExit(active)
                             watchLinuxTun(active)
                             attemptResult = StartAttemptResult.ACTIVE
@@ -246,9 +244,20 @@ class FptnDesktopConnection private constructor(
         if (!accepted) completion?.notStarted()
     }
 
+    private fun publishStartedRunner(active: FptnRunnerSession): Boolean = synchronized(lock) {
+        runner = active
+        if (cancelConnectRequested) {
+            true
+        } else {
+            state = DesktopVpnController.State.ACTIVE_UNVERIFIED
+            false
+        }
+    }
+
     fun cancelConnect(): Boolean = synchronized(lock) {
-        if (operation != Operation.CONNECT) return@synchronized false
+        if (operation != Operation.CONNECT || state != DesktopVpnController.State.STARTING) return@synchronized false
         cancelConnectRequested = true
+        LinuxHelperSessionBroker.cancelPendingStartsAsync(setOf("fptn-tun", "routes"))
         true
     }
 
@@ -337,6 +346,7 @@ class FptnDesktopConnection private constructor(
         // FPTN's native host API accepts only IPv4. Resolve before creating a TUN or process,
         // then pass a numeric endpoint so native startup cannot invoke system DNS pre-route.
         val serverIpv4 = resolveServerIpv4(server.host)
+        checkConnectCancellation()
         val workspace = Files.createTempDirectory("ozero-fptn-")
         var process: Process? = null
         var routeLease: AutoCloseable? = null
@@ -352,6 +362,7 @@ class FptnDesktopConnection private constructor(
                 }
                 pendingTunLease = tunLease
             }
+            checkConnectCancellation()
             val child = launchRunnerProcessForTesting?.invoke(workspace) ?: launchRunnerProcess(workspace)
             process = child
             ru.ozero.desktop.settings.DesktopEngineOutputLogger("FPTN").drain(child.errorStream)
@@ -373,6 +384,7 @@ class FptnDesktopConnection private constructor(
                 throw IllegalStateException(errorForCode(ready.optInt("code", ERROR_INTERNAL)))
             }
             val negotiatedPlan = parseRoutePlan(ready, bypassLan = bypassLan)
+            checkConnectCancellation()
             routeLease = if (routingMode == RoutingMode.EGRESS_ONLY) {
                 NO_ROUTE_LEASE
             } else {
@@ -404,11 +416,10 @@ class FptnDesktopConnection private constructor(
                 workspace,
                 egressTarget,
             )
-            runner = active
+            check(child.isAlive) { "FPTN host runner exited during route activation" }
             routeLease = null
             pendingTunLease = null
             tunLease = null
-            check(child.isAlive) { "FPTN host runner exited during route activation" }
             return active
         } catch (failure: Throwable) {
             rollbackFailedStart(failure, process, routeLease, tunLease, workspace)
@@ -427,7 +438,6 @@ class FptnDesktopConnection private constructor(
         tunLease: AutoCloseable?,
         workspace: Path,
     ): Nothing {
-        if (process != null && runner?.process === process) throw failure
         var cleanupFailure: Throwable? = null
         try {
             process?.let { stopProcess(it) }
@@ -464,6 +474,10 @@ class FptnDesktopConnection private constructor(
     }
 
     private fun hasPendingCleanup() = runner != null || pendingTunLease != null || pendingWorkspace != null
+
+    private fun checkConnectCancellation() {
+        if (cancelConnectRequested) throw CancellationException("FPTN startup cancelled")
+    }
 
     private fun stopRunner() {
         tunMonitor?.cancel(false)
@@ -558,9 +572,15 @@ class FptnDesktopConnection private constructor(
     private fun readEvent(reader: BufferedReader, process: Process): JSONObject {
         if (!process.isAlive) throw IllegalStateException("FPTN host runner exited before readiness")
         val line = try {
-            awaitFptnEvent(START_TIMEOUT_SECONDS, TimeUnit.SECONDS) {
+            awaitFptnEvent(START_TIMEOUT_SECONDS, TimeUnit.SECONDS, { cancelConnectRequested }) {
                 readBoundedFptnEvent(reader, MAX_EVENT_LENGTH)
             }
+        } catch (cancelled: CancellationException) {
+            process.destroyForcibly()
+            if (!process.waitFor(STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                throw IllegalStateException(CLEANUP_FAILED, cancelled)
+            }
+            throw cancelled
         } catch (timeout: java.util.concurrent.TimeoutException) {
             process.destroyForcibly()
             if (!process.waitFor(STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
@@ -787,17 +807,31 @@ internal fun readBoundedFptnEvent(reader: BufferedReader, maxLength: Int): Strin
     }
 }
 
-internal fun <T> awaitFptnEvent(timeout: Long, unit: TimeUnit, read: () -> T): T {
+internal fun <T> awaitFptnEvent(
+    timeout: Long,
+    unit: TimeUnit,
+    cancelled: () -> Boolean = { false },
+    read: () -> T,
+): T {
     require(timeout > 0)
     val executor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "ozero-fptn-event-reader").apply { isDaemon = true }
     }
     try {
         val future = executor.submit<T> { read() }
-        return try {
-            future.get(timeout, unit)
-        } catch (failure: java.util.concurrent.ExecutionException) {
-            throw failure.cause ?: failure
+        val started = System.nanoTime()
+        val timeoutNanos = unit.toNanos(timeout)
+        while (true) {
+            if (cancelled()) throw CancellationException("FPTN startup cancelled")
+            val remaining = timeoutNanos - (System.nanoTime() - started)
+            if (remaining <= 0) throw java.util.concurrent.TimeoutException("FPTN readiness timed out")
+            try {
+                return future.get(minOf(remaining, TimeUnit.MILLISECONDS.toNanos(100)), TimeUnit.NANOSECONDS)
+            } catch (_: java.util.concurrent.TimeoutException) {
+                // Recheck cancellation and the original deadline.
+            } catch (failure: java.util.concurrent.ExecutionException) {
+                throw failure.cause ?: failure
+            }
         }
     } catch (failure: InterruptedException) {
         Thread.currentThread().interrupt()

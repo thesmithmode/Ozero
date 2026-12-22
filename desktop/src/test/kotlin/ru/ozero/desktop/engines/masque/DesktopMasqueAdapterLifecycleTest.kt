@@ -176,6 +176,49 @@ class DesktopMasqueAdapterLifecycleTest {
     }
 
     @Test
+    fun `stubborn active process retains private files until stop is retried`() {
+        val process = FakeProcess(forceAfter = 4)
+        val adapter = adapter(runtime(process, ready = true))
+        adapter.start(PROFILE_JSON, MasqueTransport.H2, true)
+
+        val failure = assertThrows(MasqueException::class.java) { adapter.stop() }
+        assertEquals("MASQUE process did not stop", failure.message)
+        assertTrue(process.isAlive)
+        assertFalse(adapter.isReady())
+        assertTrue(Files.list(privateRoot()).use { it.findAny().isPresent })
+
+        adapter.stop()
+        assertFalse(process.isAlive)
+        assertTrue(Files.list(privateRoot()).use { it.findAny().isEmpty })
+    }
+
+    @Test
+    fun `failed startup cannot fall back while its process still owns the workspace`() {
+        val process = FakeProcess(forceAfter = 4)
+        var now = 0L
+        var launches = 0
+        val adapter = adapter(
+            runtime(
+                process,
+                ready = false,
+                nanoTime = { now },
+                sleep = { now += it * 1_000_000L },
+                onLaunch = { launches++ },
+            ),
+        )
+
+        assertThrows(MasqueException::class.java) { adapter.start(PROFILE_JSON, MasqueTransport.AUTO, false) }
+        assertEquals(1, launches)
+        assertTrue(process.isAlive)
+        assertFalse(adapter.isReady())
+        assertTrue(Files.list(privateRoot()).use { it.findAny().isPresent })
+
+        adapter.stop()
+        assertFalse(process.isAlive)
+        assertTrue(Files.list(privateRoot()).use { it.findAny().isEmpty })
+    }
+
+    @Test
     fun `desktop socks tunnel keeps IPv6 enabled for dual stack traffic`() {
         val process = FakeProcess(forceAfter = 2)
         var launchedCommand = emptyList<String>()

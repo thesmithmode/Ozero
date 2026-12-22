@@ -56,6 +56,15 @@ class FptnDesktopServerResolverMatrixTest {
     }
 
     @Test
+    fun `IPv6-only hostname cannot start the IPv4 native client`() {
+        val resolver = FptnDesktopServerResolver(
+            UpstreamBypassResolver(lookup = { _ -> arrayOf(InetAddress.getByName("2001:db8::8")) }),
+        )
+
+        assertThrows(RouteConfigurationException::class.java) { resolver.resolveIpv4("vpn.example") }
+    }
+
+    @Test
     fun `malformed host and URL endpoint forms fail before DNS lookup`() {
         var lookups = 0
         val resolver = FptnDesktopServerResolver(

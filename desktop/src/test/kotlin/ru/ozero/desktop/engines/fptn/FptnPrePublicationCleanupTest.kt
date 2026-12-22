@@ -6,7 +6,11 @@ import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -21,6 +25,7 @@ import org.junit.jupiter.api.parallel.Resources
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
+import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerClient
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
@@ -61,21 +66,21 @@ class FptnPrePublicationCleanupTest {
     }
 
     @Test
-    fun `failure after publication leaves workspace and TUN with session until stop`() {
+    fun `exit before publication immediately releases workspace and TUN`() {
         val child = ExitingHost()
         exercise(launch = { child }, interfaceExists = {
             // The target has checked the process and is now checking its TUN. Simulate an exit
-            // in the interval before the final liveness check on the published session.
+            // in the interval before the final liveness check and publication.
             child.alive = false
             true
         }) { connection, result ->
-            assertEquals(FptnDesktopConnection.StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED, result)
+            assertEquals(FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP, result)
             assertEquals(
                 "FPTN host runner exited during route activation",
                 connection.snapshot().diagnosticFailure?.message,
             )
-            assertTrue(Files.exists(workspace.resolve("fixture")))
-            assertEquals(listOf("start"), operations())
+            assertFalse(Files.exists(workspace))
+            assertEquals(listOf("start", "stop"), operations())
             assertTrue(connection.stopAndClose())
             assertFalse(Files.exists(workspace))
             assertEquals(listOf("start", "stop"), operations())
@@ -184,6 +189,10 @@ class FptnPrePublicationCleanupTest {
         val child = ExitingHost()
         exercise(launch = { child }) { connection, result ->
             assertEquals(FptnDesktopConnection.StartAttemptResult.ACTIVE, result)
+            val hostRequest = child.request()
+            assertEquals("192.0.2.1", hostRequest.getString("serverHost"))
+            assertEquals(443, hostRequest.getInt("serverPort"))
+            assertEquals("example.test", hostRequest.getString("sni"))
             val target = checkNotNull(connection.activeEgressTarget())
             val request = JSONObject(broker.requestBytes.toString(Charsets.UTF_8))
             assertEquals(request.getString("leaseId"), target.parentHelperLeaseId)
@@ -195,6 +204,33 @@ class FptnPrePublicationCleanupTest {
             assertEquals(1, child.waits)
             assertFalse(Files.exists(workspace))
             assertEquals(listOf("start", "stop"), operations())
+        }
+    }
+
+    @Test
+    fun `authentication failure can disconnect and reconnect with a fresh host and TUN`() {
+        val rejected = ExitingHost(errorCode = 3)
+        val connected = ExitingHost()
+        val children = ArrayDeque(listOf(rejected, connected))
+        exercise(launch = { children.removeFirst() }) { connection, result ->
+            assertEquals(FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP, result)
+            val failedWorkspace = workspace
+            assertFalse(Files.exists(failedWorkspace))
+            connection.disconnect()
+            runBlocking {
+                withTimeout(5_000) {
+                    connection.observedState.first {
+                        it.snapshot.state == DesktopVpnController.State.STOPPED && !it.snapshot.operationPending
+                    }
+                }
+            }
+            assertEquals(FptnDesktopConnection.StartAttemptResult.ACTIVE, attempt(connection, null))
+            assertTrue(connection.markVerified())
+            assertTrue(connection.stopAndClose())
+            assertFalse(Files.exists(workspace))
+            assertEquals(listOf("start", "stop", "start", "stop"), operations(expectedLeases = 2))
+            assertEquals(1, rejected.waits)
+            assertEquals(1, connected.waits)
         }
     }
 
@@ -238,6 +274,41 @@ class FptnPrePublicationCleanupTest {
         }
     }
 
+    @Test
+    fun `cancellation while waiting for native readiness releases the host and TUN`() {
+        val client = LinuxHelperSessionBrokerClient(launchBroker = { broker }, expectedUid = { 1000L })
+        lateinit var connection: FptnDesktopConnection
+        val events = object : InputStream() {
+            override fun read(): Int {
+                assertTrue(connection.cancelConnect())
+                CountDownLatch(1).await()
+                return -1
+            }
+        }
+        val child = ExitingHost(eventStream = events)
+        try {
+            LinuxHelperSessionBroker.installClientForPackageSmoke(client).use {
+                connection = FptnDesktopConnection(
+                    resolveServerIpv4 = { "192.0.2.1" },
+                    launchRunnerProcessForTesting = {
+                        workspace = it
+                        child
+                    },
+                )
+                connection.use {
+                    assertEquals(FptnDesktopConnection.StartAttemptResult.CANCELLED, attempt(it, null))
+                    assertFalse(child.isAlive)
+                    assertEquals(1, child.waits)
+                    assertFalse(Files.exists(workspace))
+                    assertEquals(listOf("start", "stop"), operations())
+                    assertTrue(it.stopAndClose())
+                }
+            }
+        } finally {
+            client.close()
+        }
+    }
+
     private fun verifyFailedLaunchCleanup() {
         lateinit var connection: FptnDesktopConnection
         connection = FptnDesktopConnection(
@@ -266,11 +337,11 @@ class FptnPrePublicationCleanupTest {
         }
     }
 
-    private fun operations(): List<String> {
+    private fun operations(expectedLeases: Int = 1): List<String> {
         val requests = broker.requestBytes.toString(Charsets.UTF_8).lineSequence()
             .filter(String::isNotBlank).map(::JSONObject).toList()
         assertEquals("fptn-tun", requests.first().getJSONObject("payload").getString("mode"))
-        assertEquals(1, requests.map { it.getString("leaseId") }.distinct().size)
+        assertEquals(expectedLeases, requests.map { it.getString("leaseId") }.distinct().size)
         return requests.map { it.getString("operation") }
     }
 
@@ -320,12 +391,14 @@ class FptnPrePublicationCleanupTest {
     private class ExitingHost(
         errorCode: Int? = null,
         private val waitFailures: Int = 0,
+        eventStream: InputStream? = null,
     ) : Process() {
         var waits = 0
         var alive = true
         private val control = ByteArrayOutputStream()
+        fun request(): JSONObject = JSONObject(control.toString(Charsets.UTF_8).substringBefore('\n'))
         private val exit = CompletableFuture<Process>()
-        private val events = if (errorCode != null) {
+        private val events = eventStream ?: if (errorCode != null) {
             """{"event":"ERROR","code":$errorCode}""".byteInputStream()
         } else {
             """

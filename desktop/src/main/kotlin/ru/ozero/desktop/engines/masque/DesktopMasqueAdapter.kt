@@ -67,6 +67,7 @@ class DesktopMasqueAdapter internal constructor(
 
     @Volatile
     private var active: ActiveProcess? = null
+    private val cleanup = MasqueProcessCleanup()
 
     fun availability(): MasqueAvailability {
         if (!Files.isRegularFile(binary)) return MasqueAvailability.Unavailable("usque executable not found")
@@ -82,6 +83,7 @@ class DesktopMasqueAdapter internal constructor(
     fun register(acceptedTerms: Boolean): MasqueProfile {
         require(acceptedTerms) { "Cloudflare terms must be accepted explicitly" }
         ensureAvailable()
+        cleanup.retry()
         val workspace = newWorkspace()
         val config = workspace.resolve(CONFIG_NAME)
         var child: Process? = null
@@ -92,7 +94,7 @@ class DesktopMasqueAdapter internal constructor(
             )
             child = output.process
             if (!child.waitFor(REGISTRATION_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-                stopProcess(child)
+                cleanup.stopProcess(child)
                 throw MasqueException("MASQUE registration timed out (${output.lastLine() ?: "no output"})")
             }
             if (child.exitValue() != 0) {
@@ -109,11 +111,7 @@ class DesktopMasqueAdapter internal constructor(
         } catch (e: IOException) {
             throw MasqueException("MASQUE registration could not access its private workspace", e)
         } finally {
-            try {
-                child?.let(::stopProcess)
-            } finally {
-                deleteWorkspace(workspace)
-            }
+            cleanup.clean(child, workspace)
         }
     }
 
@@ -193,6 +191,7 @@ class DesktopMasqueAdapter internal constructor(
 
     @Synchronized
     fun isReady(): Boolean {
+        if (cleanup.pending) return false
         val session = active ?: return false
         return session.process.isAlive &&
             Files.isRegularFile(session.readyMarker) &&
@@ -243,11 +242,7 @@ class DesktopMasqueAdapter internal constructor(
             throw MasqueException("MASQUE could not create its private runtime config", e)
         } finally {
             if (!keepWorkspace) {
-                try {
-                    child?.let(::stopProcess)
-                } finally {
-                    deleteWorkspace(workspace)
-                }
+                cleanup.clean(child, workspace)
             }
         }
         onFailure(output?.lastLine())
@@ -359,48 +354,17 @@ class DesktopMasqueAdapter internal constructor(
         }
     }
 
-    private fun deleteWorkspace(path: Path) {
-        if (!Files.exists(path)) return
-        try {
-            Files.walk(path).use { paths ->
-                paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
-            }
-        } catch (_: IOException) {
-            // Do not mask the original failure; the workspace is unique and cleaned before reuse.
-        }
-    }
-
     @Synchronized
     private fun stopIfProcess(process: Process) {
-        if (active?.process === process) stopLocked()
+        if (active?.process === process || cleanup.owns(process)) stopLocked()
     }
 
     private fun stopLocked() {
+        cleanup.retry()
         val session = active ?: return
-        stopProcess(session.process)
-        deleteWorkspace(session.workspace)
+        // Transfer ownership before cleanup so a retry never cleans the same workspace twice.
         active = null
-    }
-
-    private fun stopProcess(process: Process) {
-        if (!process.isAlive) return
-        runCatching { process.outputStream.close() }
-        runCatching { process.destroy() }.onFailure { runCatching { process.destroyForcibly() } }
-        var interrupted = false
-        try {
-            while (process.isAlive) {
-                try {
-                    if (!process.waitFor(STOP_GRACE_SECONDS, TimeUnit.SECONDS) && process.isAlive) {
-                        process.destroyForcibly()
-                    }
-                } catch (_: InterruptedException) {
-                    interrupted = true
-                    runCatching { process.destroyForcibly() }
-                }
-            }
-        } finally {
-            if (interrupted) Thread.currentThread().interrupt()
-        }
+        cleanup.clean(session.process, session.workspace)
     }
 
     private fun ensureAvailable() {
@@ -425,7 +389,6 @@ class DesktopMasqueAdapter internal constructor(
         private const val REGISTRATION_TIMEOUT_SECONDS = 80L
         private const val H3_STARTUP_TIMEOUT_MS = 6_000L
         private const val H2_STARTUP_TIMEOUT_MS = 20_000L
-        private const val STOP_GRACE_SECONDS = 1L
         private const val POLL_INTERVAL_MS = 100L
         private fun readyHookName(): String = if (
             System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)
@@ -589,3 +552,54 @@ private fun probeTlsThroughSocks(port: Int): Boolean =
     } catch (_: IOException) {
         false
     }
+
+/** Owns failed cleanup until both the process and its private workspace are removed. */
+private class MasqueProcessCleanup {
+    private data class Pending(val process: Process?, val workspace: Path)
+
+    private var owned: Pending? = null
+    val pending: Boolean get() = owned != null
+
+    fun owns(process: Process): Boolean = owned?.process === process
+
+    fun retry() {
+        val previous = owned ?: return
+        clean(previous.process, previous.workspace)
+    }
+
+    fun clean(process: Process?, workspace: Path) {
+        try {
+            process?.let(::stopProcess)
+            if (Files.exists(workspace)) {
+                Files.walk(workspace).use { paths ->
+                    paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
+                }
+            }
+            owned = null
+        } catch (failure: Exception) {
+            owned = Pending(process, workspace)
+            throw failure
+        }
+    }
+
+    fun stopProcess(process: Process) {
+        if (!process.isAlive) return
+        runCatching { process.outputStream.close() }
+        runCatching { process.destroy() }.onFailure { runCatching { process.destroyForcibly() } }
+        try {
+            stopAttempts(process)
+        } catch (interrupted: InterruptedException) {
+            runCatching { process.destroyForcibly() }
+            Thread.currentThread().interrupt()
+            throw IllegalStateException("MASQUE process cleanup interrupted", interrupted)
+        }
+        check(!process.isAlive) { "MASQUE process did not stop" }
+    }
+
+    private fun stopAttempts(process: Process) {
+        repeat(3) {
+            if (!process.isAlive) return
+            if (!process.waitFor(1, TimeUnit.SECONDS) && process.isAlive) process.destroyForcibly()
+        }
+    }
+}

@@ -9,7 +9,7 @@ internal class FptnDesktopServerResolver(
 ) {
     fun resolveIpv4(host: String): String {
         val routes = try {
-            upstreamResolver.resolve(listOf(host))
+            upstreamResolver.resolve(listOf(host), ipv6Enabled = false)
         } catch (failure: RouteConfigurationException) {
             throw RouteConfigurationException(
                 "Could not resolve FPTN server to a secure IPv4 upstream address",
