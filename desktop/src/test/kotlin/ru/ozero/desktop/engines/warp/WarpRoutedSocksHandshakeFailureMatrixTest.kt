@@ -226,7 +226,8 @@ class WarpRoutedSocksHandshakeFailureMatrixTest {
     }
 
     private fun verifyRevokedRequest(probe: Int, command: Byte) {
-        revokeClientLeaseOnProbe(probe).use { server ->
+        // UDP is available only without a scoped TCP connector.
+        revokeClientLeaseOnProbe(probe, scoped = command != 3.toByte()).use { server ->
             val endpoint = server.start()
             Socket(endpoint.host, endpoint.port).use { client ->
                 client.soTimeout = 2_000
@@ -241,7 +242,7 @@ class WarpRoutedSocksHandshakeFailureMatrixTest {
         }
     }
 
-    private fun revokeClientLeaseOnProbe(probe: Int): WarpRoutedSocksServer {
+    private fun revokeClientLeaseOnProbe(probe: Int, scoped: Boolean = true): WarpRoutedSocksServer {
         val owner = Thread.currentThread()
         val checks = ThreadLocal.withInitial { 0 }
         return WarpRoutedSocksServer(
@@ -254,7 +255,11 @@ class WarpRoutedSocksHandshakeFailureMatrixTest {
                     checks.get() < probe
                 }
             },
-            warpTargetSocketConnector = WarpTargetSocketConnector { _, _ -> error("Revoked flow") },
+            warpTargetSocketConnector = if (scoped) {
+                WarpTargetSocketConnector { _, _ -> error("Revoked flow") }
+            } else {
+                null
+            },
             destinationAllowed = { it.isLoopbackAddress },
         )
     }
