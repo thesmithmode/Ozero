@@ -90,7 +90,8 @@ class InstalledLinuxVpnHandoverSmokeTest {
         override fun stopped() = !active && stops != unconfirmedStopAt
         override fun currentOwner() = active && current
         override fun snapshot(): Set<DesktopVpnRouteOwner>? {
-            if (owner == null && !active && preflights >= 2 && !events.contains("start")) {
+            val awaitingStart = preflights >= 2 && !events.contains("start")
+            if (owner == null && !active && awaitingStart) {
                 emptyBeforeStart++
                 if (emptyBeforeStart == 3 && unknownBeforeStart) return null
                 if (emptyBeforeStart == 3 && replaceBeforeStart) owner = DesktopVpnRouteOwner("other0", "Other")

@@ -88,21 +88,26 @@ internal object GfVpnTrafficProbe {
     private fun validDns(text: String): Boolean = try {
         val json = JSONObject(text)
         val answers = json.optJSONArray("Answer")
-        json.optInt("Status", -1) == 0 && answers != null && (0 until answers.length()).any { index ->
-            val answer = answers.optJSONObject(index)
-            answer != null && answer.optInt("type") == 1 &&
-                answer.optString("name").equals("example.com.", ignoreCase = true) &&
-                DesktopInternetVerifier.isGlobalAddress(answer.optString("data"))
-        }
+        val validStatus = json.optInt("Status", -1) == 0
+        val validAnswer = answers?.let {
+            (0 until it.length()).any { index -> validDnsAnswer(it.optJSONObject(index)) }
+        } ?: false
+        validStatus && validAnswer
     } catch (_: org.json.JSONException) {
         false
     }
 
+    private fun validDnsAnswer(answer: JSONObject?): Boolean {
+        if (answer == null || answer.optInt("type") != 1) return false
+        val name = answer.optString("name")
+        return name.equals("example.com.", ignoreCase = true) &&
+            DesktopInternetVerifier.isGlobalAddress(answer.optString("data"))
+    }
+
     private fun numericAddress(host: String): InetAddress? {
         val parts = host.split('.')
-        if (parts.size != 4 || parts.any { it.isEmpty() || it.length > 3 || it.any { char -> char !in '0'..'9' } }) {
-            return null
-        }
+        if (parts.size != 4) return null
+        if (parts.any { it.isEmpty() || it.length > 3 || it.any { char -> char !in '0'..'9' } }) return null
         val octets = parts.map { it.toIntOrNull()?.takeIf { value -> value in 0..255 } ?: return null }
         return InetAddress.getByAddress(octets.map(Int::toByte).toByteArray())
     }

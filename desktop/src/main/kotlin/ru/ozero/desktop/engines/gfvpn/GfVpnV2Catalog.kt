@@ -55,7 +55,8 @@ class GfVpnV2Catalog(
     fun engineConfig(settings: GfVpnV2Settings): String? {
         val nodes = nodes(settings).filter { it.link.isNotEmpty() }
         val countries = nodes.mapNotNull { node -> node.countryCode?.let { node.key to it } }.toMap()
-        return if (nodes.isEmpty()) null else GfVpnV2Engine.configJson(nodes.map(GfVpnNode::link), settings.selection, countries)
+        if (nodes.isEmpty()) return null
+        return GfVpnV2Engine.configJson(nodes.map(GfVpnNode::link), settings.selection, countries)
     }
 
     /** Servers whose traffic must bypass the policy TUN so the runtime can reach them directly. */

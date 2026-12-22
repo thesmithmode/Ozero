@@ -55,26 +55,30 @@ class DesktopWarpLinuxSocksRouteTest {
         ).use { server ->
             val endpoint = server.start()
             listOf(ipv6, ipv4).forEach { address ->
-                Socket(endpoint.host, endpoint.port).use { client ->
-                    client.soTimeout = 3_000
-                    val input = DataInputStream(client.getInputStream())
-                    val output = client.getOutputStream()
-                    output.write(byteArrayOf(5, 1, 2))
-                    assertEquals(5, input.readUnsignedByte())
-                    assertEquals(2, input.readUnsignedByte())
-                    val user = endpoint.username.toByteArray(Charsets.US_ASCII)
-                    val password = endpoint.password.toByteArray(Charsets.US_ASCII)
-                    val auth = byteArrayOf(1, user.size.toByte()) + user +
-                        byteArrayOf(password.size.toByte()) + password
-                    output.write(auth)
-                    assertEquals(1, input.readUnsignedByte())
-                    assertEquals(0, input.readUnsignedByte())
-                    val type: Byte = if (address == ipv4) 1 else 4
-                    output.write(byteArrayOf(5, 1, 0, type) + address.address + byteArrayOf(1, -69))
-                    input.readNBytes(10)
-                }
+                exchangeRequest(endpoint, address)
             }
             assertEquals(listOf(ipv4), attempted.toList())
+        }
+    }
+
+    private fun exchangeRequest(endpoint: WarpRoutedSocksEndpoint, address: InetAddress) {
+        Socket(endpoint.host, endpoint.port).use { client ->
+            client.soTimeout = 3_000
+            val input = DataInputStream(client.getInputStream())
+            val output = client.getOutputStream()
+            output.write(byteArrayOf(5, 1, 2))
+            assertEquals(5, input.readUnsignedByte())
+            assertEquals(2, input.readUnsignedByte())
+            val user = endpoint.username.toByteArray(Charsets.US_ASCII)
+            val password = endpoint.password.toByteArray(Charsets.US_ASCII)
+            val auth = byteArrayOf(1, user.size.toByte()) + user +
+                byteArrayOf(password.size.toByte()) + password
+            output.write(auth)
+            assertEquals(1, input.readUnsignedByte())
+            assertEquals(0, input.readUnsignedByte())
+            val type: Byte = if (address.address.size == 4) 1 else 4
+            output.write(byteArrayOf(5, 1, 0, type) + address.address + byteArrayOf(1, -69))
+            input.readNBytes(10)
         }
     }
 }

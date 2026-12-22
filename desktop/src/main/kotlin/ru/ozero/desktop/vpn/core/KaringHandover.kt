@@ -287,8 +287,7 @@ internal class KaringHandover(
         validateBeforeHandover: () -> String? = { null },
         start: suspend () -> DesktopEngineStartOutcome,
     ): DesktopEngineStartOutcome {
-        if (owner.get() != null) return DesktopEngineStartOutcome.Rejected
-        if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
+        startGuard(isCancelled)?.let { return it }
         val preflight = preparePreflight(consent, systemVpn, isCancelled)
         val initial = preflight ?: run {
             onStarting()
@@ -296,11 +295,7 @@ internal class KaringHandover(
             start()
         }
         val failure = initial as? DesktopEngineStartOutcome.Failed ?: return initial
-        val canHandover = consent && systemVpn && failure.cleanupComplete
-        if (!canHandover || failure.errorCode != "ROUTE_CONFLICT") return initial
-        if (!isKaringOwner(failure.conflictOwner) || failure.conflictInterface == null) {
-            return initial
-        }
+        if (!canHandover(failure, consent, systemVpn)) return initial
         if (!onWaiting() || isCancelled()) return DesktopEngineStartOutcome.Cancelled
         validateBeforeHandover()?.let { return DesktopEngineStartOutcome.Failed(true, it) }
         if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
@@ -308,6 +303,22 @@ internal class KaringHandover(
         // before sending the disconnect to the scheme handler.
         return validateConflict(failure)
             ?: performHandover(failure, isCancelled, onRestoreFailed, onStarting, onHandoverReleased, start)
+    }
+
+    private fun startGuard(isCancelled: () -> Boolean): DesktopEngineStartOutcome? = when {
+        owner.get() != null -> DesktopEngineStartOutcome.Rejected
+        isCancelled() -> DesktopEngineStartOutcome.Cancelled
+        else -> null
+    }
+
+    private fun canHandover(
+        failure: DesktopEngineStartOutcome.Failed,
+        consent: Boolean,
+        systemVpn: Boolean,
+    ): Boolean {
+        if (!consent || !systemVpn || !failure.cleanupComplete) return false
+        if (failure.errorCode != "ROUTE_CONFLICT") return false
+        return isKaringOwner(failure.conflictOwner) && failure.conflictInterface != null
     }
 
     private suspend fun preparePreflight(

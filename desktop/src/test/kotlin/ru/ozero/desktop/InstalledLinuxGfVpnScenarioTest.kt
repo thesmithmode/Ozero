@@ -9,8 +9,16 @@ import org.junit.jupiter.api.Test
 
 class InstalledLinuxGfVpnScenarioTest {
     private enum class Fault {
-        NONE, PEER_START, ENGINE_START, WRONG_MARKER, MISSING_HIT, DIRECT_BYPASS,
-        LEAK_THEN_FAIL, RESTART, RECOVERY, ENGINE_STOP,
+        NONE,
+        PEER_START,
+        ENGINE_START,
+        WRONG_MARKER,
+        MISSING_HIT,
+        DIRECT_BYPASS,
+        LEAK_THEN_FAIL,
+        RESTART,
+        RECOVERY,
+        ENGINE_STOP,
     }
 
     private class Ports(private val fault: Fault = Fault.NONE) : InstalledLinuxGfVpnPorts {
