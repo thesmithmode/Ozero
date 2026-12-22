@@ -4,6 +4,8 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
@@ -21,6 +23,66 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
 internal class MasterDnsDesktopAdapterLifecycleTest : MasterDnsReadinessContract() {
+    @Test
+    fun `numeric readiness targets use SOCKS address types without proxy DNS`() {
+        val targets = mapOf(
+            "192.0.2.1" to (byteArrayOf(1, 192.toByte(), 0, 2, 1)),
+            "2001:db8::1" to (byteArrayOf(4) + InetAddress.getByName("2001:db8::1").address),
+        )
+        targets.forEach { (host, address) ->
+            ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+                server.soTimeout = 5_000
+                val responder = CompletableFuture.runAsync {
+                    server.accept().use { socket ->
+                        socket.soTimeout = 5_000
+                        val input = socket.getInputStream()
+                        val output = socket.getOutputStream()
+                        assertTrue(input.readNBytes(3).contentEquals(byteArrayOf(5, 1, 0)))
+                        output.write(byteArrayOf(5, 0))
+                        val request = byteArrayOf(5, 1, 0) + address + byteArrayOf(1, -69)
+                        assertTrue(input.readNBytes(request.size).contentEquals(request))
+                        output.write(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 80))
+                    }
+                }
+                val child = FakeProcess(true)
+                MasterDnsDesktopAdapter(
+                    executable = prepareExecutable(),
+                    privateWorkRoot = directory.resolve("sessions"),
+                    readinessHost = host,
+                    processLauncher = { _, _, _, _ -> child },
+                    engineLog = { _, _, _ -> },
+                ).use { adapter ->
+                    assertTrue(adapter.start(config().copy(socksPort = server.localPort)) is MasterDnsDesktopState.Running)
+                }
+                responder.get(5, TimeUnit.SECONDS)
+                assertFalse(child.isAlive)
+            }
+        }
+    }
+
+    @Test
+    fun `failed force stop keeps workspace and retries ownership before restart`() {
+        val root = directory.resolve("sessions")
+        val child = object : FakeProcess(false) {
+            private var attempts = 0
+            override fun destroyForcibly(): Process {
+                if (++attempts == 1) return this
+                return super.destroyForcibly()
+            }
+        }
+        val adapter = createAdapter(
+            root,
+            processLauncher = { _, _, _, _ -> child },
+            readinessProbe = { _, _, _, _, _ -> true },
+        )
+        assertTrue(adapter.start(config()) is MasterDnsDesktopState.Running)
+        assertThrows(IllegalStateException::class.java) { adapter.stop() }
+        assertTrue(child.isAlive)
+        assertTrue(Files.list(root).use { it.findAny().isPresent })
+        adapter.stop()
+        assertFalse(child.isAlive)
+        assertTrue(Files.list(root).use { it.findAny().isEmpty })
+    }
     @Test
     fun `oversized SOCKS target fails readiness without publishing a session`() {
         val root = directory.resolve("sessions")

@@ -25,6 +25,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
     private var connectController = connectController
     private var networkSpaceHandle = bootstrap.networkSpaceHandle
     private var managerHandle = bootstrap.managerHandle
+    private val nativeClosedHandles = mutableSetOf<Long>()
     private var routeLease: AutoCloseable? = routeLease
     private val exit = CompletableFuture<Throwable>()
     private val monitor = Thread(::monitorSession, "ozero-urnetwork-session-monitor").apply {
@@ -40,6 +41,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
             packetBridge.isHealthy() &&
             hasConnectedProvider(nativeApi, connectController)
 
+    @Synchronized
     override fun close() {
         if (closed.get()) return
         running.set(false)
@@ -122,14 +124,20 @@ internal class UrnetworkDesktopSdkSession private constructor(
         exit.complete(error)
     }
 
-    private fun closeDevice(handle: Long): Result<Unit> = runCatching {
-        nativeApi.urnet_device_close(handle)
-        check(nativeApi.urnet_release(handle) != 0.toByte()) { "URnetwork device handle release failed" }
-    }
+    private fun closeDevice(handle: Long): Result<Unit> =
+        closeNative(handle, nativeApi::urnet_device_close, "URnetwork device handle release failed")
 
-    private fun closeNative(handle: Long, close: (Long) -> Unit): Result<Unit> = runCatching {
-        close(handle)
-        check(nativeApi.urnet_release(handle) != 0.toByte()) { "URnetwork SDK handle release failed" }
+    private fun closeNative(
+        handle: Long,
+        close: (Long) -> Unit,
+        releaseError: String = "URnetwork SDK handle release failed",
+    ): Result<Unit> = runCatching {
+        if (handle !in nativeClosedHandles) {
+            close(handle)
+            nativeClosedHandles += handle
+        }
+        check(nativeApi.urnet_release(handle) != 0.toByte()) { releaseError }
+        nativeClosedHandles -= handle
     }
 
     companion object {
@@ -204,34 +212,38 @@ internal class UrnetworkDesktopSdkSession private constructor(
                 }
                 throw IllegalStateException("URnetwork did not establish an authenticated connection")
             } catch (failure: Throwable) {
-                if (bridge == null) {
-                    runCatching { tunnel.close() }.onFailure(failure::addSuppressed)
-                } else {
-                    runCatching { bridge?.close() }.onFailure(failure::addSuppressed)
-                }
-                if (controller != 0L) {
-                    runCatching { api.urnet_connect_view_controller_disconnect(controller) }
-                    runCatching {
-                        api.urnet_connect_view_controller_close(controller)
-                        api.urnet_release(controller)
-                    }
-                }
-                if (device != 0L) {
-                    runCatching {
-                        api.urnet_device_close(device)
-                        api.urnet_release(device)
-                    }
-                }
-                runCatching {
-                    api.urnet_network_space_close(bootstrap.networkSpaceHandle)
-                    api.urnet_release(bootstrap.networkSpaceHandle)
-                }
-                runCatching {
-                    api.urnet_network_space_manager_close(bootstrap.managerHandle)
-                    api.urnet_release(bootstrap.managerHandle)
+                val cleanup = startupCleanup(api, bootstrap, bridge, controller, device)
+                try {
+                    cleanup.close()
+                } catch (cleanupFailure: Throwable) {
+                    failure.addSuppressed(cleanupFailure)
+                    throw UrnetworkStartupCleanupException(failure, cleanup)
                 }
                 throw failure
             }
+        }
+
+        private fun startupCleanup(
+            api: UrnetworkNativeApi,
+            bootstrap: UrnetworkDesktopAuthBootstrapper.BootstrapResult,
+            bridge: UrnetworkPacketTunnelBridge?,
+            controller: Long,
+            device: Long,
+        ): AutoCloseable {
+            val resources = mutableListOf<AutoCloseable>()
+            if (bridge != null) resources += bridge
+            if (controller != 0L) {
+                resources += AutoCloseable { api.urnet_connect_view_controller_disconnect(controller) }
+                resources += NativeStartupHandle(api, controller, api::urnet_connect_view_controller_close)
+            }
+            if (device != 0L) resources += NativeStartupHandle(api, device, api::urnet_device_close)
+            resources += AutoCloseable {
+                api.urnet_network_space_manager_set_active_network_space(bootstrap.managerHandle, 0L)
+            }
+            resources += NativeStartupHandle(api, bootstrap.networkSpaceHandle, api::urnet_network_space_close)
+            resources += NativeStartupHandle(api, bootstrap.managerHandle, api::urnet_network_space_manager_close)
+            resources += AutoCloseable { api.urnet_free_memory() }
+            return SequentialStartupCleanup(resources)
         }
 
         private fun hasConnectedProvider(
@@ -250,6 +262,36 @@ internal class UrnetworkDesktopSdkSession private constructor(
         private const val DEVICE_DESCRIPTION = "Ozero Desktop"
         private const val DEVICE_SPEC = "desktop-x86_64"
         private const val START_POLL_INTERVAL_MILLIS = 100L
+    }
+}
+
+/** Native close and release are separate operations and may need separate retries. */
+private class NativeStartupHandle(
+    private val api: UrnetworkNativeApi,
+    private val handle: Long,
+    private val closeHandle: (Long) -> Unit,
+) : AutoCloseable {
+    private var closed = false
+
+    override fun close() {
+        if (!closed) {
+            closeHandle(handle)
+            closed = true
+        }
+        check(api.urnet_release(handle) != 0.toByte()) { "URnetwork SDK handle release failed" }
+    }
+}
+
+/** Stop at the first failure so dependent native resources remain valid for a retry. */
+internal class SequentialStartupCleanup(resources: List<AutoCloseable>) : AutoCloseable {
+    private val pending = ArrayDeque(resources)
+
+    @Synchronized
+    override fun close() {
+        while (pending.isNotEmpty()) {
+            pending.first().close()
+            pending.removeFirst()
+        }
     }
 }
 

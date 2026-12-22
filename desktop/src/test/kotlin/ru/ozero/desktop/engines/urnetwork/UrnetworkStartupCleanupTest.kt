@@ -49,6 +49,20 @@ class UrnetworkStartupCleanupTest {
     }
 
     @Test
+    fun `managed tunnel retries directory cleanup without closing the device twice`() {
+        val device = RecordingTunnel()
+        var cleanupCalls = 0
+        val tunnel = ManagedUrnetworkTunnel(device) {
+            if (++cleanupCalls == 1) throw IOException("directory busy")
+        }
+        assertThrows(IOException::class.java) { tunnel.close() }
+        tunnel.close()
+        tunnel.close()
+        assertEquals(1, device.closeCalls)
+        assertEquals(2, cleanupCalls)
+    }
+
+    @Test
     fun `retryable startup cleanup attempts every resource and retries only failed resources`() {
         val events = mutableListOf<String>()
         var firstAttempts = 0

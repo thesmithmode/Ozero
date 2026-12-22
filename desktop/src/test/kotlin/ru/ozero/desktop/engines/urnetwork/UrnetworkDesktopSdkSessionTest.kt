@@ -17,6 +17,24 @@ import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 
 class UrnetworkDesktopSdkSessionTest {
     @Test
+    fun `release retry does not close an already closed native handle again`() {
+        val calls = mutableListOf<String>()
+        var fail = true
+        val api = nativeApi(calls) { name, args ->
+            if (name == "urnet_release" && args.first() == 4L && fail) 0.toByte() else null
+        }
+        val bridge = UrnetworkPacketTunnelBridge(TestTunnel(), TestPacketPort())
+        val session = newSession(api, bootstrap(), bridge, calls, bridge.start())
+        assertThrows(IllegalStateException::class.java) { session.close() }
+        fail = false
+        session.close()
+        assertEquals(1, calls.count { it == "urnet_connect_view_controller_close" })
+        assertEquals(1, calls.count { it == "urnet_device_close" })
+        assertEquals(1, calls.count { it == "urnet_network_space_close" })
+        assertEquals(1, calls.count { it == "urnet_network_space_manager_close" })
+    }
+
+    @Test
     fun `ready session closes native handles before releasing route lease and is idempotent`() {
         val calls = mutableListOf<String>()
         val api = nativeApi(calls)

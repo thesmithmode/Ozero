@@ -27,8 +27,13 @@ class OperaDesktopEngine internal constructor(
         this(binary, workingRoot, startupTimeoutMs, OperaDesktopRuntime.system())
 
     override val id: String = "OPERA"
+    private var activeProcess: Process? = null
+    private var pendingCleanup: OwnedRuntime? = null
 
+    @Synchronized
     override fun start(configJson: String): ProxyEngineSession {
+        pendingCleanup?.let(::cleanOwned)
+        check(activeProcess == null) { "Previous Opera runtime is still owned" }
         val config = OperaDesktopConfig.parse(configJson)
         check(Files.isRegularFile(binary)) { "Opera desktop binary is missing: $binary" }
         if (!runtime.isWindows() && !Files.isExecutable(binary)) {
@@ -53,26 +58,40 @@ class OperaDesktopEngine internal constructor(
             process = launched
             DesktopEngineOutputLogger(id).drain(launched.inputStream)
             awaitSocksReady(launched, port)
+            activeProcess = launched
             return ProxyEngineSession(
                 "127.0.0.1",
                 port,
                 onExit = launched.onExit().thenApply { it.exitValue() },
             ) {
-                try {
-                    runtime.stopProcess(launched)
-                } finally {
-                    cleanup(serverCsv, workDir)
+                synchronized(this) {
+                    if (activeProcess === launched || pendingCleanup?.process === launched) {
+                        cleanOwned(OwnedRuntime(launched, serverCsv, workDir))
+                    }
                 }
             }
         } catch (error: Exception) {
-            try {
-                process?.let { runtime.stopProcess(it) }
-            } finally {
-                cleanup(serverCsv, workDir)
-            }
+            runCatching { cleanOwned(OwnedRuntime(process, serverCsv, workDir)) }.onFailure(error::addSuppressed)
+            if (error is InterruptedException) Thread.currentThread().interrupt()
             throw IllegalStateException("Opera desktop process failed to become ready", error)
         }
     }
+
+    private fun cleanOwned(owned: OwnedRuntime) {
+        try {
+            owned.process?.let(runtime.stopProcess)
+            check(owned.process?.isAlive != true) { "Opera process did not stop" }
+            cleanup(owned.serverCsv, owned.workDir)
+            pendingCleanup = null
+            if (activeProcess === owned.process) activeProcess = null
+        } catch (failure: Exception) {
+            pendingCleanup = owned
+            if (failure is InterruptedException) Thread.currentThread().interrupt()
+            throw IllegalStateException("Opera runtime cleanup is incomplete", failure)
+        }
+    }
+
+    private data class OwnedRuntime(val process: Process?, val serverCsv: Path?, val workDir: Path)
 
     private fun buildCommand(config: OperaDesktopConfig, port: Int, serverCsv: Path?): List<String> {
         val selection = if (serverCsv != null) OperaDesktopSelection.FIRST else config.selection

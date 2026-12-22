@@ -130,6 +130,26 @@ class GfVpnDesktopEngineProcessTest {
     }
 
     @Test
+    fun `reconnect owns a fresh runtime and stale close cannot clear its upstreams`() {
+        val engine = GfVpnDesktopEngine(runtime("ready"), workingRoot(), 20_000, 3_000)
+        val first = engine.start(config)
+        try {
+            assertThrows(IllegalStateException::class.java) { engine.start(config) }
+        } finally {
+            first.close()
+        }
+        val second = engine.start(config)
+        try {
+            first.close()
+            assertEquals(listOf("203.0.113.10", "edge.gfvpn.test"), engine.upstreamHosts())
+            assertTrue(GfVpnDesktopEngine.probeAuthenticatedSocks(second.port, checkNotNull(second.socksCredentials)))
+        } finally {
+            second.close()
+        }
+        assertWorkingRootEmpty()
+    }
+
+    @Test
     fun `default listener ignores events`() {
         GfVpnDesktopEngine(runtime("ready"), workingRoot()).start(config).close()
         GfVpnDesktopRuntimeListener.NONE.onCaptcha("http://127.0.0.1/")

@@ -72,8 +72,12 @@ class MasterDnsDesktopAdapter(
             recordLogFile(logFile)
             recordProcessTail()
             process = null
-            cleanupFiles()
             currentState = MasterDnsDesktopState.Failed("MasterDNS exited after readiness (exit=$exitCode)")
+            try {
+                cleanupFiles()
+            } catch (_: IOException) {
+                currentState = MasterDnsDesktopState.Failed("MasterDNS private workspace cleanup is incomplete")
+            }
         }
         return currentState
     }
@@ -227,8 +231,7 @@ class MasterDnsDesktopAdapter(
             }
             return MasterDnsStartPreparation.Ready(child, logFile)
         } catch (e: Exception) {
-            stopProcess()
-            cleanupFiles()
+            stopLocked()
             return MasterDnsStartPreparation.Complete(fail("Cannot start MasterDNS subprocess: ${e.message}"))
         }
     }
@@ -251,13 +254,16 @@ class MasterDnsDesktopAdapter(
             if (startupState != null) return startupState
             if (!child.isAlive) return handleExitedChild(config, child, logFile, generation)
             if (readinessProbe("127.0.0.1", config.socksPort, readinessHost, readinessPort, connectTimeoutMillis)) {
-                return synchronized(this) {
+                val published = synchronized(this) {
                     if (!ownsChild(generation, child)) {
                         MasterDnsDesktopState.Idle
+                    } else if (!child.isAlive) {
+                        null
                     } else {
                         MasterDnsDesktopState.Running(config.socksPort, logFile).also { currentState = it }
                     }
                 }
+                return published ?: handleExitedChild(config, child, logFile, generation)
             }
             try {
                 waitForStartup(250)
@@ -277,10 +283,7 @@ class MasterDnsDesktopAdapter(
             if (!ownsChild(generation, child)) {
                 return@synchronized MasterDnsDesktopState.Idle
             }
-            recordLogFile(logFile)
-            stopProcess()
-            recordProcessTail()
-            cleanupFiles()
+            stopLocked()
             fail("MasterDNS SOCKS readiness timed out")
         }
     }
@@ -311,7 +314,11 @@ class MasterDnsDesktopAdapter(
         recordLogFile(logFile)
         val outputTail = recordProcessTail()
         process = null
-        cleanupFiles()
+        try {
+            cleanupFiles()
+        } catch (_: IOException) {
+            return@synchronized fail("MasterDNS private workspace cleanup is incomplete")
+        }
         val failure = if (isAddressInUse(outputTail, config.socksPort)) {
             PORT_IN_USE_FAILURE
         } else {
@@ -324,33 +331,46 @@ class MasterDnsDesktopAdapter(
         val logFile = (currentState as? MasterDnsDesktopState.Running)?.logFile
             ?: runDirectory?.resolve("masterdns.log")
         logFile?.let(::recordLogFile)
-        stopProcess()
-        recordProcessTail()
-        cleanupFiles()
-        currentState = MasterDnsDesktopState.Idle
+        try {
+            stopProcess()
+            recordProcessTail()
+            cleanupFiles()
+            currentState = MasterDnsDesktopState.Idle
+        } catch (failure: Exception) {
+            currentState = MasterDnsDesktopState.Failed("MasterDNS cleanup is incomplete")
+            throw IllegalStateException("MasterDNS cleanup is incomplete", failure)
+        }
     }
 
     private fun stopProcess() {
-        val child = process
-        process = null
-        if (child != null && child.isAlive) {
+        val child = process ?: return
+        if (child.isAlive) {
             runCatching { child.destroy() }
-            val stopped = runCatching { child.waitFor(750, TimeUnit.MILLISECONDS) }.getOrDefault(false)
-            if (!stopped && child.isAlive) {
+            try {
+                if (!child.waitFor(750, TimeUnit.MILLISECONDS) && child.isAlive) {
+                    child.destroyForcibly()
+                    check(child.waitFor(2_000, TimeUnit.MILLISECONDS) || !child.isAlive) {
+                        "MasterDNS process did not stop"
+                    }
+                }
+            } catch (interrupted: InterruptedException) {
                 runCatching { child.destroyForcibly() }
-                runCatching { child.waitFor(2_000, TimeUnit.MILLISECONDS) }
+                Thread.currentThread().interrupt()
+                throw IllegalStateException("MasterDNS process cleanup interrupted", interrupted)
             }
         }
+        check(!child.isAlive) { "MasterDNS process did not stop" }
+        process = null
     }
 
     private fun cleanupFiles() {
         val dir = runDirectory ?: return
-        runDirectory = null
-        runCatching {
+        if (Files.exists(dir)) {
             Files.walk(dir).use { paths ->
                 paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
             }
         }
+        runDirectory = null
     }
 
     private fun recordLogFile(logFile: Path) {
@@ -632,8 +652,7 @@ private fun socksConnectProbe(
     targetPort: Int,
     timeoutMillis: Int,
 ): Boolean = runCatching {
-    val hostBytes = targetHost.toByteArray(Charsets.US_ASCII)
-    require(hostBytes.size <= 255)
+    val address = socksTargetAddress(targetHost)
     Socket().use { socket ->
         socket.soTimeout = timeoutMillis
         socket.connect(InetSocketAddress(host, port), timeoutMillis)
@@ -642,8 +661,8 @@ private fun socksConnectProbe(
         output.write(byteArrayOf(0x05, 0x01, 0x00))
         output.flush()
         if (input.read() != 0x05 || input.read() != 0x00) return false
-        output.write(byteArrayOf(0x05, 0x01, 0x00, 0x03, hostBytes.size.toByte()))
-        output.write(hostBytes)
+        output.write(byteArrayOf(0x05, 0x01, 0x00))
+        output.write(address)
         output.write(byteArrayOf((targetPort ushr 8).toByte(), targetPort.toByte()))
         output.flush()
         if (input.read() != 0x05 || input.read() != 0x00) return false
@@ -658,3 +677,26 @@ private fun socksConnectProbe(
         true
     }
 }.getOrDefault(false)
+
+/** Encode numeric targets directly so the proxy does not resolve IP literals as domain names. */
+private fun socksTargetAddress(host: String): ByteArray {
+    if (':' in host) {
+        require('%' !in host) { "Scoped IPv6 targets are unsupported" }
+        val literal = host.removePrefix("[").removeSuffix("]")
+        val bytes = InetAddress.getByName(literal).address
+        require(bytes.size == 16) { "Invalid IPv6 target" }
+        return byteArrayOf(0x04) + bytes
+    }
+    if (host.all { it.isDigit() || it == '.' }) {
+        val parts = host.split('.')
+        require(parts.size == 4 && parts.all { it.isNotEmpty() && it.length <= 3 && it.toInt() in 0..255 }) {
+            "Invalid IPv4 target"
+        }
+        return byteArrayOf(0x01) + parts.map { it.toInt().toByte() }.toByteArray()
+    }
+    require(host.isNotEmpty() && host.length <= 255 && host.all { it.code in 1..127 }) {
+        "Invalid SOCKS domain target"
+    }
+    val bytes = host.toByteArray(Charsets.US_ASCII)
+    return byteArrayOf(0x03, bytes.size.toByte()) + bytes
+}

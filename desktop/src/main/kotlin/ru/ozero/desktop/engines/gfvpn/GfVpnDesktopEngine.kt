@@ -56,6 +56,8 @@ class GfVpnDesktopEngine(
 
     @Volatile
     private var lastUpstreamHosts: List<String> = emptyList()
+    private var pendingCleanup: Pair<Process?, Path>? = null
+    private var activeProcess: Process? = null
 
     init {
         require(startupTimeoutMs in 1..MAX_TIMEOUT_MS) { "Invalid gfVPN startup timeout" }
@@ -65,7 +67,10 @@ class GfVpnDesktopEngine(
     /** Upstream server hosts reported by the runtime in its last ready event; they must bypass the tunnel. */
     fun upstreamHosts(): List<String> = lastUpstreamHosts
 
+    @Synchronized
     override fun start(configJson: String): ProxyEngineSession {
+        pendingCleanup?.let { (process, directory) -> cleanOwned(process, directory) }
+        check(activeProcess == null) { "Previous gfVPN runtime is still owned" }
         val config = parseConfig(configJson)
         check(Files.isRegularFile(binary) && Files.isExecutable(binary)) {
             "gfVPN desktop runtime is missing or not executable"
@@ -97,7 +102,10 @@ class GfVpnDesktopEngine(
             }
             writeRequest(launched.outputStream, request)
             val hosts = awaitReady(ready)
-            check(probeAuthenticatedSocks(port, credentials)) { "gfVPN SOCKS5 listener rejected authentication" }
+            check(probeAuthenticatedSocks(port, credentials) && launched.isAlive) {
+                "gfVPN SOCKS5 listener rejected authentication or runtime exited"
+            }
+            activeProcess = launched
             lastUpstreamHosts = hosts
             return ProxyEngineSession(
                 GfVpnDesktopRuntimeContract.LOOPBACK,
@@ -105,28 +113,39 @@ class GfVpnDesktopEngine(
                 onExit = launched.onExit().thenApply { it.exitValue() },
                 socksCredentials = credentials,
             ) {
-                try {
-                    stopProcess(launched)
-                } finally {
-                    lastUpstreamHosts = emptyList()
-                    deleteTree(workDir)
+                synchronized(this) {
+                    if (activeProcess === launched || pendingCleanup?.first === launched) {
+                        cleanOwned(launched, workDir)
+                    }
                 }
             }
         } catch (interrupted: InterruptedException) {
-            abortStart(process, workDir)
-            Thread.currentThread().interrupt()
+            try {
+                cleanOwned(process, workDir)
+            } finally {
+                Thread.currentThread().interrupt()
+            }
             throw IllegalStateException("Interrupted while starting gfVPN runtime", interrupted)
         } catch (failure: Exception) {
-            abortStart(process, workDir)
+            runCatching { cleanOwned(process, workDir) }.onFailure(failure::addSuppressed)
             throw IllegalStateException(failure.message, failure)
         }
     }
 
-    private fun abortStart(process: Process?, workDir: Path) {
+    /** Retain the process and its private files until cleanup succeeds. */
+    private fun cleanOwned(process: Process?, workDir: Path) {
         try {
             process?.let(::stopProcess)
-        } finally {
-            deleteTree(workDir)
+            if (Files.exists(workDir)) deleteTree(workDir)
+            pendingCleanup = null
+            if (activeProcess === process) {
+                activeProcess = null
+                lastUpstreamHosts = emptyList()
+            }
+        } catch (failure: Exception) {
+            pendingCleanup = process to workDir
+            if (failure is InterruptedException) Thread.currentThread().interrupt()
+            throw IllegalStateException("gfVPN runtime cleanup is incomplete", failure)
         }
     }
 
@@ -185,6 +204,7 @@ class GfVpnDesktopEngine(
         if (process.waitFor(shutdownTimeoutMs, TimeUnit.MILLISECONDS)) return
         // SIGKILL cannot be ignored; wait so the session reports exit only after the process is gone.
         process.destroyForcibly().waitFor(FORCE_STOP_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        check(!process.isAlive) { "gfVPN runtime did not stop" }
     }
 
     private fun parseConfig(source: String): GfVpnDesktopConfig {

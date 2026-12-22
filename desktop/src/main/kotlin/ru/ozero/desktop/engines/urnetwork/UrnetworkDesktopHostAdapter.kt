@@ -61,7 +61,11 @@ internal class UrnetworkDesktopHostAdapter(
             val pendingRoutes = routeLease ?: (failure as? RouteConfigurationException)?.pendingCleanup
             val routeAndTunCleanup = pendingRoutes?.let { CompositeRouteLease(it, tunLease) } ?: tunLease
             val priorCleanup = (failure as? UrnetworkStartupCleanupException)?.pendingCleanup
-            val cleanup = RetryableUrnetworkStartupCleanup(listOfNotNull(tunnel, priorCleanup, routeAndTunCleanup))
+            val cleanup = if (priorCleanup == null) {
+                RetryableUrnetworkStartupCleanup(listOfNotNull(tunnel, routeAndTunCleanup))
+            } else {
+                SequentialStartupCleanup(listOfNotNull(priorCleanup, tunnel, routeAndTunCleanup))
+            }
             try {
                 cleanup.close()
             } catch (cleanupFailure: Throwable) {
@@ -482,14 +486,23 @@ internal class ManagedUrnetworkTunnel(
     private val tunnel: PacketTunnelDevice,
     private val cleanup: () -> Unit = {},
 ) : PacketTunnelDevice {
+    private var tunnelClosed = false
+    private var cleanupComplete = false
     override val name: String get() = tunnel.name
     override fun readPacket(): ByteArray? = tunnel.readPacket()
     override fun writePacket(packet: ByteArray) = tunnel.writePacket(packet)
+    @Synchronized
     override fun close() {
         try {
-            tunnel.close()
+            if (!tunnelClosed) {
+                tunnel.close()
+                tunnelClosed = true
+            }
         } finally {
-            cleanup()
+            if (!cleanupComplete) {
+                cleanup()
+                cleanupComplete = true
+            }
         }
     }
 }

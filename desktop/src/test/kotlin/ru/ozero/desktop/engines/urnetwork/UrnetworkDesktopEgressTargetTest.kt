@@ -3,6 +3,9 @@ package ru.ozero.desktop.engines.urnetwork
 import java.net.InetAddress
 import java.net.UnknownHostException
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.io.IOException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -172,6 +175,33 @@ class UrnetworkDesktopEgressTargetTest {
         assertEquals(UrnetworkDesktopEgressTarget.State.FAILED, target.currentState)
         target.close()
         assertTrue(session.closed)
+    }
+
+    @Test
+    fun `close during startup prevents publication and closes the returned session`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val tunnel = FakePacketTunnel()
+        val session = FakeRuntimeSession(ready = true)
+        val target = UrnetworkDesktopEgressTarget(createMetadata(), tunnel, null) { _, _ ->
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            session
+        }
+        val attempt = CompletableFuture.supplyAsync { runCatching { target.start(target.metadata.bypassRoutes) } }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertThrows(IOException::class.java) { target.close() }
+            assertFalse(tunnel.closed)
+            assertFalse(target.isReady)
+        } finally {
+            release.countDown()
+        }
+        assertTrue(attempt.get(5, TimeUnit.SECONDS).isFailure)
+        assertTrue(session.closed)
+        assertFalse(target.isReady)
+        target.close()
+        assertEquals(UrnetworkDesktopEgressTarget.State.STOPPED, target.currentState)
     }
 
     @Test

@@ -72,6 +72,41 @@ class OperaDesktopEngineLifecycleTest {
     }
 
     @Test
+    fun `failed startup cleanup retains process and files until the next start retries`() {
+        val first = FakeProcess()
+        val second = FakeProcess()
+        var launches = 0
+        var stopAttempts = 0
+        var clock = 0L
+        val runtime = OperaDesktopRuntime(
+            launch = { _, _ -> if (++launches == 1) first else second },
+            reserveEphemeralPort = { 43123 },
+            isSocks5Ready = { launches > 1 },
+            nanoTime = { clock },
+            sleep = { clock += TimeUnit.MILLISECONDS.toNanos(it) },
+            stopProcess = {
+                if (++stopAttempts == 1) error("stop temporarily failed")
+                it.destroy()
+            },
+            isWindows = { true },
+            isSupportedPlatform = { true },
+        )
+        val engine = engine(runtime)
+        val failure = assertThrows(IllegalStateException::class.java) {
+            engine.start("""{"serverAddress":"vpn.example,198.51.100.8:443"}""")
+        }
+        assertTrue(failure.cause!!.suppressed.isNotEmpty())
+        assertTrue(first.isAlive)
+        assertTrue(Files.list(workingRoot()).use { it.findAny().isPresent })
+
+        engine.start("{}").close()
+
+        assertFalse(first.isAlive)
+        assertFalse(second.isAlive)
+        assertTrue(Files.list(workingRoot()).use { it.findAny().isEmpty })
+    }
+
+    @Test
     fun `default command binds loopback and uses configured fastest selection without discovery file`() {
         val process = FakeProcess()
         var command: List<String>? = null
