@@ -13,6 +13,7 @@ import ru.ozero.shared.routing.RoutingConfigCodec
 import ru.ozero.shared.routing.RoutingConfigSingboxCompiler
 import ru.ozero.shared.routing.RoutingEngineOutbound
 import ru.ozero.shared.routing.RoutingRuleSetFiles
+import ru.ozero.shared.routing.SingboxPolicyDnsRules
 import ru.ozero.shared.routing.toSingboxServer
 import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RuleSetCatalog
@@ -116,7 +117,18 @@ internal fun applyAndroidRouting(
             if (outbound.optString("tag") == "direct") outbound.put("domain_resolver", DIRECT_DNS)
         }
     }
-    dns.put("rules", compiled.dnsRules).put("final", tunnelTag)
+    val dnsRules = SingboxPolicyDnsRules.withQueryTypeGuards(compiled.dnsRules, tunnelTag)
+    val guardedDnsRules = if (ipv6Enabled) {
+        dnsRules
+    } else {
+        JSONArray().put(
+            JSONObject().put("query_type", "AAAA").put("action", "predefined").put("rcode", "NOERROR"),
+        )
+            .also { result ->
+                for (index in 0 until dnsRules.length()) result.put(dnsRules.getJSONObject(index))
+            }
+    }
+    dns.put("rules", guardedDnsRules).put("final", tunnelTag)
     if (!ipv6Enabled) dns.put("strategy", "ipv4_only")
     val rules = JSONArray()
         .put(JSONObject().put("action", "sniff"))

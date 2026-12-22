@@ -3,6 +3,7 @@ package ru.ozero.app.vpn.routing
 import org.json.JSONObject
 import org.junit.jupiter.api.Test
 import ru.ozero.shared.routing.RoutingRuleSetFiles
+import ru.ozero.shared.routing.SingboxPolicyDnsRules
 import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
@@ -59,5 +60,8 @@ class AndroidBridgePolicyTest {
         val tunnel = (0 until servers.length()).map(servers::getJSONObject)
             .first { it.optString("tag") == "ozero-tunnel-dns" }
         assertEquals("proxy", tunnel.getString("detour"))
+        val dnsRules = result.getJSONObject("dns").getJSONArray("rules")
+        assertEquals("AAAA", dnsRules.getJSONObject(0).getString("query_type"))
+        SingboxPolicyDnsRules.requireQueryTypeGuards(dnsRules, "ozero-tunnel-dns", offset = 1)
     }
 }
