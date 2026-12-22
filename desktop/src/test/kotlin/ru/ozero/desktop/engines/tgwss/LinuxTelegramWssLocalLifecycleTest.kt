@@ -55,27 +55,29 @@ class LinuxTelegramWssLocalLifecycleTest {
     fun `owned WARP and physical underlay requests recover and release their leases`() {
         assumeTrue(currentLinuxUid() > 0)
         LocalHelper().use { helper ->
-            val process = FakeBrokerProcess(responseOverride = helper::brokerResponse)
-            LinuxHelperSessionBrokerClient(launchBroker = { process }, expectedUid = { 1000L }).use { broker ->
-                LinuxHelperSessionBroker.installClientForPackageSmoke(broker).use {
-                    val parentStops = AtomicInteger()
-                    val connection = DesktopWarpConnection(
-                        egressStartupOutcomeProvider = { _, _ ->
-                            val lease = LinuxHelperSessionLease(
-                                parentId, LinuxHelperReady("READY"), CompletableFuture(),
-                            ) { parentStops.incrementAndGet() }
-                            DesktopWarpConnection.StartupOutcome.Started(
-                                LinuxWarpSessionProvider.LinuxWarpSession(lease),
-                                "ozero-warp0",
-                                listOf("198.51.100.1"),
-                            )
-                        },
-                    )
-                    connection.use {
-                        repeat(2) { cycle ->
-                            verifyCycle(connection, helper, parentStops, cycle)
-                        }
-                    }
+            exerciseOwnedCycles(helper)
+        }
+    }
+
+    private fun exerciseOwnedCycles(helper: LocalHelper) {
+        val process = FakeBrokerProcess(responseOverride = helper::brokerResponse)
+        LinuxHelperSessionBrokerClient(launchBroker = { process }, expectedUid = { 1000L }).use { broker ->
+            LinuxHelperSessionBroker.installClientForPackageSmoke(broker).use {
+                val parentStops = AtomicInteger()
+                val connection = DesktopWarpConnection(
+                    egressStartupOutcomeProvider = { _, _ ->
+                        val lease = LinuxHelperSessionLease(
+                            parentId, LinuxHelperReady("READY"), CompletableFuture(),
+                        ) { parentStops.incrementAndGet() }
+                        DesktopWarpConnection.StartupOutcome.Started(
+                            LinuxWarpSessionProvider.LinuxWarpSession(lease),
+                            "ozero-warp0",
+                            listOf("198.51.100.1"),
+                        )
+                    },
+                )
+                connection.use {
+                    repeat(2) { cycle -> verifyCycle(connection, helper, parentStops, cycle) }
                 }
             }
         }

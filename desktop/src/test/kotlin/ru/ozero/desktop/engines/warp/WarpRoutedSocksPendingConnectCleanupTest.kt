@@ -88,32 +88,42 @@ class WarpRoutedSocksPendingConnectCleanupTest {
             )
             val endpoint = server.start()
             try {
-                Socket(endpoint.host, endpoint.port).use { client ->
-                    client.soTimeout = 3_000
-                    val input = DataInputStream(client.getInputStream())
-                    authenticate(input, client, endpoint)
-                    val host = "target.example".toByteArray(Charsets.US_ASCII)
-                    val port = upstream.localPort
-                    client.getOutputStream().apply {
-                        write(byteArrayOf(5, 1, 0, 3, host.size.toByte()) + host)
-                        write(byteArrayOf((port shr 8).toByte(), port.toByte()))
-                        flush()
-                    }
-                    val reply = ByteArray(10).also(input::readFully)
-                    assertEquals(0, reply[1].toInt())
-                    assertEquals(listOf(denied, loopback, loopback), checked.toList())
-                    upstream.accept().use { peer ->
-                        peer.soTimeout = 3_000
-                        client.getOutputStream().write(42)
-                        assertEquals(42, peer.getInputStream().read())
-                        peer.getOutputStream().write(43)
-                        assertEquals(43, input.read())
-                    }
-                }
+                verifyMixedDnsExchange(upstream, endpoint, checked, denied, loopback)
             } finally {
                 server.close()
             }
             assertFalse(runCatching { server.start() }.isSuccess)
+        }
+    }
+
+    private fun verifyMixedDnsExchange(
+        upstream: ServerSocket,
+        endpoint: WarpRoutedSocksEndpoint,
+        checked: List<InetAddress>,
+        denied: InetAddress,
+        loopback: InetAddress,
+    ) {
+        Socket(endpoint.host, endpoint.port).use { client ->
+            client.soTimeout = 3_000
+            val input = DataInputStream(client.getInputStream())
+            authenticate(input, client, endpoint)
+            val host = "target.example".toByteArray(Charsets.US_ASCII)
+            val port = upstream.localPort
+            client.getOutputStream().apply {
+                write(byteArrayOf(5, 1, 0, 3, host.size.toByte()) + host)
+                write(byteArrayOf((port shr 8).toByte(), port.toByte()))
+                flush()
+            }
+            val reply = ByteArray(10).also(input::readFully)
+            assertEquals(0, reply[1].toInt())
+            assertEquals(listOf(denied, loopback, loopback), checked.toList())
+            upstream.accept().use { peer ->
+                peer.soTimeout = 3_000
+                client.getOutputStream().write(42)
+                assertEquals(42, peer.getInputStream().read())
+                peer.getOutputStream().write(43)
+                assertEquals(43, input.read())
+            }
         }
     }
 
