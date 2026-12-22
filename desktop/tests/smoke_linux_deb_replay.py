@@ -381,10 +381,18 @@ def managed_ip(namespace, *arguments):
 
 
 def routing_policy_snapshot(namespace):
+    # Netlink may return routes in a different order after a tunnel is removed.
+    # Preserve every field and duplicate, and retain rule order because it is significant.
+    def routes(family):
+        entries = json.loads(managed_ip(namespace, "-j", family, "route", "show", "table", "all"))
+        if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
+            raise RuntimeError("Invalid routing snapshot")
+        return sorted(json.dumps(entry, sort_keys=True, separators=(",", ":")) for entry in entries)
+
     return {
         family: {
             "rules": json.loads(managed_ip(namespace, "-j", family, "rule", "show")),
-            "routes": json.loads(managed_ip(namespace, "-j", family, "route", "show", "table", "all")),
+            "routes": routes(family),
         }
         for family in ("-4", "-6")
     }

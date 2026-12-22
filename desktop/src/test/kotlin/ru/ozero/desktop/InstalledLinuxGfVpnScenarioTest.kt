@@ -116,9 +116,12 @@ class InstalledLinuxGfVpnScenarioTest {
     fun `incorrect marker or missing destination evidence fails and stops engine`() {
         for (fault in listOf(Fault.WRONG_MARKER, Fault.MISSING_HIT)) {
             val ports = Ports(fault)
+            val stages = mutableListOf<String>()
             assertThrows(IllegalStateException::class.java) {
-                InstalledLinuxGfVpnScenario(ports) {}.runScenarios()
+                InstalledLinuxGfVpnScenario(ports) { stages.add(it) }.runScenarios()
             }
+            val failedStage = if (fault == Fault.WRONG_MARKER) "traffic-marker" else "traffic-hits"
+            assertEquals(failedStage, stages.last())
             assertEquals(listOf("engine-stop", "close"), ports.calls.takeLast(2))
             assertTrue(ports.closed)
         }

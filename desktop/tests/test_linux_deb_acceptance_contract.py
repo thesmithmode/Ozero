@@ -1,5 +1,6 @@
 import argparse
 from contextlib import ExitStack
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -10,6 +11,25 @@ import acceptance_linux_deb as acceptance
 
 
 class AcceptanceContractTest(unittest.TestCase):
+    def test_route_snapshot_ignores_dump_order_but_preserves_rules_and_duplicates(self):
+        replay = acceptance.replay
+        routes = [{"dst": "default", "dev": "lab0"}, {"dst": "2001:db8::/64", "dev": "lab0"}]
+        rules = [{"priority": 0}, {"priority": 9000}]
+
+        def snapshot(route_entries, rule_entries):
+            def query(namespace, *arguments):
+                self.assertEqual(namespace, "isolated")
+                return json.dumps(rule_entries if "rule" in arguments else route_entries)
+
+            with patch.object(replay, "managed_ip", side_effect=query):
+                return replay.routing_policy_snapshot("isolated")
+
+        baseline = snapshot(routes, rules)
+        self.assertEqual(baseline, snapshot(list(reversed(routes)), rules))
+        self.assertNotEqual(baseline, snapshot(routes + routes[:1], rules))
+        self.assertNotEqual(baseline, snapshot(routes, list(reversed(rules))))
+        self.assertNotEqual(baseline, snapshot([{"dst": "default", "dev": "other"}] + routes[1:], rules))
+
     def test_sha_requires_full_lowercase_hex(self):
         self.assertEqual(acceptance.sha_argument("a" * 40), "a" * 40)
         for value in ("a" * 39, "A" * 40, "g" * 40, "a" * 40 + "\n"):

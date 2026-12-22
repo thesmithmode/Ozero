@@ -246,9 +246,11 @@ def main():
                 if retry and progress["phase"] in ("retry-lifecycle", "retry-restore"):
                     result["status"] = "passed"
                     retry["steps"].append(failure)
+                    failed_name = retry_name
                 else:
                     result["steps"].append(failure)
-                print(name + ": " + failure["phase"] + "/" + failure["reason"], flush=True)
+                    failed_name = name
+                print(failed_name + ": " + failure["phase"] + "/" + failure["reason"], flush=True)
             scenarios.append(result)
             if retry:
                 scenarios.append(retry)

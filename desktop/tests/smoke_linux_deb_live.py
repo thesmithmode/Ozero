@@ -44,7 +44,8 @@ FAILURE_STAGES = frozenset({
     "native-https", "native-stop", "native-cleanup",
     "gfvpn-package", "gfvpn-smoke", "gfvpn-timeout",
     "gfvpn-preflight", "gfvpn-peer-setup", "gfvpn-peer-start", "gfvpn-engine-start",
-    "gfvpn-traffic", "gfvpn-peer-loss", "gfvpn-peer-restart", "gfvpn-engine-stop",
+    "gfvpn-traffic", "gfvpn-traffic-request", "gfvpn-traffic-marker", "gfvpn-traffic-hits",
+    "gfvpn-peer-loss", "gfvpn-peer-restart", "gfvpn-engine-stop",
 })
 
 

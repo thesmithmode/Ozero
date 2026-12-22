@@ -49,7 +49,11 @@ internal class InstalledLinuxGfVpnScenario(
 
     private fun exerciseTraffic(cycle: Int) {
         stage("traffic")
-        check(ports.request() == ports.marker)
+        stage("traffic-request")
+        val response = ports.request()
+        stage("traffic-marker")
+        check(response == ports.marker)
+        stage("traffic-hits")
         check(ports.hits() == cycle * 2 + 1)
         if (cycle != 0) return
 
