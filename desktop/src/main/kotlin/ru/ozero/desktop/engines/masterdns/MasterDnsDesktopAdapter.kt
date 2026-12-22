@@ -184,6 +184,13 @@ class MasterDnsDesktopAdapter(
 
     private fun validateStartup(config: MasterDnsDesktopConfig): String? {
         if (config.socksPort !in PORT_RANGE) return "SOCKS port out of range"
+        if (config.configToml.lineSequence().any { line ->
+                masterDnsTomlKey(line) == "SOCKS5_AUTH" &&
+                    line.substringAfter('=', "").substringBefore('#').trim() != "false"
+            }
+        ) {
+            return "Authenticated MasterDNS SOCKS is not supported by the Desktop bridge"
+        }
         if (config.resolvers.any { resolver ->
                 resolver.isBlank() || resolver.any { it.code < 0x20 || it.code == 0x7f }
             }
@@ -415,14 +422,16 @@ class MasterDnsDesktopAdapter(
         const val LOOPBACK_HOST = "127.0.0.1"
         val PORT_RANGE = 1..65535
         val OVERRIDDEN_KEYS = setOf(
-            "LISTEN_IP", "LISTEN_PORT", "PROTOCOL_TYPE", "LOCAL_DNS_ENABLED",
+            "LISTEN_IP", "LISTEN_PORT", "PROTOCOL_TYPE", "LOCAL_DNS_ENABLED", "SOCKS5_AUTH",
             "OZERO_READINESS_HOST", "OZERO_READINESS_PORT", "OZERO_READINESS_TIMEOUT_MS",
             "OZERO_READINESS_POLL_INTERVAL_MS", "OZERO_READINESS_CONNECT_TIMEOUT_MS",
         )
 
         private fun buildToml(config: MasterDnsDesktopConfig): String {
             val preserved = config.configToml.lineSequence()
-                .filterNot { line -> line.substringBefore('=').trim().uppercase(Locale.ROOT) in OVERRIDDEN_KEYS }
+                .filterNot { line ->
+                    masterDnsTomlKey(line) in OVERRIDDEN_KEYS
+                }
                 .joinToString("\n")
                 .trimEnd()
             return buildString {
@@ -430,11 +439,16 @@ class MasterDnsDesktopAdapter(
                 append("\n\nLISTEN_IP = \"127.0.0.1\"\n")
                 append("LISTEN_PORT = ${config.socksPort}\n")
                 append("PROTOCOL_TYPE = \"SOCKS5\"\n")
+                // The loopback TUN bridge and readiness probe use unauthenticated SOCKS.
+                append("SOCKS5_AUTH = false\n")
                 append("LOCAL_DNS_ENABLED = false\n")
             }
         }
     }
 }
+
+private fun masterDnsTomlKey(line: String): String =
+    line.substringBefore('=').trim().removeSurrounding("\"").removeSurrounding("'").uppercase(Locale.ROOT)
 
 private fun setOwnerOnlyPermissions(path: Path, directory: Boolean) {
     val permissions = buildSet {
@@ -683,9 +697,10 @@ private fun socksConnectProbe(
 }.getOrDefault(false)
 
 /** Encode numeric targets directly so the proxy does not resolve IP literals as domain names. */
-private fun socksTargetAddress(host: String): ByteArray {
+internal fun socksTargetAddress(host: String): ByteArray {
     if (':' in host) {
         require('%' !in host) { "Scoped IPv6 targets are unsupported" }
+        require(host.startsWith('[') == host.endsWith(']')) { "Invalid IPv6 brackets" }
         val literal = host.removePrefix("[").removeSuffix("]")
         val bytes = InetAddress.getByName(literal).address
         require(bytes.size == 16) { "Invalid IPv6 target" }

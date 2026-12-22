@@ -604,6 +604,8 @@ internal class MasterDnsDesktopAdapterRecoveryTest : MasterDnsReadinessContract(
                 "Resolver entries must be non-empty single-line values",
             adapter.start(config().copy(resolvers = listOf("resolver\nextra"))) to
                 "Resolver entries must be non-empty single-line values",
+            adapter.start(config().copy(configToml = "\"SOCKS5_AUTH\" = true # enabled")) to
+                "Authenticated MasterDNS SOCKS is not supported by the Desktop bridge",
         )
 
         invalidResults.forEach { (state, reason) ->
@@ -867,6 +869,7 @@ internal class MasterDnsDesktopAdapterContractTest : MasterDnsReadinessContract(
             listen_ip = "0.0.0.0"
             LISTEN_PORT = 9
             PROTOCOL_TYPE = "TCP"
+            "SOCKS5_AUTH" = false
             LOCAL_DNS_ENABLED = true
             OZERO_READINESS_HOST = "invalid"
         """.trimIndent()
@@ -890,11 +893,13 @@ internal class MasterDnsDesktopAdapterContractTest : MasterDnsReadinessContract(
         assertFalse(toml.contains("0.0.0.0"))
         assertFalse(toml.contains("LISTEN_PORT = 9"))
         assertFalse(toml.contains("PROTOCOL_TYPE = \"TCP\""))
+        assertFalse(toml.contains("\"SOCKS5_AUTH\" = false"))
         assertFalse(toml.contains("LOCAL_DNS_ENABLED = true"))
         assertFalse(toml.contains("OZERO_READINESS_HOST"))
         assertTrue(toml.contains("LISTEN_IP = \"127.0.0.1\""))
         assertTrue(toml.contains("LISTEN_PORT = 18000"))
         assertTrue(toml.contains("PROTOCOL_TYPE = \"SOCKS5\""))
+        assertTrue(toml.contains("SOCKS5_AUTH = false"))
         assertTrue(toml.contains("LOCAL_DNS_ENABLED = false"))
         assertEquals("1.1.1.1\n2001:4860:4860::8888\n", writtenResolvers)
 

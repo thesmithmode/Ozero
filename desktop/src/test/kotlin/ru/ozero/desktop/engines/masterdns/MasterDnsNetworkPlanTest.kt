@@ -54,4 +54,52 @@ class MasterDnsNetworkPlanTest {
         assertThrows(IllegalArgumentException::class.java) { masterDnsNetworkPlan(listOf("2001:db8::1"), false) }
         assertThrows(IllegalArgumentException::class.java) { masterDnsNetworkPlan(listOf("192.0.0.0/16"), false) }
     }
+
+    @Test
+    fun `malformed resolver endpoints fail before a tunnel can change routes`() {
+        val invalid = listOf(
+            "[2001:db8::1", "[2001:db8::1]junk", "[2001:db8::1]:0",
+            "192.0.2.1:65536", "192.0.2.1:abc", "192.0.2.01",
+            "192.0.2.0/33", "192.0.2.0/23", "dns.example/24",
+        )
+        invalid.forEach { endpoint ->
+            assertThrows(
+                IllegalArgumentException::class.java,
+                { masterDnsNetworkPlan(listOf(endpoint), true) { _, _ -> error("Unexpected lookup") } },
+                endpoint,
+            )
+        }
+    }
+
+    @Test
+    fun `resolved duplicates and incompatible families cannot create extra bypass routes`() {
+        val plan = masterDnsNetworkPlan(listOf("dns.example:53", "192.0.2.1:53"), false) { _, _ ->
+            listOf("192.0.2.1", "2001:db8::1", "192.0.2.1", "192.0.2.2")
+        }
+        assertEquals(listOf("192.0.2.1:53", "192.0.2.2:53", "192.0.2.1:53"), plan.resolvers)
+        assertEquals(listOf("192.0.2.1", "192.0.2.2"), plan.upstreamHosts)
+    }
+
+    @Test
+    fun `empty invalid and oversized resolver results fail closed`() {
+        assertThrows(IllegalArgumentException::class.java) { masterDnsNetworkPlan(listOf("", "# none"), true) }
+        assertThrows(IllegalArgumentException::class.java) {
+            masterDnsNetworkPlan(listOf("dns.example"), true) { _, _ -> listOf("not-an-address") }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            masterDnsNetworkPlan(listOf("dns.example"), true) { _, _ ->
+                (0..256).map { "198.51.${it / 256}.${it % 256}" }
+            }
+        }
+    }
+
+    @Test
+    fun `IPv6 CIDR bypasses cover exactly the requested subnet`() {
+        val plan = masterDnsNetworkPlan(listOf("2001:db8::3/126"), true)
+        assertEquals(listOf("2001:db8::3/126"), plan.resolvers)
+        assertEquals(
+            listOf("2001:db8::", "2001:db8::1", "2001:db8::2", "2001:db8::3"),
+            plan.upstreamHosts,
+        )
+    }
 }
