@@ -3,7 +3,12 @@ package ru.ozero.desktop.settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
 import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
@@ -13,6 +18,7 @@ import ru.ozero.desktop.vpn.routing.RoutingRuleSetFiles
 import ru.ozero.desktop.vpn.routing.RuleSetDomainMatcher
 import ru.ozero.desktop.vpn.routing.RuleSetUpdateReport
 import ru.ozero.desktop.vpn.routing.SingboxRuleSetDomainMatcher
+import ru.ozero.shared.routingui.RemoteRuleSet
 import ru.ozero.shared.routingui.RoutingConfig
 
 /**
@@ -53,15 +59,48 @@ internal object DesktopRuleSetScheduler {
         if (!store.isUpdateDue()) return null
         return config()?.let(store::update)
     }
+
+    fun runMissing(
+        store: DesktopRuleSetStore,
+        config: RoutingConfig,
+        attempted: MutableSet<RemoteRuleSet>,
+    ): RuleSetUpdateReport? {
+        val missing = store.missingRemote(config).filterNot { it in attempted }
+        if (missing.isEmpty()) return null
+        attempted.addAll(missing)
+        return store.updateMissingRemote(missing)
+    }
 }
 
 /** Checks hourly while the app runs; failures keep the previous lists and are retried next hour. */
 @Composable
-internal fun DesktopRuleSetAutoUpdate(store: DesktopRuleSetStore, config: () -> RoutingConfig?) {
-    LaunchedEffect(store) {
-        while (true) {
-            withContext(Dispatchers.IO) { runCatching { DesktopRuleSetScheduler.runIfDue(store, config) } }
-            delay(DesktopRuleSetScheduler.CHECK_INTERVAL_MILLIS)
+internal fun DesktopRuleSetAutoUpdate(
+    store: DesktopRuleSetStore,
+    policyStore: DesktopRoutingPolicyStore,
+    config: () -> RoutingConfig?,
+) {
+    LaunchedEffect(store, policyStore) {
+        coroutineScope {
+            val signals = Channel<Boolean>(Channel.UNLIMITED)
+            launch {
+                while (true) {
+                    signals.send(true)
+                    delay(DesktopRuleSetScheduler.CHECK_INTERVAL_MILLIS)
+                }
+            }
+            launch { policyStore.revision.drop(1).collect { signals.send(false) } }
+            val attempted = mutableSetOf<RemoteRuleSet>()
+            for (scheduled in signals) {
+                if (scheduled) attempted.clear()
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val current = config() ?: return@runCatching
+                        val full = scheduled && DesktopRuleSetScheduler.runIfDue(store) { current } != null
+                        if (full) attempted.addAll(store.missingRemote(current))
+                        else DesktopRuleSetScheduler.runMissing(store, current, attempted)
+                    }
+                }
+            }
         }
     }
 }

@@ -19,6 +19,8 @@ import java.nio.file.attribute.PosixFileAttributeView
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.EnumSet
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicyJson
@@ -29,6 +31,8 @@ import ru.ozero.shared.routingui.RoutingPresets
 class DesktopRoutingPolicyStore(
     file: Path = DesktopPaths.current.routingPolicy(),
 ) {
+    private val mutableRevision = MutableStateFlow(0L)
+    val revision = mutableRevision.asStateFlow()
     private val policyFile = file.toAbsolutePath().normalize()
     private val directory = policyFile.parent
         ?: throw IllegalArgumentException("Routing policy file must have a parent directory")
@@ -71,6 +75,7 @@ class DesktopRoutingPolicyStore(
         }
         ensurePrivateDirectory()
         writeAtomically(policyFile, bytes)
+        mutableRevision.value += 1
     }
 
     @Synchronized
@@ -79,6 +84,7 @@ class DesktopRoutingPolicyStore(
         val bytes = encode(policy)
         ensurePrivateDirectory()
         writeAtomically(policyFile, bytes)
+        mutableRevision.value += 1
     }
 
     @Synchronized

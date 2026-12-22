@@ -12,10 +12,12 @@ import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
 import ru.ozero.desktop.vpn.routing.RoutingCheckResult
 import ru.ozero.desktop.vpn.routing.RoutingRuleSetFiles
 import ru.ozero.desktop.vpn.routing.RuleSetFetcher
+import ru.ozero.shared.routingui.RemoteRuleSet
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupSources
+import ru.ozero.shared.routingui.RuleSetKind
 
 class DesktopRoutingSupportTest {
     @TempDir
@@ -80,6 +82,46 @@ class DesktopRoutingSupportTest {
         assertEquals(60L * 60 * 1000, DesktopRuleSetScheduler.CHECK_INTERVAL_MILLIS)
         now = now.plusSeconds(60)
         assertTrue(store.isUpdateDue(), "a failed refresh is retried on the next check")
+    }
+
+    @Test
+    fun `missing active remote lists refresh once without advancing the daily schedule`() {
+        var now = Instant.parse("2026-12-14T10:00:00Z")
+        val fetched = mutableListOf<String>()
+        val store = DesktopRuleSetStore(
+            root.resolve("ozero/rulesets"), null,
+            RuleSetFetcher { url, _ ->
+                fetched += url
+                if (url.endsWith("failed.srs")) throw java.io.IOException("offline")
+                "SRSdata".toByteArray()
+            },
+        ) { now }
+        store.update(RoutingConfig())
+        val scheduledAt = store.lastUpdate()
+        now = now.plusSeconds(60)
+        fetched.clear()
+        val first = RemoteRuleSet("custom", "https://example.org/first.srs", RuleSetKind.DOMAIN)
+        val group = RoutingGroup(
+            "g", "G", true, RoutingGroupAction.Block, RoutingGroupSources(remoteRuleSets = listOf(first)),
+        )
+        val attempted = mutableSetOf<RemoteRuleSet>()
+        val disabled = group.copy(
+            id = "disabled", enabled = false,
+            sources = RoutingGroupSources(remoteRuleSets = listOf(first.copy(id = "disabled"))),
+        )
+        val current = RoutingConfig(groups = listOf(group, disabled))
+        DesktopRuleSetScheduler.runMissing(store, current, attempted)
+        assertEquals(listOf(first.url), fetched)
+        assertEquals(scheduledAt, store.lastUpdate())
+        val changed = first.copy(url = "https://example.org/failed.srs")
+        val changedGroup = group.copy(sources = RoutingGroupSources(remoteRuleSets = listOf(changed)))
+        val changedConfig = current.copy(groups = listOf(changedGroup))
+        assertNull(store.remotePath(changed))
+        DesktopRuleSetScheduler.runMissing(store, changedConfig, attempted)
+        assertNull(DesktopRuleSetScheduler.runMissing(store, changedConfig, attempted))
+        assertEquals(listOf(first.url, changed.url), fetched)
+        assertEquals(scheduledAt, store.lastUpdate())
+        assertNull(store.remotePath(changed))
     }
 
     @Test

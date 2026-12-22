@@ -126,12 +126,25 @@ class DesktopRuleSetStore(
     /** Downloads [wanted] lists; never removes a working file. */
     @Synchronized
     fun update(config: RoutingConfig): RuleSetUpdateReport {
+        return updateFiles(wanted(config), advanceSchedule = true)
+    }
+
+    /** Fetch only active remote lists whose cached URL does not match the current definition. */
+    @Synchronized
+    fun missingRemote(config: RoutingConfig): List<RemoteRuleSet> = config.enabledGroups
+        .flatMap { it.sources.remoteRuleSets }.distinctBy { it.id }.filter { remotePath(it) == null }
+
+    @Synchronized
+    fun updateMissingRemote(remotes: List<RemoteRuleSet>): RuleSetUpdateReport =
+        updateFiles(remotes.map { remoteFileName(it) to it.url }, advanceSchedule = false)
+
+    private fun updateFiles(wanted: List<Pair<String, String>>, advanceSchedule: Boolean): RuleSetUpdateReport {
         Files.createDirectories(cacheDirectory)
         val state = readState()
         val files = state.optJSONObject(FILES) ?: JSONObject()
         val updated = mutableListOf<String>()
         val failed = linkedMapOf<String, String>()
-        wanted(config).forEach { (fileName, url) ->
+        wanted.forEach { (fileName, url) ->
             try {
                 val bytes = fetcher.fetch(url, MAX_BYTES)
                 if (bytes.size > MAX_BYTES) throw IOException("список больше ${MAX_BYTES / 1024 / 1024} МБ")
@@ -157,7 +170,7 @@ class DesktopRuleSetStore(
             }
         }
         state.put(FILES, files)
-        if (updated.isNotEmpty()) state.put(LAST_UPDATE, clock().toString())
+        if (advanceSchedule && updated.isNotEmpty()) state.put(LAST_UPDATE, clock().toString())
         writeAtomically(stateFile, state.toString(2).toByteArray(Charsets.UTF_8))
         return RuleSetUpdateReport(updated, failed)
     }

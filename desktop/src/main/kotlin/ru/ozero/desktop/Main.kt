@@ -256,7 +256,9 @@ internal fun runDesktopApplication(
     val routingPolicyStore = remember { DesktopRoutingPolicyStore() }
     val policyRuntime = remember(routingPolicyStore) { DesktopPolicyRuntime(routingPolicyStore) }
     val ruleSetUpdates = remember { DesktopRuleSetStore(DesktopPaths.current.ruleSets()) }
-    DesktopRuleSetAutoUpdate(ruleSetUpdates) { runCatching { routingPolicyStore.loadConfig() }.getOrNull() }
+    DesktopRuleSetAutoUpdate(ruleSetUpdates, routingPolicyStore) {
+        runCatching { routingPolicyStore.loadConfig() }.getOrNull()
+    }
     val byeDpiRuntime = remember { LinuxDesktopVpnRuntime() }
     val fptnConnection = remember { FptnDesktopConnection() }
     val urNetworkConnection = remember {
