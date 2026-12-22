@@ -142,8 +142,8 @@ class SingboxEngine @Inject constructor(
     @SingboxPrefs private val dataStore: DataStore<Preferences>,
     private val profileDao: ProxyProfileDao,
     private val proxyChainDao: ProxyChainDao,
-    private val onProcessDied: () -> Unit = {},
     private val routingAdapter: SingboxRoutingAdapter? = null,
+    private val onProcessDied: () -> Unit = {},
 ) : EnginePlugin, TunFdAcceptor {
 
     private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

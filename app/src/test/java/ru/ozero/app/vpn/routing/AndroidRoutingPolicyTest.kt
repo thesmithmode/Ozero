@@ -32,10 +32,17 @@ class AndroidRoutingPolicyTest {
             action = RoutingGroupAction.Block,
             sources = RoutingGroupSources(processNames = listOf("org.example.app")),
         )
-        val input = """{"route":{},"dns":{"servers":[{"type":"local","tag":"dns-local"}],"final":"dns-local"},"outbounds":[{"type":"socks","tag":"proxy","server":"example.org"},{"type":"direct","tag":"direct"}]}"""
+        val input = """
+            {"route":{},"dns":{"servers":[{"type":"local","tag":"dns-local"}],"final":"dns-local"},
+            "outbounds":[{"type":"socks","tag":"proxy","server":"example.org"},{"type":"direct","tag":"direct"}]}
+        """.trimIndent()
         val result = JSONObject(
-            applyAndroidRouting(input, RoutingConfig(groups = listOf(group), dnsProvider = DnsProvider.QUAD9),
-                RoutingRuleSetFiles.None, ipv6Enabled = false),
+            applyAndroidRouting(
+                input,
+                RoutingConfig(groups = listOf(group), dnsProvider = DnsProvider.QUAD9),
+                RoutingRuleSetFiles.None,
+                ipv6Enabled = false,
+            ),
         )
         val route = result.getJSONObject("route")
         val rules = route.getJSONArray("rules")
@@ -44,9 +51,11 @@ class AndroidRoutingPolicyTest {
         assertTrue(rejectRules.any { it.optJSONArray("package_name")?.optString(0) == "org.example.app" })
         assertEquals("ipv4_only", result.getJSONObject("dns").getString("strategy"))
         assertEquals("dns-local", result.getJSONArray("outbounds").getJSONObject(0).getString("domain_resolver"))
-        assertFalse((0 until result.getJSONArray("outbounds").length()).any {
-            result.getJSONArray("outbounds").getJSONObject(it).optString("type") == "block"
-        })
+        assertFalse(
+            (0 until result.getJSONArray("outbounds").length()).any {
+                result.getJSONArray("outbounds").getJSONObject(it).optString("type") == "block"
+            },
+        )
     }
 
     @Test

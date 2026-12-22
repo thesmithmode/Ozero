@@ -37,8 +37,11 @@ class SettingsRepositoryImpl @Inject constructor(
     override suspend fun setRoutingConfigJson(json: String?) {
         require(json == null || json.toByteArray(Charsets.UTF_8).size <= MAX_ROUTING_CONFIG_BYTES)
         dataStore.edit { prefs ->
-            if (json == null) prefs.remove(SettingsKeys.ROUTING_CONFIG_JSON)
-            else prefs[SettingsKeys.ROUTING_CONFIG_JSON] = json
+            if (json == null) {
+                prefs.remove(SettingsKeys.ROUTING_CONFIG_JSON)
+            } else {
+                prefs[SettingsKeys.ROUTING_CONFIG_JSON] = json
+            }
         }
     }
 

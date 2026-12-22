@@ -7,16 +7,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import ru.ozero.commonvpn.split.LanRoutes
 import ru.ozero.commonvpn.split.SplitTunnelConfig
-import ru.ozero.commonvpn.split.TunBuilderConfigurator
 import ru.ozero.enginescore.ChainOrchestrator
 import ru.ozero.enginescore.ChainResult
 import ru.ozero.enginescore.ChainStep
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.EnginePlugin
-import ru.ozero.enginescore.EnginePreflight
 import ru.ozero.enginescore.PersistentLoggers
-import ru.ozero.enginescore.SocketProtector
 import ru.ozero.enginescore.TunAttachResult
 import ru.ozero.enginescore.TunFdAcceptor
 import ru.ozero.enginescore.TunSpec
@@ -74,6 +71,7 @@ class StartSequenceCoordinator(
     private val killswitchSetter: (Boolean) -> Unit,
     private val stopVpnRequest: () -> Unit,
 ) {
+    private val tunEstablisher = StartTunEstablisher(packageName, deps, state, stopVpnRequest)
 
     suspend fun run() {
         if (state.stopping.get()) return
@@ -345,7 +343,7 @@ class StartSequenceCoordinator(
         notifyFailure: Boolean = true,
     ): Pair<ParcelFileDescriptor, ChainResult.Success>? {
         if (usesCustomTun) {
-            val tun = establishTunForEngine(activeEngineId, splitConfig, ipv6Enabled) ?: return null
+            val tun = tunEstablisher.establishTunForEngine(activeEngineId, splitConfig, ipv6Enabled) ?: return null
             state.lockdownStartupFdRef.getAndSet(null)?.runCatching { close() }
             if (state.stopping.get()) {
                 runCatching { tun.close() }
@@ -356,7 +354,7 @@ class StartSequenceCoordinator(
             return tun to chain
         }
         val chain = startChain(activeEngineId, activeConfig, notifyFailure, bridge) ?: return null
-        val tun = establishTun(splitConfig, ipv6 = ipv6Enabled, customDns = customDns) ?: run {
+        val tun = tunEstablisher.establishTun(splitConfig, ipv6 = ipv6Enabled, customDns = customDns) ?: run {
             runCatching { deps.chainOrchestrator.stop() }
             reportEngineFailure(
                 activeEngineId,
@@ -482,40 +480,9 @@ class StartSequenceCoordinator(
     private suspend fun autoCandidatesWithPreflight(
         settings: SettingsModel,
         trafficMode: TrafficMode,
-        skipIds: Set<EngineId> = emptySet(),
     ): List<Pair<EngineId, EngineConfig>> {
-        val candidates = autoCandidates(settings, trafficMode).filterNot { it.first in skipIds }
-        if (candidates.isEmpty()) return emptyList()
-        val accepted = mutableListOf<Pair<EngineId, EngineConfig>>()
-        val protector = SocketProtector { _ -> true }
-        for ((id, cfg) in candidates) {
-            if (state.stopping.get()) return emptyList()
-            val plugin = deps.enginePlugins.first { it.id == id }
-            val preflight = plugin.preflight()
-            if (preflight == null) {
-                Log.i(TAG, "auto-mode preflight skip (null) engine=$id")
-                accepted += id to cfg
-                continue
-            }
-            deps.tunnelController.onProbing(id)
-            val result = withTimeoutOrNull(PREFLIGHT_HARD_TIMEOUT_MS) {
-                runCatching { preflight.probe(protector) }
-                    .getOrElse {
-                        if (it is CancellationException) throw it
-                        EnginePreflight.Result.Fail("preflight threw: ${it.message}")
-                    }
-            } ?: EnginePreflight.Result.Fail("preflight hard-timeout ${PREFLIGHT_HARD_TIMEOUT_MS}ms")
-            when (result) {
-                is EnginePreflight.Result.Ok -> {
-                    Log.i(TAG, "auto-mode preflight OK engine=$id")
-                    accepted += id to cfg
-                }
-                is EnginePreflight.Result.Fail -> {
-                    PersistentLoggers.warn(TAG, "auto-mode preflight FAIL engine=$id reason=${result.reason}")
-                }
-            }
-        }
-        return accepted
+        val candidates = autoCandidates(settings, trafficMode)
+        return StartCandidatePreflight(deps, state).filter(candidates)
     }
 
     private fun engineAllowedForTrafficMode(engineId: EngineId, trafficMode: TrafficMode): Boolean {
@@ -523,94 +490,6 @@ class StartSequenceCoordinator(
         return deps.enginePlugins.firstOrNull { it.id == engineId }
             ?.capabilities
             ?.providesLocalSocksWithoutUpstream == true
-    }
-
-    private suspend fun establishTunForEngine(
-        engineId: EngineId,
-        splitConfig: SplitTunnelConfig,
-        ipv6Enabled: Boolean,
-    ): ParcelFileDescriptor? {
-        val plugin = deps.enginePlugins.first { it.id == engineId }
-        val spec = plugin.tunSpec() ?: return null
-        val routedSpec = spec.forSplitMode(splitConfig.mode)
-        val builder = deps.tunBuilderHelper.applyEngineTunSpec(routedSpec, ipv6Enabled)
-        TunBuilderConfigurator(packageName).apply(builder, splitConfig, excludeSelf = true)
-        PersistentLoggers.debug(
-            TAG,
-            "engineTUN params: engine=$engineId mode=${splitConfig.mode} " +
-                "blocklist=${splitConfig.blocklist.size} " +
-                "allowlist=${splitConfig.allowlist.size} " +
-                "allowFamilyV4=${spec.allowFamilyV4} allowFamilyV6=${spec.allowFamilyV6} " +
-                "routeAllV4=${spec.routeAllV4} routeAllV6=${spec.routeAllV6} " +
-                "dns=${spec.dnsServers.size} ipv6Enabled=$ipv6Enabled",
-        )
-        val before = TunInterfaceStats.snapshotTunInterfaces()
-        val pfd = try {
-            builder.establish()
-        } catch (t: Throwable) {
-            PersistentLoggers.error(TAG, "engine TUN establish threw: ${t.message}")
-            if (!deps.engineWatchdog.handleEngineFailure(engineId, "VPN slot занят — выключите другой VPN")) {
-                stopVpnRequest()
-            }
-            return null
-        }
-        if (pfd == null) {
-            PersistentLoggers.error(
-                TAG,
-                "engine TUN establish returned null — VPN slot занят другим приложением",
-            )
-            if (!deps.engineWatchdog.handleEngineFailure(engineId, "VPN slot занят — выключите другой VPN")) {
-                stopVpnRequest()
-            }
-            return null
-        }
-        val previousFd = state.tunFdRef.getAndSet(pfd)
-        captureTunIfaceName(before)
-        runCatching { previousFd?.close() }
-        val iface = state.tunIfaceNameRef.get()
-        Log.i(TAG, "engine TUN established fd=${pfd.fd} engineId=$engineId mtu=${spec.mtu} iface=$iface")
-        return pfd
-    }
-
-    private fun captureTunIfaceName(before: Set<String>) {
-        val after = TunInterfaceStats.snapshotTunInterfaces()
-        val picked = TunInterfaceStats.pickNewTunInterface(before, after)
-        state.tunIfaceNameRef.set(picked)
-        if (picked == null) {
-            Log.d(TAG, "tun interface discovery failed — stats logger будет получать null")
-        }
-    }
-
-    private fun establishTun(
-        splitConfig: SplitTunnelConfig,
-        ipv6: Boolean,
-        customDns: List<String>,
-    ): ParcelFileDescriptor? {
-        val before = TunInterfaceStats.snapshotTunInterfaces()
-        val fd = try {
-            deps.tunBuilderHelper.buildTunBuilder(
-                splitConfig = splitConfig,
-                ipv6Enabled = ipv6,
-                customDnsServers = customDns,
-            ).establish()
-        } catch (t: Throwable) {
-            PersistentLoggers.error(TAG, "establish threw: ${t.message}")
-            stopVpnRequest()
-            return null
-        }
-        if (fd == null) {
-            PersistentLoggers.error(
-                TAG,
-                "establish returned null — VPN slot занят другим приложением (другой VPN active)",
-            )
-            stopVpnRequest()
-            return null
-        }
-        val previousFd = state.tunFdRef.getAndSet(fd)
-        captureTunIfaceName(before)
-        runCatching { previousFd?.close() }
-        Log.i(TAG, "TUN established fd=${fd.fd} iface=${state.tunIfaceNameRef.get()}")
-        return fd
     }
 
     private suspend fun startChain(

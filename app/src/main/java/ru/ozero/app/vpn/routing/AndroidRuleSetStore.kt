@@ -15,6 +15,8 @@ import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RuleSetCatalog
 import ru.ozero.shared.routingui.RuleSetEntry
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -147,9 +149,13 @@ private val ruleSetDns = object : Dns {
                     InetAddress.getByName(address)
                 } else {
                     val parts = address.split('.')
-                    if (parts.size != 4) null else InetAddress.getByAddress(
-                        parts.map { it.toInt().also { octet -> require(octet in 0..255) }.toByte() }.toByteArray(),
-                    )
+                    if (parts.size != 4) {
+                        null
+                    } else {
+                        InetAddress.getByAddress(
+                            parts.map { it.toInt().also { octet -> require(octet in 0..255) }.toByte() }.toByteArray(),
+                        )
+                    }
                 }
             } catch (_: IllegalArgumentException) {
                 null
@@ -183,16 +189,20 @@ private fun downloadRuleSet(url: String, destination: File, timeoutMs: Long) {
         check(body.contentLength() <= AndroidRuleSetStore.MAX_RULE_SET_BYTES) { "Rule-set is too large" }
         destination.outputStream().use { output ->
             body.byteStream().use { input ->
-                val buffer = ByteArray(8192)
-                var total = 0L
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    total += count
-                    check(total <= AndroidRuleSetStore.MAX_RULE_SET_BYTES) { "Rule-set is too large" }
-                    output.write(buffer, 0, count)
-                }
+                copyRuleSet(input, output)
             }
         }
+    }
+}
+
+private fun copyRuleSet(input: InputStream, output: OutputStream) {
+    val buffer = ByteArray(8192)
+    var total = 0L
+    while (true) {
+        val count = input.read(buffer)
+        if (count < 0) return
+        total += count
+        check(total <= AndroidRuleSetStore.MAX_RULE_SET_BYTES) { "Rule-set is too large" }
+        output.write(buffer, 0, count)
     }
 }
