@@ -9,6 +9,7 @@ internal enum class GfVpnExitCause(val explanation: String) {
     LOCAL_BIND("локальный порт уже занят"),
     PERMISSION("нет разрешения"),
     CERTIFICATE("сертификат не принят"),
+    VLESS_SECURITY("VLESS без TLS требует частный IP или домен"),
 }
 
 internal class GfVpnRuntimeExit(code: Int, val kind: GfVpnExitCause?) : IllegalStateException() {
@@ -68,6 +69,7 @@ private class GfVpnExitDetector(port: Int) {
         "127.0.0.1:$port: address already in use" to GfVpnExitCause.LOCAL_BIND,
         "permission denied" to GfVpnExitCause.PERMISSION,
         "x509:" to GfVpnExitCause.CERTIFICATE,
+        "vless without tls or other encryption is prohibited" to GfVpnExitCause.VLESS_SECURITY,
     ).map { (text, kind) -> Token(text, kind) }
 
     fun accept(byte: Byte) {

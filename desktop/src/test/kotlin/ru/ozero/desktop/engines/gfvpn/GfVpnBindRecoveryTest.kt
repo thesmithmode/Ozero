@@ -30,6 +30,8 @@ internal class GfVpnBindRecoveryTest {
             "127.0.0.1:560012: bind: address already in use" to null,
             "permission denied" to GfVpnExitCause.PERMISSION,
             "x509: certificate signed by unknown authority" to GfVpnExitCause.CERTIFICATE,
+            "vless without TLS or other encryption is prohibited unless the server address is a private IP or domain" to
+                GfVpnExitCause.VLESS_SECURITY,
             "x".repeat(limit) + "permission denied" to null,
             "permission denied\n127.0.0.1:56001: bind: address already in use" to GfVpnExitCause.LOCAL_BIND,
         )

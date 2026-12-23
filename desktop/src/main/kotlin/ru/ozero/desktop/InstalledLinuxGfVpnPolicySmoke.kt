@@ -24,12 +24,13 @@ import ru.ozero.shared.routingui.RoutingGroupSources
 /** Only runs in the root-owned isolated Debian policy lab; both egresses use packaged engines. */
 internal object InstalledLinuxGfVpnPolicySmoke {
     private const val PEER = "192.0.2.2"
+    private const val GF_PEER = "10.253.164.2"
     private const val PRIMARY = "203.0.113.7"
     private const val SECONDARY = "203.0.113.14"
     private const val UNUSED_CANDIDATE = "198.51.100.7"
     private const val MARKER = "policy-gfvpn"
     private const val PORT = 18080
-    private const val FIXTURE = "vless://b831381d-6324-4d53-ad4f-8cda48b30811@192.0.2.2:1082?type=tcp&security=none"
+    private const val FIXTURE = "vless://b831381d-6324-4d53-ad4f-8cda48b30811@10.253.164.2:1082?type=tcp&security=none"
 
     fun exercise(dependencies: RunDependencies) {
         BundledSingboxRuntime.extract().use { bundle ->
@@ -55,7 +56,7 @@ internal object InstalledLinuxGfVpnPolicySmoke {
                 DesktopGfVpnStartPlan(
                     createEngine = {
                         GfVpnV2Runtime.bundled().createEngine(
-                            ipv4Hosts = mapOf(PEER to listOf(PEER)),
+                            ipv4Hosts = mapOf(GF_PEER to listOf(GF_PEER)),
                             trafficProbe = { port, credentials ->
                                 // A real authenticated SOCKS request through the packaged Xray peer,
                                 // not an assumed readiness result or a connection to the Internet.
@@ -68,7 +69,7 @@ internal object InstalledLinuxGfVpnPolicySmoke {
                     // A real subscription may contain more than the routing target's 128-host cap.
                     // Keep all candidates admissible for startup, but only the actual connected
                     // endpoint may get an underlay bypass route.
-                    upstreamHosts = listOf(PEER) + (1..130).map { "198.51.100.$it" },
+                    upstreamHosts = listOf(GF_PEER) + (1..130).map { "198.51.100.$it" },
                 )
             })
             DesktopPolicyRuntime(store).use { runtime ->
@@ -95,6 +96,7 @@ internal object InstalledLinuxGfVpnPolicySmoke {
                         )
                     }
                     InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, PEER, "lab0")
+                    InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, GF_PEER, "lab0")
                     check(request(SECONDARY) == MARKER)
                     check(request(PRIMARY) == "policy-primary")
                     InstalledLinuxPolicyTunSmoke.requireUnavailable { request("2001:db8::7") }
@@ -103,6 +105,7 @@ internal object InstalledLinuxGfVpnPolicySmoke {
             }
         }
         InstalledLinuxPolicyTunSmoke.requireLabNetwork(dependencies, physicalDefault = true)
+        InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, GF_PEER, "lab0")
         println("OZERO_GFVPN_SECONDARY_CLEANUP_OK")
     }
 

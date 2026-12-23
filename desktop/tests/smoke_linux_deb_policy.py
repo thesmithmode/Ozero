@@ -37,6 +37,8 @@ GROUP_EXPECTED = {
 DIRECT_DNS = "77.88.8.8"
 DIRECT_IP = "203.0.113.9"
 GF_DEST = "203.0.113.14"
+# Xray only permits plain VLESS on a private IP or domain. The peer is RFC1918 and isolated.
+GF_PEER = "10.253.164.2"
 GF_PORT = 1082
 GF_UUID = "b831381d-6324-4d53-ad4f-8cda48b30811"
 GF_MARKER = b"policy-gfvpn"
@@ -262,7 +264,7 @@ def gf_marker_peer():
         for _ in range(2):
             connection, source = listener.accept()
             # A physical bypass from the client namespace is never accepted as proxy evidence.
-            require(source[0] in (GF_DEST, lab.ENDPOINT, "127.0.0.1"), "gfVPN marker arrived from the client")
+            require(source[0] in (GF_DEST, GF_PEER, lab.ENDPOINT, "127.0.0.1"), "gfVPN marker arrived from the client")
             with connection, connection.makefile("rb") as stream:
                 connection.settimeout(8)
                 require(stream.readline(256) == b"GET /ozero-vpn-smoke HTTP/1.1\r\n", "Missing gfVPN marker request")
@@ -294,7 +296,7 @@ def start_gf_xray_peer(stack, namespace, user):
     config = directory / "peer.json"
     config.write_text(json.dumps({
         "log": {"loglevel": "none"},
-        "inbounds": [{"listen": lab.ENDPOINT, "port": GF_PORT, "protocol": "vless",
+        "inbounds": [{"listen": GF_PEER, "port": GF_PORT, "protocol": "vless",
                       "settings": {"clients": [{"id": GF_UUID}], "decryption": "none"}}],
         "outbounds": [{"protocol": "freedom", "settings": {"finalRules": [
             {"action": "allow", "network": "tcp", "ip": [GF_DEST + "/32"], "port": 18080},
@@ -315,7 +317,7 @@ def start_gf_xray_peer(stack, namespace, user):
         require(process.poll() is None, "The packaged gfVPN peer exited before readiness")
         ready = subprocess.run(
             [*lab.netns(namespace), *RUN, "-c",
-             f'import socket; socket.create_connection(("{lab.ENDPOINT}", {GF_PORT}), .5).close()'],
+             f'import socket; socket.create_connection(("{GF_PEER}", {GF_PORT}), .5).close()'],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2,
         )
         if ready.returncode == 0:
@@ -464,6 +466,7 @@ def exercise(uid, launcher, groups=False, gfvpn=False):
         configure_direct_peer(client, server)
     if gfvpn:
         lab.deb.run_ip(server, "address", "add", GF_DEST + "/32", "dev", "lab1")
+        lab.deb.run_ip(server, "address", "add", GF_PEER + "/32", "dev", "lab1")
     with ExitStack() as stack:
         peer_action = "gf_primary_peer" if gfvpn else "group_peer" if groups else "peer"
         upstream = start_service(stack, server, user.pw_name, peer_action, uid)
