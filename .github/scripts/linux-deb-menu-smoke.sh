@@ -51,7 +51,7 @@ timeout --foreground --kill-after=5s 60s "${display_runner[@]}" bash -euo pipefa
         width="$(sed -n "s/^WIDTH=//p" <<<"$geometry")"
         height="$(sed -n "s/^HEIGHT=//p" <<<"$geometry")"
         [[ "$width" =~ ^[0-9]+$ && "$height" =~ ^[0-9]+$ && "$width" -ge 400 ]]
-        prefs="$XDG_CONFIG_HOME/ozero/preferences.properties"
+        prefs="$XDG_CONFIG_HOME/ozero/desktop/preferences.properties"
         [[ ! -e "$prefs" ]]
         xdotool mousemove --window "$window" "$(( width / 4 ))" "$((height - 48))" click 1
         home="${3%.png}-home.png"

@@ -74,7 +74,12 @@ sudo timeout --kill-after=10s 12m podman run --rm --init --hostname=ozero-mint-c
     uid=$(id -u ozeroqa)
     install -d -m 1777 -o root -g root /tmp/.X11-unix
     install -d -m 0700 -o "$uid" -g "$(id -g ozeroqa)" "/run/user/$uid"
-    if [[ ! -s /etc/machine-id ]]; then dbus-uuidgen --ensure=/etc/machine-id; fi
+    # Live ISO ships an existing, empty machine-id. --ensure refuses that file.
+    # This is the disposable overlay only; never change an installed host identity.
+    if [[ ! -s /etc/machine-id ]]; then
+      dbus-uuidgen > /etc/machine-id
+    fi
+    dbus-uuidgen --get=/etc/machine-id >/dev/null
     timeout --foreground -k 5s 220s runuser -u ozeroqa -- env HOME=/home/ozeroqa XDG_RUNTIME_DIR="/run/user/$uid" \
       bash /mnt/ozero-mint-session.sh "$launcher"
     apt-get purge -y -qq "$package"

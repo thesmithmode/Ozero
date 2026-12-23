@@ -685,7 +685,11 @@ private fun ProcessPicker(
             }
         }
     }
-    TextButton(onClick = { processes = null; failed = false; open = !open }) {
+    TextButton(onClick = {
+        processes = null
+        failed = false
+        open = !open
+    }) {
         Text(desktopString(if (open) "desktop_process_hide" else "desktop_process_pick"))
     }
     if (open && processes == null) {
