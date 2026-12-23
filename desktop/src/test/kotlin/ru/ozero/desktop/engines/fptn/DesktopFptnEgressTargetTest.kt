@@ -98,6 +98,20 @@ class DesktopFptnEgressTargetTest {
         assertThrows(IllegalArgumentException::class.java) { create(plan(), CompletableFuture.completedFuture(1)) }
     }
 
+    @Test
+    fun `a broad bypass route invalidates the whole egress lease in either order`() {
+        val endpoint = "203.0.113.2/32"
+        val subnet = "203.0.113.0/24"
+        for (routes in listOf(listOf(endpoint, subnet), listOf(subnet, endpoint))) {
+            val failure = assertThrows(IllegalArgumentException::class.java) {
+                DesktopFptnEgressTarget.create(
+                    plan().copy(bypassRoutes = routes), { true }, CompletableFuture(), { true }, HELPER_LEASE_ID, false,
+                )
+            }
+            assertEquals("FPTN upstream routes must be exact endpoint host routes", failure.message)
+        }
+    }
+
     private fun target(): DesktopFptnEgressTarget = DesktopFptnEgressTarget.create(
         plan(),
         { true },

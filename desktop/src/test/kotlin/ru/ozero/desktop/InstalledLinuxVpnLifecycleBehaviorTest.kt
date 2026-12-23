@@ -19,6 +19,8 @@ class InstalledLinuxVpnLifecycleBehaviorTest {
         var fault = ""
         var active = false
         var cycles = 0
+        var routeFaultFamily = ""
+        var routeFault = CommandResult(0, "")
         val events = mutableListOf<String>()
         val diagnostic = IllegalStateException("diagnostic")
         val stopFailure = IllegalStateException("stop failure")
@@ -34,6 +36,7 @@ class InstalledLinuxVpnLifecycleBehaviorTest {
                     if (fault == "restore" && cycles > 0) """[{"ifname":"leftover"}]""" else "[]",
                 )
                 command.contains("route get") -> when {
+                    active && command.startsWith(routeFaultFamily) && routeFaultFamily.isNotEmpty() -> routeFault
                     active -> CommandResult(0, if (fault == "route") "dev wrong" else "dev ozerotun")
                     fault == "preexisting" || (fault == "stale-route" && cycles > 0) -> CommandResult(0, "dev lo")
                     else -> CommandResult(2, "")
@@ -45,8 +48,10 @@ class InstalledLinuxVpnLifecycleBehaviorTest {
 
         override fun pkexecAuthorizationAvailable() = true
 
-        override fun openSession(initialNetwork: List<String>, pkexecAuthorized: Boolean):
-            InstalledLinuxVpnLifecycleSmoke.LifecycleSession {
+        override fun openSession(
+            initialNetwork: List<String>,
+            pkexecAuthorized: Boolean,
+        ): InstalledLinuxVpnLifecycleSmoke.LifecycleSession {
             check(initialNetwork == List(5) { "[]" })
             check(pkexecAuthorized)
             events.add("open")
@@ -69,8 +74,11 @@ class InstalledLinuxVpnLifecycleBehaviorTest {
         }
 
         override fun snapshot() = SingboxDesktopConnection.Snapshot(
-            state = if (fault == "state") DesktopVpnController.State.VERIFIED
-            else DesktopVpnController.State.ACTIVE_UNVERIFIED,
+            state = if (fault == "state") {
+                DesktopVpnController.State.VERIFIED
+            } else {
+                DesktopVpnController.State.ACTIVE_UNVERIFIED
+            },
             operationPending = false,
             disconnecting = false,
             errorMessage = null,
@@ -132,8 +140,10 @@ class InstalledLinuxVpnLifecycleBehaviorTest {
         assertEquals(2, lab.events.count { it == "request:ipv4" })
         assertEquals(2, lab.events.count { it == "request:ipv6" })
         assertEquals(2, lab.events.count { it == "dns" })
-        assertEquals(listOf("requests-finished", "stop", "close", "helper-exit"),
-            lab.events.filter { it in setOf("requests-finished", "stop", "close", "helper-exit") })
+        assertEquals(
+            listOf("requests-finished", "stop", "close", "helper-exit"),
+            lab.events.filter { it in setOf("requests-finished", "stop", "close", "helper-exit") },
+        )
         assertFalse(lab.active)
     }
 
@@ -152,8 +162,10 @@ class InstalledLinuxVpnLifecycleBehaviorTest {
 
     @Test
     fun failuresStillReleaseSessionAndRejectLeaks() {
-        for (fault in listOf("direct", "connect", "state", "route", "ipv4", "ipv6", "dns",
-            "restore", "stale-route", "stale-link", "helper")) {
+        for (fault in listOf(
+            "direct", "connect", "state", "route", "ipv4", "ipv6", "dns",
+            "restore", "stale-route", "stale-link", "helper",
+        )) {
             val lab = Lab().apply { this.fault = fault }
             val failure = assertThrows(IllegalStateException::class.java) {
                 InstalledLinuxVpnLifecycleSmoke.run(lab)
@@ -161,7 +173,9 @@ class InstalledLinuxVpnLifecycleBehaviorTest {
             assertTrue("stop" in lab.events, fault)
             assertTrue("close" in lab.events, fault)
             assertFalse(lab.active, fault)
-            if (fault == "connect") assertSame(lab.diagnostic, failure.cause)
+            if (fault == "connect") {
+                assertSame(lab.diagnostic, failure.cause)
+            }
             if (fault in listOf("state", "route", "ipv4", "ipv6", "dns")) {
                 assertTrue("disconnect" in lab.events, fault)
             }
@@ -175,5 +189,30 @@ class InstalledLinuxVpnLifecycleBehaviorTest {
         assertSame(lab.stopFailure, failure)
         assertEquals(listOf(lab.closeFailure), failure.suppressed.toList())
         assertTrue("close" in lab.events)
+    }
+
+    @Test
+    fun routeVerificationRequiresTheExactDeviceAndSuccessfulInspectionForBothFamilies() {
+        val invalid = listOf(
+            CommandResult(1, "dev ozerotun"),
+            CommandResult(0, "dev ozerotun1"),
+            CommandResult(0, "dev other src ozerotun"),
+            CommandResult(0, "dev"),
+            CommandResult(0, "dev ozerotun dev other"),
+        )
+        for (family in listOf("-4", "-6")) {
+            for (route in invalid) {
+                val lab = Lab().apply {
+                    routeFaultFamily = family
+                    routeFault = route
+                }
+                assertThrows(IllegalStateException::class.java) { InstalledLinuxVpnLifecycleSmoke.run(lab) }
+                assertEquals(1, lab.events.count { it == "disconnect" })
+                assertFalse(lab.active)
+                assertFalse("dns" in lab.events)
+            }
+        }
+        val valid = CommandResult(0, "203.0.113.7 dev ozerotun src 10.0.0.1")
+        assertTrue(InstalledLinuxVpnLifecycleSmoke.routeUsesInterface(valid, "ozerotun"))
     }
 }

@@ -64,9 +64,11 @@ object RoutingGroupListProjection {
     }
 
     private fun searchable(group: RoutingGroup): List<String> = with(group.sources) {
-        listOf(group.name) + domains + domainSuffixes + domainKeywords + domainRegexes + ipCidrs +
+        listOf(group.id, group.name) + domains + domainSuffixes + domainKeywords + domainRegexes + ipCidrs +
             processNames + processPaths + ruleSets + ruleSets.mapNotNull { RuleSetCatalog.find(it)?.title } +
-            remoteRuleSets.flatMap { listOf(it.id, it.url) }
+            remoteRuleSets.flatMap { listOf(it.id, it.url) } +
+            ports.map(Int::toString) + portRanges + networks.map { it.singboxName } +
+            protocols + userIds.map(Int::toString)
     }
 }
 

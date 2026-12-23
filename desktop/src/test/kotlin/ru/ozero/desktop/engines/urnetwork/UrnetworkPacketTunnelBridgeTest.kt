@@ -81,6 +81,7 @@ class UrnetworkPacketTunnelBridgeTest {
             Thread.currentThread().interrupt()
             val failure = assertThrows(IllegalStateException::class.java) { bridge.close() }
             assertTrue(failure.cause is InterruptedException)
+            assertTrue(Thread.currentThread().isInterrupted)
             assertFalse(tunnel.closed)
         } finally {
             Thread.interrupted()
@@ -234,6 +235,32 @@ class UrnetworkPacketTunnelBridgeTest {
                 port.deliver(byteArrayOf(3))
                 assertEquals(before, attempts)
             }
+        }
+    }
+
+    @Test
+    fun `retry budget is shared across packets in a batch`() {
+        val port = EchoPacketBatchPort()
+        val tunnel = InMemoryPacketTunnel()
+        val overflow = ru.ozero.desktop.vpn.windows.WintunException("ring full", 111)
+        val attempts = mutableListOf<Int>()
+        val device = object : PacketTunnelDevice by tunnel {
+            override fun writePacket(packet: ByteArray) {
+                val value = packet.single().toInt()
+                attempts += value
+                if (value == 1 && attempts.size == 5) {
+                    tunnel.writePacket(packet)
+                    return
+                }
+                throw overflow
+            }
+        }
+        UrnetworkPacketTunnelBridge(device, port).use {
+            val failure = it.start()
+            port.deliver(byteArrayOf(1), byteArrayOf(2), byteArrayOf(3))
+            assertSame(overflow, failure.get(2, TimeUnit.SECONDS))
+            assertEquals(List(5) { 1 } + List(5) { 2 }, attempts)
+            assertEquals(listOf(1), tunnel.receivedPackets.map { packet -> packet.single().toInt() })
         }
     }
 
@@ -393,6 +420,7 @@ class UrnetworkPacketTunnelBridgeTest {
             val failure = assertThrows(IllegalStateException::class.java) { bridge.close() }
             assertSame(unsubscribe, failure.cause)
             assertTrue(unsubscribe.suppressed.single() is InterruptedException)
+            assertTrue(Thread.currentThread().isInterrupted)
             assertEquals(0, tunnel.closeCount)
         } finally {
             Thread.interrupted()

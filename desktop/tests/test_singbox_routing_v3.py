@@ -104,6 +104,35 @@ class RoutingV3ValidationTest(unittest.TestCase):
     def test_accepts_generated_v3_shape(self):
         self.assertIsNone(self.helper.validate_singbox_policy_config(v3_config()))
 
+    def test_rule_set_resolution_handles_scalar_and_malformed_values(self):
+        classify = self.helper.singbox_route_needs_ip_resolution
+        for value, expected in (
+            ("rs-geoip-example", True),
+            ("remote-example", True),
+            ("rs-geosite-example", False),
+            ("rs-karing-geosite-example", False),
+            (["rs-geosite-example", "rs-geoip-example"], True),
+            ([None], True),
+            (None, True),
+        ):
+            for rule in (
+                {"rule_set": value},
+                {"type": "logical", "mode": "and", "rules": [{"rule_set": value}]},
+            ):
+                with self.subTest(rule=rule):
+                    self.assertEqual(expected, classify(rule))
+
+    def test_scalar_rule_sets_are_rejected_by_helper_schema(self):
+        for nested in (False, True):
+            for tag in ("rs-geosite-ru-blocked", "rs-geoip-example"):
+                config = v3_config()
+                rule = {"rule_set": tag}
+                if nested:
+                    rule = {"type": "logical", "mode": "and", "rules": [rule, {"port": [443]}]}
+                config["route"]["rules"].insert(4, dict(rule, action="route", outbound="engine"))
+                with self.subTest(nested=nested, tag=tag), self.assertRaises(self.helper.HelperError):
+                    self.helper.validate_singbox_policy_config(config)
+
     def test_requires_exact_query_type_guards_before_split_dns(self):
         for mutate in (
             lambda rules: rules.pop(0),

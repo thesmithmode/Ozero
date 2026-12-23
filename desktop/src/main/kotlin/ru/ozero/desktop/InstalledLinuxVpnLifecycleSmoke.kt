@@ -126,12 +126,12 @@ internal object InstalledLinuxVpnLifecycleSmoke {
 
                 val tunnelInterface = session.activeTunnelInterface()
                 val activeRoute = dependencies.ip("-4", "route", "get", TEST_DESTINATION)
-                check(activeRoute.exitCode == 0 && activeRoute.stdout.contains("dev $tunnelInterface")) {
+                check(routeUsesInterface(activeRoute, tunnelInterface)) {
                     "The controlled profile destination is not routed through the HEV tunnel"
                 }
                 reportStage("tunnel-route-verified")
                 val activeRouteIpv6 = dependencies.ip("-6", "route", "get", TEST_DESTINATION_IPV6)
-                check(activeRouteIpv6.exitCode == 0 && activeRouteIpv6.stdout.contains("dev $tunnelInterface")) {
+                check(routeUsesInterface(activeRouteIpv6, tunnelInterface)) {
                     "The controlled IPv6 profile destination is not routed through the HEV tunnel"
                 }
                 reportStage("ipv6-tunnel-route-verified")
@@ -203,6 +203,13 @@ internal object InstalledLinuxVpnLifecycleSmoke {
             ipv4RouteExitCode = ipv4Preflight.exitCode,
             ipv6RouteExitCode = ipv6Preflight.exitCode,
         )
+    }
+
+    internal fun routeUsesInterface(result: CommandResult, interfaceName: String): Boolean {
+        if (result.exitCode != 0 || interfaceName.isBlank()) return false
+        val fields = result.stdout.trim().split(Regex("\\s+"))
+        val devicePositions = fields.indices.filter { fields[it] == "dev" }
+        return devicePositions.size == 1 && fields.getOrNull(devicePositions.single() + 1) == interfaceName
     }
 
     internal interface RunDependencies {

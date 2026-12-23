@@ -81,6 +81,36 @@ internal data class SingboxSubscriptionSelection(
     val onSelectSubscriptionProfile: (DesktopSubscriptionProfile) -> Unit = {},
 )
 
+internal data class SingboxSettingsAccess(
+    val sessionIdle: Boolean,
+    val refreshingId: String?,
+    val storeAvailable: Boolean,
+) {
+    val canImport: Boolean get() = sessionIdle && refreshingId == null
+    val canEditSubscriptions: Boolean get() = canImport && storeAvailable
+
+    fun canSelectCached(groupId: String): Boolean =
+        sessionIdle && storeAvailable && refreshingId != groupId
+
+    companion object {
+        fun from(snapshot: SingboxDesktopConnection.Snapshot, state: SingboxSubscriptionState): SingboxSettingsAccess =
+            SingboxSettingsAccess(
+                !state.anotherSessionActive && snapshot.state == DesktopVpnController.State.STOPPED &&
+                    !snapshot.operationPending && !snapshot.disconnecting,
+                state.refreshingSubscriptionId,
+                state.subscriptionStoreAvailable,
+            )
+    }
+}
+
+internal fun canToggleChainProfile(
+    profileId: String,
+    selectedProfileId: String?,
+    chainOrder: Int,
+    chainFull: Boolean,
+    enabled: Boolean,
+): Boolean = enabled && selectedProfileId != null && profileId != selectedProfileId && (chainOrder >= 0 || !chainFull)
+
 @Composable
 internal fun SingboxProfileSettingsScreen(
     modifier: Modifier = Modifier,
@@ -98,11 +128,8 @@ internal fun SingboxProfileSettingsScreen(
     onImport: () -> Unit,
     onSaveSelection: () -> Unit,
 ) {
-    val sessionIdle = !subscriptionState.anotherSessionActive &&
-        connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-        !connectionSnapshot.operationPending &&
-        !connectionSnapshot.disconnecting
-    val canImport = sessionIdle && subscriptionState.refreshingSubscriptionId == null
+    val access = SingboxSettingsAccess.from(connectionSnapshot, subscriptionState)
+    val canImport = access.canImport
 
     Column(
         modifier = modifier
@@ -161,8 +188,8 @@ internal fun SingboxProfileSettingsScreen(
             state = subscriptionState,
             actions = subscriptionActions,
             selection = selection,
-            enabled = canImport && subscriptionState.subscriptionStoreAvailable,
-            canSelectCached = sessionIdle && subscriptionState.subscriptionStoreAvailable,
+            enabled = access.canEditSubscriptions,
+            canSelectCached = access::canSelectCached,
         )
     }
 }
@@ -269,7 +296,7 @@ private fun DesktopSubscriptionsSection(
     actions: SingboxSubscriptionActions,
     selection: SingboxSubscriptionSelection,
     enabled: Boolean,
-    canSelectCached: Boolean,
+    canSelectCached: (String) -> Boolean,
 ) {
     val editor = remember { SubscriptionEditor() }
     val subscriptions = state.subscriptions
@@ -326,7 +353,7 @@ private fun DesktopSubscriptionsSection(
                         selectedProfileId = selection.selectedSubscriptionProfileId,
                         chainOrder = chainProfileIds.indexOf(profile.id),
                         chainFull = chainProfileIds.size >= MAX_SINGBOX_CHAIN_PROFILES,
-                        canSelect = canSelectCached && busyGroupId != group.id,
+                        canSelect = canSelectCached(group.id),
                         canEditChain = enabled,
                         onSelect = { selection.onSelectSubscriptionProfile(profile) },
                         onToggleChain = { selection.onChainProfileToggle(profile.id, profile.id !in chainProfileIds) },
@@ -737,7 +764,7 @@ private fun SubscriptionProfileRow(
         }
         TextButton(
             onClick = onToggleChain,
-            enabled = canEditChain && selectedProfileId != null && !selected && (chainOrder >= 0 || !chainFull),
+            enabled = canToggleChainProfile(profile.id, selectedProfileId, chainOrder, chainFull, canEditChain),
             modifier = Modifier.weight(1f, fill = false),
             colors = desktopSurfaceTextButtonColors(),
         ) {

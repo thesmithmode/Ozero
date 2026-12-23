@@ -398,7 +398,8 @@ class OzeroVpnService : android.net.VpnService() {
                 if (destroyed.get()) return@synchronized
                 val restartCancelled = runtimeConfigRestartCancelled.get()
                 val restartAllowed = shutdown?.isCancelled != true &&
-                    !restartCancelled && !stopping.get()
+                    !restartCancelled &&
+                    !stopping.get()
                 if (restartAllowed && notificationFactory.enterForeground(this@OzeroVpnService)) {
                     startVpn()
                 } else {

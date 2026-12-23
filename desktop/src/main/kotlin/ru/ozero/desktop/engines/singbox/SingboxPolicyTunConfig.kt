@@ -871,14 +871,14 @@ private fun hasProtocolMatcher(rule: JSONObject): Boolean {
 
 private fun policyRuleNeedsIpResolution(rule: JSONObject): Boolean {
     if (rule.has("ip_cidr") || rule.has("ip_is_private")) return true
-    val tags = rule.optJSONArray("rule_set")
-    val hasIpTags = tags?.let { values ->
-        (0 until values.length()).any { index ->
-            val tag = values.optString(index)
-            !tag.startsWith("rs-geosite-") && !tag.startsWith("rs-karing-geosite-")
-        }
-    } ?: false
-    if (hasIpTags) return true
+    val tags = when (val value = rule.opt("rule_set")) {
+        is String -> listOf(value)
+        is JSONArray -> (0 until value.length()).map { value.opt(it) as? String }
+        else -> if (rule.has("rule_set")) return true else emptyList()
+    }
+    if (tags.any { it == null || (!it.startsWith("rs-geosite-") && !it.startsWith("rs-karing-geosite-")) }) {
+        return true
+    }
     val children = rule.optJSONArray("rules") ?: return false
     return (0 until children.length()).any { index ->
         children.optJSONObject(index)?.let(::policyRuleNeedsIpResolution) == true
@@ -888,9 +888,12 @@ private fun policyRuleNeedsIpResolution(rule: JSONObject): Boolean {
 private fun validatePolicyResolveRules(rules: JSONArray, realDnsTag: String) {
     var resolved = false
     var seenRoute = false
+    val first = rules.optJSONObject(0)
+    val routingStart = if (first?.optString("action") == "sniff" && first.length() == 1) 3 else 2
     for (index in 0 until rules.length()) {
         val rule = rules.optJSONObject(index)
             ?: throw IllegalArgumentException("sing-box route rules must be objects.")
+        if (index < routingStart) continue // The exact DNS interception prefix is checked separately.
         when (rule.optString("action")) {
             "resolve" -> {
                 require(
@@ -907,6 +910,7 @@ private fun validatePolicyResolveRules(rules: JSONArray, realDnsTag: String) {
                 }
                 seenRoute = true
             }
+            else -> throw IllegalArgumentException("Policy route action is invalid.")
         }
     }
 }

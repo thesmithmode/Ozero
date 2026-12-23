@@ -19,8 +19,12 @@ class UrnetworkPacketBridgeCleanupBoundaryTest {
         val tunnel = object : PacketTunnelDevice {
             override val name = "test"
             override fun readPacket(): ByteArray? = null
-            override fun writePacket(packet: ByteArray) { writes++ }
-            override fun close() { closes++ }
+            override fun writePacket(packet: ByteArray) {
+                writes++
+            }
+            override fun close() {
+                closes++
+            }
         }
         val port = object : UrnetworkPacketBatchPort {
             override fun send(batch: ByteArray) = 1
@@ -47,7 +51,9 @@ class UrnetworkPacketBridgeCleanupBoundaryTest {
             override val name = "test"
             override fun readPacket() = byteArrayOf(1, 2)
             override fun writePacket(packet: ByteArray) = Unit
-            override fun close() { closes++ }
+            override fun close() {
+                closes++
+            }
         }
         val port = object : UrnetworkPacketBatchPort {
             override fun send(batch: ByteArray) = 0

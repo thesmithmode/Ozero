@@ -47,7 +47,7 @@ internal object DesktopWindowsPackageSmoke {
                 runCatching { reportStage("package:broker-health-$stage") }
             }
         } catch (failure: Throwable) {
-            reportStage("package:broker-health-check-failed")
+            runCatching { reportStage("package:broker-health-check-failed") }
             throw failure
         }
         reportStage("package:broker-health-verified")
@@ -309,7 +309,10 @@ internal object DesktopWindowsPackageSmoke {
         val cleanup = {
             runCatching {
                 check(stop()) { "The installed WARP rollback smoke could not complete final lease cleanup" }
-            }.onFailure { reportFailure() }.getOrThrow()
+            }.onFailure { failure ->
+                val reportingFailure = runCatching(reportFailure).exceptionOrNull()
+                if (reportingFailure != null && reportingFailure !== failure) failure.addSuppressed(reportingFailure)
+            }.getOrThrow()
         }
         withSmokeCleanup(cleanup, exercise = exercise)
     }

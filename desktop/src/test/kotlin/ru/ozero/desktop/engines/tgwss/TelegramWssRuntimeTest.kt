@@ -39,6 +39,31 @@ class TelegramWssRuntimeTest {
         ).profile
 
     @Test
+    fun `interrupted close preserves interruption and permits cleanup retry`() {
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val proxy = FakeProxy(events).apply { blockClose = true }
+        val runtime = TelegramWssRuntime(FakeEgress(events), proxy)
+        try {
+            assertEquals(
+                TelegramWssRuntime.Result.Active,
+                runtime.start(profile, "test", false, false).get(5, TimeUnit.SECONDS),
+            )
+            Thread.currentThread().interrupt()
+            assertFalse(runtime.stopAndClose())
+            assertTrue(Thread.currentThread().isInterrupted)
+            Thread.interrupted()
+            assertTrue(proxy.closeEntered.await(5, TimeUnit.SECONDS))
+            assertFalse(events.contains("egress.close"))
+        } finally {
+            Thread.interrupted()
+            proxy.releaseClose.countDown()
+            assertTrue(runtime.stopAndClose())
+        }
+        assertEquals(1, events.count { it == "proxy.close" })
+        assertEquals(1, events.count { it == "egress.close" })
+    }
+
+    @Test
     fun `proxy and underlay close before egress and failed cleanup can be retried`() {
         val events = Collections.synchronizedList(mutableListOf<String>())
         val egress = FakeEgress(events)

@@ -146,52 +146,64 @@ class InstalledLinuxPolicySmokeBehaviorTest {
         assertEquals(listOf("203.0.113.7", "2001:db8::7", "198.18.0.1", "203.0.113.7"), requests)
     }
 
-    @Test
-    fun policySessionRejectsWrongDnsAndSuccessfulTrafficAfterPeerLoss() {
-        for (fault in listOf("dns", "marker", "peer", "bypass", "truncated")) {
-            var ipv4Requests = 0
-            val dependencies = object : InstalledLinuxVpnLifecycleSmoke.RunDependencies {
-                override val osName = "Linux"
-                override val helperAvailable = true
-                override fun ip(vararg arguments: String): InstalledLinuxVpnLifecycleSmoke.CommandResult {
-                    val device = if (arguments.last() == "192.0.2.2") "lab0" else RoutePlan.SINGBOX_LINUX_INTERFACE
-                    return InstalledLinuxVpnLifecycleSmoke.CommandResult(0, "dev $device")
-                }
-                override fun pkexecAuthorizationAvailable() = false
-                override fun openSession(initialNetwork: List<String>, pkexecAuthorized: Boolean): Nothing =
-                    error("Unexpected session")
+    private class PolicyRequests(private val fault: String) {
+        var ipv4Requests = 0
+
+        fun request(address: String): String = when (address) {
+            "203.0.113.7" -> ipv4()
+            "2001:db8::7" -> "policy-ipv6"
+            "198.18.0.1" -> "policy-domain"
+            else -> error("Unexpected address")
+        }
+
+        private fun ipv4(): String {
+            ipv4Requests++
+            if (ipv4Requests == 1) {
+                return if (fault == "marker") "wrong" else "policy-ipv4"
             }
-            assertThrows(IllegalStateException::class.java, fault) {
-                InstalledLinuxPolicyTunSmoke.verifySession(
-                    dependencies,
-                    query = { "198.18.0.1" },
-                    resolve = { if (fault == "dns") emptyList() else listOf("198.18.0.1") },
-                    request = { address, _ ->
-                        when (address) {
-                            "203.0.113.7" -> {
-                                ipv4Requests++
-                                if (ipv4Requests == 1) {
-                                    if (fault == "marker") "wrong" else "policy-ipv4"
-                                } else {
-                                    when (fault) {
-                                        "bypass" -> "unexpected"
-                                        "truncated" -> throw ProtocolException("truncated")
-                                        else -> throw IOException()
-                                    }
-                                }
-                            }
-                            "2001:db8::7" -> "policy-ipv6"
-                            "198.18.0.1" -> "policy-domain"
-                            else -> error("Unexpected address")
-                        }
-                    },
-                    connect = { _, _ ->
-                        if (fault != "peer") throw java.net.ConnectException()
-                    },
-                )
+            return when (fault) {
+                "bypass" -> "unexpected"
+                "truncated" -> throw ProtocolException("truncated")
+                else -> throw IOException()
             }
-            assertEquals(if (fault in listOf("bypass", "truncated")) 2 else if (fault == "dns") 0 else 1, ipv4Requests)
         }
     }
 
+    private fun sessionDependencies() = object : InstalledLinuxVpnLifecycleSmoke.RunDependencies {
+        override val osName = "Linux"
+        override val helperAvailable = true
+        override fun ip(vararg arguments: String): InstalledLinuxVpnLifecycleSmoke.CommandResult {
+            val device = if (arguments.last() == "192.0.2.2") "lab0" else RoutePlan.SINGBOX_LINUX_INTERFACE
+            return InstalledLinuxVpnLifecycleSmoke.CommandResult(0, "dev $device")
+        }
+        override fun pkexecAuthorizationAvailable() = false
+        override fun openSession(initialNetwork: List<String>, pkexecAuthorized: Boolean): Nothing =
+            error("Unexpected session")
+    }
+
+    @Test
+    fun policySessionRejectsWrongDnsAndSuccessfulTrafficAfterPeerLoss() {
+        for (fault in listOf("dns", "marker", "peer", "bypass", "truncated")) {
+            val requests = PolicyRequests(fault)
+            assertThrows(IllegalStateException::class.java) {
+                InstalledLinuxPolicyTunSmoke.verifySession(
+                    sessionDependencies(),
+                    query = { "198.18.0.1" },
+                    resolve = { if (fault == "dns") emptyList() else listOf("198.18.0.1") },
+                    request = { address, _ -> requests.request(address) },
+                    connect = { _, _ ->
+                        if (fault != "peer") {
+                            throw java.net.ConnectException()
+                        }
+                    },
+                )
+            }
+            val expected = when (fault) {
+                "dns" -> 0
+                "bypass", "truncated" -> 2
+                else -> 1
+            }
+            assertEquals(expected, requests.ipv4Requests)
+        }
+    }
 }

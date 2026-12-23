@@ -57,10 +57,32 @@ class DesktopDebReplayWorkflowContractTest(unittest.TestCase):
         self.assertIn("Upload sanitized replay logs and harness summary", self.workflow)
         self.assertIn("diagnostics/apt-install.log", self.replay_script)
         self.assertIn("diagnostics/harness-stdout.log", self.replay_script)
-        self.assertIn("timeout 5m sudo apt-get update", self.replay_script)
         self.assertIn("timeout 10m sudo apt-get install", self.replay_script)
         self.assertIn("if python3 desktop/tests/smoke_linux_deb_replay.py", self.replay_script)
         self.assertIn("REPLAY SUMMARY: ", self.replay_script)
+
+    def test_apt_update_is_bounded_strict_and_required_before_install(self):
+        script = self.replay_script
+        options_start = script.index("apt_update_options=(")
+        update = script.index('timeout 8m sudo apt-get "${apt_update_options[@]}" update', options_start)
+        options = script[options_start:update]
+        for option in (
+            "Acquire::http::Timeout=30",
+            "Acquire::https::Timeout=30",
+            "Acquire::Retries=2",
+            "Acquire::Languages=none",
+            "APT::Update::Error-Mode=any",
+        ):
+            with self.subTest(option=option):
+                self.assertIn(f"-o {option}", options)
+        success_guard = script.index('if [[ "$update_status" -eq 0 ]]; then', update)
+        install = script.index("timeout 10m sudo apt-get install", success_guard)
+        self.assertLess(update, success_guard)
+        self.assertLess(success_guard, install)
+        self.assertIn('update_status=$?', script[update:success_guard])
+        self.assertIn('overall_install_status="$update_status"', script[install:])
+        self.assertNotIn("AllowUnauthenticated", script)
+        self.assertNotIn("AllowInsecureRepositories", script)
 
     def test_pc_package_candidate_replay_is_independent_of_later_smokes(self):
         workflow = self.desktop_workflow

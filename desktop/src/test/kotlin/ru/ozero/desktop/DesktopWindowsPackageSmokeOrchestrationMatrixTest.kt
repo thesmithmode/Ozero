@@ -8,6 +8,7 @@ import java.util.stream.Stream
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -152,6 +153,25 @@ class DesktopWindowsPackageSmokeOrchestrationMatrixTest {
         assertTrue("package:broker-health-connected" !in stages)
         assertTrue("package:broker-health-verified" in stages)
         assertEquals("OZERO_WINDOWS_PACKAGE_SMOKE_OK", Files.readString(dependencies.outputPath))
+    }
+
+    @Test
+    fun `health failure remains primary if its diagnostic reporter fails`() {
+        val base = FakeDependencies(temporaryDirectory)
+        val primary = IllegalStateException("health unavailable")
+        val dependencies = object : DesktopWindowsPackageSmoke.Dependencies by base {
+            override fun healthCheck(requestId: UUID, reportStage: (String) -> Unit) {
+                throw primary
+            }
+        }
+        val failure = assertThrows(IllegalStateException::class.java) {
+            DesktopWindowsPackageSmoke.runWith(dependencies) { stage ->
+                if (stage == "package:broker-health-check-failed") error("reporter unavailable")
+            }
+        }
+        assertSame(primary, failure)
+        assertEquals(listOf("warp"), base.completedSteps)
+        assertFalse(Files.exists(base.outputPath))
     }
 
     @ParameterizedTest(name = "retry after {0}")

@@ -147,6 +147,40 @@ class DesktopSingboxProcessLifecycleMatrixTest {
     }
 
     @Test
+    fun `failed validation and launch can be retried without retaining private configs`() {
+        val directory = Files.createDirectory(temp.resolve("retry-private"))
+        val child = Running()
+        val commands = mutableListOf<String>()
+        var checks = 0
+        var launches = 0
+        val runtime = DesktopSingboxProcess(executable(), processStarter = { builder ->
+            val command = builder.command().single { it == "check" || it == "run" }
+            commands += command
+            if (command == "check") {
+                Exited(if (++checks == 1) 19 else 0)
+            } else {
+                if (++launches == 1) throw IllegalStateException("private launch details")
+                child
+            }
+        })
+        runtime.use {
+            val rejected = runtime.start("{}", directory) as DesktopSingboxProcess.State.Failed
+            assertTrue(rejected.message.contains("config rejected (exit 19)"))
+            assertTrue(Files.list(directory).use { !it.findAny().isPresent })
+            val launchFailure = runtime.start("{}", directory) as DesktopSingboxProcess.State.Failed
+            assertTrue(launchFailure.message.contains("IllegalStateException"))
+            assertFalse(launchFailure.message.contains("private launch details"))
+            assertTrue(Files.list(directory).use { !it.findAny().isPresent })
+            val started = runtime.start("{}", directory, readinessProbe = { true })
+            assertTrue(started is DesktopSingboxProcess.State.ProcessRunning)
+            assertEquals(listOf("check", "check", "run", "check", "run"), commands)
+            assertEquals(DesktopSingboxProcess.State.Stopped, runtime.stop())
+            assertFalse(child.isAlive)
+            assertTrue(Files.list(directory).use { !it.findAny().isPresent })
+        }
+    }
+
+    @Test
     fun `invalid readiness timeout and throwing readiness probe terminate launched process`() {
         val executable = executable()
         val privateDirectory = Files.createDirectory(temp.resolve("private"))

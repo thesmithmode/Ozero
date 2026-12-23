@@ -203,10 +203,19 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
     private var takeoverBaseline: Set<DesktopVpnRouteOwner> = emptySet()
 
     suspend fun runScenarios() {
+        var failure: Throwable? = null
         try {
             exercise()
+        } catch (caught: Throwable) {
+            failure = caught
+            throw caught
         } finally {
-            withContext(NonCancellable) { handoverStep("scenario-cleanup") { cleanup() } }
+            try {
+                withContext(NonCancellable) { handoverStep("scenario-cleanup") { cleanup() } }
+            } catch (cleanupFailure: Throwable) {
+                val primary = failure ?: throw cleanupFailure
+                if (primary !== cleanupFailure) primary.addSuppressed(cleanupFailure)
+            }
         }
     }
 

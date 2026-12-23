@@ -55,6 +55,16 @@ class DesktopWarpWindowsSocksEligibilityMatrixTest {
         )
     }
 
+    @Test
+    fun `one foreign Telegram route disqualifies the entire Windows lease regardless of order`() {
+        val owned = WarpTelegramRoute("ozero-warp", "149.154.175.50/32")
+        val foreign = WarpTelegramRoute("Ethernet", "149.154.175.51/32")
+        for (routes in listOf(listOf(owned, foreign), listOf(foreign, owned))) {
+            assertFalse(shouldEnableWindowsWarpSocks(plan(telegramRoutes = routes)))
+        }
+        assertTrue(shouldEnableWindowsWarpSocks(plan(telegramRoutes = listOf(owned))))
+    }
+
     private fun plan(
         addresses: List<String> = listOf("172.16.0.2/32"),
         tunnelRoutes: List<String> = listOf("0.0.0.0/1", "128.0.0.0/1"),

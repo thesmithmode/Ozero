@@ -7691,7 +7691,9 @@ def singbox_route_needs_ip_resolution(rule):
     if "ip_cidr" in rule or "ip_is_private" in rule:
         return True
     tags = rule.get("rule_set", [])
-    if isinstance(tags, list) and any(
+    if isinstance(tags, str):
+        tags = [tags]
+    if not isinstance(tags, list) or any(
         not isinstance(tag, str) or not tag.startswith(("rs-geosite-", "rs-karing-geosite-")) for tag in tags
     ):
         return True

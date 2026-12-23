@@ -75,11 +75,13 @@ internal class UrnetworkPacketTunnelBridge(
         if (!closed.compareAndSet(false, true)) return
         running.set(false)
         var closeFailure: Throwable? = null
+        var interrupted = false
         try {
             receiveSubscription?.close()
             receiveSubscription = null
         } catch (error: Throwable) {
             closeFailure = error
+            interrupted = error is InterruptedException
         }
         senderThread?.interrupt()
         try {
@@ -89,15 +91,18 @@ internal class UrnetworkPacketTunnelBridge(
             }
             senderThread = null
         } catch (error: Throwable) {
+            if (error is InterruptedException) interrupted = true
             if (closeFailure == null) closeFailure = error else closeFailure.addSuppressed(error)
         }
         if (ownsTunnel && receiveSubscription == null && senderThread == null) {
             try {
                 tunnel.close()
             } catch (error: Throwable) {
+                if (error is InterruptedException) interrupted = true
                 if (closeFailure == null) closeFailure = error else closeFailure.addSuppressed(error)
             }
         }
+        if (interrupted) Thread.currentThread().interrupt()
         if (closeFailure != null) {
             closed.set(false)
             throw IllegalStateException("URnetwork packet bridge cleanup failed", closeFailure)

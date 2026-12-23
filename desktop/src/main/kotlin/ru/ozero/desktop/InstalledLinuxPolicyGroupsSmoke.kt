@@ -51,33 +51,46 @@ internal object InstalledLinuxPolicyGroupsSmoke {
                         }
                         """.trimIndent(),
                     )
-                    val outcome = runtime.connectWithOutcome(
-                        bundle.createEngine(profile),
-                        profile.sourceJson,
-                        profile.upstreamHosts,
-                        bypassLan = false,
-                        ipv6Enabled = true,
-                        dnsServerAddress = "1.1.1.1",
-                    ).get(100, TimeUnit.SECONDS)
-                    check(outcome == DesktopProxyConnection.StartOutcome.Started) { "Group TUN failed: $outcome" }
-                    check(runtime.snapshot().state == DesktopVpnController.State.ACTIVE_UNVERIFIED)
-                    verifyGroups(
-                        object : GroupTraffic {
-                            override fun route(address: String, device: String) =
-                                InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, address, device)
-                            override fun query(host: String) = InstalledLinuxPolicyGroupsSmoke.query(host)
-                            override fun request(address: String, host: String) =
-                                InstalledLinuxPolicyGroupsSmoke.request(address, host)
-                        },
-                        blockFirst,
-                    )
-                    check(runtime.disconnect().get(60, TimeUnit.SECONDS)) { "Group TUN cleanup failed" }
-                    check(runtime.snapshot().state == DesktopVpnController.State.STOPPED)
+                    verifyAndDisconnect(
+                        disconnect = { runtime.disconnect().get(60, TimeUnit.SECONDS) },
+                        stopped = { runtime.snapshot().state == DesktopVpnController.State.STOPPED },
+                    ) {
+                        val outcome = runtime.connectWithOutcome(
+                            bundle.createEngine(profile),
+                            profile.sourceJson,
+                            profile.upstreamHosts,
+                            bypassLan = false,
+                            ipv6Enabled = true,
+                            dnsServerAddress = "1.1.1.1",
+                        ).get(100, TimeUnit.SECONDS)
+                        check(outcome == DesktopProxyConnection.StartOutcome.Started) { "Group TUN failed: $outcome" }
+                        check(runtime.snapshot().state == DesktopVpnController.State.ACTIVE_UNVERIFIED)
+                        verifyGroups(
+                            object : GroupTraffic {
+                                override fun route(address: String, device: String) =
+                                    InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, address, device)
+                                override fun query(host: String) = InstalledLinuxPolicyGroupsSmoke.query(host)
+                                override fun request(address: String, host: String) =
+                                    InstalledLinuxPolicyGroupsSmoke.request(address, host)
+                            },
+                            blockFirst,
+                        )
+                    }
                 }
                 InstalledLinuxPolicyTunSmoke.requireLabNetwork(dependencies, physicalDefault = true)
             }
         }
         println("OZERO_INSTALLED_LINUX_POLICY_GROUPS_OK")
+    }
+
+    internal fun verifyAndDisconnect(disconnect: () -> Boolean, stopped: () -> Boolean, exercise: () -> Unit) {
+        withSmokeCleanup(
+            {
+                check(disconnect()) { "Group TUN cleanup failed" }
+                check(stopped()) { "Group TUN did not stop" }
+            },
+            exercise = exercise,
+        )
     }
 
     private fun routingConfig(blockFirst: Boolean): RoutingConfig {

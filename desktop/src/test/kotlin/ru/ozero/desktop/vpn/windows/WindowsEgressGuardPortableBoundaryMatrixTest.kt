@@ -25,6 +25,7 @@ class WindowsEgressGuardPortableBoundaryMatrixTest {
         )
         assertEquals(WindowsEgressGuard.MARKER_FILTER_KEY, marked.last().key.toString())
     }
+
     @Test
     fun `public guard operations fail closed away from Windows and without an installed lease`() {
         val originalOsName = System.getProperty("os.name")

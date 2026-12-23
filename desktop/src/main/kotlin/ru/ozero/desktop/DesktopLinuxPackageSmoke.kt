@@ -59,45 +59,58 @@ internal object DesktopLinuxPackageSmoke {
             val store = DesktopLogStore(directory.resolve("desktop.log"))
             val failure = IllegalStateException("token=package-smoke-secret")
             val runtime = DesktopPolicyRuntime(DesktopRoutingPolicyStore(directory.resolve("routing.json")))
-            try {
-                val outcome = runtime.startTargets(
-                    targets = emptyList(),
-                    bypassLan = false,
-                    targetFactories = listOf(PolicyTunTargetFactory("package-smoke") { throw failure }),
-                    activeEngineId = "package-smoke",
-                ).get(5, TimeUnit.SECONDS)
-                val failed = LinuxStartupDiagnostics.verifyOutcome(outcome, failure)
-                withContext(Dispatchers.Main) {
-                    LinuxStartupDiagnostics.verifySnapshot(runtime.snapshot())
-                }
+            withPackageCleanup(runtime::close, { directory.toFile().deleteRecursively() }) {
+                try {
+                    val outcome = runtime.startTargets(
+                        targets = emptyList(),
+                        bypassLan = false,
+                        targetFactories = listOf(PolicyTunTargetFactory("package-smoke") { throw failure }),
+                        activeEngineId = "package-smoke",
+                    ).get(5, TimeUnit.SECONDS)
+                    val failed = LinuxStartupDiagnostics.verifyOutcome(outcome, failure)
+                    withContext(Dispatchers.Main) {
+                        LinuxStartupDiagnostics.verifySnapshot(runtime.snapshot())
+                    }
 
-                DesktopApplicationExceptionLogging.record(
-                    store,
-                    "Unhandled desktop runtime failure: ${failed.message}",
-                    failure,
-                )
-                LinuxStartupDiagnostics.verifyJournal(store.readRecent())
+                    DesktopApplicationExceptionLogging.record(
+                        store,
+                        "Unhandled desktop runtime failure: ${failed.message}",
+                        failure,
+                    )
+                    LinuxStartupDiagnostics.verifyJournal(store.readRecent())
 
-                if (installedPackageSmoke) {
-                    System.out.println("OZERO_LINUX_PACKAGE_SMOKE_PHASE=installed-helper-started")
-                    System.out.flush()
-                    installedHelperSmoke(store)
-                    System.out.println("OZERO_LINUX_PACKAGE_SMOKE_PHASE=installed-helper-complete")
-                    System.out.flush()
+                    if (installedPackageSmoke) {
+                        System.out.println("OZERO_LINUX_PACKAGE_SMOKE_PHASE=installed-helper-started")
+                        System.out.flush()
+                        installedHelperSmoke(store)
+                        System.out.println("OZERO_LINUX_PACKAGE_SMOKE_PHASE=installed-helper-complete")
+                        System.out.flush()
+                    }
+                } catch (failure: Throwable) {
+                    val logEntries = runCatching { store.readRecent() }.getOrDefault(emptyList())
+                    System.out.println("OZERO_LINUX_PACKAGE_SMOKE_FAILURE: ${failureDiagnostic(failure, logEntries)}")
+                    throw failure
                 }
-            } catch (failure: Throwable) {
-                val logEntries = runCatching { store.readRecent() }.getOrDefault(emptyList())
-                System.out.println("OZERO_LINUX_PACKAGE_SMOKE_FAILURE: ${failureDiagnostic(failure, logEntries)}")
-                throw failure
-            } finally {
-                runtime.close()
-                directory.toFile().deleteRecursively()
             }
         }
         println("OZERO_LINUX_PACKAGE_SMOKE_OK")
         System.out.flush()
         System.out.println("OZERO_LINUX_PACKAGE_SMOKE_PHASE=complete")
         System.out.flush()
+    }
+
+    internal suspend fun withPackageCleanup(
+        closeRuntime: () -> Unit,
+        deleteDirectory: () -> Boolean,
+        exercise: suspend () -> Unit,
+    ) {
+        val failure = runCatching { exercise() }.exceptionOrNull()
+        withSmokeCleanup(
+            closeRuntime,
+            { check(deleteDirectory()) { "Could not remove temporary package smoke directory" } },
+        ) {
+            if (failure != null) throw failure
+        }
     }
 
     internal fun failureDiagnostic(failure: Throwable, logEntries: List<String>): String {

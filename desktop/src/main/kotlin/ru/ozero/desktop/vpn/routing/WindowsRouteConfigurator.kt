@@ -172,6 +172,7 @@ class WindowsRouteConfigurator internal constructor(
 
         val tunnelRoutes = plan.tunnelRoutes.map(RouteInputs::network)
         val bypassRoutes = plan.bypassRoutes.map(RouteInputs::network)
+        require(bypassRoutes.isNotEmpty()) { "Windows routes require an upstream endpoint" }
         plan.addresses.forEach(RouteInputs::addressPrefix)
         require(
             bypassRoutes.all {

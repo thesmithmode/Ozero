@@ -102,6 +102,71 @@ class DesktopWarpPackageSmokeReportingFailureTest {
     }
 
     @Test
+    fun `cleanup milestones cannot turn a verified session into a failed smoke`() {
+        val cleanupStages = listOf(
+            "package:generated-warp-runtime-stop-started",
+            "package:warp-installed-cleanup-attempt-1-started",
+            "package:warp-installed-cleanup-attempt-1-succeeded",
+            "package:generated-warp-runtime-stop-completed",
+            "package:warp-installed-cleanup-verified",
+        )
+        for (failedStage in cleanupStages) {
+            var closes = 0
+            val stages = mutableListOf<String>()
+            val connection = DesktopWarpConnection(
+                egressStartupOutcomeProvider = { _, _ ->
+                    DesktopWarpConnection.StartupOutcome.Started(
+                        AutoCloseable { closes++ }, "ozeroWarp1", listOf("198.51.100.1"),
+                    )
+                },
+            )
+            DesktopWarpPackageSmoke.verifyInstalledWindowsRuntime(profile(), { stage ->
+                stages += stage
+                if (stage == failedStage) error("reporter failed")
+            }, connection)
+            assertEquals(1, closes)
+            assertTrue(failedStage in stages)
+            assertTrue("package:warp-installed-cleanup-verified" in stages)
+        }
+        val stages = mutableListOf<String>()
+        DesktopWarpPackageSmoke.verifyWindowsConnectionRoutePlan(profile()) { stage ->
+            stages += stage
+            if (stage == "package:warp-synthetic-cleanup-verified") error("reporter failed")
+        }
+        assertEquals("package:warp-synthetic-cleanup-verified", stages.last())
+    }
+
+    @Test
+    fun `failed cleanup is suppressed behind the original verification failure`() {
+        val primary = IllegalArgumentException("verification failed")
+        var closes = 0
+        val connection = DesktopWarpConnection(
+            egressStartupOutcomeProvider = { _, _ ->
+                DesktopWarpConnection.StartupOutcome.Started(
+                    AutoCloseable {
+                        closes++
+                        if (closes == 1) error("uncertain stop")
+                    },
+                    "ozeroWarp1",
+                    listOf("198.51.100.1"),
+                )
+            },
+        )
+        try {
+            val failure = assertThrows(IllegalArgumentException::class.java) {
+                DesktopWarpPackageSmoke.verifyInstalledWindowsRuntime(profile(), { stage ->
+                    if (stage == "package:warp-installed-snapshot-verified") throw primary
+                }, connection)
+            }
+            assertSame(primary, failure)
+            assertEquals(1, closes)
+            assertTrue(failure.suppressed.single().message.orEmpty().contains("could not clean up"))
+        } finally {
+            connection.stopAndClose()
+        }
+    }
+
+    @Test
     fun `only a definitive broker rejection permits a cleanup retry`() {
         for (definitive in listOf(false, true)) {
             var closes = 0

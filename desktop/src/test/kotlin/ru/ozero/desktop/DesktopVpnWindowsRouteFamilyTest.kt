@@ -45,9 +45,34 @@ class DesktopVpnWindowsRouteFamilyTest {
         assertEquals("VPN route selection is ambiguous", failure.message)
     }
 
+    @Test
+    fun `numeric and named address families select both defaults`() {
+        val routes = "@(42,'0.0.0.0/0'),@(42,'::/1'),@(42,'8000::/1')"
+        assertEquals(owner, snapshot(routes, "normal", true))
+        assertThrows(IllegalStateException::class.java) { snapshot(routes, "no-v6", true) }
+        assertThrows(IllegalStateException::class.java) { snapshot(routes, "no-v4", true) }
+    }
+
+    @Test
+    fun `numeric families reject divergent lookup and ignore incomplete defaults`() {
+        assertEquals(owner, snapshot("@(42,'0.0.0.0/0'),@(42,'fe80::/64')", "no-v6", true))
+        assertThrows(IllegalStateException::class.java) {
+            snapshot("@(42,'::/1'),@(42,'8000::/1')", "diverge", true)
+        }
+    }
+
+    @Test
+    fun `unknown address families invalidate the snapshot`() {
+        val failure = assertThrows(IllegalStateException::class.java) {
+            snapshot("@(42,'0.0.0.0/0'),@(42,'::/0')", "unknown", true)
+        }
+        assertEquals("Unknown route address family", failure.message)
+    }
+
     private fun snapshot(
         routes: String,
         mode: String,
+        numeric: Boolean = false,
     ): Set<DesktopVpnRouteOwner> = DesktopVpnRoutes.windows { arguments ->
         // Run the production script in a fresh interpreter; all three network cmdlets are fixtures.
         val script = """
@@ -63,6 +88,10 @@ class DesktopVpnWindowsRouteFamilyTest {
             function Get-NetRoute { param(${'$'}PolicyStore)
                 foreach (${'$'}row in @($routes)) {
                     ${'$'}family = if (${'$'}row[1].Contains(':')) { 'IPv6' } else { 'IPv4' }
+                    if ('$numeric' -eq 'true') {
+                        ${'$'}family = if (${'$'}family -eq 'IPv6') { 23 } else { 2 }
+                    }
+                    if ('$mode' -eq 'unknown') { ${'$'}family = 99 }
                     [pscustomobject]@{
                         InterfaceIndex=${'$'}row[0]; DestinationPrefix=${'$'}row[1]; AddressFamily=${'$'}family
                     }

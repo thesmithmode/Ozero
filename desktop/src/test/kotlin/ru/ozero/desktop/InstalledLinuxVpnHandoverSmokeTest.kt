@@ -60,6 +60,8 @@ class InstalledLinuxVpnHandoverSmokeTest {
         var retainForeignAfterYield = false
         var badUplinkAfterYield = false
         var badIpv6AfterYield = false
+        var failStage: String? = null
+        var cancelStage = false
         private var preflights = 0
         private var connects = 0
         private var stops = 0
@@ -175,6 +177,10 @@ class InstalledLinuxVpnHandoverSmokeTest {
         }
         override fun stage(name: String) {
             events += name
+            if (name == failStage) {
+                if (cancelStage) throw CancellationException("Stage cancelled")
+                error("Stage failed: $name")
+            }
         }
         override suspend fun pause(millis: Long) {
             if (cancelConfirmation && active && owner != null) throw CancellationException("Cancelled")
@@ -218,13 +224,58 @@ class InstalledLinuxVpnHandoverSmokeTest {
             failDns = true
             failStopAt = 1
         }
-        assertThrows(IllegalStateException::class.java) {
+        val failure = assertThrows(IllegalStateException::class.java) {
             runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
         }
+        assertEquals("DNS failed", failure.message)
+        assertEquals(1, failure.suppressed.size)
+        assertTrue(failure.suppressed.single() is IllegalStateException)
         assertEquals(1, ports.events.count { it == "stop" })
         assertFalse(ports.events.contains("foreign-start"))
         assertTrue(ports.active)
         assertEquals(null, ports.owner)
+    }
+
+    @Test
+    fun `each milestone failure leaves the correct owner and never repeats a switch`() {
+        val cases = listOf(
+            Triple("competitor-active", 0, 0),
+            Triple("handover", 1, 1),
+            Triple("traffic-dns-split", 1, 1),
+            Triple("stop-restore", 1, 1),
+            Triple("rollback", 1, 2),
+            Triple("takeover", 2, 2),
+        )
+        for ((stage, starts, restores) in cases) {
+            val ports = Ports().apply { failStage = stage }
+            val failure = assertThrows(IllegalStateException::class.java) {
+                runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+            }
+            assertEquals("Stage failed: $stage", failure.message)
+            assertEquals(starts, ports.events.count { it == "start" })
+            assertEquals(starts, ports.events.count { it == "stop" })
+            assertEquals(restores, ports.events.count { it == "foreign-start" })
+            assertFalse(ports.active)
+            assertEquals("foreign0", ports.owner?.interfaceName)
+            assertEquals(stage, ports.events.last { it in cases.map { entry -> entry.first } })
+        }
+    }
+
+    @Test
+    fun `cancellation remains primary when stopping the owned tunnel fails`() {
+        val ports = Ports().apply {
+            failStage = "handover"
+            cancelStage = true
+            failStopAt = 1
+        }
+        val failure = assertThrows(CancellationException::class.java) {
+            runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+        }
+        assertEquals("Stage cancelled", failure.message)
+        assertEquals(1, failure.suppressed.size)
+        assertTrue(ports.active)
+        assertEquals(1, ports.events.count { it == "stop" })
+        assertFalse("foreign-start" in ports.events)
     }
 
     @Test

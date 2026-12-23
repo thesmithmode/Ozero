@@ -200,6 +200,9 @@ internal class TelegramWssRuntime internal constructor(
         synchronized(lock) { closed = true }
         val complete = try {
             stop().get(30, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
         } catch (_: Exception) {
             false
         }

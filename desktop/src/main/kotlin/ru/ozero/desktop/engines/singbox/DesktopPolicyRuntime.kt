@@ -216,9 +216,8 @@ internal class DesktopPolicyRuntime(
                 if (session.proof.hasReaders() || session.networkProof.generation != 0L) return@synchronized false
             }
             if (result is LinuxPolicyProbeResult.Failed) return@synchronized false
-            if (closed || operationPending || disconnecting || runner?.state() != SingboxPolicyTunRunner.State.Active) {
-                return@synchronized false
-            }
+            if (closed || operationPending || disconnecting) return@synchronized false
+            if (runner?.state() != SingboxPolicyTunRunner.State.Active) return@synchronized false
             if (expected != null) {
                 expected.proof.started = true
                 val current = expected.proof.startupCurrent(revisions) &&

@@ -20,6 +20,33 @@ class DesktopPolicyRuntimeReaderFailureTest {
     lateinit var directory: Path
 
     @Test
+    fun `failed or missing startup evidence cannot verify a guarded session`() {
+        val events = mutableListOf<String>()
+        val target = DesktopPolicyRuntimeTestTarget("masque", 24001, events)
+        val guarded = object : PolicyTunTarget by target {
+            override fun revisionReader(): () -> String? = { "first" }
+        }
+        DesktopPolicyRuntime(
+            policyStore = desktopPolicyTestStore(directory.resolve("policy.json")),
+            runnerFactory = { desktopPolicyRuntimeFakeRunner(directory, events) },
+        ).use { runtime ->
+            val start = runtime.startTargets(listOf(guarded), false)
+            assertEquals(DesktopProxyConnection.StartOutcome.Started, start.get(5, TimeUnit.SECONDS))
+            val session = checkNotNull(runtime.currentPolicySession)
+            val startup = Job()
+            assertTrue(runtime.attachProbe(session, startup))
+            startup.complete()
+            assertFalse(runtime.markVerified(session, LinuxPolicyProbeResult.Failed("offline")))
+            assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+            assertTrue(runtime.markVerified(session))
+            assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+            val verified = LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.1", null, null, null))
+            assertTrue(runtime.markVerified(session, verified))
+            assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
+        }
+    }
+
+    @Test
     fun `verification without a session cannot bypass revision or network evidence`() {
         for (guarded in listOf(false, true)) {
             val events = mutableListOf<String>()

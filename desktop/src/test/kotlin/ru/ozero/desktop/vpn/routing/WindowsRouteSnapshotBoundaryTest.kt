@@ -104,6 +104,44 @@ class WindowsRouteSnapshotBoundaryTest {
     }
 
     @Test
+    fun `a cleared bypass list fails before opening the backend`() {
+        val bypasses = mutableListOf(endpoint)
+        val candidate = plan.copy(bypassRoutes = bypasses)
+        bypasses.clear()
+        val failure = assertThrows(IllegalArgumentException::class.java) { configurator.activate(candidate) }
+        assertEquals("Windows routes require an upstream endpoint", failure.message)
+        assertTrue(backend.events.isEmpty())
+    }
+
+    @Test
+    fun `changed upstream after installation rolls back and retains failed cleanup under the guard`() {
+        val guarded = plan.copy(bypassLan = true, tunnelRoutes = DesktopLanRoutePolicy.tunnelRoutes(false))
+        val valid = backend.upstream
+        for (changed in listOf(
+            valid.copy(interfaceIndex = valid.tunnelIfIndex),
+            valid.copy(interfaceIndex = 4),
+            valid.copy(nextHop = "192.0.2.2"),
+            valid.copy(hardwareInterface = false),
+        )) {
+            backend.lookups = 0
+            backend.afterUpstream = changed
+            backend.removeFailurePrefix = endpoint
+            val failure = assertThrows(RouteConfigurationException::class.java) { configurator.activate(guarded) }
+            assertTrue(failure.cause is RouteConfigurationException)
+            assertEquals(1, failure.cause!!.suppressed.size)
+            assertTrue("protect" in backend.events)
+            assertTrue("release" !in backend.events)
+            val pending = requireNotNull(failure.pendingCleanup)
+            backend.events.clear()
+            backend.removeFailurePrefix = null
+            pending.close()
+            pending.close()
+            assertEquals(listOf("remove $endpoint", "release"), backend.events)
+            backend.events.clear()
+        }
+    }
+
+    @Test
     fun `DNS requires guarded routes and LAN bypass restores DNS before guard release`() {
         val dnsPlan = plan.copy(dnsServers = listOf("192.0.2.1"))
         assertThrows(IllegalArgumentException::class.java) { configurator.activate(dnsPlan) }
@@ -191,12 +229,18 @@ class WindowsRouteSnapshotBoundaryTest {
 
         val events = mutableListOf<String>()
         var upstream = UpstreamRoute(7, 3, "192.0.2.1", "0.0.0.0/0", true)
+        var afterUpstream: UpstreamRoute? = null
+        var lookups = 0
+        var removeFailurePrefix: String? = null
         var existing = emptyList<RouteEntry>()
         var writeFailure: Exception? = null
         var restoreFailure: IOException? = null
         var dns = WindowsDnsSnapshot(emptyList(), emptyList())
 
-        override fun findRoute(interfaceName: String, address: String) = upstream
+        override fun findRoute(interfaceName: String, address: String): UpstreamRoute {
+            lookups++
+            return if (lookups > 1) afterUpstream ?: upstream else upstream
+        }
         override fun existingRoutes(prefix: String) = existing.filter { it.destinationPrefix == prefix }
         override fun findBridgeAdapter(interfaceName: String): String = error("Unexpected bridge lookup")
         override fun addRoute(entry: RouteEntry) {
@@ -205,6 +249,7 @@ class WindowsRouteSnapshotBoundaryTest {
         }
         override fun removeRoute(entry: RouteEntry) {
             events += "remove ${entry.destinationPrefix}"
+            if (entry.destinationPrefix == removeFailurePrefix) throw IOException("route removal failed")
         }
         override fun snapshot(interfaceIndex: Int) = dns
         override fun set(interfaceIndex: Int, ipv4: List<String>, ipv6: List<String>) {

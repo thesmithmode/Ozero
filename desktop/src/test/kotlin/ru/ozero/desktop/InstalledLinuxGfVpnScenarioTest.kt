@@ -3,6 +3,7 @@ package ru.ozero.desktop
 import java.io.IOException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -202,5 +203,31 @@ class InstalledLinuxGfVpnScenarioTest {
         }
         assertEquals("engine-stop", stages.last())
         assertTrue(ports.closed)
+    }
+
+    @Test
+    fun `traffic failure remains primary when both cleanup operations fail`() {
+        val base = Ports()
+        val trafficFailure = IOException("traffic failed")
+        val stopFailure = IOException("engine stop failed")
+        val closeFailure = IOException("close failed")
+        val ports = object : InstalledLinuxGfVpnPorts by base {
+            override fun request(): String = throw trafficFailure
+            override fun stopEngine() {
+                base.stopEngine()
+                throw stopFailure
+            }
+            override fun close() {
+                base.close()
+                throw closeFailure
+            }
+        }
+        val failure = assertThrows(IOException::class.java) {
+            InstalledLinuxGfVpnScenario(ports) {}.runScenarios()
+        }
+        assertSame(trafficFailure, failure)
+        assertEquals(listOf(stopFailure, closeFailure), failure.suppressed.toList())
+        assertTrue(base.closed)
+        assertFalse(base.engineUp || base.peerUp)
     }
 }

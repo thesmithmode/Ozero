@@ -194,6 +194,35 @@ class SingboxPolicyTunConfigAdmissionTest {
     }
 
     @Test
+    fun `route plan rejects FakeIP conflicts on both platforms and protects Linux DNS`() {
+        val target = socks("masque")
+        val config = SingboxPolicyTunConfig.parse(build(target), target)
+        val conflicts = listOf("198.18.0.1/32", "198.19.255.254/32", "fc00:3fff::1/128")
+        for (linux in listOf(false, true)) {
+            for (route in conflicts) {
+                val failure = assertThrows(IllegalArgumentException::class.java) {
+                    SingboxPolicyTunRunner.policyRoutePlan(config, listOf(route), linux, consentHandover = false)
+                }
+                assertEquals("An upstream bypass route conflicts with the policy TUN FakeIP range.", failure.message)
+            }
+            val routes = listOf("198.20.0.1/32", "fc00:4000::1/128")
+            val plan = SingboxPolicyTunRunner.policyRoutePlan(config, routes, linux, consentHandover = true)
+            assertEquals(routes, plan.bypassRoutes)
+            assertEquals(linux, plan.externalTunnel)
+            assertTrue(plan.consentHandover)
+        }
+        val dnsRoute = listOf("${config.dnsServerAddress}/32")
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            SingboxPolicyTunRunner.policyRoutePlan(config, dnsRoute, linux = true, consentHandover = false)
+        }
+        assertEquals("The policy DNS server conflicts with an upstream bypass route.", failure.message)
+        assertEquals(
+            dnsRoute,
+            SingboxPolicyTunRunner.policyRoutePlan(config, dnsRoute, linux = false, consentHandover = false).bypassRoutes,
+        )
+    }
+
+    @Test
     fun `builder rejects incomplete or ambiguous live target sets`() {
         val active = socks("opera")
         val other = socks("masque")

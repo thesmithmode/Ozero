@@ -87,14 +87,14 @@ class SharedRoutingPreviewRecoveryTest {
         val input = onNodeWithTag("routing_rule_preview_domain")
         input.performTextReplacement("first.example")
         onNodeWithText("Проверить").performScrollTo().performClick()
-        waitUntil(5_000) {
+        waitUntil(timeoutMillis = 5_000) {
             onAllNodesWithTag("routing_rule_preview_result").fetchSemanticsNodes().isNotEmpty()
         }
         onNodeWithText("Результат first.example").assertExists()
         input.performTextReplacement("second.example")
         onNodeWithTag("routing_rule_preview_result").assertDoesNotExist()
         onNodeWithText("Проверить").performScrollTo().performClick()
-        waitUntil(5_000) {
+        waitUntil(timeoutMillis = 5_000) {
             onAllNodesWithTag("routing_rule_preview_result").fetchSemanticsNodes().isNotEmpty()
         }
         onNodeWithText("Результат second.example").assertExists()

@@ -224,12 +224,26 @@ internal object DesktopVpnRoutes {
                     ${'$'}adapters[[int]${'$'}_.ifIndex] = @{ name = ${'$'}_.Name; description = ${'$'}_.InterfaceDescription }
                 }
             }
-            ${'$'}routes = @(Get-NetRoute -PolicyStore ActiveStore)
+            ${'$'}routes = @(Get-NetRoute -PolicyStore ActiveStore | ForEach-Object {
+                ${'$'}route = ${'$'}_
+                ${'$'}family = switch ([string]${'$'}route.AddressFamily) {
+                    '2' { 'IPv4' }
+                    'IPv4' { 'IPv4' }
+                    '23' { 'IPv6' }
+                    'IPv6' { 'IPv6' }
+                    default { throw 'Unknown route address family' }
+                }
+                [pscustomobject]@{
+                    InterfaceIndex = ${'$'}route.InterfaceIndex
+                    DestinationPrefix = ${'$'}route.DestinationPrefix
+                    Family = ${'$'}family
+                }
+            })
             ${'$'}selected = @{ IPv4 = @(); IPv6 = @() }
             foreach (${'$'}family in @('IPv4', 'IPv6')) {
                 ${'$'}possible = @(${'$'}routes | Where-Object {
                     ${'$'}adapters.ContainsKey([int]${'$'}_.InterfaceIndex) -and
-                    ${'$'}_.AddressFamily.ToString() -eq ${'$'}family
+                    ${'$'}_.Family -eq ${'$'}family
                 })
                 ${'$'}bits = if (${'$'}family -eq 'IPv4') { 32 } else { 128 }
                 ${'$'}coversFamily = ${'$'}false
@@ -256,14 +270,14 @@ internal object DesktopVpnRoutes {
                 ${'$'}selected[${'$'}family] = ${'$'}unique
             }
             ${'$'}rows = @(${'$'}routes | ForEach-Object {
-                if (${'$'}_.InterfaceIndex -in ${'$'}selected[${'$'}_.AddressFamily.ToString()] -and
+                if (${'$'}_.InterfaceIndex -in ${'$'}selected[${'$'}_.Family] -and
                     ${'$'}adapters.ContainsKey([int]${'$'}_.InterfaceIndex)) {
                     @{
                         name = ${'$'}adapters[[int]${'$'}_.InterfaceIndex].name
                         description = ${'$'}adapters[[int]${'$'}_.InterfaceIndex].description
                         index = [int]${'$'}_.InterfaceIndex
                         prefix = ${'$'}_.DestinationPrefix
-                        family = ${'$'}_.AddressFamily.ToString()
+                        family = ${'$'}_.Family
                     }
                 }
             })

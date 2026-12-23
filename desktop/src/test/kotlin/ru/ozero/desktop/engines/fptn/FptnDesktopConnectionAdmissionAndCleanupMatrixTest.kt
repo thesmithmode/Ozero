@@ -27,11 +27,13 @@ class FptnDesktopConnectionAdmissionAndCleanupMatrixTest {
         val release = CountDownLatch(1)
         val result = AtomicReference<Pair<Boolean, Boolean>>()
         val fixture = SessionFixture()
-        val session = fixture.session.copy(routeLease = AutoCloseable {
-            entered.countDown()
-            check(release.await(10, TimeUnit.SECONDS))
-            fixture.session.routeLease.close()
-        })
+        val session = fixture.session.copy(
+            routeLease = AutoCloseable {
+                entered.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+                fixture.session.routeLease.close()
+            },
+        )
         val connection = FptnDesktopConnection.forTesting(
             tunInterfaceExists = { true },
             runnerStarter = { _, _, _, _, _ -> session },

@@ -38,7 +38,14 @@ if [[ "$package_status" -eq 0 ]]; then
   apt_log="$raw_dir/apt-install.raw.log"
   : > "$apt_log"
   echo '>>> apt-get update' >> "$apt_log"
-  if timeout 5m sudo apt-get update >>"$apt_log" 2>&1; then
+  apt_update_options=(
+    -o Acquire::http::Timeout=30
+    -o Acquire::https::Timeout=30
+    -o Acquire::Retries=2
+    -o Acquire::Languages=none
+    -o APT::Update::Error-Mode=any
+  )
+  if timeout 8m sudo apt-get "${apt_update_options[@]}" update >>"$apt_log" 2>&1; then
     update_status=0
   else
     update_status=$?

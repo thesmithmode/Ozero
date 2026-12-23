@@ -22,16 +22,21 @@ internal object DesktopLinuxFirstLaunchSmoke {
     fun run() {
         check(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
         val directory = Files.createTempDirectory("ozero-first-launch-")
-        try {
+        withTemporaryProfile(directory) {
             BundledSingboxRuntime.extract().use { runtime ->
                 verify(directory, Path.of(DesktopRuleSetStore.LINUX_BUNDLED_DIRECTORY)) { config, log ->
                     checkConfig(runtime.executable, config, log)
                 }
             }
-            println("OZERO_LINUX_FIRST_LAUNCH_OK")
-        } finally {
-            directory.toFile().deleteRecursively()
         }
+        println("OZERO_LINUX_FIRST_LAUNCH_OK")
+    }
+
+    internal fun withTemporaryProfile(directory: Path, exercise: () -> Unit) {
+        withSmokeCleanup(
+            { check(directory.toFile().deleteRecursively()) { "Could not remove temporary profile" } },
+            exercise = exercise,
+        )
     }
 
     internal fun verify(directory: Path, bundled: Path, checkConfig: (Path, Path) -> Int) {

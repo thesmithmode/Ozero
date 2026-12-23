@@ -73,4 +73,53 @@ class DesktopVpnRoutesFailureTest {
         }
         assertEquals(setOf(DesktopVpnRouteOwner("tun9", "tun9", 9)), owners)
     }
+
+    @Test
+    fun onlyUpNamedTunnelKindsCanOwnRoutes() {
+        val cases = listOf(
+            """{"ifname":"tun9","flags":["UP"],"linkinfo":{"info_kind":"tun"}}""" to true,
+            """{"ifname":"tun9","flags":["UP"],"linkinfo":{"info_kind":"wireguard"},"ifindex":9}""" to true,
+            """{"ifname":"tun9","flags":["DOWN"],"linkinfo":{"info_kind":"tun"}}""" to false,
+            """{"ifname":"tun9","linkinfo":{"info_kind":"tun"}}""" to false,
+            """{"ifname":"tun9","flags":["UP"],"linkinfo":{"info_kind":"veth"}}""" to false,
+            """{"ifname":"","flags":["UP"],"linkinfo":{"info_kind":"tun"}}""" to false,
+        )
+        for ((link, accepted) in cases) {
+            val owners = DesktopVpnRoutes.linux { command ->
+                when {
+                    "link" in command -> "[$link]"
+                    "table" in command && "-4" in command -> """[{"dst":"default","dev":"tun9"}]"""
+                    "table" in command -> "[]"
+                    "get" in command -> """[{"dev":"tun9"}]"""
+                    "rule" in command -> "[]"
+                    else -> error("Unexpected command: $command")
+                }
+            }
+            assertEquals(accepted, owners.isNotEmpty(), link)
+        }
+    }
+
+    @Test
+    fun emptyMalformedAndMultipleDeviceLookupsFailClosed() {
+        val lookups = listOf(
+            "[]",
+            """[{"dev":""}]""",
+            """[{"dev":"tun9"},{"dev":"eth0"}]""",
+            """[{"other":"tun9"}]""",
+        )
+        for (lookup in lookups) {
+            assertThrows(RuntimeException::class.java) {
+                DesktopVpnRoutes.linux { command ->
+                    when {
+                        "link" in command ->
+                            """[{"ifname":"tun9","flags":["UP"],"linkinfo":{"info_kind":"tun"}}]"""
+                        "table" in command && "-4" in command -> """[{"dst":"default","dev":"tun9"}]"""
+                        "table" in command -> "[]"
+                        "get" in command -> lookup
+                        else -> error("Unexpected command: $command")
+                    }
+                }
+            }
+        }
+    }
 }

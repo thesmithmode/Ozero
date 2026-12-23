@@ -19,24 +19,24 @@ internal class InstalledLinuxGfVpnScenario(
     private val reportStage: (String) -> Unit,
 ) {
     fun runScenarios() {
-        try {
+        withSmokeCleanup(ports::close) {
             stage("peer-start")
             ports.startPeer()
             repeat(2) { cycle ->
                 stage("engine-start")
                 ports.startEngine()
-                try {
+                withSmokeCleanup(
+                    {
+                        // Retain the traffic stage when cleanup succeeds.
+                        val previous = currentStage
+                        stage("engine-stop")
+                        ports.stopEngine()
+                        stage(previous)
+                    },
+                ) {
                     exerciseTraffic(cycle)
-                } finally {
-                    // Retain the traffic stage when cleanup succeeds.
-                    val previous = currentStage
-                    stage("engine-stop")
-                    ports.stopEngine()
-                    stage(previous)
                 }
             }
-        } finally {
-            ports.close()
         }
     }
 

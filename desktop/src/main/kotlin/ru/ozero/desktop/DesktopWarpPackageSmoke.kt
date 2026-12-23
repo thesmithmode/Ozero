@@ -88,7 +88,7 @@ internal object DesktopWarpPackageSmoke {
                 reportStage,
                 "warp-synthetic",
             )
-            reportStage("package:warp-synthetic-cleanup-verified")
+            runCatching { reportStage("package:warp-synthetic-cleanup-verified") }
         }
     }
 
@@ -99,13 +99,25 @@ internal object DesktopWarpPackageSmoke {
             windowsStartupStageReporter = { stage -> reportStage("package:warp-client-$stage") },
         ),
     ) {
-        try {
+        withSmokeCleanup(
+            {
+                runCatching { reportStage("package:generated-warp-runtime-stop-started") }
+                stopAndCloseOrRetry(
+                    connection,
+                    "Installed Windows WARP runtime could not clean up the package smoke tunnel",
+                    reportStage,
+                    "warp-installed",
+                )
+                runCatching { reportStage("package:generated-warp-runtime-stop-completed") }
+                runCatching { reportStage("package:warp-installed-cleanup-verified") }
+            },
+        ) {
             reportStage("package:warp-installed-connect-started")
             val result = try {
                 connection.connectEgressOnly(profile, "Installed IPv4-only WARP smoke")
                     .get(WINDOWS_RUNTIME_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             } catch (failure: Throwable) {
-                reportStage("package:warp-installed-connect-threw-${safeFailureKind(failure)}")
+                runCatching { reportStage("package:warp-installed-connect-threw-${safeFailureKind(failure)}") }
                 throw failure
             }
             reportStage("package:warp-installed-result-${result.stageCode()}")
@@ -131,16 +143,6 @@ internal object DesktopWarpPackageSmoke {
             }
             reportStage("package:generated-warp-runtime-active")
             reportStage("package:warp-installed-egress-verified")
-        } finally {
-            runCatching { reportStage("package:generated-warp-runtime-stop-started") }
-            stopAndCloseOrRetry(
-                connection,
-                "Installed Windows WARP runtime could not clean up the package smoke tunnel",
-                reportStage,
-                "warp-installed",
-            )
-            reportStage("package:generated-warp-runtime-stop-completed")
-            reportStage("package:warp-installed-cleanup-verified")
         }
     }
 

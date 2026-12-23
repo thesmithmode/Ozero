@@ -101,6 +101,24 @@ class DesktopWindowsRollbackSmokeTest {
     }
 
     @Test
+    fun `reporting failure cannot replace a failed rollback cleanup`() {
+        val primary = IllegalArgumentException("snapshot rejected")
+        val stopFailure = IllegalStateException("stop interrupted")
+        val reporterFailure = IllegalStateException("reporter interrupted")
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            DesktopWindowsPackageSmoke.withRollbackCleanup(
+                stop = { throw stopFailure },
+                reportFailure = { throw reporterFailure },
+            ) {
+                throw primary
+            }
+        }
+        assertSame(primary, failure)
+        assertSame(stopFailure, failure.suppressed.single())
+        assertSame(reporterFailure, stopFailure.suppressed.single())
+    }
+
+    @Test
     fun `rollback holds the failed lease until routes have been observed then closes once`() {
         val probe = Probe()
         probe.run()
