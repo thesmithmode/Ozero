@@ -46,24 +46,7 @@ internal class UrnetworkDesktopConnection(
         check(session == null && egressTarget == null && pendingStartupCleanup == null) {
             "URnetwork cleanup must complete before another start"
         }
-        synchronized(startupLock) {
-            check(startupThread == null) {
-                if (cancelConnectRequested) {
-                    "URnetwork startup cleanup is still pending"
-                } else {
-                    "URnetwork is already starting or connected"
-                }
-            }
-            check(
-                state.compareAndSet(State.STOPPED, State.STARTING) ||
-                    state.compareAndSet(State.FAILED, State.STARTING),
-            ) {
-                "URnetwork is already starting or connected"
-            }
-            cancelConnectRequested = false
-            startupThread = Thread.currentThread()
-            startupCompletion = completion
-        }
+        beginStartup(completion)
         failureMessage = null
         diagnosticFailure = null
         verified = false
@@ -221,18 +204,7 @@ internal class UrnetworkDesktopConnection(
             check(session == null && egressTarget == null && pendingStartupCleanup == null) {
                 "URnetwork full-tunnel session must stop before preparing an egress target"
             }
-            synchronized(startupLock) {
-                check(startupThread == null) { "URnetwork startup cleanup is still pending" }
-                check(
-                    state.compareAndSet(State.STOPPED, State.STARTING) ||
-                        state.compareAndSet(State.FAILED, State.STARTING),
-                ) {
-                    "URnetwork is already starting or connected"
-                }
-                cancelConnectRequested = false
-                startupThread = Thread.currentThread()
-                startupCompletion = completion
-            }
+            beginStartup(completion)
             verified = false
             failureMessage = null
             diagnosticFailure = null
@@ -245,6 +217,25 @@ internal class UrnetworkDesktopConnection(
                 completion.complete(Unit)
             }
         }
+    }
+
+    private fun beginStartup(completion: CompletableFuture<Unit>) = synchronized(startupLock) {
+        check(startupThread == null) {
+            if (cancelConnectRequested) {
+                "URnetwork startup cleanup is still pending"
+            } else {
+                "URnetwork is already starting or connected"
+            }
+        }
+        check(
+            state.compareAndSet(State.STOPPED, State.STARTING) ||
+                state.compareAndSet(State.FAILED, State.STARTING),
+        ) {
+            "URnetwork is already starting or connected"
+        }
+        cancelConnectRequested = false
+        startupThread = Thread.currentThread()
+        startupCompletion = completion
     }
 
     private fun prepareTargetAfterAdmission(

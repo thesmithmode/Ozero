@@ -27,9 +27,10 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.routing.RoutingConfigInspector
 
 private fun DesktopAppState.fptnSettingsChangeBlocked(): Boolean =
-    desktopBackupRestoring || listOf(fptnSnapshot, fptnConnection.snapshot()).any {
-        !canSelectFptnServer(it.state, it.operationPending)
-    }
+    desktopBackupRestoring ||
+        listOf(fptnSnapshot, fptnConnection.snapshot()).any {
+            !canSelectFptnServer(it.state, it.operationPending)
+        }
 
 private fun DesktopAppState.fptnTokenChangeAllowed(): Boolean {
     val blocked = fptnSettingsChangeBlocked()

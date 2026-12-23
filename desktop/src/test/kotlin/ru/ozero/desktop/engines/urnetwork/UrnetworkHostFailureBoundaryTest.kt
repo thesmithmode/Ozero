@@ -42,10 +42,14 @@ class UrnetworkHostFailureBoundaryTest {
         lateinit var connection: UrnetworkDesktopConnection
         val pending = UrnetworkStartupCleanupException(IOException("unavailable")) { closes++ }
         connection = UrnetworkDesktopConnection(host()) {
+            val preparing = assertThrows(IllegalStateException::class.java) { connection.prepareEgressTarget(true) }
+            assertEquals("URnetwork is already starting or connected", preparing.message)
             assertTrue(connection.cancelConnect())
             assertFalse(Thread.currentThread().isInterrupted)
             val retry = assertThrows(IllegalStateException::class.java) { connection.connect(true) }
             assertEquals("URnetwork startup cleanup is still pending", retry.message)
+            val egressRetry = assertThrows(IllegalStateException::class.java) { connection.prepareEgressTarget(true) }
+            assertEquals("URnetwork startup cleanup is still pending", egressRetry.message)
             throw pending
         }
         try {
@@ -177,6 +181,7 @@ class UrnetworkHostFailureBoundaryTest {
             assertEquals("URnetwork cleanup failed", connection.snapshot().failure)
             connection.disconnect()
             assertFalse(connection.snapshot().cleanupPending)
+            assertNull(connection.snapshot().diagnosticFailure)
             assertEquals(3, closes)
         } finally {
             Thread.interrupted()
