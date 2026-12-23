@@ -183,7 +183,7 @@ class DesktopMasqueAdapter internal constructor(
                 listOf(false)
             }
             for (endpointIpv6 in endpointModes) {
-                val started = tryStart(profile, attempt, ipv6Enabled, endpointIpv6) { lastLine ->
+                val started = tryEndpoint(profile, attempt, ipv6Enabled, endpointIpv6) { lastLine ->
                     val endpoint = if (endpointIpv6) "IPv6" else "IPv4"
                     failures += "${attempt.name}/$endpoint: ${lastLine ?: "no output"}"
                 }
@@ -212,12 +212,32 @@ class DesktopMasqueAdapter internal constructor(
 
     override fun close() = stop()
 
-    private fun tryStart(
+    private fun tryEndpoint(
         profile: MasqueProfile,
         transport: MasqueTransport,
         ipv6Enabled: Boolean,
         endpointIpv6: Boolean,
         onFailure: (String?) -> Unit,
+    ): ActiveProcess? {
+        var localBindCollision = false
+        val first = tryStart(profile, transport, ipv6Enabled, endpointIpv6) { detail, collision ->
+            localBindCollision = collision
+            onFailure(detail)
+        }
+        // An unrelated port owner is not a transport failure. Retry at most once, only after cleanup.
+        return if (first == null && localBindCollision && !Thread.currentThread().isInterrupted) {
+            tryStart(profile, transport, ipv6Enabled, endpointIpv6) { detail, _ -> onFailure(detail) }
+        } else {
+            first
+        }
+    }
+
+    private fun tryStart(
+        profile: MasqueProfile,
+        transport: MasqueTransport,
+        ipv6Enabled: Boolean,
+        endpointIpv6: Boolean,
+        onFailure: (String?, Boolean) -> Unit,
     ): ActiveProcess? {
         val workspace = newWorkspace()
         val config = workspace.resolve(CONFIG_NAME)
@@ -228,12 +248,12 @@ class DesktopMasqueAdapter internal constructor(
             writePrivateFile(config, profile.json)
             val port = runtime.allocateLoopbackPort()
             output = try {
-                launch(buildCommand(config, port, transport, ipv6Enabled, endpointIpv6), workspace)
+                launch(buildCommand(config, port, transport, ipv6Enabled, endpointIpv6), workspace, port)
             } catch (e: IOException) {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException()
                 DesktopApplicationExceptionLogging.recordCaught("MASQUE", "Launch usque ${transport.name}", e)
                 val detail = DesktopLogStore.sanitizeForDisplay(e.message ?: e.javaClass.simpleName).take(300)
-                onFailure("could not launch usque: $detail")
+                onFailure("could not launch usque: $detail", false)
                 return null
             }
             child = output.process
@@ -253,7 +273,7 @@ class DesktopMasqueAdapter internal constructor(
                 cleanup.clean(child, workspace)
             }
         }
-        onFailure(output?.lastLine())
+        onFailure(output?.lastLine(), output?.localBindCollision == true)
         return null
     }
 
@@ -306,17 +326,20 @@ class DesktopMasqueAdapter internal constructor(
         if (transport == MasqueTransport.H2) add("--http2")
     }
 
-    private fun launch(command: List<String>, workspace: Path): OutputTail {
+    private fun launch(command: List<String>, workspace: Path, localPort: Int? = null): OutputTail {
         val process = runtime.launch(command, workspace, workspace.resolve(READY_NAME))
-        val tail = OutputTail(process)
+        val tail = OutputTail(process, localPort)
         return tail
     }
 
     /** Retains the latest failure and the last line for startup diagnostics. */
-    private class OutputTail(val process: Process) {
+    private class OutputTail(val process: Process, localPort: Int?) {
+        @Volatile var localBindCollision = false
+            private set
         private val last = AtomicReference<String?>(null)
         private val failure = AtomicReference<String?>(null)
         val reader = DesktopEngineOutputLogger("MASQUE").drain(process.inputStream) { line ->
+            if (localPort != null && isMasqueLocalBindCollision(line, localPort)) localBindCollision = true
             val safe = DesktopLogStore.sanitizeNetworkOutput(line).take(MAX_LINE)
             last.set(safe)
             if (FAILURE_LINE.containsMatchIn(line)) failure.set(safe)
@@ -635,4 +658,15 @@ private class MasqueProcessCleanup {
     } catch (_: InterruptedException) {
         true
     }
+}
+
+
+/** usque reports the Go listen endpoint in errors. Do not mistake a remote bind error for its own SOCKS port. */
+internal fun isMasqueLocalBindCollision(line: String, port: Int): Boolean {
+    val prefix = "listen tcp 127.0.0.1:$port: bind: "
+    val start = line.indexOf(prefix, ignoreCase = true)
+    if (start < 0) return false
+    val reason = line.substring(start + prefix.length)
+    return reason.startsWith("address already in use", ignoreCase = true) ||
+        reason.startsWith("only one usage of each socket address", ignoreCase = true)
 }

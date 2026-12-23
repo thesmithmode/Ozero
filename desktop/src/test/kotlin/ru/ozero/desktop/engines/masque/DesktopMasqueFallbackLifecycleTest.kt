@@ -12,6 +12,68 @@ import org.junit.jupiter.api.Test
 
 internal class DesktopMasqueFallbackLifecycleTest : DesktopMasqueLifecycleFixture() {
     @Test
+    fun `a busy real loopback port retries the same selected H2 transport using a fresh workspace`() {
+        val loopback = java.net.InetAddress.getByName("127.0.0.1")
+        java.net.ServerSocket(0, 1, loopback).use { owner ->
+            val old = owner.localPort
+            val fresh = java.net.ServerSocket(0, 1, loopback).use { it.localPort }
+            val seen = mutableListOf<Int>()
+            val runtime = DesktopMasqueRuntime(
+                allocateLoopbackPort = { if (seen.isEmpty()) old else fresh },
+                launch = { cmd, _, marker ->
+                    val chosen = cmd[cmd.indexOf("--port") + 1].toInt()
+                    seen += chosen
+                    assertTrue("--http2" in cmd)
+                    if (chosen == old) {
+                        assertThrows(java.net.BindException::class.java) {
+                            java.net.ServerSocket(old, 1, loopback).use { }
+                        }
+                        FakeProcess(output = "listen tcp 127.0.0.1:$old: bind: address already in use").also { it.finish() }
+                    } else {
+                        assertEquals(1L, Files.list(privateRoot()).use { it.count() })
+                        publishTestMasqueReady(marker)
+                        FakeProcess(forceAfter = 1)
+                    }
+                },
+                nanoTime = { 0L }, sleep = { error("Unexpected wait") }, readinessProbe = { true },
+            )
+            adapter(runtime).use { live ->
+                val session = live.start(PROFILE_JSON, MasqueTransport.H2)
+                assertEquals(fresh, session.port)
+                assertEquals(listOf(old, fresh), seen)
+            }
+            assertFalse(Files.list(privateRoot()).use { it.findAny().isPresent })
+        }
+    }
+
+    @Test
+    fun `repeated collisions are bounded and unrelated socket failures never request a retry`() {
+        var attempts = 0
+        val runtime = DesktopMasqueRuntime(
+            allocateLoopbackPort = { 31000 + attempts },
+            launch = { cmd, _, _ ->
+                val port = cmd[cmd.indexOf("--port") + 1].toInt()
+                attempts++
+                FakeProcess(output = "listen tcp 127.0.0.1:$port: bind: address already in use").also { it.finish() }
+            },
+            nanoTime = { 0L }, sleep = { error("Unexpected wait") }, readinessProbe = { false },
+        )
+        val a = adapter(runtime)
+        assertThrows(MasqueException::class.java) { a.start(PROFILE_JSON, MasqueTransport.H3) }
+        assertEquals(2, attempts)
+        assertFalse(Files.list(privateRoot()).use { it.findAny().isPresent })
+        assertTrue(isMasqueLocalBindCollision(
+            "failed: listen tcp 127.0.0.1:31000: bind: Only one usage of each socket address is normally permitted.", 31000,
+        ))
+        for (wrong in listOf(
+            "listen tcp 127.0.0.1:31001: bind: address already in use",
+            "listen tcp 192.0.2.5:31000: bind: address already in use",
+            "listen tcp 127.0.0.1:31000: bind: permission denied",
+            "connect tcp 127.0.0.1:31000: bind: address already in use",
+        )) assertFalse(isMasqueLocalBindCollision(wrong, 31000))
+    }
+
+    @Test
     fun `AUTO continues to H2 after an H3 process launch failure`() {
         val h2 = FakeProcess(forceAfter = 1)
         val commands = mutableListOf<List<String>>()
