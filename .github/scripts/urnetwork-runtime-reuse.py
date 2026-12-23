@@ -42,8 +42,24 @@ def sha256(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def gh_environment():
+    # Do not let GitHub CLI's debug logger echo raw API response bodies.
+    env = os.environ.copy()
+    env.pop("GH_DEBUG", None)
+    return env
+
+
 def api(path):
-    return json.loads(subprocess.check_output(["gh", "api", path], timeout=30))
+    return json.loads(subprocess.check_output(
+        ["gh", "api", path], timeout=30, stderr=subprocess.PIPE, env=gh_environment(),
+    ))
+
+
+def raw_api_command(path):
+    # Recent gh versions reject ANSI escapes even when stdout is a pipe.
+    # Only use the opt-in for captured logs or a verified archive file: never
+    # print the response body or stderr to a workflow log or terminal.
+    return ["gh", "api", "--allow-escape-sequences", path]
 
 
 def cache_key_matches(log, key):
@@ -52,7 +68,9 @@ def cache_key_matches(log, key):
 
 def same_run(run, repository, current):
     return (
-        run.get("id") != current
+        type(run.get("id")) is int
+        and run["id"] > 0
+        and run["id"] != current
         and (run.get("repository") or {}).get("full_name") == repository
         and (run.get("head_repository") or {}).get("full_name") == repository
         and run.get("event") == "push"
@@ -123,21 +141,27 @@ def restore(repository, current, head, key):
     for run in runs["workflow_runs"]:
         if not same_run(run, repository, current):
             continue
+        run_id = run["id"]
+        phase = "ancestor comparison"
         try:
-            run_id = run["id"]
             comparison = api(f"repos/{repository}/compare/{run['head_sha']}...{head}?per_page=1")
             if comparison.get("status") not in ("ahead", "identical") or (
                 comparison.get("merge_base_commit", {}).get("sha") != run["head_sha"]
             ):
                 continue
+            phase = "job metadata"
             jobs = api(f"repos/{repository}/actions/runs/{run_id}/attempts/{run['run_attempt']}/jobs?per_page=100")
             job = next((j for j in jobs["jobs"] if successful_job(j, run)), None)
             if job is None:
                 continue
-            log = subprocess.check_output(["gh", "api", f"repos/{repository}/actions/jobs/{job['id']}/logs"],
-                                          timeout=30, text=True)
+            phase = "job log"
+            log = subprocess.check_output(
+                raw_api_command(f"repos/{repository}/actions/jobs/{job['id']}/logs"),
+                timeout=30, text=True, stderr=subprocess.PIPE, env=gh_environment(),
+            )
             if not cache_key_matches(log, key):
                 continue
+            phase = "artifact metadata"
             artifacts = api(f"repos/{repository}/actions/runs/{run_id}/artifacts?name={ARTIFACT}&per_page=100")
             artifact = next((a for a in artifacts["artifacts"] if artifact_from_job(a, run, job)), None)
             if artifact is None:
@@ -147,9 +171,13 @@ def restore(repository, current, head, key):
                 directory = Path(temp)
                 archive = directory / "native.zip"
                 stage = directory / "native"
+                phase = "artifact download"
                 with archive.open("wb") as output:
-                    subprocess.run(["gh", "api", f"repos/{repository}/actions/artifacts/{artifact['id']}/zip"],
-                                   stdout=output, check=True, timeout=60)
+                    subprocess.run(
+                        raw_api_command(f"repos/{repository}/actions/artifacts/{artifact['id']}/zip"),
+                        stdout=output, stderr=subprocess.PIPE, env=gh_environment(), check=True, timeout=60,
+                    )
+                phase = "artifact integrity"
                 extract_verified(archive, artifact["digest"], stage)
                 manifest = directory / "manifest"
                 subprocess.run([sys.executable, str(INTEGRITY), "create", "--root", str(stage),
@@ -170,7 +198,7 @@ def restore(repository, current, head, key):
             print(f"Restored exact URnetwork runtime from successful native job {job['id']} of dot run {run_id}.")
             return
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
-            print(f"Skipping unusable native artifact: {type(error).__name__}")
+            print(f"Skipping unusable native artifact from run {run_id} at {phase}: {type(error).__name__}")
     print("No matching verified URnetwork native artifact; normal pinned build required.")
 
 

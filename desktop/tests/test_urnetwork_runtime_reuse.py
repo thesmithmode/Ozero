@@ -90,6 +90,8 @@ class UrnetworkRuntimeReuseTest(unittest.TestCase):
         self.assertTrue(REUSE.same_run(run, repo, 99))
         self.assertFalse(REUSE.same_run({**run, "head_branch": "PC"}, repo, 99))
         self.assertFalse(REUSE.same_run(run, repo, 11))
+        self.assertFalse(REUSE.same_run({**run, "id": "11"}, repo, 99))
+        self.assertFalse(REUSE.same_run({**run, "id": -1}, repo, 99))
         self.assertTrue(REUSE.successful_job(job, run))
         self.assertFalse(REUSE.successful_job({**job, "run_attempt": 1}, run))
         self.assertFalse(REUSE.successful_job({**job, "conclusion": "failure"}, run))
@@ -125,9 +127,19 @@ class UrnetworkRuntimeReuseTest(unittest.TestCase):
         ]
         original_run = subprocess.run
 
+        def simulate_log(command, **kwargs):
+            self.assertEqual(command[:3], ["gh", "api", "--allow-escape-sequences"])
+            self.assertTrue(command[-1].endswith("/jobs/12/logs"))
+            self.assertEqual(kwargs["stderr"], subprocess.PIPE)
+            self.assertNotIn("GH_DEBUG", kwargs["env"])
+            return "\x1b[36mOther shell output\x1b[0m\n2026-12-23T20:00:30.0000000Z   key: " + key
+
         def simulate_download(command, **kwargs):
             if command[:2] == ["gh", "api"]:
+                self.assertEqual(command[:3], ["gh", "api", "--allow-escape-sequences"])
                 self.assertTrue(command[-1].endswith("/artifacts/13/zip"))
+                self.assertEqual(kwargs["stderr"], subprocess.PIPE)
+                self.assertNotIn("GH_DEBUG", kwargs["env"])
                 kwargs["stdout"].write(archive.read_bytes())
                 return subprocess.CompletedProcess(command, 0)
             return original_run(command, **kwargs)
@@ -139,9 +151,9 @@ class UrnetworkRuntimeReuseTest(unittest.TestCase):
                 patch.object(REUSE, "STAGER", self.stager), \
                 patch.object(REUSE, "INTEGRITY", ROOT / "desktop/scripts/native/cache-integrity.py"), \
                 patch.object(REUSE, "api", side_effect=responses), \
-                patch.object(REUSE.subprocess, "check_output", return_value="2026-12-23T20:00:30.0000000Z   key: " + key), \
+                patch.object(REUSE.subprocess, "check_output", side_effect=simulate_log), \
                 patch.object(REUSE.subprocess, "run", side_effect=simulate_download), \
-                patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}):
+                patch.dict(os.environ, {"GITHUB_OUTPUT": str(output), "GH_DEBUG": "api"}):
             REUSE.restore(repository, current, head, key)
         self.assertEqual(self.files["libURnetworkSdk.so"], (root / REUSE.PATH_PREFIX / "libURnetworkSdk.so").read_bytes())
         self.assertTrue(manifest.is_file())
