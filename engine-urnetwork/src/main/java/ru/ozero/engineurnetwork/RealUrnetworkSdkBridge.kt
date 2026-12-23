@@ -280,8 +280,12 @@ class RealUrnetworkSdkBridge(
                 active.cancel()
             }
         }
-        lifecycleMutex.withLock {
-            stopUnderLock()
+        // The orchestrator can time out a stop. Resource ownership remains here
+        // until the SDK has actually closed, even if the caller is cancelled.
+        withContext(NonCancellable) {
+            lifecycleMutex.withLock {
+                stopUnderLock()
+            }
         }
     }
 
@@ -295,8 +299,8 @@ class RealUrnetworkSdkBridge(
             tunnelStartedRef.set(false)
             connectIssuedRef.set(false)
             sharingTrafficLogged.set(false)
-            val completed = withTimeoutOrNull(STOP_TIMEOUT_MS) {
-                withContext(Dispatchers.Main.immediate) {
+            val completed = withContext(Dispatchers.Main.immediate) {
+                withTimeoutOrNull(STOP_TIMEOUT_MS) {
                     contractStatusListener.detach()
                     detachConnectionStatusListener()
                     detachSelectedLocationListener()
@@ -327,7 +331,9 @@ class RealUrnetworkSdkBridge(
             }
             if (!releaseRuntime) return
             val releaseOutcome = runCatching {
-                withTimeoutOrNull(RUNTIME_RELEASE_TIMEOUT_MS) { UrnetworkRuntime.release() }
+                withContext(Dispatchers.Main.immediate) {
+                    withTimeoutOrNull(RUNTIME_RELEASE_TIMEOUT_MS) { UrnetworkRuntime.release() }
+                }
             }
             val released = when {
                 releaseOutcome.isFailure -> {

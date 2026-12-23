@@ -5,6 +5,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Test
@@ -50,8 +51,13 @@ class OzeroVpnServiceBranchCoverageTest {
         val service = preparedService()
             .also { it.setDependency("shutdownCoord", shutdownCoordinator) }
             .also { it.setAtomicReference("shutdownJobRef", Job().apply { complete() }) }
+        OzeroVpnService::class.java.getDeclaredField("ownsRuntime").apply {
+            isAccessible = true
+            (get(service) as AtomicBoolean).set(true)
+        }
 
         service.onDestroy()
+        runBlocking { assertTrue(ServiceTeardownBarrier.awaitIdle(10_000)) }
 
         coVerify(exactly = 0) { shutdownCoordinator.performShutdown(any()) }
         verify(exactly = 0) { shutdownCoordinator.stopVpn(false) }

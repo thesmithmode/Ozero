@@ -134,7 +134,7 @@ class ShutdownCoordinator(
             val chainOk = withTimeoutOrNull(PARALLEL_STOP_TIMEOUT_MS) { chainStopJob.join() }
             if (chainOk == null) {
                 PersistentLoggers.warn(TAG, "chainOrchestrator.stop hung > ${PARALLEL_STOP_TIMEOUT_MS}ms")
-                chainStopJob.cancel()
+                ServiceTeardownBarrier.track(chainStopJob)
             } else {
                 Log.i(TAG, "chainOrchestrator.stop completed")
             }
@@ -149,6 +149,9 @@ class ShutdownCoordinator(
             runCatching { state.lockdownStartupFdRef.getAndSet(null)?.close() }
                 .onFailure { PersistentLoggers.warn(TAG, "lockdownStartupFd.close threw: ${it.message}") }
             closeOwnedTun(interruptedStartup, nativeStopped)
+            // The service can finish stopping while the process barrier retains
+            // ownership of native cleanup until it actually completes.
+            if (!nativeStopped.isCompleted) ServiceTeardownBarrier.enqueue { nativeStopped.await() }
         } finally {
             deps.tunnelController.reset()
             val queuedStart = state.startJobRef.get()?.isCompleted == false
@@ -182,6 +185,7 @@ class ShutdownCoordinator(
         val joined = withTimeoutOrNull(PARALLEL_STOP_TIMEOUT_MS) { startJob.cancelAndJoin() }
         if (joined == null) {
             PersistentLoggers.warn(TAG, "start sequence cancel hung > ${PARALLEL_STOP_TIMEOUT_MS}ms")
+            ServiceTeardownBarrier.track(startJob)
         }
     }
 

@@ -494,6 +494,15 @@ class RealUrnetworkSdkBridgeContractTest {
     }
 
     @Test
+    fun `stop сохраняет владение SDK при отмене вызывающей корутины`() {
+        val stopBlock = source.substringAfter("override suspend fun stop").substringBefore("override fun isRunning")
+        val nonCancellable = stopBlock.indexOf("withContext(NonCancellable)")
+        val mutex = stopBlock.indexOf("lifecycleMutex.withLock")
+        val cleanup = stopBlock.indexOf("stopUnderLock()")
+        assertTrue(nonCancellable >= 0 && mutex > nonCancellable && cleanup > mutex)
+    }
+
+    @Test
     fun `stopUnderLock финально сбрасывает running после cleanup`() {
         val stopUnderLockBlock = source.substringAfter("private suspend fun stopUnderLock()")
             .substringBefore("private fun closeDevice")

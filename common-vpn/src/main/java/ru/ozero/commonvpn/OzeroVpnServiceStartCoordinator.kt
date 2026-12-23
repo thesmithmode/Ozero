@@ -31,10 +31,17 @@ internal class OzeroVpnServiceStartCoordinator(
                     PersistentLoggers.warn(TAG, "startVpn: previous shutdown is still running")
                     previousShutdown.join()
                 }
+                if (previousShutdown.isCancelled) {
+                    PersistentLoggers.warn(TAG, "startVpn: previous shutdown was cancelled")
+                    deps.onShutdownCancelled()
+                    return@launch
+                }
                 if (!deps.shutdownJobRef.compareAndSet(previousShutdown, null)) return@launch
             }
             ensureActive()
             if (deps.stopping.get()) return@launch
+            if (!deps.acquireRuntime()) return@launch
+            ensureActive()
             deps.stopSignal.set(false)
             deps.runtimeConfigRestartCancelled.set(false)
             val externalVpnActive = deps.logActiveExternalVpn()
@@ -78,6 +85,8 @@ internal class OzeroVpnServiceStartCoordinator(
         val loadTunnelLibrary: () -> Unit,
         val isTunnelLibraryLoaded: () -> Boolean,
         val startSequence: suspend () -> Unit,
+        val acquireRuntime: suspend () -> Boolean = { true },
+        val onShutdownCancelled: () -> Unit = {},
     )
 
     private companion object {

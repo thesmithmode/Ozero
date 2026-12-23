@@ -91,11 +91,12 @@ class OzeroVpnServiceSessionTest {
         }
         val lifecycle = Robolectric.buildService(OzeroVpnService::class.java).create()
         try {
-            assertTrue(VpnSocketProtectorHolder.isBound())
+            assertFalse(VpnSocketProtectorHolder.isBound())
             runBlocking { withTimeout(10_000) { lifecycle.get().test() } }
         } finally {
             lifecycle.destroy()
         }
+        runBlocking { assertTrue(ServiceTeardownBarrier.awaitIdle(10_000)) }
         assertFalse(VpnSocketProtectorHolder.isBound())
         runBlocking { withTimeout(5_000) { settings.subscriptionCount.first { it == 0 } } }
     }
@@ -124,6 +125,7 @@ class OzeroVpnServiceSessionTest {
     fun inactiveFailureIsIgnoredButOwnerDeathReleasesRouteAndAllowsFreshSession() = withService {
         command(OzeroVpnService.ACTION_START, 14)
         job("startJobRef").join()
+        assertTrue(VpnSocketProtectorHolder.isBound())
         assertEquals(TunnelState.Connected(engine.id, 2080), controller.state.value)
         val route = checkNotNull(controller.activeSocksRoute())
         val cancelled = AtomicInteger()
@@ -156,7 +158,7 @@ class OzeroVpnServiceSessionTest {
         controller.onProbing(engine.id)
         router.handleEngineFailure(engine.id, "late failure")
         assertEquals(TunnelState.Probing(engine.id), controller.state.value)
-        assertEquals(1, gatewayStops.get())
+        assertEquals(0, gatewayStops.get())
     }
 
     private fun OzeroVpnService.command(action: String?, id: Int) {

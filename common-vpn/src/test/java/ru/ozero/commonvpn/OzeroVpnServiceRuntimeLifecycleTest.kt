@@ -15,6 +15,7 @@ import io.mockk.mockk
 import io.mockk.spyk
 import io.mockk.verify
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
@@ -355,7 +356,7 @@ class OzeroVpnServiceRuntimeLifecycleTest {
         try {
             assertTrue(VpnSocketProtectorHolder.protect(1))
             Socket().use { assertTrue(VpnSocketProtectorHolder.protectSocket(it)) }
-            service.onDestroy()
+            service.destroyAndAwait()
 
             coVerify(exactly = 1) { runtimeFailureRouter.unbind(any()) }
             assertFalse(VpnSocketProtectorHolder.isBound())
@@ -410,7 +411,7 @@ class OzeroVpnServiceRuntimeLifecycleTest {
         val hadWakeLock = service.getWakeLock() != null
         val hadWifiLock = service.getWifiLock() != null
 
-        service.onDestroy()
+        service.destroyAndAwait()
 
         if (hadWakeLock || hadWifiLock) {
             assertEquals(null, service.getWakeLock())
@@ -885,23 +886,27 @@ class OzeroVpnServiceRuntimeLifecycleTest {
         val shutdownJob = Job().apply { complete() }
         service.setAtomicReference("shutdownJobRef", shutdownJob)
         service.setAtomicBoolean("stopping", false)
-        service.onDestroy()
+        service.destroyAndAwait()
         assertTrue(true)
     }
 
     @Test
-    fun `onDestroy timeout path still releases runtime failure handler`() {
+    fun `onDestroy returns while shutdown is pending and releases resources after completion`() {
         val service = preparedService()
         val runtimeFailureRouter = mockk<RuntimeFailureRouter>(relaxed = true)
         val shutdownJob = Job()
         service.setDependency("runtimeFailureRouter", runtimeFailureRouter)
         service.setAtomicReference("shutdownJobRef", shutdownJob)
-        service.setAtomicBoolean("stopping", false)
 
         service.onDestroy()
-        shutdownJob.cancel()
-
-        coVerify(exactly = 1) { runtimeFailureRouter.unbind(any()) }
+        try {
+            verify(exactly = 0) { runtimeFailureRouter.unbind(any()) }
+            service.onDestroy()
+        } finally {
+            shutdownJob.complete()
+        }
+        runBlocking { assertTrue(ServiceTeardownBarrier.awaitIdle(10_000)) }
+        verify(exactly = 1) { runtimeFailureRouter.unbind(any()) }
     }
 
     @Test
@@ -913,7 +918,7 @@ class OzeroVpnServiceRuntimeLifecycleTest {
         service.setAtomicReference("shutdownJobRef", Job().apply { complete() })
         service.setAtomicReference("tunFdRef", tunFd)
 
-        service.onDestroy()
+        service.destroyAndAwait()
 
         verify(exactly = 1) { tunFd.close() }
         assertEquals(null, service.getAtomicReference("tunFdRef"))
@@ -927,22 +932,37 @@ class OzeroVpnServiceRuntimeLifecycleTest {
         service.setAtomicReference("shutdownJobRef", null)
         service.setAtomicBoolean("stopping", false)
 
-        service.onDestroy()
+        service.destroyAndAwait()
 
         coVerify(exactly = 1) { shutdownCoordinator.performShutdown(false) }
     }
 
     @Test
-    fun `onDestroy skips performShutdown when stopping already true`() {
+    fun `onDestroy performs shutdown for owned runtime even when stopping without a job`() {
         val service = preparedService()
         val shutdownCoordinator = mockk<ShutdownCoordinator>(relaxed = true)
         service.setDependency("shutdownCoord", shutdownCoordinator)
         service.setAtomicReference("shutdownJobRef", null)
         service.setAtomicBoolean("stopping", true)
 
-        service.onDestroy()
+        service.destroyAndAwait()
 
-        coVerify(exactly = 0) { shutdownCoordinator.performShutdown(false) }
+        coVerify(exactly = 1) { shutdownCoordinator.performShutdown(false) }
+    }
+
+    @Test
+    fun `destroy and stop of a service waiting for ownership do not stop the runtime`() {
+        val service = preparedService()
+        val shutdownCoordinator = mockk<ShutdownCoordinator>(relaxed = true)
+        service.setDependency("shutdownCoord", shutdownCoordinator)
+        service.setAtomicBoolean("ownsRuntime", false)
+
+        service.destroyAndAwait()
+        service.onDestroy()
+        service.callStopVpn()
+
+        verify(exactly = 0) { shutdownCoordinator.stopVpn(any()) }
+        coVerify(exactly = 0) { shutdownCoordinator.performShutdown(any()) }
     }
 
     @Test
@@ -1012,6 +1032,7 @@ class OzeroVpnServiceRuntimeLifecycleTest {
     ): OzeroVpnService {
         val controller = Robolectric.buildService(OzeroVpnService::class.java)
         val service = controller.get()
+        service.setAtomicBoolean("ownsRuntime", true)
         val repo = settingsRepository ?: mockk<SettingsRepository>(relaxed = true).also {
             every { it.settings } returns flowOf(SettingsModel())
         }
@@ -1031,6 +1052,11 @@ class OzeroVpnServiceRuntimeLifecycleTest {
         service.setDependency("chainOrchestrator", mockk<ChainOrchestrator>(relaxed = true))
         service.setDependency("tunnelController", TunnelController())
         return service
+    }
+
+    private fun OzeroVpnService.destroyAndAwait() {
+        onDestroy()
+        runBlocking { assertTrue(ServiceTeardownBarrier.awaitIdle(10_000)) }
     }
 
     private fun OzeroVpnService.callStopVpn() {

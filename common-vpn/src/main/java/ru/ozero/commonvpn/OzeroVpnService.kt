@@ -19,8 +19,6 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
 import ru.ozero.enginescore.ChainOrchestrator
 import ru.ozero.enginescore.EnginePlugin
 import ru.ozero.enginescore.PersistentLoggers
@@ -56,6 +54,9 @@ class OzeroVpnService : android.net.VpnService() {
     @Inject lateinit var runtimeFailureRouter: RuntimeFailureRouter
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val ownershipLock = Any()
+    private val destroyed = AtomicBoolean(false)
+    private val ownsRuntime = AtomicBoolean(false)
     private val sessionIdRef = AtomicReference<Long>(-1L)
     private val sessionStartMsRef = AtomicReference<Long>(0L)
 
@@ -151,9 +152,13 @@ class OzeroVpnService : android.net.VpnService() {
             ),
             latestStartIdProvider = { latestStartId.get() },
             stopForegroundRequest = {
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                synchronized(ownershipLock) {
+                    if (!destroyed.get()) stopForeground(STOP_FOREGROUND_REMOVE)
+                }
             },
-            stopSelfRequest = { id -> stopSelf(id) },
+            stopSelfRequest = { id ->
+                synchronized(ownershipLock) { if (!destroyed.get()) stopSelf(id) }
+            },
         )
     }
     private val actionDispatcher: OzeroVpnServiceActionDispatcher by lazy {
@@ -161,7 +166,7 @@ class OzeroVpnService : android.net.VpnService() {
             latestStartIdSetter = { latestStartId.set(it) },
             isChainOrchestratorReady = { ::chainOrchestrator.isInitialized },
             enterForeground = { notificationFactory.enterForeground(this) },
-            isTunnelIdle = { tunnelController.state.value is TunnelState.Idle },
+            isTunnelIdle = { !ownsRuntime.get() || tunnelController.state.value is TunnelState.Idle },
             isStartPending = { starting.get() || runtimeConfigRestartInProgress.get() },
             isTerminalStopPending = { stopping.get() && !runtimeConfigRestartInProgress.get() },
             clearStopping = {
@@ -202,6 +207,32 @@ class OzeroVpnService : android.net.VpnService() {
                         .onFailure { PersistentLoggers.warn(TAG, "TProxyService.loadOnce threw: ${it.message}") }
                 },
                 isTunnelLibraryLoaded = { hev.TProxyService.libraryLoaded },
+                onShutdownCancelled = {
+                    synchronized(ownershipLock) {
+                        if (!destroyed.get()) stopSelf(latestStartId.get())
+                    }
+                },
+                acquireRuntime = {
+                    if (ServiceTeardownBarrier.awaitIdle(TEARDOWN_WAIT_MS)) {
+                        synchronized(ownershipLock) {
+                            if (destroyed.get() || stopping.get()) false
+                            else {
+                                ownsRuntime.set(true)
+                                socketProtector?.let {
+                                    ru.ozero.enginescore.VpnSocketProtectorHolder.bind(it, this::protect)
+                                }
+                                runtimeFailureRouter.bind(runtimeFailureHandler)
+                                true
+                            }
+                        }
+                    } else {
+                        PersistentLoggers.warn(TAG, "start blocked by unfinished teardown")
+                        synchronized(ownershipLock) {
+                            if (!destroyed.get() && !stopping.get()) stopSelf(latestStartId.get())
+                        }
+                        false
+                    }
+                },
                 startSequence = { startSequence.run() },
             ),
         )
@@ -218,7 +249,7 @@ class OzeroVpnService : android.net.VpnService() {
         val TUN_DNS_SERVERS: List<String> = TunBuilderHelper.TUN_DNS_SERVERS
         private const val TAG = "OzeroVpnService"
         private const val SHUTDOWN_JOIN_TIMEOUT_MS = 7_000L
-        private const val ON_DESTROY_SHUTDOWN_TIMEOUT_MS = 5_000L
+        private const val TEARDOWN_WAIT_MS = 15_000L
         internal const val REVOKE_KILL_DELAY_MS = 1_000L
         internal const val EXTERNAL_VPN_RELEASE_DELAY_MS = 750L
     }
@@ -232,8 +263,6 @@ class OzeroVpnService : android.net.VpnService() {
             throw t
         }
         socketProtector = ru.ozero.enginescore.VpnSocketProtector { fd -> protect(fd) }
-        ru.ozero.enginescore.VpnSocketProtectorHolder.bind(socketProtector!!, this::protect)
-        runtimeFailureRouter.bind(runtimeFailureHandler)
         acquireLocks()
         observeKillswitchSetting()
         PersistentLoggers.info(TAG, "onCreate after super (Hilt inject done)")
@@ -309,6 +338,7 @@ class OzeroVpnService : android.net.VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (destroyed.get()) return OzeroVpnServiceStartResult.NOT_STICKY
         PersistentLoggers.info(TAG, "onStartCommand action=${intent?.action} startId=$startId")
         return actionDispatcher.dispatch(intent?.action, startId)
     }
@@ -327,34 +357,57 @@ class OzeroVpnService : android.net.VpnService() {
     }
 
     private fun stopVpn() {
-        if (runtimeConfigRestartInProgress.get()) {
-            runtimeConfigRestartCancelled.set(true)
+        synchronized(ownershipLock) {
+            if (destroyed.get()) return
+            if (!ownsRuntime.get()) {
+                stopping.set(true)
+                startJobRef.getAndSet(null)?.cancel()
+                starting.set(false)
+                stopSelf(latestStartId.get())
+                return
+            }
         }
-        shutdownCoord.stopVpn()
+        val coordinator = shutdownCoord
+        synchronized(coordinator) {
+            synchronized(ownershipLock) {
+                if (destroyed.get()) return
+                if (runtimeConfigRestartInProgress.get()) runtimeConfigRestartCancelled.set(true)
+            }
+            coordinator.stopVpn()
+        }
     }
 
     private fun restartVpn() {
-        val shutdownStarted = stopping.compareAndSet(false, true)
-        if (!shutdownStarted) return
-        runtimeConfigRestartCancelled.set(false)
-        runtimeConfigRestartInProgress.set(true)
-        stopping.set(false)
-        shutdownCoord.stopVpn(callStopSelf = false)
-        serviceScope.launch {
-            shutdownJobRef.get()?.let { job ->
-                runCatching { withTimeoutOrNull(SHUTDOWN_JOIN_TIMEOUT_MS) { job.join() } }
-            }
-            val restartCancelled = runtimeConfigRestartCancelled.get()
-            if (
-                !restartCancelled &&
-                !stopping.get() &&
-                notificationFactory.enterForeground(this@OzeroVpnService)
-            ) {
-                startVpn()
-            } else {
-                runtimeConfigRestartInProgress.set(false)
+        if (destroyed.get() || !ownsRuntime.get()) return
+        val coordinator = shutdownCoord
+        synchronized(coordinator) {
+            synchronized(ownershipLock) {
+                if (destroyed.get() || !ownsRuntime.get()) return
+                if (!stopping.compareAndSet(false, true)) return
                 runtimeConfigRestartCancelled.set(false)
-                stopSelf(latestStartId.get())
+                runtimeConfigRestartInProgress.set(true)
+                stopping.set(false)
+            }
+            coordinator.stopVpn(callStopSelf = false)
+        }
+        serviceScope.launch {
+            val shutdown = shutdownJobRef.get()
+            shutdown?.join()
+            synchronized(ownershipLock) {
+                if (destroyed.get()) return@synchronized
+                val restartCancelled = runtimeConfigRestartCancelled.get()
+                if (
+                    shutdown?.isCancelled != true &&
+                    !restartCancelled &&
+                    !stopping.get() &&
+                    notificationFactory.enterForeground(this@OzeroVpnService)
+                ) {
+                    startVpn()
+                } else {
+                    runtimeConfigRestartInProgress.set(false)
+                    runtimeConfigRestartCancelled.set(false)
+                    stopSelf(latestStartId.get())
+                }
             }
         }
     }
@@ -403,29 +456,41 @@ class OzeroVpnService : android.net.VpnService() {
 
     override fun onDestroy() {
         PersistentLoggers.info(TAG, "onDestroy entry")
-        runBlocking(Dispatchers.IO) {
-            val ok = withTimeoutOrNull(ON_DESTROY_SHUTDOWN_TIMEOUT_MS) {
-                val inFlight = shutdownJobRef.get()
+        val owned = synchronized(ownershipLock) {
+            if (!destroyed.compareAndSet(false, true)) return
+            ownsRuntime.get()
+        }
+        releaseLocks()
+        if (!owned) {
+            startJobRef.getAndSet(null)?.cancel()
+            releaseInstanceResources()
+            super.onDestroy()
+            return
+        }
+        // Publish the barrier before returning to Android's main loop.
+        ServiceTeardownBarrier.launchTracked {
+            try {
+                val inFlight = synchronized(shutdownCoord) {
+                    stopping.set(true)
+                    shutdownJobRef.get()
+                }
                 if (inFlight != null) {
                     inFlight.join()
-                } else if (stopping.compareAndSet(false, true)) {
-                    shutdownCoord.performShutdown(callStopSelf = false)
-                }
-            }
-            if (ok == null) {
-                PersistentLoggers.warn(
-                    TAG,
-                    "onDestroy shutdown timeout > ${ON_DESTROY_SHUTDOWN_TIMEOUT_MS}ms — abandon",
-                )
+                    if (inFlight.isCancelled) shutdownCoord.performShutdown(callStopSelf = false)
+                } else shutdownCoord.performShutdown(callStopSelf = false)
+            } finally {
+                runCatching { healthMonitor.stop() }
+                releaseInstanceResources()
             }
         }
+        super.onDestroy()
+    }
+
+    private fun releaseInstanceResources() {
         socketProtector?.let { ru.ozero.enginescore.VpnSocketProtectorHolder.unbind(it) }
         runtimeFailureRouter.unbind(runtimeFailureHandler)
-        runCatching { healthMonitor.stop() }
-        releaseLocks()
         serviceScope.cancel()
         runCatching { tunFdRef.getAndSet(null)?.close() }
-        super.onDestroy()
     }
 }
 

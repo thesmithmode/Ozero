@@ -15,50 +15,23 @@ class VpnServiceLifecycleContractTest {
     }
 
     @Test
-    fun `runBlocking защищён timeout или отдельным потоком`() {
-        val hasRunBlocking = source.contains("runBlocking")
-        if (!hasRunBlocking) return
-        val hasThreadJoin = source.contains("Thread(") && source.contains(".join(")
-        val hasTimeoutGuard = source.contains("withTimeoutOrNull") || source.contains("withTimeout(")
-        assertTrue(
-            hasThreadJoin || hasTimeoutGuard,
-            "runBlocking присутствует в OzeroVpnService — обязательно обернуть в Thread+join+timeout " +
-                "ИЛИ withTimeoutOrNull внутри runBlocking, иначе ANR на Main thread (особенно в onDestroy " +
-                "при kill-switch). См. предыдущий регресс.",
-        )
+    fun `onDestroy не блокирует Main и закрывает TUN после shutdown`() {
+        val destroy = source.substringAfter("override fun onDestroy()").substringBefore("private fun releaseInstanceResources")
+        val release = source.substringAfter("private fun releaseInstanceResources")
+        assertFalse(destroy.contains("runBlocking"))
+        assertTrue(destroy.contains("ServiceTeardownBarrier.launchTracked"))
+        assertTrue(destroy.contains("releaseInstanceResources()"))
+        assertTrue(release.contains("tunFdRef.getAndSet(null)?.close()"))
     }
 
     @Test
-    fun `tunFd close в onDestroy безусловный`() {
-        val hasOnDestroy = source.contains("override fun onDestroy")
-        assertTrue(hasOnDestroy, "onDestroy должен быть переопределён.")
-        val onDestroyBody = source.substringAfter("override fun onDestroy")
-            .substringBefore("\n}\n")
-        assertTrue(
-            onDestroyBody.contains("tunFdRef.getAndSet(null)?.close()") ||
-                onDestroyBody.contains("tunFd?.close()") ||
-                onDestroyBody.contains("tunFd!!.close()"),
-            "В onDestroy должно закрываться TUN fd (через tunFdRef.getAndSet(null)?.close() или " +
-                "tunFd?.close()) — kill-switch инвариант.",
-        )
-    }
-
-    @Test
-    fun `socketProtector unbind ПОСЛЕ performShutdown в onDestroy — socket leak guard`() {
-        val onDestroyBody = source.substringAfter("override fun onDestroy")
-            .substringBefore("\n}\n")
-        val performShutdownIdx = onDestroyBody.indexOf("performShutdown(callStopSelf = false)")
-        val unbindIdx = onDestroyBody.indexOf("VpnSocketProtectorHolder.unbind")
-        assertTrue(
-            performShutdownIdx > 0 && unbindIdx > 0,
-            "onDestroy обязан вызывать performShutdown и unbind socketProtector",
-        )
-        assertTrue(
-            unbindIdx > performShutdownIdx,
-            "VpnSocketProtectorHolder.unbind обязан быть ПОСЛЕ performShutdown — иначе движки во время " +
-                "graceful flush получают protect()=false на новые сокеты → leak в VPN-loop. " +
-                "Текущие позиции: performShutdown@$performShutdownIdx unbind@$unbindIdx.",
-        )
+    fun `socketProtector освобождается после performShutdown`() {
+        val destroy = source.substringAfter("override fun onDestroy()").substringBefore("private fun releaseInstanceResources")
+        val release = source.substringAfter("private fun releaseInstanceResources")
+        val shutdownIdx = destroy.indexOf("performShutdown(callStopSelf = false)")
+        val releaseIdx = destroy.lastIndexOf("releaseInstanceResources()")
+        assertTrue(shutdownIdx >= 0 && releaseIdx > shutdownIdx)
+        assertTrue(release.contains("VpnSocketProtectorHolder.unbind"))
     }
 
     @Test
