@@ -181,6 +181,7 @@ internal class WindowsNetworkLeaseService(
         var policyAttachment: PolicyAttachment? = null,
         val hevProcess: WindowsHevServiceProcess? = null,
         val flows: MutableMap<UUID, FlowLease> = mutableMapOf(),
+        var stopping: Boolean = false,
     ) {
         fun closeResource() {
             resource?.close()
@@ -484,6 +485,7 @@ internal class WindowsNetworkLeaseService(
     ) {
         caller.requireInteractiveLocal()
         val lease = requireOwnedLease(caller, leaseId)
+        check(!lease.stopping) { "Windows network lease cleanup is pending" }
         require(lease.warp && lease.warpEgressOnly) { "Policy routes require an active WARP egress lease" }
         require(lease.warpTunnelName != null && lease.policyAttachment == null) {
             "A WARP policy route is already attached or the tunnel identity is unavailable"
@@ -632,22 +634,7 @@ internal class WindowsNetworkLeaseService(
         val lease = current ?: return // Stop is idempotent after a completed cleanup.
         require(lease.owner == caller) { "Windows network lease belongs to another interactive process" }
         require(lease.id == leaseId) { "Unknown Windows network lease" }
-        check(!mutationInProgress) { "Windows network lease transition is already in progress" }
-        mutationInProgress = true
-        try {
-            closeFlowLeases(lease)
-            lease.closeResource()
-            val attachment = lease.policyAttachment
-            attachment?.let { clearPolicyAttachment(lease, it) }
-            if (lease.networkJournaled && attachment == null) {
-                journal.clear(lease.id)
-                lease.networkJournaled = false
-            }
-            if (lease.warp) checkNotNull(warpJournal).clearWarp(lease.id)
-            current = null
-        } finally {
-            mutationInProgress = false
-        }
+        stopLease(lease)
     }
 
     /** Called before the pipe starts listening; backend recovery restores orphaned routes/WFP/DNS. */
@@ -688,8 +675,13 @@ internal class WindowsNetworkLeaseService(
     @Synchronized
     fun stopForServiceShutdown() {
         val lease = current ?: return
+        stopLease(lease)
+    }
+
+    private fun stopLease(lease: Lease) {
         check(!mutationInProgress) { "Windows network lease transition is already in progress" }
         mutationInProgress = true
+        lease.stopping = true
         try {
             closeFlowLeases(lease)
             lease.closeResource()
@@ -738,6 +730,7 @@ internal class WindowsNetworkLeaseService(
     ) {
         caller.requireInteractiveLocal()
         val lease = requireOwnedLease(caller, leaseId)
+        check(!lease.stopping) { "Windows network lease cleanup is pending" }
         val attachment = lease.policyAttachment
         check(attachment == null || attachment.ready) { "WARP policy attachment cleanup is pending" }
         val policyPlan = attachment?.plan ?: lease.plan
