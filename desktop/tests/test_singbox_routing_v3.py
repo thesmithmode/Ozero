@@ -359,6 +359,33 @@ class RoutingV3ValidationTest(unittest.TestCase):
     def test_dns_rejects_non_string_server_values(self):
         self.assert_rejected(lambda c: c["dns"]["servers"][1].update(server=[]))
 
+    def test_only_the_builtin_direct_dns_uses_same_provider_https_with_nft_fallback(self):
+        for backend in ("resolved", "nftables"):
+            cfg = v3_config()
+            self.helper.validate_singbox_policy_config(cfg)
+            # This fixture has no actual rule-set files; the DNS transport is independent of them.
+            cfg["route"].pop("rule_set", None)
+            with mock.patch.object(self.helper, "warp_dns_backend", return_value=backend):
+                materialized, fds = self.helper.materialize_singbox_rule_sets(json.dumps(cfg), 1000)
+            self.assertEqual([], fds)
+            parsed = json.loads(materialized)
+            expected = copy.deepcopy(cfg)
+            if backend == "nftables":
+                expected["dns"]["servers"][2] = {
+                    "type": "https", "tag": "ozero-direct-dns", "server": "77.88.8.8", "server_port": 443,
+                    "path": "/dns-query", "tls": {"enabled": True, "server_name": "common.dot.dns.yandex.net"},
+                }
+            self.assertEqual(expected, parsed)
+
+    def test_custom_or_engine_dns_never_get_rewritten_as_the_default_direct_resolver(self):
+        for index, changes in ((2, {"server": "192.0.2.42"}), (2, {"detour": "engine"}), (2, {"type": "tcp"})):
+            cfg = v3_config()
+            cfg["dns"]["servers"][index].update(changes)
+            before = copy.deepcopy(cfg)
+            with mock.patch.object(self.helper, "warp_dns_backend", side_effect=AssertionError("unexpected rewrite")):
+                self.helper.materialize_policy_direct_dns(cfg)
+            self.assertEqual(before, cfg)
+
     def test_https_dns_rejects_invalid_tls_identity_and_transport(self):
         config = v3_config()
         for server in config["dns"]["servers"][1:]:

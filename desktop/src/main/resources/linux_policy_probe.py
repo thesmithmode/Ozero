@@ -45,6 +45,13 @@ def route(address):
 
 def check_dns(index, host):
     ipaddress.IPv4Address(resolver)
+    # The helper deliberately uses nftables for static DNS, even when resolvectl is installed.
+    # Root-owned nft rules are not visible to this unprivileged verifier. Missing resolved link
+    # settings must not tear down a healthy fallback tunnel, or be presented as a verified one.
+    lines = pathlib.Path("/etc/resolv.conf").read_text().splitlines()
+    nameservers = [line.split()[1] for line in lines if line.split()[:1] == ["nameserver"] and len(line.split()) >= 2]
+    if not nameservers or not set(nameservers) <= {"127.0.0.53", "127.0.0.54"}:
+        finish("unavailable")
     link = "Link " + str(index) + " (" + device + "):"
     servers = query("/usr/bin/resolvectl", "dns", device).split()
     if servers != link.split() + [resolver]:
@@ -59,10 +66,6 @@ def check_dns(index, host):
             suffix = name.lstrip("~").lower().rstrip(".")
             if not suffix or host == suffix or host.endswith("." + suffix):
                 finish("unavailable")
-    lines = pathlib.Path("/etc/resolv.conf").read_text().splitlines()
-    nameservers = [line.split()[1] for line in lines if line.split()[:1] == ["nameserver"]]
-    if not nameservers or not set(nameservers) <= {"127.0.0.53", "127.0.0.54", resolver}:
-        finish("unavailable")
     route(resolver)
 
 

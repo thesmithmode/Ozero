@@ -130,6 +130,14 @@ class LinuxPolicyProbeTest(unittest.TestCase):
             self.probe("unavailable")
         self.lookup.assert_not_called()
 
+    def test_static_dns_does_not_disconnect_a_valid_nft_lease_or_send_an_unverified_probe(self):
+        self.dns = PREFIX  # expected: no resolved link was installed by the nft backend
+        for resolv in ("nameserver 192.0.2.53", "nameserver 127.0.0.1", "nameserver", ""):
+            self.resolv = resolv
+            self.probe("unavailable")
+        self.lookup.assert_not_called()
+        self.commands.assert_not_called()
+
     def test_wrong_resolver_or_missing_catchall_fails_before_dns(self):
         self.dns = PREFIX + "192.0.2.1"
         self.probe("dns")

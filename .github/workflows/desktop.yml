@@ -1993,6 +1993,12 @@ jobs:
             echo "::endgroup::"
             exit 1
           ' bash "$launcher"
+      - name: Exercise packaged split DNS with a loopback HTTPS peer
+        if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
+        timeout-minutes: 2
+        run: |
+          /usr/bin/python3 -I -B desktop/tests/smoke_split_dns_doh.py \
+            --binary /usr/libexec/ozero/sing-box --helper /usr/libexec/ozero/ozero-net-helper
       - name: Start the installed application through its desktop menu entry
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         shell: bash
