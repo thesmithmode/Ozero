@@ -33,6 +33,31 @@ class SingboxDesktopIpv4ConfigTest {
     }
 
     @Test
+    fun `native case aliases cannot override IPv4 only rejection or DNS rewriting`() {
+        val mutations: List<(JSONObject) -> Unit> = listOf(
+            { it.getJSONObject("route").put("Rules", JSONArray()) },
+            { it.getJSONObject("dns").put("Strategy", "prefer_ipv6") },
+            { it.getJSONObject("dns").getJSONArray("rules").getJSONObject(0).put("RULES", JSONArray()) },
+            { it.getJSONObject("dns").getJSONArray("servers").getJSONObject(0).put("SERVER", "2001:db8::1") },
+            { it.getJSONArray("outbounds").getJSONObject(0).put("INET6_BIND_ADDRESS", "::1") },
+            {
+                it.getJSONArray("outbounds").getJSONObject(0).put(
+                    "domain_resolver",
+                    JSONObject().put("server", "bootstrap").put("Strategy", "ipv6_only"),
+                )
+            },
+            { it.getJSONObject("route").getJSONArray("rules").getJSONObject(0).put("ACTION", "route") },
+        )
+        for (mutate in mutations) {
+            val source = JSONObject(profileJson()).apply(mutate).toString()
+            val profile = SingboxDesktopProfile.parse(source)
+            assertEquals(source, profile.runtimeJson(true))
+            assertThrows(IllegalArgumentException::class.java) { profile.runtimeJson(false) }
+            assertEquals(source, profile.sourceJson)
+        }
+    }
+
+    @Test
     fun `IPv6 upstream is rejected only for IPv4 runtime`() {
         for (source in listOf(profileJson(server = "2001:db8::1"), profileJson(dnsServer = "2001:db8::2"))) {
             val profile = SingboxDesktopProfile.parse(source)
