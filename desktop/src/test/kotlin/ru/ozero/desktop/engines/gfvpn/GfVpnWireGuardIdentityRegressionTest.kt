@@ -77,10 +77,10 @@ class GfVpnWireGuardIdentityRegressionTest {
         val settings =
             GfVpnV2Settings(
                 cachedLinks =
-                    listOf(
-                        GfVpnCachedLink(six, "fixture", "DE"),
-                        GfVpnCachedLink(four, "fixture", "NL"),
-                    ),
+                listOf(
+                    GfVpnCachedLink(six, "fixture", "DE"),
+                    GfVpnCachedLink(four, "fixture", "NL"),
+                ),
             )
         val original = catalog.nodes(settings)
         val engine = GfVpnV2Engine({ null }, directory)
@@ -167,13 +167,13 @@ class GfVpnWireGuardIdentityRegressionTest {
             DesktopGfVpnController(
                 store = DesktopGfVpnSettingsStore(directory.resolve("gf.json")),
                 catalog =
-                    GfVpnV2Catalog(
-                        GfVpnSubscriptionSource { _, _ ->
-                            fetches++
-                            error("Unexpected fetch")
-                        },
-                        GfVpnBackendSource { _, _ -> error("Unexpected fetch") },
-                    ),
+                GfVpnV2Catalog(
+                    GfVpnSubscriptionSource { _, _ ->
+                        fetches++
+                        error("Unexpected fetch")
+                    },
+                    GfVpnBackendSource { _, _ -> error("Unexpected fetch") },
+                ),
                 runtime = {
                     GfVpnV2Runtime(
                         resourceOpener = { ByteArrayInputStream(byteArrayOf(1)) },

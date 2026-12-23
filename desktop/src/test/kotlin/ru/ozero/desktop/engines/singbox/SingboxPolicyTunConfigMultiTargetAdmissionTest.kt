@@ -37,15 +37,15 @@ internal class SingboxPolicyTunConfigMultiTargetAdmissionTest {
         val config =
             RoutingConfig(
                 groups =
-                    listOf(
-                        RoutingGroup(
-                            "fixture",
-                            "Fixture",
-                            true,
-                            RoutingGroupAction.engine("warp"),
-                            RoutingGroupSources(domains = listOf("example.invalid")),
-                        ),
+                listOf(
+                    RoutingGroup(
+                        "fixture",
+                        "Fixture",
+                        true,
+                        RoutingGroupAction.engine("warp"),
+                        RoutingGroupSources(domains = listOf("example.invalid")),
                     ),
+                ),
                 privateDirect = false,
             )
         val sources =

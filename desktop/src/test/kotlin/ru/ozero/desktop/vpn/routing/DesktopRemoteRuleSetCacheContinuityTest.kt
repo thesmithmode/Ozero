@@ -23,9 +23,12 @@ class DesktopRemoteRuleSetCacheContinuityTest {
     private val config =
         RoutingConfig(
             groups =
-                listOf(
-                    RoutingGroup("test", "Test", true, RoutingGroupAction.Block, RoutingGroupSources(remoteRuleSets = listOf(remote))),
+            listOf(
+                RoutingGroup(
+                    "test", "Test", true, RoutingGroupAction.Block,
+                    RoutingGroupSources(remoteRuleSets = listOf(remote)),
                 ),
+            ),
         )
 
     @Test

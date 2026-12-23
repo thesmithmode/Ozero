@@ -16,7 +16,8 @@ iso=linuxmint-22.1-cinnamon-64bit.iso
 # 27DE B156 44C6 B3CF 3BD7 D291 300F 846B A25B AE09. No third-party image or registry is trusted.
 expected=ccf482436df954c0ad6d41123a49fde79352ca71f7a684a97d5e0a0c39d7f39f
 downloaded=0
-for base in https://mirrors.kernel.org/linuxmint/stable/22.1 https://mirror.csclub.uwaterloo.ca/linuxmint/stable/22.1 https://pub.linuxmint.io/stable/22.1; do
+# Waterloo completed the pinned image after the first mirror twice timed out on hosted CI.
+for base in https://mirror.csclub.uwaterloo.ca/linuxmint/stable/22.1 https://pub.linuxmint.io/stable/22.1 https://mirrors.kernel.org/linuxmint/stable/22.1; do
   if curl --proto '=https' --proto-redir '=https' --fail --location --silent --show-error \
       --connect-timeout 10 --max-time 300 --retry 1 --max-filesize 4000000000 "$base/$iso" -o "$work/$iso" &&
       printf '%s  %s\n' "$expected" "$work/$iso" | sha256sum --check --status; then
