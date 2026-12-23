@@ -180,6 +180,7 @@ class SingboxDesktopProfile private constructor(
         private const val MAX_PROFILE_BYTES = 2 * 1024 * 1024
 
         fun read(path: Path): SingboxDesktopProfile {
+            if (!Files.isRegularFile(path)) throw IOException("Not a regular sing-box profile file.")
             val bytes = Files.newInputStream(path).use { input ->
                 val data = input.readNBytes(MAX_PROFILE_BYTES + 1)
                 require(data.size <= MAX_PROFILE_BYTES) { "The sing-box JSON profile is too large." }

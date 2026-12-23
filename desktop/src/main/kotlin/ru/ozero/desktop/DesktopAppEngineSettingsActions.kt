@@ -2,6 +2,7 @@ package ru.ozero.desktop
 
 import androidx.compose.foundation.layout.size
 import java.io.File
+import java.nio.charset.CharacterCodingException
 import java.util.concurrent.CompletableFuture
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.Dispatchers
@@ -72,10 +73,15 @@ internal val DesktopAppState.importFptnToken: () -> Unit get() = { startFptnToke
 
 private fun readFptnTokenFile(file: File): String {
     require(file.length() <= MAX_FPTN_TOKEN_BYTES) { "Файл токена слишком большой." }
+    require(file.isFile) { "Выберите обычный файл токена FPTN." }
     return file.inputStream().use { input ->
         val bytes = input.readNBytes((MAX_FPTN_TOKEN_BYTES + 1).toInt())
         require(bytes.size <= MAX_FPTN_TOKEN_BYTES) { "Файл токена слишком большой." }
-        String(bytes, Charsets.UTF_8)
+        try {
+            bytes.decodeToString(throwOnInvalidSequence = true)
+        } catch (failure: CharacterCodingException) {
+            throw IllegalArgumentException("Файл токена FPTN должен использовать UTF-8.", failure)
+        }
     }
 }
 

@@ -79,6 +79,31 @@ internal class MainEngineImportFailuresTest : MainDesktopActionFixture() {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["directory", "bad-encoding"])
+    fun `unsupported FPTN file never replaces the working selection`(kind: String) {
+        saveLocalFptnToken()
+        val picked = if (kind == "directory") {
+            home.toFile()
+        } else {
+            home.resolve("invalid-token.txt").toFile().apply { writeBytes(byteArrayOf(0xC3.toByte(), 0x28)) }
+        }
+        val expected = if (kind == "directory") {
+            "Выберите обычный файл токена FPTN."
+        } else {
+            "Файл токена FPTN должен использовать UTF-8."
+        }
+        with(desktop) {
+            val original = checkNotNull(fptnTokenStore.load())
+            ui = DesktopAppUiOverrides(chooseFptnTokenFile = { picked })
+            importFptnToken()
+            awaitUi { fptnTokenImportJob?.isCompleted == true }
+            assertEquals(expected, fptnImportError)
+            assertEquals(original.rawToken, fptnTokenStore.load()?.rawToken)
+            assertEquals(original.token.servers.single(), selectedFptnServer)
+        }
+    }
+
     @Test
     fun `FPTN rechecks the number of bytes read if the selected file grows`() {
         val tokenFile = home.resolve("growing-token.txt").toFile()
