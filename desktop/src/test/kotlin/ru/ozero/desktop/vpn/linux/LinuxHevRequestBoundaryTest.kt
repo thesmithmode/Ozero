@@ -74,7 +74,10 @@ class LinuxHevRequestBoundaryTest {
         val request = validRequest()
         val cases = listOf(
             request.copy(proxyEndpoint = SocksEndpoint("127.255.255.254", 1024)),
-            request.copy(proxyEndpoint = SocksEndpoint("::1", 65_535), tunnel = HevSocksTunnelConfig(ipv6Address = null)),
+            request.copy(
+                proxyEndpoint = SocksEndpoint("::1", 65_535),
+                tunnel = HevSocksTunnelConfig(ipv6Address = null),
+            ),
         )
         cases.forEach { candidate ->
             val failure = IOException("helper unavailable")

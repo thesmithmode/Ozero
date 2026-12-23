@@ -18,7 +18,7 @@ import ru.ozero.desktop.vpn.core.KaringHandover
 import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class InstalledLinuxVpnHandoverSmokeTest {
-    private class Ports : InstalledLinuxHandoverPorts {
+    internal class Ports : InstalledLinuxHandoverPorts {
         private val foreign = DesktopVpnRouteOwner("foreign0", "Fixture")
 
         @Volatile
