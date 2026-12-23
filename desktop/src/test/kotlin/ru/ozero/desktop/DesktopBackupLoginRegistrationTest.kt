@@ -120,7 +120,10 @@ internal class DesktopBackupLoginRegistrationTest : MainOrchestrationFixture() {
         val original = Files.readString(entry)
         val permissions = Files.getPosixFilePermissions(directory)
         try {
-            Files.setPosixFilePermissions(directory, setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_EXECUTE))
+            Files.setPosixFilePermissions(
+                directory,
+                setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_EXECUTE),
+            )
             assumeFalse(Files.isWritable(directory), "Directory permissions do not prevent writes for this user")
             val login = DesktopAutoStartManager("Linux", { launcher }, { config })
             DesktopAppTestFixture(home).use { fixture ->

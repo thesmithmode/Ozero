@@ -60,36 +60,9 @@ class DesktopSubscriptionClient(
 
     /** Downloads the bounded subscription body and its Subscription-Userinfo header. */
     private fun fetch(group: DesktopSubscriptionGroup): Pair<String, String?> {
-        var request = Request.Builder()
-            .url(group.url.trim())
-            .header("User-Agent", USER_AGENT)
-            .header("Accept", "text/plain, application/json, application/yaml, text/yaml, */*")
-            .build()
         var responseReceived = false
         try {
-            var redirects = 0
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(CALL_TIMEOUT_SECONDS)
-            while (true) {
-                val client = if (redirects == 0 && group.allowInsecureTls && request.url.isHttps) {
-                    insecureClient
-                } else {
-                    secureClient
-                }
-                val call = client.newCall(request)
-                call.timeout().deadlineNanoTime(deadline)
-                call.execute().use { response ->
-                    responseReceived = true
-                    if (response.code !in REDIRECT_CODES || response.header("Location") == null) {
-                        return readBoundedBody(response) to response.header("Subscription-Userinfo")
-                    }
-                    val next = response.header("Location")?.let(request.url::resolve)
-                    if (redirects >= MAX_REDIRECTS || next == null || (request.url.isHttps && !next.isHttps)) {
-                        throw DesktopSubscriptionRefreshException(ERROR_HTTP, "Subscription redirect was rejected.")
-                    }
-                    redirects++
-                    request = request.newBuilder().url(next).build()
-                }
-            }
+            return fetchFollowingRedirects(group) { responseReceived = true }
         } catch (failure: DesktopSubscriptionRefreshException) {
             throw failure
         } catch (failure: Exception) {
@@ -104,6 +77,44 @@ class DesktopSubscriptionClient(
             throw DesktopSubscriptionRefreshException(errorCode, message, failure)
         }
     }
+
+    private fun fetchFollowingRedirects(
+        group: DesktopSubscriptionGroup,
+        onResponse: () -> Unit,
+    ): Pair<String, String?> {
+        var request = Request.Builder()
+            .url(group.url.trim())
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "text/plain, application/json, application/yaml, text/yaml, */*")
+            .build()
+        val allowInitialInsecure = group.allowInsecureTls && request.url.isHttps
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(CALL_TIMEOUT_SECONDS)
+        var redirects = 0
+        while (true) {
+            val client = if (redirects == 0 && allowInitialInsecure) insecureClient else secureClient
+            val call = client.newCall(request)
+            call.timeout().deadlineNanoTime(deadline)
+            call.execute().use { response ->
+                onResponse()
+                val next = redirectRequest(request, response, redirects)
+                    ?: return readBoundedBody(response) to response.header("Subscription-Userinfo")
+                redirects++
+                request = next
+            }
+        }
+    }
+
+    private fun redirectRequest(request: Request, response: Response, redirects: Int): Request? {
+        if (response.code !in REDIRECT_CODES) return null
+        val location = response.header("Location") ?: return null
+        if (redirects >= MAX_REDIRECTS) rejectRedirect()
+        val next = request.url.resolve(location) ?: rejectRedirect()
+        if (request.url.isHttps && !next.isHttps) rejectRedirect()
+        return request.newBuilder().url(next).build()
+    }
+
+    private fun rejectRedirect(): Nothing =
+        throw DesktopSubscriptionRefreshException(ERROR_HTTP, "Subscription redirect was rejected.")
 
     private fun readBoundedBody(response: Response): String {
         if (!response.isSuccessful) {

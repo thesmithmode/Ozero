@@ -600,6 +600,15 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertNotIn("needs: desktop-linux-helper-tests", linux_native)
         self.assertNotIn("needs: desktop-linux-helper-tests", windows_native)
 
+    def test_karing_probe_only_runs_for_relevant_pc_changes(self):
+        probe = event_block(".github/workflows/karing-linux-probe.yml", "push")
+        self.assertIn("branches: [PC]", probe)
+        self.assertIn("paths:", probe)
+        self.assertIn("'desktop/**/Karing*.kt'", probe)
+        self.assertIn("'desktop/**/DesktopVpnTakeoverEffect.kt'", probe)
+        self.assertIn("'.github/workflows/karing-linux-probe.yml'", probe)
+        self.assertIn("'.github/scripts/karing-linux-probe.sh'", probe)
+
     def test_fptn_survives_overlapping_pc_pushes_and_retains_finished_dependencies(self):
         path = ".github/workflows/desktop.yml"
         top = (REPOSITORY_ROOT / path).read_text(encoding="utf-8").split("\non:", 1)[0]
@@ -627,8 +636,27 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
                 self.assertIn("continue-on-error: true", block)
                 self.assertIn("Save FPTN Conan dependency cache", block)
                 self.assertIn("actions/cache/save@v6", block)
-                self.assertIn("github.event_name == 'push'", block)
-                self.assertIn("github.ref == 'refs/heads/PC'", block)
+                trusted = "github.event_name == 'push' && github.ref == 'refs/heads/PC'"
+                steps = {}
+                for name in (
+                    "Restore FPTN Conan dependency cache",
+                    "Build FPTN " + ("Linux" if target == "linux-x86_64" else "Windows") + " runtime",
+                    "Verify FPTN Conan archive before migration",
+                    "Save FPTN Conan dependency cache",
+                ):
+                    steps[name] = block.split("      - name: " + name + "\n", 1)[1].split("      - name:", 1)[0]
+                restore = steps["Restore FPTN Conan dependency cache"]
+                self.assertIn("steps.native-cache-validation.outputs.valid != 'true' ||", restore)
+                self.assertIn("steps.fptn-conan-lookup.outputs.cache-hit != 'true' && " + trusted, restore)
+                build = steps["Build FPTN " + ("Linux" if target == "linux-x86_64" else "Windows") + " runtime"]
+                self.assertIn(trusted + " && ", build)
+                self.assertIn("'--save-conan-cache' || ''", build)
+                verify = steps["Verify FPTN Conan archive before migration"]
+                self.assertIn(trusted + " &&", verify)
+                self.assertIn("steps.fptn-conan-lookup.outputs.cache-hit != 'true'", verify)
+                save = steps["Save FPTN Conan dependency cache"]
+                self.assertIn(trusted, save)
+                self.assertIn("steps.fptn-conan-migration-validation.outcome == 'success'", save)
                 self.assertIn("desktop/scripts/native/fptn/stage.py", block)
                 self.assertIn("desktop/scripts/native/fptn/pins.json", block)
                 self.assertNotIn("desktop/scripts/native/fptn/overlay", block)

@@ -226,7 +226,11 @@ internal class MainBackupGuardBoundaryTest : MainDesktopActionFixture() {
                 }
             }
             fun restore() {
-                if (selectedCategories) importDesktopBackupCategories(setOf(BackupCategory.CORE)) else importDesktopBackup()
+                if (selectedCategories) {
+                    importDesktopBackupCategories(setOf(BackupCategory.CORE))
+                } else {
+                    importDesktopBackup()
+                }
             }
             ui = DesktopAppUiOverrides(chooseWarpProfileFile = { home.resolve("Imported.conf").toFile() })
             backupDialogLauncher = object : DesktopBackupDialogLauncher {

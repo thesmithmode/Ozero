@@ -180,7 +180,10 @@ class DesktopSubscriptionClientEdgeMatrixTest {
 
         val updated = client.refresh(group().copy(allowInsecureTls = true))
         assertEquals(1, updated.serverCount)
-        assertEquals(listOf("insecure:subscription.example", "secure:other.example", "secure:subscription.example"), calls)
+        assertEquals(
+            listOf("insecure:subscription.example", "secure:other.example", "secure:subscription.example"),
+            calls,
+        )
         assertTrue(redirectBody.closed)
     }
 
@@ -218,7 +221,8 @@ class DesktopSubscriptionClientEdgeMatrixTest {
                     .newBuilder().code(303).build()
             }
         }
-        val client = DesktopSubscriptionClient(secureClient = secure, insecureClient = fakeClient { error("unexpected") })
+        val insecure = fakeClient { error("unexpected") }
+        val client = DesktopSubscriptionClient(secureClient = secure, insecureClient = insecure)
         val failure = assertThrows(DesktopSubscriptionRefreshException::class.java) {
             client.refresh(group().copy(url = "http://subscription.example/list", allowInsecureTls = true))
         }
@@ -239,7 +243,8 @@ class DesktopSubscriptionClientEdgeMatrixTest {
                 else -> response(request, validBundle().toResponseBody())
             }
         }
-        val client = DesktopSubscriptionClient(secureClient = secure, insecureClient = fakeClient { error("unexpected") })
+        val insecure = fakeClient { error("unexpected") }
+        val client = DesktopSubscriptionClient(secureClient = secure, insecureClient = insecure)
         val result = client.refresh(group().copy(url = "http://subscription.example/list", allowInsecureTls = true))
         assertEquals(1, result.serverCount)
         assertEquals(

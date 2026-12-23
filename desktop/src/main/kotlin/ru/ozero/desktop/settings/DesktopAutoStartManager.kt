@@ -124,9 +124,10 @@ internal class DesktopAutoStartManager(
         if (command.length < 3 || command.first() != '"' || command.last() != '"') return false
         val path = command.substring(1, command.length - 1)
         if ('"' in path) return false
-        val absolute = path.startsWith("/") || path.startsWith("\\\\") ||
-            (path.length >= 3 && path[0].isLetter() && path[1] == ':' && path[2] in "/\\")
-        return absolute && path.substringAfterLast('/').substringAfterLast('\\').equals(WINDOWS_LAUNCHER, true)
+        val rooted = path.startsWith("/") || path.startsWith("\\\\")
+        val driveAbsolute = path.length >= 3 && path[0].isLetter() && path[1] == ':' && path[2] in "/\\"
+        val filename = path.substringAfterLast('/').substringAfterLast('\\')
+        return (rooted || driveAbsolute) && filename.equals(WINDOWS_LAUNCHER, true)
     }
 
     private fun isGeneratedXdgCommand(command: String?): Boolean {

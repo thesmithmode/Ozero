@@ -43,27 +43,45 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
             ("[pscustomobject]@{NetRoute=$expected}", True),
             ("@($address)", False),
         )
-        for found, has_route in fixtures:
-            with self.subTest(found=found):
-                result = subprocess.run(
-                    [powershell, "-NoProfile", "-NonInteractive", "-Command", f"""
-                        $ErrorActionPreference = 'Stop'
-                        $address = [pscustomobject]@{{InterfaceIndex=5;IPAddress='192.0.2.10'}}
-                        $expected = [pscustomobject]@{{
-                            InterfaceIndex=5;DestinationPrefix='0.0.0.0/0';NextHop='192.0.2.1';RouteMetric=10
-                        }}
-                        $found = {found}
+        cases = []
+        for index, (found, has_route) in enumerate(fixtures, 1):
+            if has_route:
+                check = f"""
+                    {selector}
+                    if ($route.DestinationPrefix -ne '0.0.0.0/0' -or $route.NextHop -ne '192.0.2.1') {{
+                        throw 'Unexpected route record'
+                    }}
+                """
+            else:
+                check = f"""
+                    $caught = $null
+                    try {{
                         {selector}
-                        if ($route.DestinationPrefix -ne '0.0.0.0/0' -or $route.NextHop -ne '192.0.2.1') {{ exit 7 }}
-                    """],
-                    capture_output=True,
-                    text=True,
-                    timeout=15,
-                )
-                if has_route:
-                    self.assertEqual(0, result.returncode, result.stderr)
-                else:
-                    self.assertIn("No upstream route found for endpoint", result.stderr)
+                    }} catch {{
+                        $caught = $_.Exception.Message
+                    }}
+                    if ($null -eq $caught -or $caught -notlike '*No upstream route found for endpoint*') {{
+                        throw "Expected missing-route error, got: $caught"
+                    }}
+                """
+            cases.append(f"""
+                try {{ & {{
+                    $ErrorActionPreference = 'Stop'
+                    $address = [pscustomobject]@{{InterfaceIndex=5;IPAddress='192.0.2.10'}}
+                    $expected = [pscustomobject]@{{
+                        InterfaceIndex=5;DestinationPrefix='0.0.0.0/0';NextHop='192.0.2.1';RouteMetric=10
+                    }}
+                    $found = {found}
+                    {check}
+                }} }} catch {{ throw "Route case {index} failed: $_" }}
+            """)
+        result = subprocess.run(
+            [powershell, "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference = 'Stop'\n" + "\n".join(cases)],
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+        self.assertEqual(0, result.returncode, result.stderr or result.stdout)
 
     def test_pipe_protocol_is_typed_bounded_and_has_no_command_fields(self):
         source = (SERVICE_SOURCE / "WindowsNetworkBrokerProtocol.kt").read_text(encoding="utf-8")
