@@ -132,6 +132,33 @@ class DesktopVpnControllerLifecycleMatrixTest {
     }
 
     @Test
+    fun `failed startup retains ordered cleanup across repeated tunnel and route failures`() {
+        val events = mutableListOf<String>()
+        val fixture = fixture(
+            events,
+            processCloseFailures = 2,
+            routeCloseFailures = 2,
+            engineExitsDuringRouteActivation = true,
+        )
+        val failure = assertThrows(IllegalStateException::class.java) { fixture.connect() }
+        assertTrue(failure.message.orEmpty().contains("Proxy engine exited during route activation"))
+        assertEquals(1, failure.suppressed.size)
+        assertEquals(listOf("engine-start", "hev-start", "route-activate", "hev-close", "proxy-close"), events)
+
+        assertEquals(DesktopVpnController.State.FAILED, fixture.controller.stop())
+        assertFalse("route-close" in events)
+        repeat(2) {
+            assertEquals(DesktopVpnController.State.FAILED, fixture.controller.stop())
+            assertEquals(3, fixture.processCloseAttempts())
+            assertEquals(1, fixture.proxyCloseAttempts())
+        }
+        assertEquals(DesktopVpnController.State.STOPPED, fixture.controller.stop())
+        assertEquals(3, events.count { it == "route-close" })
+        assertEquals(1, fixture.engineStarts())
+        assertEquals(null, fixture.controller.failure)
+    }
+
+    @Test
     fun `unexpected process exit fails closed and keeps route lease until stop`() {
         val events = mutableListOf<String>()
         val fixture = fixture(events)
