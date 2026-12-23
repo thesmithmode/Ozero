@@ -34,15 +34,19 @@ class DesktopSubscriptionBodyLimitTest {
     }
 
     private fun refreshFailure(body: ResponseBody): DesktopSubscriptionRefreshException {
-        val transport = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
-            Response.Builder()
-                .request(chain.request())
-                .protocol(Protocol.HTTP_1_1)
-                .code(200)
-                .message("OK")
-                .body(body)
-                .build()
-        }).build()
+        val transport = OkHttpClient.Builder()
+            .addInterceptor(
+                Interceptor { chain ->
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(body)
+                        .build()
+                },
+            )
+            .build()
         val group = DesktopSubscriptionGroup(
             id = "test",
             name = "Test",
