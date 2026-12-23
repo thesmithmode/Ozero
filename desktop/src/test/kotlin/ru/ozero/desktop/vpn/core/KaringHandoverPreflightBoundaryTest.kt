@@ -118,6 +118,36 @@ class KaringHandoverPreflightBoundaryTest {
     }
 
     @Test
+    fun `matching indexed route accepts privileged Linux owner without index`() = runBlocking {
+        val indexed = route.copy(interfaceIndex = 7)
+        val commands = mutableListOf<Boolean>()
+        var verifications = 0
+        var starts = 0
+        val handover = KaringHandover(
+            linuxPreflight = {
+                verifications++
+                route
+            },
+            snapshot = { if (commands.isEmpty()) setOf(indexed) else emptySet() },
+            send = {
+                commands += it
+                true
+            },
+            windows = { false },
+            pause = {},
+        )
+        val result = handover.start(true, true, expectedRoute = indexed) {
+            starts++
+            DesktopEngineStartOutcome.Started
+        }
+        assertEquals(DesktopEngineStartOutcome.Started, result)
+        assertEquals(2, verifications)
+        assertEquals(1, starts)
+        assertEquals(listOf(false), commands)
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(true, true))
+    }
+
+    @Test
     fun `expected owner requires a fresh preflight before starting`() = runBlocking {
         for ((consent, systemVpn) in listOf(false to true, true to false, false to false)) {
             val handover = KaringHandover(

@@ -43,6 +43,7 @@ class InstalledLinuxVpnHandoverSmokeTest {
         var failStopAt = 0
         var unconfirmedStopAt = 0
         var unknownAfterStop = false
+        var unknownOnceAfterStop = false
         var badUplink = false
         var failedStart = false
         var throwingStart = false
@@ -107,6 +108,10 @@ class InstalledLinuxVpnHandoverSmokeTest {
         override fun stopped() = !active && stops != unconfirmedStopAt
         override fun currentOwner() = active && current
         override fun snapshot(): Set<DesktopVpnRouteOwner>? {
+            if (unknownOnceAfterStop && stops > 0 && !active && owner == null) {
+                unknownOnceAfterStop = false
+                return null
+            }
             val awaitingStart = preflights >= 2 && !events.contains("start")
             if (owner == null && !active && awaitingStart) {
                 emptyBeforeStart++
@@ -290,6 +295,18 @@ class InstalledLinuxVpnHandoverSmokeTest {
         assertEquals(1, ports.events.count { it == "stop" })
         assertFalse(ports.events.contains("foreign-start"))
         assertFalse(ports.active)
+    }
+
+    @Test
+    fun `a transient inspection failure after a confirmed stop still restores the competitor`() {
+        val ports = Ports().apply { unknownOnceAfterStop = true }
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+        }
+        assertFalse(ports.active)
+        assertEquals("foreign0", ports.owner?.interfaceName)
+        assertEquals(1, ports.events.count { it == "stop" })
+        assertEquals(1, ports.events.count { it == "foreign-start" })
     }
 
     @Test

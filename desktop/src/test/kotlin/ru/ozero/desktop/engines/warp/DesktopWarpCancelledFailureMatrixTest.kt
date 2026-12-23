@@ -73,7 +73,14 @@ class DesktopWarpCancelledFailureMatrixTest {
                 assertNull(snapshot.errorMessage)
             }
             assertTrue(connection.stopAndClose())
-            assertEquals(if (retained) 2 else if (pending == null) 0 else 1, closes.get())
+            val expectedCloses = if (retained) {
+                2
+            } else if (pending == null) {
+                0
+            } else {
+                1
+            }
+            assertEquals(expectedCloses, closes.get())
         } finally {
             release.countDown()
             assertTrue(connection.stopAndClose())

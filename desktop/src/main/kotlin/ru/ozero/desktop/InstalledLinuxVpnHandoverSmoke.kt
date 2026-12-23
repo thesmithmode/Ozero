@@ -203,20 +203,15 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
     private var takeoverBaseline: Set<DesktopVpnRouteOwner> = emptySet()
 
     suspend fun runScenarios() {
-        var failure: Throwable? = null
-        try {
-            exercise()
-        } catch (caught: Throwable) {
-            failure = caught
-            throw caught
-        } finally {
-            try {
-                withContext(NonCancellable) { handoverStep("scenario-cleanup") { cleanup() } }
-            } catch (cleanupFailure: Throwable) {
-                val primary = failure ?: throw cleanupFailure
-                if (primary !== cleanupFailure) primary.addSuppressed(cleanupFailure)
-            }
+        val failure = runCatching { exercise() }.exceptionOrNull()
+        val cleanupFailure = runCatching {
+            withContext(NonCancellable) { handoverStep("scenario-cleanup") { cleanup() } }
+        }.exceptionOrNull()
+        if (failure != null) {
+            if (cleanupFailure != null && failure !== cleanupFailure) failure.addSuppressed(cleanupFailure)
+            throw failure
         }
+        cleanupFailure?.let { throw it }
     }
 
     private suspend fun exercise() {
@@ -388,6 +383,9 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
         if (running && ports.currentOwner()) {
             check(ports.disconnect())
             check(ports.stopped())
+            running = false
+        } else if (running && ports.stopped()) {
+            // A previous stop may have completed before route inspection failed.
             running = false
         }
         if (!running && restoreNeeded && ports.snapshot()?.isEmpty() == true) {

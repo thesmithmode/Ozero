@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import java.io.IOException
+import java.net.ProtocolException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
@@ -227,6 +228,23 @@ class InstalledLinuxGfVpnScenarioTest {
         }
         assertSame(trafficFailure, failure)
         assertEquals(listOf(stopFailure, closeFailure), failure.suppressed.toList())
+        assertTrue(base.closed)
+        assertFalse(base.engineUp || base.peerUp)
+    }
+
+    @Test
+    fun `invalid response after peer loss cannot prove transport failure`() {
+        val base = Ports()
+        val ports = object : InstalledLinuxGfVpnPorts by base {
+            override fun request(): String {
+                if (!base.peerUp) throw ProtocolException("Invalid response")
+                return base.request()
+            }
+        }
+        val failure = assertThrows(IllegalStateException::class.java) {
+            InstalledLinuxGfVpnScenario(ports) {}.runScenarios()
+        }
+        assertTrue(failure.cause is ProtocolException)
         assertTrue(base.closed)
         assertFalse(base.engineUp || base.peerUp)
     }

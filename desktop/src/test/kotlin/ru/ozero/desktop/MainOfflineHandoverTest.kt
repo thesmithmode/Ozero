@@ -75,7 +75,7 @@ internal class MainOfflineHandoverTest : MainOrchestrationFixture() {
         val title = "Обнаружен активный VPN через интерфейс tun0 (владелец: Office)"
         val decline = "Оставить как есть"
         DesktopPreferencesStore().save(DesktopUserPreferences(engineAutoPriority = listOf("FPTN")))
-        val state = fixture.contentState()
+        val state = fixture.contentState().apply { configureTestHandoverRoute() }
         fixture.use {
             runComposeUiTest {
                 mainClock.autoAdvance = false

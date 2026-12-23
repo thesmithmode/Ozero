@@ -293,11 +293,12 @@ object DesktopRoutingPolicyJson {
     private fun JSONObject.intValue(key: String): Int {
         val number = opt(key) as? Number
             ?: throw IllegalArgumentException("Routing policy field has an invalid type")
-        val value = number.toDouble()
-        require(value.isFinite() && value % 1.0 == 0.0 && value in Int.MIN_VALUE.toDouble()..Int.MAX_VALUE.toDouble()) {
-            "Routing policy integer field is invalid"
+        return try {
+            number.toString().toBigDecimalOrNull()?.intValueExact()
+                ?: throw IllegalArgumentException("Routing policy integer field is invalid")
+        } catch (_: ArithmeticException) {
+            throw IllegalArgumentException("Routing policy integer field is invalid")
         }
-        return value.toInt()
     }
 
     private fun JSONObject.arrayValue(key: String): JSONArray =

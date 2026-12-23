@@ -305,6 +305,7 @@ class LiveVpnRestoreTest(unittest.TestCase):
         with (
             mock.patch.object(helper, "active_network_manager_vpns", return_value=[(UUID, "vpn", "tun7")]),
             mock.patch.object(helper, "describe_tunnel_device", return_value=("main", "tun7", None)),
+            mock.patch.object(helper, "network_manager_vpn_by_address", return_value=(UUID, "vpn", "tun7")),
             mock.patch.object(helper.subprocess, "run") as run,
             mock.patch.object(helper, "write_state") as write_state,
         ):
@@ -320,6 +321,7 @@ class LiveVpnRestoreTest(unittest.TestCase):
             mock.patch.object(helper.os.path, "exists", return_value=False),
             mock.patch.object(helper, "active_network_manager_vpns", side_effect=[[], [(UUID, "vpn", "tun7")]]),
             mock.patch.object(helper, "describe_tunnel_device", return_value=("main", "tun7", None)),
+            mock.patch.object(helper, "network_manager_vpn_by_address", return_value=(UUID, "vpn", "tun7")),
             mock.patch.object(helper.subprocess, "run", return_value=response) as run,
             mock.patch.object(helper, "write_state"),
         ):
@@ -348,7 +350,7 @@ class LiveVpnRestoreTest(unittest.TestCase):
                         helper.restore_network_manager_vpns(state)
                     self.assertEqual([CONNECTION], state["handoffConnections"])
                     write.assert_not_called()
-                lookup.assert_called_once_with("tun0", active)
+                lookup.assert_called_once_with(None, active, UUID)
 
     def test_changed_type_or_duplicate_uuid_is_rejected(self):
         for active in ([(UUID, "wireguard", "wg0")], [(UUID, "vpn", "tun0"), (UUID, "vpn", "tun7")]):

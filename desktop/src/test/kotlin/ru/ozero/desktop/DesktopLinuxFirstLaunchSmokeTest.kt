@@ -8,7 +8,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
@@ -20,7 +19,6 @@ class DesktopLinuxFirstLaunchSmokeTest {
     lateinit var root: Path
 
     private fun packaged(): Path {
-        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
         val directory = Files.createDirectory(root.resolve("package"))
         RuleSetCatalog.bundled.forEach { Files.writeString(directory.resolve(it.fileName), "SRSfixture") }
         return directory

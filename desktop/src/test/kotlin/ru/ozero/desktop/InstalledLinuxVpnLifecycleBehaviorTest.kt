@@ -12,7 +12,8 @@ import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 class InstalledLinuxVpnLifecycleBehaviorTest {
-    private class Lab : InstalledLinuxVpnLifecycleSmoke.RunDependencies,
+    private class Lab :
+        InstalledLinuxVpnLifecycleSmoke.RunDependencies,
         InstalledLinuxVpnLifecycleSmoke.LifecycleSession {
         override var osName = "Linux"
         override var helperAvailable = true

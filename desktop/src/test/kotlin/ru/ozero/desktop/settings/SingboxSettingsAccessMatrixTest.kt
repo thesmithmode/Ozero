@@ -18,18 +18,22 @@ class SingboxSettingsAccessMatrixTest {
     @Test
     fun `every active or pending session locks profile changes and cached selection`() {
         for (state in DesktopVpnController.State.values()) {
-            for (pending in listOf(false, true)) {
-                for (disconnecting in listOf(false, true)) {
-                    for (other in listOf(false, true)) {
-                        val access = SingboxSettingsAccess.from(
-                            stopped.copy(state = state, operationPending = pending, disconnecting = disconnecting),
-                            SingboxSubscriptionState(anotherSessionActive = other),
-                        )
-                        val idle = state == DesktopVpnController.State.STOPPED && !pending && !disconnecting && !other
-                        assertEquals(idle, access.canImport)
-                        assertEquals(idle, access.canEditSubscriptions)
-                        assertEquals(idle, access.canSelectCached("a"))
-                    }
+            assertSessionAccess(state)
+        }
+    }
+
+    private fun assertSessionAccess(state: DesktopVpnController.State) {
+        for (pending in listOf(false, true)) {
+            for (disconnecting in listOf(false, true)) {
+                for (other in listOf(false, true)) {
+                    val access = SingboxSettingsAccess.from(
+                        stopped.copy(state = state, operationPending = pending, disconnecting = disconnecting),
+                        SingboxSubscriptionState(anotherSessionActive = other),
+                    )
+                    val idle = state == DesktopVpnController.State.STOPPED && !pending && !disconnecting && !other
+                    assertEquals(idle, access.canImport)
+                    assertEquals(idle, access.canEditSubscriptions)
+                    assertEquals(idle, access.canSelectCached("a"))
                 }
             }
         }

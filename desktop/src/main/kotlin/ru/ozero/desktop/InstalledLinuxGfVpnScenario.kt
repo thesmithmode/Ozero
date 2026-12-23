@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import java.io.IOException
+import java.net.ProtocolException
 
 /** Operations shared by the installed smoke and deterministic scenario tests. */
 internal interface InstalledLinuxGfVpnPorts {
@@ -63,6 +64,8 @@ internal class InstalledLinuxGfVpnScenario(
         val failed = try {
             ports.request()
             false
+        } catch (failure: ProtocolException) {
+            throw IllegalStateException("Invalid response after peer loss", failure)
         } catch (_: IOException) {
             true
         }

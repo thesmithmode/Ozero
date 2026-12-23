@@ -37,6 +37,7 @@ class HandoffIdentityTest(unittest.TestCase):
             result = mock.Mock(returncode=0, stdout=b"", stderr=stderr)
             with self.subTest(message=message), mock.patch.object(helper, "MAX_IP_OUTPUT_BYTES", 8), \
                     mock.patch.object(helper, "active_network_manager_vpns", return_value=active), \
+                    mock.patch.object(helper, "network_manager_vpn_by_address", return_value=active[0]), \
                     mock.patch.object(helper.subprocess, "run", return_value=result) as run:
                 with self.assertRaisesRegex(helper.HelperError, message):
                     helper.disconnect_network_manager_vpn(VPN_ID, "tun0", "vpn")

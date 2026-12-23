@@ -130,6 +130,30 @@ class GfVpnSecureHttpTest {
     }
 
     @Test
+    fun `credentials stay removed when a redirect returns to the original origin`() {
+        MockWebServer().use { first ->
+            MockWebServer().use { second ->
+                first.enqueue(MockResponse().setResponseCode(302).setHeader("Location", second.url("/away")))
+                second.enqueue(MockResponse().setResponseCode(307).setHeader("Location", first.url("/back")))
+                first.enqueue(MockResponse().setBody("ok"))
+                val transport = GfVpnSecureHttp(Duration.ofSeconds(5), 100)
+                val headers = mapOf("apikey" to "secret", "Authorization" to "Bearer token")
+                assertEquals("ok", transport.get(first.url("/").toUri(), headers, false))
+                val original = first.takeRequest(5, TimeUnit.SECONDS)!!
+                val away = second.takeRequest(5, TimeUnit.SECONDS)!!
+                val returned = first.takeRequest(5, TimeUnit.SECONDS)!!
+                assertEquals("secret", original.getHeader("apikey"))
+                assertEquals("Bearer token", original.getHeader("Authorization"))
+                for (request in listOf(away, returned)) {
+                    assertEquals(null, request.getHeader("apikey"))
+                    assertEquals(null, request.getHeader("Authorization"))
+                }
+                assertEquals("/back", returned.path)
+            }
+        }
+    }
+
+    @Test
     fun `invalid limits are rejected before creating a request`() {
         for (timeout in listOf(Duration.ZERO, Duration.ofMillis(-1))) {
             assertThrows(IllegalArgumentException::class.java) { GfVpnSecureHttp(timeout, 100) }

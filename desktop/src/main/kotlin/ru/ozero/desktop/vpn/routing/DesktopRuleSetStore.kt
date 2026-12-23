@@ -105,7 +105,7 @@ class DesktopRuleSetStore(
     private val stateFile = cacheDirectory.resolve(STATE_FILE)
 
     override fun catalogPath(entry: RuleSetEntry): String? =
-        validFile(cacheDirectory.resolve(entry.cacheFileName))
+        catalogCachePath(entry.cacheFileName, readState().optJSONObject(FILES)?.optJSONObject(entry.cacheFileName))
             ?: bundledDirectory?.takeIf { entry.bundled }?.let { validFile(it.resolve(entry.fileName)) }
 
     override fun remotePath(remote: RemoteRuleSet): String? {
@@ -244,7 +244,7 @@ class DesktopRuleSetStore(
             if (fileName.startsWith("remote-")) {
                 remoteCachePath(fileName, meta)
             } else {
-                validFile(cacheDirectory.resolve(fileName))
+                catalogCachePath(fileName, meta)
             }
         } else {
             null
@@ -267,6 +267,13 @@ class DesktopRuleSetStore(
         if (!hash.matches(Regex("[0-9a-f]{64}"))) return null
         return validRemoteFile(cacheDirectory.resolve(versionedRemoteName(fileName, hash)), metadata)
             ?: validRemoteFile(cacheDirectory.resolve(fileName), metadata)
+    }
+
+    private fun catalogCachePath(fileName: String, metadata: JSONObject?): String? {
+        val path = cacheDirectory.resolve(fileName)
+        val hash = metadata?.optString("sha256").orEmpty()
+        // Older caches have no digest. Once recorded, the digest must match the file.
+        return if (hash.isEmpty()) validFile(path) else validRemoteFile(path, metadata)
     }
 
     private fun checkRemoteCacheCapacity(newSize: Int) {

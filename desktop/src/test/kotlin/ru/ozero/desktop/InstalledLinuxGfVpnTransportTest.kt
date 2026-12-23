@@ -3,11 +3,13 @@ package ru.ozero.desktop
 import java.io.DataInputStream
 import java.io.IOException
 import java.net.InetAddress
+import java.net.ProtocolException
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.UnknownHostException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import okio.Buffer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -16,6 +18,17 @@ import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import ru.ozero.desktop.vpn.core.SocksCredentials
 
 class InstalledLinuxGfVpnTransportTest {
+    @Test
+    fun `marker body rejects truncated and oversized responses`() {
+        val marker = "01234567-89ab-cdef-0123-456789abcdef"
+        assertEquals(marker, InstalledLinuxGfVpnSmoke.readMarkerBody(Buffer().writeUtf8(marker)))
+        for (body in listOf(marker.dropLast(1), "$marker!")) {
+            assertThrows(ProtocolException::class.java) {
+                InstalledLinuxGfVpnSmoke.readMarkerBody(Buffer().writeUtf8(body))
+            }
+        }
+    }
+
     @Test
     fun `marker resolver rejects names and other addresses without DNS`() {
         assertEquals("127.0.0.1", InstalledLinuxGfVpnSmoke.markerAddress("127.0.0.1").single().hostAddress)

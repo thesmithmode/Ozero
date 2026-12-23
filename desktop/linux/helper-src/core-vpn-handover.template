@@ -376,6 +376,8 @@ def network_manager_vpn_for_device(device):
     # nmcli down uuid cannot safely select one of several active instances.
     if sum(row[0] == matches[0][0] for row in active) != 1:
         return None
+    if matches[0][1] == "vpn":
+        return network_manager_vpn_by_address(device, active)
     return matches[0]
 
 
@@ -521,6 +523,11 @@ def restore_network_manager_vpns(state):
 
 
 def restored_network_manager_device_matches(connection, row, active):
+    if row[1] == "vpn":
+        # NetworkManager can assign a different tunnel name after activation.
+        # Resolve the current device using the saved UUID and verify its owner.
+        verified = network_manager_vpn_by_address(None, active, connection["uuid"])
+        return verified is not None and verified[:2] == (connection["uuid"], connection["type"])
     if describe_tunnel_device("main", row[2]) is not None:
         return True
     return network_manager_vpn_by_address(connection["device"], active) == (

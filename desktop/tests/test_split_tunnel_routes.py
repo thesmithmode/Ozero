@@ -60,6 +60,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
             mock.patch.object(helper.os.path, "exists", return_value=False),
             mock.patch.object(helper, "active_network_manager_vpns", side_effect=[[], [(connection_uuid, "vpn", "karing0")]]),
             mock.patch.object(helper, "describe_tunnel_device", return_value=("main", "karing0", None)) as describe,
+            mock.patch.object(helper, "network_manager_vpn_by_address", return_value=(connection_uuid, "vpn", "karing0")),
             mock.patch.object(helper.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"", b"")) as run,
             mock.patch.object(helper, "write_state"),
         ):
@@ -344,6 +345,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
             mock.patch.object(helper.os.path, "exists", return_value=True),
             mock.patch.object(helper, "query_ip_json", side_effect=route_queries),
             mock.patch.object(helper, "find_tunnel_fd_owner", return_value=(1000, "karing")),
+            mock.patch.object(helper, "network_manager_vpn_by_address", return_value=(profile_uuid, "vpn", "karing0")),
             mock.patch.object(helper.subprocess, "run", side_effect=nmcli_results) as run,
             mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None),
             mock.patch.object(helper, "run_ip") as run_ip,
@@ -374,6 +376,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
                 side_effect=[("2022", first[2], None), ("2022", second[2], None)],
             ),
             mock.patch.object(helper, "active_network_manager_vpns", side_effect=[[first], [second]]),
+            mock.patch.object(helper, "network_manager_vpn_by_address", return_value=first),
             mock.patch.object(helper, "disconnect_network_manager_vpn") as disconnect,
         ):
             with self.assertRaises(helper.RouteConflictError):
@@ -459,6 +462,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
                              [{"ifname": "karing0", "linkinfo": {"info_kind": "tun"}}]],
             ),
             mock.patch.object(helper, "find_tunnel_fd_owner", return_value=(1000, "karing")),
+            mock.patch.object(helper, "network_manager_vpn_by_address", return_value=(profile_uuid, "vpn", "karing0")),
             mock.patch.object(helper.subprocess, "run", side_effect=nmcli_results),
             mock.patch.object(helper, "run_ip") as run_ip,
         ):

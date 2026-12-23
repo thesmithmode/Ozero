@@ -219,6 +219,22 @@ class UrnetworkDesktopEgressTargetTest {
         target.close()
     }
 
+    @Test
+    fun `egress target forwards exceptional sdk exit and becomes unready`() {
+        val session = FakeRuntimeSession(ready = true)
+        val target = createTarget(session)
+        target.start(target.metadata.bypassRoutes)
+        val failure = IllegalStateException("session exit failed")
+
+        session.exit.completeExceptionally(failure)
+
+        assertEquals(failure, target.exitSignal().getNow(null))
+        assertFalse(target.isReady)
+        assertEquals(UrnetworkDesktopEgressTarget.State.FAILED, target.currentState)
+        target.close()
+        assertTrue(session.closed)
+    }
+
     private fun createTarget(session: FakeRuntimeSession) = UrnetworkDesktopEgressTarget(
         metadata = createMetadata(),
         tunnel = FakePacketTunnel(),

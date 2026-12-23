@@ -59,6 +59,7 @@ internal class UrnetworkDesktopConnection(
         verified = false
         try {
             val started = startSession(termsAccepted)
+            if (!cancelConnectRequested) validateStartedSession(started)
             val cancelled = synchronized(startupLock) {
                 if (!cancelConnectRequested) {
                     session = started
@@ -98,6 +99,20 @@ internal class UrnetworkDesktopConnection(
             synchronized(startupLock) {
                 if (startupThread === Thread.currentThread()) startupThread = null
             }
+        }
+    }
+
+    private fun validateStartedSession(started: UrnetworkDesktopRuntimeSession) {
+        try {
+            check(started.isReady()) { "URnetwork packet bridge is not ready" }
+        } catch (failure: Throwable) {
+            try {
+                started.close()
+            } catch (cleanupFailure: Throwable) {
+                session = started
+                if (cleanupFailure !== failure) failure.addSuppressed(cleanupFailure)
+            }
+            throw failure
         }
     }
 
@@ -163,6 +178,8 @@ internal class UrnetworkDesktopConnection(
     @Synchronized
     fun markVerified(): Boolean {
         if (snapshot().state != State.CONNECTED) return false
+        val ready = runCatching { egressTarget?.isReady ?: (session?.isReady() == true) }.getOrDefault(false)
+        if (!ready) return false
         verified = true
         return true
     }

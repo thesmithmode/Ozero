@@ -3,6 +3,7 @@ package ru.ozero.desktop
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -11,6 +12,37 @@ import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 class InstalledLinuxVpnLifecycleValidationMatrixTest {
+    @Test
+    fun `isolated lab checks restoration even when the exercise fails`() {
+        for (invalidSnapshot in listOf(false, true)) {
+            val dependencies = FakeRunDependencies()
+            val primary = IllegalStateException("exercise failed")
+            val failure = assertThrows(IllegalStateException::class.java) {
+                verifyIsolatedNetworkRestoration(dependencies, "Policy") {
+                    dependencies.invalidSnapshot = invalidSnapshot
+                    throw primary
+                }
+            }
+            assertSame(primary, failure)
+            assertEquals(2, dependencies.ipCalls.count { it == listOf("-j", "link", "show") })
+            assertEquals(if (invalidSnapshot) 1 else 0, failure.suppressed.size)
+        }
+    }
+
+    @Test
+    fun `missing broker and failed restoration are both reported`() {
+        val dependencies = FakeRunDependencies()
+        val failure = assertThrows(IllegalStateException::class.java) {
+            verifyIsolatedNetworkRestoration(dependencies, "IPv6") {
+                dependencies.invalidSnapshot = true
+                null
+            }
+        }
+        assertEquals("IPv6 helper broker did not exit", failure.message)
+        assertEquals(1, failure.suppressed.size)
+        assertEquals(2, dependencies.ipCalls.count { it == listOf("-j", "link", "show") })
+    }
+
     @Test
     fun `installed broker accepts only the packaged helper session for either authorization path`() {
         val helper = "/usr/libexec/ozero/ozero-net-helper"

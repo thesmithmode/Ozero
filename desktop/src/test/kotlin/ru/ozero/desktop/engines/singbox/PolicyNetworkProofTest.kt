@@ -53,6 +53,43 @@ class PolicyNetworkProofTest {
     }
 
     @Test
+    fun `rapid network changes share the rolling probe budget`() {
+        val proof = PolicyNetworkProof()
+        val tickets = mutableListOf<Long>()
+        for (second in 0L..2L) {
+            proof.changed(time(second))
+            tickets += proof.generation
+            assertTrue(proof.claimable(time(second)))
+            proof.claim(time(second))
+        }
+
+        proof.changed(time(3))
+        proof.finish(tickets.first(), time(3), true)
+        assertFalse(proof.claimable(time(3)))
+        assertFalse(proof.claimable(time(59)))
+        assertTrue(proof.claimable(time(60)))
+        proof.claim(time(60))
+        assertFalse(proof.current(tickets.last(), time(60), true))
+        proof.finish(proof.generation, time(60), true)
+        assertFalse(proof.claimable(time(61)))
+    }
+
+    @Test
+    fun `clock rollback invalidates even a successful in-flight probe`() {
+        val proof = PolicyNetworkProof()
+        proof.changed(time(10))
+        val ticket = proof.generation
+        proof.claim(time(10))
+        val rollback = PolicyTime(11_000_000_000L, 9_000L)
+        assertFalse(proof.current(ticket, rollback, true))
+        proof.finish(ticket, rollback, true)
+        assertFalse(proof.claimable(rollback))
+        proof.changed(rollback)
+        assertTrue(proof.claimable(rollback))
+        assertFalse(proof.current(ticket, rollback, false))
+    }
+
+    @Test
     fun `wake detection handles ordinary ticks suspend and clock rollback`() {
         val detector = PolicyWakeDetector()
         assertFalse(detector.observe(time(0)))

@@ -12,10 +12,38 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class WarpRoutedSocksPendingConnectCleanupTest {
+    @Test
+    fun `failed shared route close can be retried after stopping the listener`() {
+        var attempts = 0
+        val failure = IOException("shared route still busy")
+        val connector = object : WarpTargetSocketConnector {
+            override fun connect(target: InetSocketAddress, timeoutMillis: Int): WarpTargetSocketConnection =
+                error("No client should connect")
+
+            override fun close() {
+                if (++attempts == 1) throw failure
+            }
+        }
+        val server = WarpRoutedSocksServer(routeActive = { true }, warpTargetSocketConnector = connector)
+        server.start()
+        try {
+            assertSame(failure, assertThrows(IOException::class.java) { server.close() })
+            assertTrue(server.isClosed())
+            assertThrows(IllegalStateException::class.java) { server.start() }
+            server.close()
+            server.close()
+            assertEquals(2, attempts)
+        } finally {
+            server.close()
+        }
+    }
+
     @Test
     fun `shutdown during scoped connect retains the shared route until the child is released`() {
         val events = Collections.synchronizedList(mutableListOf<String>())

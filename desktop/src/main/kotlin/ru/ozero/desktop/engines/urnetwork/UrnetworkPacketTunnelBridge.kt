@@ -76,36 +76,43 @@ internal class UrnetworkPacketTunnelBridge(
         running.set(false)
         var closeFailure: Throwable? = null
         var interrupted = false
-        try {
+        fun recordFailure(error: Throwable) {
+            val previous = closeFailure
+            if (previous == null) {
+                closeFailure = error
+            } else if (previous !== error) {
+                previous.addSuppressed(error)
+            }
+        }
+        fun attemptClose(action: () -> Unit) {
+            try {
+                action()
+            } catch (error: InterruptedException) {
+                interrupted = true
+                recordFailure(error)
+            } catch (error: Throwable) {
+                recordFailure(error)
+            }
+        }
+        attemptClose {
             receiveSubscription?.close()
             receiveSubscription = null
-        } catch (error: Throwable) {
-            closeFailure = error
-            interrupted = error is InterruptedException
         }
         senderThread?.interrupt()
-        try {
+        attemptClose {
             senderThread?.join(SENDER_STOP_TIMEOUT_MILLIS)
             if (senderThread?.isAlive == true) {
                 throw IllegalStateException("URnetwork packet sender did not stop")
             }
             senderThread = null
-        } catch (error: Throwable) {
-            if (error is InterruptedException) interrupted = true
-            if (closeFailure == null) closeFailure = error else closeFailure.addSuppressed(error)
         }
         if (ownsTunnel && receiveSubscription == null && senderThread == null) {
-            try {
-                tunnel.close()
-            } catch (error: Throwable) {
-                if (error is InterruptedException) interrupted = true
-                if (closeFailure == null) closeFailure = error else closeFailure.addSuppressed(error)
-            }
+            attemptClose { tunnel.close() }
         }
         if (interrupted) Thread.currentThread().interrupt()
-        if (closeFailure != null) {
+        closeFailure?.let {
             closed.set(false)
-            throw IllegalStateException("URnetwork packet bridge cleanup failed", closeFailure)
+            throw IllegalStateException("URnetwork packet bridge cleanup failed", it)
         }
     }
 

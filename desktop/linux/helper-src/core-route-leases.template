@@ -438,7 +438,7 @@ def recognize_vpn_handover(device, owner):
         network_manager_matches and sum(row[0] == network_manager_matches[0][0] for row in active) != 1
     ):
         return None, None, None, "ambiguous"
-    if network_manager_matches:
+    if network_manager_matches and network_manager_matches[0][1] == "wireguard":
         return "network-manager", network_manager_matches[0], None, "confirmed"
     if owner == "openvpn uid=0":
         try:
@@ -559,18 +559,12 @@ def karing_packaged_executable_matches(executable, target, identity):
                 and (current.st_dev, current.st_ino) == (opened.st_dev, opened.st_ino))
 
 
-def network_manager_vpn_by_address(device, active):
+def network_manager_vpn_by_address(device, active, target_uuid=None):
     # A generic VPN may expose its physical parent as DEVICE. Only its active
     # IP configuration can associate that profile with the actual tunnel.
     if not any(row[1] == "vpn" for row in active):
         return None
-    tunnel = describe_tunnel_device("main", device)
-    if tunnel is None:
-        return None
-    owner = tunnel[2]
-    if owner == "openvpn uid=0" and openvpn_unit_for_device(device) is not None:
-        return None
-    if owner == "wireguard" and wgquick_unit_for_device(device) is not None:
+    if device is not None and not network_manager_openvpn_tunnel(device):
         return None
     interfaces = query_ip_json(["address", "show"])
     if not isinstance(interfaces, list):
@@ -612,16 +606,39 @@ def network_manager_vpn_by_address(device, active):
         usable = {address for address in vpn_addresses if not (address.is_link_local or address.is_loopback or address.is_unspecified)}
         if not usable or any(len(addresses.get(address, set())) != 1 for address in usable):
             return None
-        if any(device in addresses.get(address, set()) for address in usable):
+        if device is None:
+            candidates = set.union(*(addresses[address] for address in usable))
+            if len(candidates) != 1:
+                return None
+            matches.append((row, next(iter(candidates))))
+        elif any(device in addresses.get(address, set()) for address in usable):
             if any(addresses.get(address) != {device} for address in usable):
                 return None
-            matches.append(row)
-    if len(matches) != 1 or sum(row[0] == matches[0][0] for row in active) != 1:
+            matches.append((row, device))
+    selected = [(row, candidate) for row, candidate in matches if target_uuid is None or row[0] == target_uuid]
+    if len(selected) != 1:
         return None
-    active_path = network_manager_active_path(matches[0][0])
-    if active_path is None or not nm_openvpn_owner_matches(device, active_path):
+    row, candidate = selected[0]
+    if sum(item[0] == row[0] for item in active) != 1 or sum(dev == candidate for _, dev in matches) != 1:
         return None
-    return matches[0][0], matches[0][1], device
+    if device is None and not network_manager_openvpn_tunnel(candidate):
+        return None
+    active_path = network_manager_active_path(row[0])
+    if active_path is None or not nm_openvpn_owner_matches(candidate, active_path):
+        return None
+    return row[0], row[1], candidate
+
+
+def network_manager_openvpn_tunnel(device):
+    tunnel = describe_tunnel_device("main", device)
+    if tunnel is None:
+        return False
+    owner = tunnel[2]
+    if owner == "openvpn uid=0" and openvpn_unit_for_device(device) is not None:
+        return False
+    if owner == "wireguard" and wgquick_unit_for_device(device) is not None:
+        return False
+    return True
 
 def inactive_early_lookup(rule, family):
     selector_keys = {

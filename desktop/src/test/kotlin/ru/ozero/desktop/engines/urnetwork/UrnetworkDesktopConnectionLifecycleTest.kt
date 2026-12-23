@@ -10,6 +10,76 @@ import org.junit.jupiter.api.Test
 
 class UrnetworkDesktopConnectionLifecycleTest {
     @Test
+    fun `session that exited before verification cannot be verified`() {
+        val directory = Files.createTempDirectory("ozero-urnetwork-exit-test-")
+        val adapter = UrnetworkDesktopHostAdapter(directory, "test")
+        val session = FakeRuntimeSession()
+        val connection = UrnetworkDesktopConnection(adapter) { session }
+        try {
+            connection.connect(true)
+            session.exit.complete(IllegalStateException("session exited"))
+            assertFalse(connection.markVerified())
+            assertTrue(connection.snapshot().cleanupPending)
+        } finally {
+            assertTrue(connection.stopAndClose())
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `unready session is closed before retrying connection`() {
+        val directory = Files.createTempDirectory("ozero-urnetwork-unready-test-")
+        val adapter = UrnetworkDesktopHostAdapter(directory, "test")
+        val unready = FakeRuntimeSession(ready = false)
+        val ready = FakeRuntimeSession()
+        var starts = 0
+        val connection = UrnetworkDesktopConnection(adapter) {
+            if (starts++ == 0) unready else ready
+        }
+        try {
+            val failure = assertThrows(IllegalStateException::class.java) { connection.connect(true) }
+            assertEquals("URnetwork packet bridge is not ready", failure.message)
+            assertEquals(1, unready.closeCalls)
+            assertEquals(UrnetworkDesktopConnection.State.FAILED, connection.snapshot().state)
+            assertFalse(connection.snapshot().cleanupPending)
+            assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect(true))
+            assertTrue(connection.markVerified())
+            assertEquals(UrnetworkDesktopConnection.State.VERIFIED, connection.snapshot().state)
+        } finally {
+            assertTrue(connection.stopAndClose())
+            directory.toFile().deleteRecursively()
+        }
+        assertEquals(1, ready.closeCalls)
+    }
+
+    @Test
+    fun `unready session cleanup failure retains ownership until retry`() {
+        val directory = Files.createTempDirectory("ozero-urnetwork-unready-cleanup-test-")
+        val adapter = UrnetworkDesktopHostAdapter(directory, "test")
+        val closeFailure = IllegalStateException("close failed")
+        val unready = FakeRuntimeSession(failFirstClose = closeFailure, ready = false)
+        var starts = 0
+        val connection = UrnetworkDesktopConnection(adapter) {
+            starts++
+            unready
+        }
+        try {
+            val failure = assertThrows(IllegalStateException::class.java) { connection.connect(true) }
+            assertEquals(listOf(closeFailure), failure.suppressed.toList())
+            assertTrue(connection.snapshot().cleanupPending)
+            assertThrows(IllegalStateException::class.java) { connection.connect(true) }
+            assertEquals(1, starts)
+            assertTrue(connection.stopAndClose())
+            assertEquals(2, unready.closeCalls)
+            assertFalse(connection.snapshot().cleanupPending)
+            assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
+        } finally {
+            assertTrue(connection.stopAndClose())
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
     fun `retained startup cleanup blocks retry until cleanup succeeds`() {
         val directory = Files.createTempDirectory("ozero-urnetwork-retry-start-test-")
         val adapter = UrnetworkDesktopHostAdapter(directory, "test")
@@ -93,12 +163,13 @@ class UrnetworkDesktopConnectionLifecycleTest {
 
     private class FakeRuntimeSession(
         private val failFirstClose: Throwable? = null,
+        private val ready: Boolean = true,
     ) : UrnetworkDesktopRuntimeSession {
         val exit = CompletableFuture<Throwable>()
         var closeCalls = 0
             private set
 
-        override fun isReady(): Boolean = true
+        override fun isReady(): Boolean = ready && !exit.isDone && closeCalls == 0
 
         override fun exitSignal(): CompletableFuture<Throwable> = exit
 

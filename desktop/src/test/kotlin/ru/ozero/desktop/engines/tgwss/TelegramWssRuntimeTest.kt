@@ -456,6 +456,41 @@ class TelegramWssRuntimeTest {
     }
 
     @Test
+    fun `loss with failed proxy cleanup retains the lease until stop succeeds`() {
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val egress = FakeEgress(events)
+        val proxy = FakeProxy(events).apply { failClose = true }
+        val runtime = TelegramWssRuntime(egress, proxy)
+        try {
+            assertEquals(
+                TelegramWssRuntime.Result.Active,
+                runtime.start(profile, "first", false, false).get(5, TimeUnit.SECONDS),
+            )
+            val oldLoss = checkNotNull(egress.loss)
+            oldLoss()
+            assertTrue(proxy.closeEntered.await(5, TimeUnit.SECONDS))
+            assertFalse(runtime.stop().get(5, TimeUnit.SECONDS))
+            assertFalse(events.contains("egress.close"))
+            assertEquals(TelegramWssRuntime.State.FAILED, runtime.state)
+            assertEquals(TelegramWssRuntime.Result.Rejected, runtime.start(profile, "blocked", false, false).get())
+
+            proxy.failClose = false
+            assertTrue(runtime.stop().get(5, TimeUnit.SECONDS))
+            assertEquals(1, events.count { it == "egress.close" })
+            assertEquals(
+                TelegramWssRuntime.Result.Active,
+                runtime.start(profile, "second", false, false).get(5, TimeUnit.SECONDS),
+            )
+            oldLoss()
+            assertEquals(TelegramWssRuntime.State.ACTIVE, runtime.state)
+            assertEquals(12345, runtime.listenPort)
+        } finally {
+            proxy.failClose = false
+            assertTrue(runtime.stopAndClose())
+        }
+    }
+
+    @Test
     fun `secure DNS preflight rejects missing IPv4 and propagates lookup failure`() {
         val ipv4 = InetAddress.getByAddress(byteArrayOf(1, 2, 3, 4))
         val ipv6 = InetAddress.getByAddress(ByteArray(16).apply { this[15] = 1 })

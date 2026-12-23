@@ -300,6 +300,24 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
     }
 
     @Test
+    fun `egress cannot be verified after its interface disappears`() {
+        val fixture = FakeRunnerFixture(includeEgressTarget = true)
+        val connection = connection(fixture)
+        try {
+            assertEquals(
+                FptnDesktopConnection.StartAttemptResult.ACTIVE,
+                connection.connectEgressAsync(token, server, "example.org").get(3, TimeUnit.SECONDS),
+            )
+            fixture.linkPresent = false
+            assertFalse(connection.markVerified())
+            assertNull(connection.activeEgressTarget())
+            assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, connection.snapshot().state)
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
     fun `failed exit observation cleans the active runner even if its workspace is gone`() {
         val fixture = FakeRunnerFixture(includeEgressTarget = true)
         connection(fixture).use { connection ->

@@ -162,6 +162,35 @@ class GfVpnTrafficProbeTest {
         }
     }
 
+    @Test
+    fun `failed HTTP responses are skipped and a valid trace stops further probes`() {
+        val tls = localTls
+        MockWebServer().use { server ->
+            server.useHttps(tls.server.socketFactory, false)
+            server.start(LOOPBACK, 0)
+            LocalSocks(server.port).use { proxy ->
+                val target = GfVpnTrafficProbe.Endpoint(
+                    "https://127.0.0.1:${server.port}/trace",
+                    GfVpnTrafficProbe.Format.TRACE,
+                )
+                val trust = GfVpnTrafficProbe.TestTrust(tls.client.socketFactory, tls.manager)
+                server.enqueue(MockResponse().setResponseCode(503))
+                server.enqueue(MockResponse().setResponseCode(204))
+                server.enqueue(MockResponse().setBody("ip=127.0.0.1\n"))
+                server.enqueue(MockResponse().setBody("ip=8.8.8.8\nts=1700000000\ncolo=AMS\n"))
+                assertTrue(
+                    GfVpnTrafficProbe.verify(
+                        proxy.port,
+                        SocksCredentials("user", "password"),
+                        List(5) { target },
+                        trust,
+                    ),
+                )
+                assertEquals(4, server.requestCount)
+            }
+        }
+    }
+
     private class LocalSocks(private val destinationPort: Int) : AutoCloseable {
         private val listener = ServerSocket(0, 20, LOOPBACK)
         private val sockets = java.util.concurrent.ConcurrentHashMap.newKeySet<Socket>()

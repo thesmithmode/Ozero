@@ -258,6 +258,31 @@ class ShutdownCoordinatorExtraTest {
         verify(exactly = 0) { fixture.stopSelfRequest.invoke(any()) }
     }
 
+    @Test
+    fun `only an unfinished replacement preserves foreground and startup reservation`() = runTest {
+        for (replacementState in listOf("active", "completed", "cancelled")) {
+            val fixture = shutdownFixture(this)
+            val replacement = Job()
+            when (replacementState) {
+                "completed" -> replacement.complete()
+                "cancelled" -> replacement.cancel()
+            }
+            fixture.state.starting.set(true)
+            coEvery { fixture.chainOrchestrator.stop() } coAnswers {
+                fixture.state.startJobRef.set(replacement)
+            }
+
+            fixture.coordinator.performShutdown(callStopSelf = false)
+
+            val active = replacementState == "active"
+            assertEquals(active, fixture.state.starting.get())
+            assertEquals(replacement, fixture.state.startJobRef.get())
+            verify(exactly = if (active) 0 else 1) { fixture.stopForegroundRequest.invoke() }
+            verify(exactly = 0) { fixture.stopSelfRequest.invoke(any()) }
+            replacement.cancel()
+        }
+    }
+
     private fun shutdownFixture(
         scope: kotlinx.coroutines.CoroutineScope,
         sessionId: Long = -1L,

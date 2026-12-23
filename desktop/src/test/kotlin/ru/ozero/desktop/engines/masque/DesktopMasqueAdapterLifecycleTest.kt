@@ -22,7 +22,7 @@ import org.junit.jupiter.api.parallel.ResourceLock
 import org.junit.jupiter.api.parallel.Resources
 import org.junit.jupiter.api.io.TempDir
 
-class DesktopMasqueAdapterLifecycleTest : DesktopMasqueLifecycleFixture() {
+internal class DesktopMasqueAdapterLifecycleTest : DesktopMasqueLifecycleFixture() {
     @Test
     fun `only complete revisions from the session workspace are accepted`(@TempDir directory: Path) {
         val marker = directory.resolve("ready")
@@ -145,7 +145,9 @@ class DesktopMasqueAdapterLifecycleTest : DesktopMasqueLifecycleFixture() {
         val runtime = runtime(process, ready = false, nanoTime = { now }, sleep = { now += it * 1_000_000 })
         val adapter = adapter(runtime)
 
-        assertThrows(MasqueException::class.java) { adapter.start(DesktopMasqueLifecycleFixture.PROFILE_JSON, MasqueTransport.H2, true) }
+        assertThrows(MasqueException::class.java) {
+            adapter.start(DesktopMasqueLifecycleFixture.PROFILE_JSON, MasqueTransport.H2, true)
+        }
 
         assertFalse(process.isAlive)
         assertTrue(Files.list(privateRoot()).use { it.findAny().isEmpty })
@@ -206,7 +208,9 @@ class DesktopMasqueAdapterLifecycleTest : DesktopMasqueLifecycleFixture() {
             ),
         )
 
-        assertThrows(MasqueException::class.java) { adapter.start(DesktopMasqueLifecycleFixture.PROFILE_JSON, MasqueTransport.AUTO, false) }
+        assertThrows(MasqueException::class.java) {
+            adapter.start(DesktopMasqueLifecycleFixture.PROFILE_JSON, MasqueTransport.AUTO, false)
+        }
         assertEquals(1, launches)
         assertTrue(process.isAlive)
         assertFalse(adapter.isReady())
@@ -251,7 +255,9 @@ class DesktopMasqueAdapterLifecycleTest : DesktopMasqueLifecycleFixture() {
         })
         val adapter = adapter(runtime)
 
-        assertThrows(MasqueException::class.java) { adapter.start(DesktopMasqueLifecycleFixture.PROFILE_JSON, MasqueTransport.H2, true) }
+        assertThrows(MasqueException::class.java) {
+            adapter.start(DesktopMasqueLifecycleFixture.PROFILE_JSON, MasqueTransport.H2, true)
+        }
 
         assertFalse(process.isAlive)
         assertEquals(0, probes)
@@ -269,7 +275,9 @@ class DesktopMasqueAdapterLifecycleTest : DesktopMasqueLifecycleFixture() {
         val runtime = runtime(process, ready = false, nanoTime = { now }, sleep = { now += it * 1_000_000 })
         val adapter = adapter(runtime)
 
-        val error = assertThrows(MasqueException::class.java) { adapter.start(DesktopMasqueLifecycleFixture.PROFILE_JSON, MasqueTransport.H2, true) }
+        val error = assertThrows(MasqueException::class.java) {
+            adapter.start(DesktopMasqueLifecycleFixture.PROFILE_JSON, MasqueTransport.H2, true)
+        }
 
         assertEquals(
             "MASQUE did not become ready on any configured transport " +
@@ -283,7 +291,9 @@ class DesktopMasqueAdapterLifecycleTest : DesktopMasqueLifecycleFixture() {
         val process = FakeProcess().apply { finish() }
         val adapter = adapter(runtime(process, ready = false))
 
-        val error = assertThrows(MasqueException::class.java) { adapter.start(DesktopMasqueLifecycleFixture.PROFILE_JSON, MasqueTransport.H2, true) }
+        val error = assertThrows(MasqueException::class.java) {
+            adapter.start(DesktopMasqueLifecycleFixture.PROFILE_JSON, MasqueTransport.H2, true)
+        }
 
         assertTrue(error.message!!.endsWith("(H2/IPv4: no output)"))
     }
@@ -294,7 +304,9 @@ class DesktopMasqueAdapterLifecycleTest : DesktopMasqueLifecycleFixture() {
         val runtime = runtime(process, ready = false, launchFailure = true)
         val adapter = adapter(runtime)
 
-        assertThrows(MasqueException::class.java) { adapter.start(DesktopMasqueLifecycleFixture.PROFILE_JSON, MasqueTransport.H2, true) }
+        assertThrows(MasqueException::class.java) {
+            adapter.start(DesktopMasqueLifecycleFixture.PROFILE_JSON, MasqueTransport.H2, true)
+        }
 
         assertTrue(Files.list(privateRoot()).use { it.findAny().isEmpty })
     }
@@ -353,7 +365,7 @@ class DesktopMasqueAdapterLifecycleTest : DesktopMasqueLifecycleFixture() {
     }
 }
 
-abstract class DesktopMasqueLifecycleFixture {
+internal abstract class DesktopMasqueLifecycleFixture {
     @TempDir
     lateinit var directory: Path
 

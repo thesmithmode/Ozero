@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
-class DesktopMasqueFallbackLifecycleTest : DesktopMasqueLifecycleFixture() {
+internal class DesktopMasqueFallbackLifecycleTest : DesktopMasqueLifecycleFixture() {
     @Test
     fun `AUTO continues to H2 after an H3 process launch failure`() {
         val h2 = FakeProcess(forceAfter = 1)
@@ -30,7 +30,11 @@ class DesktopMasqueFallbackLifecycleTest : DesktopMasqueLifecycleFixture() {
         )
         val adapter = adapter(runtime)
 
-        val session = adapter.start(DesktopMasqueLifecycleFixture.PROFILE_JSON, MasqueTransport.AUTO, ipv6Enabled = false)
+        val session = adapter.start(
+            DesktopMasqueLifecycleFixture.PROFILE_JSON,
+            MasqueTransport.AUTO,
+            ipv6Enabled = false,
+        )
 
         assertEquals(MasqueTransport.H2, session.transport)
         assertEquals(listOf(false, true), commands.map { "--http2" in it })
@@ -83,7 +87,11 @@ class DesktopMasqueFallbackLifecycleTest : DesktopMasqueLifecycleFixture() {
         )
         val adapter = adapter(runtime)
 
-        val session = adapter.start(DesktopMasqueLifecycleFixture.PROFILE_JSON, MasqueTransport.AUTO, ipv6Enabled = false)
+        val session = adapter.start(
+            DesktopMasqueLifecycleFixture.PROFILE_JSON,
+            MasqueTransport.AUTO,
+            ipv6Enabled = false,
+        )
 
         assertEquals(MasqueTransport.H2, session.transport)
         assertFalse("--http2" in commands[0])
@@ -128,7 +136,11 @@ class DesktopMasqueFallbackLifecycleTest : DesktopMasqueLifecycleFixture() {
             readinessProbe = { true },
         )
         val adapter = adapter(runtime)
-        val session = adapter.start(DesktopMasqueLifecycleFixture.PROFILE_JSON, MasqueTransport.AUTO, ipv6Enabled = false)
+        val session = adapter.start(
+            DesktopMasqueLifecycleFixture.PROFILE_JSON,
+            MasqueTransport.AUTO,
+            ipv6Enabled = false,
+        )
 
         assertEquals(MasqueTransport.H2, session.transport)
         assertTrue(now - h2Started >= 7_000_000_000L)

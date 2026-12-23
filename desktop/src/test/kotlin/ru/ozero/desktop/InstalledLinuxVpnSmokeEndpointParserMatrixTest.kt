@@ -53,6 +53,9 @@ class InstalledLinuxVpnSmokeEndpointParserMatrixTest {
         assertThrows(IllegalStateException::class.java) {
             parse("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nabc")
         }
+        assertThrows(IllegalStateException::class.java) {
+            parse("HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabcEXTRA")
+        }
         val fixedHeader = "HTTP/1.1 200 OK\r\nX-Pad: \r\nContent-Length: 1\r\n\r\na"
         val padding = "x".repeat(16_384 - fixedHeader.length)
         val exactLimitHeader = fixedHeader.replace("X-Pad: ", "X-Pad: $padding")

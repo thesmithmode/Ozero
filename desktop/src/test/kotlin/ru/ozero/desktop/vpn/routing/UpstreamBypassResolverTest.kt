@@ -2,6 +2,7 @@ package ru.ozero.desktop.vpn.routing
 
 import java.net.InetAddress
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -11,6 +12,23 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class UpstreamBypassResolverTest {
+    @Test
+    fun `exhausted resolver rejects required lookups and skips optional ones`() {
+        val executor = Executors.newSingleThreadExecutor().apply { shutdown() }
+        val resolver = UpstreamBypassResolver(
+            scopedLookup = { _, _ -> error("Unexpected DNS lookup") },
+            executor = executor,
+        )
+        val failure = assertThrows(RouteConfigurationException::class.java) {
+            resolver.resolve(listOf("192.0.2.1", "required.example"))
+        }
+        assertEquals("Secure upstream DNS is at capacity", failure.message)
+        assertEquals(
+            listOf("192.0.2.1/32"),
+            resolver.resolve(listOf("192.0.2.1"), listOf("optional.example")),
+        )
+    }
+
     @Test
     fun `disabled IPv6 selects the IPv4 only upstream lookup`() {
         val ipv4 = InetAddress.getByAddress(byteArrayOf(192.toByte(), 0, 2, 19))

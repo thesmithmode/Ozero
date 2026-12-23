@@ -21,6 +21,7 @@ class InstalledLinuxGfVpnPortsTest {
         var keepListening = false
         var failStart = false
         var failRuntimeClose = false
+        var failPeerStop = false
 
         val peer = object : InstalledLinuxGfVpnSmoke.PeerPort {
             override val id = "test-id"
@@ -33,6 +34,7 @@ class InstalledLinuxGfVpnPortsTest {
             override fun stop() {
                 events.add("peer-stop")
                 peerUp = false
+                check(!failPeerStop) { "Peer stop failed" }
             }
         }
         val endpoint = object : InstalledLinuxGfVpnSmoke.EndpointPort {
@@ -147,5 +149,17 @@ class InstalledLinuxGfVpnPortsTest {
         assertThrows(IllegalStateException::class.java) { lab.ports.startEngine() }
         lab.ports.stopEngine()
         assertThrows(IllegalStateException::class.java) { lab.ports.request() }
+    }
+
+    @Test
+    fun runtimeCloseFailureRemainsPrimaryWhenPeerStopAlsoFails() {
+        val lab = Lab().apply {
+            failRuntimeClose = true
+            failPeerStop = true
+        }
+        val failure = assertThrows(IllegalStateException::class.java) { lab.ports.close() }
+        assertEquals("Close failed", failure.message)
+        assertEquals("Peer stop failed", failure.suppressed.single().message)
+        assertEquals(listOf("runtime-close", "peer-stop"), lab.events)
     }
 }

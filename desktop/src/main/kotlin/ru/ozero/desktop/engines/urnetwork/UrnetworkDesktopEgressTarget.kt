@@ -128,12 +128,13 @@ internal class UrnetworkDesktopEgressTarget(
                 check(activeSession.isReady()) { "URnetwork packet bridge is not ready" }
                 state = State.READY
             }
-            activeSession.exitSignal().whenComplete { failure, _ ->
-                if (failure != null) {
+            activeSession.exitSignal().whenComplete { failure, exception ->
+                val cause = failure ?: exception
+                if (cause != null) {
                     synchronized(stateLock) {
                         if (state == State.READY) state = State.FAILED
                     }
-                    exit.complete(failure)
+                    exit.complete(cause)
                 }
             }
         } catch (failure: Throwable) {

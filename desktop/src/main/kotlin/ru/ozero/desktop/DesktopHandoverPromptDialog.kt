@@ -42,7 +42,7 @@ internal fun DesktopAppState.HandoverPromptDialog() {
                         if (!canRespond()) return@Button
                         handoverRetryInProgress = true
                         handoverRetryError = null
-                        startDesktopEngineAttempt(prompt.engineId, true).whenComplete { result, failure ->
+                        retryDesktopHandover(prompt).whenComplete { result, failure ->
                             SwingUtilities.invokeLater {
                                 if (handoverPrompt != prompt) return@invokeLater
                                 handoverRetryInProgress = false

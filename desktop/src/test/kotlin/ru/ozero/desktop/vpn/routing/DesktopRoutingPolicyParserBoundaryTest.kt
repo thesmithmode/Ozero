@@ -111,6 +111,20 @@ class DesktopRoutingPolicyParserBoundaryTest {
     }
 
     @Test
+    fun `fractional schema versions and priorities cannot round into valid integers`() {
+        val source = policy(rule()).toString()
+        for ((field, original) in listOf("version" to "2", "priority" to "10")) {
+            val marker = "\"$field\":$original"
+            for (invalid in listOf("$original.00000000000000000001", "${original}e-400")) {
+                val json = source.replace(marker, "\"$field\":$invalid")
+                assertThrows(IllegalArgumentException::class.java) { DesktopRoutingPolicyJson.fromJson(json) }
+            }
+        }
+        val integral = source.replace("\"priority\":10", "\"priority\":10.000")
+        assertEquals(10, DesktopRoutingPolicyJson.fromJson(integral).rules.single().priority)
+    }
+
+    @Test
     fun `serializer refuses a valid policy whose encoded selectors exceed the JSON byte limit`() {
         val maximumPath = "/" + "x".repeat(2_047)
         val policy = DesktopRoutingPolicy(

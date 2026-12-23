@@ -32,13 +32,8 @@ internal object InstalledLinuxVpnLifecycleSmoke {
             return run(dependencies, System.getenv("OZERO_INSTALLED_POLICY_LAB"), ::exercisePolicy)
         }
         InstalledLinuxIpv6BlockSmoke.requirePrivateLab(dependencies)
-        val before = networkSnapshot(dependencies::ip)
-        val helper = exercisePolicy(dependencies, dependencies.pkexecAuthorizationAvailable())
-        check(helper?.waitFor(10, TimeUnit.SECONDS) == true) { "IPv6 smoke helper broker did not exit" }
-        val after = networkSnapshot(dependencies::ip)
-        reportNetworkMismatch(before, after)
-        check(after == before) {
-            "IPv6 smoke did not restore the isolated network: ${networkSnapshotDifference(before, after)}"
+        verifyIsolatedNetworkRestoration(dependencies, "IPv6") {
+            exercisePolicy(dependencies, dependencies.pkexecAuthorizationAvailable())
         }
         println("OZERO_INSTALLED_LINUX_IPV6_BLOCK_OK")
     }
@@ -50,12 +45,9 @@ internal object InstalledLinuxVpnLifecycleSmoke {
     ) {
         if (policyLab != "1") return run(dependencies)
         InstalledLinuxPolicyTunSmoke.requireIsolatedLab(dependencies)
-        val before = networkSnapshot(dependencies::ip)
-        val helper = exercise(dependencies, dependencies.pkexecAuthorizationAvailable())
-        check(helper?.waitFor(10, TimeUnit.SECONDS) == true) { "Policy helper broker did not exit" }
-        val after = networkSnapshot(dependencies::ip)
-        reportNetworkMismatch(before, after)
-        check(after == before) { "Policy TUN did not restore the isolated network" }
+        verifyIsolatedNetworkRestoration(dependencies, "Policy") {
+            exercise(dependencies, dependencies.pkexecAuthorizationAvailable())
+        }
         println("OZERO_INSTALLED_LINUX_POLICY_TUN_OK")
     }
 
@@ -500,6 +492,33 @@ private fun reportStage(stage: String) {
 
 private fun reportNetworkMismatch(before: List<String>, after: List<String>) {
     networkMismatchStages(before, after).forEach(::reportStage)
+}
+
+internal fun verifyIsolatedNetworkRestoration(
+    dependencies: InstalledLinuxVpnLifecycleSmoke.RunDependencies,
+    label: String,
+    exercise: () -> Process?,
+) {
+    val before = networkSnapshot(dependencies::ip)
+    var completed = false
+    var helper: Process? = null
+    withSmokeCleanup(
+        {
+            if (completed) {
+                check(helper?.waitFor(10, TimeUnit.SECONDS) == true) { "$label helper broker did not exit" }
+            }
+        },
+        {
+            val after = networkSnapshot(dependencies::ip)
+            reportNetworkMismatch(before, after)
+            check(after == before) {
+                "$label smoke did not restore the isolated network: ${networkSnapshotDifference(before, after)}"
+            }
+        },
+    ) {
+        helper = exercise()
+        completed = true
+    }
 }
 
 internal fun networkSnapshot(ip: (Array<out String>) -> CommandResult): List<String> = listOf(

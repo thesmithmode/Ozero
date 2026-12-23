@@ -216,10 +216,10 @@ class SingboxPolicyTunConfigAdmissionTest {
             SingboxPolicyTunRunner.policyRoutePlan(config, dnsRoute, linux = true, consentHandover = false)
         }
         assertEquals("The policy DNS server conflicts with an upstream bypass route.", failure.message)
-        assertEquals(
-            dnsRoute,
-            SingboxPolicyTunRunner.policyRoutePlan(config, dnsRoute, linux = false, consentHandover = false).bypassRoutes,
+        val nonLinuxPlan = SingboxPolicyTunRunner.policyRoutePlan(
+            config, dnsRoute, linux = false, consentHandover = false,
         )
+        assertEquals(dnsRoute, nonLinuxPlan.bypassRoutes)
     }
 
     @Test

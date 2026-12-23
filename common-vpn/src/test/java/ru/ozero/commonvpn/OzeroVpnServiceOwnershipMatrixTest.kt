@@ -1,5 +1,7 @@
 package ru.ozero.commonvpn
 
+import android.net.NetworkCapabilities
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.Job
@@ -11,12 +13,24 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import ru.ozero.enginescore.EngineId
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 class OzeroVpnServiceOwnershipMatrixTest {
+    @Test
+    @Config(sdk = [33])
+    fun `VPN ownership checks handle another uid and missing platform method`() {
+        val caps = mockk<NetworkCapabilities>()
+        every { caps.ownerUid } returns 1234
+        assertTrue(isOwnVpnNetwork(caps, 1234))
+        assertFalse(isOwnVpnNetwork(caps, 5678))
+        every { caps.ownerUid } throws NoSuchMethodError()
+        assertFalse(isOwnVpnNetwork(caps, 1234))
+    }
+
     @Test
     fun `dispatcher distinguishes ownership pending starts and terminal stops`() {
         val service = Robolectric.buildService(OzeroVpnService::class.java).get()
@@ -29,7 +43,9 @@ class OzeroVpnServiceOwnershipMatrixTest {
         val clearStopping = dispatcher.callback<Unit>("clearStopping")
 
         assertTrue(idle())
+        controller.onProbing(EngineId.WARP)
         controller.onConnecting(EngineId.WARP)
+        assertEquals(TunnelState.Connecting(EngineId.WARP), controller.state.value)
         assertTrue(idle())
         service.flag("ownsRuntime").set(true)
         assertFalse(idle())

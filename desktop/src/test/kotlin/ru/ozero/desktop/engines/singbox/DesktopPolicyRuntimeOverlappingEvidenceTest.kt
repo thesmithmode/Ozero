@@ -96,4 +96,35 @@ class DesktopPolicyRuntimeOverlappingEvidenceTest {
             assertFalse(events.contains("routes:close"))
         }
     }
+
+    @Test
+    fun `network change during startup requires fresh traffic evidence`() {
+        runtime().use { runtime ->
+            val target = DesktopPolicyRuntimeTestTarget("masque", 24001, events)
+            val outcome = runtime.startTargets(listOf(target), false).get(5, TimeUnit.SECONDS)
+            assertEquals(DesktopProxyConnection.StartOutcome.Started, outcome)
+            val session = checkNotNull(runtime.currentPolicySession)
+            val startup = Job()
+            assertTrue(runtime.attachProbe(session, startup))
+
+            runtime.networkChanged()
+            startup.complete()
+            assertTrue(runtime.markVerified(session, verified))
+            assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+
+            val stale = Job()
+            assertTrue(runtime.recheck(session, stale))
+            runtime.networkChanged()
+            runtime.completeRecheck(session, stale, verified)
+            stale.complete()
+            assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+
+            val current = Job()
+            assertTrue(runtime.recheck(session, current))
+            runtime.completeRecheck(session, current, verified)
+            current.complete()
+            assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
+            assertFalse(events.contains("routes:close"))
+        }
+    }
 }

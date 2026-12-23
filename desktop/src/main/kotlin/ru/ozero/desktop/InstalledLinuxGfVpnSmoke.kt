@@ -124,10 +124,8 @@ internal object InstalledLinuxGfVpnSmoke {
         override fun request(): String = request(checkNotNull(session), markerPort)
 
         override fun close() {
-            try {
+            withSmokeCleanup(peer::stop) {
                 runtime.close()
-            } finally {
-                peer.stop()
             }
         }
     }
@@ -156,14 +154,22 @@ internal object InstalledLinuxGfVpnSmoke {
         val request = Request.Builder().url("http://$HOST:$port/marker").build()
         try {
             return client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) throw java.io.IOException("Marker response rejected")
+                if (!response.isSuccessful) throw java.net.ProtocolException("Marker response rejected")
                 val body = checkNotNull(response.body)
-                body.source().readUtf8(36).also {
-                    if (!body.source().exhausted()) throw java.io.IOException("Unexpected marker size")
-                }
+                readMarkerBody(body.source())
             }
         } finally {
             client.connectionPool.evictAll()
+        }
+    }
+
+    internal fun readMarkerBody(source: okio.BufferedSource): String {
+        return try {
+            source.readUtf8(36).also {
+                if (!source.exhausted()) throw java.net.ProtocolException("Unexpected marker size")
+            }
+        } catch (failure: java.io.IOException) {
+            throw java.net.ProtocolException("Invalid marker response").apply { initCause(failure) }
         }
     }
 

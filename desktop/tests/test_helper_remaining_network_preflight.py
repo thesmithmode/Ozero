@@ -213,7 +213,7 @@ class HelperNetworkConflictRetryTest(unittest.TestCase):
                     mock.patch.object(helper, "describe_fakeip_address_conflict", side_effect=[vpn, None]), \
                     mock.patch.object(helper, "conflicting_resolved_dns_tunnel", side_effect=[vpn, None]), \
                     mock.patch.object(helper, "active_network_manager_vpns",
-                                      return_value=[("vpn-id", "openvpn", "tun9")]), \
+                                      return_value=[("vpn-id", "wireguard", "tun9")]), \
                     mock.patch.object(helper, "disconnect_network_manager_vpn"):
                 if conflict_name == "conflicting_resolved_dns_tunnel":
                     with mock.patch.object(helper, "describe_fakeip_address_conflict", return_value=None):
@@ -221,7 +221,7 @@ class HelperNetworkConflictRetryTest(unittest.TestCase):
                 else:
                     with mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None):
                         helper.validate_route_network_state("ozero0", True, handoffs.append)
-            self.assertEqual([{"uuid": "vpn-id", "type": "openvpn", "device": "tun9"}], handoffs)
+            self.assertEqual([{"uuid": "vpn-id", "type": "wireguard", "device": "tun9"}], handoffs)
 
 
 class HelperBridgeRuleDeleteTest(unittest.TestCase):
@@ -302,11 +302,11 @@ class HelperRouteNetworkStateTest(unittest.TestCase):
                 mock.patch.object(helper, "describe_main_route_conflict",
                                   side_effect=[("main", "tun9", "vpn"), None]), \
                 mock.patch.object(helper, "active_network_manager_vpns",
-                                  return_value=[("vpn-id", "openvpn", "tun9")]), \
+                                  return_value=[("vpn-id", "wireguard", "tun9")]), \
                 mock.patch.object(helper, "disconnect_network_manager_vpn") as disconnect:
             helper.validate_route_network_state("ozero0", True, handoff.append)
-        self.assertEqual([{"uuid": "vpn-id", "type": "openvpn", "device": "tun9"}], handoff)
-        disconnect.assert_called_once_with("vpn-id", "tun9", "openvpn")
+        self.assertEqual([{"uuid": "vpn-id", "type": "wireguard", "device": "tun9"}], handoff)
+        disconnect.assert_called_once_with("vpn-id", "tun9", "wireguard")
 
     def test_fakeip_and_dns_conflicts_are_reported(self):
         for keyword, conflict in (("fake_conflicts", ("main", "tun9", "clash")),

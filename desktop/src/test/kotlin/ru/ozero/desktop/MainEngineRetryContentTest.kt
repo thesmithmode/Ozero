@@ -31,8 +31,11 @@ internal class MainEngineRetryContentTest : MainAppContentFixture() {
 
     @Test
     fun `queued handover clicks cannot duplicate a retry or dismiss a newer prompt`() {
-        val prompt = DesktopRouteConflictPrompt("FPTN", "tun0", null, DesktopVpnHandoverManager.NETWORK_MANAGER)
+        val prompt = DesktopRouteConflictPrompt(
+            "FPTN", "tun0", null, DesktopVpnHandoverManager.NETWORK_MANAGER, testHandoverRoute,
+        )
         content(configure = {
+            configureTestHandoverRoute()
             handoverPrompt = prompt
             cancelSwitchDuringCleanup()
         }) { state ->
@@ -72,8 +75,11 @@ internal class MainEngineRetryContentTest : MainAppContentFixture() {
 
     @Test
     fun `a rejected handover stays open for retry and a cancelled retry replaces the failure`() {
-        val prompt = DesktopRouteConflictPrompt("FPTN", "tun0", null, DesktopVpnHandoverManager.NETWORK_MANAGER)
+        val prompt = DesktopRouteConflictPrompt(
+            "FPTN", "tun0", null, DesktopVpnHandoverManager.NETWORK_MANAGER, testHandoverRoute,
+        )
         content(configure = {
+            configureTestHandoverRoute()
             handoverPrompt = prompt
             cancelSwitchDuringCleanup()
         }) { state ->

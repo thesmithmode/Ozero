@@ -25,8 +25,11 @@ internal class MainHandoverFailureContentTest : MainAppContentFixture() {
     fun `an interrupted cleanup reports the failure on both the retry dialog and WARP settings`(named: Boolean) {
         val slot = localWarpSlot("Selected")
         val message = if (named) "Previous session interrupted" else null
-        val prompt = DesktopRouteConflictPrompt("WARP", "tun0", null, DesktopVpnHandoverManager.NETWORK_MANAGER)
+        val prompt = DesktopRouteConflictPrompt(
+            "WARP", "tun0", null, DesktopVpnHandoverManager.NETWORK_MANAGER, testHandoverRoute,
+        )
         content(SettingsDestination.Warp, configure = {
+            configureTestHandoverRoute()
             warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true)
             warpProfiles = listOf(slot)
             preferredWarpProfileId = slot.id
@@ -57,8 +60,11 @@ internal class MainHandoverFailureContentTest : MainAppContentFixture() {
 
     @Test
     fun `cancelling cleanup keeps the retry prompt open and shows the localized cancellation message`() {
-        val prompt = DesktopRouteConflictPrompt("FPTN", "tun0", null, DesktopVpnHandoverManager.NETWORK_MANAGER)
+        val prompt = DesktopRouteConflictPrompt(
+            "FPTN", "tun0", null, DesktopVpnHandoverManager.NETWORK_MANAGER, testHandoverRoute,
+        )
         content(configure = {
+            configureTestHandoverRoute()
             handoverPrompt = prompt
             switchSessionsByOwner["POLICY"] = DesktopEngineSwitch.Session(
                 readState = { State.VERIFIED },

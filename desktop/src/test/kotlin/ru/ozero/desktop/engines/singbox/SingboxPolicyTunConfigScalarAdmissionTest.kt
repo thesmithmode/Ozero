@@ -28,22 +28,26 @@ class SingboxPolicyTunConfigScalarAdmissionTest {
         for (tag in listOf("rs-geoip-example", "remote-example", "unknown")) {
             for (value in listOf<Any>(tag, JSONArray().put(tag))) {
                 for (nested in listOf(false, true)) {
-                    val config = source()
-                    val matcher = JSONObject().put("rule_set", value)
-                    val route = if (nested) {
-                        JSONObject().put("type", "logical").put("mode", "and")
-                            .put("rules", JSONArray().put(matcher).put(JSONObject().put("port", JSONArray().put(443))))
-                    } else {
-                        matcher
-                    }
-                    insertBeforeRoute(config, route.put("action", "route").put("outbound", "direct"))
-                    val failure = assertThrows(IllegalArgumentException::class.java) {
-                        SingboxPolicyTunConfig.parse(config.toString(), target)
-                    }
-                    assertEquals("IP policy routes require protected DNS resolution.", failure.message)
+                    assertSetRequiresResolution(value, nested)
                 }
             }
         }
+    }
+
+    private fun assertSetRequiresResolution(value: Any, nested: Boolean) {
+        val config = source()
+        val matcher = JSONObject().put("rule_set", value)
+        val route = if (nested) {
+            JSONObject().put("type", "logical").put("mode", "and")
+                .put("rules", JSONArray().put(matcher).put(JSONObject().put("port", JSONArray().put(443))))
+        } else {
+            matcher
+        }
+        insertBeforeRoute(config, route.put("action", "route").put("outbound", "direct"))
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            SingboxPolicyTunConfig.parse(config.toString(), target)
+        }
+        assertEquals("IP policy routes require protected DNS resolution.", failure.message)
     }
 
     @Test
@@ -82,6 +86,52 @@ class SingboxPolicyTunConfigScalarAdmissionTest {
             }
             assertEquals("Policy route action is invalid.", failure.message)
         }
+    }
+
+    @Test
+    fun `unknown and mixed rule sets cannot bypass protected resolution`() {
+        val sets = listOf(
+            JSONObject.NULL,
+            42,
+            JSONArray().put("rs-geosite-example").put("remote-example"),
+            JSONArray().put("rs-geosite-example").put(JSONObject.NULL),
+            JSONArray().put("rs-geosite-example").put(42),
+        )
+        for (value in sets) {
+            assertSetRequiresResolution(value, nested = false)
+            assertSetRequiresResolution(value, nested = true)
+        }
+    }
+
+    @Test
+    fun `resolution after routing or with matchers is rejected`() {
+        val invalidResolves = listOf(
+            JSONObject().put("action", "resolve").put("server", SingboxPolicyTunConfig.ENGINE_DNS_TAG)
+                .put("domain", "example.org"),
+            JSONObject().put("action", "resolve").put("server", "direct-dns"),
+        )
+        for (resolve in invalidResolves) {
+            val config = source()
+            insertBeforeRoute(config, resolve)
+            val failure = assertThrows(IllegalArgumentException::class.java) {
+                SingboxPolicyTunConfig.parse(config.toString(), target)
+            }
+            assertEquals(
+                "Policy route resolution must use the protected DNS resolver before routing.",
+                failure.message,
+            )
+        }
+        val config = source()
+        config.getJSONObject("route").getJSONArray("rules").put(
+            JSONObject().put("action", "resolve").put("server", SingboxPolicyTunConfig.ENGINE_DNS_TAG),
+        )
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            SingboxPolicyTunConfig.parse(config.toString(), target)
+        }
+        assertEquals(
+            "Policy route resolution must use the protected DNS resolver before routing.",
+            failure.message,
+        )
     }
 
     private fun source(): JSONObject =

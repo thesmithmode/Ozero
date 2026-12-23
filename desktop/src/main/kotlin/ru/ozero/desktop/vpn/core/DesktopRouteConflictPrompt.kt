@@ -1,5 +1,7 @@
 package ru.ozero.desktop.vpn.core
 
+import ru.ozero.desktop.DesktopVpnRouteOwner
+
 internal enum class DesktopVpnHandoverManager(val wireValue: String, val displayName: String) {
     NETWORK_MANAGER("network-manager", "NetworkManager"),
     SYSTEMD_OPENVPN("systemd-openvpn", "systemd/OpenVPN"),
@@ -16,6 +18,7 @@ internal data class DesktopRouteConflictPrompt(
     val interfaceName: String,
     val ownerName: String?,
     val handoverManager: DesktopVpnHandoverManager,
+    val observedRoute: DesktopVpnRouteOwner? = null,
 )
 
 internal fun desktopRouteConflictPrompt(

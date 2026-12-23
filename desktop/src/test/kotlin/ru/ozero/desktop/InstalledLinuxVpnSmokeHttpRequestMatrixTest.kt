@@ -7,11 +7,28 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class InstalledLinuxVpnSmokeHttpRequestMatrixTest {
+    @Test
+    fun `truncated and surplus HTTP bodies never report a completed response`() {
+        for (body in listOf("HELL", "HELLOextra")) {
+            val response = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\n$body"
+            LocalSmokeHttpServer(response).use { server ->
+                val events = mutableListOf<String>()
+                assertThrows(IllegalStateException::class.java) {
+                    requestInstalledHttpMarker("127.0.0.1", server.port, reportStage = { events += it })
+                }
+                assertTrue(server.request.get(2, TimeUnit.SECONDS).startsWith("GET "))
+                assertTrue(events.contains("http-response-status-verified"))
+                assertFalse(events.contains("http-response-body-received"))
+            }
+        }
+    }
+
     @Test
     fun `HTTP marker request reports connection and response stages in wire order`() {
         val response = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nHELLO"

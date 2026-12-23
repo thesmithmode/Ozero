@@ -30,7 +30,7 @@ class HelperRouteConflictTest(unittest.TestCase):
             self.assertIsNone(helper.recognize_vpn_handover("wg0", "wireguard")[0])
 
         with mock.patch.object(
-            helper, "active_network_manager_vpns", return_value=[("uuid", "vpn", "wg0")],
+            helper, "active_network_manager_vpns", return_value=[("uuid", "wireguard", "wg0")],
         ):
             self.assertEqual(
                 "network-manager",
@@ -260,7 +260,7 @@ class HelperRouteConflictTest(unittest.TestCase):
             mock.patch.object(helper, "describe_conflicting_tunnel", return_value=("52", "wg0", "wireguard")),
         )
         with common[0], common[1], common[2], \
-                mock.patch.object(helper, "active_network_manager_vpns", return_value=[("vpn-uuid", "vpn", "wg0")]), \
+                mock.patch.object(helper, "active_network_manager_vpns", return_value=[("vpn-uuid", "wireguard", "wg0")]), \
                 self.assertRaisesRegex(helper.HelperError, "requires a recovery journal"):
             helper.validate_route_network_state(INTERFACE, True)
 
@@ -275,7 +275,7 @@ class HelperRouteConflictTest(unittest.TestCase):
             helper.validate_route_network_state(INTERFACE, True, lambda _entry: None)
 
         with common[0], common[1], common[2], \
-                mock.patch.object(helper, "active_network_manager_vpns", return_value=[("vpn-uuid", "vpn", "wg0")]), \
+                mock.patch.object(helper, "active_network_manager_vpns", return_value=[("vpn-uuid", "wireguard", "wg0")]), \
                 mock.patch.object(helper, "disconnect_network_manager_vpn", side_effect=helper.HelperError("changed")), \
                 self.assertRaisesRegex(helper.RouteConflictError, "could not be handed over"):
             helper.validate_route_network_state(INTERFACE, True, lambda _entry: None)

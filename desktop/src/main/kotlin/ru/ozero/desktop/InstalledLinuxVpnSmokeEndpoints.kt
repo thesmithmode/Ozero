@@ -278,6 +278,7 @@ private fun parseInstalledHttpMarker(input: InputStream, first: Int, reportStage
     check(length != null && length in 1..16_384) { "The smoke HTTP response has an invalid Content-Length" }
     val body = input.readNBytes(length)
     check(body.size == length) { "The smoke HTTP response ended before its marker" }
+    check(input.read() == -1) { "The smoke HTTP response exceeded its Content-Length" }
     reportStage("http-response-body-received")
     return body.toString(StandardCharsets.US_ASCII)
 }

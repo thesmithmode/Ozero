@@ -6,6 +6,7 @@ import java.nio.file.Path
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.shared.routingui.RoutingConfig
@@ -55,6 +56,38 @@ class DesktopRuleSetCacheRecoveryTest {
             assertEquals(RuleSetStatus.Source.PACKAGE, status.source)
             assertEquals(Files.size(fallback), status.sizeBytes)
         }
+    }
+
+    @Test
+    fun `catalog digest mismatch falls back until a validated refresh repairs the cache`() {
+        val bundled = Files.createDirectory(root.resolve("package"))
+        val fallback = Files.writeString(bundled.resolve(entry.fileName), "SRSpackaged")
+        var reject = false
+        val store = DesktopRuleSetStore(
+            cacheDirectory = cache,
+            bundledDirectory = bundled,
+            fetcher = { _, _ -> "SRSdownloaded".toByteArray() },
+            validatorFactory = {
+                RuleSetValidator {
+                    if (reject) throw IOException("invalid list")
+                }
+            },
+        )
+        assertTrue(store.update(config).failed.isEmpty())
+        assertEquals(target.toString(), store.catalogPath(entry))
+
+        Files.writeString(target, "SRStampered")
+        assertEquals(fallback.toString(), store.catalogPath(entry))
+        val status = store.status(config).single { it.fileName == entry.cacheFileName }
+        assertEquals(RuleSetStatus.Source.PACKAGE, status.source)
+
+        reject = true
+        assertTrue(entry.cacheFileName in store.update(config).failed)
+        assertEquals(fallback.toString(), store.catalogPath(entry))
+        reject = false
+        assertTrue(store.update(config).failed.isEmpty())
+        assertEquals(target.toString(), store.catalogPath(entry))
+        assertEquals("SRSdownloaded", Files.readString(target))
     }
 
     @Test

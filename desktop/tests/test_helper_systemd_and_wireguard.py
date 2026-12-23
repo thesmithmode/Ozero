@@ -82,6 +82,7 @@ class HelperSystemdAndWireGuardTest(unittest.TestCase):
 
         with mock.patch.object(helper, "active_network_manager_vpns", return_value=[(UUID, "vpn", "tun0")]), \
                 mock.patch.object(helper, "describe_tunnel_device", return_value=("main", "tun0", None)), \
+                mock.patch.object(helper, "network_manager_vpn_by_address", return_value=(UUID, "vpn", "tun0")), \
                 mock.patch.object(helper, "write_state") as write_state:
             helper.restore_network_manager_vpns(state)
         self.assertEqual([], state["handoffConnections"])
@@ -90,6 +91,7 @@ class HelperSystemdAndWireGuardTest(unittest.TestCase):
         with mock.patch.object(helper.os.path, "exists", return_value=False), \
                 mock.patch.object(helper, "active_network_manager_vpns", side_effect=[[], [(UUID, "vpn", "tun0")]]), \
                 mock.patch.object(helper, "describe_tunnel_device", return_value=("main", "tun0", None)), \
+                mock.patch.object(helper, "network_manager_vpn_by_address", return_value=(UUID, "vpn", "tun0")), \
                 mock.patch.object(helper.subprocess, "run", return_value=result()), \
                 mock.patch.object(helper, "write_state"):
             helper.restore_network_manager_vpns({"handoffConnections": [connection]})

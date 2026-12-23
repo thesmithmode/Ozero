@@ -166,6 +166,8 @@ class FptnDesktopConnection private constructor(
 
     fun markVerified(): Boolean = synchronized(lock) {
         if (state != DesktopVpnController.State.ACTIVE_UNVERIFIED || operation != null) return@synchronized false
+        val active = runner ?: return@synchronized false
+        if (!active.process.isAlive || active.egressTarget?.isReady() == false) return@synchronized false
         state = DesktopVpnController.State.VERIFIED
         publishSnapshot()
         true
