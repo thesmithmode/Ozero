@@ -94,13 +94,12 @@ class WindowsPowerShellSnapshotBoundaryTest {
     }
 
     @Test
-    fun `nonzero exit bounds diagnostic text and omits the separator for empty output`() {
-        for (output in listOf("   ", "a".repeat(8192))) {
+    fun `nonzero exit excludes command output from diagnostics`() {
+        for (output in listOf("   ", "private 192.0.2.1", "a".repeat(8192))) {
             val failure = assertThrows(RouteConfigurationException::class.java) {
                 runner(output, status = 13).findBridgeAdapter("ozero")
             }
-            val detail = if (output.isBlank()) "" else ": " + "a".repeat(4096)
-            assertEquals("Windows route command failed with status 13$detail", failure.message)
+            assertEquals("Windows route command failed with status 13", failure.message)
         }
     }
 

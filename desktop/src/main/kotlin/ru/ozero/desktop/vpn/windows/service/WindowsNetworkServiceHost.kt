@@ -181,6 +181,8 @@ internal object WindowsNetworkServiceHost {
     private const val SERVICE_START_PENDING = 2
     private const val SERVICE_RUNNING = 4
     private const val SERVICE_STOP_PENDING = 3
+    private const val ERROR_EXCEPTION_IN_SERVICE = 1064
+    private const val ERROR_OPERATION_ABORTED = 995
     private const val SERVICE_ACCEPT_STOP = 1
     private const val SERVICE_ACCEPT_SHUTDOWN = 4
     private const val PIPE_ACCESS_DUPLEX = 0x3
@@ -456,26 +458,7 @@ internal object WindowsNetworkServiceHost {
             acceptClient: () -> Unit,
             retryDelay: () -> Unit = { Thread.sleep(1_000) },
         ) {
-            WindowsNetworkServiceStartupRecovery(retryDelay).recover(
-                recover = {
-                    leases.recoverBeforeAcceptingClients(
-                        recoverHevProcesses = {
-                            runRecoveryStep(journal, "HEV_RECOVERY_BEGIN", "HEV_RECOVERY_COMPLETE", recoverHev)
-                        },
-                        recoverWarpTunnel = {
-                            runRecoveryStep(journal, "WARP_RECOVERY_BEGIN", "WARP_RECOVERY_COMPLETE", recoverWarp)
-                        },
-                        recoverNetworkState = {
-                            runRecoveryStep(
-                                journal, "NETWORK_RECOVERY_BEGIN", "NETWORK_RECOVERY_COMPLETE", recoverNetwork,
-                            )
-                        },
-                    )
-                },
-                onFailure = { failure ->
-                    runCatching { journal.recordFailure("RECOVERY", failure) }
-                },
-            )
+            if (!recoverStartup(leases, journal, recoverHev, recoverWarp, recoverNetwork, retryDelay)) return
             while (true) {
                 serviceStatus(SERVICE_RUNNING, SERVICE_ACCEPT_STOP or SERVICE_ACCEPT_SHUTDOWN, 0)
                 while (!stopRequested.get()) {
@@ -503,6 +486,56 @@ internal object WindowsNetworkServiceHost {
             }
         }
 
+        private fun recoverStartup(
+            leases: WindowsNetworkLeaseService,
+            journal: WindowsNetworkServiceJournal,
+            recoverHev: () -> Unit,
+            recoverWarp: () -> Unit,
+            recoverNetwork: () -> Unit,
+            retryDelay: () -> Unit,
+        ): Boolean {
+            try {
+                WindowsNetworkServiceStartupRecovery(retryDelay = retryDelay).recover(
+                    recover = { recoverStartupStages(leases, journal, recoverHev, recoverWarp, recoverNetwork) },
+                    onFailure = { failure ->
+                        runCatching { journal.recordFailure("RECOVERY", failure) }
+                    },
+                )
+            } catch (failure: Throwable) {
+                runCatching { journal.recordFailure("STARTUP", failure) }
+                if (failure is InterruptedException) Thread.currentThread().interrupt()
+                // Recovery did not complete. Keep protected state for the next service start.
+                val exitCode = if (failure is InterruptedException) {
+                    ERROR_OPERATION_ABORTED
+                } else {
+                    ERROR_EXCEPTION_IN_SERVICE
+                }
+                serviceStatus(SERVICE_STOPPED, 0, 0, exitCode)
+                return false
+            }
+            return true
+        }
+
+        private fun recoverStartupStages(
+            leases: WindowsNetworkLeaseService,
+            journal: WindowsNetworkServiceJournal,
+            recoverHev: () -> Unit,
+            recoverWarp: () -> Unit,
+            recoverNetwork: () -> Unit,
+        ) {
+            leases.recoverBeforeAcceptingClients(
+                recoverHevProcesses = {
+                    runRecoveryStep(journal, "HEV_RECOVERY_BEGIN", "HEV_RECOVERY_COMPLETE", recoverHev)
+                },
+                recoverWarpTunnel = {
+                    runRecoveryStep(journal, "WARP_RECOVERY_BEGIN", "WARP_RECOVERY_COMPLETE", recoverWarp)
+                },
+                recoverNetworkState = {
+                    runRecoveryStep(journal, "NETWORK_RECOVERY_BEGIN", "NETWORK_RECOVERY_COMPLETE", recoverNetwork)
+                },
+            )
+        }
+
         private fun runRecoveryStep(
             journal: WindowsNetworkServiceJournal,
             begin: String,
@@ -514,13 +547,13 @@ internal object WindowsNetworkServiceHost {
             runCatching { journal.recordStartupStage(complete) }
         }
 
-        internal fun serviceStatus(state: Int, acceptedControls: Int, waitHint: Int) {
+        internal fun serviceStatus(state: Int, acceptedControls: Int, waitHint: Int, exitCode: Int = 0) {
             val handle = statusHandle ?: return
             val status = Memory(28)
             status.setInt(0, 0x10) // SERVICE_WIN32_OWN_PROCESS
             status.setInt(4, state)
             status.setInt(8, acceptedControls)
-            status.setInt(12, 0)
+            status.setInt(12, exitCode)
             status.setInt(16, 0)
             status.setInt(20, 0)
             status.setInt(24, waitHint)
@@ -842,15 +875,25 @@ internal object WindowsNetworkServiceHost {
 }
 
 internal class WindowsNetworkServiceStartupRecovery(
+    // Each of the three recovery stages may fail once before a final successful pass.
+    private val maxAttempts: Int = 4,
     private val retryDelay: () -> Unit = { Thread.sleep(1_000) },
 ) {
+    init {
+        require(maxAttempts > 0)
+    }
+
     fun recover(recover: () -> Unit, onFailure: (Throwable) -> Unit) {
-        while (true) {
+        for (attempt in 1..maxAttempts) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException("Startup recovery interrupted")
             try {
                 recover()
                 return
+            } catch (failure: InterruptedException) {
+                throw failure
             } catch (failure: Throwable) {
                 onFailure(failure)
+                if (attempt == maxAttempts) throw failure
                 retryDelay()
             }
         }

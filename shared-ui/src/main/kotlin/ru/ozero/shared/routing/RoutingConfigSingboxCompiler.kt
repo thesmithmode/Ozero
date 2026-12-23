@@ -263,6 +263,10 @@ object RoutingConfigSingboxCompiler {
             }
         }
 
+    // User-supplied binary lists are syntax-validated only; their declared kind is not verified.
+    private fun isKnownDomainRuleSet(tag: String, kinds: Map<String, RuleSetKind>): Boolean =
+        kinds[tag] == RuleSetKind.DOMAIN && !tag.startsWith("remote-")
+
     private fun domainPredicates(
         compiled: CompiledGroup,
         kinds: Map<String, RuleSetKind>,
@@ -270,7 +274,7 @@ object RoutingConfigSingboxCompiler {
         when (key) {
             in DOMAIN_FIELDS -> key to value
             "rule_set" -> {
-                val tags = (0 until value.length()).map(value::getString).filter { kinds[it] == RuleSetKind.DOMAIN }
+                val tags = (0 until value.length()).map(value::getString).filter { isKnownDomainRuleSet(it, kinds) }
                 if (tags.isEmpty()) null else key to JSONArray(tags)
             }
             else -> null
@@ -283,7 +287,7 @@ object RoutingConfigSingboxCompiler {
         kinds: Map<String, RuleSetKind>,
     ): Boolean = domainPredicates.size == compiled.predicates.size &&
         compiled.predicates.filter { it.first == "rule_set" }.all { (_, tags) ->
-            (0 until tags.length()).all { kinds[tags.getString(it)] == RuleSetKind.DOMAIN }
+            (0 until tags.length()).all { isKnownDomainRuleSet(tags.getString(it), kinds) }
         }
 
     private fun requireProtectedDnsTag(tag: String?): String {

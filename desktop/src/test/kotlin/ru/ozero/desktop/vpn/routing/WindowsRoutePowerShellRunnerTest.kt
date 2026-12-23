@@ -234,7 +234,44 @@ class WindowsRoutePowerShellRunnerTest {
             exitFailureRunner.findBridgeAdapter("Ozero1")
         }
         assertTrue(exitFailure.message.orEmpty().contains("status 7"))
-        assertTrue(exitFailure.message.orEmpty().contains("failure detail"))
+        assertFalse(exitFailure.message.orEmpty().contains("failure detail"))
+    }
+
+    @Test
+    fun `read failures cannot appear as empty routes and successful changes remain owned`() {
+        fun brokenProcess(): Process = object : Process() {
+            override fun getInputStream(): InputStream = object : InputStream() {
+                override fun read(): Int = throw IOException("private address 192.0.2.1")
+            }
+            override fun getErrorStream(): InputStream = ByteArrayInputStream(byteArrayOf())
+            override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
+            override fun waitFor() = 0
+            override fun waitFor(timeout: Long, unit: TimeUnit) = true
+            override fun exitValue() = 0
+            override fun destroy() = Unit
+        }
+        val runner = createRunner("", processLauncher = { brokenProcess() }).runner
+        val failure = assertThrows(RouteConfigurationException::class.java) {
+            runner.existingRoutes("198.51.100.2/32")
+        }
+        assertEquals("Could not read Windows route command output", failure.message)
+        assertTrue(failure.cause == null)
+        val route = RouteEntry("198.51.100.2/32", 12, "192.0.2.1", 8)
+        runner.addRoute(route)
+        runner.removeRoute(route)
+    }
+
+    @Test
+    fun `missing ambiguous or truncated route snapshots fail closed`() {
+        for (output in listOf(
+            "", "noise", "NONE\nROUTE|12|192.0.2.1|8",
+            "ROUTE|12|192.0.2.1|8\nROUTE|13", "a".repeat(4097),
+        )) {
+            assertThrows(RouteConfigurationException::class.java) {
+                createRunner(output).runner.existingRoutes("198.51.100.2/32")
+            }
+        }
+        assertTrue(createRunner("NONE\n").runner.existingRoutes("198.51.100.2/32").isEmpty())
     }
 
     @Test

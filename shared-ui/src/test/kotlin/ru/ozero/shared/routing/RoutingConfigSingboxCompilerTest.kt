@@ -573,6 +573,79 @@ class RoutingConfigSingboxCompilerTest {
     }
 
     @Test
+    fun `remote domain labels cannot select direct DNS or make later groups decidable`() {
+        val remote = RemoteRuleSet("mine", "https://example.org/list.srs", RuleSetKind.DOMAIN)
+        val remoteGroup = RoutingGroup(
+            "remote", "Remote", true, RoutingGroupAction.Block,
+            RoutingGroupSources(remoteRuleSets = listOf(remote)),
+        )
+        val later = RoutingGroup(
+            "later", "Later", true, RoutingGroupAction.Direct,
+            RoutingGroupSources(domains = listOf("later.example")),
+        )
+        for (android in listOf(false, true)) {
+            val remoteOnly = RoutingConfigSingboxCompiler.compile(
+                RoutingConfig(listOf(remoteGroup), privateDirect = false),
+                engine, files = allFiles, fakeipServerTag = "fake", directDnsServerTag = "direct-dns",
+                resolveServerTag = "resolve", android = android,
+            )
+            val resolves = remoteOnly.routeRules.objects().filter { it.optString("action") == "resolve" }
+            assertEquals(if (android) 0 else 1, resolves.size)
+            if (!android) assertEquals("resolve", resolves.single().getString("server"))
+            val out = RoutingConfigSingboxCompiler.compile(
+                RoutingConfig(listOf(remoteGroup, later), RoutingGroupAction.Direct, privateDirect = false),
+                engine, files = allFiles, fakeipServerTag = "fake", directDnsServerTag = "direct-dns",
+                resolveServerTag = "resolve", android = android,
+            )
+            assertFalse(out.usesDirectDns)
+            assertEquals(listOf("fake"), out.dnsRules.objects().map { it.getString("server") })
+            assertEquals(listOf(remote.tag), out.routeRules.objects().first {
+                it.has("rule_set")
+            }.getJSONArray("rule_set").toList())
+        }
+    }
+
+    @Test
+    fun `remote selectors do not weaken DNS decisions for AND or OR groups`() {
+        val remote = RemoteRuleSet("mine", "https://example.org/list.srs", RuleSetKind.DOMAIN)
+        val group = RoutingGroup(
+            "mixed", "Mixed", true, RoutingGroupAction.Direct,
+            RoutingGroupSources(remoteRuleSets = listOf(remote), domains = listOf("safe.example")),
+        )
+        val or = compile(RoutingConfig(listOf(group), privateDirect = false), active = bridge)
+        val orDns = or.dnsRules.objects()
+        assertEquals(listOf("direct-dns", "fake"), orDns.map { it.getString("server") })
+        assertEquals(listOf("safe.example"), orDns.first().getJSONArray("domain").toList())
+        assertTrue(orDns.none { it.has("rule_set") })
+        assertEquals("resolve", or.routeRules.objects().first().getString("action"))
+        assertTrue(or.routeRules.objects().any { it.has("rule_set") })
+
+        val and = compile(RoutingConfig(listOf(group.copy(matchAll = true)), privateDirect = true))
+        assertFalse(and.usesDirectDns)
+        assertEquals(listOf("fake"), and.dnsRules.objects().map { it.getString("server") })
+        assertTrue(and.routeRules.objects().any { it.has("ip_is_private") })
+        assertTrue(and.routeRules.objects().any { it.optString("mode") == "and" })
+    }
+
+    @Test
+    fun `catalog domain selectors retain direct DNS before an opaque remote list`() {
+        val remote = RemoteRuleSet("mine", "https://example.org/list.srs", RuleSetKind.DOMAIN)
+        val catalog = RoutingGroup(
+            "catalog", "Catalog", true, RoutingGroupAction.Direct,
+            RoutingGroupSources(ruleSets = listOf("geosite:google")),
+        )
+        val opaque = RoutingGroup(
+            "remote", "Remote", true, RoutingGroupAction.Block,
+            RoutingGroupSources(remoteRuleSets = listOf(remote)),
+        )
+        val out = compile(RoutingConfig(listOf(catalog, opaque), privateDirect = false))
+        val dns = out.dnsRules.objects()
+        assertEquals(listOf("direct-dns", "fake"), dns.map { it.getString("server") })
+        assertEquals(listOf("rs-geosite-google"), dns.first().getJSONArray("rule_set").toList())
+        assertFalse(dns.last().has("rule_set"))
+    }
+
+    @Test
     fun `same rule set tag cannot resolve to different files during compilation`() {
         val remote = RemoteRuleSet("common", "https://example.org/common.srs", RuleSetKind.DOMAIN)
         val first = RoutingGroup(

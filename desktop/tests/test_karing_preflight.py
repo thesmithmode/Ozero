@@ -201,7 +201,7 @@ class KaringPreflightTest(unittest.TestCase):
                 (process / "fdinfo/8").write_text("iff:\tother0\n", encoding="ascii")
                 self.assertEqual({}, helper.karing_preflight_route(uid))
                 (process / "fdinfo/8").write_text("iff:\tforeign0\n", encoding="ascii")
-                with mock.patch.object(helper, "proc_start_ticks", side_effect=[42, 42, 43]):
+                with mock.patch.object(helper, "proc_start_ticks", side_effect=[42, 42, 42, 42, 43]):
                     self.assertEqual({}, helper.karing_preflight_route(uid))
 
     def test_split_defaults_require_same_table_and_both_lookups(self):

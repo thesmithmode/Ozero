@@ -83,6 +83,12 @@ class HelperBrokerReaderTest(unittest.TestCase):
 
 
 class HelperTunnelFdOwnerTest(unittest.TestCase):
+    def test_tunnel_fd_device_identity_requires_tun_character_device(self):
+        device = helper.os.makedev(10, 200)
+        self.assertTrue(helper.tunnel_fd_is_device((1, 2, device, helper.stat.S_IFCHR)))
+        self.assertFalse(helper.tunnel_fd_is_device((1, 2, device, helper.stat.S_IFREG)))
+        self.assertFalse(helper.tunnel_fd_is_device((1, 2, 0, helper.stat.S_IFCHR)))
+
     def write_proc_file(self, root, pid, relative, text):
         path = Path(root) / str(pid) / relative
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -111,11 +117,13 @@ class HelperTunnelFdOwnerTest(unittest.TestCase):
             for descriptor in range(128):
                 self.write_proc_file(root, 11, "fd/" + str(descriptor), "")
             self.write_owner(root, 11, 512, "tun0")
-            with mock.patch.object(helper, "tunnel_fd_is_device", side_effect=lambda path: path.endswith(("/10/fd/3", "/11/fd/512"))):
+            device_ids = {helper.tunnel_fd_identity(str(Path(root) / path)) for path in ("10/fd/3", "11/fd/512")}
+            with mock.patch.object(helper, "tunnel_fd_is_device", side_effect=lambda identity: identity in device_ids):
                 owners = list(helper.tunnel_fd_owners("tun0", root))
             self.assertEqual([(11, 1000, "KaringService", 42)], owners)
             self.write_owner(root, 12, 129, "tun0", "openvpn")
-            with mock.patch.object(helper, "tunnel_fd_is_device", side_effect=lambda path: path.endswith(("/10/fd/3", "/11/fd/512", "/12/fd/129"))):
+            device_ids.add(helper.tunnel_fd_identity(str(Path(root) / "12/fd/129")))
+            with mock.patch.object(helper, "tunnel_fd_is_device", side_effect=lambda identity: identity in device_ids):
                 self.assertEqual([(11, 1000, "KaringService", 42), (12, 1000, "openvpn", 42)],
                                  list(helper.tunnel_fd_owners("tun0", root)))
                 with self.assertRaisesRegex(helper.HelperError, "ambiguous"):
@@ -134,6 +142,95 @@ class HelperTunnelFdOwnerTest(unittest.TestCase):
             with mock.patch.object(helper.time, "monotonic", side_effect=[0, 6]):
                 with self.assertRaisesRegex(helper.HelperError, "timed out"):
                     list(helper.tunnel_fd_owners("tun0", root))
+
+    def test_tunnel_fd_scan_continues_after_a_closed_descriptor(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.write_owner(root, 11, 3, "tun0")
+            self.write_owner(root, 11, 4, "tun0")
+            self.write_owner(root, 12, 5, "tun0", "openvpn")
+            real_open = open
+
+            def open_after_close(path, *args, **kwargs):
+                if Path(path) == Path(root) / "11/fdinfo/3":
+                    (Path(root) / "11/fd/3").unlink()
+                    raise FileNotFoundError()
+                return real_open(path, *args, **kwargs)
+
+            with mock.patch.object(helper, "tunnel_fd_is_device", return_value=True), \
+                    mock.patch("builtins.open", side_effect=open_after_close):
+                self.assertEqual(
+                    [(11, 1000, "KaringService", 42), (12, 1000, "openvpn", 42)],
+                    list(helper.tunnel_fd_owners("tun0", root)),
+                )
+
+    def test_tunnel_fd_scan_refuses_missing_inaccessible_or_replaced_descriptor(self):
+        for failure in ("missing", "permission", "replaced", "pid_changed"):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as root:
+                self.write_owner(root, 11, 3, "tun0")
+                real_open = open
+
+                def failing_open(path, *args, **kwargs):
+                    if Path(path) != Path(root) / "11/fdinfo/3":
+                        return real_open(path, *args, **kwargs)
+                    descriptor = Path(root) / "11/fd/3"
+                    if failure == "permission":
+                        raise PermissionError()
+                    if failure == "replaced":
+                        replacement = Path(root) / "replacement"
+                        replacement.write_text("", encoding="ascii")
+                        replacement.replace(descriptor)
+                    if failure == "pid_changed":
+                        descriptor.unlink()
+                        self.write_proc_file(root, 11, "stat", "11 (process) " + " ".join(
+                            ["S"] + ["0"] * 18 + ["43"],
+                        ))
+                    raise FileNotFoundError()
+
+                with mock.patch.object(helper, "tunnel_fd_is_device", return_value=True), \
+                        mock.patch("builtins.open", side_effect=failing_open):
+                    with self.assertRaises(helper.HelperError):
+                        list(helper.tunnel_fd_owners("tun0", root))
+
+    def test_tunnel_fd_scan_checks_remaining_descriptors_after_an_owner(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.write_owner(root, 11, 3, "tun0")
+            self.write_owner(root, 11, 4, "tun0")
+            with mock.patch.object(helper, "tunnel_fd_is_device", return_value=True):
+                self.assertEqual([(11, 1000, "KaringService", 42)], list(helper.tunnel_fd_owners("tun0", root)))
+            (Path(root) / "11/fdinfo/4").unlink()
+            with mock.patch.object(helper, "tunnel_fd_is_device", return_value=True):
+                with self.assertRaises(helper.HelperError):
+                    list(helper.tunnel_fd_owners("tun0", root))
+
+    def test_tunnel_fd_scan_rechecks_interface_after_reading_owner(self):
+        for change in ("interface", "closed", "malformed"):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as root:
+                self.write_owner(root, 11, 3, "tun0")
+                info_path = Path(root) / "11/fdinfo/3"
+                real_open = open
+                reads = 0
+
+                def changed_open(path, *args, **kwargs):
+                    nonlocal reads
+                    if Path(path) == info_path:
+                        reads += 1
+                        if reads == 2:
+                            if change == "closed":
+                                (Path(root) / "11/fd/3").unlink()
+                                raise FileNotFoundError()
+                            info_path.write_text(
+                                "iff:\tother0\n" if change == "interface" else "iff:\ttun0\niff:\ttun0\n",
+                                encoding="ascii",
+                            )
+                    return real_open(path, *args, **kwargs)
+
+                with mock.patch.object(helper, "tunnel_fd_is_device", return_value=True), \
+                        mock.patch("builtins.open", side_effect=changed_open):
+                    if change == "closed":
+                        self.assertEqual([], list(helper.tunnel_fd_owners("tun0", root)))
+                    else:
+                        with self.assertRaises(helper.HelperError):
+                            list(helper.tunnel_fd_owners("tun0", root))
 
 
 class HelperTgwssUnderlayTest(unittest.TestCase):

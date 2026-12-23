@@ -545,7 +545,8 @@ class WindowsRouteConfigurator internal constructor(
             val output = run(EXISTING_ROUTES, mapOf("DESTINATION_PREFIX" to prefix))
             return output.lineSequence().mapNotNull { line ->
                 val fields = line.split('|')
-                if (fields.size != 4 || fields[0] != "ROUTE") return@mapNotNull null
+                if (fields[0] != "ROUTE") return@mapNotNull null
+                if (fields.size != 4) throw RouteConfigurationException("Invalid route snapshot shape")
                 val interfaceIndex = fields[1].toIntOrNull()
                     ?: throw RouteConfigurationException("Invalid interface index in route snapshot")
                 val nextHop = runCatching { RouteInputs.ip(fields[2]).literal }.getOrElse {
@@ -557,7 +558,14 @@ class WindowsRouteConfigurator internal constructor(
                     throw RouteConfigurationException("Invalid values in existing route snapshot")
                 }
                 RouteEntry(prefix, interfaceIndex, nextHop, metric)
-            }.toList()
+            }.toList().also { routes ->
+                if (routes.isEmpty() && output.lineSequence().none { it.trim() == "NONE" }) {
+                    throw RouteConfigurationException("Windows route snapshot was missing")
+                }
+                if (routes.isNotEmpty() && output.lineSequence().any { it.trim() == "NONE" }) {
+                    throw RouteConfigurationException("Windows route snapshot was ambiguous")
+                }
+            }
         }
 
         override fun addRoute(entry: RouteEntry) {
@@ -570,6 +578,7 @@ class WindowsRouteConfigurator internal constructor(
                     "NEXT_HOP" to entry.nextHop,
                     "ROUTE_METRIC" to entry.routeMetric.toString(),
                 ),
+                requireOutput = false,
             )
         }
 
@@ -583,6 +592,7 @@ class WindowsRouteConfigurator internal constructor(
                     "NEXT_HOP" to entry.nextHop,
                     "ROUTE_METRIC" to entry.routeMetric.toString(),
                 ),
+                requireOutput = false,
             )
         }
 
@@ -637,6 +647,7 @@ class WindowsRouteConfigurator internal constructor(
                     "DNS_DESIRED" to addresses(record.desired),
                     "DNS_RESTORE" to restoring.toString(),
                 ),
+                requireOutput = false,
             )
         }
 
@@ -678,6 +689,7 @@ class WindowsRouteConfigurator internal constructor(
             script: String,
             environment: Map<String, String>,
             timeout: Duration = COMMAND_TIMEOUT,
+            requireOutput: Boolean = true,
         ): String {
             val hardenedScript = "\u0024ProgressPreference = 'SilentlyContinue'\r\n" +
                 "\u0024env:PSModulePath = \u0024env:OZERO_TRUSTED_PS_MODULE_PATH\r\n" + script
@@ -714,25 +726,35 @@ class WindowsRouteConfigurator internal constructor(
                 outputFuture.cancel(true)
             }
 
-            val output = runCatching { outputFuture.get(2, TimeUnit.SECONDS) }.getOrDefault("").trim()
-            if (process.exitValue() != 0) {
-                val detail = if (output.isEmpty()) "" else ": " + output.take(MAX_OUTPUT_CHARS)
-                throw RouteConfigurationException(
-                    "Windows route command failed with status " + process.exitValue() + detail,
-                )
+            val status = process.exitValue()
+            if (status != 0) {
+                throw RouteConfigurationException("Windows route command failed with status $status")
             }
-            return output
+            // A successful change must remain owned even if its informational output cannot be read.
+            return try {
+                outputFuture.get(2, TimeUnit.SECONDS).trim()
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                if (requireOutput) throw RouteConfigurationException("Windows route output read was interrupted")
+                ""
+            } catch (_: Exception) {
+                if (requireOutput) throw RouteConfigurationException("Could not read Windows route command output")
+                ""
+            }
         }
 
         private fun readBoundedOutput(reader: Reader): String {
             val retained = StringBuilder()
             val buffer = CharArray(1024)
+            var truncated = false
             while (true) {
                 val count = reader.read(buffer)
                 if (count < 0) break
                 val remaining = MAX_OUTPUT_CHARS - retained.length
+                if (count > remaining) truncated = true
                 if (remaining > 0) retained.append(buffer, 0, minOf(count, remaining))
             }
+            if (truncated) throw IOException("Windows route output exceeded the limit")
             return retained.toString()
         }
 

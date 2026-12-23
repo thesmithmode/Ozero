@@ -9,10 +9,12 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.vpn.routing.RouteConfigurator
 import ru.ozero.desktop.vpn.routing.RoutePlan
 
+@Timeout(30)
 class WindowsServiceRunLoopTest {
     @TempDir
     lateinit var root: Path
@@ -25,6 +27,7 @@ class WindowsServiceRunLoopTest {
                 assertEquals("SetServiceStatus", name)
                 assertEquals(statusHandle, arguments.first())
                 val record = arguments[1] as Pointer
+                check(states.size < 10) { "Too many service status transitions" }
                 states += listOf(record.getInt(4), record.getInt(8), record.getInt(24))
                 return 1
             }
@@ -49,6 +52,7 @@ class WindowsServiceRunLoopTest {
     )
     private var cleanupFailures = 0
     private var retries = 0
+    private var clientCalls = 0
     private val journal by lazy { WindowsNetworkServiceJournal(root) }
     private val leases by lazy {
         WindowsNetworkLeaseService(
@@ -79,7 +83,10 @@ class WindowsServiceRunLoopTest {
             recoverHev = { recovery("HEV") },
             recoverWarp = { recovery("WARP") },
             recoverNetwork = { recovery("NETWORK") },
-            acceptClient = client,
+            acceptClient = {
+                check(++clientCalls <= 5) { "Too many client calls" }
+                client()
+            },
             retryDelay = {
                 check(++retries <= 5)
                 events += "retry"
