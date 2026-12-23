@@ -174,7 +174,8 @@ internal fun DesktopAppState.startIdleDesktopEngineAttempt(
             DesktopEngineOption.TGWSS.name -> {
                 val slot = warpProfileForAttempt
                 if (!DesktopEngineReadiness().isSupported(engineId)) {
-                    failedBeforeStart(DesktopStrings.get("desktop_tg_unavailable", DesktopStrings.resolveTag(userPreferences.languageTag)))
+                    val language = DesktopStrings.resolveTag(userPreferences.languageTag)
+                    failedBeforeStart(DesktopStrings.get("desktop_tg_unavailable", language))
                 } else if (slot == null) {
                     failedBeforeStart("Импортируйте профиль WARP перед подключением.")
                 } else {

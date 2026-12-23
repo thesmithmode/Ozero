@@ -163,28 +163,8 @@ class DesktopRoutingPolicyStore(
         throw IOException("Routing policy cannot be encoded", failure)
     }
 
-    private fun decodeUtf8(bytes: ByteArray): String = try {
-        StandardCharsets.UTF_8.newDecoder()
-            .onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT)
-            .decode(ByteBuffer.wrap(bytes))
-            .toString()
-    } catch (failure: Exception) {
-        DesktopApplicationExceptionLogging.recordCaught("Routing", "Parse stored routing policy", failure)
-        throw IOException("Routing policy JSON is not valid UTF-8")
-    }
-
     private fun decode(bytes: ByteArray): DesktopRoutingPolicy {
-        val json = try {
-            StandardCharsets.UTF_8.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(bytes))
-                .toString()
-        } catch (failure: Exception) {
-            DesktopApplicationExceptionLogging.recordCaught("Routing", "Parse stored routing policy", failure)
-            throw IOException("Routing policy JSON is not valid UTF-8")
-        }
+        val json = decodeUtf8(bytes)
         return try {
             DesktopRoutingPolicyJson.fromJson(json)
         } catch (failure: IllegalArgumentException) {
@@ -254,40 +234,6 @@ class DesktopRoutingPolicyStore(
         }
         validatePathComponents(directory, requireLeaf = true)
         setPrivateDirectoryPermissions(directory)
-    }
-
-    private fun validatePathComponents(path: Path, requireLeaf: Boolean) {
-        val absolute = path.toAbsolutePath().normalize()
-        var current = absolute.root ?: throw IOException("Routing policy path must be absolute")
-        val components = absolute.iterator().asSequence().toList()
-        components.forEachIndexed { index, component ->
-            current = current.resolve(component)
-            val leaf = index == components.lastIndex
-            if (Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
-                if (Files.isSymbolicLink(current)) {
-                    throw IOException("Routing policy path cannot contain symbolic links")
-                }
-                if (!leaf && !Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) {
-                    throw IOException("Routing policy parent path is not a directory")
-                }
-            } else if (requireLeaf) {
-                throw IOException("Routing policy path is not available")
-            }
-        }
-    }
-
-    private fun validateDirectory(path: Path) {
-        if (Files.isSymbolicLink(path) || !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
-            throw IOException("Routing policy directory path is not a real directory")
-        }
-    }
-
-    private fun validateRegularFile(path: Path) {
-        if (Files.exists(path, LinkOption.NOFOLLOW_LINKS) &&
-            (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
-        ) {
-            throw IOException("Routing policy path is not a regular file")
-        }
     }
 
     private fun createPrivateTempFile(parent: Path): Path = if (supportsPosixPermissions()) {
@@ -366,5 +312,52 @@ internal fun setOwnerOnlyAcl(path: Path) {
         view.setAcl(listOf(ownerEntry))
     } catch (failure: IOException) {
         throw IOException("Settings owner-only permissions could not be set", failure)
+    }
+}
+
+private fun decodeUtf8(bytes: ByteArray): String = try {
+    StandardCharsets.UTF_8.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
+        .decode(ByteBuffer.wrap(bytes))
+        .toString()
+} catch (failure: Exception) {
+    DesktopApplicationExceptionLogging.recordCaught("Routing", "Parse stored routing policy", failure)
+    throw IOException("Routing policy JSON is not valid UTF-8")
+}
+
+private fun validatePathComponents(path: Path, requireLeaf: Boolean) {
+    val absolute = path.toAbsolutePath().normalize()
+    var current = absolute.root ?: throw IOException("Routing policy path must be absolute")
+    val components = absolute.iterator().asSequence().toList()
+    components.forEachIndexed { index, component ->
+        current = current.resolve(component)
+        val leaf = index == components.lastIndex
+        if (Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
+            validateExistingComponent(current, leaf)
+        } else if (requireLeaf) {
+            throw IOException("Routing policy path is not available")
+        }
+    }
+}
+
+private fun validateExistingComponent(path: Path, leaf: Boolean) {
+    if (Files.isSymbolicLink(path)) throw IOException("Routing policy path cannot contain symbolic links")
+    if (!leaf && !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+        throw IOException("Routing policy parent path is not a directory")
+    }
+}
+
+private fun validateDirectory(path: Path) {
+    if (Files.isSymbolicLink(path) || !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+        throw IOException("Routing policy directory path is not a real directory")
+    }
+}
+
+private fun validateRegularFile(path: Path) {
+    if (Files.exists(path, LinkOption.NOFOLLOW_LINKS) &&
+        (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+    ) {
+        throw IOException("Routing policy path is not a regular file")
     }
 }

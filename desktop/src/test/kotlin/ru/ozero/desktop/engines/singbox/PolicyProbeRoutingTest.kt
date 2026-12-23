@@ -27,10 +27,12 @@ class PolicyProbeRoutingTest {
                 finalAction = RoutingGroupAction.Auto,
             )
             assertEquals(PROBE_HOSTS - a, allowed(config))
-            assertEquals(listOf(a), allowed(config.copy(
-                groups = listOf(group("mine", RoutingGroupAction.engine(active), RoutingGroupSources(domains = listOf(a)))),
+            val mine = group("mine", RoutingGroupAction.engine(active), RoutingGroupSources(domains = listOf(a)))
+            val explicit = config.copy(
+                groups = listOf(mine),
                 finalAction = action.takeUnless { it == RoutingGroupAction.Direct } ?: RoutingGroupAction.Block,
-            )))
+            )
+            assertEquals(listOf(a), allowed(explicit))
         }
     }
 

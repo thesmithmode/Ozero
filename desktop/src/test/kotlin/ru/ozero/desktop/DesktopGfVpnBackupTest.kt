@@ -76,7 +76,10 @@ internal class DesktopGfVpnBackupTest : MainOrchestrationFixture() {
                     "Нет в файле: Профиль и транспорт WARP 2.",
                 missing,
             )
-            assertEquals("В файле нет сохранённых настроек gfVPN; текущие настройки gfVPN не изменены.", preserved.message(gf))
+            assertEquals(
+                "В файле нет сохранённых настроек gfVPN; текущие настройки gfVPN не изменены.",
+                preserved.message(gf),
+            )
         }
     }
 
@@ -93,8 +96,11 @@ internal class DesktopGfVpnBackupTest : MainOrchestrationFixture() {
                 assertThrows(DesktopBackupStoreWriteException::class.java) {
                     state.restoreDesktopBackup(data, data.categories, onboardingImport = false)
                 }
-                if (previous == null) assertNull(state.gfVpnSettingsStore.snapshot())
-                else assertArrayEquals(previous, state.gfVpnSettingsStore.snapshot())
+                if (previous == null) {
+                    assertNull(state.gfVpnSettingsStore.snapshot())
+                } else {
+                    assertArrayEquals(previous, state.gfVpnSettingsStore.snapshot())
+                }
             }
         }
     }

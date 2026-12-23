@@ -660,7 +660,6 @@ private class MasqueProcessCleanup {
     }
 }
 
-
 /** usque reports the Go listen endpoint in errors. Do not mistake a remote bind error for its own SOCKS port. */
 internal fun isMasqueLocalBindCollision(line: String, port: Int): Boolean {
     val prefix = "listen tcp 127.0.0.1:$port: bind: "

@@ -100,7 +100,7 @@ internal class DesktopRoutingEditorState(
     fun importJson(json: String): Boolean = commit { DesktopRoutingConfigJson.fromJson(json) }
 
     fun prepareImport(json: String): RoutingConfig =
-        DesktopRoutingConfigJson.fromJson(json).also(::checkPlatform)
+        DesktopRoutingConfigJson.fromJson(json).also(this::checkPlatform)
 
     fun applyImport(next: RoutingConfig): Boolean = commit { next }
 
@@ -112,7 +112,7 @@ internal class DesktopRoutingEditorState(
      * runtime never starts with rules other than the ones shown.
      */
     private fun commit(keepDraftOnFailure: Boolean = true, change: () -> RoutingConfig): Boolean {
-        val next = runCatching { change().also(::checkPlatform) }.getOrElse {
+        val next = runCatching { change().also(this::checkPlatform) }.getOrElse {
             actionError = routingFailureMessage(it, INVALID_CHANGE)
             return false
         }
@@ -142,13 +142,6 @@ internal class DesktopRoutingEditorState(
         blockingError = null
     }
 
-    internal fun checkPlatform(next: RoutingConfig) {
-        if (directAllowed) return
-        val direct = next.finalAction.kind == RoutingGroupActionKind.DIRECT ||
-            next.enabledGroups.any { it.action.kind == RoutingGroupActionKind.DIRECT }
-        require(!direct) { RoutingConfigSingboxCompiler.DIRECT_UNAVAILABLE }
-    }
-
     companion object {
         const val LOAD_FAILED = "Не удалось загрузить правила маршрутизации."
         const val SAVE_FAILED = "Не удалось сохранить правила маршрутизации."
@@ -176,3 +169,10 @@ internal fun routingFailureMessage(failure: Throwable, fallback: String): String
         "Process paths must be absolute" -> "Укажите абсолютный путь к процессу."
         else -> fallback
     }
+
+internal fun DesktopRoutingEditorState.checkPlatform(next: RoutingConfig) {
+    if (directAllowed) return
+    val direct = next.finalAction.kind == RoutingGroupActionKind.DIRECT ||
+        next.enabledGroups.any { it.action.kind == RoutingGroupActionKind.DIRECT }
+    require(!direct) { RoutingConfigSingboxCompiler.DIRECT_UNAVAILABLE }
+}

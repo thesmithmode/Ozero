@@ -6,6 +6,7 @@ import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
 import ru.ozero.desktop.engines.masque.MasqueProfile
 import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.settings.checkPlatform
 import ru.ozero.desktop.settings.BackupCategory
 import ru.ozero.desktop.settings.DesktopAutoStartManager
 import ru.ozero.desktop.settings.DesktopBackupData
@@ -30,9 +31,8 @@ internal class PreparedDesktopRestore(
 
     fun message(requested: Set<BackupCategory>): String {
         val missingGfVpn = BackupCategory.GFVPN in backup.categories && backup.gfVpnSettings == null
-        if (!missingGfVpn && (requested == BackupCategory.standard || requested.size == BackupCategory.entries.size) &&
-            backup.categories.containsAll(requested)
-        ) {
+        val fullSelection = requested == BackupCategory.standard || requested.size == BackupCategory.entries.size
+        if (fullSelection && !missingGfVpn && backup.categories.containsAll(requested)) {
             return "Резервная копия восстановлена."
         }
         val applied = BackupCategory.entries.filter {

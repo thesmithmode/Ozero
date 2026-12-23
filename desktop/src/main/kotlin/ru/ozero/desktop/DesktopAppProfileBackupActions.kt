@@ -274,7 +274,8 @@ private fun DesktopAppState.backupImportBlocked(
             byeDpiState, liveByeDpi, fptnSnapshot.state, liveFptn.state,
         ),
         operationPending = desktopBackupBusy ||
-            gfVpnBusy || masqueBusy ||
+            gfVpnBusy ||
+            masqueBusy ||
             liveUrnetworkBlocked ||
             autoConnectPending ||
             (includeLive && autoConnectCoordinator.isClosing) ||

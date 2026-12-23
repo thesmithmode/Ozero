@@ -73,21 +73,21 @@ class GfVpnV2Engine(
         val probe = if (ipv4Hosts == null) latencyProbe else ipv4Probe(ipv4Hosts, latencyProbe)
         val candidates = GfVpnNodeSelector.candidates(eligible, selection, probe)
         check(candidates.isNotEmpty()) { "Нет доступных серверов gfVPN для выбранного режима" }
-        val attempts = candidateAttempts(candidates)
+        val attempts = ArrayDeque(candidateAttempts(candidates))
         var lastFailure: Exception? = null
         var retriedLocalBind = false
-        for ((node, runtimeNode) in attempts) {
+        while (attempts.isNotEmpty()) {
+            val (node, runtimeNode) = attempts.removeFirst()
             checkStartupNotInterrupted()
             try {
-                try {
-                    return startNode(node, runtimeNode)
-                } catch (exit: GfVpnRuntimeExit) {
-                    // Core binaries bind their own listener. Re-select once, and only for this exact endpoint.
-                    if (retriedLocalBind || exit.kind != GfVpnExitCause.LOCAL_BIND) throw exit
+                return startNode(node, runtimeNode)
+            } catch (exit: GfVpnRuntimeExit) {
+                checkStartupNotInterrupted()
+                if (!retriedLocalBind && exit.kind == GfVpnExitCause.LOCAL_BIND) {
                     retriedLocalBind = true
-                    checkStartupNotInterrupted()
-                    return startNode(node, runtimeNode)
+                    attempts.addFirst(node to runtimeNode)
                 }
+                lastFailure = exit
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 throw IllegalStateException("Запуск gfVPN прерван")

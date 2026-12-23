@@ -90,7 +90,8 @@ internal class GfVpnBindRecoveryTest {
         )
         try {
             val failure = assertThrows(IllegalStateException::class.java) {
-                engine.start(GfVpnV2Engine.configJson(listOf("vless://b831381d-6324-4d53-ad4f-8cda48b30811@127.0.0.1:9")))
+                val link = "vless://b831381d-6324-4d53-ad4f-8cda48b30811@127.0.0.1:9"
+                engine.start(GfVpnV2Engine.configJson(listOf(link)))
             }
             assertEquals(2, ports.size)
             assertNotEquals(ports.first(), ports.last())

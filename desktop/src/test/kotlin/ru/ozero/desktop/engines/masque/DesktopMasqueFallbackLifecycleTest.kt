@@ -28,7 +28,9 @@ internal class DesktopMasqueFallbackLifecycleTest : DesktopMasqueLifecycleFixtur
                         assertThrows(java.net.BindException::class.java) {
                             java.net.ServerSocket(old, 1, loopback).use { }
                         }
-                        FakeProcess(output = "listen tcp 127.0.0.1:$old: bind: address already in use").also { it.finish() }
+                        FakeProcess(output = "listen tcp 127.0.0.1:$old: bind: address already in use").also {
+                            it.finish()
+                        }
                     } else {
                         assertEquals(1L, Files.list(privateRoot()).use { it.count() })
                         publishTestMasqueReady(marker)
@@ -62,15 +64,20 @@ internal class DesktopMasqueFallbackLifecycleTest : DesktopMasqueLifecycleFixtur
         assertThrows(MasqueException::class.java) { a.start(PROFILE_JSON, MasqueTransport.H3) }
         assertEquals(2, attempts)
         assertFalse(Files.list(privateRoot()).use { it.findAny().isPresent })
-        assertTrue(isMasqueLocalBindCollision(
-            "failed: listen tcp 127.0.0.1:31000: bind: Only one usage of each socket address is normally permitted.", 31000,
-        ))
+        assertTrue(
+            isMasqueLocalBindCollision(
+                "failed: listen tcp 127.0.0.1:31000: bind: Only one usage of each socket address is normally permitted.",
+                31000,
+            )
+        )
         for (wrong in listOf(
             "listen tcp 127.0.0.1:31001: bind: address already in use",
             "listen tcp 192.0.2.5:31000: bind: address already in use",
             "listen tcp 127.0.0.1:31000: bind: permission denied",
             "connect tcp 127.0.0.1:31000: bind: address already in use",
-        )) assertFalse(isMasqueLocalBindCollision(wrong, 31000))
+        )) {
+            assertFalse(isMasqueLocalBindCollision(wrong, 31000))
+        }
     }
 
     @Test

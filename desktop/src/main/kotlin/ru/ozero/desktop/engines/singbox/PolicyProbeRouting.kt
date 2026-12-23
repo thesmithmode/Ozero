@@ -12,9 +12,13 @@ import ru.ozero.shared.routingui.RoutingGroupActionKind
 /** Project the effective groups onto the fixed public HTTPS endpoints, not onto arbitrary user traffic. */
 internal fun publicHealthProbePolicy(routing: RoutingConfig, engineId: String): DesktopRoutingPolicy {
     val denied = PROBE_HOSTS.filterNot { routing.permitsPublicHealthProbe(it, engineId) }
-    val exclusions = if (denied.isEmpty()) emptyList() else listOf(
-        DesktopRoutingRule("health-exclusions", 0, true, domains = denied, action = DesktopRoutingAction.BLOCK),
-    )
+    val exclusions = if (denied.isEmpty()) {
+        emptyList()
+    } else {
+        listOf(
+            DesktopRoutingRule("health-exclusions", 0, true, domains = denied, action = DesktopRoutingAction.BLOCK),
+        )
+    }
     return DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, exclusions)
 }
 

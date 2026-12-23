@@ -97,7 +97,10 @@ class DesktopBackupScreenTest {
         var imported: Set<BackupCategory>? = null
         setContent {
             OzeroDesktopTheme {
-                DesktopBackupScreen(message = null, busy = false, onExport = { exported = it }, onImport = { imported = it })
+                DesktopBackupScreen(message = null, busy = false, onExport = { exported = it }, onImport = {
+                    imported =
+                        it
+                })
             }
         }
         onNodeWithText("Экспортировать настройки").performScrollTo().performClick()

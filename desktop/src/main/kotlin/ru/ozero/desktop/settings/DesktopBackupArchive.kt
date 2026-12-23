@@ -216,15 +216,7 @@ internal object DesktopBackupArchive {
         }
     }
 
-    private fun encode(data: DesktopBackupData, version: Int): ByteArray {
-        require(data.warpProfiles.size <= MAX_PROFILES) { "Too many WARP profiles in backup" }
-        require(data.warpProfiles.all { isProfileName(it.name) }) { "WARP profile names are invalid" }
-        DesktopSubscriptionStore().validateForBackup(data.subscriptionGroups)
-        data.singboxProfileJson?.let { SingboxDesktopProfile.parse(it) }
-        data.localSingboxProfileJson?.let { SingboxDesktopProfile.parse(it) }
-        data.fptnToken?.let(::validateFptnToken)
-        data.byeDpiSettings.runtimeConfig()
-        val preferences = data.preferences
+    private fun encodePreferences(preferences: DesktopUserPreferences): JSONObject {
         val preferenceJson = JSONObject()
             .put("autoConnect", preferences.autoConnect)
             .put("ipv6Enabled", preferences.ipv6Enabled)
@@ -250,6 +242,17 @@ internal object DesktopBackupArchive {
             preferenceJson.put("singboxChainProfileIds", preferences.singboxChainProfileIds.joinToString(","))
         }
         preferences.operaServerAddress?.let { preferenceJson.put("operaServerAddress", it) }
+        return preferenceJson
+    }
+
+    private fun encode(data: DesktopBackupData, version: Int): ByteArray {
+        require(data.warpProfiles.size <= MAX_PROFILES) { "Too many WARP profiles in backup" }
+        require(data.warpProfiles.all { isProfileName(it.name) }) { "WARP profile names are invalid" }
+        DesktopSubscriptionStore().validateForBackup(data.subscriptionGroups)
+        data.singboxProfileJson?.let { SingboxDesktopProfile.parse(it) }
+        data.localSingboxProfileJson?.let { SingboxDesktopProfile.parse(it) }
+        data.fptnToken?.let(::validateFptnToken)
+        data.byeDpiSettings.runtimeConfig()
         val profiles = JSONArray()
         data.warpProfiles.forEach { slot ->
             profiles.put(
@@ -277,18 +280,20 @@ internal object DesktopBackupArchive {
                     put("categories", JSONArray(data.categories.map { it.name }))
                 }
                 if (version >= ROUTING_VERSION) {
-                    put("routingPolicy", data.routingConfig?.let { JSONObject(DesktopRoutingConfigJson.toJson(it)) } ?: JSONObject.NULL)
+                    val savedRouting = data.routingConfig?.let { JSONObject(DesktopRoutingConfigJson.toJson(it)) }
+                    put("routingPolicy", savedRouting ?: JSONObject.NULL)
                 }
                 if (version == GFVPN_VERSION) {
-                    put("gfVpn", data.gfVpnSettings?.let {
-                        DesktopGfVpnSettingsStore.encode(it).also { encoded -> DesktopGfVpnSettingsStore.decodeBackup(encoded) }
-                    } ?: JSONObject.NULL)
+                    val savedGfVpn = data.gfVpnSettings?.let { settings ->
+                        DesktopGfVpnSettingsStore.encode(settings).also { DesktopGfVpnSettingsStore.decodeBackup(it) }
+                    }
+                    put("gfVpn", savedGfVpn ?: JSONObject.NULL)
                 }
                 if (version >= STANDALONE_TRANSPORT_VERSION) {
                     put("masqueTransport", MasqueTransport.valueOf(data.masqueTransport).name)
                 }
             }
-            .put("preferences", preferenceJson)
+            .put("preferences", encodePreferences(data.preferences))
             .put("warpProfiles", profiles)
             .put("singboxProfile", data.singboxProfileJson ?: JSONObject.NULL)
             .put("localSingboxProfile", data.localSingboxProfileJson ?: JSONObject.NULL)
@@ -328,7 +333,8 @@ internal object DesktopBackupArchive {
                 BYEDPI_ROOT_FIELDS - "appMode" +
                     setOf("categories", "localSingboxProfile", "masqueTransport", "routingPolicy")
             GFVPN_VERSION ->
-                BYEDPI_ROOT_FIELDS - "appMode" + setOf("categories", "localSingboxProfile", "masqueTransport", "routingPolicy", "gfVpn")
+                BYEDPI_ROOT_FIELDS - "appMode" +
+                    setOf("categories", "localSingboxProfile", "masqueTransport", "routingPolicy", "gfVpn")
             STANDALONE_TRANSPORT_VERSION ->
                 BYEDPI_ROOT_FIELDS - "appMode" + setOf("categories", "localSingboxProfile", "masqueTransport")
             else -> emptySet()
@@ -558,7 +564,10 @@ internal object DesktopBackupArchive {
             } else {
                 null
             },
-            routingConfig = if (version == ROUTING_VERSION || version == GFVPN_VERSION && !root.isNull("routingPolicy")) {
+            routingConfig = if (version == ROUTING_VERSION ||
+                version == GFVPN_VERSION &&
+                !root.isNull("routingPolicy")
+            ) {
                 if (BackupCategory.CORE !in categories) throw IOException("Routing must belong to core settings")
                 val value = root.optJSONObject("routingPolicy") ?: throw IOException("Backup routing policy is invalid")
                 DesktopRoutingConfigJson.fromJson(value.toString())

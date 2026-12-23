@@ -19,6 +19,7 @@ internal class GfVpnRuntimeExit(code: Int, val kind: GfVpnExitCause?) : IllegalS
 /** Drain the full pipe, but only classify a bounded startup prefix. No child text is ever exposed or logged. */
 internal class GfVpnStartupOutput(port: Int, stream: () -> InputStream) {
     private val done = CountDownLatch(1)
+
     @Volatile private var cause: GfVpnExitCause? = null
 
     init {
