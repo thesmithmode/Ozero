@@ -42,7 +42,7 @@ internal fun DesktopBackupScreen(
     onExport: (Set<BackupCategory>) -> Unit,
     onImport: (Set<BackupCategory>) -> Unit,
 ) {
-    var selected by remember { mutableStateOf(BackupCategory.entries.toSet()) }
+    var selected by remember { mutableStateOf(BackupCategory.standard) }
     var chooseCategories by remember { mutableStateOf(false) }
     var confirmImport by remember { mutableStateOf(false) }
     Column(
@@ -114,6 +114,7 @@ internal fun DesktopBackupScreen(
                     )
                     BackupCategoryRows("backup", draft) { draft = it }
                     Text("В этот файл попадут только отмеченные категории. Выбор для импорта задаётся отдельно.")
+                    Text("gfVPN v2 выключен по умолчанию: при выборе экспортируются приватные ссылки и API-ключ.")
                 }
             },
             confirmButton = {
@@ -128,7 +129,7 @@ internal fun DesktopBackupScreen(
         )
     }
     if (confirmImport) {
-        var restore by remember { mutableStateOf(BackupCategory.entries.toSet()) }
+        var restore by remember { mutableStateOf(BackupCategory.standard) }
         AlertDialog(
             onDismissRequest = { confirmImport = false },
             title = { Text("Заменить текущие настройки?") },

@@ -42,6 +42,7 @@ import ru.ozero.desktop.settings.DesktopAutoStartManager
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.settings.DesktopByeDpiSettingsStore
 import ru.ozero.desktop.settings.DesktopFptnTokenStore
+import ru.ozero.desktop.settings.DesktopGfVpnSettingsStore
 import ru.ozero.desktop.settings.DesktopGfVpnController
 import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.settings.DesktopLogStore
@@ -201,7 +202,8 @@ internal class DesktopAppState(
     var fptnRawToken by run {
         mutableStateOf(loadedFptnToken.getOrNull()?.rawToken)
     }
-    val gfVpnController = run { DesktopGfVpnController() }
+    val gfVpnSettingsStore = run { DesktopGfVpnSettingsStore() }
+    val gfVpnController = run { DesktopGfVpnController(gfVpnSettingsStore) }
     val loadedGfVpnSettings = run { gfVpnController.load() }
     var gfVpnSettings by run {
         mutableStateOf(loadedGfVpnSettings.getOrDefault(GfVpnV2Settings()))

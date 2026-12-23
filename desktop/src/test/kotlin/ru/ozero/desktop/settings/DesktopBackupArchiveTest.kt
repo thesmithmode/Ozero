@@ -61,7 +61,7 @@ class DesktopBackupArchiveTest {
     fun `transport without a registered profile survives full and selected backup`() {
         val password = "file-test-password".toCharArray()
         for ((mode, categories) in listOf(
-            "H2" to BackupCategory.entries.toSet(),
+            "H2" to BackupCategory.standard,
             "H3" to setOf(BackupCategory.MASQUE),
         )) {
             val data = DesktopBackupData(

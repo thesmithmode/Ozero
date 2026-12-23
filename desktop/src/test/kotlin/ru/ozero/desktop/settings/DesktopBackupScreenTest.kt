@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -66,7 +67,7 @@ class DesktopBackupScreenTest {
         onNodeWithTag("backup-MASQUE").performClick()
         onNodeWithText("Применить").performClick()
         onNodeWithText("Импортировать настройки").performScrollTo().performClick()
-        BackupCategory.entries.forEach { onNodeWithTag("restore-${it.name}").performClick() }
+        BackupCategory.standard.forEach { onNodeWithTag("restore-${it.name}").performClick() }
         onNodeWithText("Продолжить импорт").assertIsNotEnabled()
         onNodeWithTag("restore-MASQUE").performClick()
         onNodeWithText("Продолжить импорт").performClick()
@@ -91,6 +92,28 @@ class DesktopBackupScreenTest {
     }
 
     @Test
+    fun `private gfVPN sources require a separate explicit choice in both operations`() = runComposeUiTest {
+        var exported: Set<BackupCategory>? = null
+        var imported: Set<BackupCategory>? = null
+        setContent {
+            OzeroDesktopTheme {
+                DesktopBackupScreen(message = null, busy = false, onExport = { exported = it }, onImport = { imported = it })
+            }
+        }
+        onNodeWithText("Экспортировать настройки").performScrollTo().performClick()
+        runOnIdle { assertEquals(BackupCategory.standard, exported) }
+        onNodeWithTag("backup-categories").performScrollTo().performClick()
+        onNodeWithTag("backup-GFVPN").performScrollTo().assertIsOff().performClick()
+        onNodeWithText("Применить").performClick()
+        onNodeWithText("Экспортировать настройки").performScrollTo().performClick()
+        runOnIdle { assertEquals(BackupCategory.entries.toSet(), exported) }
+        onNodeWithText("Импортировать настройки").performScrollTo().performClick()
+        onNodeWithTag("restore-GFVPN").performScrollTo().assertIsOff().performClick()
+        onNodeWithText("Продолжить импорт").performClick()
+        runOnIdle { assertEquals(BackupCategory.entries.toSet(), imported) }
+    }
+
+    @Test
     fun `category selection rejects empty export and cancellation preserves the applied set`() = runComposeUiTest {
         val exports = mutableListOf<Set<BackupCategory>>()
         setContent {
@@ -99,7 +122,7 @@ class DesktopBackupScreenTest {
             }
         }
         onNodeWithTag("backup-categories").performScrollTo().performClick()
-        BackupCategory.entries.forEach { onNodeWithTag("backup-${it.name}").performScrollTo().performClick() }
+        BackupCategory.standard.forEach { onNodeWithTag("backup-${it.name}").performScrollTo().performClick() }
         onNodeWithText("Применить").assertIsNotEnabled()
         onNodeWithTag("backup-BYEDPI").performScrollTo().performClick()
         onNodeWithText("Применить").assertIsEnabled().performClick()

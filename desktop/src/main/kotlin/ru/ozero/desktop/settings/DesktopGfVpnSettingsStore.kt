@@ -20,12 +20,37 @@ class DesktopGfVpnSettingsStore(file: Path = DesktopPaths.current.gfVpn()) {
 
     @Synchronized
     fun load(): GfVpnV2Settings {
-        if (!Files.exists(settingsFile, LinkOption.NOFOLLOW_LINKS)) return GfVpnV2Settings()
-        requireReadable()
-        return try {
-            decode(JSONObject(Files.readString(settingsFile)))
+        return savedSettings() ?: GfVpnV2Settings()
+    }
+
+    @Synchronized
+    internal fun savedSettings(strictBackup: Boolean = false): GfVpnV2Settings? = snapshot()?.let { bytes ->
+        try {
+            val json = JSONObject(bytes.decodeToString(throwOnInvalidSequence = true))
+            if (strictBackup) decodeBackup(json) else decode(json)
         } catch (failure: org.json.JSONException) {
             throw IOException("Файл настроек gfVPN повреждён", failure)
+        } finally {
+            bytes.fill(0)
+        }
+    }
+
+    @Synchronized
+    internal fun snapshot(): ByteArray? {
+        if (!Files.exists(settingsFile, LinkOption.NOFOLLOW_LINKS)) return null
+        requireReadable()
+        val bytes = Files.newInputStream(settingsFile, LinkOption.NOFOLLOW_LINKS).use { it.readNBytes(MAX_FILE_BYTES + 1) }
+        if (bytes.size > MAX_FILE_BYTES) throw IOException("Файл настроек gfVPN слишком большой")
+        return bytes
+    }
+
+    @Synchronized
+    internal fun restoreSnapshot(content: ByteArray?) {
+        if (content != null) {
+            writePrivate(content)
+        } else if (Files.exists(settingsFile, LinkOption.NOFOLLOW_LINKS)) {
+            requireReadable()
+            Files.delete(settingsFile)
         }
     }
 
@@ -41,6 +66,14 @@ class DesktopGfVpnSettingsStore(file: Path = DesktopPaths.current.gfVpn()) {
     @Synchronized
     fun save(settings: GfVpnV2Settings) {
         val content = encode(settings).toString().toByteArray(Charsets.UTF_8)
+        try {
+            writePrivate(content)
+        } finally {
+            content.fill(0)
+        }
+    }
+
+    private fun writePrivate(content: ByteArray) {
         if (content.size > MAX_FILE_BYTES) throw IOException("Настройки gfVPN слишком большие")
         Files.createDirectories(directory)
         val posix = "posix" in directory.fileSystem.supportedFileAttributeViews()
@@ -84,6 +117,31 @@ class DesktopGfVpnSettingsStore(file: Path = DesktopPaths.current.gfVpn()) {
                     },
                 ),
             )
+
+        /** An archive is portable input: reject invalid shapes instead of optString coercion or dropping data. */
+        internal fun decodeBackup(json: JSONObject): GfVpnV2Settings {
+            val fields = setOf("version", "manualLinks", "subscriptionUrls", "backendSpec", "backendApiKey",
+                "selection", "lastRefreshMs", "cachedLinks")
+            val strings = listOf("manualLinks", "backendSpec", "backendApiKey", "selection")
+            val urls = json.optJSONArray("subscriptionUrls")
+            val links = json.optJSONArray("cachedLinks")
+            val timestamp = (json.opt("lastRefreshMs") as? Number)?.toString()?.toLongOrNull()
+            val valid = json.toString().toByteArray(Charsets.UTF_8).size <= MAX_FILE_BYTES &&
+                json.keys().asSequence().toSet() == fields &&
+                json.opt("version") == FORMAT_VERSION && timestamp != null && timestamp >= 0 &&
+                strings.all { json.opt(it) is String } && urls != null && links != null &&
+                (0 until urls.length()).all { urls.opt(it) is String } &&
+                (0 until links.length()).all { index ->
+                    val entry = links.optJSONObject(index) ?: return@all false
+                    entry.keys().asSequence().all { it in setOf("link", "source", "country") } &&
+                        entry.opt("link") is String && entry.opt("source") is String &&
+                        (!entry.has("country") || entry.opt("country") is String)
+                }
+            if (!valid) {
+                throw IOException("Некорректная секция gfVPN в резервной копии")
+            }
+            return decode(json)
+        }
 
         internal fun decode(json: JSONObject): GfVpnV2Settings {
             if (json.optInt("version", -1) != FORMAT_VERSION) {

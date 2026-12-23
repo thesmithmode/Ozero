@@ -60,8 +60,34 @@ internal class MainOfflineBackupTest : MainOrchestrationFixture() {
             awaitMessage("Зашифрованная резервная копия сохранена.")
         }
         val exportedCategories = DesktopBackupArchive.read(exported, password()).categories
-        assertEquals(BackupCategory.entries.toSet() - category, exportedCategories)
+        assertEquals(BackupCategory.standard - category, exportedCategories)
         assertEquals(damaged, Files.readString(path))
+    }
+
+    @Test
+    fun `private gfVPN export reads the persisted file at export and leaves previous archive intact on damage`() {
+        val path = DesktopPaths.current.gfVpn()
+        val store = ru.ozero.desktop.settings.DesktopGfVpnSettingsStore(path)
+        val atOpen = ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings(backendApiKey = "old-test-key")
+        val latest = atOpen.copy(backendApiKey = "new-test-key")
+        store.save(atOpen)
+        app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
+            store.save(latest)
+            click("Экспортировать настройки")
+            awaitMessage("Зашифрованная резервная копия сохранена.")
+            assertNull(DesktopBackupArchive.read(exported, password()).gfVpnSettings)
+            click(onNodeWithTag("backup-categories"))
+            click(onNodeWithTag("backup-GFVPN"))
+            click("Применить")
+            click("Экспортировать настройки")
+            awaitMessage("Зашифрованная резервная копия сохранена.")
+            assertEquals(latest, DesktopBackupArchive.read(exported, password()).gfVpnSettings)
+            Files.writeString(path, "{broken")
+            val prior = Files.readAllBytes(exported)
+            click("Экспортировать настройки")
+            awaitMessage("Не удалось прочитать настройки gfVPN, поэтому резервная копия не создана.")
+            org.junit.jupiter.api.Assertions.assertArrayEquals(prior, Files.readAllBytes(exported))
+        }
     }
 
     @Test

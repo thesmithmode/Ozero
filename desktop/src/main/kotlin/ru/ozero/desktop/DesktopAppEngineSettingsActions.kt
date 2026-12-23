@@ -273,7 +273,8 @@ internal val DesktopAppState.setMasqueAutoEnabled: (Boolean) -> Unit get() = { e
 
 internal val DesktopAppState.gfVpnNodes get() = gfVpnController.nodes(gfVpnSettings)
 
-internal val DesktopAppState.saveGfVpnSettings: (GfVpnV2Settings) -> Unit get() = { updated ->
+internal val DesktopAppState.saveGfVpnSettings: (GfVpnV2Settings) -> Unit get() = save@{ updated ->
+    if (desktopBackupRestoring) return@save
     gfVpnController.save(updated)
         .onSuccess {
             gfVpnSettings = it
@@ -284,7 +285,8 @@ internal val DesktopAppState.saveGfVpnSettings: (GfVpnV2Settings) -> Unit get() 
         .onFailure { gfVpnError = "Не удалось сохранить настройки gfVPN." }
 }
 
-internal val DesktopAppState.refreshGfVpn: () -> Unit get() = {
+internal val DesktopAppState.refreshGfVpn: () -> Unit get() = refresh@{
+    if (desktopBackupRestoring || gfVpnBusy) return@refresh
     val current = gfVpnSettings
     gfVpnBusy = true
     gfVpnError = null
@@ -311,7 +313,8 @@ internal val DesktopAppState.refreshGfVpn: () -> Unit get() = {
     }
 }
 
-internal val DesktopAppState.measureGfVpn: () -> Unit get() = {
+internal val DesktopAppState.measureGfVpn: () -> Unit get() = measure@{
+    if (desktopBackupRestoring || gfVpnBusy) return@measure
     val current = gfVpnSettings
     gfVpnBusy = true
     gfVpnMessage = "Проверка задержки…"

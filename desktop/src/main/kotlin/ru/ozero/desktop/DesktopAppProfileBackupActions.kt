@@ -274,7 +274,7 @@ private fun DesktopAppState.backupImportBlocked(
             byeDpiState, liveByeDpi, fptnSnapshot.state, liveFptn.state,
         ),
         operationPending = desktopBackupBusy ||
-            masqueBusy ||
+            gfVpnBusy || masqueBusy ||
             liveUrnetworkBlocked ||
             autoConnectPending ||
             (includeLive && autoConnectCoordinator.isClosing) ||
@@ -339,6 +339,11 @@ private fun DesktopAppState.readSelectedBackupSources(categories: Set<BackupCate
     }
     return data.copy(
         categories = categories,
+        gfVpnSettings = if (BackupCategory.GFVPN in categories) {
+            readBackupSource("настройки gfVPN") { gfVpnSettingsStore.savedSettings(strictBackup = true) }
+        } else {
+            null
+        },
         masqueProfileJson = masque?.profile?.exportJson(),
         masqueTransport = (masque?.transport ?: MasqueTransport.AUTO).name,
         byeDpiSettings = if (BackupCategory.BYEDPI in categories) {
@@ -388,7 +393,7 @@ internal val DesktopAppState.exportDesktopBackup get() = export@{ categories: Se
 }
 
 internal val DesktopAppState.importDesktopBackup get() = {
-    importDesktopBackupCategories(BackupCategory.entries.toSet())
+    importDesktopBackupCategories(BackupCategory.standard)
 }
 
 private fun DesktopAppState.canStartBackupImport(): Boolean {

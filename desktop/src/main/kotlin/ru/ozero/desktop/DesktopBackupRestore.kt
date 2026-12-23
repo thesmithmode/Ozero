@@ -29,10 +29,15 @@ internal class PreparedDesktopRestore(
     var loginNotice: String? = null
 
     fun message(requested: Set<BackupCategory>): String {
-        if (requested.size == BackupCategory.entries.size && backup.categories.containsAll(requested)) {
+        val missingGfVpn = BackupCategory.GFVPN in backup.categories && backup.gfVpnSettings == null
+        if (!missingGfVpn && (requested == BackupCategory.standard || requested.size == BackupCategory.entries.size) &&
+            backup.categories.containsAll(requested)
+        ) {
             return "Резервная копия восстановлена."
         }
-        val applied = BackupCategory.entries.filter { it in backup.categories }.joinToString { category ->
+        val applied = BackupCategory.entries.filter {
+            it in backup.categories && (it != BackupCategory.GFVPN || !missingGfVpn)
+        }.joinToString { category ->
             when {
                 category != BackupCategory.CORE || backup.containsSubscriptionSection -> category.label
                 backup.containsFptnTokenSection -> "Настройки, WARP, FPTN и sing-box"
@@ -40,11 +45,11 @@ internal class PreparedDesktopRestore(
             }
         }
         val absent = BackupCategory.entries.filter { it in requested && it !in backup.categories }
-        return if (absent.isEmpty()) {
-            "Восстановлено: $applied."
-        } else {
-            "Восстановлено: $applied. Нет в файле: ${absent.joinToString { it.label }}."
-        }
+        return buildList {
+            if (applied.isNotEmpty()) add("Восстановлено: $applied.")
+            if (missingGfVpn) add("В файле нет сохранённых настроек gfVPN; текущие настройки gfVPN не изменены.")
+            if (absent.isNotEmpty()) add("Нет в файле: ${absent.joinToString { it.label }}.")
+        }.joinToString(" ")
     }
 }
 
@@ -148,6 +153,11 @@ private fun DesktopAppState.persistDesktopRestore(
 ) {
     val backup = restored.backup
     DesktopBackupStoreTransaction.run {
+        backup.gfVpnSettings?.let { updated ->
+            replace(gfVpnSettingsStore::snapshot, gfVpnSettingsStore::restoreSnapshot) {
+                gfVpnSettingsStore.save(updated)
+            }
+        }
         if (BackupCategory.CORE in backup.categories) {
             backup.routingConfig?.let { routing ->
                 replace(routingPolicyStore::snapshot, routingPolicyStore::restoreSnapshot) {
@@ -251,6 +261,12 @@ private fun DesktopAppState.applyCoreRestore(restored: PreparedDesktopRestore) {
 
 internal fun DesktopAppState.applyDesktopRestore(restored: PreparedDesktopRestore) {
     val backup = restored.backup
+    backup.gfVpnSettings?.let { updated ->
+        gfVpnSettings = updated
+        gfVpnLatencies = emptyMap()
+        gfVpnError = null
+        gfVpnMessage = null
+    }
     if (BackupCategory.CORE in backup.categories) applyCoreRestore(restored)
     if (BackupCategory.MASQUE in backup.categories) {
         masqueSettings = restored.masque

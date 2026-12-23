@@ -5,6 +5,7 @@ import ru.ozero.shared.routingui.RoutingConfig
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
@@ -36,6 +37,12 @@ internal enum class BackupCategory(val label: String) {
     CORE("Настройки, WARP, FPTN, sing-box и подписки"),
     MASQUE("Профиль и транспорт WARP 2"),
     BYEDPI("Параметры и списки ByeDPI"),
+    GFVPN("gfVPN v2: серверы, подписки и ключ API");
+
+    companion object {
+        // The original three sections remain the default. Private gfVPN sources are explicitly opt-in.
+        val standard = setOf(CORE, MASQUE, BYEDPI)
+    }
 }
 
 internal data class DesktopBackupData(
@@ -47,11 +54,12 @@ internal data class DesktopBackupData(
     val fptnToken: String? = null,
     val subscriptionGroups: List<DesktopSubscriptionGroup> = emptyList(),
     val byeDpiSettings: DesktopByeDpiSettings = DesktopByeDpiSettings(),
-    val categories: Set<BackupCategory> = BackupCategory.entries.toSet(),
+    val categories: Set<BackupCategory> = BackupCategory.standard,
     val localSingboxProfileJson: String? = null,
     val containsFptnTokenSection: Boolean = true,
     val containsSubscriptionSection: Boolean = true,
     val routingConfig: RoutingConfig? = null,
+    val gfVpnSettings: GfVpnV2Settings? = null,
 ) {
     // Sanitize before validation and serialization, including credentials in unselected profiles.
     fun selectedData(): DesktopBackupData {
@@ -60,6 +68,7 @@ internal data class DesktopBackupData(
         val masque = BackupCategory.MASQUE in categories
         return copy(
             preferences = if (core) preferences else DesktopUserPreferences(),
+            gfVpnSettings = if (BackupCategory.GFVPN in categories) gfVpnSettings else null,
             routingConfig = if (core) routingConfig else null,
             warpProfiles = if (core) warpProfiles else emptyList(),
             singboxProfileJson = if (core) singboxProfileJson else null,
@@ -94,10 +103,11 @@ internal object DesktopBackupArchive {
         validatePassword(password)
         val selected = data.selectedData()
         val version = when {
+            BackupCategory.GFVPN in selected.categories -> GFVPN_VERSION
             selected.routingConfig != null -> ROUTING_VERSION
             selected.masqueProfileJson == null && selected.masqueTransport != MasqueTransport.AUTO.name ->
                 STANDALONE_TRANSPORT_VERSION
-            selected.categories.size == BackupCategory.entries.size -> LOCAL_PROFILE_VERSION
+            selected.categories == BackupCategory.standard -> LOCAL_PROFILE_VERSION
             else -> LOCAL_PROFILE_PARTIAL_VERSION
         }
         val plaintext = encode(selected, version)
@@ -266,8 +276,13 @@ internal object DesktopBackupArchive {
                 if (version >= LOCAL_PROFILE_PARTIAL_VERSION) {
                     put("categories", JSONArray(data.categories.map { it.name }))
                 }
-                if (version == ROUTING_VERSION) {
-                    put("routingPolicy", JSONObject(DesktopRoutingConfigJson.toJson(requireNotNull(data.routingConfig))))
+                if (version >= ROUTING_VERSION) {
+                    put("routingPolicy", data.routingConfig?.let { JSONObject(DesktopRoutingConfigJson.toJson(it)) } ?: JSONObject.NULL)
+                }
+                if (version == GFVPN_VERSION) {
+                    put("gfVpn", data.gfVpnSettings?.let {
+                        DesktopGfVpnSettingsStore.encode(it).also { encoded -> DesktopGfVpnSettingsStore.decodeBackup(encoded) }
+                    } ?: JSONObject.NULL)
                 }
                 if (version >= STANDALONE_TRANSPORT_VERSION) {
                     put("masqueTransport", MasqueTransport.valueOf(data.masqueTransport).name)
@@ -312,6 +327,8 @@ internal object DesktopBackupArchive {
             ROUTING_VERSION ->
                 BYEDPI_ROOT_FIELDS - "appMode" +
                     setOf("categories", "localSingboxProfile", "masqueTransport", "routingPolicy")
+            GFVPN_VERSION ->
+                BYEDPI_ROOT_FIELDS - "appMode" + setOf("categories", "localSingboxProfile", "masqueTransport", "routingPolicy", "gfVpn")
             STANDALONE_TRANSPORT_VERSION ->
                 BYEDPI_ROOT_FIELDS - "appMode" + setOf("categories", "localSingboxProfile", "masqueTransport")
             else -> emptySet()
@@ -511,7 +528,8 @@ internal object DesktopBackupArchive {
             val invalidTypes = requested.any { it !is String }
             val duplicateNames = requested.distinct().size != requested.size
             val unknownNames = requested.any { name ->
-                name != "MASTER_DNS" && BackupCategory.entries.none { it.name == name }
+                (name == BackupCategory.GFVPN.name && version != GFVPN_VERSION) ||
+                    (name != "MASTER_DNS" && BackupCategory.entries.none { it.name == name })
             }
             val invalidShape = invalidCount || invalidTypes || duplicateNames
             if (invalidShape || unknownNames) {
@@ -530,7 +548,17 @@ internal object DesktopBackupArchive {
             categories = categories,
             containsFptnTokenSection = root.has("fptnToken"),
             containsSubscriptionSection = root.has("subscriptionGroups"),
-            routingConfig = if (version == ROUTING_VERSION) {
+            gfVpnSettings = if (version == GFVPN_VERSION) {
+                if (BackupCategory.GFVPN !in categories) throw IOException("Missing gfVPN category")
+                when (val item = root.opt("gfVpn")) {
+                    JSONObject.NULL -> null
+                    is JSONObject -> DesktopGfVpnSettingsStore.decodeBackup(item)
+                    else -> throw IOException("Invalid gfVPN archive section")
+                }
+            } else {
+                null
+            },
+            routingConfig = if (version == ROUTING_VERSION || version == GFVPN_VERSION && !root.isNull("routingPolicy")) {
                 if (BackupCategory.CORE !in categories) throw IOException("Routing must belong to core settings")
                 val value = root.optJSONObject("routingPolicy") ?: throw IOException("Backup routing policy is invalid")
                 DesktopRoutingConfigJson.fromJson(value.toString())
@@ -560,7 +588,7 @@ internal object DesktopBackupArchive {
                 null
             },
             masqueProfileJson = masqueFields?.getString("profileJson"),
-            masqueTransport = if (version == ROUTING_VERSION) {
+            masqueTransport = if (version >= ROUTING_VERSION) {
                 val value = root.opt("masqueTransport") as? String
                     ?: throw IOException("Backup MASQUE transport is invalid")
                 when {
@@ -805,6 +833,7 @@ internal object DesktopBackupArchive {
     private const val LOCAL_PROFILE_PARTIAL_VERSION = 10
     private const val STANDALONE_TRANSPORT_VERSION = 11
     private const val ROUTING_VERSION = 12
+    private const val GFVPN_VERSION = 13
     private val SUPPORTED_FORMAT_VERSIONS =
         setOf(
             LEGACY_FORMAT_VERSION,
@@ -819,6 +848,7 @@ internal object DesktopBackupArchive {
             LOCAL_PROFILE_PARTIAL_VERSION,
             STANDALONE_TRANSPORT_VERSION,
             ROUTING_VERSION,
+            GFVPN_VERSION,
         )
     private const val SALT_BYTES = 16
     private const val NONCE_BYTES = 12

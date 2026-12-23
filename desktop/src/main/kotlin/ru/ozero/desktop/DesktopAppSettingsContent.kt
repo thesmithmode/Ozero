@@ -468,7 +468,7 @@ private fun DesktopAppState.AppSettingsGfVpn(modifier: Modifier) {
         runtimeSupported = gfVpnController.supported,
         error = gfVpnError ?: proxyConnectionSnapshot.errorMessage
             .takeIf { gfVpnSessionActive },
-        busy = gfVpnBusy,
+        busy = gfVpnBusy || desktopBackupRestoring,
         state = gfVpnConnectionState,
         operationPending = gfVpnOperationPending,
         actions = DesktopGfVpnActions(
