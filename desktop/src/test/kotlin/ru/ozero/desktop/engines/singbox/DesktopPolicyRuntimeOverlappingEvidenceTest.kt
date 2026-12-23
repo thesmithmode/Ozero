@@ -151,4 +151,32 @@ class DesktopPolicyRuntimeOverlappingEvidenceTest {
             assertFalse(events.contains("routes:close"))
         }
     }
+
+    @Test
+    fun `network changes while stopped cannot carry proof into a replacement session`() {
+        runtime().use { runtime ->
+            runtime.networkChanged()
+            val previous = runtime.start { "first" }
+            runtime.networkChanged()
+            val oldProbe = Job()
+            assertTrue(runtime.recheck(previous, oldProbe))
+            assertTrue(runtime.disconnectSession(previous).get(5, TimeUnit.SECONDS))
+            assertTrue(oldProbe.isCancelled)
+
+            runtime.networkChanged()
+            val current = runtime.start { "first" }
+            runtime.completeRecheck(previous, oldProbe, verified)
+            runtime.completeRecheck(current, oldProbe, verified)
+            assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
+
+            runtime.networkChanged()
+            runtime.completeRecheck(current, oldProbe, verified)
+            assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+            val fresh = Job()
+            assertTrue(runtime.recheck(current, fresh))
+            runtime.completeRecheck(current, fresh, verified)
+            fresh.complete()
+            assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
+        }
+    }
 }
