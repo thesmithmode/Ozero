@@ -1677,6 +1677,17 @@ internal class LinuxHelperLeaseRecoveryRegistry {
     }
 }
 
+/** A broker session resolves its private log path once, even when both callbacks write concurrently. */
+internal class LinuxHelperBrokerLog(createStore: () -> DesktopLogStore = { DesktopLogStore() }) {
+    private val store by lazy(createStore)
+
+    fun failure(message: String, cause: Throwable) =
+        DesktopConnectionDiagnostics.recordFailure(store, "Linux helper broker", message, cause)
+
+    fun engine(level: DesktopLogStore.Level, component: String, message: String) =
+        store.append(level, component, message)
+}
+
 internal object LinuxHelperSessionBroker {
     private const val PKEXEC = "/usr/bin/pkexec"
     private const val HELPER = "/usr/libexec/ozero/ozero-net-helper"
@@ -1789,18 +1800,10 @@ internal object LinuxHelperSessionBroker {
         defaultRequestTimeoutMillis: Long = 120_000,
         shutdownTimeoutMillis: Long = 60_000,
         processLauncher: (List<String>) -> Process = { command -> ProcessBuilder(command).start() },
-        diagnosticLogger: (String, Throwable) -> Unit = { message, failure ->
-            DesktopConnectionDiagnostics.recordFailure(
-                DesktopLogStore(),
-                "Linux helper broker",
-                message,
-                failure,
-            )
-        },
-        engineLogLogger: (DesktopLogStore.Level, String, String) -> Unit = { level, component, message ->
-            DesktopLogStore().append(level, component, message)
-        },
+        diagnosticLogger: ((String, Throwable) -> Unit)? = null,
+        engineLogLogger: ((DesktopLogStore.Level, String, String) -> Unit)? = null,
     ): LinuxHelperSessionBrokerClient {
+        val defaultLogs = LinuxHelperBrokerLog()
         lateinit var created: LinuxHelperSessionBrokerClient
         created = LinuxHelperSessionBrokerClient(
             launchBroker = {
@@ -1832,8 +1835,8 @@ internal object LinuxHelperSessionBroker {
             startupTimeoutMillis = startupTimeoutMillis,
             defaultRequestTimeoutMillis = defaultRequestTimeoutMillis,
             shutdownTimeoutMillis = shutdownTimeoutMillis,
-            diagnosticLogger = diagnosticLogger,
-            engineLogLogger = engineLogLogger,
+            diagnosticLogger = diagnosticLogger ?: defaultLogs::failure,
+            engineLogLogger = engineLogLogger ?: defaultLogs::engine,
             recoverOrphanedLease = { leaseId, timeoutMillis ->
                 discardClient(created)
                 stopOrphanedLease(leaseId, timeoutMillis)

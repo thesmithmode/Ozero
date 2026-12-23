@@ -18,9 +18,29 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
 
 class LinuxHelperSessionBrokerLaunchBoundaryTest {
+    @Test
+    fun `engine messages and broker errors share one lazy private log store`(@TempDir directory: Path) {
+        val path = directory.resolve("logs/desktop.log")
+        var stores = 0
+        val logs = LinuxHelperBrokerLog {
+            stores++
+            DesktopLogStore(path)
+        }
+        assertEquals(0, stores)
+        logs.engine(DesktopLogStore.Level.WARN, "Engine", "worker restarted")
+        logs.failure("shutdown incomplete", IOException("fixture"))
+        logs.engine(DesktopLogStore.Level.WARN, "Engine", "worker stopped")
+        assertEquals(1, stores)
+        val lines = DesktopLogStore(path).readRecent()
+        assertTrue(lines.any { "worker restarted" in it })
+        assertTrue(lines.any { "shutdown incomplete" in it })
+        assertTrue(lines.any { "worker stopped" in it })
+    }
+
     @Test
     fun `cancellation inside launch destroys the arriving helper without writing a request`() {
         val process = FakeBrokerProcess(stayAliveOnClose = true)
