@@ -24,6 +24,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroupSources
+import kotlin.coroutines.cancellation.CancellationException
 
 data class RoutingRulePreviewLabels(
     val title: String = "Проверить правило",
@@ -71,6 +72,10 @@ fun RoutingRulePreviewCard(
                                         RoutingRulePreview.check(config, query, matchRuleSets),
                                     )
                                 }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                result = "Не удалось проверить правило. Повторите попытку."
                             } finally {
                                 busy = false
                             }

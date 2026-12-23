@@ -682,6 +682,27 @@ class SingboxSubscriptionSettingsScreenTest {
     }
 
     @Test
+    fun `subscription editing cannot overwrite a replaced or removed source`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val source = group("one", "Personal", 0)
+        val initial = Model(snapshot = stopped, subscriptions = listOf(source))
+        val update = render(initial, events)
+        click("Изменить")
+        onNodeWithText("Сохранить подписку").assertIsEnabled()
+        update(initial.copy(subscriptions = listOf(source.copy(url = "https://changed.example/sub"))))
+        onNodeWithText("Сохранить подписку").assertIsNotEnabled()
+        onNodeWithText("Подписка изменилась или удалена. Отмените изменение и откройте источник заново.")
+            .assertExists()
+        update(initial.copy(subscriptions = emptyList()))
+        onNodeWithText("Сохранить подписку").assertIsNotEnabled()
+        update(initial.copy(subscriptions = listOf(source.copy(lastUpdated = 42))))
+        onNodeWithText("Сохранить подписку").assertIsEnabled()
+        click("Отменить изменение")
+        onNodeWithText("Добавить подписку").assertIsNotEnabled()
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
     fun `selecting primary profile unlocks only other chain entries and busy states freeze it`() = runComposeUiTest {
         val events = mutableListOf<String>()
         val profiles = listOf("Alpha", "Beta", "Gamma").map { name ->

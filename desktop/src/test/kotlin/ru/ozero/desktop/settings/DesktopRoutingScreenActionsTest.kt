@@ -459,6 +459,26 @@ class DesktopRoutingScreenActionsTest {
     }
 
     @Test
+    fun `rejected removal keeps the open group editor`() = runComposeUiTest {
+        val sources = RoutingGroupSources(domainSuffixes = listOf("example.org"))
+        val legacy = RoutingGroup("legacy", "Legacy", true, RoutingGroupAction.Direct, sources)
+        val other = RoutingGroup("other", "Other", true, RoutingGroupAction.Block, sources)
+        store().saveConfig(RoutingConfig(groups = listOf(legacy, other), finalAction = RoutingGroupAction.Auto))
+        val state = DesktopRoutingEditorState(store(), "Windows 11")
+        show(state)
+        inside(DesktopRoutingScreenTags.GROUP + other.id, "Изменить").performScrollTo().performClick()
+        inside(DesktopRoutingScreenTags.GROUP + other.id, "Удалить").performScrollTo().performClick()
+        waitForIdle()
+        onNodeWithTag(DesktopRoutingScreenTags.EDITOR).assertExists()
+        assertEquals(listOf(legacy, other), state.config.groups)
+        inside(DesktopRoutingScreenTags.GROUP + legacy.id, "Удалить").performScrollTo().performClick()
+        inside(DesktopRoutingScreenTags.GROUP + other.id, "Удалить").performScrollTo().performClick()
+        waitForIdle()
+        onNodeWithTag(DesktopRoutingScreenTags.EDITOR).assertDoesNotExist()
+        assertTrue(state.config.groups.isEmpty())
+    }
+
+    @Test
     fun `Windows editor retains a rejected legacy direct route until corrected`() = runComposeUiTest {
         val group = RoutingGroup(
             "legacy", "Legacy", true, RoutingGroupAction.Direct,

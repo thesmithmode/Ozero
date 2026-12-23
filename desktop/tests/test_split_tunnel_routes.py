@@ -49,8 +49,9 @@ class SplitTunnelRouteTest(unittest.TestCase):
         self.assertEqual(validated["interfaceName"], "ozero123456789")
         self.assertEqual(validated["pid"], 4242)
 
-    def test_restore_handed_off_vpn_only_when_its_interface_is_still_available(self):
+    def test_restore_handed_off_vpn_verifies_uuid_even_when_device_name_changes(self):
         connection_uuid = "12345678-1234-4234-8234-123456789abc"
+        active = [(connection_uuid, "vpn", "karing1")]
         state = {
             "handoffConnections": [
                 {"uuid": connection_uuid, "type": "vpn", "device": "karing0"},
@@ -58,9 +59,10 @@ class SplitTunnelRouteTest(unittest.TestCase):
         }
         with (
             mock.patch.object(helper.os.path, "exists", return_value=False),
-            mock.patch.object(helper, "active_network_manager_vpns", side_effect=[[], [(connection_uuid, "vpn", "karing0")]]),
-            mock.patch.object(helper, "describe_tunnel_device", return_value=("main", "karing0", None)) as describe,
-            mock.patch.object(helper, "network_manager_vpn_by_address", return_value=(connection_uuid, "vpn", "karing0")),
+            mock.patch.object(helper, "active_network_manager_vpns", side_effect=[[], active]),
+            mock.patch.object(
+                helper, "network_manager_vpn_by_address", return_value=(connection_uuid, "vpn", "karing1")
+            ) as resolve,
             mock.patch.object(helper.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"", b"")) as run,
             mock.patch.object(helper, "write_state"),
         ):
@@ -77,8 +79,60 @@ class SplitTunnelRouteTest(unittest.TestCase):
             env=helper.SAFE_ENVIRONMENT,
             shell=False,
         )
-        describe.assert_called_once_with("main", "karing0")
+        resolve.assert_called_once_with(None, active, connection_uuid)
         self.assertEqual([], state["handoffConnections"])
+
+    def test_restore_handed_off_vpn_keeps_journal_when_device_cannot_be_verified(self):
+        connection_uuid = "12345678-1234-4234-8234-123456789abc"
+        active = [(connection_uuid, "vpn", "karing1")]
+        for already_active in (False, True):
+            with self.subTest(already_active=already_active):
+                connection = {"uuid": connection_uuid, "type": "vpn", "device": "karing0"}
+                state = {"handoffConnections": [connection]}
+                snapshots = [active] if already_active else [[], active]
+                with (
+                    mock.patch.object(helper.os.path, "exists", return_value=False),
+                    mock.patch.object(helper, "active_network_manager_vpns", side_effect=snapshots),
+                    mock.patch.object(helper, "network_manager_vpn_by_address", return_value=None) as resolve,
+                    mock.patch.object(
+                        helper.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"", b"")
+                    ) as run,
+                    mock.patch.object(helper, "write_state") as write,
+                ):
+                    with self.assertRaisesRegex(helper.HelperError, "device could not be verified"):
+                        helper.restore_network_manager_vpns(state)
+
+                resolve.assert_called_once_with(None, active, connection_uuid)
+                self.assertEqual(run.call_count, 0 if already_active else 1)
+                self.assertEqual(state["handoffConnections"], [connection])
+                write.assert_not_called()
+
+    def test_restore_handed_off_vpn_rejects_changed_identity_after_activation(self):
+        connection_uuid = "12345678-1234-4234-8234-123456789abc"
+        connection = {"uuid": connection_uuid, "type": "vpn", "device": "karing0"}
+        for active in (
+            [],
+            [(connection_uuid, "wireguard", "karing0")],
+            [(connection_uuid, "vpn", "karing0"), (connection_uuid, "vpn", "karing1")],
+        ):
+            with self.subTest(active=active):
+                state = {"handoffConnections": [connection]}
+                with (
+                    mock.patch.object(helper.os.path, "exists", return_value=False),
+                    mock.patch.object(helper, "active_network_manager_vpns", side_effect=[[], active]),
+                    mock.patch.object(
+                        helper.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"", b"")
+                    ) as run,
+                    mock.patch.object(helper, "network_manager_vpn_by_address") as resolve,
+                    mock.patch.object(helper, "write_state") as write,
+                ):
+                    with self.assertRaisesRegex(helper.HelperError, "was not restored"):
+                        helper.restore_network_manager_vpns(state)
+
+                run.assert_called_once()
+                resolve.assert_not_called()
+                write.assert_not_called()
+                self.assertEqual(state["handoffConnections"], [connection])
 
     def test_restore_handed_off_vpn_refuses_to_replace_another_active_profile(self):
         connection_uuid = "12345678-1234-4234-8234-123456789abc"

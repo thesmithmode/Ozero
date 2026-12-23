@@ -8,6 +8,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -128,6 +130,66 @@ class InstalledLinuxVpnSmokeWireTest {
                 assertArrayEquals(byteArrayOf(5, 0), exchange(server, bytes.copyOf(http.size)))
                 val failure = assertThrows(ExecutionException::class.java) { server.awaitRequests() }
                 assertTrue(failure.cause?.message.orEmpty().contains("issued an unexpected"))
+            }
+        }
+    }
+
+    @Test
+    fun `each address family must receive its own HTTP request`() {
+        val ipv6 = greeting + byteArrayOf(5, 1, 0, 4) + InetAddress.getByName("2001:db8::7").address +
+            byteArrayOf(0x46, 0xa0.toByte())
+        val ipv4 = http
+        for (frame in listOf(ipv4, ipv6)) {
+            ControlledSocksUpstream("203.0.113.7", 18_080, "marker", 1, "2001:db8::7").use { server ->
+                assertTrue(exchange(server, frame + headers.toByteArray()).decodeToString().endsWith("marker"))
+                assertArrayEquals(byteArrayOf(5, 0), exchange(server, frame))
+                val failure = assertThrows(ExecutionException::class.java) { server.awaitRequests() }
+                assertTrue(failure.cause?.message.orEmpty().contains("issued an unexpected HTTP request"))
+            }
+        }
+        ControlledSocksUpstream("203.0.113.7", 18_080, "marker", 1, "2001:db8::7").use { server ->
+            for (frame in listOf(ipv4, ipv6)) {
+                assertTrue(exchange(server, frame + headers.toByteArray()).decodeToString().endsWith("marker"))
+            }
+            val reply = exchange(server, dns + InstalledDnsProbe.query)
+            assertArrayEquals(InstalledDnsProbe.response, reply.copyOfRange(12, reply.size))
+            server.awaitRequests()
+        }
+    }
+
+    @Test
+    fun `reserved DNS cannot complete the smoke before its query is served`() {
+        val reserved = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val first = AtomicBoolean(true)
+        ControlledSocksUpstream("203.0.113.7", 18_080, "marker", 1) { stage ->
+            if (stage == "socks-connect-destination-verified" && first.compareAndSet(true, false)) {
+                reserved.countDown()
+                release.await(5, TimeUnit.SECONDS)
+            }
+        }.use { server ->
+            Socket(loopback, server.port).use { client ->
+                client.soTimeout = 5_000
+                client.getOutputStream().write(dns)
+                val completion = FutureTask<Unit> { server.awaitRequests() }
+                try {
+                    assertTrue(reserved.await(3, TimeUnit.SECONDS))
+                    assertTrue(exchange(server, http + headers.toByteArray()).decodeToString().endsWith("marker"))
+                    Thread(completion).apply {
+                        isDaemon = true
+                        start()
+                    }
+                    assertThrows(TimeoutException::class.java) { completion.get(200, TimeUnit.MILLISECONDS) }
+                } finally {
+                    release.countDown()
+                }
+                assertEquals(12, client.getInputStream().readNBytes(12).size)
+                client.getOutputStream().write(InstalledDnsProbe.query)
+                assertArrayEquals(
+                    InstalledDnsProbe.response,
+                    client.getInputStream().readNBytes(InstalledDnsProbe.response.size),
+                )
+                completion.get(3, TimeUnit.SECONDS)
             }
         }
     }

@@ -395,6 +395,9 @@ class InstalledLinuxVpnHandoverSmokeTest {
         assertThrows(IllegalArgumentException::class.java) {
             verifyInstalledHandoverIpv6Blocked(2) { throw IllegalArgumentException("Invalid request") }
         }
+        assertThrows(IllegalStateException::class.java) {
+            verifyInstalledHandoverIpv6Blocked(2) { readInstalledHttpMarker("H".byteInputStream()) }
+        }
     }
 
     @Test

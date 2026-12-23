@@ -28,8 +28,10 @@ internal class ControlledSocksUpstream(
     private val server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
     private val closedServer = AtomicBoolean(false)
     private val requests = CompletableFuture<Unit>()
-    private val httpRequestsRemaining = AtomicInteger(cycles * (if (ipv6Destination == null) 1 else 2))
+    private val httpRequestsRemaining = AtomicInteger(cycles)
+    private val ipv6RequestsRemaining = AtomicInteger(if (ipv6Destination == null) 0 else cycles)
     private val dnsRequestsRemaining = AtomicInteger(cycles)
+    private val responsesRemaining = AtomicInteger(cycles * (if (ipv6Destination == null) 2 else 3))
     private val activeClients = ConcurrentHashMap.newKeySet<Socket>()
     private val worker = Thread(::serveRequests, "ozero-installed-vpn-smoke-endpoint").apply {
         isDaemon = true
@@ -45,7 +47,11 @@ internal class ControlledSocksUpstream(
     private fun serveRequests() {
         try {
             server.soTimeout = 90_000
-            while (httpRequestsRemaining.get() > 0 || dnsRequestsRemaining.get() > 0) {
+            while (
+                httpRequestsRemaining.get() > 0 ||
+                ipv6RequestsRemaining.get() > 0 ||
+                dnsRequestsRemaining.get() > 0
+            ) {
                 val client = server.accept()
                 activeClients.add(client)
                 // HEV may open an idle SOCKS session before forwarding the first routed packet.
@@ -54,7 +60,6 @@ internal class ControlledSocksUpstream(
                     start()
                 }
             }
-            completeIfAllRequestsServed()
         } catch (failure: Throwable) {
             if (!closedServer.get()) requests.completeExceptionally(failure)
         }
@@ -114,16 +119,7 @@ internal class ControlledSocksUpstream(
                     "The installed VPN issued an unexpected DNS request"
                 }
             } else {
-                val httpDestinations = buildSet {
-                    add(destination)
-                    ipv6Destination?.let { add(it) }
-                }.map(::numericAddressBytes)
-                check(httpDestinations.any { hostBytes.contentEquals(it) } && port == destinationPort) {
-                    "The installed VPN routed an unexpected HTTP destination through the controlled upstream"
-                }
-                check(httpRequestsRemaining.getAndDecrement() > 0) {
-                    "The installed VPN issued an unexpected HTTP request"
-                }
+                reserveHttpRequest(hostBytes, port)
             }
             report("socks-connect-destination-verified")
             output.write(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 0))
@@ -155,7 +151,8 @@ internal class ControlledSocksUpstream(
                 output.flush()
                 report("http-response-sent")
             }
-            completeIfAllRequestsServed()
+            // A reserved request may still be waiting for its payload on another connection.
+            if (responsesRemaining.decrementAndGet() == 0) requests.complete(Unit)
         } catch (failure: Throwable) {
             val failureType = failure.javaClass.simpleName
                 .takeIf { it.matches(Regex("[A-Za-z0-9]{1,64}")) }
@@ -168,12 +165,21 @@ internal class ControlledSocksUpstream(
         }
     }
 
-    private fun completeIfAllRequestsServed() {
-        if (httpRequestsRemaining.get() == 0 && dnsRequestsRemaining.get() == 0) requests.complete(Unit)
-    }
-
     private fun report(stage: String) {
         runCatching { reportProgress(stage) }
+    }
+
+    private fun reserveHttpRequest(hostBytes: ByteArray, port: Int) {
+        val remaining = when {
+            hostBytes.contentEquals(numericAddressBytes(destination)) -> httpRequestsRemaining
+            ipv6Destination != null && hostBytes.contentEquals(numericAddressBytes(ipv6Destination)) ->
+                ipv6RequestsRemaining
+            else -> null
+        }
+        check(remaining != null && port == destinationPort) {
+            "The installed VPN routed an unexpected HTTP destination through the controlled upstream"
+        }
+        check(remaining.getAndDecrement() > 0) { "The installed VPN issued an unexpected HTTP request" }
     }
 
     override fun close() {

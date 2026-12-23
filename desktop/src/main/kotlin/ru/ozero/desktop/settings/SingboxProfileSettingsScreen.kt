@@ -287,7 +287,7 @@ private fun DesktopSingboxShareLinkImportSection(
 private class SubscriptionEditor {
     var name by mutableStateOf("")
     var url by mutableStateOf("")
-    var editingId by mutableStateOf<String?>(null)
+    var editingSource by mutableStateOf<DesktopSubscriptionGroup?>(null)
     var pendingRemoveId by mutableStateOf<String?>(null)
     var pendingInsecureRetry by mutableStateOf<DesktopSubscriptionGroup?>(null)
 }
@@ -417,6 +417,10 @@ private fun SubscriptionEditorFields(
 ) {
     val subscriptions = state.subscriptions
     val busyGroupId = state.refreshingSubscriptionId
+    val source = editor.editingSource
+    val sourceUnchanged = source == null || subscriptions.any {
+        it.id == source.id && it.name == source.name && it.url == source.url
+    }
     OutlinedTextField(
         value = editor.name,
         onValueChange = { editor.name = it.take(128) },
@@ -435,7 +439,7 @@ private fun SubscriptionEditorFields(
     )
     Button(
         onClick = {
-            val currentEditId = editor.editingId
+            val currentEditId = editor.editingSource?.id
             val committed = if (currentEditId == null) {
                 actions.onAddSubscription(editor.name.trim(), editor.url.trim())
             } else {
@@ -444,13 +448,16 @@ private fun SubscriptionEditorFields(
             if (committed) {
                 editor.name = ""
                 editor.url = ""
-                editor.editingId = null
+                editor.editingSource = null
             }
         },
-        enabled = enabled && editor.name.isNotBlank() && editor.url.isNotBlank(),
+        enabled = enabled && sourceUnchanged && editor.name.isNotBlank() && editor.url.isNotBlank(),
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-    ) { Text(if (editor.editingId == null) "Добавить подписку" else "Сохранить подписку") }
+    ) { Text(if (source == null) "Добавить подписку" else "Сохранить подписку") }
+    if (!sourceUnchanged) {
+        ProfileMessageCard("Подписка изменилась или удалена. Отмените изменение и откройте источник заново.")
+    }
     if (subscriptions.isNotEmpty()) {
         OutlinedButton(
             onClick = actions.onRefreshAllSubscriptions,
@@ -473,10 +480,10 @@ private fun SubscriptionEditorFields(
             )
         }
     }
-    if (editor.editingId != null) {
+    if (source != null) {
         TextButton(
             onClick = {
-                editor.editingId = null
+                editor.editingSource = null
                 editor.name = ""
                 editor.url = ""
             },
@@ -588,7 +595,7 @@ private fun SubscriptionControls(
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(
             onClick = {
-                editor.editingId = group.id
+                editor.editingSource = group
                 editor.name = group.name
                 editor.url = group.url
             },

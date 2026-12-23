@@ -76,6 +76,7 @@ import java.net.URI
 internal const val WARP_SELECTED_ENDPOINT_TEST_TAG = "warp-selected-endpoint-value"
 internal const val DESKTOP_WARP_RUNTIME_TITLE = "Работа WARP на компьютере"
 internal const val DESKTOP_WARP_SETTINGS_SCROLL_TEST_TAG = "desktop-warp-settings-scroll"
+private const val WARP_PROFILE_CHANGED = "Профиль изменился или удалён. Закройте окно и откройте профиль заново."
 
 internal data class WarpInfoLinkEnvironment(
     val canOpenLinks: Boolean,
@@ -156,14 +157,16 @@ internal fun WarpProfileSettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            val error = connectionSnapshot.errorMessage ?: importError
-            error?.takeIf { profiles.isNotEmpty() }?.let { message ->
-                Text(
-                    text = message,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
+            val errors = listOfNotNull(connectionSnapshot.errorMessage, importError).distinct()
+            if (profiles.isNotEmpty()) {
+                errors.forEach { message ->
+                    Text(
+                        text = message,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
             }
             WarpProfileList(
                 profiles = profiles,
@@ -176,7 +179,7 @@ internal fun WarpProfileSettingsScreen(
                 registrationTotal = registrationTotal,
                 actions = actions,
                 dialogs = dialogs,
-                error = error,
+                error = errors.joinToString("\n").takeIf { it.isNotEmpty() },
             )
             val showControls = profiles.isNotEmpty() || !noSession || connectionSnapshot.errorMessage != null
             if (showControls || !runtimeSupport.canConnect) {
@@ -337,12 +340,15 @@ private fun WarpProfileDialogContent(
             onDismissRequest = { dialogs.renameTarget = null },
             title = { Text("Переименовать профиль") },
             text = {
-                OutlinedTextField(
-                    value = dialogs.renameValue,
-                    onValueChange = { dialogs.renameValue = it.take(64) },
-                    singleLine = true,
-                    label = { Text("Название") },
-                )
+                Column {
+                    OutlinedTextField(
+                        value = dialogs.renameValue,
+                        onValueChange = { dialogs.renameValue = it.take(64) },
+                        singleLine = true,
+                        label = { Text("Название") },
+                    )
+                    if (target !in profiles) Text(WARP_PROFILE_CHANGED, color = MaterialTheme.colorScheme.error)
+                }
             },
             confirmButton = {
                 TextButton(
@@ -398,6 +404,14 @@ private fun WarpProfileDialogContent(
                             modifier = Modifier.padding(horizontal = 20.dp),
                         )
                     }
+                    if (profiles.none { it == dialogs.editTarget }) {
+                        Text(
+                            WARP_PROFILE_CHANGED,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(horizontal = 20.dp),
+                        )
+                    }
                     WarpDraftFields(draft) { dialogs.editDraft = it }
                 }
             }
@@ -408,7 +422,12 @@ private fun WarpProfileDialogContent(
         AlertDialog(
             onDismissRequest = { dialogs.deleteTarget = null },
             title = { Text("Удалить профиль?") },
-            text = { Text("«${target.name}» будет удалён из сохранённых профилей на этом устройстве.") },
+            text = {
+                Column {
+                    Text("«${target.name}» будет удалён из сохранённых профилей на этом устройстве.")
+                    if (target !in profiles) Text(WARP_PROFILE_CHANGED, color = MaterialTheme.colorScheme.error)
+                }
+            },
             confirmButton = {
                 TextButton(
                     enabled = canManageProfiles && target in profiles,

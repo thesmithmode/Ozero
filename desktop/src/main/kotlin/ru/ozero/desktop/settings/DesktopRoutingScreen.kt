@@ -190,7 +190,7 @@ internal fun DesktopRoutingScreen(
                     },
                     onRemove = {
                         state.remove(group.id)
-                        if (editing?.original?.id == group.id) {
+                        if (editing?.original?.id == group.id && state.config.groups.none { it.id == group.id }) {
                             editing = null
                             editingError = null
                         }

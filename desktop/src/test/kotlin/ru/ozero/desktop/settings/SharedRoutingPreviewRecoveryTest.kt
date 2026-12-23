@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -21,6 +22,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -125,15 +127,66 @@ class SharedRoutingPreviewRecoveryTest {
     }
 
     @Test
+    fun `preview failure can be retried without changing the domain`() = runComposeUiTest {
+        val attempts = AtomicInteger()
+        setContent {
+            OzeroDesktopTheme {
+                RoutingRulePreviewCard(
+                    config = RoutingConfig(),
+                    preview = { _, _ ->
+                        if (attempts.incrementAndGet() == 1) error("unavailable")
+                        "Проверка завершена"
+                    },
+                )
+            }
+        }
+        onNodeWithTag("routing_rule_preview_domain").performTextReplacement("example.org")
+        onNodeWithText("Проверить").performClick()
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithTag("routing_rule_preview_result").fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithText("Не удалось проверить правило. Повторите попытку.").assertExists()
+        onNodeWithText("Проверить").assertIsEnabled().performClick()
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithText("Проверка завершена").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(2, attempts.get())
+    }
+
+    @Test
+    fun `missing engine remains visible and cannot be selected again`() = runComposeUiTest {
+        var selected by mutableStateOf(RoutingGroupAction.engine("missing"))
+        setContent {
+            OzeroDesktopTheme {
+                Column {
+                    RoutingActionSelector(
+                        selected = selected,
+                        engines = listOf("warp"),
+                        directAllowed = true,
+                        label = ::defaultRoutingActionLabel,
+                        onSelect = { selected = it },
+                    )
+                }
+            }
+        }
+        onNodeWithText("Движок missing").assertIsSelected().assertIsNotEnabled()
+        onNodeWithText("Выбранный движок недоступен. Выберите доступное действие.").assertExists()
+        onNodeWithText("Движок warp").performClick().assertIsSelected()
+        onNodeWithText("Выбранный движок недоступен. Выберите доступное действие.").assertDoesNotExist()
+        assertEquals(RoutingGroupAction.engine("warp"), selected)
+    }
+
+    @Test
     fun `compact options and unknown dropdown selection respect disabled state`() = runComposeUiTest {
         var enabled by mutableStateOf(true)
         var choice by mutableStateOf("missing")
+        var choices by mutableStateOf(listOf("a" to "First", "b" to "Second"))
         var selected by mutableStateOf(false)
         setContent {
             OzeroDesktopTheme {
                 Column {
                     SettingsOptionCard("Compact", selected, enabled, { selected = true }, compact = true)
-                    SettingsDropdown("Choice", choice, listOf("a" to "First", "b" to "Second"), enabled) {
+                    SettingsDropdown("Choice", choice, choices, enabled) {
                         choice = it
                     }
                 }
@@ -141,9 +194,15 @@ class SharedRoutingPreviewRecoveryTest {
         }
         onNodeWithText("Compact").performClick().assertIsSelected()
         onNodeWithText("Choice").assertExists()
+        onNodeWithText("Выбор недоступен").performClick()
+        onNodeWithText("Second").assertExists()
         runOnIdle { enabled = false }
         onNodeWithText("Compact").assertIsNotEnabled()
         runOnIdle { enabled = true }
+        onNodeWithText("Second").assertDoesNotExist()
+        runOnIdle { choices = emptyList() }
+        onNodeWithText("Выбор недоступен").assertIsNotEnabled()
+        runOnIdle { choices = listOf("a" to "First", "b" to "Second") }
         assertEquals("missing", choice)
         runOnIdle { choice = "a" }
         onNodeWithText("First").performClick()

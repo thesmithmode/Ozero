@@ -16,6 +16,93 @@ import org.junit.jupiter.api.Test
 
 class UrnetworkDesktopConnectionRuntimeMatrixTest {
     @Test
+    fun `disconnect cancels startup and waits for it to settle before returning`() {
+        val entered = CountDownLatch(1)
+        val interrupted = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val next = FakeSession()
+        val starts = AtomicInteger()
+        val connection = connection {
+            if (starts.incrementAndGet() == 1) {
+                entered.countDown()
+                try {
+                    release.await()
+                    error("Startup released without cancellation")
+                } catch (_: InterruptedException) {
+                    interrupted.countDown()
+                    awaitIgnoringInterrupt(release)
+                    throw IllegalStateException("Startup cancelled")
+                }
+            }
+            next
+        }
+        val attempt = CompletableFuture.supplyAsync { connection.connect(true) }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val stopping = CompletableFuture.runAsync { connection.disconnect() }
+            assertTrue(interrupted.await(5, TimeUnit.SECONDS))
+            assertFalse(stopping.isDone)
+            release.countDown()
+            stopping.get(5, TimeUnit.SECONDS)
+            assertEquals(UrnetworkDesktopConnection.ConnectResult.CANCELLED, attempt.get(5, TimeUnit.SECONDS))
+            assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
+            assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect(true))
+        } finally {
+            release.countDown()
+            attempt.get(5, TimeUnit.SECONDS)
+            connection.stopAndClose()
+        }
+        assertEquals(1, next.closeCalls.get())
+    }
+
+    @Test
+    fun `reentrant disconnect requests cancellation without interrupting the startup thread`() {
+        val session = FakeSession()
+        lateinit var connection: UrnetworkDesktopConnection
+        connection = this.connection {
+            connection.disconnect()
+            assertFalse(Thread.currentThread().isInterrupted)
+            session
+        }
+        assertEquals(UrnetworkDesktopConnection.ConnectResult.CANCELLED, connection.connect(true))
+        assertEquals(1, session.closeCalls.get())
+        assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
+    }
+
+    @Test
+    fun `disconnect retries a failed cancellation cleanup before returning`() {
+        val entered = CountDownLatch(1)
+        val interrupted = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val session = FakeSession(closeFailureOnFirstAttempt = IllegalStateException("close failed"))
+        val connection = connection {
+            entered.countDown()
+            try {
+                release.await()
+            } catch (_: InterruptedException) {
+                interrupted.countDown()
+                awaitIgnoringInterrupt(release)
+            }
+            session
+        }
+        val attempt = CompletableFuture.supplyAsync { runCatching { connection.connect(true) } }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val stopping = CompletableFuture.runAsync { connection.disconnect() }
+            assertTrue(interrupted.await(5, TimeUnit.SECONDS))
+            assertFalse(stopping.isDone)
+            release.countDown()
+            stopping.get(5, TimeUnit.SECONDS)
+            assertTrue(attempt.get(5, TimeUnit.SECONDS).isFailure)
+            assertEquals(2, session.closeCalls.get())
+            assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
+            assertFalse(connection.snapshot().cleanupPending)
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
     fun `connect and cancel result matrix rejects transitions outside startup`() {
         val session = FakeSession()
         var starts = 0

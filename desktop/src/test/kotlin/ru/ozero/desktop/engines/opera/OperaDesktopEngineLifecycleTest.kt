@@ -191,6 +191,40 @@ class OperaDesktopEngineLifecycleTest {
     }
 
     @Test
+    fun `failed close is retried before restart and stale close leaves replacement running`() {
+        val first = FakeProcess()
+        val second = FakeProcess()
+        var launches = 0
+        var stops = 0
+        val runtime = OperaDesktopRuntime(
+            launch = { _, _ -> if (++launches == 1) first else second },
+            reserveEphemeralPort = { 43123 },
+            isSocks5Ready = { true },
+            nanoTime = { 0L },
+            sleep = { error("Unexpected wait") },
+            stopProcess = {
+                if (++stops == 1) error("stop temporarily failed")
+                it.destroy()
+            },
+            isWindows = { true },
+            isSupportedPlatform = { true },
+        )
+        val engine = engine(runtime)
+        val stale = engine.start("{}")
+        assertThrows(IllegalStateException::class.java) { stale.close() }
+        assertTrue(first.isAlive)
+
+        val replacement = engine.start("{}")
+        assertFalse(first.isAlive)
+        stale.close()
+        assertTrue(second.isAlive)
+        assertEquals(2, stops)
+        replacement.close()
+        assertFalse(second.isAlive)
+        assertTrue(Files.list(workingRoot()).use { it.findAny().isEmpty })
+    }
+
+    @Test
     fun `default command binds loopback and uses configured fastest selection without discovery file`() {
         val process = FakeProcess()
         var command: List<String>? = null

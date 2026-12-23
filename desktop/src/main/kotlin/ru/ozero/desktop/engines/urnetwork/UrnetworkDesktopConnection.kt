@@ -38,13 +38,16 @@ internal class UrnetworkDesktopConnection(
     @Volatile private var pendingStartupCleanup: AutoCloseable? = null
 
     @Volatile private var startupThread: Thread? = null
+    private var startupCompletion: CompletableFuture<Unit>? = null
 
     @Synchronized
     fun connect(termsAccepted: Boolean): ConnectResult {
+        val completion = CompletableFuture<Unit>()
         check(session == null && egressTarget == null && pendingStartupCleanup == null) {
             "URnetwork cleanup must complete before another start"
         }
         synchronized(startupLock) {
+            check(startupThread == null) { "URnetwork startup cleanup is still pending" }
             check(
                 state.compareAndSet(State.STOPPED, State.STARTING) ||
                     state.compareAndSet(State.FAILED, State.STARTING),
@@ -53,6 +56,7 @@ internal class UrnetworkDesktopConnection(
             }
             cancelConnectRequested = false
             startupThread = Thread.currentThread()
+            startupCompletion = completion
         }
         failureMessage = null
         diagnosticFailure = null
@@ -98,6 +102,7 @@ internal class UrnetworkDesktopConnection(
         } finally {
             synchronized(startupLock) {
                 if (startupThread === Thread.currentThread()) startupThread = null
+                completion.complete(Unit)
             }
         }
     }
@@ -120,14 +125,34 @@ internal class UrnetworkDesktopConnection(
         if (state.get() != State.STARTING) return@synchronized false
         if (!cancelConnectRequested) {
             cancelConnectRequested = true
-            startupThread?.interrupt()
+            startupThread?.takeUnless { it === Thread.currentThread() }?.interrupt()
         }
         true
     }
 
-    @Synchronized
     fun disconnect() {
-        if (startupThread != null && cancelConnect()) return
+        // connect() owns this monitor during startup. Request cancellation before waiting for it.
+        val cancelled = cancelStarting() ?: synchronized(this) {
+            cancelStarting().also { if (it == null) disconnectLocked() }
+        }
+        // A callback on the startup thread cannot wait for itself.
+        if (cancelled != null && cancelled.first !== Thread.currentThread()) {
+            cancelled.second.join()
+            synchronized(this) {
+                val sameStartup = synchronized(startupLock) { startupCompletion === cancelled.second }
+                if (sameStartup && state.get() == State.FAILED) disconnectLocked()
+            }
+        }
+    }
+
+    private fun cancelStarting(): Pair<Thread, CompletableFuture<Unit>>? =
+        synchronized(startupLock) {
+            val owner = startupThread
+            if (owner == null || !cancelConnect()) return@synchronized null
+            owner to checkNotNull(startupCompletion)
+        }
+
+    private fun disconnectLocked() {
         val active = session
         val egress = egressTarget
         if (active == null && egress == null && pendingStartupCleanup == null) {
@@ -185,11 +210,13 @@ internal class UrnetworkDesktopConnection(
     }
 
     fun prepareEgressTarget(termsAccepted: Boolean, ipv6Enabled: Boolean = true): UrnetworkDesktopEgressTarget {
+        val completion = CompletableFuture<Unit>()
         synchronized(this) {
             check(session == null && egressTarget == null && pendingStartupCleanup == null) {
                 "URnetwork full-tunnel session must stop before preparing an egress target"
             }
             synchronized(startupLock) {
+                check(startupThread == null) { "URnetwork startup cleanup is still pending" }
                 check(
                     state.compareAndSet(State.STOPPED, State.STARTING) ||
                         state.compareAndSet(State.FAILED, State.STARTING),
@@ -198,11 +225,26 @@ internal class UrnetworkDesktopConnection(
                 }
                 cancelConnectRequested = false
                 startupThread = Thread.currentThread()
+                startupCompletion = completion
             }
             verified = false
             failureMessage = null
             diagnosticFailure = null
         }
+        return try {
+            prepareTargetAfterAdmission(termsAccepted, ipv6Enabled)
+        } finally {
+            synchronized(startupLock) {
+                if (startupThread === Thread.currentThread()) startupThread = null
+                completion.complete(Unit)
+            }
+        }
+    }
+
+    private fun prepareTargetAfterAdmission(
+        termsAccepted: Boolean,
+        ipv6Enabled: Boolean,
+    ): UrnetworkDesktopEgressTarget {
         val target = try {
             prepareTarget(termsAccepted, ipv6Enabled)
         } catch (failure: Throwable) {
@@ -212,7 +254,6 @@ internal class UrnetworkDesktopConnection(
                 diagnosticFailure = failure.takeUnless { cancelled }
                 failureMessage = if (cancelled) null else failure.message ?: "URnetwork egress preparation failed"
                 state.set(if (pendingStartupCleanup == null) State.STOPPED else State.FAILED)
-                synchronized(startupLock) { startupThread = null }
             }
             throw failure
         }
@@ -220,7 +261,6 @@ internal class UrnetworkDesktopConnection(
             val cancelled = synchronized(startupLock) {
                 egressTarget = target
                 if (!cancelConnectRequested) state.set(State.STOPPED)
-                startupThread = null
                 cancelConnectRequested
             }
             if (!cancelled) return target

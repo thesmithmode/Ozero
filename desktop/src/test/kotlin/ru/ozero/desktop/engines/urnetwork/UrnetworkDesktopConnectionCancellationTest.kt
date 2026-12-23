@@ -51,11 +51,12 @@ class UrnetworkDesktopConnectionCancellationTest {
             val attempt = CompletableFuture.supplyAsync { connection.prepareEgressTarget(true) }
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             assertEquals(UrnetworkDesktopConnection.State.STARTING, connection.snapshot().state)
-            connection.disconnect()
-            assertTrue(interrupted.await(1, TimeUnit.SECONDS))
+            val stopping = CompletableFuture.runAsync { connection.disconnect() }
+            assertTrue(interrupted.await(5, TimeUnit.SECONDS))
+            assertFalse(stopping.isDone)
             assertFalse(connection.startupCleanupComplete())
-            assertFalse(connection.stopAndClose())
             release.countDown()
+            stopping.get(5, TimeUnit.SECONDS)
             assertTrue(runCatching { attempt.get(5, TimeUnit.SECONDS) }.isFailure)
             assertTrue(tunnelClosed)
             assertTrue(connection.startupCleanupComplete())

@@ -34,6 +34,23 @@ import java.net.URI
 @OptIn(ExperimentalTestApi::class)
 internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixture() {
     @Test
+    fun `import errors remain visible alongside runtime errors`() = runComposeUiTest {
+        val initial = State(
+            listOf(slot("home", "Home", ipv6 = false)),
+            "home",
+            stopped.copy(errorMessage = "Runtime failed"),
+            importError = "Import failed",
+        )
+        val update = render(initial, Calls())
+        onNodeWithText("Runtime failed").assertExists()
+        onNodeWithText("Import failed").assertExists()
+        update(initial.copy(profiles = emptyList()))
+        onNodeWithText("Runtime failed\nImport failed").assertExists()
+        update(initial.copy(importError = "Runtime failed"))
+        onAllNodesWithText("Runtime failed").assertCountEquals(1)
+    }
+
+    @Test
     fun `failed sessions must be cleaned up before editing or connecting again`() = runComposeUiTest {
         val calls = Calls()
         val profile = slot("home", "Home", ipv6 = false)
@@ -214,6 +231,7 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         onNodeWithText("Сохранить").assertIsNotEnabled()
         update(replaced)
         onNodeWithText("Сохранить").assertIsNotEnabled()
+        onNodeWithText("Профиль изменился или удалён. Закройте окно и откройте профиль заново.").assertExists()
         update(initial.copy(profiles = emptyList(), selected = null))
         onNodeWithText("Сохранить").assertIsNotEnabled()
         update(initial)
@@ -229,6 +247,7 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         deleteConfirmation.assertIsNotEnabled()
         update(replaced)
         deleteConfirmation.assertIsNotEnabled()
+        onNodeWithText("Профиль изменился или удалён. Закройте окно и откройте профиль заново.").assertExists()
         update(initial.copy(profiles = emptyList(), selected = null))
         deleteConfirmation.assertIsNotEnabled()
         update(initial)

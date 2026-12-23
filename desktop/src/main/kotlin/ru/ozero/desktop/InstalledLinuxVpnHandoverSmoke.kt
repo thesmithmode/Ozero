@@ -1,6 +1,5 @@
 package ru.ozero.desktop
 
-import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.nio.file.Path
@@ -398,13 +397,7 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
 
 internal fun verifyInstalledHandoverIpv6Blocked(routeExit: Int, request: () -> String) {
     check(routeExit != 0) { "IPv6 route remains available" }
-    val blocked = try {
-        request()
-        false
-    } catch (_: IOException) {
-        true
-    }
-    check(blocked) { "IPv6 traffic escaped the disabled tunnel" }
+    InstalledLinuxPolicyTunSmoke.requireUnavailable(request)
 }
 
 internal fun handoverStartDetail(result: DesktopEngineStartOutcome, engineInvoked: Boolean): String = when {

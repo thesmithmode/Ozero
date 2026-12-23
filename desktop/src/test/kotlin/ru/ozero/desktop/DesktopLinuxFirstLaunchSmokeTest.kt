@@ -9,11 +9,15 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.shared.routingui.RoutingPresets
 import ru.ozero.shared.routingui.RuleSetCatalog
 
+// The Russia preset uses Direct routing, which the Windows kill switch rejects.
+@EnabledOnOs(OS.LINUX)
 class DesktopLinuxFirstLaunchSmokeTest {
     @TempDir
     lateinit var root: Path
@@ -83,6 +87,49 @@ class DesktopLinuxFirstLaunchSmokeTest {
             }
         }
         assertEquals(2, calls)
+    }
+
+    @Test
+    fun `damaged ruleset must fail engine validation and temporary files are removed`() {
+        val bundled = packaged()
+        val cases = listOf(
+            Triple(0, "rule-set decode failed", false),
+            Triple(1, "unrelated failure", false),
+            Triple(1, "rule-set decode failed", true),
+        )
+        for ((status, message, accepted) in cases) {
+            val work = Files.createTempDirectory(root, "first-launch-")
+            var calls = 0
+            val result = runCatching {
+                DesktopLinuxFirstLaunchSmoke.withTemporaryProfile(work) {
+                    DesktopLinuxFirstLaunchSmoke.verify(work, bundled) { config, log ->
+                        calls++
+                        val definitions = JSONObject(Files.readString(config))
+                            .getJSONObject("route").getJSONArray("rule_set")
+                        val paths = (0 until definitions.length()).map {
+                            Path.of(definitions.getJSONObject(it).getString("path"))
+                        }
+                        if (calls == 1) {
+                            assertTrue(paths.all { it.startsWith(bundled) })
+                            Files.writeString(log, "")
+                            0
+                        } else {
+                            val damaged = paths.single { it.startsWith(work) }
+                            assertTrue(Files.readAllBytes(damaged).contentEquals(byteArrayOf(83, 82, 83, 0)))
+                            Files.writeString(log, message)
+                            status
+                        }
+                    }
+                }
+            }
+            assertEquals(accepted, result.isSuccess)
+            if (!accepted) {
+                assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("did not reject"))
+            }
+            assertEquals(2, calls)
+            assertFalse(Files.exists(work))
+            assertTrue(Files.list(bundled).use { paths -> paths.allMatch { Files.readString(it) == "SRSfixture" } })
+        }
     }
 
     @Test

@@ -52,14 +52,15 @@ internal fun SettingsDropdown(
     enabled: Boolean,
     onSelect: (String) -> Unit,
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    val canChoose = enabled && choices.isNotEmpty()
+    var expanded by remember(canChoose) { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(label, style = MaterialTheme.typography.titleSmall)
         Box {
-            OutlinedButton(onClick = { expanded = true }, enabled = enabled) {
-                Text(choices.firstOrNull { it.first == selected }?.second.orEmpty())
+            OutlinedButton(onClick = { expanded = true }, enabled = canChoose) {
+                Text(choices.firstOrNull { it.first == selected }?.second ?: "Выбор недоступен")
             }
-            DropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
+            DropdownMenu(expanded = expanded && canChoose, onDismissRequest = { expanded = false }) {
                 choices.forEach { (value, title) ->
                     DropdownMenuItem(
                         text = { Text(title) },
