@@ -50,6 +50,93 @@ class WindowsNetworkLeaseServiceRecoveryTest {
     }
 
     @Test
+    fun `retry after journal clear failure does not close an already released route`() {
+        val events = mutableListOf<String>()
+        var clearAttempts = 0
+        val service = WindowsNetworkLeaseService(
+            configurator = object : RouteConfigurator {
+                override fun activate(plan: RoutePlan) = AutoCloseable {
+                    check("close" !in events) { "route closed twice" }
+                    events += "close"
+                }
+            },
+            journal = object : WindowsNetworkLeaseJournal {
+                override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) = Unit
+                override fun markActive(leaseId: UUID) = Unit
+                override fun clear(leaseId: UUID) {
+                    clearAttempts++
+                    events += "clear-$clearAttempts"
+                    if (clearAttempts == 1) error("journal unavailable")
+                }
+            },
+        )
+        val leaseId = UUID.randomUUID()
+        service.start(caller, leaseId, plan)
+
+        assertThrows(IllegalStateException::class.java) { service.stop(caller, leaseId) }
+        service.stopForServiceShutdown()
+        service.stop(caller, leaseId)
+        assertEquals(listOf("close", "clear-1", "clear-2"), events)
+    }
+
+    @Test
+    fun `WARP cleanup resumes at failed route without removing tunnel twice`() {
+        val events = mutableListOf<String>()
+        var routeCloseAttempts = 0
+        var clearAttempts = 0
+        val service = WindowsNetworkLeaseService(
+            configurator = object : RouteConfigurator {
+                override fun activate(plan: RoutePlan) = AutoCloseable {
+                    routeCloseAttempts++
+                    events += "route-close-$routeCloseAttempts"
+                    if (routeCloseAttempts == 1) error("route cleanup pending")
+                }
+            },
+            journal = object : WindowsNetworkLeaseJournal {
+                override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) = Unit
+                override fun markActive(leaseId: UUID) = Unit
+                override fun clear(leaseId: UUID) {
+                    clearAttempts++
+                    events += "route-clear-$clearAttempts"
+                    if (clearAttempts == 1) error("journal unavailable")
+                }
+            },
+            warpJournal = object : WindowsWarpTunnelJournal {
+                override fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String) = Unit
+                override fun markWarpActive(leaseId: UUID) = Unit
+                override fun clearWarp(leaseId: UUID) {
+                    events += "warp-clear"
+                }
+                override fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend) = Unit
+            },
+            warpBackend = object : WindowsWarpTunnelBackend {
+                override fun validateAndBuildPlan(
+                    configIni: String,
+                    tunnelName: String,
+                    bypassLan: Boolean,
+                    egressOnly: Boolean,
+                ) = plan.copy(interfaceName = tunnelName, bypassLan = bypassLan, egressOnly = egressOnly)
+
+                override fun install(configIni: String, tunnelName: String) = AutoCloseable {
+                    check("warp-close" !in events) { "tunnel closed twice" }
+                    events += "warp-close"
+                }
+                override fun recover(tunnelName: String) = Unit
+            },
+        )
+        val leaseId = UUID.randomUUID()
+        service.startWarp(caller, leaseId, "profile", bypassLan = false, egressOnly = false)
+
+        assertThrows(IllegalStateException::class.java) { service.stop(caller, leaseId) }
+        assertThrows(IllegalStateException::class.java) { service.stopForServiceShutdown() }
+        service.stop(caller, leaseId)
+        assertEquals(
+            listOf("warp-close", "route-close-1", "route-close-2", "route-clear-1", "route-clear-2", "warp-clear"),
+            events,
+        )
+    }
+
+    @Test
     fun `failed active journal update retains route cleanup for a later stop retry`() {
         val events = mutableListOf<String>()
         var closeAttempts = 0

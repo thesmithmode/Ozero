@@ -173,7 +173,7 @@ internal class WindowsNetworkLeaseService(
         val id: UUID,
         val owner: WindowsPipeCaller,
         val plan: RoutePlan,
-        val resource: AutoCloseable,
+        var resource: AutoCloseable?,
         val warp: Boolean = false,
         val warpEgressOnly: Boolean = false,
         var networkJournaled: Boolean = true,
@@ -182,6 +182,11 @@ internal class WindowsNetworkLeaseService(
         val hevProcess: WindowsHevServiceProcess? = null,
         val flows: MutableMap<UUID, FlowLease> = mutableMapOf(),
     ) {
+        fun closeResource() {
+            resource?.close()
+            resource = null
+        }
+
         fun rollbackPolicyAttachment(
             attachmentId: UUID,
             plan: RoutePlan,
@@ -258,7 +263,7 @@ internal class WindowsNetworkLeaseService(
             if (retainedCleanup != null) {
                 current = Lease(leaseId, caller, plan, retainedCleanup)
                 try {
-                    retainedCleanup.close()
+                    checkNotNull(current).closeResource()
                     journal.clear(leaseId)
                     current = null
                 } catch (cleanupFailure: Throwable) {
@@ -276,7 +281,7 @@ internal class WindowsNetworkLeaseService(
                 val failedStartLease = Lease(leaseId, caller, plan, resource)
                 current = failedStartLease
                 try {
-                    resource.close()
+                    failedStartLease.closeResource()
                     journal.clear(leaseId)
                     current = null
                 } catch (cleanupFailure: Throwable) {
@@ -377,10 +382,7 @@ internal class WindowsNetworkLeaseService(
             report(WindowsWarpStartupStage.LEASE_PUBLISH_STARTED)
             val activeTunnel = checkNotNull(attempt.tunnel)
             val activeRoutes = attempt.routes
-            val resource = AutoCloseable {
-                activeTunnel.close()
-                activeRoutes?.close()
-            }
+            val resource = closeInOrder(activeTunnel, activeRoutes)
             current = Lease(
                 leaseId, caller, plan, resource,
                 warp = true,
@@ -561,10 +563,7 @@ internal class WindowsNetworkLeaseService(
                 request.leaseId,
                 caller,
                 request.routePlan,
-                AutoCloseable {
-                    activeProcess.close()
-                    activeRoutes.close()
-                },
+                closeInOrder(activeProcess, activeRoutes),
                 hevProcess = activeProcess,
             )
             process = null
@@ -594,10 +593,7 @@ internal class WindowsNetworkLeaseService(
                     request.leaseId,
                     caller,
                     request.routePlan,
-                    AutoCloseable {
-                        retainedProcess?.close()
-                        retainedRoutes?.close()
-                    },
+                    closeInOrder(retainedProcess, retainedRoutes),
                     hevProcess = retainedProcess,
                 )
                 failedProcess = null
@@ -640,10 +636,13 @@ internal class WindowsNetworkLeaseService(
         mutationInProgress = true
         try {
             closeFlowLeases(lease)
-            lease.resource.close()
+            lease.closeResource()
             val attachment = lease.policyAttachment
             attachment?.let { clearPolicyAttachment(lease, it) }
-            if (lease.networkJournaled && attachment == null) journal.clear(lease.id)
+            if (lease.networkJournaled && attachment == null) {
+                journal.clear(lease.id)
+                lease.networkJournaled = false
+            }
             if (lease.warp) checkNotNull(warpJournal).clearWarp(lease.id)
             current = null
         } finally {
@@ -693,10 +692,13 @@ internal class WindowsNetworkLeaseService(
         mutationInProgress = true
         try {
             closeFlowLeases(lease)
-            lease.resource.close()
+            lease.closeResource()
             val attachment = lease.policyAttachment
             attachment?.let { clearPolicyAttachment(lease, it) }
-            if (lease.networkJournaled && attachment == null) journal.clear(lease.id)
+            if (lease.networkJournaled && attachment == null) {
+                journal.clear(lease.id)
+                lease.networkJournaled = false
+            }
             if (lease.warp) checkNotNull(warpJournal).clearWarp(lease.id)
             current = null
         } finally {
@@ -794,6 +796,18 @@ internal class WindowsNetworkLeaseService(
         journal.clear(attachment.id)
         lease.policyAttachment = null
         lease.networkJournaled = false
+    }
+}
+
+/** Retain the next cleanup step when an earlier resource has already been released. */
+private fun closeInOrder(vararg resources: AutoCloseable?): AutoCloseable {
+    val pending = resources.filterNotNull()
+    var next = 0
+    return AutoCloseable {
+        while (next < pending.size) {
+            pending[next].close()
+            next++
+        }
     }
 }
 
