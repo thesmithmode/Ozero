@@ -31,7 +31,16 @@ if [[ "${OZERO_MINT_PRIVATE_DISPLAY:-}" == 1 ]]; then
 fi
 timeout --foreground --kill-after=5s 60s "${display_runner[@]}" bash -euo pipefail -c '
   echo "OZERO_MENU_STAGE=display-ready"
-  timeout -k 2s 15s gio launch "$1"
+  launch_pid=""
+  if [[ "${OZERO_MINT_PRIVATE_DISPLAY:-}" == 1 ]]; then
+    receipt="$(mktemp "$XDG_RUNTIME_DIR/ozero-gio-pid-XXXXXX")"
+    timeout -k 2s 15s /usr/bin/python3 -I -B /mnt/ozero-launch-entry.py "$1" "$2" "$receipt"
+    launch_pid="$(<"$receipt")"
+    [[ "$launch_pid" =~ ^[1-9][0-9]*$ ]]
+    printf "OZERO_MENU_GIO_LAUNCHED_PID=%s\n" "$launch_pid"
+  else
+    timeout -k 2s 15s gio launch "$1"
+  fi
   echo "OZERO_MENU_STAGE=launch-returned"
   expected="$(readlink -f "$2")"
   for attempt in $(seq 1 45); do
@@ -49,7 +58,11 @@ timeout --foreground --kill-after=5s 60s "${display_runner[@]}" bash -euo pipefa
       if [[ "$attempt" == 5 || "$attempt" == 30 ]]; then
         printf "OZERO_MENU_WINDOW window=%s pid=%s expected=%s actual=%s\n" "$window" "$pid" "$expected" "${actual:-unreadable}"
       fi
-      if [[ "$actual" == "$expected" ]]; then
+      # The unprivileged Mint test user cannot always read /proc/PID/exe. GIO supplies the PID from spawning the
+      # exact installed executable; require that PID on the fresh private X11 display.
+      # No extra privilege, unverified process name, or fallback to any visible window.
+      if [[ -n "$launch_pid" && "$pid" != "$launch_pid" ]]; then continue; fi
+      if [[ "$actual" == "$expected" || ( -z "$actual" && "$pid" == "$launch_pid" ) ]]; then
         # A mapped Swing window may still be blank if the installed renderer failed.
         # Capture only this fresh application window, never the desktop or other sessions.
         if ! timeout -k 2s 5s import -silent -window "$window" "PNG:$3"; then continue; fi
