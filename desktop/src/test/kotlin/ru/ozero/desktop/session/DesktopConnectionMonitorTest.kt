@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.settings.DesktopLogStore
@@ -195,6 +196,44 @@ class DesktopConnectionMonitorTest {
         assertEquals(exited, nextTick.snapshots.warp)
         assertTrue(nextTick.transition.events.isEmpty())
         collector.cancelAndJoin()
+    }
+
+    @Test
+    fun `a tick observes an engine failure even when state collectors have not run yet`() = runBlocking {
+        val singbox = MutableStateFlow(SingboxDesktopConnection.VersionedSnapshot(0, idle.singbox))
+        val fptn = MutableStateFlow(FptnDesktopConnection.VersionedSnapshot(0, idle.fptn))
+        val warp = MutableStateFlow(DesktopWarpConnection.VersionedSnapshot(0, idle.warp))
+        val store = DesktopTrafficStatsStore(directory.resolve("delayed-collectors.json"))
+        val monitor = DesktopConnectionMonitor(
+            read = { idle },
+            traffic = DesktopTrafficHistoryTracker(
+                store,
+                store.sessionRecorder(),
+                object : DesktopByeDpiTrafficSource {
+                    override val selectedEngineId: String? = null
+                    override val tunnelInterfaceName = "ozero"
+                },
+                linuxHost = false,
+            ),
+            io = Dispatchers.Unconfined,
+            singboxState = singbox,
+            fptnState = fptn,
+            warpState = warp,
+        )
+        val first = idle.singbox.copy(state = DesktopVpnController.State.FAILED, errorMessage = "singbox stopped")
+        val second = idle.fptn.copy(state = DesktopVpnController.State.FAILED, errorMessage = "fptn stopped")
+        val third = idle.warp.copy(state = DesktopWarpConnection.State.FAILED, errorMessage = "warp stopped")
+        singbox.value = SingboxDesktopConnection.VersionedSnapshot(1, first)
+        fptn.value = FptnDesktopConnection.VersionedSnapshot(1, second)
+        warp.value = DesktopWarpConnection.VersionedSnapshot(1, third)
+
+        val tick = monitor.tick()
+        assertEquals(first, tick.snapshots.singbox)
+        assertEquals(second, tick.snapshots.fptn)
+        assertEquals(third, tick.snapshots.warp)
+        assertEquals(tick.snapshots, monitor.snapshots.value)
+        assertTrue(tick.transition.events.isNotEmpty())
+        assertTrue(monitor.tick().transition.events.isEmpty())
     }
 
     @Test

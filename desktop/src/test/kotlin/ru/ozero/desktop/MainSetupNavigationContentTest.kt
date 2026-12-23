@@ -73,7 +73,7 @@ internal class MainSetupNavigationContentTest : MainAppContentFixture() {
             val title = "Заменить текущие настройки?"
             val back = onNodeWithContentDescription("Назад")
             click(backup)
-            click("Импортировать настройки из зашифрованной копии")
+            click("Импортировать настройки")
             onNodeWithText(title).assertExists()
             click("Отмена")
             click(back)
@@ -143,7 +143,12 @@ internal class MainSetupNavigationContentTest : MainAppContentFixture() {
             assertTrue(state.awaitingWarp)
             assertFalse(state.autoConnectStartupHandled)
             assertNull(state.autoStartError)
-            runOnIdle { state.warpRuntimeSupport = windowsWarpSupport(serviceAvailable = false) }
+            // The Windows broker finishes after the user leaves Home. A tab-scoped effect used
+            // to silently drop the login attempt until the user happened to return to Home.
+            runOnIdle {
+                state.navigationState.openTab(DesktopTab.Settings)
+                state.warpRuntimeSupport = windowsWarpSupport(serviceAvailable = false)
+            }
             settle()
             mainClock.advanceTimeBy(11_000)
             settle()
@@ -163,6 +168,25 @@ internal class MainSetupNavigationContentTest : MainAppContentFixture() {
             assertNull(state.autoStartError)
             assertFalse(state.autoConnectPending)
             assertNull(state.warpRegistrationJob)
+        }
+    }
+
+    @Test
+    fun `turning off autoconnect while the startup probe is pending cancels this login attempt`() {
+        DesktopPreferencesStore().save(DesktopUserPreferences(autoConnect = true, manualEngineId = "WARP"))
+        content(configure = {
+            warpRuntimeSupport = warpRuntimeSupport.copy(state = DesktopWarpRuntimeState.CHECKING)
+        }) { state ->
+            runOnIdle {
+                state.navigationState.openTab(DesktopTab.Settings)
+                state.userPreferences = state.userPreferences.copy(autoConnect = false)
+                state.warpRuntimeSupport = windowsWarpSupport(serviceAvailable = false)
+            }
+            settle()
+            mainClock.advanceTimeBy(11_000)
+            assertNull(state.autoStartError)
+            assertFalse(state.autoConnectPending)
+            assertFalse(state.autoConnectStartupHandled)
         }
     }
 }

@@ -21,11 +21,22 @@ import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopFptnSniSettings
 import ru.ozero.desktop.settings.DesktopMasqueSettings
 import ru.ozero.desktop.settings.FptnDesktopServerSelection
+import ru.ozero.desktop.settings.canSelectFptnServer
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.routing.RoutingConfigInspector
 
+private fun DesktopAppState.fptnTokenChangeAllowed(): Boolean {
+    val busy = listOf(fptnSnapshot, fptnConnection.snapshot()).any {
+        !canSelectFptnServer(it.state, it.operationPending)
+    }
+    val blocked = desktopBackupRestoring || busy
+    if (blocked) fptnImportError = "Дождитесь завершения операции и отключите FPTN перед заменой токена."
+    return !blocked
+}
+
 internal fun DesktopAppState.saveFptnTokenText(raw: String): Boolean {
+    if (!fptnTokenChangeAllowed()) return false
     if (raw.length > MAX_FPTN_TOKEN_BYTES || raw.toByteArray().size > MAX_FPTN_TOKEN_BYTES) {
         fptnImportError = "Токен слишком большой."
         return false
@@ -53,9 +64,11 @@ internal fun DesktopAppState.saveFptnTokenText(raw: String): Boolean {
     return fptnImportError == null
 }
 
-internal val DesktopAppState.importFptnToken: () -> Unit get() = {
+internal val DesktopAppState.importFptnToken: () -> Unit get() = import@{
+    if (!fptnTokenChangeAllowed()) return@import
     val file = ui.chooseFptnTokenFile()
     if (file != null) {
+        if (!fptnTokenChangeAllowed()) return@import
         try {
             require(file.length() <= MAX_FPTN_TOKEN_BYTES) { "Файл токена слишком большой." }
             val raw = file.inputStream().use { input ->
@@ -165,7 +178,7 @@ internal val DesktopAppState.disconnectByeDpi: () -> Unit get() = {
 }
 
 internal val DesktopAppState.registerMasqueProfile: () -> Unit get() = {
-    if (!masqueBusy) {
+    if (!masqueBusy && !desktopBackupRestoring) {
         masqueBusy = true
         masqueError = null
         coroutineScope.launch {
@@ -184,7 +197,8 @@ internal val DesktopAppState.registerMasqueProfile: () -> Unit get() = {
     }
 }
 
-internal val DesktopAppState.clearMasqueProfile: () -> Unit get() = {
+internal val DesktopAppState.clearMasqueProfile: () -> Unit get() = clear@{
+    if (desktopBackupRestoring) return@clear
     if (proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED &&
         !proxyConnectionSnapshot.operationPending &&
         !masqueBusy
@@ -193,8 +207,11 @@ internal val DesktopAppState.clearMasqueProfile: () -> Unit get() = {
         coroutineScope.launch {
             val cleared = masqueSettings.copy(profile = null)
             val result = withContext(Dispatchers.IO) { runCatching { masqueProfileStore.save(cleared) } }
-            result.onSuccess { masqueSettings = cleared }
-                .onFailure { masqueError = "Не удалось удалить MASQUE-профиль." }
+            result.onSuccess {
+                masqueSettings = cleared
+                masqueError = null
+            }
+            result.onFailure { masqueError = "Не удалось удалить MASQUE-профиль." }
             masqueBusy = false
         }
     } else {
@@ -203,10 +220,9 @@ internal val DesktopAppState.clearMasqueProfile: () -> Unit get() = {
 }
 
 internal val DesktopAppState.saveMasqueTransport: (MasqueTransport) -> Unit get() = { transport ->
-    if (!masqueBusy) {
-        val updated = masqueSettings.copy(transport = transport)
-        runCatching { masqueProfileStore.save(updated) }
-            .onSuccess {
+    if (!masqueBusy && !desktopBackupRestoring) {
+        runCatching { masqueProfileStore.updateTransport(transport) }
+            .onSuccess { updated ->
                 masqueSettings = updated
                 masqueError = null
             }

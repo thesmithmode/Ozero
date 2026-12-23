@@ -6,10 +6,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -164,16 +167,13 @@ fun SplitTunnelContent(
                 }
             }
         } else if (showSelectedModeDescription) {
-            Box(
+            Text(
+                text = selectedModeDescription ?: selectedMode?.description.orEmpty(),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 20.dp)
                     .testTag(SplitTunnelContentTags.MODE_DESCRIPTION),
-            ) {
-                Text(
-                    text = selectedModeDescription ?: selectedMode?.description.orEmpty(),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
-                )
-            }
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+            )
         }
         platformFields.forEach { field ->
             PlatformFieldCard(field, labels.unavailable, editable)
@@ -195,7 +195,7 @@ private fun SegmentedModes(
     onModeChange: (String) -> Unit,
 ) {
     SingleChoiceSegmentedButtonRow(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).height(IntrinsicSize.Min),
     ) {
         options.forEachIndexed { index, option ->
             SegmentedButton(
@@ -203,7 +203,7 @@ private fun SegmentedModes(
                 onClick = { onModeChange(option.id) },
                 enabled = editable && option.enabled,
                 shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
-                modifier = Modifier.testTag(SplitTunnelContentTags.MODE_SEGMENT_PREFIX + option.id),
+                modifier = Modifier.fillMaxHeight().testTag(SplitTunnelContentTags.MODE_SEGMENT_PREFIX + option.id),
             ) {
                 Text(option.label)
             }

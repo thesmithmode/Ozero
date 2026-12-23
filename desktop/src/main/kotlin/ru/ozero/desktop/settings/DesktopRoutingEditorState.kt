@@ -11,6 +11,7 @@ import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupActionKind
 import ru.ozero.shared.routingui.RoutingGroupOps
+import ru.ozero.shared.routingui.RoutingModelRules
 import ru.ozero.shared.routingui.RoutingPresets
 
 /**
@@ -59,19 +60,24 @@ internal class DesktopRoutingEditorState(
     /** Adds a disabled «Новая группа» (no placeholder rule, N-21) and returns it for editing. */
     fun add(): RoutingGroup? {
         var added: RoutingGroup? = null
-        commit { RoutingGroupOps.addGroup(config).also { added = it.second }.first }
-        return added
+        val saved = commit(keepDraftOnFailure = false) {
+            RoutingGroupOps.addGroup(config).also { added = it.second }.first
+        }
+        return added.takeIf { saved }
     }
 
-    fun newDraft(): DesktopRoutingGroupDraft = DesktopRoutingGroupDraft(RoutingGroupOps.addGroup(config).second)
+    val canAddGroup: Boolean get() = config.groups.size < RoutingModelRules.MAX_GROUPS
 
-    fun insert(group: RoutingGroup): Boolean = commit {
+    fun newDraft(): DesktopRoutingGroupDraft? =
+        if (canAddGroup) DesktopRoutingGroupDraft(RoutingGroupOps.addGroup(config).second) else null
+
+    fun insert(group: RoutingGroup): Boolean = commit(keepDraftOnFailure = false) {
         require(config.groups.none { it.id == group.id })
         DesktopRoutingConfigJson.validateGroup(group)
         config.copy(groups = config.groups + group)
     }
 
-    fun update(group: RoutingGroup): Boolean = commit {
+    fun update(group: RoutingGroup): Boolean = commit(keepDraftOnFailure = false) {
         DesktopRoutingConfigJson.validateGroup(group)
         RoutingGroupOps.update(config, group)
     }
@@ -105,20 +111,22 @@ internal class DesktopRoutingEditorState(
      * that cannot be written stays on screen and blocks connecting until a later save succeeds, so the
      * runtime never starts with rules other than the ones shown.
      */
-    private fun commit(change: () -> RoutingConfig): Boolean {
+    private fun commit(keepDraftOnFailure: Boolean = true, change: () -> RoutingConfig): Boolean {
         val next = runCatching { change().also(::checkPlatform) }.getOrElse {
             actionError = routingFailureMessage(it, INVALID_CHANGE)
             return false
         }
-        config = next
         return runCatching { store.saveConfig(next) }.fold(
             onSuccess = {
+                config = next
                 valid = true
                 actionError = null
                 blockingError = null
                 true
             },
             onFailure = {
+                // A group form already keeps its own draft. Advancing its original here would make retry stale.
+                if (keepDraftOnFailure) config = next
                 valid = false
                 actionError = null
                 blockingError = routingFailureMessage(it, SAVE_FAILED)

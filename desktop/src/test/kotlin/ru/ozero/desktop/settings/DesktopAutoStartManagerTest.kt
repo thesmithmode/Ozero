@@ -2,6 +2,7 @@ package ru.ozero.desktop.settings
 
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermission
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -10,6 +11,91 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class DesktopAutoStartManagerTest {
+    @Test
+    @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.LINUX)
+    fun `Linux enable repairs moved and disabled managed entries and leaves matching entries untouched`() =
+        withLauncher { root, launcher ->
+            val oldDirectory = Files.createDirectory(root.resolve("old % \$ \" \\ `"))
+            var current = Files.move(launcher, oldDirectory.resolve("Ozero"))
+            val manager = DesktopAutoStartManager("Linux", { current }, { root })
+            val entry = root.resolve("autostart/ozero.desktop")
+            manager.enable()
+            val original = Files.readString(entry)
+            current = Files.move(current, root.resolve("Ozero"))
+            assertFalse(manager.isRegisteredForCurrentLauncher())
+            manager.enable()
+            val moved = Files.readString(entry)
+            assertTrue(moved.contains("Exec=\"$current\""))
+            assertTrue(manager.isRegisteredForCurrentLauncher())
+            Files.setLastModifiedTime(entry, FileTime.fromMillis(1_000_000))
+            val modified = Files.getLastModifiedTime(entry)
+            manager.enable()
+            assertEquals(modified, Files.getLastModifiedTime(entry))
+            Files.writeString(entry, moved + "Hidden=true\n")
+            assertFalse(manager.isRegisteredForCurrentLauncher())
+            manager.enable()
+            assertEquals(moved, Files.readString(entry))
+            Files.writeString(entry, moved.replace("X-GNOME-Autostart-enabled=true", "X-GNOME-Autostart-enabled=false"))
+            assertFalse(manager.isRegisteredForCurrentLauncher())
+            manager.enable()
+            assertEquals(moved, Files.readString(entry))
+            assertFalse(original == moved)
+        }
+
+    @Test
+    fun `Windows enable replaces a stale command once`() = withLauncher { root, launcher ->
+        val registry = RecordingWindowsRunRegistry()
+        val manager = DesktopAutoStartManager("Windows", { launcher }, windowsRunRegistry = registry)
+        registry.values["Ozero VPN"] = "\"${root.resolve("old/Ozero.exe")}\""
+        registry.values["Other"] = "untouched"
+        assertFalse(manager.isRegisteredForCurrentLauncher())
+        manager.enable()
+        assertEquals("\"$launcher\"", registry.values["Ozero VPN"])
+        assertTrue(manager.isRegisteredForCurrentLauncher())
+        manager.enable()
+        assertEquals(1, registry.writes)
+        assertEquals("untouched", registry.values["Other"])
+    }
+
+    @Test
+    fun `custom login commands remain unchanged on enable`() = withLauncher { root, launcher ->
+        val registry = RecordingWindowsRunRegistry()
+        val custom = "\"$launcher\" --custom"
+        registry.values["Ozero VPN"] = custom
+        val windows = DesktopAutoStartManager("Windows", { launcher }, windowsRunRegistry = registry)
+        windows.enable()
+        assertEquals(custom, registry.values["Ozero VPN"])
+        assertEquals(0, registry.writes)
+
+        val linux = DesktopAutoStartManager("Linux", { launcher }, { root })
+        linux.enable()
+        val entry = root.resolve("autostart/ozero.desktop")
+        val modified = Files.readString(entry).replace("Exec=", "Exec=custom ")
+        Files.writeString(entry, modified)
+        linux.enable()
+        assertEquals(modified, Files.readString(entry))
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.LINUX)
+    fun `XDG commands with additional arguments or unescaped characters remain unchanged`() =
+        withLauncher { root, launcher ->
+            val manager = DesktopAutoStartManager("Linux", { launcher }, { root })
+            manager.enable()
+            val entry = root.resolve("autostart/ozero.desktop")
+            val original = Files.readString(entry)
+            for (command in listOf(
+                "\"/old/Ozero\" --argument",
+                "\"/old/Ozero\" \"/other/Ozero\"",
+                "\"/old/\$value/Ozero\"",
+            )) {
+                val custom = Regex("(?m)^Exec=.*$").replace(original) { "Exec=$command" }
+                Files.writeString(entry, custom)
+                manager.enable()
+                assertEquals(custom, Files.readString(entry))
+            }
+        }
+
     @Test
     fun `Linux autostart writes a managed XDG entry and removes only that entry`() = withLauncher { root, launcher ->
         val configHome = root.resolve("config")
@@ -64,6 +150,23 @@ class DesktopAutoStartManagerTest {
 
         assertThrows(java.io.IOException::class.java) { manager.enable() }
         assertEquals("[Desktop Entry]\nName=User entry\n", Files.readString(entry))
+    }
+
+    @Test
+    fun `mentioning the marker does not make a custom startup entry owned by Ozero`() = withLauncher { root, launcher ->
+        val directory = root.resolve("autostart")
+        Files.createDirectories(directory)
+        val entry = directory.resolve("ozero.desktop")
+        val marker = DesktopAutoStartManager.MANAGED_MARKER
+        val manager = DesktopAutoStartManager("Linux", { launcher }, { root })
+        for (custom in listOf("# $marker", "Comment=$marker", "${marker}ish", "[Desktop Action More]\n$marker")) {
+            val original = "[Desktop Entry]\nName=User entry\n$custom\n"
+            Files.writeString(entry, original)
+            assertFalse(manager.isEnabled())
+            assertThrows(java.io.IOException::class.java) { manager.enable() }
+            assertThrows(java.io.IOException::class.java) { manager.disable() }
+            assertEquals(original, Files.readString(entry))
+        }
     }
 
     @Test
@@ -158,12 +261,15 @@ class DesktopAutoStartManagerTest {
 
     private class RecordingWindowsRunRegistry : WindowsRunRegistry {
         val values = mutableMapOf<String, String>()
+        var writes = 0
         override fun put(name: String, command: String) {
             values[name] = command
+            writes++
         }
         override fun remove(name: String) {
             values.remove(name)
         }
         override fun contains(name: String): Boolean = name in values
+        override fun get(name: String): String? = values[name]
     }
 }

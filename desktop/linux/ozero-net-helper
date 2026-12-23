@@ -3198,10 +3198,17 @@ def resolved_status(arguments, optional=False, inspection=True):
                 and b"org.freedesktop.resolve1" in stderr and b"activat" in stderr
             ):
                 error = ResolverActivationTimeout
-            raise error(
-                f"{stage}: {command} exited with status "
-                f"{result.returncode} ({reason or 'resolver status unavailable'})"
-            )
+            if reason is None:
+                # A later successful status probe cannot explain a vanished failure.
+                # Preserve only a fixed category from this check, never its stdout/stderr.
+                detail = next((label for marker, label in (
+                    (b"no such device", "device-missing"), (b"no such file or directory", "path-missing"),
+                    (b"connection refused", "connection-refused"), (b"connection reset", "connection-reset"),
+                    (b"failed to get link data", "link-query"), (b"failed to get global data", "global-query"),
+                    (b"not connected", "not-connected"), (b"not supported", "unsupported"),
+                ) if marker in stderr), None)
+                reason = "resolver status unavailable" + (f": {detail}" if detail else "")
+            raise error(f"{stage}: {command} exited with status {result.returncode} ({reason})")
     return result
 
 

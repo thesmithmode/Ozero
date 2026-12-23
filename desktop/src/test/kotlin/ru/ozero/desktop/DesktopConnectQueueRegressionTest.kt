@@ -126,6 +126,28 @@ internal class DesktopConnectQueueRegressionTest : MainDesktopActionFixture() {
     }
 
     @Test
+    fun `unreadable WARP catalog cannot be treated as first use or overwritten by a normal profile update`() {
+        val file = DesktopPaths.current.warpProfiles()
+        Files.createDirectories(file.parent)
+        Files.writeString(file, "{incomplete catalog")
+        with(desktop) {
+            assertFalse(warpProfileStoreAvailable)
+            // Even when the runtime is offline, the corrupt catalog is reported before any runtime or network work.
+            for (handover in listOf(false, true)) {
+                assertEquals(
+                    DesktopEngineStartOutcome.Failed(true, WARP_CATALOG_RECOVERY),
+                    startDesktopEngineAttempt("WARP", handover).get(5, TimeUnit.SECONDS),
+                )
+                assertNull(warpFirstConnectCancellation.get())
+            }
+            assertFalse(saveWarpProfiles(listOf(localWarpSlot("Replacement"))))
+            assertTrue(warpProfiles.isEmpty())
+            assertEquals(WARP_CATALOG_RECOVERY, warpProfileError)
+            assertEquals("{incomplete catalog", Files.readString(file))
+        }
+    }
+
+    @Test
     fun `invalid routing releases WARP attempt ownership before runtime access`() {
         val file = DesktopPaths.current.routingPolicy()
         Files.createDirectories(file.parent)

@@ -4,6 +4,9 @@ import java.security.MessageDigest
 import org.gradle.api.tasks.testing.Test
 
 gradle.rootProject { root ->
+    // Gradle also applies --init-script to desktop/buildSrc, which compiles build logic only.
+    // Keep shard configuration and fresh execution mandatory for the real desktop build.
+    if (root.name == 'buildSrc' && root.projectDir.name == 'buildSrc') return
     def scripts = new File(root.projectDir.parentFile, 'scripts/coverage')
     def groups = new JsonSlurper().parse(new File(scripts, 'windows_shards.json'))
     def shard = System.getenv('WINDOWS_SHARD')

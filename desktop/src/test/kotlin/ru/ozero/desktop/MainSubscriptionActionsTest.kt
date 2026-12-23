@@ -21,7 +21,9 @@ internal class MainSubscriptionActionsTest : MainDesktopActionFixture() {
             subscriptionGroups = groups
             saveSingboxProfileSelection()
             refreshSubscription("missing", null)
-            editSubscription("missing", "new", second.url)
+            assertFalse(editSubscription("missing", "new", second.url))
+            assertEquals("Источник больше не доступен.", subscriptionError)
+            subscriptionError = null
             removeSubscription("missing")
             allowInsecureTlsRetry("missing")
             assertNull(refreshingSubscriptionId)
@@ -94,10 +96,61 @@ internal class MainSubscriptionActionsTest : MainDesktopActionFixture() {
                 assertNull(profile)
             }
             connectionSnapshot = idle
-            selectSubscriptionProfile(selected.copy(profileJson = "{}"))
+            val malformed = selected.copy(profileJson = "{}")
+            subscriptionGroups = listOf(first.copy(profiles = listOf(malformed)))
+            selectSubscriptionProfile(malformed)
             assertEquals("Этот сервер подписки не поддерживается desktop.", subscriptionError)
             assertNull(profile)
             assertFalse(Files.exists(DesktopPaths.current.preferences()))
+        }
+    }
+
+    @Test
+    fun `a removed selected endpoint cannot reconnect even if its preference cannot be cleared`() {
+        with(desktop) {
+            subscriptionGroups = groups
+            subscriptionStore.save(groups)
+            val removed = first.profiles.first()
+            selectSubscriptionProfile(removed)
+            assertEquals(removed.profileJson, resolveConfiguredSingbox().getOrThrow().sourceJson)
+            val before = preferencesStore.load()
+            blockWrites(DesktopPaths.current.preferences()) { removeSubscription(first.id) }
+            // Removing the first group compacts the remaining user order to zero.
+            val remaining = listOf(second.copy(userOrder = 0))
+            assertEquals(remaining, subscriptionGroups)
+            assertEquals(remaining, subscriptionStore.load())
+            assertEquals(before, preferencesStore.load())
+            assertNull(profile)
+            assertEquals(true, resolveConfiguredSingbox().isFailure)
+            selectSubscriptionProfile(removed)
+            assertEquals("Сервер подписки изменился или удалён. Выберите его заново.", subscriptionError)
+            assertNull(profile)
+            assertEquals(before, preferencesStore.load())
+            selectSubscriptionProfile(second.profiles.first())
+            assertNull(subscriptionError)
+            assertEquals(second.profiles.first().profileJson, resolveConfiguredSingbox().getOrThrow().sourceJson)
+        }
+    }
+
+    @Test
+    fun `a stale server row cannot change the selection during a refresh or restore`() {
+        with(desktop) {
+            subscriptionGroups = groups
+            val target = first.profiles.first()
+            refreshingSubscriptionId = first.id
+            selectSubscriptionProfile(target)
+            refreshingSubscriptionId = null
+            desktopBackupRestoring = true
+            selectSubscriptionProfile(target)
+            desktopBackupRestoring = false
+            subscriptionStoreAvailable = false
+            selectSubscriptionProfile(target)
+            assertNull(profile)
+            assertFalse(Files.exists(DesktopPaths.current.preferences()))
+            subscriptionStoreAvailable = true
+            selectSubscriptionProfile(target)
+            assertEquals(target.profileJson, profile?.sourceJson)
+            assertEquals(target.id, selectedSubscriptionProfileId)
         }
     }
 
@@ -126,6 +179,39 @@ internal class MainSubscriptionActionsTest : MainDesktopActionFixture() {
             removeSubscription(second.id)
             assertEquals(listOf(first), subscriptionStore.load())
             assertFalse(Files.exists(DesktopPaths.current.preferences()))
+        }
+    }
+
+    @Test
+    fun `a tunnel starting while the file picker is open cannot replace the selected profile`() {
+        with(desktop) {
+            val before = SingboxDesktopProfile.parse(first.profiles.first().profileJson)
+            val after = first.profiles.last()
+            profile = before
+            val file = home.resolve("candidate.json")
+            Files.writeString(file, after.profileJson)
+            val idle = proxyConnectionSnapshot
+            var picks = 0
+            ui = DesktopAppUiOverrides(
+                chooseSingboxProfileFile = {
+                    picks++
+                    proxyConnectionSnapshot = idle.copy(state = State.STARTING, operationPending = true)
+                    file.toFile()
+                },
+            )
+            importSingboxProfile()
+            assertSame(before, profile)
+            assertEquals(1, picks)
+            importSingboxProfile()
+            assertEquals(1, picks)
+            saveSingboxProfileSelection()
+            assertFalse(Files.exists(DesktopPaths.current.preferences()))
+            proxyConnectionSnapshot = idle
+            ui = DesktopAppUiOverrides(chooseSingboxProfileFile = { file.toFile() })
+            importSingboxProfile()
+            assertEquals(after.profileJson, profile?.sourceJson)
+            saveSingboxProfileSelection()
+            assertEquals(profileId, preferencesStore.load().selectedServerId)
         }
     }
 

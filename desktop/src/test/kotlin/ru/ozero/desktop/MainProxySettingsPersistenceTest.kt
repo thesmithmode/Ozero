@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import java.nio.file.Files
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -44,6 +45,26 @@ internal class MainProxySettingsPersistenceTest : MainDesktopActionFixture() {
     }
 
     @Test
+    fun `changing transport cannot erase a profile changed on disk or an unreadable profile`() {
+        with(desktop) {
+            assertNull(masqueSettings.profile)
+            val recovered = saveLocalMasqueProfile()
+            saveMasqueTransport(MasqueTransport.H3)
+            assertEquals(recovered.exportJson(), masqueSettings.profile?.exportJson())
+            assertEquals(recovered.exportJson(), masqueProfileStore.load().profile?.exportJson())
+            assertEquals(MasqueTransport.H3, masqueSettings.transport)
+            val path = DesktopPaths.current.masqueProfile()
+            val damaged = byteArrayOf(0x1f, 0, -1)
+            Files.write(path, damaged)
+            val previous = masqueSettings
+            saveMasqueTransport(MasqueTransport.H2)
+            assertEquals("Не удалось сохранить транспорт MASQUE.", masqueError)
+            assertEquals(previous, masqueSettings)
+            assertTrue(damaged.contentEquals(Files.readAllBytes(path)))
+        }
+    }
+
+    @Test
     fun `MASQUE clear failure keeps the registered profile until a successful retry`() {
         val profile = saveLocalMasqueProfile()
         with(desktop) {
@@ -57,6 +78,7 @@ internal class MainProxySettingsPersistenceTest : MainDesktopActionFixture() {
             assertEquals(profile.exportJson(), masqueProfileStore.load().profile?.exportJson())
             clearMasqueProfile()
             awaitUi { !masqueBusy }
+            assertNull(masqueError)
             assertNull(masqueSettings.profile)
             assertNull(masqueProfileStore.load().profile)
             assertEquals(MasqueTransport.H2, masqueProfileStore.load().transport)

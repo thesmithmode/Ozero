@@ -176,6 +176,40 @@ internal object DesktopVpnRoutes {
         return tables
     }
 
+    private val windowsDefaultCoverage = """
+        function Test-CompletePrefixes(${'$'}group, ${'$'}bits) {
+            # Adjacent sibling CIDRs fold into their parent. Only the empty prefix covers a family.
+            ${'$'}default = if (${'$'}bits -eq 32) { '0.0.0.0/0' } else { '::/0' }
+            if (${'$'}group.DestinationPrefix -contains ${'$'}default) { return ${'$'}true }
+            if (${'$'}group.Count -eq 1 -and !${'$'}group[0].DestinationPrefix.EndsWith('/0')) {
+                return ${'$'}false
+            }
+            ${'$'}seen = [System.Collections.Generic.HashSet[string]]::new()
+            foreach (${'$'}route in ${'$'}group) {
+                ${'$'}parts = ${'$'}route.DestinationPrefix -split '/', 2
+                ${'$'}length = 0
+                ${'$'}ip = ${'$'}null
+                if (${'$'}parts.Count -ne 2 -or ![int]::TryParse(${'$'}parts[1], [ref]${'$'}length) -or
+                    ${'$'}length -lt 0 -or ${'$'}length -gt ${'$'}bits -or
+                    ![System.Net.IPAddress]::TryParse(${'$'}parts[0], [ref]${'$'}ip)) { continue }
+                ${'$'}bytes = ${'$'}ip.GetAddressBytes()
+                if (${'$'}bytes.Length * 8 -ne ${'$'}bits) { continue }
+                if (${'$'}length -eq 0) { return ${'$'}true }
+                ${'$'}binary = -join @(${'$'}bytes | ForEach-Object { [Convert]::ToString(${'$'}_, 2).PadLeft(8, '0') })
+                ${'$'}key = ${'$'}binary.Substring(0, ${'$'}length)
+                while (${'$'}key.Length -gt 0) {
+                    ${'$'}parent = ${'$'}key.Substring(0, ${'$'}key.Length - 1)
+                    ${'$'}sibling = if (${'$'}key.EndsWith('0')) { ${'$'}parent + '1' } else { ${'$'}parent + '0' }
+                    if (!${'$'}seen.Remove(${'$'}sibling)) { break }
+                    ${'$'}key = ${'$'}parent
+                }
+                if (${'$'}key.Length -eq 0) { return ${'$'}true }
+                [void]${'$'}seen.Add(${'$'}key)
+            }
+            return ${'$'}false
+        }
+    """.trimIndent()
+
     internal fun windows(
         ignoreKnownInterfaces: Boolean = true,
         runCommand: (List<String>) -> String = ::command,
@@ -197,7 +231,15 @@ internal object DesktopVpnRoutes {
                     ${'$'}adapters.ContainsKey([int]${'$'}_.InterfaceIndex) -and
                     ${'$'}_.AddressFamily.ToString() -eq ${'$'}family
                 })
-                if (${'$'}possible.Count -eq 0) { continue }
+                ${'$'}bits = if (${'$'}family -eq 'IPv4') { 32 } else { 128 }
+                ${'$'}coversFamily = ${'$'}false
+                foreach (${'$'}candidate in (${'$'}possible | Group-Object InterfaceIndex)) {
+                    if (Test-CompletePrefixes ${'$'}candidate.Group ${'$'}bits) {
+                        ${'$'}coversFamily = ${'$'}true
+                        break
+                    }
+                }
+                if (!${'$'}coversFamily) { continue }
                 ${'$'}addresses = if (${'$'}family -eq 'IPv4') {
                     @('1.1.1.1', '149.112.112.112')
                 } else {
@@ -227,7 +269,9 @@ internal object DesktopVpnRoutes {
             })
             ConvertTo-Json -InputObject ${'$'}rows -Compress -Depth 4
         """.trimIndent()
-        val arguments = listOf("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
+        val arguments = listOf(
+            "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$windowsDefaultCoverage\n$script",
+        )
         val rows = JSONArray(runCommand(arguments))
         val prefixes = mutableMapOf<Pair<DesktopVpnRouteOwner, String>, MutableSet<String>>()
         for (index in 0 until rows.length()) {

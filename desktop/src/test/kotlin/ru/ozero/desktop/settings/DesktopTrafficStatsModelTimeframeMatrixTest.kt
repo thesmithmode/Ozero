@@ -36,6 +36,26 @@ class DesktopTrafficStatsModelTimeframeMatrixTest {
     }
 
     @Test
+    fun `bounded reports and partial chart buckets agree after a wall clock correction`() {
+        val now = 90_000_123_456L
+        val day = DesktopTrafficTimeframe.DAY
+        val start = now - requireNotNull(day.periodMs)
+        val records = listOf(
+            session("old", start - 1), session("first", start), session("last", now), session("future", now + 1),
+        )
+        val stats = DesktopTrafficStatsModel.build(records, day, nowMs = now)
+        assertEquals(listOf("last", "first"), stats.sessions.map(DesktopTrafficSession::id))
+        val allLine = DesktopTrafficStatsModel.ALL_ENGINES
+        val chartWithoutPrefilter = DesktopTrafficStatsModel.buildChart(records, day, now).second.getValue(allLine)
+        assertEquals(2L, chartWithoutPrefilter.first())
+        assertEquals(2L, chartWithoutPrefilter.last())
+        assertEquals(stats.totalRxBytes + stats.totalTxBytes, chartWithoutPrefilter.sum())
+        assertEquals(chartWithoutPrefilter, stats.chartLines.getValue(allLine))
+        // All history still shows the records as stored. A time correction never deletes them.
+        assertEquals(4, DesktopTrafficStatsModel.build(records, DesktopTrafficTimeframe.ALL, nowMs = now).sessionCount)
+    }
+
+    @Test
     fun `engine selection retains unmeasured completed sessions but excludes them from totals`() {
         val sessions = listOf(
             session("warp-measured", "WARP", startedAt = 10L, rx = 20L, tx = 5L),

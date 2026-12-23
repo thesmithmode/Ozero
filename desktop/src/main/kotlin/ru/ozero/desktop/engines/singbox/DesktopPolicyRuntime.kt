@@ -96,11 +96,13 @@ internal class DesktopPolicyRuntime(
             pendingTargets.isNotEmpty() -> DesktopVpnController.State.FAILED
             else -> DesktopVpnController.State.STOPPED
         }
+        val owner = engineId.takeIf { operationPending || runner != null || pendingTargets.isNotEmpty() }
         DesktopProxyConnection.Snapshot(
             state = vpnState,
             operationPending = operationPending,
             disconnecting = disconnecting,
-            engineId = engineId,
+            engineId = owner,
+            diagnosticEngineId = engineId.takeIf { owner == null },
             errorMessage = errorMessage?.let {
                 DesktopConnectionDiagnostics.sanitizeMessage(it, "The desktop routing policy failed.")
             } ?: (state as? SingboxPolicyTunRunner.State.Failed)?.message?.let {
@@ -380,7 +382,8 @@ internal class DesktopPolicyRuntime(
             }
             outcome.complete(startupOutcome)
         }
-        return outcome
+        // A coroutine cancelling its await must not complete the operation tracked for shutdown.
+        return outcome.copy()
     }
 
     private fun checkRoutingUnchanged(result: SingboxPolicyTunRunner.State, routing: RoutingConfig) {
@@ -431,7 +434,7 @@ internal class DesktopPolicyRuntime(
     }
 
     fun cancelConnect(): Boolean = synchronized(lock) {
-        policySession?.probe?.takeIf { it.isActive }?.let {
+        policySession?.probe?.takeUnless { it.isCompleted || it.isCancelled }?.let {
             it.cancel()
             return@synchronized true
         }
@@ -472,7 +475,9 @@ internal class DesktopPolicyRuntime(
                 return result
             }
             if (runner == null && pendingTargets.isEmpty()) {
-                if (prepareTakeover != null) return null
+                // A cleaned-up failed attempt can retain its engine ID for diagnostics, not ownership.
+                // Its standalone engine must still receive the caller's disconnect action.
+                if (owner != null || prepareTakeover != null) return null
                 engineId = null
                 liveEngineIds = emptyList()
                 activeProxyEndpoint = null
@@ -497,7 +502,8 @@ internal class DesktopPolicyRuntime(
         } else {
             scheduleDisconnect(result)
         }
-        return result
+        // Timed-out callers can abandon this view while cleanup continues to own the leases.
+        return result.copy()
     }
 
     private fun scheduleDisconnect(result: CompletableFuture<Boolean>) {

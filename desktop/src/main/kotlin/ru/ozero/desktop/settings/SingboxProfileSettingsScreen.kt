@@ -1,6 +1,7 @@
 package ru.ozero.desktop.settings
 
 import java.io.File
+import java.time.Instant
 import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
 import androidx.compose.foundation.BorderStroke
@@ -59,8 +60,8 @@ internal data class SingboxSubscriptionState(
 )
 
 internal data class SingboxSubscriptionActions(
-    val onAddSubscription: (String, String) -> Unit = { _, _ -> },
-    val onEditSubscription: (String, String, String) -> Unit = { _, _, _ -> },
+    val onAddSubscription: (String, String) -> Boolean = { _, _ -> false },
+    val onEditSubscription: (String, String, String) -> Boolean = { _, _, _ -> false },
     val onRefreshSubscription: (String) -> Unit = {},
     val onRefreshAllSubscriptions: () -> Unit = {},
     val onRemoveSubscription: (String) -> Unit = {},
@@ -74,6 +75,7 @@ internal data class SingboxSubscriptionSelection(
     val selectedSubscriptionProfileId: String? = null,
     val chainProfileIds: List<String> = emptyList(),
     val onChainProfileToggle: (String, Boolean) -> Unit = { _, _ -> },
+    val onRemoveMissingChainProfile: (String) -> Unit = {},
     val sortSubscriptionProfilesByName: Boolean = false,
     val onSubscriptionProfileSortChanged: (Boolean) -> Unit = {},
     val onSelectSubscriptionProfile: (DesktopSubscriptionProfile) -> Unit = {},
@@ -96,10 +98,11 @@ internal fun SingboxProfileSettingsScreen(
     onImport: () -> Unit,
     onSaveSelection: () -> Unit,
 ) {
-    val canImport = !subscriptionState.anotherSessionActive &&
+    val sessionIdle = !subscriptionState.anotherSessionActive &&
         connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
         !connectionSnapshot.operationPending &&
         !connectionSnapshot.disconnecting
+    val canImport = sessionIdle && subscriptionState.refreshingSubscriptionId == null
 
     Column(
         modifier = modifier
@@ -143,6 +146,7 @@ internal fun SingboxProfileSettingsScreen(
                     group.profiles.any { it.profileJson == profile.sourceJson }
                 },
                 onSaveSelection = onSaveSelection,
+                canSave = canImport,
             )
         } else if (savedProfileId != null) {
             ProfileMessageCard(
@@ -157,9 +161,8 @@ internal fun SingboxProfileSettingsScreen(
             state = subscriptionState,
             actions = subscriptionActions,
             selection = selection,
-            enabled = canImport &&
-                subscriptionState.refreshingSubscriptionId == null &&
-                subscriptionState.subscriptionStoreAvailable,
+            enabled = canImport && subscriptionState.subscriptionStoreAvailable,
+            canSelectCached = sessionIdle && subscriptionState.subscriptionStoreAvailable,
         )
     }
 }
@@ -266,6 +269,7 @@ private fun DesktopSubscriptionsSection(
     actions: SingboxSubscriptionActions,
     selection: SingboxSubscriptionSelection,
     enabled: Boolean,
+    canSelectCached: Boolean,
 ) {
     val editor = remember { SubscriptionEditor() }
     val subscriptions = state.subscriptions
@@ -293,11 +297,14 @@ private fun DesktopSubscriptionsSection(
                 color = MaterialTheme.colorScheme.tertiary,
             )
         }
+        if (state.subscriptionStoreAvailable) {
+            ChainRecoveryControls(subscriptions, selection, enabled)
+        }
         SubscriptionEditorFields(editor, enabled, state, actions, selection)
         SingboxRestoreDefaults(
             subscriptions = subscriptions,
             enabled = enabled,
-            onAddSubscription = actions.onAddSubscription,
+            onAddSubscription = { name, url -> actions.onAddSubscription(name, url) },
         )
         state.subscriptionError?.let { ProfileMessageCard(it) }
         if (subscriptions.isEmpty()) {
@@ -318,7 +325,9 @@ private fun DesktopSubscriptionsSection(
                         profile = profile,
                         selectedProfileId = selection.selectedSubscriptionProfileId,
                         chainOrder = chainProfileIds.indexOf(profile.id),
-                        enabled = enabled,
+                        chainFull = chainProfileIds.size >= MAX_SINGBOX_CHAIN_PROFILES,
+                        canSelect = canSelectCached && busyGroupId != group.id,
+                        canEditChain = enabled,
                         onSelect = { selection.onSelectSubscriptionProfile(profile) },
                         onToggleChain = { selection.onChainProfileToggle(profile.id, profile.id !in chainProfileIds) },
                     )
@@ -357,9 +366,10 @@ internal fun SingboxRestoreDefaults(
             text = { Text(desktopString("singbox_restore_defaults_confirm")) },
             confirmButton = {
                 TextButton(onClick = {
+                    if (!enabled) return@TextButton
                     confirm = false
                     DesktopSingboxPresets.missing(subscriptions, presets).forEach { onAddSubscription(it.name, it.url) }
-                }) { Text(desktopString("singbox_restore_defaults_button")) }
+                }, enabled = enabled) { Text(desktopString("singbox_restore_defaults_button")) }
             },
             dismissButton = {
                 TextButton(onClick = { confirm = false }) { Text(desktopString("singbox_cancel")) }
@@ -397,14 +407,16 @@ private fun SubscriptionEditorFields(
     Button(
         onClick = {
             val currentEditId = editor.editingId
-            if (currentEditId == null) {
+            val committed = if (currentEditId == null) {
                 actions.onAddSubscription(editor.name.trim(), editor.url.trim())
             } else {
                 actions.onEditSubscription(currentEditId, editor.name.trim(), editor.url.trim())
             }
-            editor.name = ""
-            editor.url = ""
-            editor.editingId = null
+            if (committed) {
+                editor.name = ""
+                editor.url = ""
+                editor.editingId = null
+            }
         },
         enabled = enabled && editor.name.isNotBlank() && editor.url.isNotBlank(),
         modifier = Modifier.fillMaxWidth(),
@@ -489,10 +501,15 @@ private fun SubscriptionDetails(
         )
     }
     if (group.expiryDate > 0) {
+        // Some providers use large sentinel values for accounts without an expiry.
+        // Keep the cached servers accessible even if this optional date is not representable.
+        val expiry = if (group.expiryDate <= Instant.MAX.epochSecond) {
+            "Подписка до: ${DesktopLogTimestampFormatter.format(Instant.ofEpochSecond(group.expiryDate))}"
+        } else {
+            "Срок подписки не указан."
+        }
         Text(
-            "Подписка до: ${DesktopLogTimestampFormatter.format(
-                java.time.Instant.ofEpochSecond(group.expiryDate),
-            )}",
+            expiry,
             style = MaterialTheme.typography.labelSmall,
             color = OzeroDesktopPalette.Text2,
         )
@@ -657,11 +674,40 @@ internal const val ALL_SUBSCRIPTIONS_REFRESH_ID = "__all_subscriptions__"
 internal const val AUTO_SUBSCRIPTIONS_REFRESH_ID = "__auto_subscriptions__"
 
 @Composable
+private fun ChainRecoveryControls(
+    subscriptions: List<DesktopSubscriptionGroup>,
+    selection: SingboxSubscriptionSelection,
+    enabled: Boolean,
+) {
+    val ids = selection.chainProfileIds
+    if (ids.isEmpty()) return
+    val present = remember(subscriptions) { subscriptions.flatMap { group -> group.profiles.map { it.id } }.toSet() }
+    if (ids.size >= MAX_SINGBOX_CHAIN_PROFILES) {
+        Text("Достигнут лимит: $MAX_SINGBOX_CHAIN_PROFILES узлов.", style = MaterialTheme.typography.bodySmall)
+    }
+    if (ids.any { it !in present }) {
+        Text(
+            "В подписках больше нет части узлов. Обновите подписку или явно уберите их, чтобы изменить маршрут.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        ids.forEachIndexed { index, id ->
+            if (id !in present) {
+                OutlinedButton(onClick = { selection.onRemoveMissingChainProfile(id) }, enabled = enabled) {
+                    Text("Убрать недоступный узел ${index + 1}")
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SubscriptionProfileRow(
     profile: DesktopSubscriptionProfile,
     selectedProfileId: String?,
     chainOrder: Int,
-    enabled: Boolean,
+    chainFull: Boolean,
+    canSelect: Boolean,
+    canEditChain: Boolean,
     onSelect: () -> Unit,
     onToggleChain: () -> Unit,
 ) {
@@ -671,7 +717,7 @@ private fun SubscriptionProfileRow(
             modifier = Modifier.weight(1f)
                 .selectable(
                     selected = selected,
-                    enabled = enabled && !selected,
+                    enabled = canSelect && !selected,
                     role = Role.RadioButton,
                     onClick = onSelect,
                 )
@@ -679,7 +725,7 @@ private fun SubscriptionProfileRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            RadioButton(selected = selected, onClick = null, enabled = enabled)
+            RadioButton(selected = selected, onClick = null, enabled = canSelect)
             Column {
                 Text(profile.name, style = MaterialTheme.typography.bodyMedium)
                 Text(
@@ -691,7 +737,7 @@ private fun SubscriptionProfileRow(
         }
         TextButton(
             onClick = onToggleChain,
-            enabled = enabled && selectedProfileId != null && !selected,
+            enabled = canEditChain && selectedProfileId != null && !selected && (chainOrder >= 0 || !chainFull),
             modifier = Modifier.weight(1f, fill = false),
             colors = desktopSurfaceTextButtonColors(),
         ) {
@@ -737,10 +783,12 @@ internal fun SingboxProfileSummary(
     subscriptionProfile: Boolean,
     onSaveSelection: () -> Unit,
     chooseExportFile: () -> File? = ::chooseSingboxExportFile,
+    canSave: Boolean = true,
 ) {
-    var confirmExport by remember { mutableStateOf(false) }
-    var exportError by remember { mutableStateOf(false) }
-    var exportComplete by remember { mutableStateOf(false) }
+    // Consent and outcome apply to these exact profile bytes, not to the next server.
+    var confirmExport by remember(profile.sourceJson) { mutableStateOf(false) }
+    var exportError by remember(profile.sourceJson) { mutableStateOf(false) }
+    var exportComplete by remember(profile.sourceJson) { mutableStateOf(false) }
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -787,7 +835,7 @@ internal fun SingboxProfileSummary(
             )
             Button(
                 onClick = onSaveSelection,
-                enabled = !selectionSaved,
+                enabled = canSave && !selectionSaved,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(

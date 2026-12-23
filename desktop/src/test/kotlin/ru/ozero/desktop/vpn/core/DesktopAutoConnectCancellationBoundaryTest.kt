@@ -2,7 +2,9 @@ package ru.ozero.desktop.vpn.core
 
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -13,6 +15,61 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator.Result
 
 class DesktopAutoConnectCancellationBoundaryTest {
+    @Test
+    fun `closing completes an accepted request that never reached the worker`() {
+        val worker = Executors.newSingleThreadExecutor()
+        val releaseWorker = CountDownLatch(1)
+        worker.execute {
+            try {
+                releaseWorker.await()
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+        DesktopAutoConnectCoordinator(worker).use { coordinator ->
+            try {
+                val queued = coordinator.connect(
+                    listOf("WARP"),
+                    eligible = { error("must not inspect engine after shutdown") },
+                    allowFallback = false,
+                    start = { error("must not open engine after shutdown") },
+                )
+                assertFalse(queued.isDone)
+                coordinator.close()
+                assertTrue(queued.isDone)
+                assertEquals(Result.Cancelled, queued.getNow(null))
+            } finally {
+                releaseWorker.countDown()
+            }
+        }
+    }
+
+    @Test
+    fun `closing does not finish an already started request until cleanup is acknowledged`() {
+        val started = CompletableFuture<Unit>()
+        val outcome = CompletableFuture<DesktopEngineStartOutcome>()
+        DesktopAutoConnectCoordinator().use { coordinator ->
+            val running = coordinator.connect(
+                listOf("WARP"),
+                eligible = { true },
+                allowFallback = false,
+                start = {
+                    started.complete(Unit)
+                    outcome
+                },
+                cancelEngine = { true },
+            )
+            try {
+                started.get(5, TimeUnit.SECONDS)
+                coordinator.close()
+                assertFalse(running.isDone)
+            } finally {
+                outcome.complete(DesktopEngineStartOutcome.Failed(false, "cleanup incomplete"))
+            }
+            assertEquals(Result.Blocked("WARP", "cleanup incomplete"), running.get(5, TimeUnit.SECONDS))
+        }
+    }
+
     @Test
     fun `eligibility failure releases the attempt and cancellation takes precedence over that failure`() {
         DesktopAutoConnectCoordinator().use { coordinator ->

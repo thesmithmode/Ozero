@@ -19,7 +19,10 @@ import java.net.SocketAddress
 import java.net.SocketException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.PosixFilePermission
 import java.security.MessageDigest
 import java.util.Base64
@@ -133,12 +136,33 @@ class WindowsTelegramUnderlayRelay internal constructor(
         Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
     }
 
+    private class OwnedRuntimeRemoval : (Path) -> Unit {
+        private var helperRemoved = false
+
+        override fun invoke(root: Path) {
+            val attributes = try {
+                Files.readAttributes(root, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            } catch (_: NoSuchFileException) {
+                return
+            }
+            if (!attributes.isDirectory || attributes.isSymbolicLink || attributes.isOther) {
+                throw IOException("Windows TGWSS runtime directory was replaced")
+            }
+            if (!helperRemoved) {
+                Files.deleteIfExists(root.resolve(HELPER_FILE))
+                helperRemoved = true
+            }
+            // Unknown children are not owned: report a nonempty directory instead of sweeping it.
+            Files.deleteIfExists(root)
+        }
+    }
+
     class Session internal constructor(
         private val helper: Process,
         private val runtimeDirectory: Path,
         private val interfaceIndex: Int,
         private val openSocket: () -> Socket = { Socket() },
-        private val removeRuntime: (Path) -> Unit = ::deleteTree,
+        private val removeRuntime: (Path) -> Unit = OwnedRuntimeRemoval(),
         private val installFlowPermit: (WindowsEgressGuard.UnderlayFlow) -> AutoCloseable,
     ) : Closeable {
         private val closed = AtomicBoolean(false)
@@ -402,20 +426,25 @@ class WindowsTelegramUnderlayRelay internal constructor(
             }
         }
 
+        // Accessed only while holding the close monitor.
+        private var runtimeRemoved = false
+        private var retryShutdown = false
+
+        private fun finishRuntimeRemoval() {
+            if (runtimeRemoved) return
+            removeRuntime(runtimeDirectory)
+            runtimeRemoved = true
+        }
+
+        @Synchronized
         override fun close() {
-            if (!closed.compareAndSet(false, true)) return
+            if (!closed.compareAndSet(false, true) && !retryShutdown) {
+                finishRuntimeRemoval()
+                return
+            }
             var failure: Throwable? = null
             try {
-                synchronized(outputLock) { helper.outputStream.close() }
-                if (!helper.waitFor(STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-                    helper.destroy()
-                    if (!helper.waitFor(FORCE_STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-                        helper.destroyForcibly()
-                        if (!helper.waitFor(FORCE_STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-                            throw IOException("Windows TGWSS underlay helper did not exit after forced termination")
-                        }
-                    }
-                }
+                stopHelper(helper, outputLock)
             } catch (closeFailure: Throwable) {
                 failure = closeFailure
                 runCatching { helper.destroyForcibly() }.onFailure { failure = failure.withCleanupFailure(it) }
@@ -426,7 +455,7 @@ class WindowsTelegramUnderlayRelay internal constructor(
                     .onFailure { failure = failure.withCleanupFailure(it) }
                 readerFailure.get()?.let { failure = failure.withCleanupFailure(it) }
                 token.fill(0)
-                runCatching { removeRuntime(runtimeDirectory) }
+                runCatching { if (!helper.isAlive) finishRuntimeRemoval() }
                     .onFailure { failure = failure.withCleanupFailure(it) }
             }
             val exitCode = if (helper.isAlive) null else helper.exitValue()
@@ -434,8 +463,9 @@ class WindowsTelegramUnderlayRelay internal constructor(
                 val exitFailure = IOException("Windows TGWSS underlay helper exited with status $exitCode")
                 failure = failure.withCleanupFailure(exitFailure)
             }
+            // Keep denying new work from the first close onward; retry ownership is independent.
+            retryShutdown = helper.isAlive || synchronized(leasesLock) { leasesById.isNotEmpty() }
             failure?.let {
-                if (synchronized(leasesLock) { leasesById.isNotEmpty() }) closed.set(false)
                 throw IOException("Could not stop the Windows TGWSS underlay relay cleanly", it)
             }
         }
@@ -543,6 +573,17 @@ class WindowsTelegramUnderlayRelay internal constructor(
         const val TOKEN_BYTES = 32
         const val WSS_PORT = 443
         const val SOCKS_USERNAME = "ozero-tgwss"
+
+        fun stopHelper(helper: Process, outputLock: Any) {
+            synchronized(outputLock) { helper.outputStream.close() }
+            if (helper.waitFor(STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)) return
+            helper.destroy()
+            if (helper.waitFor(FORCE_STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)) return
+            helper.destroyForcibly()
+            if (!helper.waitFor(FORCE_STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                throw IOException("Windows TGWSS underlay helper did not exit after forced termination")
+            }
+        }
     }
 }
 
@@ -560,9 +601,4 @@ private fun readExact(input: InputStream, size: Int): ByteArray {
 private fun writeAll(output: OutputStream, bytes: ByteArray) {
     output.write(bytes)
     output.flush()
-}
-
-private fun deleteTree(root: Path) {
-    if (!Files.exists(root)) return
-    Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
 }

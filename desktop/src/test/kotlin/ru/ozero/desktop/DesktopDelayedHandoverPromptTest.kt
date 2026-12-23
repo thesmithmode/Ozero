@@ -1,0 +1,62 @@
+package ru.ozero.desktop
+
+import javax.swing.SwingUtilities
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.DesktopRouteConflictPrompt
+import ru.ozero.desktop.vpn.core.DesktopVpnHandoverManager
+
+internal class DesktopDelayedHandoverPromptTest : MainDesktopActionFixture() {
+    private val prompt = DesktopRouteConflictPrompt("FPTN", "tun0", "Office", DesktopVpnHandoverManager.NETWORK_MANAGER)
+
+    @ParameterizedTest
+    @ValueSource(strings = ["WARP", "FPTN"])
+    fun `a delayed conflict cannot replace the newer attempt's feedback`(replacement: String) {
+        val state = desktop
+        SwingUtilities.invokeAndWait {
+            queueCompletedConflict()
+            // The old callback is queued on this EDT. Admit and finish B before allowing it to run.
+            val next = checkNotNull(state.engineSwitch.registerCancellation(replacement))
+            runBlocking {
+                state.engineSwitch.connect(replacement, emptyList(), next) { DesktopEngineStartOutcome.Started }
+            }
+            state.engineSwitch.releaseCancellation(next)
+            state.handoverRetryInProgress = true
+            state.handoverRetryError = "New attempt"
+        }
+        SwingUtilities.invokeAndWait {
+            assertNull(state.handoverPrompt)
+            assertTrue(state.handoverRetryInProgress)
+            assertEquals("New attempt", state.handoverRetryError)
+        }
+    }
+
+    @Test
+    fun `a completed conflict still reaches the UI if no other attempt superseded it`() {
+        val state = desktop
+        SwingUtilities.invokeAndWait { queueCompletedConflict() }
+        SwingUtilities.invokeAndWait {
+            assertEquals(prompt, state.handoverPrompt)
+            assertFalse(state.handoverRetryInProgress)
+        }
+    }
+
+    private fun queueCompletedConflict() {
+        val switch = desktop.engineSwitch
+        val old = checkNotNull(switch.registerCancellation(prompt.engineId))
+        runBlocking {
+            switch.connect(prompt.engineId, emptyList(), old) {
+                DesktopEngineStartOutcome.Failed(true, "Conflict", "ROUTE_CONFLICT")
+            }
+        }
+        switch.releaseCancellation(old)
+        desktop.queueDesktopHandoverPrompt(old, prompt)
+    }
+}

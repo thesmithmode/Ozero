@@ -12,6 +12,8 @@ import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.settings.GfVpnOptions
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.TrafficMode
+import ru.ozero.shared.routing.RoutingConfigCodec
+import ru.ozero.shared.routingui.RoutingConfig
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -43,6 +45,38 @@ class EngineRestartRecoveryTest {
         observer.handle(Trigger(transport, dns))
         observer.handle(Trigger(dns, mode))
         assertEquals(listOf(transport, dns, mode), restarts)
+    }
+
+    @Test
+    fun routingEditsReachBothTheSelectedTunnelAndAnActiveAutomaticFallback() = runTest {
+        val updatedRoutes = RoutingConfigCodec.toJson(RoutingConfig(privateDirect = false))
+        for (engine in listOf(EngineId.WARP, EngineId.OPERA)) {
+            state = TunnelState.Connected(engine, 1080)
+            val manual = initial.copy(manualEngine = engine, engineAutoPriority = null)
+            val fallback = initial.copy(engineAutoPriority = listOf(EngineId.FPTN, engine))
+            for (before in listOf(manual, fallback)) {
+                val changed = before.copy(routingConfigJson = updatedRoutes)
+                val unrelated = changed.copy(byedpiWinningArgs = "ignored")
+                val reset = unrelated.copy(routingConfigJson = null)
+                observer.handle(Trigger(before, changed))
+                observer.handle(Trigger(changed, unrelated))
+                observer.handle(Trigger(unrelated, reset))
+                assertEquals(listOf(changed, reset), restarts)
+                restarts.clear()
+            }
+        }
+    }
+
+    @Test
+    fun autoReevaluatesAConnectedEngineThatIsNoLongerEligibleEvenIfOnlyAnUnrelatedSettingChanged() = runTest {
+        state = TunnelState.Connected(EngineId.WARP, 1080)
+        for (eligible in listOf(listOf(EngineId.OPERA), emptyList(), null)) {
+            val before = initial.copy(engineAutoPriority = eligible)
+            val changed = before.copy(operaRegion = "AS")
+            observer.handle(Trigger(before, changed))
+            assertEquals(listOf(changed), restarts)
+            restarts.clear()
+        }
     }
 
     @Test

@@ -128,7 +128,9 @@ class DesktopTrafficStatsScreenTest {
             }
         }
 
-        onNodeWithText("Сеанс BYEDPI активен", substring = true).assertExists()
+        onNodeWithText(
+            "Сеанс BYEDPI активен. После завершения в истории появятся длительность и доступные счётчики трафика.",
+        ).assertExists()
         onNodeWithText("Не удалось сохранить историю").assertExists()
         onNodeWithText("4 сессий").assertExists()
         onNodeWithText("Счётчики трафика доступны для 3 из 4 сессий", substring = true).assertExists()
@@ -246,6 +248,35 @@ class DesktopTrafficStatsScreenTest {
                 "трафик Linux policy-TUN-сессии и отдельный ByeDPI. В policy-TUN-сессию " +
                 "могут входить маршруты FPTN и URnetwork; разбивки по маршрутам нет.",
         ).assertExists()
+    }
+
+    @Test
+    fun `deleting the last filtered session reveals the remaining history`() = runComposeUiTest {
+        var remaining by mutableStateOf(sessions.take(2))
+        val listState = LazyListState()
+        setContent {
+            Box(Modifier.size(900.dp, 1800.dp)) {
+                OzeroDesktopTheme {
+                    DesktopTrafficStatsScreen(
+                        listState = listState,
+                        sessions = remaining,
+                        liveWarpSnapshot = stopped,
+                        onDeleteSession = { id -> remaining = remaining.filterNot { it.id == id } },
+                    )
+                }
+            }
+        }
+        onNode(hasText("BYEDPI") and hasClickAction()).performClick()
+        scrollToEnd(listState)
+        onNodeWithText("История сессий", substring = true).performClick()
+        onNodeWithTag(DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG)
+            .performScrollToNode(hasTestTag("desktop-traffic-session-delete-b1"))
+        onNodeWithTag("desktop-traffic-session-delete-b1").performSemanticsAction(SemanticsActions.OnClick)
+        waitForIdle()
+        scrollToStart(listState)
+        onNodeWithText("1 сессий").assertExists()
+        onNodeWithText("↓ 3.0 MiB").assertExists()
+        onNodeWithText("Сбросить фильтры").assertDoesNotExist()
     }
 
     @Test

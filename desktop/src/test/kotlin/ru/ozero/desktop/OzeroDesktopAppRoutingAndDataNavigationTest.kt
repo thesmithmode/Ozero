@@ -252,9 +252,11 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
             scrollTo(singboxScroll, addButton)
             addButton.assertIsDisplayed().assertIsEnabled().performClick()
             settle()
-            val validationError = onNodeWithText("Subscription URL must be a valid HTTP or HTTPS URL")
+            val validationError = onNodeWithText("Введите полный URL подписки, начинающийся с http:// или https://.")
             scrollTo(singboxScroll, validationError)
             validationError.assertIsDisplayed()
+            updatedNameField.assertExists()
+            updatedUrlField.assertExists()
         }
 
         assertTrue(DesktopSubscriptionStore().load().isEmpty())

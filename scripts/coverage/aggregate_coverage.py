@@ -602,6 +602,13 @@ def filter_jacoco_sources(report: Path, sources: dict[str, Path], shared: bool, 
                       else sources.get((prefix + "/" + filename).lstrip("/")))
             kinds = categories.get(filename, set()) if node.tag == "sourcefile" else set()
             if len(kinds) > 1:
+                # Kotlin may emit a counterless SourceFile placeholder for inlined
+                # library helpers from both owners (e.g. Comparisons.kt). Keep the
+                # owning classes and their method counters; the empty node has no
+                # line or branch to attribute. Populated mixed nodes still fail.
+                if len(node) == 0:
+                    package.remove(node)
+                    continue
                 raise ValueError(f"JaCoCo source has mixed platform ownership: {prefix}/{filename}")
             category = next(iter(kinds)) if kinds else bool(source and is_shared_ui(source))
             if category != shared:

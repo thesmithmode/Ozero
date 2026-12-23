@@ -9,9 +9,12 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopSingboxProfileStore
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
+import ru.ozero.desktop.settings.DesktopUserPreferences
 
 @OptIn(ExperimentalTestApi::class)
 internal class MainSubscriptionIdentityTest : MainOrchestrationFixture() {
@@ -36,6 +39,42 @@ internal class MainSubscriptionIdentityTest : MainOrchestrationFixture() {
         app(SettingsDestination.Singbox) {
             onNodeWithText("Выбор сохранён").assertIsNotEnabled()
             assertEquals("sb-${selected.id}", prefs.load().selectedServerId)
+        }
+    }
+
+    @Test
+    fun `reimporting the same endpoint with a new server port can be saved and survives restart`() {
+        val original = cachedSource("Original").profiles.first().profileJson
+        val changed = original.replace("\"server_port\":443", "\"server_port\":8443")
+        assertNotEquals(original, changed)
+        val old = SingboxDesktopProfile.parse(original)
+        val updated = SingboxDesktopProfile.parse(changed)
+        assertEquals(old.desktopSelectionId(), updated.desktopSelectionId())
+        val store = DesktopSingboxProfileStore()
+        store.save(old)
+        val preferences = DesktopPreferencesStore()
+        preferences.save(
+            DesktopUserPreferences(lastEngineId = SINGBOX_ENGINE_ID, selectedServerId = old.desktopSelectionId()),
+        )
+        val file = home.resolve("replacement.json").toFile().apply { writeText(changed) }
+
+        app(SettingsDestination.Singbox) { fixture ->
+            onNodeWithText("Выбор сохранён").assertIsNotEnabled()
+            fixture.singboxProfileFile = file
+            click("Выбрать другой JSON-профиль")
+            assertEquals(original, store.load()?.sourceJson)
+            blockWrites(DesktopPaths.current.preferences()) {
+                click("Сохранить выбранный профиль")
+                assertEquals(original, store.load()?.sourceJson)
+            }
+            click("Сохранить выбранный профиль")
+            assertEquals(changed, store.load()?.sourceJson)
+            onNodeWithText("Выбор сохранён").assertIsNotEnabled()
+        }
+        app(SettingsDestination.Singbox) {
+            onNodeWithText("Выбор сохранён").assertIsNotEnabled()
+            assertEquals(updated.desktopSelectionId(), preferences.load().selectedServerId)
+            assertEquals(changed, store.load()?.sourceJson)
         }
     }
 

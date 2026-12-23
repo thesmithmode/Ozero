@@ -93,6 +93,7 @@ class DesktopSettingsPageDestinationMatrixTest {
     @Test
     fun `selectable engines expose current and unavailable states`() = runComposeUiTest {
         val selectedEngines = mutableStateListOf<String?>()
+        val gfVpnSupported = androidx.compose.runtime.mutableStateOf(true)
         setContent {
             OzeroDesktopTheme {
                 SettingsPage(
@@ -104,7 +105,7 @@ class DesktopSettingsPageDestinationMatrixTest {
                     autoStartUnavailableReason = "Autostart not available",
                     autoStartError = null,
                     onAutoStartToggle = {},
-                    networkSettings = networkSettings(available = false),
+                    networkSettings = networkSettings(available = false).copy(gfVpnSupported = gfVpnSupported.value),
                     preferencesError = "Preferences warning",
                     onOpenServers = {},
                     onOpenSplitTunnel = {},
@@ -118,6 +119,10 @@ class DesktopSettingsPageDestinationMatrixTest {
         onNodeWithTag("desktop-settings-engine-auto").assertIsNotSelected()
         onNodeWithTag("desktop-settings-engine-gfvpn").performScrollTo().assertIsEnabled().performClick()
         assertEquals(listOf<String?>("GFVPN"), selectedEngines.toList())
+        gfVpnSupported.value = false
+        waitForIdle()
+        onNodeWithTag("desktop-settings-engine-gfvpn").assertIsNotEnabled()
+        onNodeWithTag("desktop-settings-engine-warp").assertIsSelected()
         onNodeWithTag("desktop-settings-engine-tgwss").assertIsNotEnabled()
         onNodeWithText("Auto-режим").performScrollTo().assertIsDisplayed()
         onNodeWithText("Выбранный движок не маршрутизирует IPv6 через VPN", substring = true).assertExists()

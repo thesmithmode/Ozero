@@ -5,6 +5,7 @@ import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -67,6 +68,28 @@ internal class MainTargetPolicyActionsTest : MainDesktopActionFixture() {
             val result = connectProxyEngine("unknown", "{}", emptyList(), false).get(5, TimeUnit.SECONDS)
             assertTrue(result is DesktopEngineStartOutcome.Failed)
             assertTrue((result as DesktopEngineStartOutcome.Failed).cleanupComplete)
+            assertNull(policyRuntime.currentPolicySession)
+        }
+    }
+
+    @Test
+    fun `a secondary sing-box target cannot silently skip a missing subscription hop`() {
+        val group = cachedSource("Servers")
+        val (primary, missing) = group.profiles
+        with(desktop) {
+            profile = SingboxDesktopProfile.parse(primary.profileJson)
+            subscriptionGroups = listOf(group.copy(profiles = listOf(primary), serverCount = 1))
+            userPreferences = userPreferences.copy(
+                lastEngineId = "singbox",
+                selectedServerId = "sb-${primary.id}",
+                singboxChainProfileIds = listOf(missing.id),
+            )
+            val reason = assertThrows(IllegalStateException::class.java) {
+                configuredProxyTargetFactories(setOf("warp", "singbox"), setOf("warp"), true)
+            }
+            assertEquals(resolveConfiguredSingbox().exceptionOrNull()?.message, reason.message)
+            assertTrue(reason.message.orEmpty().contains("узлов цепочки"))
+            assertTrue(configuredProxyTargetFactories(setOf("warp"), setOf("warp"), true).isEmpty())
             assertNull(policyRuntime.currentPolicySession)
         }
     }

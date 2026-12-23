@@ -8,7 +8,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import javax.swing.SwingUtilities
-import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -79,7 +78,7 @@ internal fun DesktopAppState.AppSettings(modifier: Modifier) {
             message = desktopBackupMessage,
             busy = desktopBackupBusy,
             onExport = exportDesktopBackup,
-            onImport = importDesktopBackup,
+            onImport = this::importDesktopBackupCategories,
         )
     } else if (settingsDestination == SettingsDestination.Language) {
         DesktopLanguageScreen(
@@ -98,6 +97,46 @@ internal fun DesktopAppState.AppSettings(modifier: Modifier) {
     }
 }
 
+private fun DesktopAppState.updateAutoStartPreference(enabled: Boolean) {
+    val updated = userPreferences.copy(autoConnect = enabled)
+    runCatching {
+        val registrationChanges = if (enabled) {
+            !autoStartManager.isRegisteredForCurrentLauncher()
+        } else {
+            autoStartManager.isEnabled()
+        }
+        val before = preferencesStore.snapshot()
+        try {
+            // A failed preference write must not touch a pre-existing login entry.
+            preferencesStore.save(updated)
+            if (registrationChanges) changeLoginRegistration(enabled, before)
+        } finally {
+            before?.fill(0)
+        }
+    }.onSuccess {
+        userPreferences = updated
+        // Re-enabling the preference schedules the next login, not the previously cancelled one.
+        if (!enabled) autoConnectStartupHandled = true
+        autoStartError = null
+    }.onFailure { failure ->
+        autoStartError = failure.message ?: "Не удалось сохранить настройку запуска при входе."
+    }
+}
+
+private fun DesktopAppState.changeLoginRegistration(enabled: Boolean, before: ByteArray?) {
+    try {
+        if (enabled) autoStartManager.enable() else autoStartManager.disable()
+    } catch (failure: Exception) {
+        try {
+            preferencesStore.restoreSnapshot(before)
+        } catch (rollback: Exception) {
+            failure.addSuppressed(rollback)
+            throw java.io.IOException("Не удалось вернуть прежнюю настройку запуска при входе.", failure)
+        }
+        throw failure
+    }
+}
+
 @Composable
 private fun DesktopAppState.AppSettingsOverview(modifier: Modifier) {
     SettingsPage(
@@ -111,25 +150,9 @@ private fun DesktopAppState.AppSettingsOverview(modifier: Modifier) {
         autoStartEnabled = userPreferences.autoConnect,
         autoStartUnavailableReason = autoStartManager.availabilityError(),
         autoStartError = autoStartError,
-        onAutoStartToggle = { enabled ->
-            val previous = userPreferences
-            runCatching {
-                if (enabled) autoStartManager.enable() else autoStartManager.disable()
-                val updated = previous.copy(autoConnect = enabled)
-                preferencesStore.save(updated)
-                updated
-            }.onSuccess { updated ->
-                userPreferences = updated
-                autoStartError = null
-            }.onFailure { failure ->
-                runCatching {
-                    if (enabled) autoStartManager.disable() else autoStartManager.enable()
-                }
-                autoStartError =
-                    failure.message ?: "Не удалось сохранить настройку запуска при входе."
-            }
-        },
+        onAutoStartToggle = this::updateAutoStartPreference,
         networkSettings = DesktopNetworkSettings(
+            gfVpnSupported = gfVpnController.supported,
             dnsPresetId = userPreferences.dnsPresetId,
             ipv6 = DesktopIpv6Settings(
                 enabled = userPreferences.ipv6Enabled,
@@ -170,20 +193,20 @@ private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier) {
         scrollState = singboxSettingsScrollState,
         profile = profile ?: savedPreview,
         profileId = profileId ?: savedPreview?.desktopSelectionId(),
-        savedProfileId = savedProfileId,
+        savedProfileId = savedProfileId?.takeUnless {
+            userPreferences.isLocalSingboxSelection() &&
+                profile != null &&
+                profile?.sourceJson != persistedLocalSingboxProfile?.sourceJson
+        },
         importError = singboxImportError,
         preferencesError = profileSaveError,
         connectionSnapshot = connectionSnapshot,
         subscriptionState = SingboxSubscriptionState(
             subscriptions = subscriptionGroups,
-            subscriptionStoreAvailable = loadedSubscriptionGroups.isSuccess,
+            subscriptionStoreAvailable = subscriptionStoreAvailable,
             refreshingSubscriptionId = refreshingSubscriptionId,
             subscriptionError = subscriptionError,
-            anotherSessionActive = warpSessionBusy ||
-                byeDpiOperationPending ||
-                byeDpiState != DesktopVpnController.State.STOPPED ||
-                fptnSnapshot.operationPending ||
-                fptnSnapshot.state != DesktopVpnController.State.STOPPED,
+            anotherSessionActive = cachedSingboxSelectionBlocked(includeLive = false),
         ),
         subscriptionActions = SingboxSubscriptionActions(
             onAddSubscription = addSubscription,
@@ -199,27 +222,20 @@ private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier) {
         selection = SingboxSubscriptionSelection(
             selectedSubscriptionProfileId = selectedSubscriptionProfileId,
             chainProfileIds = userPreferences.singboxChainProfileIds,
-            onChainProfileToggle = { profileId, enabled ->
-                val ids = if (enabled) {
-                    (userPreferences.singboxChainProfileIds + profileId).distinct()
-                } else {
-                    userPreferences.singboxChainProfileIds.filterNot { it == profileId }
-                }
-                savePreferenceChange(
-                    userPreferences.copy(singboxChainProfileIds = ids),
-                    "Не удалось сохранить цепочку sing-box.",
-                )
-            },
+            onChainProfileToggle = { id, enabled -> changeSingboxChainMember(id, enabled) },
+            onRemoveMissingChainProfile = { id -> changeSingboxChainMember(id, add = false, missingOnly = true) },
             sortSubscriptionProfilesByName = userPreferences.singboxSortByName,
             onSubscriptionProfileSortChanged = setSubscriptionProfileSortByName,
-            onSelectSubscriptionProfile = selectSubscriptionProfile,
+            onSelectSubscriptionProfile = { selectSubscriptionProfile(it) },
         ),
         onSelectImportedProfile = { importedProfile ->
-            profile = importedProfile
-            singboxImportError = null
-            profileError = null
-            profileSaveError = null
-            subscriptionError = null
+            if (!singboxProfileChangeBlocked()) {
+                profile = importedProfile
+                singboxImportError = null
+                profileError = null
+                profileSaveError = null
+                subscriptionError = null
+            }
         },
         onImport = importSingboxProfile,
         onSaveSelection = {
@@ -342,6 +358,7 @@ private fun DesktopAppState.AppSettingsWarp(modifier: Modifier) {
             onRename = renameWarpProfile,
             onEdit = editWarpProfile,
             onDelete = deleteWarpProfile,
+            onRetryRuntime = if (ui.warpRuntimeSupport == null) ({ warpProbeGeneration++ }) else null,
         ),
     )
 }
@@ -447,8 +464,8 @@ private fun DesktopAppState.AppSettingsGfVpn(modifier: Modifier) {
         nodes = gfVpnNodes,
         latencies = gfVpnLatencies,
         autoEnabled = DesktopEngineOption.GFVPN.name in userPreferences.engineAutoPriority,
-        message = gfVpnMessage ?: GfVpnV2Runtime.UNSUPPORTED_MESSAGE
-            .takeUnless { gfVpnController.supported },
+        message = gfVpnMessage,
+        runtimeSupported = gfVpnController.supported,
         error = gfVpnError ?: proxyConnectionSnapshot.errorMessage
             .takeIf { gfVpnSessionActive },
         busy = gfVpnBusy,

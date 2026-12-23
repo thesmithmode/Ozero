@@ -28,6 +28,8 @@ import ru.ozero.desktop.settings.DesktopSingboxProfileStore
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileStore
+import ru.ozero.desktop.settings.legacyArchive
+import ru.ozero.desktop.settings.versionSixDocument
 
 @OptIn(ExperimentalTestApi::class)
 internal class MainBackupTransactionTest : MainAppContentFixture() {
@@ -97,6 +99,52 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
     }
 
     @Test
+    fun `legacy import preserves absent stores but an explicitly empty current backup clears them`() {
+        val group = cachedSource("Keep subscription")
+        DesktopPreferencesStore().save(DesktopUserPreferences(fptnSniDomain = "keep.example"))
+        val masque = saveLocalMasqueProfile()
+        saveLocalFptnToken()
+        val token = DesktopFptnTokenStore().load()?.rawToken
+        assertTrue(!token.isNullOrEmpty())
+        val filter = DesktopByeDpiSettings(hosts = listOf("keep.example"))
+        DesktopByeDpiSettingsStore().save(filter)
+        DesktopSubscriptionStore().save(listOf(group))
+
+        val payload = versionSixDocument().put("version", 1).apply {
+            val absent = listOf("masqueProfile", "masterDns", "fptnToken", "subscriptionGroups", "byeDpiSettings")
+            absent.forEach { remove(it) }
+        }
+        val archive = DesktopBackupArchive.decrypt(
+            legacyArchive(payload.toString(), 1, PASSWORD.toCharArray()),
+            PASSWORD.toCharArray(),
+        )
+        val requested = BackupCategory.entries.toSet()
+        DesktopAppTestFixture(home).use { fixture ->
+            val state = fixture.contentState()
+            val restored = state.restoreDesktopBackup(archive, requested, onboardingImport = false)
+            state.applyDesktopRestore(restored)
+            val notice = "Восстановлено: Настройки, WARP и sing-box. Нет в файле:"
+            assertTrue(restored.message(requested).startsWith(notice))
+            assertEquals(listOf(group), state.subscriptionGroups)
+            assertEquals(token, state.fptnRawToken)
+            assertEquals("keep.example", state.userPreferences.fptnSniDomain)
+            assertEquals(listOf(group), DesktopSubscriptionStore().load())
+            assertEquals(token, DesktopFptnTokenStore().load()?.rawToken)
+            assertEquals(masque.exportJson(), DesktopMasqueProfileStore().load().profile?.exportJson())
+            assertEquals(filter, DesktopByeDpiSettingsStore().load())
+
+            val empty = DesktopBackupData(DesktopUserPreferences(), emptyList())
+            state.applyDesktopRestore(state.restoreDesktopBackup(empty, requested, onboardingImport = false))
+            assertTrue(DesktopSubscriptionStore().load().isEmpty())
+            assertNull(DesktopFptnTokenStore().load())
+            assertNull(DesktopMasqueProfileStore().load().profile)
+            assertEquals(DesktopByeDpiSettings(), DesktopByeDpiSettingsStore().load())
+            assertTrue(state.subscriptionGroups.isEmpty())
+            assertNull(state.fptnRawToken)
+        }
+    }
+
+    @Test
     fun `failure in the final store rolls earlier writes back and a retry installs the entire archive`() {
         val originalSlot = localWarpSlot("Original")
         val originalGroup = cachedSource("Before")
@@ -121,10 +169,7 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
         app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
             blockWrites(DesktopPaths.current.byeDpi()) {
                 confirmBackupImport()
-                awaitMessage(
-                    "Импорт прерван, и откат настроек тоже не завершён. " +
-                        "Перезапустите приложение и проверьте сохранённые настройки.",
-                )
+                awaitMessage("Не удалось записать настройки. Предыдущие настройки сохранены.")
                 assertTrue(dialogs.passwords.single().all { it == '\u0000' })
                 assertEquals(preferences, DesktopPreferencesStore().load())
                 assertEquals(originalSlot.id, DesktopWarpProfileStore().load().single().id)
@@ -166,10 +211,7 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
         app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
             blockWrites(DesktopPaths.current.byeDpi()) {
                 confirmBackupImport()
-                awaitMessage(
-                    "Импорт прерван, и откат настроек тоже не завершён. " +
-                        "Перезапустите приложение и проверьте сохранённые настройки.",
-                )
+                awaitMessage("Не удалось записать настройки. Предыдущие настройки сохранены.")
                 val restored = DesktopMasqueProfileStore().load()
                 assertEquals(MasqueTransport.H2, restored.transport)
                 assertEquals(masque.exportJson(), restored.profile?.exportJson())
@@ -179,7 +221,10 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
                 assertEquals(originalToken, DesktopFptnTokenStore().load()?.rawToken)
             }
             confirmBackupImport()
-            awaitMessage(RESTORED)
+            awaitMessage(
+                "Восстановлено: Профиль и транспорт WARP 2, Параметры и списки ByeDPI. " +
+                    "Нет в файле: Настройки, WARP, FPTN, sing-box и подписки.",
+            )
         }
         assertEquals(MasqueTransport.H3, DesktopMasqueProfileStore().load().transport)
         assertEquals(backup.byeDpiSettings, DesktopByeDpiSettingsStore().load())
@@ -548,7 +593,7 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
     }
 
     private companion object {
-        const val EXPORT = "Экспортировать настройки в зашифрованную копию"
+        const val EXPORT = "Экспортировать настройки"
         const val RESTORED = "Резервная копия восстановлена."
         const val PASSWORD = "local-backup-password"
     }

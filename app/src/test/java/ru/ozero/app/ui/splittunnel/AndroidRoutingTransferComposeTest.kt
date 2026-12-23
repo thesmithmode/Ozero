@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -34,6 +35,33 @@ import ru.ozero.shared.routingui.RoutingGroupSources
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AndroidRoutingTransferComposeTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun rejectedOversizePasteKeepsThePolicyAndRequiresAValidReplacementBeforeImport() {
+        val current = RoutingConfig()
+        val next = current.copy(dnsProvider = DnsProvider.QUAD9)
+        val imports = mutableListOf<RoutingConfig>()
+        compose.setContent {
+            OzeroTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    AndroidRoutingPolicyTransfer(current, true) { imports += it }
+                }
+            }
+        }
+        compose.onNodeWithText("Импорт").performScrollTo().performClick()
+        val input = compose.onNodeWithText("Вставьте JSON правил")
+        input.performScrollTo().performTextReplacement("{}")
+        input.performTextReplacement(" ".repeat(RoutingConfigCodec.MAX_JSON_BYTES + 1))
+        compose.onNodeWithText("JSON превышает допустимый размер.").performScrollTo().assertExists()
+        compose.onNodeWithText("Проверить импорт").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Заменить текущую политику?").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(emptyList<RoutingConfig>(), imports) }
+        input.performScrollTo().performTextReplacement(RoutingConfigCodec.toJson(next))
+        compose.onNodeWithText("JSON превышает допустимый размер.").assertDoesNotExist()
+        compose.onNodeWithText("Проверить импорт").performScrollTo().performClick()
+        compose.onNodeWithText("Заменить").performClick()
+        compose.runOnIdle { assertEquals(listOf(next), imports) }
+    }
 
     @Test
     fun exportFailureDoesNotExposeJsonAndChangingPolicyAllowsRetry() {

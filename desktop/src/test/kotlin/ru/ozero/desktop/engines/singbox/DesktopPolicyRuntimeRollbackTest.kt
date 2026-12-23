@@ -97,6 +97,10 @@ class DesktopPolicyRuntimeRollbackTest {
                 assertEquals("device rejected", failure.failure?.message)
                 assertEquals(DesktopVpnController.State.STOPPED, runtime.snapshot().state)
                 assertNull(runtime.currentPolicySession)
+                val diagnostic = runtime.snapshot().errorMessage
+                assertNull(runtime.disconnectIfOwnedBy("masque"))
+                assertEquals(diagnostic, runtime.snapshot().errorMessage)
+                assertSame(failure.failure, runtime.snapshot().diagnosticFailure)
             }
         }
         assertEquals(2, events.count { it == "target:masque" })
@@ -263,6 +267,40 @@ class DesktopPolicyRuntimeRollbackTest {
             assertTrue(runtime.stopAndClose())
             assertEquals(2, releases)
             assertEquals(1, events.count { it == "target:masque" })
+        }
+    }
+
+    @Test
+    fun `shutdown still waits for cleanup when the disconnect observer cancels`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val closingEntered = CountDownLatch(1)
+        val owner = AutoCloseable {
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+        }
+        val runtime = DesktopPolicyRuntime(
+            policyStore = desktopPolicyTestStore(directory.resolve("policy.json")),
+            runnerFactory = { desktopPolicyRuntimeFakeRunner(directory, events, owner) },
+        )
+        try {
+            assertEquals(DesktopProxyConnection.StartOutcome.Started, runtime.start(false))
+            val observer = runtime.disconnect()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertTrue(observer.cancel(false))
+            val closing = CompletableFuture.supplyAsync {
+                closingEntered.countDown()
+                runtime.stopAndClose()
+            }
+            assertTrue(closingEntered.await(5, TimeUnit.SECONDS))
+            assertThrows(TimeoutException::class.java) { closing.get(100, TimeUnit.MILLISECONDS) }
+            release.countDown()
+            assertTrue(closing.get(5, TimeUnit.SECONDS))
+            assertTrue(observer.isCancelled)
+            assertEquals(DesktopProxyConnection.StartOutcome.Rejected, runtime.start(false))
+        } finally {
+            release.countDown()
+            runtime.close()
         }
     }
 

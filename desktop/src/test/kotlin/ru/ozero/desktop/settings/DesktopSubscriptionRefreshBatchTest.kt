@@ -103,6 +103,7 @@ class DesktopSubscriptionRefreshBatchTest {
     @Test
     fun `changing subscription source clears stale profiles and refresh metadata`() {
         val existing = group("sub", order = 0, url = "https://old.example/sub").copy(
+            allowInsecureTls = true,
             lastUpdated = 10,
             lastAttemptAt = 20,
             lastRefreshErrorCode = "timeout",
@@ -122,6 +123,7 @@ class DesktopSubscriptionRefreshBatchTest {
 
         assertEquals("Renamed", updated?.name)
         assertEquals("https://new.example/sub", updated?.url)
+        assertEquals(false, updated?.allowInsecureTls)
         assertEquals(0L, updated?.lastUpdated)
         assertEquals(0L, updated?.lastAttemptAt)
         assertEquals(emptyList<DesktopSubscriptionProfile>(), updated?.profiles)
@@ -181,6 +183,7 @@ class DesktopSubscriptionRefreshBatchTest {
     @Test
     fun `unchanged subscription source keeps refreshed data while a missing id is ignored`() {
         val existing = group("sub", order = 0, url = "https://same.example/sub").copy(
+            allowInsecureTls = true,
             lastUpdated = 10,
             lastAttemptAt = 20,
             lastRefreshErrorCode = "timeout",
@@ -200,6 +203,7 @@ class DesktopSubscriptionRefreshBatchTest {
 
         assertEquals("Renamed", unchanged?.name)
         assertEquals("https://same.example/sub", unchanged?.url)
+        assertEquals(existing.allowInsecureTls, unchanged?.allowInsecureTls)
         assertEquals(10, unchanged?.lastUpdated)
         assertEquals(20, unchanged?.lastAttemptAt)
         assertEquals("timeout", unchanged?.lastRefreshErrorCode)

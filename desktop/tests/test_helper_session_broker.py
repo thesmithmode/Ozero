@@ -425,6 +425,31 @@ class HelperSessionBrokerTest(unittest.TestCase):
         )
         return broker.run()
 
+    def run_until_reply(self, operation, payload, start_handler, stop_handler):
+        # EOF is a request to clean up the session, not a flush for asynchronous replies.
+        read_fd, write_fd = os.pipe()
+        output = ResponseOutput()
+        errors = io.StringIO()
+        results = []
+        broker = helper.SessionBroker(
+            1000, 1000, read_fd, output, error_output=errors,
+            start_handler=start_handler, stop_handler=stop_handler,
+            start_validator=lambda value, _uid: value, persistent_recovery=False,
+        )
+        thread = threading.Thread(target=lambda: results.append(broker.run()), daemon=True)
+        thread.start()
+        try:
+            os.write(write_fd, frame(REQUEST_A, operation, LEASE_A, payload).encode())
+            self.assertTrue(output.wait_for(REQUEST_A, timeout=3), errors.getvalue())
+        finally:
+            os.close(write_fd)
+            thread.join(3)
+            os.close(read_fd)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual([0], results, errors.getvalue())
+        response = next(item for item in read_frames(output) if item.get("requestId") == REQUEST_A)
+        return broker, response, errors.getvalue()
+
     @staticmethod
     def pipe_for(data):
         read_fd, write_fd = os.pipe()
@@ -751,10 +776,6 @@ class HelperSessionBrokerTest(unittest.TestCase):
 
     def test_new_broker_can_stop_only_the_persisted_lease_after_owner_crash(self):
         persisted = {LEASE_A: {"uid": 1000}, LEASE_B: {"uid": 2000}}
-        read_fd, write_fd = os.pipe()
-        os.write(write_fd, frame(REQUEST_A, "stop", LEASE_A, None).encode("utf-8"))
-        os.close(write_fd)
-        output = io.StringIO()
         cleanup_calls = []
 
         def stop(lease_id, uid, _lease):
@@ -763,23 +784,11 @@ class HelperSessionBrokerTest(unittest.TestCase):
             cleanup_calls.append(lease_id)
             del persisted[lease_id]
 
-        broker = helper.SessionBroker(
-            uid=1000,
-            gid=1000,
-            input_fd=read_fd,
-            output=output,
-            error_output=io.StringIO(),
-            stop_handler=stop,
-            persistent_recovery=False,
-        )
-        try:
-            self.assertEqual(0, broker.run())
-        finally:
-            os.close(read_fd)
+        _broker, response, _errors = self.run_until_reply("stop", None, None, stop)
 
         self.assertEqual([LEASE_A], cleanup_calls)
         self.assertEqual({LEASE_B: {"uid": 2000}}, persisted)
-        self.assertIn({"requestId": REQUEST_A, "ok": True, "result": {}}, read_frames(output))
+        self.assertEqual({"requestId": REQUEST_A, "ok": True, "result": {}}, response)
 
     def test_invalid_operation_and_stop_payload_are_rejected_with_bounded_errors(self):
         output = io.StringIO()
@@ -806,7 +815,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
 
     def test_stop_during_start_does_not_block_read_loop(self):
         read_fd, write_fd = os.pipe()
-        output = io.StringIO()
+        output = ResponseOutput()
         started = threading.Event()
         calls = []
 
@@ -833,6 +842,8 @@ class HelperSessionBrokerTest(unittest.TestCase):
             os.write(write_fd, frame(REQUEST_A, "start", LEASE_A, {"version": 1, "mode": "hev"}).encode())
             self.assertTrue(started.wait(1))
             os.write(write_fd, frame(REQUEST_B, "stop", LEASE_A, None).encode())
+            self.assertTrue(output.wait_for(REQUEST_A, timeout=3))
+            self.assertTrue(output.wait_for(REQUEST_B, timeout=3))
             os.close(write_fd)
             write_fd = -1
             broker_thread.join(3)
@@ -917,7 +928,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
 
     def test_stop_during_start_finalization_cannot_commit_an_uncleaned_lease(self):
         read_fd, write_fd = os.pipe()
-        output = io.StringIO()
+        output = ResponseOutput()
         finalize_reached = threading.Event()
         allow_finalize = threading.Event()
         cancellation = {}
@@ -957,6 +968,9 @@ class HelperSessionBrokerTest(unittest.TestCase):
             self.assertTrue(finalize_reached.wait(1))
             os.write(write_fd, frame(REQUEST_B, "stop", LEASE_A, None).encode())
             self.assertTrue(cancellation["event"].wait(1))
+            allow_finalize.set()
+            self.assertTrue(output.wait_for(REQUEST_A, timeout=3))
+            self.assertTrue(output.wait_for(REQUEST_B, timeout=3))
             os.close(write_fd)
             write_fd = -1
         finally:
@@ -974,8 +988,6 @@ class HelperSessionBrokerTest(unittest.TestCase):
         self.assertEqual({"requestId": REQUEST_B, "ok": True, "result": {}}, by_id[REQUEST_B])
 
     def test_monitor_start_failure_cleans_lease_before_reporting_start_failure(self):
-        output = ResponseOutput()
-        error_output = io.StringIO()
         cleanup_calls = []
 
         class MonitorFailureLease(helper.SessionBrokerLease):
@@ -988,24 +1000,11 @@ class HelperSessionBrokerTest(unittest.TestCase):
         def stop(_lease_id, _uid, lease):
             lease.stop()
 
-        fd = self.pipe_for(frame(REQUEST_A, "start", LEASE_A, {"mode": "routes"}))
-        broker = helper.SessionBroker(
-            1000, 1000, fd, output, error_output=error_output,
-            start_handler=start, stop_handler=stop,
-            start_validator=lambda payload, _uid: payload,
-            persistent_recovery=False,
-        )
-        try:
-            exit_code = broker.run()
-        finally:
-            os.close(fd)
-
-        response = next(item for item in read_frames(output) if item.get("requestId") == REQUEST_A)
+        broker, response, _errors = self.run_until_reply("start", {"mode": "routes"}, start, stop)
         self.assertFalse(response["ok"])
         self.assertEqual([LEASE_A], cleanup_calls)
         self.assertNotIn(LEASE_A, broker._leases)
         self.assertEqual(set(), broker._workers)
-        self.assertEqual(0, exit_code)
 
     def test_unexpected_monitored_process_exit_cleans_its_lease_before_reporting(self):
         output = io.StringIO()
@@ -1416,34 +1415,22 @@ class HelperSessionBrokerTest(unittest.TestCase):
         self.assertEqual(helper.SessionBroker.ERROR_MESSAGE, response["error"])
 
     def test_route_conflict_returns_safe_actionable_error_to_the_client(self):
-        output = io.StringIO()
-        error_output = io.StringIO()
-        fd = self.pipe_for(frame(REQUEST_A, "start", LEASE_A, {"version": 1, "mode": "routes"}))
-
         def reject_route_start(*_args):
             raise helper.RouteConflictError(
                 "An earlier routing policy rule can bypass the Ozero tunnel. "
                 "Disconnect the other VPN and retry; Ozero leaves existing routes unchanged."
             )
 
-        try:
-            self.run_broker(fd, output, reject_route_start, lambda *_args: None, error_output=error_output)
-        finally:
-            os.close(fd)
-
-        response = next(item for item in read_frames(output) if item.get("requestId") == REQUEST_A)
+        _broker, response, diagnostics = self.run_until_reply(
+            "start", {"version": 1, "mode": "routes"}, reject_route_start, lambda *_args: None,
+        )
         self.assertEqual(
             helper.SessionBroker.ROUTE_CONFLICT_MESSAGE,
             response["error"],
         )
-        self.assertIn("An earlier routing policy rule can bypass the Ozero tunnel", error_output.getvalue())
+        self.assertIn("An earlier routing policy rule can bypass the Ozero tunnel", diagnostics)
 
     def test_identified_foreign_tunnel_failure_remains_actionable_without_touching_its_lease(self):
-        output = io.StringIO()
-        error_output = io.StringIO()
-        fd = self.pipe_for(frame(REQUEST_A, "start", LEASE_A, {"version": 1, "mode": "routes"}))
-        stop_calls = []
-
         def reject_route_start(*_args):
             raise helper.RouteConflictError(
                 "A routing policy conflict was detected",
@@ -1451,28 +1438,23 @@ class HelperSessionBrokerTest(unittest.TestCase):
                 "Turn it off in its VPN app or NetworkManager, then retry. "
                 "If no manager recognizes it, inspect the interface with `ip link show dev karing0` "
                 "and disable that VPN using the app or service that created it; Ozero left routes unchanged.",
-                interface_name="karing0",
+                interface_name=interface_name,
             )
 
-        try:
-            self.run_broker(
-                fd,
-                output,
-                reject_route_start,
-                lambda lease_id, *_args: stop_calls.append(lease_id),
-                error_output=error_output,
-            )
-        finally:
-            os.close(fd)
-
-        response = next(item for item in read_frames(output) if item.get("requestId") == REQUEST_A)
-        self.assertIn("table 2022 device karing0 owner karing uid=1000", response["error"])
-        self.assertIn("Turn it off in its VPN app or NetworkManager", response["error"])
-        self.assertIn("ip link show dev karing0", response["error"])
-        self.assertEqual("ROUTE_CONFLICT", response["error_code"])
-        self.assertEqual({"interface": "karing0"}, response["error_params"])
-        self.assertEqual([LEASE_A], stop_calls)
-        self.assertNotIn("karing0", error_output.getvalue())
+        for interface_name, expected_params in ((None, {}), ("karing0", {"interface": "karing0"})):
+            with self.subTest(interface_name=interface_name):
+                stop_calls = []
+                _broker, response, diagnostics = self.run_until_reply(
+                    "start", {"version": 1, "mode": "routes"}, reject_route_start,
+                    lambda lease_id, *_args: stop_calls.append(lease_id),
+                )
+                self.assertIn("table 2022 device karing0 owner karing uid=1000", response["error"])
+                self.assertIn("Turn it off in its VPN app or NetworkManager", response["error"])
+                self.assertIn("ip link show dev karing0", response["error"])
+                self.assertEqual("ROUTE_CONFLICT", response["error_code"])
+                self.assertEqual(expected_params, response["error_params"])
+                self.assertEqual([LEASE_A], stop_calls)
+                self.assertNotIn("karing0", diagnostics)
 
     def test_route_conflict_can_retry_after_external_tunnel_is_disabled(self):
         output = ResponseOutput()
@@ -1492,72 +1474,6 @@ class HelperSessionBrokerTest(unittest.TestCase):
             1000,
             0,
             output,
-            start_handler=start,
-            stop_handler=lambda lease_id, *_args: stop_calls.append(lease_id),
-            start_validator=lambda payload, _uid: payload,
-        )
-
-        broker._handle_start(REQUEST_A, LEASE_A, {"mode": "routes"})
-        self.assertTrue(output.wait_for(REQUEST_A))
-        first = next(item for item in read_frames(output) if item.get("requestId") == REQUEST_A)
-        self.assertFalse(first["ok"])
-        self.assertEqual(helper.SessionBroker.ROUTE_CONFLICT_MESSAGE, first["error"])
-        self.assertNotIn(LEASE_A, broker._leases)
-        self.assertEqual([LEASE_A], stop_calls)
-
-        conflict_active = False
-        broker._handle_start(REQUEST_B, LEASE_B, {"mode": "routes"})
-        self.assertTrue(output.wait_for(REQUEST_B))
-        second = next(item for item in read_frames(output) if item.get("requestId") == REQUEST_B)
-        self.assertTrue(second["ok"])
-        self.assertEqual([LEASE_A, LEASE_B], attempts)
-
-
-    def test_identified_foreign_tunnel_failure_remains_actionable_without_touching_its_lease(self):
-        output = io.StringIO()
-        error_output = io.StringIO()
-        fd = self.pipe_for(frame(REQUEST_A, "start", LEASE_A, {"version": 1, "mode": "routes"}))
-        stop_calls = []
-
-        def reject_route_start(*_args):
-            raise helper.RouteConflictError(
-                "A routing policy conflict was detected",
-                "Active VPN route: table 2022 device karing0 owner karing uid=1000. "
-                "Turn it off in its VPN app or NetworkManager, then retry. "
-                "If no manager recognizes it, inspect the interface with `ip link show dev karing0` "
-                "and disable that VPN using the app or service that created it; Ozero left routes unchanged.",
-            )
-
-        try:
-            self.run_broker(
-                fd, output, reject_route_start,
-                lambda lease_id, *_args: stop_calls.append(lease_id),
-                error_output=error_output,
-            )
-        finally:
-            os.close(fd)
-
-        response = next(item for item in read_frames(output) if item.get("requestId") == REQUEST_A)
-        self.assertIn("table 2022 device karing0 owner karing uid=1000", response["error"])
-        self.assertIn("Turn it off in its VPN app or NetworkManager", response["error"])
-        self.assertIn("ip link show dev karing0", response["error"])
-        self.assertEqual([LEASE_A], stop_calls)
-        self.assertNotIn("karing0", error_output.getvalue())
-
-    def test_route_conflict_can_retry_after_external_tunnel_is_disabled(self):
-        output = ResponseOutput()
-        conflict_active = True
-        attempts = []
-
-        def start(lease_id, _uid, _gid, _payload, _cancel_event, _on_exit):
-            attempts.append(lease_id)
-            if conflict_active:
-                raise helper.RouteConflictError("route conflict")
-            return helper.SessionBrokerLease({"ready": "READY"}, lambda: None)
-
-        stop_calls = []
-        broker = helper.SessionBroker(
-            1000, 1000, 0, output,
             start_handler=start,
             stop_handler=lambda lease_id, *_args: stop_calls.append(lease_id),
             start_validator=lambda payload, _uid: payload,

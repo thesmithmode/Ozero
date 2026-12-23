@@ -92,6 +92,59 @@ internal class DesktopAppHomeProjectionTest : MainDesktopActionFixture() {
     }
 
     @Test
+    fun `home no longer reports a verified transport once its policy tunnel starts stopping`() {
+        with(desktop) {
+            val stopping = proxyConnectionSnapshot.copy(
+                state = State.STOPPING,
+                operationPending = true,
+                disconnecting = true,
+            )
+            proxyConnectionSnapshot = stopping.copy(engineId = "fptn")
+            fptnSnapshot = fptnSnapshot.copy(state = State.VERIFIED)
+            val fptn = homeModel(DesktopHomeAccess.Standard, null).session.otherSession
+            assertEquals("FPTN", fptn.label)
+            assertEquals(State.STOPPING, fptn.state)
+            assertTrue(fptn.operationPending)
+
+            fptnSnapshot = fptnSnapshot.copy(state = State.STOPPED)
+            proxyConnectionSnapshot = stopping.copy(engineId = "warp")
+            warpConnectionSnapshot = warpConnectionSnapshot.copy(
+                state = DesktopWarpConnection.State.VERIFIED,
+                sessionPresent = true,
+            )
+            assertEquals(
+                OzeroDesktopBackdropState.Off,
+                desktopHomeBackdropState(
+                    connectionSnapshot, warpConnectionSnapshot, proxyConnectionSnapshot, byeDpiState,
+                ),
+            )
+            warpConnectionSnapshot = warpConnectionSnapshot.copy(
+                state = DesktopWarpConnection.State.STOPPED,
+                sessionPresent = false,
+            )
+            // A queued Home attempt still has the WARP label even after the egress itself has stopped.
+            userPreferences = userPreferences.copy(manualEngineId = "WARP")
+            autoConnectPending = true
+            val finishing = homeModel(DesktopHomeAccess.Standard, null).session.otherSession
+            assertEquals(State.STOPPING, finishing.state)
+            assertTrue(finishing.active)
+            assertEquals(
+                OzeroDesktopBackdropState.Off,
+                desktopHomeBackdropState(
+                    connectionSnapshot.copy(state = State.VERIFIED, disconnecting = true),
+                    warpConnectionSnapshot,
+                    proxyConnectionSnapshot.copy(
+                        state = State.STOPPED,
+                        operationPending = false,
+                        disconnecting = false,
+                    ),
+                    byeDpiState,
+                ),
+            )
+        }
+    }
+
+    @Test
     fun `cancel is offered for starts and checks but not for stopping sessions`() {
         with(desktop) {
             assertFalse(homeShowsCancel(DesktopHomeAccess.Standard))

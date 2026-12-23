@@ -183,7 +183,7 @@ class FptnDesktopConnection private constructor(
         routingMode: RoutingMode,
         completion: FptnStartAttemptCompletion?,
     ) {
-        if (sni.length > MAX_SNI_LENGTH || !sni.matches(SNI_PATTERN)) {
+        if (!isValidDesktopFptnSniDomain(sni)) {
             require(completion != null) { "Invalid FPTN SNI domain" }
             completion.failed(cleanupLeaseRetained = false)
             return
@@ -298,7 +298,6 @@ class FptnDesktopConnection private constructor(
                 }
                 try {
                     stopRunner()
-                    diagnosticFailure = null
                 } catch (failure: Throwable) {
                     state = DesktopVpnController.State.FAILED
                     errorMessage = CLEANUP_FAILED
@@ -567,17 +566,16 @@ class FptnDesktopConnection private constructor(
             pendingTunLease = null
             pendingWorkspace?.let(::deleteTree)
             pendingWorkspace = null
-            state = DesktopVpnController.State.STOPPED
-            publishSnapshot()
-            return
+        } else {
+            stopFptnHostProcess(active.process, active.controlInput)
+            active.releaseRouteLease()
+            active.releaseTunLease()
+            deleteTree(active.workspace)
+            runner = null
         }
-        stopFptnHostProcess(active.process, active.controlInput)
-        active.releaseRouteLease()
-        active.releaseTunLease()
-        deleteTree(active.workspace)
-        runner = null
         state = DesktopVpnController.State.STOPPED
         errorMessage = null
+        diagnosticFailure = null
         publishSnapshot()
     }
 
@@ -681,6 +679,9 @@ class FptnDesktopConnection private constructor(
 private fun DesktopVpnController.State.isActive(): Boolean =
     this == DesktopVpnController.State.ACTIVE_UNVERIFIED || this == DesktopVpnController.State.VERIFIED
 
+internal fun isValidDesktopFptnSniDomain(domain: String): Boolean =
+    domain.length <= MAX_SNI_LENGTH && SNI_PATTERN.matches(domain)
+
 private val SNI_PATTERN = Regex(
     "[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?" +
         "(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*",
@@ -698,7 +699,15 @@ private const val START_TIMEOUT_SECONDS = 180L
 private const val MAX_EVENT_LENGTH = 64 * 1024
 
 private fun readFptnEvent(reader: BufferedReader, process: Process, isCancelled: () -> Boolean): JSONObject {
-    if (!process.isAlive) fptnReadinessFailure("FPTN host runner exited before readiness")
+    if (!process.isAlive) {
+        // The native runner flushes ERROR before exiting. Read only buffered data: a stale READY
+        // must never activate routes, and a pipe left open by another process must not delay cleanup.
+        val terminal = runCatching {
+            readBoundedFptnEvent(reader, MAX_EVENT_LENGTH, availableOnly = true)?.let { JSONObject(it) }
+        }.getOrNull()
+        if (terminal?.optString("event") == "ERROR") return terminal
+        fptnReadinessFailure("FPTN host runner exited before readiness")
+    }
     val line = try {
         awaitFptnEvent(START_TIMEOUT_SECONDS, TimeUnit.SECONDS, isCancelled) {
             readBoundedFptnEvent(reader, MAX_EVENT_LENGTH)
@@ -822,14 +831,15 @@ private const val STOP_TIMEOUT_SECONDS = 10L
 
 private fun stopFptnHostProcess(process: Process, controlInput: java.io.OutputStream = process.outputStream) {
     if (!process.isAlive) return
-    try {
+    val controlFailure = try {
         controlInput.write(0)
         controlInput.flush()
         controlInput.close()
+        null
     } catch (failure: IOException) {
-        // The child may have exited between the liveness check and the write.
-        if (process.isAlive) throw failure
-        return
+        // A previous stop can already have closed stdin while the runner is still exiting.
+        if (!process.isAlive) return
+        failure
     }
     val stopped = try {
         process.waitFor(STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -838,7 +848,7 @@ private fun stopFptnHostProcess(process: Process, controlInput: java.io.OutputSt
         true
     }
     if (!stopped && process.isAlive) {
-        throw IllegalStateException("FPTN host runner did not stop cleanly")
+        throw IllegalStateException("FPTN host runner did not stop cleanly", controlFailure)
     }
 }
 
@@ -920,10 +930,11 @@ internal class FptnStartAttemptCompletion {
     }
 }
 
-internal fun readBoundedFptnEvent(reader: BufferedReader, maxLength: Int): String? {
+internal fun readBoundedFptnEvent(reader: BufferedReader, maxLength: Int, availableOnly: Boolean = false): String? {
     require(maxLength >= 0)
     val result = StringBuilder(minOf(maxLength, 1024))
     while (true) {
+        if (availableOnly && !reader.ready()) return null
         val next = reader.read()
         if (next == -1) return if (result.isEmpty()) null else result.toString()
         if (next == '\n'.code) return result.toString().removeSuffix("\r")

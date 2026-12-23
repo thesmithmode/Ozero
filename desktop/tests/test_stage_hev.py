@@ -51,6 +51,39 @@ class HevStagerTest(unittest.TestCase):
             self.assertEqual(len(requests), 2)
             self.assertEqual(destination.read_bytes(), archive)
 
+    def test_partial_read_timeout_restarts_the_download_and_hash_from_zero(self):
+        archive = b"complete pinned archive"
+
+        class TimedOutResponse(BytesIO):
+            def read(self, size):
+                if self.tell():
+                    raise TimeoutError("timed out reading the release")
+                return super().read(size)
+
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "hev-windows.zip"
+            with mock.patch.object(
+                hev_stager.urllib.request, "urlopen",
+                side_effect=[TimedOutResponse(b"partial"), BytesIO(archive)],
+            ) as urlopen:
+                hev_stager.download(hev_stager.WINDOWS_URL, hashlib.sha256(archive).hexdigest(), destination)
+
+            self.assertEqual(urlopen.call_count, 2)
+            self.assertEqual(destination.read_bytes(), archive)
+
+    def test_connect_timeouts_are_bounded_but_other_url_errors_fail_immediately(self):
+        for reason, attempts in [(TimeoutError("connect timed out"), 2), (OSError("not a timeout"), 1)]:
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as directory:
+                destination = Path(directory) / "hev-windows.zip"
+                with mock.patch.object(
+                    hev_stager.urllib.request, "urlopen", side_effect=urllib.error.URLError(reason),
+                ) as urlopen:
+                    with self.assertRaises(urllib.error.URLError):
+                        hev_stager.download(hev_stager.WINDOWS_URL, "0" * 64, destination)
+
+                self.assertEqual(urlopen.call_count, attempts)
+                self.assertFalse(destination.exists())
+
     def test_non_618_http_error_is_not_retried(self):
         failure = urllib.error.HTTPError(
             hev_stager.WINDOWS_URL,

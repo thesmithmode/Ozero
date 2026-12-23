@@ -17,14 +17,79 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.DesktopBackupScreen
 import ru.ozero.desktop.OzeroDesktopTheme
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopBackupScreenTest {
+    @Test
+    fun `both primary actions fit a narrow window without scrolling or wrapping`() = runComposeUiTest {
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(360.dp, 260.dp)) {
+                    DesktopBackupScreen(message = null, busy = false, onExport = {}, onImport = {})
+                }
+            }
+        }
+        listOf("Экспортировать настройки", "Импортировать настройки").forEach { title ->
+            val layouts = mutableListOf<TextLayoutResult>()
+            onNodeWithText(title, useUnmergedTree = true).assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val layout = layouts.single()
+            assertEquals(1, layout.lineCount, title)
+            assertFalse(
+                layout.didOverflowWidth,
+                "$title width: ${layout.size.width}, paragraph: ${layout.multiParagraph.width}",
+            )
+            assertFalse(
+                layout.didOverflowHeight,
+                "$title height: ${layout.size.height}, paragraph: ${layout.multiParagraph.height}",
+            )
+            assertFalse(layout.isLineEllipsized(0), "$title was ellipsized")
+        }
+    }
+
+    @Test
+    fun `restore selection is independent of export and an empty restore cannot proceed`() = runComposeUiTest {
+        var imported: Set<BackupCategory>? = null
+        setContent {
+            OzeroDesktopTheme {
+                DesktopBackupScreen(message = null, busy = false, onExport = {}, onImport = { imported = it })
+            }
+        }
+        onNodeWithTag("backup-categories").performClick()
+        onNodeWithTag("backup-MASQUE").performClick()
+        onNodeWithText("Применить").performClick()
+        onNodeWithText("Импортировать настройки").performScrollTo().performClick()
+        BackupCategory.entries.forEach { onNodeWithTag("restore-${it.name}").performClick() }
+        onNodeWithText("Продолжить импорт").assertIsNotEnabled()
+        onNodeWithTag("restore-MASQUE").performClick()
+        onNodeWithText("Продолжить импорт").performClick()
+        assertEquals(setOf(BackupCategory.MASQUE), imported)
+    }
+
+    @Test
+    fun `operation result stays visible when content is scrolled in a compact window`() = runComposeUiTest {
+        var message by mutableStateOf<String?>(null)
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(360.dp, 260.dp)) {
+                    DesktopBackupScreen(message = message, busy = false, onExport = {}, onImport = {})
+                }
+            }
+        }
+        onNodeWithText("Журналы и история сеансов", substring = true).performScrollTo()
+        runOnIdle { message = "Не удалось восстановить копию." }
+        onNodeWithText("Не удалось восстановить копию.").assertIsDisplayed()
+        onNodeWithText("Импортировать настройки").performScrollTo().performClick()
+        onNodeWithText("Заменить текущие настройки?").assertIsDisplayed()
+    }
+
     @Test
     fun `category selection rejects empty export and cancellation preserves the applied set`() = runComposeUiTest {
         val exports = mutableListOf<Set<BackupCategory>>()
@@ -41,7 +106,7 @@ class DesktopBackupScreenTest {
         onNodeWithTag("backup-categories").performScrollTo().performClick()
         onNodeWithTag("backup-CORE").performScrollTo().performClick()
         onNodeWithText("Отмена").performClick()
-        onNodeWithText("Экспортировать настройки в зашифрованную копию").performScrollTo().performClick()
+        onNodeWithText("Экспортировать настройки").performScrollTo().performClick()
         runOnIdle { assertEquals(listOf(setOf(BackupCategory.BYEDPI)), exports) }
     }
 
@@ -65,7 +130,7 @@ class DesktopBackupScreenTest {
 
         onNodeWithTag("desktop-backup-progress").assertIsDisplayed()
         onNodeWithText("Обработка резервной копии…").assertIsDisplayed().assertIsNotEnabled()
-        onNodeWithText("Импортировать настройки из зашифрованной копии").assertIsNotEnabled()
+        onNodeWithText("Импортировать настройки").assertIsNotEnabled()
         runOnIdle { assertEquals(emptyList<String>(), actions) }
 
         busy = false
@@ -75,16 +140,16 @@ class DesktopBackupScreenTest {
         onNodeWithTag("desktop-backup-progress").assertDoesNotExist()
         onNodeWithText("Не удалось открыть копию. Проверьте пароль и повторите попытку.")
             .assertIsDisplayed()
-        onNodeWithText("Экспортировать настройки в зашифрованную копию")
+        onNodeWithText("Экспортировать настройки")
             .assertIsEnabled()
             .performSemanticsAction(SemanticsActions.OnClick)
-        onNodeWithText("Импортировать настройки из зашифрованной копии")
+        onNodeWithText("Импортировать настройки")
             .assertIsEnabled()
             .performSemanticsAction(SemanticsActions.OnClick)
         onNodeWithText("Заменить текущие настройки?").assertIsDisplayed()
         onNodeWithText("Отмена").performClick()
         runOnIdle { assertEquals(listOf("export"), actions) }
-        onNodeWithText("Импортировать настройки из зашифрованной копии").performClick()
+        onNodeWithText("Импортировать настройки").performClick()
         onNodeWithText("Продолжить импорт").performClick()
 
         runOnIdle { assertEquals(listOf("export", "import"), actions) }
@@ -109,18 +174,19 @@ class DesktopBackupScreenTest {
         }
 
         onNodeWithText("Резервная копия настроек ПК").assertExists()
-        onNodeWithText(
-            "В полную копию входят настройки приложения, профили WARP, sing-box и MASQUE, токен FPTN, " +
-                "настройки ByeDPI, а также группы подписок с URL, профилями и учётными данными. " +
-                "Журналы и история сеансов не включаются. Файл целиком, включая токен FPTN и учётные данные, " +
-                "шифруется паролем. Восстановить пароль нельзя, " +
-                "поэтому храните его отдельно от файла. Импорт заменяет только те категории, " +
-                "которые включены в файл.",
-        ).assertExists()
-        onNodeWithText("Экспортировать настройки в зашифрованную копию")
+        onNodeWithText("Файл содержит учётные данные", substring = true).assertExists()
+        onNodeWithText("Восстановить пароль нельзя", substring = true).assertExists()
+        onNodeWithText("Журналы и история сеансов не сохраняются", substring = true).assertExists()
+        onNodeWithText("Импорт заменяет только выбранные категории", substring = true).assertExists()
+        onNodeWithTag("backup-categories").performScrollTo().performClick()
+        onNodeWithText("профили WARP, sing-box и MASQUE", substring = true).assertExists()
+        onNodeWithText("токен FPTN, настройки ByeDPI", substring = true).assertExists()
+        onNodeWithText("группы подписок с URL и профилями", substring = true).assertExists()
+        onNodeWithText("Отмена").performClick()
+        onNodeWithText("Экспортировать настройки")
             .performScrollTo()
             .performClick()
-        onNodeWithText("Импортировать настройки из зашифрованной копии")
+        onNodeWithText("Импортировать настройки")
             .performScrollTo()
             .performClick()
         onNodeWithText("Заменить текущие настройки?").assertExists()

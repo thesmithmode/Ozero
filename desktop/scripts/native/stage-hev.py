@@ -70,6 +70,12 @@ def download(url: str, expected_hash: str, destination: Path) -> None:
             if attempt == 0 and error.code == 618:
                 continue
             raise
+        except (TimeoutError, urllib.error.URLError) as error:
+            destination.unlink(missing_ok=True)
+            # urlopen wraps a connection timeout; response.read can raise TimeoutError directly.
+            if attempt == 0 and isinstance(getattr(error, "reason", error), TimeoutError):
+                continue
+            raise
         except Exception:
             destination.unlink(missing_ok=True)
             raise

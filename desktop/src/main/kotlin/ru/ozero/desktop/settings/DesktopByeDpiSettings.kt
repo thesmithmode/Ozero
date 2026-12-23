@@ -126,8 +126,27 @@ internal class DesktopByeDpiSettingsStore(
             .put("hosts", JSONArray(DesktopByeDpiSettings.validateHosts(settings.hosts)))
             .toString()
             .toByteArray(Charsets.UTF_8)
-        if (contents.size > DesktopByeDpiSettings.MAX_FILE_BYTES) throw IOException("ByeDPI settings exceed size limit")
+        try {
+            restore(contents)
+        } finally {
+            contents.fill(0)
+        }
+    }
+
+    internal fun snapshot(): ByteArray? = synchronized(LOCK) {
+        DesktopPrivateFiles.snapshot(settingsFile, DesktopByeDpiSettings.MAX_FILE_BYTES.toInt(), "ByeDPI settings file")
+    }
+
+    internal fun restore(contents: ByteArray?) {
         synchronized(LOCK) {
+            if (contents == null) {
+                validatePath()
+                Files.deleteIfExists(settingsFile)
+                return
+            }
+            if (contents.size > DesktopByeDpiSettings.MAX_FILE_BYTES) {
+                throw IOException("ByeDPI settings exceed size limit")
+            }
             Files.createDirectories(directory)
             DesktopPrivateFiles.restrictDirectory(directory)
             validatePath()

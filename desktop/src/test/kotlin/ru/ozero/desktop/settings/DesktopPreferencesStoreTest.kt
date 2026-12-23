@@ -223,9 +223,11 @@ class DesktopPreferencesStoreTest {
     @Test
     fun fptnSniAndServerIdentityRequireBoundedDesktopValues() {
         DesktopUserPreferences(fptnSniDomain = "a", fptnServerId = FPTN_SERVER_ID)
-        DesktopUserPreferences(fptnSniDomain = "a".repeat(253))
+        val maxName = listOf(63, 63, 63, 61).joinToString(".") { "a".repeat(it) }
+        assertEquals(253, maxName.length)
+        DesktopUserPreferences(fptnSniDomain = maxName)
 
-        listOf("", ".example.com", "example.com.", "host name", "a".repeat(254)).forEach { host ->
+        listOf("", ".example.com", "example.com.", "host name", "a".repeat(64), maxName + "a").forEach { host ->
             assertThrows(IllegalArgumentException::class.java) {
                 DesktopUserPreferences(fptnSniDomain = host)
             }

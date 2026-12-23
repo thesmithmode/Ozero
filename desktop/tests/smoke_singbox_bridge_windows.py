@@ -382,19 +382,30 @@ def remove_wintun_adapter(name):
 
 
 def assert_names_unused(tun_name, peer_name):
-    result = powershell(
-        f"if (Get-NetAdapter -Name '{tun_name}' -ErrorAction SilentlyContinue) {{ exit 1 }}; "
-        f"if (Get-NetAdapter -Name '{peer_name}' -ErrorAction SilentlyContinue) {{ exit 1 }}; "
-        f"if (Get-NetRoute -DestinationPrefix '{FAKE_IPV4_RANGE}' -ErrorAction SilentlyContinue) {{ exit 1 }}; "
-        f"if (Get-NetRoute -DestinationPrefix '{DNS_IPV4}/32' -ErrorAction SilentlyContinue) {{ exit 1 }}; "
-        "if (Get-NetRoute -DestinationPrefix '192.0.2.0/30' -ErrorAction SilentlyContinue) { exit 1 }; "
-        f"if (Get-NetIPAddress -IPAddress '{PEER_IPV4}' -ErrorAction SilentlyContinue) {{ exit 1 }}; "
-        f"if (Get-NetIPAddress -IPAddress '{EGRESS_IPV4}' -ErrorAction SilentlyContinue) {{ exit 1 }}; "
-        f"if (Get-NetIPAddress -IPAddress '{TUN_IPV4}' -ErrorAction SilentlyContinue) {{ exit 1 }}; exit 0",
-        check=False,
+    # Distinct exits distinguish an occupied fixture from a shell failure without
+    # enumerating unrelated host networking or changing cleanup behavior.
+    probes = [
+        ("adapter", "Get-NetAdapter -Name", tun_name),
+        ("adapter", "Get-NetAdapter -Name", peer_name),
+        ("route", "Get-NetRoute -DestinationPrefix", FAKE_IPV4_RANGE),
+        ("route", "Get-NetRoute -DestinationPrefix", f"{DNS_IPV4}/32"),
+        ("route", "Get-NetRoute -DestinationPrefix", "192.0.2.0/30"),
+        ("address", "Get-NetIPAddress -IPAddress", PEER_IPV4),
+        ("address", "Get-NetIPAddress -IPAddress", EGRESS_IPV4),
+        ("address", "Get-NetIPAddress -IPAddress", TUN_IPV4),
+    ]
+    first_conflict = 11
+    script = "".join(
+        f"if ({query} '{value}' -ErrorAction SilentlyContinue) {{ exit {code} }}; "
+        for code, (_, query, value) in enumerate(probes, start=first_conflict)
     )
+    result = powershell(script + "exit 0", check=False)
+    index = result.returncode - first_conflict
+    if 0 <= index < len(probes):
+        kind, _, value = probes[index]
+        raise RuntimeError(f"Bridge smoke {kind} {value} is already in use")
     if result.returncode != 0:
-        raise RuntimeError("An isolated Bridge smoke adapter or route is already in use")
+        raise RuntimeError(f"Bridge smoke isolation query failed (PowerShell exit {result.returncode})")
 
 
 def wait_interface(process, tun_name, log_file):

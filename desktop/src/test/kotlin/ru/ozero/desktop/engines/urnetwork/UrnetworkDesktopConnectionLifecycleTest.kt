@@ -79,8 +79,11 @@ class UrnetworkDesktopConnectionLifecycleTest {
 
             assertTrue(connection.stopAndClose())
             assertEquals(2, session.closeCalls)
-            assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
-            assertFalse(connection.snapshot().cleanupPending)
+            val recovered = connection.snapshot()
+            assertEquals(UrnetworkDesktopConnection.State.STOPPED, recovered.state)
+            assertFalse(recovered.cleanupPending)
+            assertEquals(null, recovered.failure)
+            assertEquals(null, recovered.diagnosticFailure)
             assertEquals(null, connection.exitSignal())
         } finally {
             assertTrue(connection.stopAndClose())

@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
@@ -54,7 +55,12 @@ class DesktopSettingsSelectionCoverageMatrixTest {
     }
 
     @Test
-    fun `all selectable engine options can be chosen and unavailable engines stay disabled`() = runComposeUiTest {
+    fun `package with gfVPN support exposes all selectable engines`() = assertEngineMatrix(true)
+
+    @Test
+    fun `package without gfVPN keeps its settings choice visible but disabled`() = assertEngineMatrix(false)
+
+    private fun assertEngineMatrix(gfVpnSupported: Boolean) = runComposeUiTest {
         val selections = mutableStateListOf<String?>()
         var selectedEngine by mutableStateOf<String?>(null)
         val settingsScrollState = ScrollState(0)
@@ -73,7 +79,7 @@ class DesktopSettingsSelectionCoverageMatrixTest {
                     autoStartUnavailableReason = null,
                     autoStartError = null,
                     onAutoStartToggle = {},
-                    networkSettings = networkSettings(),
+                    networkSettings = networkSettings().copy(gfVpnSupported = gfVpnSupported),
                     preferencesError = null,
                     onOpenServers = {},
                     onOpenSplitTunnel = {},
@@ -86,21 +92,23 @@ class DesktopSettingsSelectionCoverageMatrixTest {
         scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, autoChoice)
         autoChoice.assertIsDisplayed().assert(hasText("Авто"))
         autoChoice.performClick()
-        val rows = DESKTOP_SELECTABLE_ENGINE_IDS
+        val rows = DESKTOP_SELECTABLE_ENGINE_IDS.filter { gfVpnSupported || it != DesktopEngineOption.GFVPN.name }
         rows.forEach { engineId ->
             val engine = DesktopEngineOption.valueOf(engineId)
             val engineChoice = onNodeWithTag("desktop-settings-engine-${engineId.lowercase()}")
             scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, engineChoice)
             engineChoice.assertIsDisplayed().assert(hasText(engine.displayName))
-            engineChoice.performClick()
+            engineChoice.assertIsEnabled().performClick()
         }
-        DesktopEngineOption.entries.filter { it.name !in DESKTOP_SELECTABLE_ENGINE_IDS }.forEach { engine ->
+        DesktopEngineOption.entries.filter { it.name !in rows }.forEach { engine ->
             val unavailableChoice = onNodeWithTag("desktop-settings-engine-${engine.name.lowercase()}")
             scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, unavailableChoice)
             unavailableChoice.assertIsDisplayed().assert(hasText(engine.displayName))
             unavailableChoice.assertIsNotEnabled()
         }
 
+        val note = onNodeWithText("gfVPN v2 на ПК пока доступен только в Linux x64 (.deb)")
+        if (gfVpnSupported) note.assertDoesNotExist() else note.performScrollTo().assertIsDisplayed()
         assertEquals(listOf(null) + rows, selections)
         assertEquals(rows.last(), selectedEngine)
     }

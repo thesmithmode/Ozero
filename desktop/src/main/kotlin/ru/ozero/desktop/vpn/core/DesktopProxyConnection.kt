@@ -39,6 +39,8 @@ class DesktopProxyConnection internal constructor(
         val activeProxyEndpoint: SocksEndpoint? = null,
         /** Changes when route-bound evidence changes, even if the state remains verified. */
         val policyProofGeneration: Long = 0,
+        /** Failed attempt that has released every resource; its name is for logs, not controls. */
+        val diagnosticEngineId: String? = null,
     )
 
     sealed interface StartOutcome {

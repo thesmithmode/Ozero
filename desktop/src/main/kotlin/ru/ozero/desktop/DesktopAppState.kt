@@ -3,6 +3,7 @@ package ru.ozero.desktop
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.security.MessageDigest
@@ -112,6 +113,7 @@ internal class DesktopAppState(
         set(value) {
             backupDialogLauncherState.value = value
         }
+    var warpProbeGeneration by mutableIntStateOf(0)
     private val warpRuntimeSupportState = mutableStateOf<DesktopWarpRuntimeSupport?>(null)
     var warpRuntimeSupport: DesktopWarpRuntimeSupport
         get() = checkNotNull(warpRuntimeSupportState.value)
@@ -145,6 +147,7 @@ internal class DesktopAppState(
             DesktopApplicationExceptionLogging.recordCaught("sing-box", "Load saved subscriptions", failure)
         }
     }
+    var subscriptionStoreAvailable by run { mutableStateOf(loadedSubscriptionGroups.isSuccess) }
     var subscriptionGroups by run {
         mutableStateOf(loadedSubscriptionGroups.getOrDefault(emptyList()))
     }
@@ -164,6 +167,9 @@ internal class DesktopAppState(
         }
         mutableStateOf(selected)
     }
+
+    // Endpoint-based selection IDs survive edits; Save must reflect the committed config, not just the endpoint.
+    var persistedLocalSingboxProfile by mutableStateOf(profile?.takeIf { userPreferences.isLocalSingboxSelection() })
     var refreshingSubscriptionId by run { mutableStateOf<String?>(null) }
     var subscriptionError by run {
         mutableStateOf(if (loadedSubscriptionGroups.isFailure) "Не удалось загрузить подписки sing-box." else null)
@@ -177,6 +183,7 @@ internal class DesktopAppState(
     var splitTunnelError by run { mutableStateOf<String?>(null) }
     val warpProfileStore = run { DesktopWarpProfileStore() }
     val loadedWarpProfiles = run { runCatching { warpProfileStore.load() } }
+    var warpProfileStoreAvailable by mutableStateOf(loadedWarpProfiles.isSuccess)
     var warpProfiles by run {
         mutableStateOf(loadedWarpProfiles.getOrDefault(emptyList()))
     }
@@ -213,6 +220,7 @@ internal class DesktopAppState(
     }
     val warpAutoConfig = run { DesktopWarpAutoConfig() }
     val warpFirstConnect = run { DesktopWarpFirstConnect(warpAutoConfig) }
+    var warpProfileImportJob: Job? = null
     var warpRegistrationInProgress by run { mutableStateOf(false) }
     var warpRegistrationProgress by run { mutableStateOf<String?>(null) }
     var warpRegistrationCurrent by run { mutableStateOf(0) }

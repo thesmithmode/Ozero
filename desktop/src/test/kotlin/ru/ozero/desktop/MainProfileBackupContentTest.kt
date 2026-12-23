@@ -53,6 +53,7 @@ internal class MainProfileBackupContentTest : MainAppContentFixture() {
             warpProfiles = listOf(original)
         }) { state ->
             click("Импорт из файла .conf")
+            awaitState { state.warpProfiles.size == 2 }
             val imported = state.warpProfileStore.load()
             assertEquals(listOf("Ozero-1", "Ozero-2"), imported.map { it.name })
             val selected = imported.last().id
@@ -64,7 +65,7 @@ internal class MainProfileBackupContentTest : MainAppContentFixture() {
             runOnIdle { state.warpProfiles = limit }
             settle()
             click("Импорт из файла .conf")
-            onNodeWithText("Достигнут лимит сохранённых WARP-профилей.").assertExists()
+            awaitMessage("Достигнут лимит сохранённых WARP-профилей.")
             assertEquals(limit.map { it.id }, state.warpProfileStore.load().map { it.id })
             assertEquals(selected, state.preferredWarpProfileId)
         }
@@ -108,6 +109,69 @@ internal class MainProfileBackupContentTest : MainAppContentFixture() {
             settle()
             assertEquals("Edited", state.warpProfileStore.load().single().name)
             assertEquals("warp-profile-${original.id}", state.preferencesStore.load().selectedServerId)
+        }
+    }
+
+    @Test
+    fun `a queued profile action cannot mutate the WARP catalog after a session or restore has started`() {
+        val original = localWarpSlot("Original")
+        val second = localWarpSlot("Second")
+        content(SettingsDestination.Warp, configure = {
+            warpProfiles = listOf(original, second)
+            warpProfileStore.save(warpProfiles)
+            saveWarpProfileSelection(original.id)
+        }) { state ->
+            runOnIdle {
+                val copy = state.createWarpProfileCopy
+                val rename = state.renameWarpProfile
+                val edit = state.editWarpProfile
+                val delete = state.deleteWarpProfile
+                val idle = state.warpConnectionSnapshot
+                val draft = draftFromConfig(original.profile.config, original.id, "Edited")
+                fun staleActionsMustNotWrite() {
+                    copy()
+                    rename(original.id, "Renamed")
+                    assertFalse(edit(draft))
+                    delete(original.id)
+                    val expected = listOf(original, second).map { it.id to it.name }
+                    assertEquals(expected, state.warpProfiles.map { it.id to it.name })
+                    assertEquals(expected, state.warpProfileStore.load().map { it.id to it.name })
+                    assertEquals(original.id, state.selectedWarpProfileId)
+                }
+                state.desktopBackupRestoring = true
+                staleActionsMustNotWrite()
+                state.desktopBackupRestoring = false
+                state.warpConnectionSnapshot = idle.copy(sessionPresent = true)
+                staleActionsMustNotWrite()
+                state.warpConnectionSnapshot = idle
+                delete(second.id)
+                assertEquals(original.id, state.warpProfileStore.load().single().id)
+            }
+        }
+    }
+
+    @Test
+    fun `failed WARP selection keeps the profile used by the next connection and can be retried`() {
+        val previous = localWarpSlot("Previous")
+        val requested = localWarpSlot("Requested")
+        content(SettingsDestination.Warp, configure = {
+            warpProfiles = listOf(previous, requested)
+            saveWarpProfileSelection(previous.id)
+        }) { state ->
+            blockWrites(DesktopPaths.current.preferences()) {
+                runOnIdle { state.saveWarpProfileSelection(requested.id) }
+                settle()
+                onNodeWithText("Не удалось сохранить выбранный WARP-профиль в настройках ПК.").assertExists()
+                assertEquals(previous.id, state.selectedWarpProfileId)
+                assertEquals(previous.id, state.savedWarpProfileId)
+            }
+            assertEquals("warp-profile-${previous.id}", state.preferencesStore.load().selectedServerId)
+            runOnIdle { state.saveWarpProfileSelection(requested.id) }
+            settle()
+            assertEquals(requested.id, state.selectedWarpProfileId)
+            assertEquals(requested.id, state.savedWarpProfileId)
+            assertEquals("warp-profile-${requested.id}", state.preferencesStore.load().selectedServerId)
+            assertNull(state.warpProfileError)
         }
     }
 

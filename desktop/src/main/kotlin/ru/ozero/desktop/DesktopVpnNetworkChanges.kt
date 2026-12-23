@@ -24,8 +24,10 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.shareIn
 
 internal object DesktopVpnNetworkChanges {
@@ -41,25 +43,34 @@ internal object DesktopVpnNetworkChanges {
 
     fun events(): Flow<Unit> = shared.map { Unit }
 
-    /** Polling remains useful to takeover detection. Recheck traffic only when local interfaces change. */
-    fun policyEvents(): Flow<Unit> = policyChanges(shared, ::interfaceFingerprint)
+    /** Route changes invalidate immediately; polling also expires evidence that native monitors cannot observe. */
+    fun policyEvents(): Flow<Unit> = policyChanges(shared, fingerprint = ::interfaceFingerprint).flowOn(Dispatchers.IO)
 
-    internal fun policyChanges(changes: Flow<Boolean>, fingerprint: () -> List<String>?): Flow<Unit> = flow {
+    internal fun policyChanges(
+        changes: Flow<Boolean>,
+        nowNanos: () -> Long = System::nanoTime,
+        fingerprint: () -> List<String>?,
+    ): Flow<Unit> = flow {
         var lastFingerprint: List<String>? = null
-        var initialized = false
+        var lastCheck: Long? = null
         changes.collect { native ->
-            if (native) {
-                initialized = true
+            // A route-only native event still matters. Take its snapshot as the baseline for the next poll.
+            val current = fingerprint()
+            val now = nowNanos()
+            val previous = lastCheck
+            val expired = previous == null || now - previous >= MAX_POLICY_EVIDENCE_AGE_NANOS
+            val changed = native || current != lastFingerprint || expired
+            lastFingerprint = current
+            if (changed) {
+                lastCheck = now
                 emit(Unit)
-            } else {
-                val current = fingerprint()
-                val changed = !initialized || current != lastFingerprint
-                initialized = true
-                lastFingerprint = current
-                if (changed) emit(Unit)
             }
         }
     }
+
+    // Linux route netlink and Windows IP Helper need not signal resolver-only changes.
+    // Reuse the existing safety poll rather than opening a second native subscription or timer.
+    private const val MAX_POLICY_EVIDENCE_AGE_NANOS = 600_000_000_000L
 
     private fun interfaceFingerprint(): List<String>? = runCatching {
         NetworkInterface.getNetworkInterfaces().toList().map { network ->
@@ -90,16 +101,54 @@ internal object DesktopVpnNetworkChanges {
             delay(30_000)
             emitAll(polling)
         }
-        return withSafetyPolling(changes, delayedPolling).buffer(Channel.CONFLATED)
+        return withSafetyPolling(changes, delayedPolling)
     }
 
-    internal fun withSafetyPolling(native: Flow<Unit>, polling: Flow<Boolean>): Flow<Boolean> {
-        val guarded = native.map { true }.catch { failure ->
-            if (failure is CancellationException || (failure !is Exception && failure !is LinkageError)) throw failure
-            emit(false)
+    private enum class MonitorEvent { NATIVE, POLL, LOST }
+
+    internal fun withSafetyPolling(
+        native: Flow<Unit>,
+        polling: Flow<Boolean>,
+        nowNanos: () -> Long = System::nanoTime,
+    ): Flow<Boolean> {
+        val guarded = native.map { MonitorEvent.NATIVE }.retryWhen { failure, attempt ->
+            if (failure is CancellationException || failure !is Exception) return@retryWhen false
+            emit(MonitorEvent.LOST)
+            val backoff = 5_000L shl attempt.coerceAtMost(5L).toInt()
+            delay(backoff.coerceAtMost(120_000L))
+            true
+        }.catch { failure ->
+            if (failure !is LinkageError) throw failure
+            emit(MonitorEvent.LOST)
         }
-        return merge(guarded, polling)
+        val pulses = polling.map { if (it) MonitorEvent.NATIVE else MonitorEvent.POLL }
+        return flow {
+            var unavailable = false
+            var lastInvalidation = 0L
+            // Serialize observer availability and polling; a poll cannot overwrite a pending native change.
+            merge(guarded, pulses).buffer(0).collect { event ->
+                val now = nowNanos()
+                val invalidate = when (event) {
+                    MonitorEvent.NATIVE -> {
+                        unavailable = false
+                        true
+                    }
+                    MonitorEvent.LOST -> {
+                        val firstLoss = !unavailable
+                        unavailable = true
+                        firstLoss || now - lastInvalidation >= DEGRADED_RECHECK_NANOS
+                    }
+                    MonitorEvent.POLL -> unavailable && now - lastInvalidation >= DEGRADED_RECHECK_NANOS
+                }
+                if (invalidate) lastInvalidation = now
+                emit(invalidate)
+            }
+        }
     }
+
+    // An unchanged interface address is not proof that routes and DNS still match.
+    // Only while native monitoring is unavailable, expire successful evidence at most once per two minutes.
+    private const val DEGRADED_RECHECK_NANOS = 120_000_000_000L
 
     private fun startLinuxMonitor(): Process = ProcessBuilder(linuxMonitorCommand)
         .redirectError(ProcessBuilder.Redirect.DISCARD).start()

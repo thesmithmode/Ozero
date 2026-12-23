@@ -69,7 +69,7 @@ internal object DesktopTrafficStatsModel {
         val cutoff = timeframe.periodMs?.let { nowMs - it }
         val inTimeframe = allSessions.asSequence()
             .filter { it.status != DesktopSessionStatus.RUNNING && it.endedAt != null }
-            .filter { cutoff == null || it.startedAt >= cutoff }
+            .filter { cutoff == null || it.startedAt in cutoff..nowMs }
             .toList()
         val selected = inTimeframe.filter { engineFilter.isEmpty() || it.engineId in engineFilter }
         val measured = selected.filter(DesktopTrafficSession::hasTraffic)
@@ -113,8 +113,8 @@ internal object DesktopTrafficStatsModel {
         nowMs: Long,
     ): Pair<List<Long>, Map<String, List<Long>>> {
         if (sessions.isEmpty()) return emptyList<Long>() to emptyMap()
-        val first = timeframe.periodMs
-            ?.let { floorBucket(nowMs - it, timeframe.bucketMs) }
+        val cutoff = timeframe.periodMs?.let { nowMs - it }
+        val first = cutoff?.let { floorBucket(it, timeframe.bucketMs) }
             ?: floorBucket(sessions.minOf(DesktopTrafficSession::startedAt), timeframe.bucketMs)
         val last = timeframe.periodMs?.let { floorBucket(nowMs, timeframe.bucketMs) }
             ?: floorBucket(sessions.maxOf(DesktopTrafficSession::startedAt), timeframe.bucketMs)
@@ -128,8 +128,11 @@ internal object DesktopTrafficStatsModel {
         val all = LongArray(count)
         val lines = linkedMapOf<String, LongArray>()
         sessions.forEach { session ->
-            val index = ((floorBucket(session.startedAt, timeframe.bucketMs) - start) / timeframe.bucketMs).toInt()
-            if (index !in buckets.indices) return@forEach
+            // A partial first or last bucket must not admit data outside the displayed period.
+            if (cutoff != null && session.startedAt !in cutoff..nowMs) return@forEach
+            val bucket = floorBucket(session.startedAt, timeframe.bucketMs)
+            if (bucket !in start..last) return@forEach
+            val index = ((bucket - start) / timeframe.bucketMs).toInt()
             val total = safeAdd(session.rxBytes ?: return@forEach, session.txBytes ?: return@forEach)
             all[index] = safeAdd(all[index], total)
             val engine = lines.getOrPut(session.engineId) { LongArray(count) }

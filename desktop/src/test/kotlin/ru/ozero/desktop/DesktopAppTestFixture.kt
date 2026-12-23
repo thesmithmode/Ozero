@@ -142,7 +142,7 @@ internal class DesktopAppTestFixture(
         masqueSettingsScrollState: ScrollState? = null,
         initialOnboarding: Boolean = false,
         policyProbe: DesktopPolicyProbe? = null,
-        warpRuntimeSupport: DesktopWarpRuntimeSupport = windowsWarpSupport(serviceAvailable = false),
+        warpRuntimeSupport: DesktopWarpRuntimeSupport? = windowsWarpSupport(serviceAvailable = false),
         useDefaultRoot: Boolean = false,
         viewport: Modifier = Modifier.size(460.dp, 800.dp),
     ) {

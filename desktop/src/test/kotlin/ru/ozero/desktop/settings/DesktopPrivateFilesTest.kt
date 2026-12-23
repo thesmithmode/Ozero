@@ -8,8 +8,10 @@ import java.nio.file.Path
 import java.nio.file.attribute.AclEntryType
 import java.nio.file.attribute.AclFileAttributeView
 import java.nio.file.attribute.PosixFilePermissions
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
@@ -19,6 +21,18 @@ import org.junit.jupiter.api.io.TempDir
 class DesktopPrivateFilesTest {
     @TempDir
     lateinit var directory: Path
+
+    @Test
+    fun `rollback snapshot preserves exact bounded bytes and refuses nonfiles and oversized sources`() {
+        val path = directory.resolve("profile")
+        val content = byteArrayOf(-1, 0, 8)
+        assertNull(DesktopPrivateFiles.snapshot(path, content.size, "Profile"))
+        Files.write(path, content)
+        assertArrayEquals(content, DesktopPrivateFiles.snapshot(path, content.size, "Profile"))
+        assertThrows(IOException::class.java) { DesktopPrivateFiles.snapshot(path, content.size - 1, "Profile") }
+        assertThrows(IOException::class.java) { DesktopPrivateFiles.snapshot(directory, content.size, "Profile") }
+        assertArrayEquals(content, Files.readAllBytes(path))
+    }
 
     @Test
     fun `non POSIX provider uses its own defaults even on Linux`() {

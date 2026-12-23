@@ -4,6 +4,9 @@ import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
+import java.io.PipedInputStream
+import java.io.PipedOutputStream
 import java.lang.reflect.InvocationTargetException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -68,10 +71,11 @@ class FptnRunnerProtocolAndCleanupTest {
             assertTrue(malformed.message.orEmpty().contains("${privateInput.length} characters"))
             assertFalse(malformed.message.orEmpty().contains(privateInput))
             child.alive = false
-            val reader = "unread".reader().buffered()
-            val failure = assertThrows(IllegalStateException::class.java) { connection.event(reader) }
-            assertTrue(failure.message.orEmpty().contains("exited before readiness"))
-            assertEquals("unread", reader.readLine())
+            for (input in listOf("", "bad\n", """{"event":"READY"}""" + "\n")) {
+                val reader = input.byteInputStream().bufferedReader()
+                val failure = assertThrows(IllegalStateException::class.java) { connection.event(reader) }
+                assertTrue(failure.message.orEmpty().contains("exited before readiness"))
+            }
         }
     }
 
@@ -120,7 +124,8 @@ class FptnRunnerProtocolAndCleanupTest {
 
     @Test
     fun `process stop timeout keeps routes and workspace until a later close succeeds`() {
-        val connection = connection()
+        val received = PipedInputStream()
+        val connection = connection(control = PipedOutputStream(received))
         try {
             assertEquals(
                 StartAttemptResult.ACTIVE,
@@ -134,13 +139,23 @@ class FptnRunnerProtocolAndCleanupTest {
             assertTrue(events.isEmpty())
             assertFalse(connection.markVerified())
             assertNull(connection.activeEgressTarget())
+            assertFalse(connection.stopAndClose())
+            assertTrue(child.isAlive)
+            assertTrue(events.isEmpty())
+            assertTrue(Files.isDirectory(root.resolve("session")))
+            assertEquals(StartAttemptResult.NOT_STARTED, connection.connectAsync(token, server, "example.org").join())
         } finally {
             child.stopAllowed = true
             connection.close()
         }
         assertEquals(listOf("routes", "tun"), events)
         assertFalse(Files.exists(root.resolve("session")))
-        assertEquals(listOf(0.toByte(), 0.toByte()), child.control.toByteArray().toList())
+        assertNull(connection.snapshot().diagnosticFailure)
+        assertNull(connection.snapshot().errorMessage)
+        received.use {
+            assertEquals(0, it.read())
+            assertEquals(-1, it.read())
+        }
     }
 
     @Test
@@ -243,14 +258,18 @@ class FptnRunnerProtocolAndCleanupTest {
         throw AssertionError("Expected $expected, got ${connection.snapshot()}")
     }
 
-    private fun connection(exists: () -> Boolean = { true }, onRouteClose: () -> Unit = {}) =
+    private fun connection(
+        exists: () -> Boolean = { true },
+        control: OutputStream = child.control,
+        onRouteClose: () -> Unit = {},
+    ) =
         FptnDesktopConnection.forTesting(
             tunInterfaceExists = exists,
             runnerStarter = { _, _, _, _, _ ->
                 FptnRunnerSession(
                     child,
                     "".reader().buffered(),
-                    child.control,
+                    control,
                     AutoCloseable {
                         events += "routes"
                         onRouteClose()

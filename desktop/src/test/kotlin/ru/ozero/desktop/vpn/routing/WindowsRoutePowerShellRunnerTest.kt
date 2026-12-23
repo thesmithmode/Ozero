@@ -15,6 +15,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 
 class WindowsRoutePowerShellRunnerTest {
@@ -125,20 +127,24 @@ class WindowsRoutePowerShellRunnerTest {
 
     @Test
     fun `DNS snapshot parses empty and populated families and rejects invalid records`() {
-        val runner = createRunner("DNS|IPv4|1.1.1.1,8.8.8.8\nDNS|IPv6|2606:4700:4700::1111").runner
+        val runner = createRunner("DNS|IPv4|STATIC|1.1.1.1,8.8.8.8\nDNS|IPv6|STATIC|2606:4700:4700::1111").runner
         assertEquals(
             WindowsDnsSnapshot(listOf("1.1.1.1", "8.8.8.8"), listOf("2606:4700:4700::1111")),
             runner.snapshot(8),
         )
-        val emptyRunner = createRunner("DNS|IPv4|\nDNS|IPv6|").runner
+        val emptyRunner = createRunner("DNS|IPv4|AUTO|\nDNS|IPv6|AUTO|").runner
         assertEquals(WindowsDnsSnapshot(emptyList(), emptyList()), emptyRunner.snapshot(8))
+        val dhcp = createRunner("DNS|IPv4|AUTO|192.0.2.53\nDNS|IPv6|AUTO|").runner.snapshot(8)
+        assertEquals(WindowsDnsSnapshot(listOf("192.0.2.53"), emptyList(), ipv4Automatic = true), dhcp)
         assertThrows(IllegalArgumentException::class.java) { runner.snapshot(0) }
 
         listOf(
-            "DNS|IPv4|1.1.1.1",
-            "DNS|IPv4|1.1.1.1\nDNS|IPv4|8.8.8.8",
-            "DNS|IPv4|2606:4700:4700::1111\nDNS|IPv6|",
-            "DNS|IPv4|bad-address\nDNS|IPv6|",
+            "DNS|IPv4|STATIC|1.1.1.1",
+            "DNS|IPv4|UNKNOWN|192.0.2.53\nDNS|IPv6|AUTO|",
+            "DNS|IPv4|STATIC|\nDNS|IPv6|AUTO|",
+            "DNS|IPv4|STATIC|1.1.1.1\nDNS|IPv4|STATIC|8.8.8.8",
+            "DNS|IPv4|STATIC|2606:4700:4700::1111\nDNS|IPv6|AUTO|",
+            "DNS|IPv4|STATIC|bad-address\nDNS|IPv6|AUTO|",
         ).forEach { output ->
             val badRunner = createRunner(output).runner
             assertThrows(RouteConfigurationException::class.java) { badRunner.snapshot(8) }
@@ -263,6 +269,57 @@ class WindowsRoutePowerShellRunnerTest {
         assertEquals("Windows route command timed out", failure.message)
         assertEquals(1, fixture.process?.forcefulShutdownCount)
         assertFalse(fixture.process?.isAlive ?: true)
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    fun `production restore resets the automatic family and restores only the static family`() {
+        val mocks = """
+            function Get-NetAdapter([switch]__DOLLAR__IncludeHidden) {
+                [pscustomobject]@{ ifIndex = 8; HardwareInterface = __DOLLAR__false; Name = 'Ozero1'; InterfaceGuid = __DOLLAR__env:OZERO_TUNNEL_GUID }
+            }
+            function Get-ItemProperty(__DOLLAR__LiteralPath, __DOLLAR__ErrorAction) {
+                __DOLLAR__s = if (__DOLLAR__LiteralPath -match 'Tcpip6') { '2001:db8::77' } else { '192.0.2.53' }
+                [pscustomobject]@{ NameServer = __DOLLAR__s }
+            }
+            function Get-DnsClientServerAddress(__DOLLAR__InterfaceIndex, __DOLLAR__AddressFamily, __DOLLAR__ErrorAction) {
+                if (__DOLLAR__InterfaceIndex -ne 8) { throw 'wrong interface' }
+                __DOLLAR__s = if (__DOLLAR__AddressFamily -eq 'IPv6') { '2001:db8::77' } else { '192.0.2.53' }
+                [pscustomobject]@{ Family = __DOLLAR__AddressFamily; ServerAddresses = @(__DOLLAR__s) }
+            }
+            function Set-DnsClientServerAddress(__DOLLAR__InputObject, [switch]__DOLLAR__ResetServerAddresses, [string[]]__DOLLAR__ServerAddresses, __DOLLAR__ErrorAction) {
+                if (__DOLLAR__InputObject.Family -eq 'IPv4' -and __DOLLAR__ResetServerAddresses) { __DOLLAR__script:changes += 'reset-v4' }
+                elseif (__DOLLAR__InputObject.Family -eq 'IPv6' -and (__DOLLAR__ServerAddresses -join ',') -eq '2001:db8::53') {
+                    __DOLLAR__script:changes += 'restore-v6'
+                } else { throw 'unexpected DNS mutation' }
+            }
+            __DOLLAR__script:changes = @()
+        """.trimIndent().replace("__DOLLAR__", 36.toChar().toString())
+        val verify = """
+            if ((__DOLLAR__script:changes -join ',') -ne 'reset-v4,restore-v6') {
+                throw 'missing reset or restore'
+            }
+        """.trimIndent().replace("__DOLLAR__", 36.toChar().toString())
+        val fixture = createRunner("", processLauncher = { builder ->
+            val command = builder.command().toMutableList()
+            val systemRoot = Path.of(requireNotNull(System.getenv("SystemRoot")))
+            command[0] = systemRoot.resolve("System32/WindowsPowerShell/v1.0/powershell.exe").toString()
+            val script = String(Base64.getDecoder().decode(command.last()), StandardCharsets.UTF_16LE)
+            command[command.lastIndex] = Base64.getEncoder().encodeToString(
+                "$mocks\n$script\n$verify".toByteArray(StandardCharsets.UTF_16LE),
+            )
+            ProcessBuilder(command).apply {
+                environment().putAll(builder.environment().filterKeys { it.startsWith("OZERO_") })
+            }.start()
+        })
+        fixture.runner.restore(
+            WindowsDnsRecord(
+                WindowsDnsOwner(8, "00000000-0000-0000-0000-000000000001", "Ozero1"),
+                WindowsDnsSnapshot(listOf("192.0.2.53"), listOf("2001:db8::53"), ipv4Automatic = true),
+                WindowsDnsSnapshot(listOf("192.0.2.53"), listOf("2001:db8::77")),
+            ),
+        )
+        assertEquals(1, fixture.launches.size)
     }
 
     private fun createRunner(

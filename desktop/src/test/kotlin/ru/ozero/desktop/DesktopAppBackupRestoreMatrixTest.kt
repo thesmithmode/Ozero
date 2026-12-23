@@ -69,7 +69,10 @@ class DesktopAppBackupRestoreMatrixTest {
         DesktopPreferencesStore().save(current)
         openBackupScreen(FakeBackupDialogLauncher(archive, PASSWORD.toCharArray())) {
             confirmBackupImport()
-            waitForText("Резервная копия восстановлена.")
+            waitForText(
+                "Восстановлено: Профиль и транспорт WARP 2, Параметры и списки ByeDPI. " +
+                    "Нет в файле: Настройки, WARP, FPTN, sing-box и подписки.",
+            )
         }
         assertEquals(current, DesktopPreferencesStore().load())
     }
@@ -208,7 +211,7 @@ class DesktopAppBackupRestoreMatrixTest {
     }
 
     private fun ComposeUiTest.confirmBackupImport() {
-        onNodeWithText("Импортировать настройки из зашифрованной копии").performClick()
+        onNodeWithText("Импортировать настройки").performClick()
         waitForText("Заменить текущие настройки?")
         onNodeWithText("Продолжить импорт").performClick()
     }
@@ -224,7 +227,7 @@ class DesktopAppBackupRestoreMatrixTest {
                 setContent { fixture.Content(settingsScrollState = ScrollState(0)) }
                 mainClock.advanceTimeBy(500)
                 waitForIdle()
-                onNodeWithText("Импортировать настройки из зашифрованной копии").assertIsDisplayed()
+                onNodeWithText("Импортировать настройки").assertIsDisplayed()
                 action()
                 waitForIdle()
             }

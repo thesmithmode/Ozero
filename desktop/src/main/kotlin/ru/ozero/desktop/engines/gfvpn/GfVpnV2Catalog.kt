@@ -15,6 +15,26 @@ data class GfVpnV2Settings(
     val cachedLinks: List<GfVpnCachedLink> = emptyList(),
     val lastRefreshMs: Long = 0,
 ) {
+    /** Keep offline nodes only for sources still selected by the user after an edit. */
+    fun withEditedSources(
+        manualLinks: String,
+        subscriptionUrls: List<String>,
+        backendSpec: String,
+        backendApiKey: String,
+    ): GfVpnV2Settings {
+        val keep = subscriptionUrls.mapTo(mutableSetOf()) { GfVpnV2Catalog.SUBSCRIPTION + it.trim() }
+        if (backendSpec.isNotBlank() && backendSpec == this.backendSpec && backendApiKey == this.backendApiKey) {
+            keep += GfVpnV2Catalog.BACKEND
+        }
+        return copy(
+            manualLinks = manualLinks,
+            subscriptionUrls = subscriptionUrls,
+            backendSpec = backendSpec,
+            backendApiKey = backendApiKey,
+            cachedLinks = cachedLinks.filter { it.source in keep },
+        )
+    }
+
     override fun toString(): String = "GfVpnV2Settings(<redacted>)"
 }
 

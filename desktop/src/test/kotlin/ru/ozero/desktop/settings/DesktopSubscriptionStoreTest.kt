@@ -3,6 +3,8 @@ package ru.ozero.desktop.settings
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.AclEntryType
+import java.nio.file.attribute.AclFileAttributeView
 import java.nio.file.attribute.PosixFilePermission
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -12,6 +14,8 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 
 class DesktopSubscriptionStoreTest {
@@ -58,6 +62,30 @@ class DesktopSubscriptionStoreTest {
             permissions,
         )
         assertTrue(permissions.none { it.name.startsWith("GROUP_") || it.name.startsWith("OTHERS_") })
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    fun `Windows subscription writes and rollback keep the file private and usable`() {
+        val path = temp.resolve("subscriptions.json")
+        val store = DesktopSubscriptionStore(path)
+        val source = group()
+        store.save(listOf(source))
+        val initial = requireNotNull(store.snapshot())
+        try {
+            val updated = source.copy(name = "Updated")
+            store.save(listOf(updated))
+            DesktopPrivateFiles.requirePrivateOwnedFile(path)
+            assertEquals(listOf(updated), store.load())
+            store.restore(initial)
+            DesktopPrivateFiles.requirePrivateOwnedFile(path)
+            val owner = Files.getOwner(path)
+            val acl = Files.getFileAttributeView(path, AclFileAttributeView::class.java).acl
+            assertTrue(acl.any { it.type() == AclEntryType.ALLOW && it.principal() == owner })
+            assertEquals(listOf(source), store.load())
+        } finally {
+            initial.fill(0)
+        }
     }
 
     @Test

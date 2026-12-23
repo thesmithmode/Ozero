@@ -23,7 +23,7 @@ import ru.ozero.app.ui.settings.SubsectionLabel
 import ru.ozero.app.ui.settings.SwitchRow
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
-import ru.ozero.desktop.settings.DESKTOP_SELECTABLE_ENGINE_IDS
+import ru.ozero.desktop.settings.desktopCanSelectEngine
 import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopKillSwitchRow
@@ -60,12 +60,13 @@ internal fun SettingsPage(
     ) {
         SettingsConnectionSection(
             manualEngineId = manualEngineId,
+            gfVpnSupported = networkSettings.gfVpnSupported,
             onManualEngineSelect = onManualEngineSelect,
             preferencesError = preferencesError,
             onOpenServers = onOpenServers,
             onNavigate = onNavigate,
         )
-        SettingsEngineDestinationsSection(onNavigate)
+        SettingsEngineDestinationsSection(networkSettings.gfVpnSupported, onNavigate)
         SettingsNetworkAndSecuritySection(
             networkSettings = networkSettings,
             autoStartEnabled = autoStartEnabled,
@@ -90,6 +91,7 @@ internal fun SettingsPage(
 @Composable
 private fun SettingsConnectionSection(
     manualEngineId: String?,
+    gfVpnSupported: Boolean,
     onManualEngineSelect: (String?) -> Unit,
     preferencesError: String?,
     onOpenServers: () -> Unit,
@@ -138,7 +140,7 @@ private fun SettingsConnectionSection(
         RadioRow(
             selected = manualEngineId == engine.name,
             label = engine.displayName,
-            enabled = engine.name in DESKTOP_SELECTABLE_ENGINE_IDS,
+            enabled = desktopCanSelectEngine(engine.name, gfVpnSupported),
             onClick = { onManualEngineSelect(engine.name) },
             tag = "desktop-settings-engine-${engine.name.lowercase()}",
         )
@@ -167,7 +169,7 @@ internal fun desktopEngineRowUnavailableNote(
 }
 
 @Composable
-private fun SettingsEngineDestinationsSection(onNavigate: (SettingsDestination) -> Unit) {
+private fun SettingsEngineDestinationsSection(gfVpnSupported: Boolean, onNavigate: (SettingsDestination) -> Unit) {
     SectionDivider()
     EngineSettingsList(
         byeDpi = EngineSettingsLink(
@@ -211,6 +213,7 @@ private fun SettingsEngineDestinationsSection(onNavigate: (SettingsDestination) 
             desktopString("gfvpn_summary"),
             note = desktopEngineRowUnavailableNote(
                 SettingsDestination.GfVpn,
+                gfVpnSupported = gfVpnSupported,
                 languageTag = LocalDesktopLanguageTag.current,
             ),
         ) { onNavigate(SettingsDestination.GfVpn) },

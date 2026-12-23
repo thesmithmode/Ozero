@@ -21,6 +21,8 @@ import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
 import org.json.JSONObject
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.vpn.routing.DnsOverHttpsUpstreamResolver
@@ -82,9 +84,8 @@ internal class WarpRoutedSocksServer(
     private val datagrams = ConcurrentHashMap.newKeySet<DatagramSocket>()
     private val relayThreads = ConcurrentHashMap.newKeySet<Thread>()
     private val credentials = WarpRoutedSocksCredentials.create()
-    private val connectorCloseLock = Any()
+    private val connectorLifecycle = ReentrantReadWriteLock()
     private var targetConnectorClosed = warpTargetSocketConnector == null
-    private var pendingTargetConnects = 0
     private val workers = ThreadPoolExecutor(
         0,
         MAX_CLIENTS,
@@ -317,21 +318,12 @@ internal class WarpRoutedSocksServer(
     private fun connectScoped(
         connector: WarpTargetSocketConnector,
         destination: InetSocketAddress,
-    ): WarpTargetSocketConnection {
-        synchronized(connectorCloseLock) {
-            if (closed.get()) throw IOException("WARP target route is closed")
-            pendingTargetConnects++
-        }
-        try {
-            val connection = connector.connect(destination, CONNECT_TIMEOUT_MS)
-            synchronized(connectorCloseLock) {
-                warpConnections[connection.socket] = connection
-                clients += connection.socket
-            }
-            return connection
-        } finally {
-            synchronized(connectorCloseLock) { pendingTargetConnects-- }
-        }
+    ): WarpTargetSocketConnection = connectorLifecycle.read {
+        if (closed.get()) throw IOException("WARP target route is closed")
+        val connection = connector.connect(destination, CONNECT_TIMEOUT_MS)
+        warpConnections[connection.socket] = connection
+        clients += connection.socket
+        connection
     }
 
     private fun copy(source: Socket, destination: Socket, stream: java.io.InputStream? = null) {
@@ -585,7 +577,7 @@ internal class WarpRoutedSocksServer(
 
     private fun isRouteActive(): Boolean = !closed.get() && runCatching(routeActive).getOrDefault(false)
 
-    private fun closeResources(retryFailedTargetConnector: Boolean = false) {
+    private fun closeResources(retryFailedTargetConnector: Boolean = false, pendingWaitMs: Long = 0) {
         val shouldClose = synchronized(credentials) {
             if (!closed.compareAndSet(false, true)) {
                 false
@@ -600,18 +592,32 @@ internal class WarpRoutedSocksServer(
             workers.shutdownNow()
         }
         clients.forEach(::release)
-        synchronized(connectorCloseLock) {
-            if (pendingTargetConnects != 0) {
-                throw IOException("WARP target route has pending connections")
-            }
+        closeTargetConnector(shouldClose || retryFailedTargetConnector, pendingWaitMs)
+    }
+
+    private fun closeTargetConnector(requested: Boolean, pendingWaitMs: Long) {
+        // A new child is registered under the read lock. Never drop the parent before a
+        // late child is visible, but give an ordinary in-flight connect time to unwind.
+        val writer = connectorLifecycle.writeLock()
+        val acquired = try {
+            // An interrupted caller can still release an uncontended route before joining its workers.
+            writer.tryLock() || (pendingWaitMs > 0 && writer.tryLock(pendingWaitMs, TimeUnit.MILLISECONDS))
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw IOException("WARP target route cleanup was interrupted", interrupted)
+        }
+        if (!acquired) throw IOException("WARP target route has pending connections")
+        try {
             clients.forEach(::release)
             if (warpTargetSocketConnector != null && warpConnections.isNotEmpty()) {
                 throw IOException("WARP target route cannot stop while its child sockets remain open")
             }
-            if (!targetConnectorClosed && (shouldClose || retryFailedTargetConnector)) {
+            if (!targetConnectorClosed && requested) {
                 warpTargetSocketConnector?.close()
                 targetConnectorClosed = true
             }
+        } finally {
+            writer.unlock()
         }
     }
 
@@ -620,7 +626,7 @@ internal class WarpRoutedSocksServer(
     @Synchronized
     internal fun close(waitMillis: Long) {
         require(waitMillis > 0) { "A bounded shutdown wait is required" }
-        closeResources(retryFailedTargetConnector = true)
+        closeResources(retryFailedTargetConnector = true, pendingWaitMs = waitMillis)
         if (!awaitThread(acceptor, waitMillis)) throw IOException("WARP SOCKS accept loop did not stop")
         if (!workers.awaitTermination(waitMillis, TimeUnit.MILLISECONDS)) {
             throw IOException("WARP SOCKS connections did not stop")

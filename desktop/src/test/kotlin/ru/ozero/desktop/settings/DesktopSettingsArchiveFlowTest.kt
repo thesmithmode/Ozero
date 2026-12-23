@@ -60,8 +60,8 @@ class DesktopSettingsArchiveFlowTest {
             var message by mutableStateOf<String?>(null)
             val password = "local-test-password"
             var attempt = "incorrect-password"
-            val export = "Экспортировать настройки в зашифрованную копию"
-            val restore = "Импортировать настройки из зашифрованной копии"
+            val export = "Экспортировать настройки"
+            val restore = "Импортировать настройки"
             fun persist(transport: MasqueTransport) {
                 store.save(settings.copy(transport = transport))
                 settings = DesktopMasqueProfileStore(file).load()
@@ -115,12 +115,12 @@ class DesktopSettingsArchiveFlowTest {
             onNodeWithText("HTTP/2").assertIsSelected()
             showBackup = true
             busy = true
-            onNodeWithTag("desktop-backup-progress").performScrollTo().assertIsDisplayed()
+            onNodeWithTag("desktop-backup-progress").assertIsDisplayed()
             onNodeWithText("Обработка резервной копии…").assertIsNotEnabled()
             onNodeWithText(restore).assertIsNotEnabled()
             busy = false
             onNodeWithText(export).performScrollTo().performClick()
-            onNodeWithText("Копия сохранена").performScrollTo().assertIsDisplayed()
+            onNodeWithText("Копия сохранена").assertIsDisplayed()
             assertTrue(Files.size(archive) > 0)
             showBackup = false
             onNodeWithText("HTTP/3").performScrollTo().performClick()
@@ -129,13 +129,13 @@ class DesktopSettingsArchiveFlowTest {
             onNodeWithText(restore).performScrollTo().performClick()
             onNodeWithText("Заменить текущие настройки?").assertIsDisplayed()
             onNodeWithText("Продолжить импорт").performClick()
-            onNodeWithText("Не удалось открыть копию").performScrollTo().assertIsDisplayed()
+            onNodeWithText("Не удалось открыть копию").assertIsDisplayed()
             assertEquals(MasqueTransport.H3, store.load().transport)
             attempt = password
             onNodeWithText(restore).performScrollTo().performClick()
             onNodeWithText("Заменить текущие настройки?").assertIsDisplayed()
             onNodeWithText("Продолжить импорт").performClick()
-            onNodeWithText("Настройки восстановлены").performScrollTo().assertIsDisplayed()
+            onNodeWithText("Настройки восстановлены").assertIsDisplayed()
             showBackup = false
             onNodeWithText("HTTP/2").performScrollTo().assertIsSelected()
             val restored = DesktopMasqueProfileStore(file).load()
@@ -178,6 +178,7 @@ class DesktopSettingsArchiveFlowTest {
                                             groups.map { if (it.id == id) it.copy(name = name, url = url) else it },
                                         )
                                         groups = DesktopSubscriptionStore(file).load()
+                                        true
                                     },
                                 ),
                                 onImport = {}, onSaveSelection = {},

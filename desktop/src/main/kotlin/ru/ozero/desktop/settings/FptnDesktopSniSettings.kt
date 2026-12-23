@@ -1,5 +1,7 @@
 package ru.ozero.desktop.settings
 
+import ru.ozero.desktop.engines.fptn.isValidDesktopFptnSniDomain
+
 data class FptnSniEditorUiState(
     val saved: String,
     val draft: String,
@@ -19,9 +21,6 @@ data class FptnSniSaveResult(
 
 /** Validates and atomically persists the operator's nonsecret FPTN SNI setting. */
 internal object DesktopFptnSniSettings {
-    private const val MAX_DOMAIN_LENGTH = 253
-    private val labelPattern = Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
-
     fun restoredEditorState(preferences: DesktopUserPreferences): FptnSniEditorUiState =
         FptnSniEditorUiState(
             saved = preferences.fptnSniDomain,
@@ -29,11 +28,7 @@ internal object DesktopFptnSniSettings {
             error = null,
         )
 
-    fun validate(candidate: String): String? {
-        val domain = candidate.trim()
-        if (domain.isEmpty() || domain.length > MAX_DOMAIN_LENGTH) return null
-        return domain.takeIf { value -> value.split('.').all { label -> labelPattern.matches(label) } }
-    }
+    fun validate(candidate: String): String? = candidate.trim().takeIf(::isValidDesktopFptnSniDomain)
 
     fun save(
         store: DesktopPreferencesStore,

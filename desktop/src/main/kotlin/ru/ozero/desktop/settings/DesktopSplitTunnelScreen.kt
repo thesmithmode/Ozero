@@ -1,19 +1,12 @@
 package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
 import ru.ozero.shared.routingui.RoutingModeOption
 import ru.ozero.shared.routingui.RoutingModePresentation
 import ru.ozero.shared.routingui.SplitTunnelContent
 import ru.ozero.shared.routingui.SplitTunnelContentLabels
-import ru.ozero.shared.routingui.SplitTunnelContentTags
 
 internal const val DESKTOP_SPLIT_TUNNEL_SCROLL_TAG = "desktop_split_tunnel_scroll"
 
@@ -97,14 +90,5 @@ internal fun DesktopSplitTunnelModeSelector(
         onQueryChange = {},
         onToggleApp = { _, _ -> },
         modePresentation = RoutingModePresentation.Segmented,
-        showSelectedModeDescription = false,
-    )
-    Text(
-        text = desktopString(if (selected.id == "all") "desktop_route_all_hint" else "desktop_route_lan_hint"),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp)
-            .testTag(SplitTunnelContentTags.MODE_DESCRIPTION),
-        style = MaterialTheme.typography.bodyLarge,
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
-        textAlign = TextAlign.Center,
     )
 }

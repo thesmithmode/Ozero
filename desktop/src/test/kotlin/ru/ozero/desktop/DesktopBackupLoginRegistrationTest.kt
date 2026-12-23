@@ -1,0 +1,232 @@
+package ru.ozero.desktop
+
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermission
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeFalse
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import ru.ozero.desktop.settings.BackupCategory
+import ru.ozero.desktop.settings.DesktopAutoStartManager
+import ru.ozero.desktop.settings.DesktopBackupData
+import ru.ozero.desktop.settings.DesktopUserPreferences
+import ru.ozero.desktop.settings.WindowsRunRegistry
+
+internal class DesktopBackupLoginRegistrationTest : MainOrchestrationFixture() {
+    private class Registry(enabled: Boolean) : WindowsRunRegistry {
+        var command: String? = if (enabled) "old launcher" else null
+        val enabled: Boolean get() = command != null
+        var fail = false
+        var changes = 0
+
+        override fun put(name: String, command: String) = update(command)
+        override fun remove(name: String) = update(null)
+        override fun contains(name: String): Boolean = enabled
+        override fun get(name: String): String? = command
+
+        private fun update(value: String?) {
+            if (fail) throw IOException("test login registry unavailable")
+            command = value
+            changes++
+        }
+    }
+
+    private val core = setOf(BackupCategory.CORE)
+    private fun archive(enabled: Boolean) = DesktopBackupData(
+        DesktopUserPreferences(autoConnect = enabled),
+        emptyList(),
+    )
+
+    private fun manager(registry: Registry): DesktopAutoStartManager {
+        val launcher = Files.createFile(home.resolve("Ozero.exe"))
+        launcher.toFile().setExecutable(true, true)
+        return DesktopAutoStartManager("Windows", { launcher }, windowsRunRegistry = registry)
+    }
+
+    @Test
+    fun `restore repairs a moved launcher and does not repeat the registration`() {
+        val registry = Registry(true)
+        val login = manager(registry)
+        registry.command = "\"${home.resolve("old/Ozero.exe")}\""
+        DesktopAppTestFixture(home).use { fixture ->
+            val state = fixture.contentState()
+            repeat(2) { state.applyDesktopRestore(state.restoreDesktopBackup(archive(true), core, false, login)) }
+            assertEquals("\"${home.resolve("Ozero.exe")}\"", registry.command)
+            assertEquals(1, registry.changes)
+            assertNull(state.autoStartError)
+        }
+    }
+
+    @Test
+    fun `failed replacement preserves the previous command and preferences`() {
+        val registry = Registry(true).apply { fail = true }
+        val login = manager(registry)
+        val oldCommand = "\"${home.resolve("old/Ozero.exe")}\""
+        registry.command = oldCommand
+        DesktopAppTestFixture(home).use { fixture ->
+            val state = fixture.contentState()
+            val previous = DesktopUserPreferences(manualEngineId = "FPTN")
+            state.preferencesStore.save(previous)
+            assertThrows(DesktopBackupStoreWriteException::class.java) {
+                state.restoreDesktopBackup(archive(true), core, false, login)
+            }
+            assertEquals(oldCommand, registry.command)
+            assertEquals(previous, state.preferencesStore.load())
+            assertEquals(0, registry.changes)
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `refused XDG replacement preserves the existing file and preferences`() {
+        val launcher = Files.createFile(home.resolve("Ozero"))
+        launcher.toFile().setExecutable(true, true)
+        val config = home.resolve("config")
+        val entry = Files.createDirectories(config.resolve("autostart")).resolve("ozero.desktop")
+        val original = "[Desktop Entry]\nName=User entry\nExec=custom\n"
+        Files.writeString(entry, original)
+        val login = DesktopAutoStartManager("Linux", { launcher }, { config })
+        DesktopAppTestFixture(home).use { fixture ->
+            val state = fixture.contentState()
+            val previous = DesktopUserPreferences(manualEngineId = "FPTN")
+            state.preferencesStore.save(previous)
+            assertThrows(DesktopBackupStoreWriteException::class.java) {
+                state.restoreDesktopBackup(archive(true), core, false, login)
+            }
+            assertEquals(original, Files.readString(entry))
+            assertEquals(previous, state.preferencesStore.load())
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `failed XDG replacement preserves the previous managed entry and preferences`() {
+        val oldLauncher = Files.createFile(Files.createDirectories(home.resolve("old")).resolve("Ozero"))
+        val launcher = Files.createFile(Files.createDirectories(home.resolve("new")).resolve("Ozero"))
+        oldLauncher.toFile().setExecutable(true, true)
+        launcher.toFile().setExecutable(true, true)
+        val config = home.resolve("config")
+        DesktopAutoStartManager("Linux", { oldLauncher }, { config }).enable()
+        val directory = config.resolve("autostart")
+        val entry = directory.resolve("ozero.desktop")
+        val original = Files.readString(entry)
+        val permissions = Files.getPosixFilePermissions(directory)
+        try {
+            Files.setPosixFilePermissions(directory, setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_EXECUTE))
+            assumeFalse(Files.isWritable(directory), "Directory permissions do not prevent writes for this user")
+            val login = DesktopAutoStartManager("Linux", { launcher }, { config })
+            DesktopAppTestFixture(home).use { fixture ->
+                val state = fixture.contentState()
+                val previous = DesktopUserPreferences(manualEngineId = "FPTN")
+                state.preferencesStore.save(previous)
+                assertThrows(DesktopBackupStoreWriteException::class.java) {
+                    state.restoreDesktopBackup(archive(true), core, false, login)
+                }
+                assertEquals(original, Files.readString(entry))
+                assertEquals(previous, state.preferencesStore.load())
+            }
+        } finally {
+            Files.setPosixFilePermissions(directory, permissions)
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `confirmed restore changes actual login state once, even when saved intent already matches`(enabled: Boolean) {
+        val registry = Registry(!enabled)
+        val login = manager(registry)
+        DesktopAppTestFixture(home).use { fixture ->
+            val state = fixture.contentState()
+            state.preferencesStore.save(DesktopUserPreferences(autoConnect = enabled))
+            repeat(2) {
+                state.applyDesktopRestore(state.restoreDesktopBackup(archive(enabled), core, false, login))
+            }
+            assertNull(state.autoStartError)
+            assertEquals(enabled, registry.enabled)
+            assertEquals(enabled, state.preferencesStore.load().autoConnect)
+            assertEquals(1, registry.changes)
+        }
+    }
+
+    @Test
+    fun `registration failure rolls back the archive and can be retried`() {
+        val registry = Registry(false).apply { fail = true }
+        val login = manager(registry)
+        DesktopAppTestFixture(home).use { fixture ->
+            val state = fixture.contentState()
+            val previous = DesktopUserPreferences(manualEngineId = "FPTN")
+            state.preferencesStore.save(previous)
+            assertThrows(DesktopBackupStoreWriteException::class.java) {
+                state.restoreDesktopBackup(archive(true), core, false, login)
+            }
+            assertEquals(previous, state.preferencesStore.load())
+            assertFalse(registry.enabled)
+            registry.fail = false
+            state.applyDesktopRestore(state.restoreDesktopBackup(archive(true), core, false, login))
+            assertTrue(registry.enabled)
+            assertTrue(state.userPreferences.autoConnect)
+        }
+    }
+
+    @Test
+    fun `partial and onboarding imports never register a login process`() {
+        val registry = Registry(false).apply { fail = true }
+        val login = manager(registry)
+        DesktopAppTestFixture(home).use { fixture ->
+            val state = fixture.contentState()
+            val filters = setOf(BackupCategory.BYEDPI)
+            state.applyDesktopRestore(state.restoreDesktopBackup(archive(true), filters, false, login))
+            state.applyDesktopRestore(state.restoreDesktopBackup(archive(true), core, true, login))
+            assertFalse(state.userPreferences.autoConnect)
+            assertFalse(registry.enabled)
+            assertEquals(0, registry.changes)
+        }
+    }
+
+    @Test
+    fun `restoring autostart off removes an old registration even when the launcher is gone`() {
+        val registry = Registry(true).apply { fail = true }
+        val login = DesktopAutoStartManager("Windows", { null }, windowsRunRegistry = registry)
+        DesktopAppTestFixture(home).use { fixture ->
+            val state = fixture.contentState()
+            val previous = DesktopUserPreferences(autoConnect = true, manualEngineId = "FPTN")
+            state.preferencesStore.save(previous)
+            assertThrows(DesktopBackupStoreWriteException::class.java) {
+                state.restoreDesktopBackup(archive(false), core, false, login)
+            }
+            assertEquals(previous, state.preferencesStore.load())
+            assertTrue(registry.enabled)
+
+            registry.fail = false
+            repeat(2) { state.applyDesktopRestore(state.restoreDesktopBackup(archive(false), core, false, login)) }
+            assertFalse(registry.enabled)
+            assertFalse(state.preferencesStore.load().autoConnect)
+            assertEquals(1, registry.changes)
+            assertNull(state.autoStartError)
+        }
+    }
+
+    @Test
+    fun `unpackaged restore distinguishes saved intent from an installed login process`() {
+        val registry = Registry(false)
+        val login = DesktopAutoStartManager("Windows", { null }, windowsRunRegistry = registry)
+        DesktopAppTestFixture(home).use { fixture ->
+            val state = fixture.contentState()
+            state.applyDesktopRestore(state.restoreDesktopBackup(archive(true), core, false, login))
+            assertTrue(state.userPreferences.autoConnect)
+            assertEquals(DesktopAutoStartManager.PACKAGED_APP_REQUIRED, state.autoStartError)
+            state.applyDesktopRestore(state.restoreDesktopBackup(archive(false), core, false, login))
+            assertNull(state.autoStartError)
+            assertFalse(registry.enabled)
+            assertEquals(0, registry.changes)
+        }
+    }
+}

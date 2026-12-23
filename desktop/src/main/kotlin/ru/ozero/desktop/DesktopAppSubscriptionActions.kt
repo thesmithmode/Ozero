@@ -14,15 +14,29 @@ import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 import ru.ozero.desktop.settings.DesktopSubscriptionRefreshException
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
+import ru.ozero.desktop.settings.MAX_SINGBOX_CHAIN_PROFILES
 import ru.ozero.desktop.settings.dueDesktopSubscriptions
+import ru.ozero.desktop.settings.isSupportedSubscriptionUrl
 import ru.ozero.desktop.settings.refreshDesktopSubscriptionBatch
 import ru.ozero.desktop.settings.removeDesktopSubscriptionGroup
 import ru.ozero.desktop.settings.updateDesktopSubscriptionSource
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
-internal val DesktopAppState.saveSingboxProfileSelection get() = {
+internal fun DesktopAppState.singboxProfileChangeBlocked(cachedSelection: Boolean = false): Boolean {
+    val blocked = if (cachedSelection) {
+        cachedSingboxSelectionBlocked(includeLive = true)
+    } else {
+        desktopBackupRestoring || backupImportBlocked
+    }
+    if (!blocked) return false
+    profileSaveError = "Дождитесь завершения операции и отключите VPN перед сменой профиля sing-box."
+    return true
+}
+
+internal val DesktopAppState.saveSingboxProfileSelection: () -> Unit get() = save@{
     val selectedProfileId = profileId
     if (selectedProfileId != null) {
+        if (singboxProfileChangeBlocked()) return@save
         val selectedProfile = profile
         val localProfile = selectedProfile?.takeIf { it.desktopSelectionId() == selectedProfileId }
         val updatedPreferences = userPreferences.copy(
@@ -43,6 +57,7 @@ internal fun DesktopAppState.canPreviewSavedSingbox(candidate: SingboxDesktopPro
 }
 
 internal fun DesktopAppState.saveSavedSingboxPreview(preview: SingboxDesktopProfile) {
+    if (singboxProfileChangeBlocked()) return
     if (profile != null || !canPreviewSavedSingbox(preview)) {
         profileSaveError = "Выбор профиля изменился. Выберите профиль заново."
         return
@@ -78,6 +93,7 @@ private fun DesktopAppState.persistSingboxSelection(
     } finally {
         previousProfile?.fill(0)
     }
+    persistedLocalSingboxProfile = localProfile
     userPreferences = preferences
     profileSaveError = null
     true
@@ -85,6 +101,26 @@ private fun DesktopAppState.persistSingboxSelection(
     DesktopApplicationExceptionLogging.recordCaught("Desktop", "Save sing-box selection", failure)
     profileSaveError = "Не удалось сохранить выбор профиля в настройках ПК."
     false
+}
+
+// A row may have been rendered before the last toggle, a refresh, or a restore.
+internal fun DesktopAppState.changeSingboxChainMember(id: String, add: Boolean, missingOnly: Boolean = false) {
+    if (desktopBackupRestoring || refreshingSubscriptionId != null || !subscriptionStoreAvailable) return
+    if (singboxProfileChangeBlocked()) return
+    val ids = userPreferences.singboxChainProfileIds
+    val present = subscriptionGroups.any { group -> group.profiles.any { it.id == id } }
+    if (missingOnly && present) return
+    if (add == (id in ids)) return
+    if (add && !present) return
+    if (add && (selectedSubscriptionProfileId == null || id == selectedSubscriptionProfileId)) return
+    if (add && ids.size >= MAX_SINGBOX_CHAIN_PROFILES) {
+        profileSaveError = "В цепочке может быть не более $MAX_SINGBOX_CHAIN_PROFILES узлов."
+        return
+    }
+    savePreferenceChange(
+        userPreferences.copy(singboxChainProfileIds = if (add) ids + id else ids - id),
+        "Не удалось сохранить цепочку sing-box.",
+    )
 }
 
 internal val DesktopAppState.setSubscriptionProfileSortByName: (Boolean) -> Unit get() = { enabled ->
@@ -95,6 +131,20 @@ internal val DesktopAppState.setSubscriptionProfileSortByName: (Boolean) -> Unit
             profileSaveError = null
         }
         .onFailure { profileSaveError = "Не удалось сохранить порядок серверов sing-box." }
+}
+
+private suspend fun DesktopAppState.preferencesAfterSubscriptionRefresh(): DesktopUserPreferences {
+    val beforeRead = userPreferences
+    val persisted = withContext(Dispatchers.IO) {
+        runCatching { preferencesStore.load() }.getOrDefault(beforeRead)
+    }
+    // A cached selection may have committed on the UI dispatcher during the disk read.
+    return if (userPreferences === beforeRead) persisted else userPreferences
+}
+
+// Import remains available during a refresh. A removed catalog entry must not discard a newer local draft.
+private fun DesktopAppState.discardPreviewOf(removed: DesktopSubscriptionProfile) {
+    if (profile?.sourceJson == removed.profileJson) profile = null
 }
 
 internal val DesktopAppState.refreshSubscription: (String, Boolean?) -> Unit get() = refresh@{ id, allowInsecureTls ->
@@ -131,15 +181,11 @@ internal val DesktopAppState.refreshSubscription: (String, Boolean?) -> Unit get
             }
             val persisted = withContext(Dispatchers.IO) { runCatching { subscriptionStore.save(updatedGroups) } }
             if (persisted.isSuccess) {
-                val latestPreferences = withContext(Dispatchers.IO) {
-                    runCatching { preferencesStore.load() }.getOrDefault(userPreferences)
-                }
+                val latestPreferences = preferencesAfterSubscriptionRefresh()
                 val selectedId = latestPreferences.selectedSingboxSubscriptionId()
-                if (selectedId != null &&
-                    group.profiles.any { it.id == selectedId } &&
-                    updatedGroup.profiles.none { it.id == selectedId }
-                ) {
-                    profile = null
+                val previous = group.profiles.firstOrNull { it.id == selectedId }
+                if (previous != null && updatedGroup.profiles.none { it.id == selectedId }) {
+                    discardPreviewOf(previous)
                     val updatedPreferences = latestPreferences.copy(selectedServerId = null)
                     runCatching { preferencesStore.save(updatedPreferences) }
                         .onSuccess { userPreferences = updatedPreferences }
@@ -186,20 +232,16 @@ internal val DesktopAppState.refreshSubscriptionBatch:
                             "Не удалось обновить подписок: $failedCount из ${groupsToRefresh.size}."
                         }
                     }
-                    val latestPreferences = withContext(Dispatchers.IO) {
-                        runCatching { preferencesStore.load() }.getOrDefault(userPreferences)
-                    }
+                    val latestPreferences = preferencesAfterSubscriptionRefresh()
                     val selectedId = latestPreferences.selectedSingboxSubscriptionId()
-                    val selectedWasRefreshed = selectedId != null &&
-                        groupsToRefresh.any { old ->
-                            old.profiles.any { it.id == selectedId }
-                        }
+                    val previous = groupsToRefresh.asSequence().flatMap { it.profiles.asSequence() }
+                        .firstOrNull { it.id == selectedId }
                     val selectedStillExists = selectedId != null &&
                         updatedGroups.any { current ->
                             current.profiles.any { it.id == selectedId }
                         }
-                    if (selectedWasRefreshed && !selectedStillExists) {
-                        profile = null
+                    if (previous != null && !selectedStillExists) {
+                        discardPreviewOf(previous)
                         val updatedPreferences = latestPreferences.copy(selectedServerId = null)
                         runCatching { preferencesStore.save(updatedPreferences) }
                             .onSuccess { userPreferences = updatedPreferences }
@@ -226,8 +268,16 @@ internal val DesktopAppState.refreshDueSubscriptions: () -> Unit get() = {
     )
 }
 
-internal val DesktopAppState.addSubscription: (String, String) -> Unit get() = add@{ name, url ->
-    if (refreshingSubscriptionId != null) return@add
+private fun DesktopAppState.canSubmitSubscription(url: String): Boolean {
+    if (desktopBackupRestoring || refreshingSubscriptionId != null || !subscriptionStoreAvailable) return false
+    if (isSupportedSubscriptionUrl(url)) return true
+    subscriptionError = "Введите полный URL подписки, начинающийся с http:// или https://."
+    return false
+}
+
+// Return whether the user's source was actually committed. Loading its list of servers is a separate operation.
+internal val DesktopAppState.addSubscription: (String, String) -> Boolean get() = add@{ name, url ->
+    if (!canSubmitSubscription(url)) return@add false
     val group = DesktopSubscriptionGroup(
         id = DesktopSubscriptionStore.newGroupId(),
         name = name.trim(),
@@ -237,40 +287,41 @@ internal val DesktopAppState.addSubscription: (String, String) -> Unit get() = a
     val updatedGroups = subscriptionGroups + group
     val saved = runCatching { subscriptionStore.save(updatedGroups) }
     if (saved.isFailure) {
-        subscriptionError = saved.exceptionOrNull()?.message ?: "Не удалось сохранить подписку."
+        subscriptionError = "Не удалось сохранить подписку. Проверьте название и URL."
     } else {
         subscriptionGroups = updatedGroups
         subscriptionError = null
         refreshSubscription(group.id, null)
     }
+    saved.isSuccess
 }
 
-internal val DesktopAppState.editSubscription: (String, String, String) -> Unit get() = { id, name, url ->
-    if (refreshingSubscriptionId == null) {
-        val group = subscriptionGroups.firstOrNull { it.id == id }
-        val updated = updateDesktopSubscriptionSource(subscriptionGroups, id, name, url)
-        if (group != null && updated != null) {
-            val sourceChanged = group.url != updated.url
-            val updatedGroups = subscriptionGroups.map { if (it.id == id) updated else it }
-            runCatching { subscriptionStore.save(updatedGroups) }
-                .onSuccess {
-                    subscriptionGroups = updatedGroups
-                    subscriptionError = null
-                    if (sourceChanged &&
-                        selectedSubscriptionProfileId != null &&
-                        group.profiles.any { it.id == selectedSubscriptionProfileId }
-                    ) {
-                        profile = null
-                        val updatedPreferences = userPreferences.copy(selectedServerId = null)
-                        runCatching { preferencesStore.save(updatedPreferences) }
-                            .onSuccess { userPreferences = updatedPreferences }
-                            .onFailure { profileSaveError = "Не удалось сбросить выбор изменённой подписки." }
-                    }
-                    if (sourceChanged) refreshSubscription(id, null)
-                }
-                .onFailure { subscriptionError = "Не удалось сохранить подписку. Проверьте название и URL." }
-        }
+internal val DesktopAppState.editSubscription: (String, String, String) -> Boolean get() = edit@{ id, name, url ->
+    if (!canSubmitSubscription(url)) return@edit false
+    val group = subscriptionGroups.firstOrNull { it.id == id }
+    val updated = updateDesktopSubscriptionSource(subscriptionGroups, id, name, url)
+    if (group == null || updated == null) {
+        subscriptionError = "Источник больше не доступен."
+        return@edit false
     }
+    val sourceChanged = group.url != updated.url
+    val updatedGroups = subscriptionGroups.map { if (it.id == id) updated else it }
+    runCatching { subscriptionStore.save(updatedGroups) }
+        .onSuccess {
+            subscriptionGroups = updatedGroups
+            subscriptionError = null
+            val previous = group.profiles.firstOrNull { it.id == selectedSubscriptionProfileId }
+            if (sourceChanged && previous != null) {
+                discardPreviewOf(previous)
+                val updatedPreferences = userPreferences.copy(selectedServerId = null)
+                runCatching { preferencesStore.save(updatedPreferences) }
+                    .onSuccess { userPreferences = updatedPreferences }
+                    .onFailure { profileSaveError = "Не удалось сбросить выбор изменённой подписки." }
+            }
+            if (sourceChanged) refreshSubscription(id, null)
+        }
+        .onFailure { subscriptionError = "Не удалось сохранить подписку. Проверьте название и URL." }
+        .isSuccess
 }
 
 internal val DesktopAppState.removeSubscription: (String) -> Unit get() = { id ->
@@ -281,22 +332,21 @@ internal val DesktopAppState.removeSubscription: (String) -> Unit get() = { id -
             .onSuccess {
                 subscriptionGroups = updatedGroups
                 val removedProfileIds = group.profiles.map(DesktopSubscriptionProfile::id).toSet()
-                val selectedProfileRemoved = selectedSubscriptionProfileId != null &&
-                    selectedSubscriptionProfileId in removedProfileIds
+                val previous = group.profiles.firstOrNull { it.id == selectedSubscriptionProfileId }
                 val updatedPreferences = userPreferences.copy(
                     lastEngineId = userPreferences.lastEngineId,
-                    selectedServerId = if (selectedProfileRemoved) null else userPreferences.selectedServerId,
+                    selectedServerId = if (previous != null) null else userPreferences.selectedServerId,
                     singboxChainProfileIds = userPreferences.singboxChainProfileIds.filterNot {
                         it in
                             removedProfileIds
                     },
                 )
+                // The catalog deletion has already committed. A preference write failure must
+                // never leave the removed endpoint usable for a later connection or export.
+                if (previous != null) discardPreviewOf(previous)
                 if (updatedPreferences != userPreferences) {
                     runCatching { preferencesStore.save(updatedPreferences) }
-                        .onSuccess {
-                            userPreferences = updatedPreferences
-                            if (selectedProfileRemoved) profile = null
-                        }
+                        .onSuccess { userPreferences = updatedPreferences }
                         .onFailure {
                             profileSaveError = "Не удалось очистить удалённые профили из цепочки sing-box."
                         }
@@ -352,11 +402,20 @@ internal val DesktopAppState.toggleSubscriptionAutoUpdate: (String, Boolean) -> 
         .onFailure { subscriptionError = "Не удалось сохранить Auto-обновление подписки." }
 }
 
-internal val DesktopAppState.selectSubscriptionProfile: (DesktopSubscriptionProfile) -> Unit get() = { selected ->
+internal fun DesktopAppState.selectSubscriptionProfile(selected: DesktopSubscriptionProfile) {
     if (connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
         !connectionSnapshot.operationPending &&
         !connectionSnapshot.disconnecting
     ) {
+        if (!subscriptionStoreAvailable || singboxProfileChangeBlocked(cachedSelection = true)) return
+        val source = subscriptionGroups.firstOrNull { group ->
+            group.profiles.any { it.id == selected.id && it.profileJson == selected.profileJson }
+        }
+        if (source == null) {
+            subscriptionError = "Сервер подписки изменился или удалён. Выберите его заново."
+            return
+        }
+        if (refreshingSubscriptionId == source.id) return
         runCatching { SingboxDesktopProfile.parse(selected.profileJson) }
             .onSuccess { selectedProfile ->
                 val updatedPreferences = userPreferences.copy(
@@ -367,6 +426,7 @@ internal val DesktopAppState.selectSubscriptionProfile: (DesktopSubscriptionProf
                 if (persistSingboxSelection(updatedPreferences, null)) {
                     profile = selectedProfile
                     singboxImportError = null
+                    subscriptionError = null
                 }
             }
             .onFailure { subscriptionError = "Этот сервер подписки не поддерживается desktop." }

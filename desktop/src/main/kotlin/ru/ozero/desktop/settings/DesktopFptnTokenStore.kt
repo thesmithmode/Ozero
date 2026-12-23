@@ -78,8 +78,24 @@ class DesktopFptnTokenStore(
             .put("token", parsed.rawToken)
             .toString()
             .toByteArray(Charsets.UTF_8)
-        if (bytes.size > MAX_FILE_BYTES) throw IOException("FPTN token file exceeds the size limit")
+        try {
+            restore(bytes)
+        } finally {
+            bytes.fill(0)
+        }
+        return parsed
+    }
 
+    @Synchronized
+    internal fun snapshot(): ByteArray? = DesktopPrivateFiles.snapshot(tokenFile, MAX_FILE_BYTES, "FPTN token file")
+
+    @Synchronized
+    internal fun restore(bytes: ByteArray?) {
+        if (bytes == null) {
+            clear()
+            return
+        }
+        if (bytes.size > MAX_FILE_BYTES) throw IOException("FPTN token file exceeds the size limit")
         Files.createDirectories(directory)
         DesktopPrivateFiles.restrictDirectory(directory)
         validateRegularFile()
@@ -98,9 +114,7 @@ class DesktopFptnTokenStore(
             DesktopPrivateFiles.restrictFile(tokenFile)
         } finally {
             Files.deleteIfExists(temporary)
-            java.util.Arrays.fill(bytes, 0.toByte())
         }
-        return parsed
     }
 
     @Synchronized

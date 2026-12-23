@@ -99,6 +99,9 @@ internal class DesktopShutdownController(
     }
 
     fun leaveWithLeaseWarning() {
+        // A queued click from the old failure dialog must not abort a retry or run exit twice.
+        if (state.value != DesktopShutdownUiState.FAILED) return
+        state.value = DesktopShutdownUiState.STOPPING
         executor.shutdownNow()
         closeCoordinator()
         exit()

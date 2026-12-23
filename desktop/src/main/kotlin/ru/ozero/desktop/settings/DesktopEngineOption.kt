@@ -29,6 +29,10 @@ val DESKTOP_UNAVAILABLE_ENGINE_IDS = setOf(
     DesktopEngineOption.TGWSS.name,
 )
 
+// A portable saved preference is not evidence that this installation can run its engine.
+internal fun desktopCanSelectEngine(id: String, gfVpnSupported: Boolean): Boolean =
+    id in DESKTOP_SELECTABLE_ENGINE_IDS && (id != DesktopEngineOption.GFVPN.name || gfVpnSupported)
+
 internal fun desktopManualEngineChipOrder(engineAutoPriority: List<String>): List<DesktopEngineOption> {
     val enginesById = DesktopEngineOption.entries.associateBy { it.name }
     return (engineAutoPriority.mapNotNull(enginesById::get) + DesktopEngineOption.entries)

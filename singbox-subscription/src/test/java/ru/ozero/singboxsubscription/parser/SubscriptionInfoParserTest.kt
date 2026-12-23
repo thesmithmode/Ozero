@@ -21,6 +21,28 @@ class SubscriptionInfoParserTest {
     @Test
     fun `should return null for header with no recognized fields`() {
         assertNull(SubscriptionInfoParser.parse("some-random-text-without-equals"))
+        assertNull(SubscriptionInfoParser.parseQuota("plan=2; version=3"))
+        assertNull(SubscriptionInfoParser.parseQuota("upload=9223372036854775808; plan=2"))
+    }
+
+    @Test
+    fun `legacy Android parsing retains unknown and overflowing numeric fields`() {
+        assertEquals(SubscriptionInfo(), SubscriptionInfoParser.parse("plan=2; version=3"))
+        assertEquals(SubscriptionInfo(), SubscriptionInfoParser.parse("upload=9223372036854775808"))
+        assertEquals(
+            SubscriptionInfo(downloadBytes = 7),
+            SubscriptionInfoParser.parse("plan=2; upload=9223372036854775808; download=7"),
+        )
+    }
+
+    @Test
+    fun `desktop quota parsing accepts zero and valid siblings only`() {
+        assertNull(SubscriptionInfoParser.parseQuota("plan=2; upload=9223372036854775808; total=999999999999999999999"))
+        assertEquals(SubscriptionInfo(), SubscriptionInfoParser.parseQuota("plan=2; total=0"))
+        assertEquals(
+            SubscriptionInfo(downloadBytes = 7),
+            SubscriptionInfoParser.parseQuota("plan=2; upload=9223372036854775808; download=7"),
+        )
     }
 
     @Test

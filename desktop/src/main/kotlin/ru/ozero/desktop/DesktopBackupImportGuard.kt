@@ -12,8 +12,11 @@ internal fun desktopBackupImportBlocked(
 ): Boolean = operationPending ||
     warpSessionPresent ||
     vpnStates.any { it != DesktopVpnController.State.STOPPED } ||
-    when (urNetworkState) {
+    desktopUrnetworkBlocksBackup(urNetworkState, urNetworkCleanupPending)
+
+internal fun desktopUrnetworkBlocksBackup(state: UrnetworkDesktopConnection.State, cleanupPending: Boolean): Boolean =
+    when (state) {
         UrnetworkDesktopConnection.State.STOPPED -> false
-        UrnetworkDesktopConnection.State.FAILED -> urNetworkCleanupPending
+        UrnetworkDesktopConnection.State.FAILED -> cleanupPending
         else -> true
     }

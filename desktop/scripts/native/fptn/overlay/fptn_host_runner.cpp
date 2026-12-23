@@ -2,15 +2,16 @@
 
 #include <openssl/crypto.h>
 
+#include <cerrno>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdint>
-#include <iostream>
 #include <limits>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 
 #ifdef _WIN32
@@ -123,20 +124,37 @@ class RequestSecretScrubber final {
   json* request_;
 };
 
-void ReadRequest(std::string* request) {
-  if (request == nullptr) {
-    throw std::runtime_error("request is unavailable");
-  }
-  request->reserve(4096);
-  char value = '\0';
-  while (std::cin.get(value)) {
-    if (value == '\n') {
-      return;
-    }
-    if (request->size() >= kMaxRequestBytes) {
+// A controller may keep stdin open even after the session has terminated.
+// Never hold a C/C++ stream lock in the detached control reader: runtime
+// teardown can need that same lock before the process has actually exited.
+std::size_t ReadInput(char* buffer, unsigned int size) {
+#ifdef _WIN32
+  DWORD count = 0;
+  return ReadFile(GetStdHandle(STD_INPUT_HANDLE), buffer, size, &count, nullptr) ? count : 0;
+#else
+  ssize_t count;
+  do {
+    count = read(STDIN_FILENO, buffer, size);
+  } while (count < 0 && errno == EINTR);
+  return count > 0 ? static_cast<std::size_t>(count) : 0;
+#endif
+}
+
+// The request and a stop byte can arrive in the same pipe write.
+bool ReadRequest(std::string& request) {
+  std::string buffer(4096, '\0');
+  SensitiveString scrubber(&buffer);
+  while (const auto count = ReadInput(buffer.data(), static_cast<unsigned int>(buffer.size()))) {
+    const std::string_view chunk(buffer.data(), count);
+    const auto newline = chunk.find('\n');
+    const auto part = chunk.substr(0, newline);
+    if (part.size() > kMaxRequestBytes - request.size()) {
       throw std::runtime_error("request too large");
     }
-    request->push_back(value);
+    request.append(part);
+    if (newline != std::string_view::npos) {
+      return newline + 1 < count;
+    }
   }
   throw std::runtime_error("request missing");
 }
@@ -171,7 +189,7 @@ void OnExit(void* user_data, fptn_host_state state) {
 void AwaitStopOrExit(const std::shared_ptr<ControlState>& control) {
   std::thread([control]() {
     char unexpected_input = '\0';
-    std::cin.get(unexpected_input);
+    ReadInput(&unexpected_input, 1);
     {
       const std::scoped_lock lock(control->mutex);
       control->stop_requested = true;
@@ -215,7 +233,7 @@ int Fail(fptn_host_session* session, std::int32_t code, const char* message) {
 int Run() {
   std::string input;
   SensitiveString input_scrubber(&input);
-  ReadRequest(&input);
+  const bool buffered_stop = ReadRequest(input);
 
   json request;
   try {
@@ -341,8 +359,18 @@ int Run() {
   if (!fptn_host_session_start(session, kStartTimeoutMs, &route_plan, &error)) {
     return Fail(session, error.code, error.message);
   }
-  WriteEvent(RoutePlanJson(route_plan));
-  AwaitStopOrExit(control);
+  {
+    // Serialize the first protocol event with the exit callback. Once that
+    // callback has observed a terminal session, its routes are not ready.
+    std::unique_lock<std::mutex> lock(control->mutex);
+    if (control->terminal) {
+      lock.unlock();  // Destruction may wait for the callback.
+      return Fail(session, FPTN_HOST_ERROR_TERMINATED,
+          "FPTN stopped before the connection became ready");
+    }
+    WriteEvent(RoutePlanJson(route_plan));
+  }
+  if (!buffered_stop) AwaitStopOrExit(control);
 
   bool terminal = false;
   {

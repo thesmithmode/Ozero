@@ -50,7 +50,7 @@ import ru.ozero.commonnet.CountryFlag
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.displayAddress
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
-import ru.ozero.desktop.settings.DESKTOP_UNAVAILABLE_ENGINE_IDS
+import ru.ozero.desktop.settings.desktopCanSelectEngine
 import ru.ozero.desktop.settings.DesktopEngineChipsRow
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopLiveTraffic
@@ -79,7 +79,6 @@ internal fun HomePage(
     val otherSessionLabel = model.session.otherSession.label
     val otherSessionState = model.session.otherSession.state
     val otherSessionOperationPending = model.session.otherSession.operationPending
-    HomeAutoConnect(model.autoConnectAtLaunch, model.controls.selectedEngineAvailable, actions)
     val idle = connectionSnapshot.state == DesktopVpnController.State.STOPPED
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val fullHeight = maxHeight + desktopDockHeight + OzeroDesktopTokens.MainBottomSpacing
@@ -121,6 +120,7 @@ internal fun HomePage(
                 selectedEngineId = model.controls.uiSelectedEngineId,
                 engineAutoPriority = engineAutoPriority,
                 onManualEngineSelect = onManualEngineSelect,
+                gfVpnSupported = model.controls.gfVpnSupported,
                 onUnavailableEngine = actions.onOpenManualEngineSettings,
             ) {
                 HomeStatusCards(model.session, compact, actions.onRefreshIp)
@@ -163,25 +163,24 @@ private fun HomeLayout(
 }
 
 @Composable
-private fun HomeAutoConnect(
-    autoConnectAtLaunch: Boolean,
-    selectedEngineAvailable: Boolean,
+internal fun DesktopStartupAutoConnect(
+    model: DesktopHomePageModel,
     actions: DesktopHomePageActions,
 ) {
-    val latestEngineAvailability by rememberUpdatedState(selectedEngineAvailable)
-    val latestOnConnect by rememberUpdatedState(actions.onAutoConnect)
-    LaunchedEffect(autoConnectAtLaunch) {
-        if (!autoConnectAtLaunch) return@LaunchedEffect
+    val latestEngineAvailability by rememberUpdatedState(model.controls.selectedEngineAvailable)
+    val latestActions by rememberUpdatedState(actions)
+    LaunchedEffect(model.autoConnectAtLaunch) {
+        if (!model.autoConnectAtLaunch) return@LaunchedEffect
         repeat(40) {
             if (latestEngineAvailability) {
-                actions.onAutoConnectHandled()
-                latestOnConnect()
+                latestActions.onAutoConnectHandled()
+                latestActions.onAutoConnect()
                 return@LaunchedEffect
             }
             delay(250)
         }
-        actions.onAutoConnectHandled()
-        actions.onAutoConnectUnavailable()
+        latestActions.onAutoConnectHandled()
+        latestActions.onAutoConnectUnavailable()
     }
 }
 
@@ -309,6 +308,7 @@ internal class DesktopHomePageControls(
     val selectedEngineAvailable: Boolean,
     val selectedEngineSupported: Boolean,
     val uiSelectedEngineId: String? = manualEngineId,
+    val gfVpnSupported: Boolean = true,
 )
 
 internal class DesktopHomePageActions(
@@ -512,6 +512,7 @@ private fun HomeConnectionControls(
     engineAutoPriority: List<String>,
     onManualEngineSelect: (String?) -> Boolean,
     onUnavailableEngine: (String) -> Unit,
+    gfVpnSupported: Boolean,
     statusCards: @Composable () -> Unit,
 ) {
     Column(
@@ -524,7 +525,7 @@ private fun HomeConnectionControls(
             selectedEngineId = selectedEngineId,
             engineOrder = engineAutoPriority,
             onSelect = { engineId ->
-                if (engineId != null && engineId in DESKTOP_UNAVAILABLE_ENGINE_IDS) {
+                if (engineId != null && !desktopCanSelectEngine(engineId, gfVpnSupported)) {
                     onUnavailableEngine(engineId)
                 } else {
                     onManualEngineSelect(engineId)
@@ -542,5 +543,8 @@ internal fun desktopHomeStatusKey(status: String): String? = when (status) {
     "Подключено" -> "main_status_connected"
     "Отключение…" -> "main_status_disconnecting"
     "Ошибка" -> "main_status_failed"
+    "Проверка подключения…" -> "desktop_status_checking"
+    "Локальный режим" -> "desktop_status_local_mode"
+    "Маршрут активен" -> "desktop_status_route_active"
     else -> null
 }

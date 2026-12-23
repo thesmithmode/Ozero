@@ -64,6 +64,11 @@ class DesktopMasqueProfileStore(
         return DesktopMasqueSettings(profile, transport)
     }
 
+    /** A transport change is not authorisation to replace a newer or unreadable account profile. */
+    @Synchronized
+    internal fun updateTransport(transport: MasqueTransport): DesktopMasqueSettings =
+        load().copy(transport = transport).also(::save)
+
     @Synchronized
     @Throws(IOException::class)
     fun save(settings: DesktopMasqueSettings) {
@@ -73,8 +78,25 @@ class DesktopMasqueProfileStore(
             .put("transport", settings.transport.name)
             .toString()
             .toByteArray(Charsets.UTF_8)
-        if (serialized.size > MAX_FILE_BYTES) throw IOException("MASQUE profile file exceeds the size limit")
+        try {
+            restore(serialized)
+        } finally {
+            serialized.fill(0)
+        }
+    }
 
+    @Synchronized
+    internal fun snapshot(): ByteArray? =
+        DesktopPrivateFiles.snapshot(profileFile, MAX_FILE_BYTES, "MASQUE profile file")
+
+    @Synchronized
+    internal fun restore(serialized: ByteArray?) {
+        if (serialized == null) {
+            validateRegularFile()
+            Files.deleteIfExists(profileFile)
+            return
+        }
+        if (serialized.size > MAX_FILE_BYTES) throw IOException("MASQUE profile file exceeds the size limit")
         Files.createDirectories(directory)
         DesktopPrivateFiles.restrictDirectory(directory)
         validateRegularFile()

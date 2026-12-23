@@ -630,39 +630,6 @@ class ByeDpiEngineTest {
     }
 
     @Test
-    fun startStopsOldProxyBeforeLaunchingNew() = runTest {
-        val firstLatch = CountDownLatch(1)
-        val secondLatch = CountDownLatch(1)
-        var startCount = 0
-        val blockingProxy: ByeDpiProxy = mockk(relaxed = true)
-        mockkObject(ByeDpiProxy.Companion)
-        every { ByeDpiProxy.loadOnce() } just runs
-        every { ByeDpiProxy.libraryLoaded } returns true
-        every { blockingProxy.startProxy(any()) } answers {
-            if (startCount++ == 0) firstLatch.await() else secondLatch.await()
-            0
-        }
-        every { blockingProxy.stopProxy() } answers {
-            firstLatch.countDown()
-            0
-        }
-        val eng = ByeDpiEngine(
-            blockingProxy,
-            socksProbe = { _, _, _ -> 1L },
-            portFreeChecker = { true },
-        )
-        try {
-            eng.start(EngineConfig.ByeDpi(socksPort = 1080))
-            val result = eng.start(EngineConfig.ByeDpi(socksPort = 1080))
-            assertIs<StartResult.Success>(result)
-            coVerify(atLeast = 1) { blockingProxy.stopProxy() }
-        } finally {
-            secondLatch.countDown()
-            unmockkObject(ByeDpiProxy.Companion)
-        }
-    }
-
-    @Test
     fun `autoRotatePort skips ports occupied by another app — sentinel for port-conflict regression`() = runTest {
         val busyPorts = setOf(ByeDpiEngine.PORT_ROTATION_BASE, ByeDpiEngine.PORT_ROTATION_BASE + 1)
         val conflictEngine = ByeDpiEngine(

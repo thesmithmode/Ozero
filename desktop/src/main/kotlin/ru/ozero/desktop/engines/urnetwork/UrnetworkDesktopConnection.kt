@@ -129,6 +129,9 @@ internal class UrnetworkDesktopConnection(
             pendingStartupCleanup?.close()
             pendingStartupCleanup = null
             verified = false
+            // A successful retry is no longer a failed cleanup in Settings or the transition log.
+            failureMessage = null
+            diagnosticFailure = null
             state.set(State.STOPPED)
         } catch (failure: Throwable) {
             diagnosticFailure = failure

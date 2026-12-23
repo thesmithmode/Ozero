@@ -101,6 +101,11 @@ class WindowsNetworkServiceJournalOwnedDnsCorruptionTest {
             assertTrue(bytes.contentEquals(Files.readAllBytes(file)))
         }
         assertEquals(0, calls)
+        // V2 stored effective addresses, not whether DHCP supplied them. Do not guess on recovery.
+        Files.write(file, valid)
+        assertThrows(IllegalStateException::class.java) { journal.recover(backend) }
+        assertTrue(valid.contentEquals(Files.readAllBytes(file)))
+        assertEquals(1, calls) // exact adapter existence only; no DNS mutation
     }
 
     @Test

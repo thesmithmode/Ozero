@@ -1,12 +1,23 @@
 package ru.ozero.desktop.vpn.routing
 
-/** DNS state for both address families on one Windows tunnel interface. Empty means system/DHCP defaults. */
+/** Effective servers and independently observed assignment mode for each address family. */
 internal data class WindowsDnsSnapshot(
     val ipv4: List<String>,
     val ipv6: List<String>,
-)
+    val ipv4Automatic: Boolean = ipv4.isEmpty(),
+    val ipv6Automatic: Boolean = ipv6.isEmpty(),
+) {
+    val configuredV4: List<String> get() = if (ipv4Automatic) emptyList() else ipv4
+    val configuredV6: List<String> get() = if (ipv6Automatic) emptyList() else ipv6
+
+    fun sameConfiguration(other: WindowsDnsSnapshot): Boolean =
+        configuredV4 == other.configuredV4 && configuredV6 == other.configuredV6
+}
 
 internal fun WindowsDnsSnapshot.validate() {
+    require((ipv4Automatic || ipv4.isNotEmpty()) && (ipv6Automatic || ipv6.isNotEmpty())) {
+        "Static Windows DNS configuration has no servers"
+    }
     require(ipv4.size <= RoutePlan.MAX_DNS_SERVERS && ipv6.size <= RoutePlan.MAX_DNS_SERVERS) {
         "Too many Windows DNS addresses"
     }
@@ -21,6 +32,7 @@ internal data class WindowsDnsRecord(
     val owner: WindowsDnsOwner,
     val previous: WindowsDnsSnapshot,
     val desired: WindowsDnsSnapshot,
+    val previousModeKnown: Boolean = true,
 )
 
 internal interface WindowsDnsBackend {
@@ -31,20 +43,23 @@ internal interface WindowsDnsBackend {
 
     fun apply(record: WindowsDnsRecord) {
         check(owner(record.owner.index, record.owner.name) == record.owner) { "DNS adapter identity changed" }
-        set(record.owner.index, record.desired.ipv4, record.desired.ipv6)
+        set(record.owner.index, record.desired.configuredV4, record.desired.configuredV6)
     }
 
     /** Production implementations must revalidate identity and expected state at mutation time. */
     fun restore(record: WindowsDnsRecord) {
         check(owner(record.owner.index, record.owner.name) == record.owner) { "DNS adapter identity changed" }
+        check(record.previousModeKnown) { "Old DNS journal did not record automatic or static assignment" }
         val current = snapshot(record.owner.index)
         fun owned(current: List<String>, previous: List<String>, desired: List<String>) =
             current == previous || current == desired
         check(
-            owned(current.ipv4, record.previous.ipv4, record.desired.ipv4) &&
-                owned(current.ipv6, record.previous.ipv6, record.desired.ipv6),
+            owned(current.configuredV4, record.previous.configuredV4, record.desired.configuredV4) &&
+                owned(current.configuredV6, record.previous.configuredV6, record.desired.configuredV6),
         ) { "DNS settings changed externally" }
-        if (current != record.previous) set(record.owner.index, record.previous.ipv4, record.previous.ipv6)
+        if (!current.sameConfiguration(record.previous)) {
+            set(record.owner.index, record.previous.configuredV4, record.previous.configuredV6)
+        }
     }
 
     fun snapshot(interfaceIndex: Int): WindowsDnsSnapshot
@@ -73,7 +88,7 @@ internal class WindowsDnsLease private constructor(
         if (closed) return
         if (!backend.isGone(record.owner)) {
             backend.restore(record)
-            check(backend.snapshot(record.owner.index) == record.previous) {
+            check(backend.snapshot(record.owner.index).sameConfiguration(record.previous)) {
                 "Windows DNS settings could not be restored exactly"
             }
         }

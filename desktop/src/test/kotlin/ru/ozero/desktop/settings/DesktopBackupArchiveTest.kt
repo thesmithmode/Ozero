@@ -23,6 +23,34 @@ class DesktopBackupArchiveTest {
     lateinit var directory: Path
 
     @Test
+    fun `transport without a registered profile survives full and selected backup`() {
+        val password = "file-test-password".toCharArray()
+        for ((mode, categories) in listOf(
+            "H2" to BackupCategory.entries.toSet(),
+            "H3" to setOf(BackupCategory.MASQUE),
+        )) {
+            val data = DesktopBackupData(
+                DesktopUserPreferences(),
+                emptyList(),
+                masqueTransport = mode,
+                categories = categories,
+            )
+            val bytes = DesktopBackupArchive.encrypt(data, password)
+            assertEquals(11, bytes[4].toInt())
+            val restored = DesktopBackupArchive.decrypt(bytes, password)
+            assertNull(restored.masqueProfileJson)
+            assertEquals(mode, restored.masqueTransport)
+            assertEquals(categories, restored.categories)
+        }
+        val excluded = DesktopBackupData(
+            DesktopUserPreferences(), emptyList(), masqueTransport = "H2", categories = setOf(BackupCategory.CORE),
+        )
+        val bytes = DesktopBackupArchive.encrypt(excluded, password)
+        assertEquals(10, bytes[4].toInt())
+        assertEquals("AUTO", DesktopBackupArchive.decrypt(bytes, password).masqueTransport)
+    }
+
+    @Test
     fun `selected backup categories remove unrelated credentials and retain their own settings`() {
         val source = DesktopBackupData(
             preferences = DesktopUserPreferences(languageTag = "ru-RU"),
@@ -445,6 +473,12 @@ class DesktopBackupArchiveTest {
         )
         val restoredV4 = DesktopBackupArchive.decrypt(legacyArchive(versionFour.toString(), 4, password), password)
 
+        assertEquals(setOf(BackupCategory.CORE), restoredV1.categories)
+        assertEquals(setOf(BackupCategory.CORE, BackupCategory.MASQUE), restoredV2.categories)
+        assertFalse(restoredV1.containsSubscriptionSection)
+        assertFalse(restoredV2.containsFptnTokenSection)
+        assertTrue(restoredV3Fptn.containsFptnTokenSection)
+        assertFalse(restoredV3MasterDns.containsFptnTokenSection)
         assertNull(restoredV1.fptnToken)
         assertNull(restoredV2.fptnToken)
         assertEquals(null, restoredV1.masqueProfileJson)

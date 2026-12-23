@@ -28,6 +28,7 @@ import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.resolveDesktopWarpProfile
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.DesktopRouteConflictPrompt
 import ru.ozero.desktop.vpn.core.KaringRestoreResult
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.core.cancelKaringHandover
@@ -101,12 +102,27 @@ internal fun desktopConsentAfterRegistration(
     return before.all { it.interfaceIndex != null }
 }
 
-internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStarter get() = attempt@{
+private typealias RegisteredDesktopAttempt = (
+    String,
+    Boolean,
+    (DesktopEngineSwitch.Cancellation) -> Unit,
+) -> CompletableFuture<DesktopEngineStartOutcome>
+
+internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStarter get() = { id, consent ->
+    startRegisteredDesktopAttempt(id, consent) { }
+}
+
+private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAttempt get() = attempt@{
         engineId,
-        consentHandover
+        consentHandover,
+        onRegistered
     ->
     if (desktopBackupRestoring) {
         return@attempt CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
+    }
+    if (engineId == DesktopEngineOption.WARP.name && !warpCatalogUsable()) {
+        // Do not treat a failed catalogue read as first use and silently replace the user's profiles.
+        return@attempt failedBeforeStart(WARP_CATALOG_RECOVERY)
     }
     val cancellation = engineSwitch.registerCancellation(engineId)
         ?: return@attempt CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
@@ -115,6 +131,7 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
         engineSwitch.releaseCancellation(cancellation)
         return@attempt CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
     }
+    onRegistered(cancellation)
     cancelDesktopIpMetadataLookup()
     val metadataRequestGeneration = desktopIpMetadataRequestGeneration.get()
     coroutineScope.future {
@@ -122,7 +139,7 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
         if (routingFailure != null) {
             failedBeforeStart(routingFailure).await()
         } else {
-            engineSwitch.connect(engineId, switchSessions) {
+            engineSwitch.connect(engineId, switchSessions, cancellation) {
                 if (cancellation.isCancelled) return@connect DesktopEngineStartOutcome.Cancelled
                 var registrationRequired = false
                 var routesBeforeRegistration: Set<DesktopVpnRouteOwner>? = null
@@ -439,12 +456,21 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
         if (!consentHandover && failedOutcome != null) {
             val activeConflict = desktopRouteConflictPrompt(engineId, failedOutcome)
             if (failedOutcome.cleanupComplete && activeConflict != null) {
-                SwingUtilities.invokeLater {
-                    handoverPrompt = activeConflict
-                    handoverRetryError = null
-                    handoverRetryInProgress = false
-                }
+                queueDesktopHandoverPrompt(cancellation, activeConflict)
             }
+        }
+    }
+}
+
+internal fun DesktopAppState.queueDesktopHandoverPrompt(
+    owner: DesktopEngineSwitch.Cancellation,
+    prompt: DesktopRouteConflictPrompt,
+) {
+    SwingUtilities.invokeLater {
+        engineSwitch.ifLatestAttempt(owner) {
+            handoverPrompt = prompt
+            handoverRetryError = null
+            handoverRetryInProgress = false
         }
     }
 }
@@ -539,6 +565,7 @@ internal fun DesktopAppState.acceptUrnetworkTerms(): Boolean {
 
 internal fun DesktopAppState.confirmManualEngineTerms(
     engineId: String?,
+    userInitiated: Boolean = true,
     confirm: () -> Int = {
         JOptionPane.showConfirmDialog(
             null,
@@ -550,6 +577,13 @@ internal fun DesktopAppState.confirmManualEngineTerms(
     },
 ): Boolean {
     if (engineId != DesktopEngineOption.URNETWORK.name || userPreferences.urNetworkTermsAccepted) return true
+    if (!userInitiated) {
+        // An unattended login must not open a blocking native modal or accept terms on the user's behalf.
+        val message = "Автоподключение пропущено. Откройте Настройки → URnetwork и ознакомьтесь с условиями."
+        profileError = message
+        recordDesktopEvent(DesktopLogStore.Level.WARN, "URnetwork", message)
+        return false
+    }
     val answer = try {
         confirm()
     } catch (_: java.awt.HeadlessException) {
@@ -562,9 +596,9 @@ internal fun DesktopAppState.confirmManualEngineTerms(
     return false
 }
 
-internal val DesktopAppState.connectDesktopEngine: () -> Unit get() = connectDesktopEngineWithConsent(true)
+internal val DesktopAppState.connectDesktopEngine: () -> Unit get() = desktopConnectAction(userInitiated = true)
 
-internal val DesktopAppState.autoConnectDesktopEngine: () -> Unit get() = connectDesktopEngineWithConsent(false)
+internal val DesktopAppState.autoConnectDesktopEngine: () -> Unit get() = desktopConnectAction(userInitiated = false)
 
 internal class DesktopHandoverConsent(available: Boolean) {
     private val available = AtomicBoolean(available)
@@ -572,8 +606,8 @@ internal class DesktopHandoverConsent(available: Boolean) {
     fun consume(): Boolean = available.getAndSet(false)
 }
 
-private fun DesktopAppState.connectDesktopEngineWithConsent(
-    consentHandover: Boolean,
+private fun DesktopAppState.desktopConnectAction(
+    userInitiated: Boolean,
 ): () -> Unit = connectDesktopEngine@{
     if (desktopBackupRestoring || autoConnectPending || autoConnectCoordinator.isClosing) return@connectDesktopEngine
     homeFailureCleanupComplete = false
@@ -588,9 +622,10 @@ private fun DesktopAppState.connectDesktopEngineWithConsent(
         )
         return@connectDesktopEngine
     }
-    if (!confirmManualEngineTerms(manualEngineId)) return@connectDesktopEngine
+    if (!confirmManualEngineTerms(manualEngineId, userInitiated)) return@connectDesktopEngine
     val priority = manualEngineId?.let(::listOf) ?: userPreferences.engineAutoPriority
-    val handoverConsent = DesktopHandoverConsent(consentHandover)
+    val handoverConsent = DesktopHandoverConsent(userInitiated)
+    val owner = AtomicReference<DesktopEngineSwitch.Cancellation?>()
     autoConnectPending = true
     profileError = null
     autoConnectCoordinator.connect(
@@ -606,11 +641,17 @@ private fun DesktopAppState.connectDesktopEngineWithConsent(
             warpCanConnect = warpRuntimeSupport.canConnect,
             warpUnavailableReason = warpRuntimeSupport.connectionUnavailableReason,
         ),
-        start = { engineId -> startDesktopEngineAttempt(engineId, handoverConsent.consume()) },
+        start = { engineId ->
+            owner.set(null)
+            startRegisteredDesktopAttempt(engineId, handoverConsent.consume(), owner::set)
+        },
         cancelEngine = { engineId ->
-            val cleanupCancelled = engineSwitch.cancelDuringCleanup()
-            val engineCancelled = cancelEngineStart(engineId)
-            cleanupCancelled || engineCancelled
+            owner.get()?.takeIf { it.engineId == engineId }?.let { token ->
+                engineSwitch.cancelAttempt(token) {
+                    cancelKaringHandover(engineId)
+                    cancelDesktopEngineOwner(engineId)
+                }
+            } == true
         },
     ).whenComplete { result, failure ->
         SwingUtilities.invokeLater {

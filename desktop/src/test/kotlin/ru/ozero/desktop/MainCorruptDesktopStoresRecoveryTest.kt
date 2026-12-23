@@ -78,6 +78,14 @@ internal class MainCorruptDesktopStoresRecoveryTest : MainDesktopActionFixture()
             files.forEach { assertEquals("{broken", Files.readString(it)) }
 
             saveMasqueTransport(MasqueTransport.H2)
+            assertEquals("Не удалось сохранить транспорт MASQUE.", masqueError)
+            files.forEach { assertEquals("{broken", Files.readString(it)) }
+
+            // Changing transport alone never authorizes discarding an unreadable profile.
+            clearMasqueProfile()
+            awaitUi { !masqueBusy }
+            assertNull(masqueError)
+            saveMasqueTransport(MasqueTransport.H2)
             assertNull(masqueError)
             assertEquals(MasqueTransport.H2, masqueProfileStore.load().transport)
             files.filterNot { it == paths.masqueProfile() }

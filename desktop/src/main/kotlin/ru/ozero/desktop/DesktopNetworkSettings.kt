@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import ru.ozero.app.ui.settings.NavRow
 import ru.ozero.desktop.settings.desktopString
+import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.enginewarp.DnsPresets
 import java.util.Locale
@@ -69,6 +70,7 @@ internal data class DesktopDnsSettings(
 internal data class DesktopNetworkSettings(
     val ipv6: DesktopIpv6Settings,
     val dnsPresetId: String,
+    val gfVpnSupported: Boolean = GfVpnV2Runtime.bundled().supported,
 )
 
 @Composable

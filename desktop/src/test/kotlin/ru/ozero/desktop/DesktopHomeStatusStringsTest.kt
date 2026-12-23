@@ -31,7 +31,26 @@ class DesktopHomeStatusStringsTest {
             assertEquals(status, DesktopStrings.get(key, "ru"))
             assertEquals(true, DesktopStrings.get(key, "en") != status, key)
         }
-        assertNull(desktopHomeStatusKey("Проверка подключения…"))
-        assertNull(desktopHomeStatusKey("Локальный режим"))
+        assertNull(desktopHomeStatusKey("Unexpected status"))
+    }
+
+    @Test
+    fun `checking local and unverified routes never masquerade as verified in any UI language`() {
+        val statuses = mapOf(
+            "Проверка подключения…" to "Checking connection…",
+            "Локальный режим" to "Local mode",
+            "Маршрут активен" to "Route active",
+        )
+        val keys = statuses.map { (russian, english) ->
+            val key = requireNotNull(desktopHomeStatusKey(russian)) { russian }
+            assertEquals(russian, DesktopStrings.get(key, "ru"))
+            assertEquals(english, DesktopStrings.get(key, "en"))
+            key
+        }
+        DesktopStrings.SUPPORTED_TAGS.filter(String::isNotEmpty).forEach { tag ->
+            val translated = keys.map { DesktopStrings.get(it, tag) }
+            assertEquals(keys.size, translated.distinct().size, tag)
+            assertEquals(false, DesktopStrings.get("main_status_connected", tag) in translated, tag)
+        }
     }
 }

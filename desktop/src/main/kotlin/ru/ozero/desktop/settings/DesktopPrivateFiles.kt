@@ -28,6 +28,19 @@ internal object DesktopPrivateFiles {
     fun create(path: Path): Path =
         if (path.supportsPosix()) Files.createFile(path, privateMode) else Files.createFile(path)
 
+    /** The caller owns the returned bytes and must clear them after commit or rollback. */
+    fun snapshot(path: Path, limit: Int, label: String): ByteArray? {
+        if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return null
+        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw IOException("$label is not a regular file")
+        if (Files.size(path) > limit) throw IOException("$label exceeds the size limit")
+        val bytes = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { it.readNBytes(limit + 1) }
+        if (bytes.size > limit) {
+            bytes.fill(0)
+            throw IOException("$label exceeds the size limit")
+        }
+        return bytes
+    }
+
     fun restrictDirectory(path: Path) = restrict(path, directoryMode)
 
     fun restrictFile(path: Path) = restrict(path, fileMode)

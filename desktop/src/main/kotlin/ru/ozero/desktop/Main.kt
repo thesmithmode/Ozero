@@ -428,7 +428,6 @@ internal fun OzeroDesktopApp(
     val navigationState = ui.navigationState ?: remember { DesktopAppNavigationState() }
     val backupDialogLauncher = ui.backupDialogLauncher
     val initialOnboarding = ui.initialOnboarding
-    val warpRuntimeSupport = ui.warpRuntimeSupport ?: rememberDesktopWarpRuntimeSupport()
     val policyProbe = LocalDesktopPolicyProbe.current
     val state =
         remember(
@@ -472,7 +471,8 @@ internal fun OzeroDesktopApp(
     state.operaSettingsScrollState = operaSettingsScrollState
     state.trafficStatsListState = trafficStatsListState
     state.backupDialogLauncher = backupDialogLauncher
-    state.warpRuntimeSupport = warpRuntimeSupport
+    state.warpRuntimeSupport = ui.warpRuntimeSupport
+        ?: rememberDesktopWarpRuntimeSupport(retryGeneration = state.warpProbeGeneration)
     state.policyProbe = policyProbe
     // Keep navigation and scroll positions, but cancel work owned by the previous runtime.
     key(state) { state.DesktopSession() }

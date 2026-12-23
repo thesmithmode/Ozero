@@ -11,6 +11,7 @@ import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onNodeWithText
 import java.io.IOException
 import java.nio.file.Files
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -19,7 +20,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
 import ru.ozero.desktop.settings.DesktopAutoStartManager
+import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.WindowsRunRegistry
 
@@ -39,6 +43,7 @@ internal class MainSettingsSideEffectsTest : MainAppContentFixture() {
         }
 
         override fun contains(name: String) = name in commands
+        override fun get(name: String): String? = commands[name]
     }
 
     private val autoStart = isToggleable() and isEnabled() and !hasTestTag("desktop-ipv6-toggle")
@@ -88,12 +93,61 @@ internal class MainSettingsSideEffectsTest : MainAppContentFixture() {
     }
 
     @Test
+    fun `a new login registration cannot resurrect the startup attempt cancelled earlier in the same session`() {
+        DesktopPreferencesStore().save(DesktopUserPreferences(autoConnect = true, manualEngineId = "WARP"))
+        val registry = Registry()
+        registry.commands[DesktopAutoStartManager.APP_VALUE_NAME] = "existing"
+        content(configure = {
+            settingsWithRegistry(registry)
+            warpRuntimeSupport = warpRuntimeSupport.copy(state = DesktopWarpRuntimeState.CHECKING)
+        }) { state ->
+            assertFalse(state.autoConnectStartupHandled)
+            val toggle = onNode(autoStart)
+            click(toggle)
+            toggle.assertIsOff()
+            assertTrue(state.autoConnectStartupHandled)
+            click(toggle)
+            toggle.assertIsOn()
+            runOnIdle { state.warpRuntimeSupport = windowsWarpSupport(serviceAvailable = false) }
+            settle()
+            mainClock.advanceTimeBy(11_000)
+            settle()
+            assertNull(state.autoStartError)
+            assertFalse(state.autoConnectPending)
+            assertTrue(state.preferencesStore.load().autoConnect)
+        }
+    }
+
+    @Test
+    fun `a stale disabled preference does not replace or delete an existing login command`() {
+        val registry = Registry()
+        val original = "managed-launcher --existing-option"
+        registry.commands[DesktopAutoStartManager.APP_VALUE_NAME] = original
+        content(configure = { settingsWithRegistry(registry) }) { state ->
+            val toggle = onNode(autoStart)
+            assertFalse(state.userPreferences.autoConnect)
+            blockWrites(DesktopPaths.current.preferences()) {
+                click(toggle)
+                toggle.assertIsOff()
+                assertEquals(original, registry.commands[DesktopAutoStartManager.APP_VALUE_NAME])
+                onNodeWithText(checkNotNull(state.autoStartError)).assertExists()
+            }
+            click(toggle)
+            toggle.assertIsOn()
+            assertTrue(state.preferencesStore.load().autoConnect)
+            assertEquals(original, registry.commands[DesktopAutoStartManager.APP_VALUE_NAME])
+        }
+    }
+
+    @Test
     fun `an unlabelled launcher failure leaves preferences intact and a retry installs the command`() {
         val registry = Registry().apply { unavailable = true }
         content(configure = { settingsWithRegistry(registry) }) { state ->
             val toggle = onNode(autoStart)
+            val before = state.preferencesStore.snapshot()
             click(toggle)
             toggle.assertIsOff()
+            assertArrayEquals(before, state.preferencesStore.snapshot())
             onNodeWithText("Не удалось сохранить настройку запуска при входе.").assertExists()
             assertFalse(state.preferencesStore.load().autoConnect)
             assertTrue(registry.commands.isEmpty())

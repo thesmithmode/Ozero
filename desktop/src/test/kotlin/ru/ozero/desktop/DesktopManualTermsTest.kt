@@ -27,6 +27,20 @@ internal class DesktopManualTermsTest : MainDesktopActionFixture() {
     }
 
     @Test
+    fun `unattended launch with a manual URnetwork selection never opens a modal or accepts its terms`() {
+        with(desktop) {
+            assertFalse(confirmManualEngineTerms("URNETWORK", userInitiated = false) { error("unexpected prompt") })
+            val expected = "Автоподключение пропущено. Откройте Настройки → URnetwork и ознакомьтесь с условиями."
+            assertEquals(expected, profileError)
+            awaitUi { desktopLogStore.readRecent().any { expected in it } }
+            assertFalse(userPreferences.urNetworkTermsAccepted)
+            assertFalse(preferencesStore.load().urNetworkTermsAccepted)
+            assertTrue(confirmManualEngineTerms("URNETWORK") { JOptionPane.OK_OPTION })
+            assertTrue(confirmManualEngineTerms("URNETWORK", userInitiated = false) { error("duplicate prompt") })
+        }
+    }
+
+    @Test
     fun `consent is effective only after a successful save and is not requested twice`() {
         with(desktop) {
             blockWrites(DesktopPaths.current.preferences()) {

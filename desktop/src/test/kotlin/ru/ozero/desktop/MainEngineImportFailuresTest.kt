@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 internal class MainEngineImportFailuresTest : MainDesktopActionFixture() {
     @Test
@@ -40,6 +41,50 @@ internal class MainEngineImportFailuresTest : MainDesktopActionFixture() {
             assertEquals("Не удалось импортировать токен FPTN.", fptnImportError)
             assertEquals(before, selectedFptnServer)
             assertEquals(before, fptnTokenStore.load()?.token?.servers?.single())
+        }
+    }
+
+    @Test
+    fun `WARP registration starting inside the picker cannot select a newly imported profile`() {
+        with(desktop) {
+            val original = localWarpSlot("Before")
+            warpProfiles = listOf(original)
+            warpProfileStore.save(warpProfiles)
+            saveWarpProfileSelection(original.id)
+            val preferences = preferencesStore.load()
+            val file = home.resolve("other.conf").toFile().apply { writeText(original.profile.render()) }
+            ui = DesktopAppUiOverrides(chooseWarpProfileFile = {
+                warpRegistrationInProgress = true
+                file
+            })
+
+            importWarpProfile()
+
+            assertEquals(listOf(original.id), warpProfiles.map { it.id })
+            assertEquals(listOf(original.id), warpProfileStore.load().map { it.id })
+            assertEquals(preferences, preferencesStore.load())
+            assertEquals("Дождитесь завершения операции и отключите WARP перед импортом профиля.", warpProfileError)
+        }
+    }
+
+    @Test
+    fun `FPTN becoming active in the picker keeps stored token and skips reading the new file`() {
+        saveLocalFptnToken()
+        with(desktop) {
+            val before = checkNotNull(fptnTokenStore.load())
+            val file = object : File(home.resolve("replacement.txt").toString()) {
+                override fun length(): Long = error("Active session must not read a replacement token")
+            }
+            ui = DesktopAppUiOverrides(chooseFptnTokenFile = {
+                fptnSnapshot = fptnSnapshot.copy(state = DesktopVpnController.State.VERIFIED)
+                file
+            })
+
+            importFptnToken()
+
+            assertEquals("Дождитесь завершения операции и отключите FPTN перед заменой токена.", fptnImportError)
+            assertFalse(saveFptnTokenText(before.rawToken))
+            assertEquals(before.rawToken, fptnTokenStore.load()?.rawToken)
         }
     }
 

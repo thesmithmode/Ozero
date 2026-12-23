@@ -77,7 +77,7 @@ internal abstract class MainOrchestrationFixture {
     }
 
     protected fun ComposeUiTest.confirmBackupImport() {
-        click("Импортировать настройки из зашифрованной копии")
+        click("Импортировать настройки")
         awaitMessage("Заменить текущие настройки?")
         click("Продолжить импорт")
     }

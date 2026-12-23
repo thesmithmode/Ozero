@@ -405,6 +405,8 @@ class DesktopRoutingScreenActionsTest {
         show(state)
         inside(DesktopRoutingScreenTags.GROUP + group.id, "Изменить").performScrollTo().performClick()
         waitForIdle()
+        field("Название").performScrollTo().performTextReplacement("Unsaved draft")
+        waitForIdle()
         val directory = root.resolve("config")
         val backup = root.resolve("config-backup")
         Files.move(directory, backup)
@@ -412,6 +414,7 @@ class DesktopRoutingScreenActionsTest {
             Files.writeString(directory, "blocked")
             onNodeWithText("Сохранить").performScrollTo().performClick()
             waitForIdle()
+            assertEquals("Custom", state.config.groups.single().name)
             val message = DesktopRoutingEditorState.SAVE_FAILED
             assertEquals(1, onAllNodesWithText(message).fetchSemanticsNodes().size)
             field("Название").performScrollTo().performTextReplacement("Updated")

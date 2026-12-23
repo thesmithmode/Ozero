@@ -59,6 +59,29 @@ class DesktopPolicyRuntimeProbeTest {
     }
 
     @Test
+    fun `cancel before a registered lazy probe starts prevents its verifier from running`() = runBlocking {
+        runtime().use { runtime ->
+            val session = runtime.startSession()
+            var ran = false
+            val probe = launch(start = CoroutineStart.LAZY) { ran = true }
+            try {
+                assertTrue(runtime.attachProbe(session, probe))
+                assertFalse(probe.isActive)
+                assertTrue(runtime.cancelConnect())
+                assertFalse(probe.start())
+                probe.join()
+                assertTrue(probe.isCancelled)
+                assertFalse(ran)
+                assertFalse(runtime.cancelConnect())
+                assertTrue(runtime.disconnectSession(session).get(5, TimeUnit.SECONDS))
+                assertEquals(1, events.count { it == "routes:close" })
+            } finally {
+                probe.cancel()
+            }
+        }
+    }
+
+    @Test
     fun `a stale probe cannot verify or stop a reconnect to the same engine`() {
         runtime().use { runtime ->
             val previous = runtime.startSession()

@@ -246,31 +246,43 @@ internal val DesktopAppState.clearDesktopTrafficSessions: () -> Unit get() = {
     }
 }
 
+internal const val WARP_CATALOG_RECOVERY =
+    "Не удалось прочитать каталог WARP. Восстановите резервную копию или переместите повреждённый файл " +
+        "warp-profiles.json и перезапустите приложение."
+
+internal fun DesktopAppState.warpCatalogUsable(): Boolean {
+    if (!warpProfileStoreAvailable) warpProfileError = WARP_CATALOG_RECOVERY
+    return warpProfileStoreAvailable
+}
+
 internal fun DesktopAppState.saveWarpProfiles(
     profiles: List<DesktopWarpProfileSlot>,
     afterPersist: () -> Unit = {},
-): Boolean = persistDesktopWarpProfiles(
-    profiles = profiles,
-    persist = warpProfileStore::save,
-    commit = {
-        warpProfiles = it
-        warpProfileError = null
-    },
-    afterPersist = afterPersist,
-    onFailure = { failure ->
-        DesktopApplicationExceptionLogging.recordCaught("Desktop", "Save WARP profile", failure)
-        warpProfileError = "Не удалось сохранить профиль WARP на устройстве."
-    },
-)
+): Boolean {
+    if (!warpCatalogUsable()) return false
+    return persistDesktopWarpProfiles(
+        profiles = profiles,
+        persist = warpProfileStore::save,
+        commit = {
+            warpProfiles = it
+            warpProfileError = null
+        },
+        afterPersist = afterPersist,
+        onFailure = { failure ->
+            DesktopApplicationExceptionLogging.recordCaught("Desktop", "Save WARP profile", failure)
+            warpProfileError = "Не удалось сохранить профиль WARP на устройстве."
+        },
+    )
+}
 
 internal val DesktopAppState.saveWarpProfileSelection: (String?) -> Unit get() = { id ->
-    preferredWarpProfileId = id
     val updatedPreferences = userPreferences.copy(
         lastEngineId = WARP_ENGINE_ID,
         selectedServerId = id?.let { "$WARP_PROFILE_ID_PREFIX$it" },
     )
     try {
         preferencesStore.save(updatedPreferences)
+        preferredWarpProfileId = id
         userPreferences = updatedPreferences
         warpProfileError = null
     } catch (failure: Exception) {
@@ -282,6 +294,7 @@ internal val DesktopAppState.saveWarpProfileSelection: (String?) -> Unit get() =
 internal suspend fun DesktopAppState.persistRegisteredWarpProfile(
     generatedProfile: DesktopWarpProfile,
 ): DesktopWarpProfileSlot {
+    check(warpProfileStoreAvailable) { WARP_CATALOG_RECOVERY }
     val currentProfiles = warpProfiles
     val existing = currentProfiles.firstOrNull {
         it.profile.runtimeConfig() == generatedProfile.runtimeConfig()
@@ -333,7 +346,7 @@ internal fun DesktopAppState.finishWarpRegistration() {
 }
 
 internal val DesktopAppState.generateWarpProfile: () -> Unit get() = {
-    if (!warpRegistrationInProgress && warpCooldownRemainingMs == 0L) {
+    if (warpCatalogUsable() && !warpRegistrationInProgress && warpCooldownRemainingMs == 0L) {
         beginWarpRegistration()
         val registration = coroutineScope.launch {
             try {
@@ -361,9 +374,10 @@ internal val DesktopAppState.cancelWarpProfileGeneration: () -> Unit get() = {
     warpRegistrationJob?.cancel()
 }
 
-internal val DesktopAppState.importSingboxProfile get() = {
+internal val DesktopAppState.importSingboxProfile: () -> Unit get() = pick@{
+    if (singboxProfileChangeBlocked()) return@pick
     val selectedFile = ui.chooseSingboxProfileFile()
-    if (selectedFile != null) {
+    if (selectedFile != null && !singboxProfileChangeBlocked()) {
         singboxImportError = null
         profileSaveError = null
         try {

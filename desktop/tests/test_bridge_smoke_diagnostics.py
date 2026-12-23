@@ -804,6 +804,36 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
         self.assertEqual(bridge_rule["preferred_by"], ["bridge"])
         self.assertEqual(config["route"]["final"], "block")
 
+    def test_windows_bridge_isolation_preserves_guards_and_reports_exact_conflict(self):
+        checks = [
+            ("Get-NetAdapter -Name", "ozbt1234", "adapter"),
+            ("Get-NetAdapter -Name", "ozbp1234", "adapter"),
+            ("Get-NetRoute -DestinationPrefix", WINDOWS_SMOKE.FAKE_IPV4_RANGE, "route"),
+            ("Get-NetRoute -DestinationPrefix", f"{WINDOWS_SMOKE.DNS_IPV4}/32", "route"),
+            ("Get-NetRoute -DestinationPrefix", "192.0.2.0/30", "route"),
+            ("Get-NetIPAddress -IPAddress", WINDOWS_SMOKE.PEER_IPV4, "address"),
+            ("Get-NetIPAddress -IPAddress", WINDOWS_SMOKE.EGRESS_IPV4, "address"),
+            ("Get-NetIPAddress -IPAddress", WINDOWS_SMOKE.TUN_IPV4, "address"),
+        ]
+        for code, (query, value, kind) in enumerate(checks, start=11):
+            with self.subTest(value=value), mock.patch.object(
+                WINDOWS_SMOKE, "powershell", return_value=subprocess.CompletedProcess([], code, "", "")
+            ) as shell:
+                with self.assertRaises(RuntimeError) as error:
+                    WINDOWS_SMOKE.assert_names_unused("ozbt1234", "ozbp1234")
+                self.assertIn(f"{kind} {value} is already in use", str(error.exception))
+                script = shell.call_args.args[0]
+                self.assertIn(f"if ({query} '{value}' -ErrorAction SilentlyContinue) {{ exit {code} }};", script)
+                self.assertTrue(script.endswith("exit 0"))
+
+    def test_windows_bridge_isolation_distinguishes_clear_state_and_query_failure(self):
+        with mock.patch.object(WINDOWS_SMOKE, "powershell", side_effect=[
+            subprocess.CompletedProcess([], 0, "", ""), subprocess.CompletedProcess([], 1, "", "")
+        ]):
+            WINDOWS_SMOKE.assert_names_unused("ozbt1234", "ozbp1234")
+            with self.assertRaisesRegex(RuntimeError, "isolation query failed"):
+                WINDOWS_SMOKE.assert_names_unused("ozbt1234", "ozbp1234")
+
     def test_windows_fakeip_preflight_accepts_the_exact_dns_route_on_expected_tun(self):
         state = {
             "expectedInterfaceIndex": 17,

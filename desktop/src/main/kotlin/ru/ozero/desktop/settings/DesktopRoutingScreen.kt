@@ -56,6 +56,7 @@ import ru.ozero.shared.routing.canApplyRoutingImport
 import ru.ozero.shared.routing.routingGroupSourceSummary
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
+import ru.ozero.shared.routingui.RoutingModelRules
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupActionKind
 import ru.ozero.shared.routingui.RoutingPolicyEditorTags
@@ -198,13 +199,19 @@ internal fun DesktopRoutingScreen(
             }
             Button(
                 onClick = {
-                    creating = true
-                    editing = state.newDraft()
-                    editingError = null
-                    editorOpenRequest++
+                    state.newDraft()?.let { draft ->
+                        creating = true
+                        editing = draft
+                        editingError = null
+                        editorOpenRequest++
+                    }
                 },
+                enabled = state.canAddGroup,
                 modifier = Modifier.testTag(DesktopRoutingScreenTags.ADD_GROUP),
-            ) { Text(desktopString("desktop_route_add")) }
+            ) {
+                val label = desktopString("desktop_route_add")
+                Text(if (state.canAddGroup) label else "$label (${groups.size}/${RoutingModelRules.MAX_GROUPS})")
+            }
         }
         editing?.let { draft ->
             GroupEditor(
@@ -223,8 +230,11 @@ internal fun DesktopRoutingScreen(
                     editingError = null
                 },
                 onSave = {
-                    editingError = saveDraft(state, draft, creating) { creating = false }
-                    if (editingError == null) editing = null
+                    editingError = saveDraft(state, draft, creating)
+                    if (editingError == null) {
+                        creating = false
+                        editing = null
+                    }
                 },
             )
         }
@@ -632,7 +642,6 @@ private fun saveDraft(
     state: DesktopRoutingEditorState,
     draft: DesktopRoutingGroupDraft,
     creating: Boolean,
-    onInserted: () -> Unit,
 ): String? {
     if (!creating && state.config.groups.firstOrNull { it.id == draft.original.id } != draft.original) {
         return "Группа была изменена. Откройте её заново."
@@ -645,7 +654,6 @@ private fun saveDraft(
         }
     }
     val saved = if (creating) state.insert(group) else state.update(group)
-    if (creating && state.config.groups.contains(group)) onInserted()
     if (saved) return null
     val error = state.error ?: DesktopRoutingEditorState.INVALID_CHANGE
     state.showMessage(null)

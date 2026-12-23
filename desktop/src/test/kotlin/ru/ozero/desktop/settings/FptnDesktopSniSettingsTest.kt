@@ -2,6 +2,7 @@ package ru.ozero.desktop.settings
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -33,6 +34,20 @@ class FptnDesktopSniSettingsTest {
 
         assertEquals("edge.example", DesktopPreferencesStore(settingsFile).load().fptnSniDomain)
         assertTrue(Files.readString(settingsFile).contains("fptnSniDomain=edge.example"))
+    }
+
+    @Test
+    fun `malformed persisted SNI falls back without erasing unrelated settings`() {
+        val file = temporaryDirectory.resolve("preferences.properties")
+        for (domain in listOf("edge..example", "edge-.example", "edge.-example", "${"a".repeat(64)}.example")) {
+            Files.writeString(file, "languageTag=ru\nfptnSniDomain=$domain\n")
+
+            val reloaded = DesktopPreferencesStore(file).load()
+
+            assertEquals(DEFAULT_FPTN_SNI_DOMAIN, reloaded.fptnSniDomain, domain)
+            assertEquals("ru", reloaded.languageTag)
+            assertThrows(IllegalArgumentException::class.java) { reloaded.copy(fptnSniDomain = domain) }
+        }
     }
 
     @Test

@@ -9,6 +9,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
@@ -154,13 +156,16 @@ class DesktopEngineSwitchConcurrencyTest {
         )
     }
 
-    @Test
-    fun `cancellation during stop prevents start even when stop fails to settle`() = runTest {
+    @ParameterizedTest
+    @EnumSource(State::class, names = ["VERIFIED", "ACTIVE_UNVERIFIED"])
+    fun `cancelling a switch while the original session stays active never starts the replacement`(
+        retainedState: State,
+    ) = runTest {
         val transition = DesktopEngineSwitch(timeoutMillis = 100, pollMillis = 5)
         val stopping = CompletableDeferred<Unit>()
         val finish = CompletableDeferred<Unit>()
         val session = DesktopEngineSwitch.Session(
-            readState = { State.VERIFIED },
+            readState = { retainedState },
             cancelStart = {},
             stop = {
                 stopping.complete(Unit)

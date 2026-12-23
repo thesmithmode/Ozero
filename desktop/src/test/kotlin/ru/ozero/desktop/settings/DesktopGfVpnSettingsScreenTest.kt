@@ -29,6 +29,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.OzeroDesktopTheme
+import ru.ozero.desktop.engines.gfvpn.GfVpnCachedLink
 import ru.ozero.desktop.engines.gfvpn.GfVpnShareLinks
 import ru.ozero.desktop.engines.gfvpn.GfVpnTcpLatencyProbe
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
@@ -54,7 +55,7 @@ class DesktopGfVpnSettingsScreenTest {
                 DesktopGfVpnPresentation("Подключено; внешний трафик проверен", false, "Отключить gfVPN"),
             DesktopVpnController.State.STOPPING to DesktopGfVpnPresentation("Отключение…", null, "Отключение…"),
             DesktopVpnController.State.FAILED to
-                DesktopGfVpnPresentation("Ошибка соединения", true, "Подключить gfVPN"),
+                DesktopGfVpnPresentation("Ошибка соединения", false, "Завершить отключение"),
         )
         DesktopVpnController.State.entries.forEach { assertEquals(expected[it], desktopGfVpnPresentation(it), it.name) }
     }
@@ -120,7 +121,13 @@ class DesktopGfVpnSettingsScreenTest {
     fun editingRequiresSaveBeforeConnectAndSavesTrimmedSources() = runComposeUiTest {
         val saved = mutableListOf<GfVpnV2Settings>()
         var refreshed = 0
-        val initial = GfVpnV2Settings(manualLinks = links[0], subscriptionUrls = listOf("https://sub.example/a"))
+        val kept = GfVpnCachedLink(links[0], "sub:https://sub.example/a")
+        val removed = GfVpnCachedLink(links[2], "sub:https://sub.example/old")
+        val initial = GfVpnV2Settings(
+            manualLinks = links[0],
+            subscriptionUrls = listOf("https://sub.example/a", "https://sub.example/old"),
+            cachedLinks = listOf(kept, removed),
+        )
         var settings by mutableStateOf(initial)
         setContent {
             Screen(
@@ -152,6 +159,7 @@ class DesktopGfVpnSettingsScreenTest {
                 subscriptionUrls = listOf("https://sub.example/a", "https://sub.example/b"),
                 backendSpec = "https://api.example/get_config;front.example;",
                 backendApiKey = "secret",
+                cachedLinks = listOf(kept),
             ),
             saved.single(),
         )
@@ -181,7 +189,34 @@ class DesktopGfVpnSettingsScreenTest {
         state = DesktopVpnController.State.FAILED
         waitForIdle()
         onNodeWithText("Ошибка соединения").assertIsDisplayed()
+        onNodeWithText("Подключить gfVPN").assertDoesNotExist()
+        onNodeWithText("Завершить отключение").assertIsEnabled().performClick()
+        assertEquals(2, disconnected)
+        state = DesktopVpnController.State.STOPPED
+        waitForIdle()
         onNodeWithText("Подключить gfVPN").assertIsEnabled()
+        onNode(isToggleable()).assertIsEnabled()
+    }
+
+    @Test
+    fun unavailableRuntimeAllowsConfigurationAndDisablingOldAutoChoiceButNotConnect() = runComposeUiTest {
+        var auto by mutableStateOf(true)
+        var connected = 0
+        setContent {
+            Screen(
+                GfVpnV2Settings(manualLinks = links[0]), nodes.take(1),
+                autoEnabled = auto,
+                runtimeSupported = false,
+                onAutoEnabled = { auto = it },
+                onConnect = { connected++ },
+            )
+        }
+        onNodeWithText("gfVPN v2 на ПК пока доступен только в Linux x64 (.deb)").assertIsDisplayed()
+        onNodeWithText("Подключить gfVPN").assertIsNotEnabled()
+        onNode(isToggleable()).assertIsEnabled().performClick()
+        onNode(isToggleable()).assertIsNotEnabled()
+        onNodeWithTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + "auto").assertIsEnabled()
+        assertEquals(0, connected)
     }
 
     @Test
@@ -267,6 +302,7 @@ class DesktopGfVpnSettingsScreenTest {
         busy: Boolean = false,
         operationPending: Boolean = false,
         state: DesktopVpnController.State = DesktopVpnController.State.STOPPED,
+        runtimeSupported: Boolean = true,
         onSave: (GfVpnV2Settings) -> Unit = {},
         onRefresh: () -> Unit = {},
         onMeasure: () -> Unit = {},
@@ -287,6 +323,7 @@ class DesktopGfVpnSettingsScreenTest {
                     busy = busy,
                     state = state,
                     operationPending = operationPending,
+                    runtimeSupported = runtimeSupported,
                     actions = DesktopGfVpnActions(
                         onSave = onSave,
                         onRefresh = onRefresh,

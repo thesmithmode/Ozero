@@ -149,7 +149,9 @@ class WindowsTelegramUnderlayRelayControlEventBoundaryTest {
         val directory = Files.createDirectory(temp.resolve("runtime"))
         val helper = FakeHelper(failClose = true)
         val attempts = AtomicInteger()
-        val session = WindowsTelegramUnderlayRelay.Session(helper, directory, 12) {
+        val session = WindowsTelegramUnderlayRelay.Session(
+            helper, directory, 12, openSocket = { error("A closing relay must not attempt a connection") },
+        ) {
             AutoCloseable {
                 val attempt = attempts.incrementAndGet()
                 if (attempt <= 2) throw IOException("permit $attempt")
@@ -164,6 +166,8 @@ class WindowsTelegramUnderlayRelayControlEventBoundaryTest {
         val shutdown = requireNotNull(failure.cause)
         assertEquals("command close", shutdown.message)
         assertEquals(listOf("permit 2", "permit 1"), shutdown.suppressed.map { it.cause?.message })
+        val closed = assertThrows(IllegalStateException::class.java) { session.connectTelegram(endpoint, 1) }
+        assertEquals("Windows TGWSS underlay relay is closed", closed.message)
         assertFalse(Files.exists(directory))
         val retry = assertThrows(IOException::class.java) { session.close() }
         assertEquals("permit 1", retry.cause?.cause?.message)
@@ -291,6 +295,31 @@ class WindowsTelegramUnderlayRelayControlEventBoundaryTest {
         assertEquals(1, socket.closeCount)
         leased.close()
         assertEquals(1, releases.get())
+    }
+
+    @Test
+    fun `a helper still alive after forced shutdown retains its runtime and must not report a successful retry`() {
+        val helper = FakeHelper().apply { delayExit = true }
+        val directory = Files.createDirectory(temp.resolve("runtime"))
+        val session = WindowsTelegramUnderlayRelay.Session(helper, directory, 12) { error("Unexpected permit") }
+        try {
+            session.initialize()
+            repeat(2) {
+                val failure = assertThrows(IOException::class.java) { session.close() }
+                assertEquals(
+                    "Windows TGWSS underlay helper did not exit after forced termination",
+                    failure.cause?.message,
+                )
+                assertTrue(helper.isAlive)
+                assertTrue(Files.isDirectory(directory))
+            }
+        } finally {
+            helper.delayExit = false
+            session.close()
+        }
+        assertFalse(helper.isAlive)
+        assertFalse(Files.exists(directory))
+        session.close()
     }
 
     @Test
@@ -445,6 +474,9 @@ class WindowsTelegramUnderlayRelayControlEventBoundaryTest {
         val commands = LinkedBlockingQueue<String>()
         private val alive = AtomicInteger(1)
 
+        @Volatile
+        var delayExit = false
+
         private val output = object : OutputStream() {
             override fun write(value: Int) {
                 if (value == '\n'.code) {
@@ -485,7 +517,7 @@ class WindowsTelegramUnderlayRelayControlEventBoundaryTest {
         }
         override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
             output.close()
-            return true
+            return !isAlive
         }
         override fun exitValue(): Int = if (alive.get() == 0) 0 else throw IllegalThreadStateException()
         override fun destroy() {
@@ -495,6 +527,6 @@ class WindowsTelegramUnderlayRelayControlEventBoundaryTest {
             output.close()
             destroyFailure?.let { throw it }
         }
-        override fun isAlive(): Boolean = alive.get() == 1
+        override fun isAlive(): Boolean = alive.get() == 1 || delayExit
     }
 }

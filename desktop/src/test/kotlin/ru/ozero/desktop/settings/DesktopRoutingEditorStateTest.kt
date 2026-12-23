@@ -5,6 +5,7 @@ import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -15,6 +16,7 @@ import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupSources
+import ru.ozero.shared.routingui.RoutingModelRules
 import ru.ozero.shared.routingui.RoutingPresets
 
 class DesktopRoutingEditorStateTest {
@@ -27,6 +29,38 @@ class DesktopRoutingEditorStateTest {
     private val telegram = RoutingGroup(
         "tg", "Telegram", true, RoutingGroupAction.Auto, RoutingGroupSources(domainSuffixes = listOf("telegram.org")),
     )
+
+    @Test
+    fun `a full imported list cannot create another draft and frees exactly one slot when a group is removed`() {
+        val groups = (1..RoutingModelRules.MAX_GROUPS).map { telegram.copy(id = "g-$it") }
+        store().saveConfig(RoutingConfig(groups = groups))
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        assertFalse(state.canAddGroup)
+        assertNull(state.newDraft())
+        assertEquals(groups, store().loadConfig().groups)
+        assertTrue(state.remove(groups.last().id))
+        assertTrue(state.canAddGroup)
+        assertNotNull(state.newDraft())
+        assertEquals(RoutingModelRules.MAX_GROUPS - 1, state.config.groups.size)
+    }
+
+    @Test
+    fun `a failed first save of a new group leaves the original list retryable`() {
+        store().saveConfig(RoutingConfig())
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        val original = Files.readAllBytes(file)
+        Files.delete(file)
+        Files.createDirectory(file)
+        assertFalse(state.insert(telegram))
+        assertTrue(state.config.groups.isEmpty())
+        assertFalse(state.valid)
+        assertNull(state.add())
+        Files.delete(file)
+        Files.write(file, original)
+        assertTrue(state.insert(telegram))
+        assertEquals(listOf(telegram), store().loadConfig().groups)
+        assertTrue(state.valid)
+    }
 
     @Test
     fun `blank routing diagnostics use the specific action fallback`() {

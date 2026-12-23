@@ -64,12 +64,43 @@ class DesktopConnectionTransitionsTest {
         )
         assertEquals("route busy", proxy.profileError)
         assertEquals("Proxy engine", proxy.events.single().component)
+        val rolledBack = desktopConnectionTransition(
+            idle,
+            idle.copy(proxy = idle.proxy.copy(diagnosticEngineId = "masque", diagnosticFailure = crash)),
+        )
+        assertEquals("masque", rolledBack.events.single().component)
+        assertSame(crash, rolledBack.events.single().failure)
         val fptn = desktopConnectionTransition(idle, idle.copy(fptn = idle.fptn.copy(diagnosticFailure = crash)))
         assertEquals(
             DesktopConnectionLogEvent(DesktopLogStore.Level.ERROR, "FPTN", "FPTN connection failed", crash),
             fptn.events.single(),
         )
         assertNull(fptn.profileError)
+    }
+
+    @Test
+    fun `successful cleanup retry does not report the retained diagnostic as a new failure`() {
+        val cause = IllegalStateException("cleanup")
+        val failed = idle.copy(
+            proxy = idle.proxy.copy(
+                engineId = "masque",
+                state = DesktopVpnController.State.FAILED,
+                errorMessage = "cleanup failed",
+                diagnosticFailure = cause,
+            ),
+        )
+        val stopping = failed.copy(
+            proxy = failed.proxy.copy(state = DesktopVpnController.State.STOPPING, errorMessage = null),
+        )
+        val stopped = idle.copy(proxy = idle.proxy.copy(diagnosticFailure = cause))
+        val retry = desktopConnectionTransition(failed, stopping)
+        val done = desktopConnectionTransition(stopping, stopped)
+
+        assertEquals(DesktopConnectionLogEvent(DesktopLogStore.Level.INFO, "masque", "STOPPING"), retry.events.single())
+        assertEquals(DesktopConnectionLogEvent(DesktopLogStore.Level.INFO, "masque", "STOPPED"), done.events.single())
+        assertNull(retry.profileError)
+        assertNull(done.profileError)
+        assertSame(cause, stopped.proxy.diagnosticFailure)
     }
 
     @Test

@@ -1,6 +1,9 @@
 package ru.ozero.desktop.engines.tgwss
 
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
 import ru.ozero.desktop.cancelDesktopTelegramStart
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
@@ -180,6 +183,35 @@ class TelegramWssRuntimeTest {
             )
         } finally {
             assertTrue(runtime.stopAndClose())
+        }
+    }
+
+    @Test
+    fun `already lost WARP lease cannot publish Active while its observer dispatcher is busy`() = runTest {
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        DesktopWarpConnection().use { stoppedWarp ->
+            val watcher = TelegramWssRuntime.WarpEgress(stoppedWarp, dispatcher)
+            val egress = object : TelegramWssRuntime.Egress by FakeEgress(events) {
+                override fun watchLoss(onLoss: () -> Unit) = watcher.watchLoss(onLoss)
+            }
+            val runtime = TelegramWssRuntime(egress, FakeProxy(events))
+            try {
+                // No scheduled observer work is run before the startup result.
+                assertEquals(
+                    TelegramWssRuntime.Result.Failed(true),
+                    runtime.start(profile, "lost", false, false).get(5, TimeUnit.SECONDS),
+                )
+                assertNull(runtime.listenPort)
+                assertTrue(runtime.stop().get(5, TimeUnit.SECONDS))
+                assertEquals(
+                    listOf("egress.start", "egress.config", "proxy.start", "proxy.close", "egress.close"),
+                    events.toList(),
+                )
+            } finally {
+                assertTrue(runtime.stopAndClose())
+                testScheduler.runCurrent()
+            }
         }
     }
 

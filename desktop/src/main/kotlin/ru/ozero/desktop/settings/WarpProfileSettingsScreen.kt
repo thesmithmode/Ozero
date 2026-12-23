@@ -100,6 +100,7 @@ internal data class WarpProfileActions(
     val onRename: (String, String) -> Unit,
     val onEdit: (WarpEditDraft) -> Boolean,
     val onDelete: (String) -> Unit,
+    val onRetryRuntime: (() -> Unit)? = null,
 )
 
 private class WarpProfileDialogs {
@@ -179,7 +180,7 @@ internal fun WarpProfileSettingsScreen(
             )
             val showControls = profiles.isNotEmpty() || !noSession || connectionSnapshot.errorMessage != null
             if (showControls || !runtimeSupport.canConnect) {
-                WarpRuntimeCard(runtimeSupport, connectionSnapshot)
+                WarpRuntimeCard(runtimeSupport, connectionSnapshot, actions.onRetryRuntime)
             }
             if (showControls) {
                 WarpConnectionButtons(connectionSnapshot, canConnect, canDisconnect, actions)
@@ -632,6 +633,7 @@ private fun WarpDraftSection(
 private fun WarpRuntimeCard(
     runtimeSupport: DesktopWarpRuntimeSupport,
     connection: DesktopWarpConnection.Snapshot,
+    onRetry: (() -> Unit)?,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -687,6 +689,12 @@ private fun WarpRuntimeCard(
                     style = MaterialTheme.typography.labelMedium,
                     color = OzeroDesktopPalette.Text,
                 )
+            }
+            if (runtimeSupport.state == DesktopWarpRuntimeState.PROFILE_IMPORT_ONLY &&
+                runtimeSupport.platform != DesktopWarpPlatform.UNSUPPORTED &&
+                onRetry != null
+            ) {
+                OutlinedButton(onClick = onRetry) { Text(desktopString("desktop_recheck_warp_service")) }
             }
             runtimeSupport.missingRequirements.forEach { requirement ->
                 Text(

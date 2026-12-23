@@ -99,12 +99,40 @@ internal class DesktopWarpProfileStore(
             .put("profiles", serializedProfiles)
             .toString()
             .toByteArray(Charsets.UTF_8)
-        if (bytes.size > MAX_FILE_SIZE_BYTES) throw IOException("Desktop WARP profile file exceeds the size limit")
+        try {
+            restore(bytes)
+        } finally {
+            bytes.fill(0)
+        }
+    }
 
+    /** Rollback must preserve even an unreadable original, and distinguish absence from an empty list. */
+    fun snapshot(): ByteArray? = synchronized(FILE_LOCK) {
+        validateRegularFile()
+        if (Files.notExists(profileFile, LinkOption.NOFOLLOW_LINKS)) return@synchronized null
+        if (Files.size(profileFile) > MAX_FILE_SIZE_BYTES) {
+            throw IOException("Desktop WARP profile file exceeds the size limit")
+        }
+        val bytes = Files.newInputStream(profileFile, LinkOption.NOFOLLOW_LINKS).use {
+            it.readNBytes(MAX_FILE_SIZE_BYTES.toInt() + 1)
+        }
+        if (bytes.size > MAX_FILE_SIZE_BYTES) {
+            bytes.fill(0)
+            throw IOException("Desktop WARP profile file exceeds the size limit")
+        }
+        bytes
+    }
+
+    fun restore(bytes: ByteArray?) {
         synchronized(FILE_LOCK) {
+            validateRegularFile()
+            if (bytes == null) {
+                Files.deleteIfExists(profileFile)
+                return
+            }
+            if (bytes.size > MAX_FILE_SIZE_BYTES) throw IOException("Desktop WARP profile file exceeds the size limit")
             Files.createDirectories(directory)
             DesktopPrivateFiles.restrictDirectory(directory)
-            validateRegularFile()
             val temporary = DesktopPrivateFiles.temporary(directory, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX)
             try {
                 FileChannel.open(temporary, StandardOpenOption.WRITE).use { channel ->

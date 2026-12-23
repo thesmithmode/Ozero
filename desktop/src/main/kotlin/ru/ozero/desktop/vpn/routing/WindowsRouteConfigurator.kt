@@ -624,9 +624,9 @@ class WindowsRouteConfigurator internal constructor(
             require(owner.name.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}")) && owner.index > 0)
             record.previous.validate()
             record.desired.validate()
-            fun addresses(snapshot: WindowsDnsSnapshot) = (snapshot.ipv4 + snapshot.ipv6).joinToString(",") {
-                RouteInputs.ip(it).literal
-            }
+            check(record.previousModeKnown) { "Old DNS journal does not establish the previous assignment mode" }
+            fun addresses(snapshot: WindowsDnsSnapshot): String =
+                (snapshot.configuredV4 + snapshot.configuredV6).joinToString(",") { RouteInputs.ip(it).literal }
             run(
                 CHANGE_OWNED_DNS,
                 mapOf(
@@ -644,15 +644,18 @@ class WindowsRouteConfigurator internal constructor(
             require(interfaceIndex > 0) { "Windows tunnel interface index must be positive" }
             val output = run(GET_DNS, mapOf("INTERFACE_INDEX" to interfaceIndex.toString()))
             val records = output.lineSequence().mapNotNull { line ->
-                val fields = line.split('|', limit = 3)
-                if (fields.size == 3 && fields[0] == "DNS") fields[1] to fields[2] else null
+                val fields = line.split('|', limit = 4)
+                if (fields.size == 4 && fields[0] == "DNS") fields[1] to (fields[2] to fields[3]) else null
             }.toList()
             if (records.size != 2 || records.map { it.first }.toSet() != setOf("IPv4", "IPv6")) {
                 throw RouteConfigurationException("Windows DNS snapshot had an invalid shape")
             }
             val recordsByFamily = records.toMap()
             fun parse(family: String): List<String> {
-                val value = recordsByFamily.getValue(family)
+                val (mode, value) = recordsByFamily.getValue(family)
+                if (mode != "AUTO" && (mode != "STATIC" || value.isEmpty())) {
+                    throw RouteConfigurationException("Windows DNS assignment mode was invalid")
+                }
                 if (value.isEmpty()) return emptyList()
                 val expectedFamily = if (family == "IPv4") 4 else 6
                 return value.split(',').map { address ->
@@ -665,7 +668,10 @@ class WindowsRouteConfigurator internal constructor(
                     parsed.literal
                 }
             }
-            return WindowsDnsSnapshot(parse("IPv4"), parse("IPv6"))
+            return WindowsDnsSnapshot(
+                parse("IPv4"), parse("IPv6"),
+                recordsByFamily.getValue("IPv4").first == "AUTO", recordsByFamily.getValue("IPv6").first == "AUTO",
+            )
         }
 
         internal fun run(
@@ -865,6 +871,30 @@ class WindowsRouteConfigurator internal constructor(
                 """,
             )
 
+            private val READ_DNS_FAMILY = """
+                function Get-OzeroDnsFamily(__OZERO_DOLLAR__adapter, __OZERO_DOLLAR__index, __OZERO_DOLLAR__family) {
+                    __OZERO_DOLLAR__service = if (__OZERO_DOLLAR__family -eq 'IPv4') { 'Tcpip' } else { 'Tcpip6' }
+                    __OZERO_DOLLAR__guid = ([guid]__OZERO_DOLLAR__adapter.InterfaceGuid).ToString('B')
+                    __OZERO_DOLLAR__path = "HKLM:\SYSTEM\CurrentControlSet\Services\__OZERO_DOLLAR__service\Parameters\Interfaces\__OZERO_DOLLAR__guid"
+                    try {
+                        __OZERO_DOLLAR__raw = (Get-ItemProperty -LiteralPath __OZERO_DOLLAR__path -ErrorAction Stop).NameServer
+                    } catch [System.Management.Automation.ItemNotFoundException] {
+                        __OZERO_DOLLAR__raw = __OZERO_DOLLAR__null
+                    }
+                    if (__OZERO_DOLLAR__null -ne __OZERO_DOLLAR__raw -and __OZERO_DOLLAR__raw -isnot [string]) { throw 'Unrecognized tunnel DNS source' }
+                    __OZERO_DOLLAR__configured = @([string]__OZERO_DOLLAR__raw -split '[,;\s]+' | Where-Object { __OZERO_DOLLAR___ } |
+                        ForEach-Object { ([System.Net.IPAddress]::Parse(__OZERO_DOLLAR___)).ToString() })
+                    __OZERO_DOLLAR__row = @(Get-DnsClientServerAddress -InterfaceIndex __OZERO_DOLLAR__index -AddressFamily __OZERO_DOLLAR__family -ErrorAction Stop)
+                    if (__OZERO_DOLLAR__row.Count -ne 1) { throw 'Tunnel DNS interface family was not unique' }
+                    __OZERO_DOLLAR__effective = @(__OZERO_DOLLAR__row[0].ServerAddresses | Where-Object { __OZERO_DOLLAR___ } |
+                        ForEach-Object { ([System.Net.IPAddress]::Parse(__OZERO_DOLLAR___)).ToString() })
+                    if (__OZERO_DOLLAR__configured.Count -gt 0 -and (__OZERO_DOLLAR__configured -join ',') -ne (__OZERO_DOLLAR__effective -join ',')) {
+                        throw 'Tunnel DNS source does not match effective configuration'
+                    }
+                    [pscustomobject]@{ Row = __OZERO_DOLLAR__row[0]; Configured = __OZERO_DOLLAR__configured; Effective = __OZERO_DOLLAR__effective }
+                }
+            """.trimIndent()
+
             private val CHANGE_OWNED_DNS = powershell(
                 """
                 __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
@@ -883,23 +913,30 @@ class WindowsRouteConfigurator internal constructor(
                 __OZERO_DOLLAR__desired = @(([string]__OZERO_DOLLAR__env:OZERO_DNS_DESIRED).Split(',') |
                     Where-Object { __OZERO_DOLLAR___ } |
                     ForEach-Object { ([System.Net.IPAddress]::Parse(__OZERO_DOLLAR___)).ToString() })
-                __OZERO_DOLLAR__current = @(Get-DnsClientServerAddress -InterfaceIndex __OZERO_DOLLAR__index |
-                    ForEach-Object { __OZERO_DOLLAR___.ServerAddresses } |
-                    Where-Object { __OZERO_DOLLAR___ } |
-                    ForEach-Object { ([System.Net.IPAddress]::Parse(__OZERO_DOLLAR___)).ToString() })
+                $READ_DNS_FAMILY
                 __OZERO_DOLLAR__restore = __OZERO_DOLLAR__env:OZERO_DNS_RESTORE -eq 'true'
-                foreach (__OZERO_DOLLAR__family in @(4,6)) {
-                    __OZERO_DOLLAR__filter = { if (__OZERO_DOLLAR__family -eq 6) { __OZERO_DOLLAR___ -like '*:*' } else { __OZERO_DOLLAR___ -notlike '*:*' } }
-                    __OZERO_DOLLAR__actual = (@(__OZERO_DOLLAR__current | Where-Object __OZERO_DOLLAR__filter) -join ',')
-                    __OZERO_DOLLAR__before = (@(__OZERO_DOLLAR__previous | Where-Object __OZERO_DOLLAR__filter) -join ',')
-                    __OZERO_DOLLAR__after = (@(__OZERO_DOLLAR__desired | Where-Object __OZERO_DOLLAR__filter) -join ',')
-                    if (__OZERO_DOLLAR__actual -ne __OZERO_DOLLAR__before -and (-not __OZERO_DOLLAR__restore -or __OZERO_DOLLAR__actual -ne __OZERO_DOLLAR__after)) { throw 'Tunnel DNS changed externally' }
+                __OZERO_DOLLAR__pending = @()
+                foreach (__OZERO_DOLLAR__family in @('IPv4', 'IPv6')) {
+                    __OZERO_DOLLAR__ipv6 = __OZERO_DOLLAR__family -eq 'IPv6'
+                    __OZERO_DOLLAR__filter = { (__OZERO_DOLLAR___ -like '*:*') -eq __OZERO_DOLLAR__ipv6 }
+                    __OZERO_DOLLAR__observed = Get-OzeroDnsFamily __OZERO_DOLLAR__adapter[0] __OZERO_DOLLAR__index __OZERO_DOLLAR__family
+                    __OZERO_DOLLAR__actual = __OZERO_DOLLAR__observed.Configured -join ','
+                    __OZERO_DOLLAR__before = @(__OZERO_DOLLAR__previous | Where-Object __OZERO_DOLLAR__filter)
+                    __OZERO_DOLLAR__after = @(__OZERO_DOLLAR__desired | Where-Object __OZERO_DOLLAR__filter)
+                    if (__OZERO_DOLLAR__actual -ne (__OZERO_DOLLAR__before -join ',') -and (-not __OZERO_DOLLAR__restore -or __OZERO_DOLLAR__actual -ne (__OZERO_DOLLAR__after -join ','))) {
+                        throw 'Tunnel DNS changed externally'
+                    }
+                    __OZERO_DOLLAR__target = if (__OZERO_DOLLAR__restore) { __OZERO_DOLLAR__before } else { __OZERO_DOLLAR__after }
+                    if (__OZERO_DOLLAR__actual -ne (__OZERO_DOLLAR__target -join ',')) {
+                        __OZERO_DOLLAR__pending += [pscustomobject]@{ Row = __OZERO_DOLLAR__observed.Row; Addresses = [string[]]__OZERO_DOLLAR__target }
+                    }
                 }
-                __OZERO_DOLLAR__target = if (__OZERO_DOLLAR__restore) { __OZERO_DOLLAR__previous } else { __OZERO_DOLLAR__desired }
-                if (@(__OZERO_DOLLAR__target).Count -eq 0) {
-                    Set-DnsClientServerAddress -InterfaceIndex __OZERO_DOLLAR__index -ResetServerAddresses -ErrorAction Stop
-                } else {
-                    Set-DnsClientServerAddress -InterfaceIndex __OZERO_DOLLAR__index -ServerAddresses __OZERO_DOLLAR__target -ErrorAction Stop
+                foreach (__OZERO_DOLLAR__change in __OZERO_DOLLAR__pending) {
+                    if (__OZERO_DOLLAR__null -eq __OZERO_DOLLAR__change.Addresses -or __OZERO_DOLLAR__change.Addresses.Count -eq 0) {
+                        Set-DnsClientServerAddress -InputObject __OZERO_DOLLAR__change.Row -ResetServerAddresses -ErrorAction Stop
+                    } else {
+                        Set-DnsClientServerAddress -InputObject __OZERO_DOLLAR__change.Row -ServerAddresses __OZERO_DOLLAR__change.Addresses -ErrorAction Stop
+                    }
                 }
                 Write-Output 'DNS_UPDATED'
                 """,
@@ -909,11 +946,13 @@ class WindowsRouteConfigurator internal constructor(
                 """
                 __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
                 __OZERO_DOLLAR__index = [int]__OZERO_DOLLAR__env:OZERO_INTERFACE_INDEX
+                $READ_DNS_FAMILY
+                __OZERO_DOLLAR__adapter = @(Get-NetAdapter -IncludeHidden | Where-Object { __OZERO_DOLLAR___.ifIndex -eq __OZERO_DOLLAR__index })
+                if (__OZERO_DOLLAR__adapter.Count -ne 1) { throw 'Tunnel DNS interface was not unique' }
                 foreach (__OZERO_DOLLAR__family in @('IPv4', 'IPv6')) {
-                    __OZERO_DOLLAR__settings = @(Get-DnsClientServerAddress -InterfaceIndex __OZERO_DOLLAR__index -AddressFamily __OZERO_DOLLAR__family -ErrorAction Stop)
-                    if (__OZERO_DOLLAR__settings.Count -ne 1) { throw 'Tunnel DNS interface family was not unique' }
-                    __OZERO_DOLLAR__addresses = @(__OZERO_DOLLAR__settings[0].ServerAddresses)
-                    Write-Output ('DNS|{0}|{1}' -f __OZERO_DOLLAR__family, (__OZERO_DOLLAR__addresses -join ','))
+                    __OZERO_DOLLAR__state = Get-OzeroDnsFamily __OZERO_DOLLAR__adapter[0] __OZERO_DOLLAR__index __OZERO_DOLLAR__family
+                    __OZERO_DOLLAR__mode = if (__OZERO_DOLLAR__state.Configured.Count -eq 0) { 'AUTO' } else { 'STATIC' }
+                    Write-Output ('DNS|{0}|{1}|{2}' -f __OZERO_DOLLAR__family, __OZERO_DOLLAR__mode, (__OZERO_DOLLAR__state.Effective -join ','))
                 }
                 """,
             )

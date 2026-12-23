@@ -222,6 +222,22 @@ class NetworkManagerStateTest(unittest.TestCase):
                 self.assertRaisesRegex(helper.ResolverInspectionError, "resolvectl status exited with status 1"):
             helper.conflicting_resolved_dns_tunnel("ozero0")
 
+    def test_exact_failed_text_status_is_classified_without_echoing_stderr_or_changing_the_fallback(self):
+        for stderr, reason in (
+            (b"Failed to get link data for private.local: No such device", "device-missing"),
+            (b"Failed to get global data: private.local", "global-query"),
+            (b"private.local", None),
+        ):
+            with self.subTest(reason=reason), mock.patch.object(helper.subprocess, "run", side_effect=[
+                completed(stderr=b"unknown option: private.local", code=1), completed(stderr=stderr, code=1),
+            ]) as invoke, self.assertRaises(helper.ResolverInspectionError) as caught:
+                helper.conflicting_resolved_dns_tunnel("ozero0")
+            diagnostic = str(caught.exception)
+            self.assertEqual(2, invoke.call_count)
+            suffix = "resolver status unavailable" + (f": {reason}" if reason else "")
+            self.assertTrue(diagnostic.endswith(f"resolvectl status exited with status 1 ({suffix})"), diagnostic)
+            self.assertNotIn("private.local", diagnostic)
+
     def test_json_option_accepts_systemd_255_status_text(self):
         output = b"""Global
            Protocols: -LLMNR -mDNS

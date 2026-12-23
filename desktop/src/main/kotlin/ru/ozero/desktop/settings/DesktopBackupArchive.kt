@@ -47,6 +47,8 @@ internal data class DesktopBackupData(
     val byeDpiSettings: DesktopByeDpiSettings = DesktopByeDpiSettings(),
     val categories: Set<BackupCategory> = BackupCategory.entries.toSet(),
     val localSingboxProfileJson: String? = null,
+    val containsFptnTokenSection: Boolean = true,
+    val containsSubscriptionSection: Boolean = true,
 ) {
     // Sanitize before validation and serialization, including credentials in unselected profiles.
     fun selectedData(): DesktopBackupData {
@@ -87,10 +89,11 @@ internal object DesktopBackupArchive {
     fun encrypt(data: DesktopBackupData, password: CharArray): ByteArray {
         validatePassword(password)
         val selected = data.selectedData()
-        val version = if (selected.categories.size == BackupCategory.entries.size) {
-            LOCAL_PROFILE_VERSION
-        } else {
-            LOCAL_PROFILE_PARTIAL_VERSION
+        val version = when {
+            selected.masqueProfileJson == null && selected.masqueTransport != MasqueTransport.AUTO.name ->
+                STANDALONE_TRANSPORT_VERSION
+            selected.categories.size == BackupCategory.entries.size -> LOCAL_PROFILE_VERSION
+            else -> LOCAL_PROFILE_PARTIAL_VERSION
         }
         val plaintext = encode(selected, version)
         var key: ByteArray? = null
@@ -255,8 +258,11 @@ internal object DesktopBackupArchive {
         return JSONObject()
             .put("version", version)
             .apply {
-                if (version == LOCAL_PROFILE_PARTIAL_VERSION) {
+                if (version >= LOCAL_PROFILE_PARTIAL_VERSION) {
                     put("categories", JSONArray(data.categories.map { it.name }))
+                }
+                if (version == STANDALONE_TRANSPORT_VERSION) {
+                    put("masqueTransport", MasqueTransport.valueOf(data.masqueTransport).name)
                 }
             }
             .put("preferences", preferenceJson)
@@ -295,6 +301,8 @@ internal object DesktopBackupArchive {
             PARTIAL_VERSION -> BYEDPI_ROOT_FIELDS - "appMode" + "categories"
             LOCAL_PROFILE_VERSION -> BYEDPI_ROOT_FIELDS - "appMode" + "localSingboxProfile"
             LOCAL_PROFILE_PARTIAL_VERSION -> BYEDPI_ROOT_FIELDS - "appMode" + setOf("categories", "localSingboxProfile")
+            STANDALONE_TRANSPORT_VERSION ->
+                BYEDPI_ROOT_FIELDS - "appMode" + setOf("categories", "localSingboxProfile", "masqueTransport")
             else -> emptySet()
         }
         if (rootFields != expectedRootFields) throw IOException("Backup data format is not supported")
@@ -485,7 +493,7 @@ internal object DesktopBackupArchive {
                     ?: throw IOException("Backup ByeDPI settings are invalid")
             )
         }
-        val categories = if (version == PARTIAL_VERSION || version == LOCAL_PROFILE_PARTIAL_VERSION) {
+        val categories = if (version == PARTIAL_VERSION || version >= LOCAL_PROFILE_PARTIAL_VERSION) {
             val names = root.optJSONArray("categories") ?: throw IOException("Backup categories are invalid")
             val requested = (0 until names.length()).map { names.opt(it) }
             val invalidCount = requested.size !in 1..BackupCategory.entries.size + 1
@@ -501,10 +509,16 @@ internal object DesktopBackupArchive {
             requested.mapNotNull { name -> BackupCategory.entries.firstOrNull { it.name == name } }.toSet()
                 .also { if (it.isEmpty()) throw IOException("Backup categories are invalid") }
         } else {
-            BackupCategory.entries.toSet()
+            buildSet {
+                add(BackupCategory.CORE)
+                if (root.has("masqueProfile")) add(BackupCategory.MASQUE)
+                if (root.has("byeDpiSettings")) add(BackupCategory.BYEDPI)
+            }
         }
         return DesktopBackupData(
             categories = categories,
+            containsFptnTokenSection = root.has("fptnToken"),
+            containsSubscriptionSection = root.has("subscriptionGroups"),
             preferences = preferences,
             warpProfiles = profiles,
             singboxProfileJson = singboxProfileJson,
@@ -528,11 +542,26 @@ internal object DesktopBackupArchive {
                 null
             },
             masqueProfileJson = masqueFields?.getString("profileJson"),
-            masqueTransport = masqueFields?.getString("transport") ?: MasqueTransport.AUTO.name,
+            masqueTransport = if (version == STANDALONE_TRANSPORT_VERSION) {
+                standaloneMasqueTransport(root, categories)
+            } else {
+                masqueFields?.getString("transport") ?: MasqueTransport.AUTO.name
+            },
             fptnToken = fptnToken,
             subscriptionGroups = subscriptionGroups,
             byeDpiSettings = byeDpiSettings,
         )
+    }
+
+    private fun standaloneMasqueTransport(root: JSONObject, categories: Set<BackupCategory>): String {
+        val raw = root.opt("masqueTransport") as? String
+        if (!root.isNull("masqueProfile") ||
+            BackupCategory.MASQUE !in categories ||
+            raw !in setOf(MasqueTransport.H2.name, MasqueTransport.H3.name)
+        ) {
+            throw IOException("Backup standalone MASQUE transport is invalid")
+        }
+        return requireNotNull(raw)
     }
 
     private fun validateLegacyMasterDnsField(raw: Any) {
@@ -748,6 +777,7 @@ internal object DesktopBackupArchive {
     private const val PARTIAL_VERSION = 8
     private const val LOCAL_PROFILE_VERSION = 9
     private const val LOCAL_PROFILE_PARTIAL_VERSION = 10
+    private const val STANDALONE_TRANSPORT_VERSION = 11
     private val SUPPORTED_FORMAT_VERSIONS =
         setOf(
             LEGACY_FORMAT_VERSION,
@@ -760,6 +790,7 @@ internal object DesktopBackupArchive {
             PARTIAL_VERSION,
             LOCAL_PROFILE_VERSION,
             LOCAL_PROFILE_PARTIAL_VERSION,
+            STANDALONE_TRANSPORT_VERSION,
         )
     private const val SALT_BYTES = 16
     private const val NONCE_BYTES = 12

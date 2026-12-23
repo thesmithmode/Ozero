@@ -29,6 +29,20 @@ class DesktopConnectionStatePriorityTest {
     }
 
     @Test
+    fun `stopping a named policy hides only its own verified transport`() {
+        val stopping = proxy(DesktopVpnController.State.STOPPING, operationPending = true)
+            .copy(engineId = "warp", disconnecting = true)
+        val verified = warp(DesktopWarpConnection.State.VERIFIED, operationPending = false)
+        fun backdrop(route: DesktopProxyConnection.Snapshot) = desktopHomeBackdropState(
+            singbox(DesktopVpnController.State.STOPPED), verified, route, DesktopVpnController.State.STOPPED,
+        )
+
+        assertEquals(OzeroDesktopBackdropState.Off, backdrop(stopping))
+        assertEquals(OzeroDesktopBackdropState.Connected, backdrop(stopping.copy(engineId = "fptn")))
+        assertEquals(OzeroDesktopBackdropState.Connected, backdrop(stopping.copy(engineId = null)))
+    }
+
+    @Test
     fun `connection status prefers disconnecting over pending and pending over controller state`() {
         assertEquals(
             "Отключение…",

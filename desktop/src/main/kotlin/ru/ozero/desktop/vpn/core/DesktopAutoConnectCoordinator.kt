@@ -36,6 +36,7 @@ internal class DesktopAutoConnectCoordinator(
 
     private class Attempt(val cancelEngine: (String) -> Boolean) {
         val result = CompletableFuture<Result>()
+        var workerStarted = false
         var cancellationRequested = false
         var currentEngineId: String? = null
     }
@@ -75,6 +76,10 @@ internal class DesktopAutoConnectCoordinator(
 
         try {
             worker.execute {
+                synchronized(lock) {
+                    if (closing) return@execute
+                    attempt.workerStarted = true
+                }
                 val result = try {
                     runAttempt(attempt, priority, eligible, allowFallback, noEligibleEngineMessage, start)
                 } catch (failure: Throwable) {
@@ -123,7 +128,15 @@ internal class DesktopAutoConnectCoordinator(
     }
 
     fun beginShutdown() {
-        synchronized(lock) { closing = true }
+        synchronized(lock) {
+            closing = true
+            val queued = activeAttempt
+            if (queued != null && !queued.workerStarted) {
+                // shutdownNow can drop a queued runnable without ever invoking it.
+                finishAttempt(queued, Result.Cancelled)
+                return
+            }
+        }
         cancel()
     }
 

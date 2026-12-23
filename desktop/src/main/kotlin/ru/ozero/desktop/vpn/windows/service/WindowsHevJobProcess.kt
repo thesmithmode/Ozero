@@ -8,6 +8,7 @@ import com.sun.jna.Pointer
 import com.sun.jna.WString
 import java.io.IOException
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicBoolean
 import ru.ozero.desktop.vpn.windows.WindowsSystemLibraries
 
 internal interface WindowsHevJobNativeCalls {
@@ -31,6 +32,7 @@ internal class WindowsHevJobProcess private constructor(
     private val outputRead: Pointer,
 ) : WindowsHevServiceProcess {
     private var closed = false
+    private val outputReadClosed = AtomicBoolean(false)
     private val outputTail = StringBuilder()
     private val outputReader = Thread(::captureOutput, "ozero-hev-service-output").apply {
         isDaemon = true
@@ -70,7 +72,7 @@ internal class WindowsHevJobProcess private constructor(
         }
         outputReader.join(500)
         if (outputReader.isAlive) {
-            nativeCalls.invokeInt("CloseHandle", arrayOf(outputRead))
+            closeOutputRead()
             outputReader.join(500)
         }
         nativeCalls.invokeInt("CloseHandle", arrayOf(thread))
@@ -95,7 +97,7 @@ internal class WindowsHevJobProcess private constructor(
         val buffer = Memory(4096)
         val count = Memory(4)
         try {
-            while (true) {
+            while (!outputReadClosed.get()) {
                 count.clear()
                 val ok = nativeCalls.invokeInt("ReadFile", arrayOf(outputRead, buffer, 4096, count, Pointer.NULL))
                 if (ok == 0) break
@@ -110,8 +112,12 @@ internal class WindowsHevJobProcess private constructor(
                 }
             }
         } finally {
-            nativeCalls.invokeInt("CloseHandle", arrayOf(outputRead))
+            closeOutputRead()
         }
+    }
+
+    private fun closeOutputRead() {
+        if (outputReadClosed.compareAndSet(false, true)) nativeCalls.invokeInt("CloseHandle", arrayOf(outputRead))
     }
 
     companion object {

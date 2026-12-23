@@ -37,6 +37,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -90,6 +91,11 @@ internal fun DesktopTrafficStatsScreen(
         DesktopTrafficStatsModel.build(sessions, timeframe, engineFilter, sessionSort, nowMs)
     }
 
+    // A deleted engine's last session must not leave a hidden filter masking the remaining history.
+    LaunchedEffect(stats.availableEngines) {
+        engineFilter = engineFilter.intersect(stats.availableEngines.toSet())
+    }
+
     val chartHeight = if (LocalDensity.current.fontScale > 1f) 216.dp else 180.dp
     LazyColumn(
         state = listState,
@@ -121,8 +127,8 @@ internal fun DesktopTrafficStatsScreen(
         if (liveEngineId != null && !liveEngineId.equals("WARP", ignoreCase = true)) {
             item {
                 TrafficInfoCard(
-                    "Сеанс ${liveEngineId.uppercase(Locale.ROOT)} активен; доступна длительность, " +
-                        "но runtime не предоставляет счётчики трафика.",
+                    "Сеанс ${liveEngineId.uppercase(Locale.ROOT)} активен. " +
+                        "После завершения в истории появятся длительность и доступные счётчики трафика.",
                 )
             }
         }

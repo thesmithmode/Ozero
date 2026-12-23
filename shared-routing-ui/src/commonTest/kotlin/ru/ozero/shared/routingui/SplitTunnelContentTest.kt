@@ -1,6 +1,9 @@
 package ru.ozero.shared.routingui
 
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -16,6 +19,39 @@ import kotlin.test.assertEquals
 
 @OptIn(ExperimentalTestApi::class)
 abstract class SplitTunnelContentTest {
+    @Test
+    fun narrowSegmentsKeepMatchingBoundsWhenOnlyOneLabelWraps() = runComposeUiTest {
+        var clicked = ""
+        setContent {
+            MaterialTheme {
+                SplitTunnelContent(
+                    options = listOf(
+                        RoutingModeOption("all", "Все", ""),
+                        RoutingModeOption("lan", "Обход локальной сети", ""),
+                    ),
+                    selectedModeId = "all",
+                    query = "",
+                    apps = emptyList(),
+                    selectedCount = 0,
+                    editable = true,
+                    labels = labels(),
+                    onModeChange = { clicked = it },
+                    onQueryChange = {},
+                    onToggleApp = { _, _ -> },
+                    modifier = Modifier.width(240.dp),
+                )
+            }
+        }
+        val compact = onNodeWithTag(SplitTunnelContentTags.MODE_SEGMENT_PREFIX + "all")
+        val wrapped = onNodeWithTag(SplitTunnelContentTags.MODE_SEGMENT_PREFIX + "lan")
+        val shortBounds = compact.fetchSemanticsNode().boundsInRoot
+        val tallBounds = wrapped.fetchSemanticsNode().boundsInRoot
+        assertEquals(tallBounds.top, shortBounds.top)
+        assertEquals(tallBounds.bottom, shortBounds.bottom)
+        wrapped.assertIsDisplayed().performClick()
+        runOnIdle { assertEquals("lan", clicked) }
+    }
+
     @Test
     fun loadingStateShowsOnlyTheProgressIndicator() = runComposeUiTest {
         setContent {

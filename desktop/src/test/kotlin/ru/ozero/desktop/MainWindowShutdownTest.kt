@@ -172,6 +172,7 @@ internal class MainWindowShutdownTest : MainOrchestrationFixture() {
                 window.dispatch("requestShutdown")
                 assertTrue(entered.await(5, TimeUnit.SECONDS))
                 assertEquals("STOPPING", window.phase)
+                window.dispatch("leaveWithLeaseWarning")
                 window.dispatch("requestShutdown")
                 assertEquals(1, window.worker.submissions.get())
                 assertEquals(0, window.exits.get())
@@ -272,6 +273,9 @@ internal class MainWindowShutdownTest : MainOrchestrationFixture() {
     @Test
     fun `a failed worker permits explicit exit only after the lease warning`() {
         Window().use { window ->
+            window.dispatch("leaveWithLeaseWarning")
+            assertEquals(0, window.exits.get())
+            assertFalse(window.worker.isShutdown)
             window.worker.waitFailure = ExecutionException(IllegalStateException("worker stopped"))
             window.dispatch("requestShutdown")
             window.awaitDecision()
@@ -286,7 +290,10 @@ internal class MainWindowShutdownTest : MainOrchestrationFixture() {
                 }
                 onNodeWithText("Не удалось полностью остановить подключения").assertExists()
                 click("Закрыть приложение")
+                window.dispatch("leaveWithLeaseWarning")
+                window.dispatch("requestShutdown")
                 assertEquals(1, window.exits.get())
+                assertEquals(1, window.worker.submissions.get())
                 assertTrue(window.worker.isShutdown)
             }
         }

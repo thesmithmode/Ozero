@@ -10,7 +10,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
@@ -24,8 +23,16 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 @OptIn(ExperimentalTestApi::class)
 internal class MainActiveSessionTest : MainOrchestrationFixture() {
-    @Test
-    fun `home keeps URnetwork ownership on failed disconnect and retries the same session`() {
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `home disconnects the standalone owner even after a different policy engine failed`(failedAttempt: Boolean) {
+        val policy = DesktopPolicyRuntime(desktopPolicyTestStore()) { throw IOException("Policy unavailable") }
+        if (failedAttempt) {
+            val target = DesktopPolicyRuntimeTestTarget("byedpi-singbox", 24001, mutableListOf())
+            val result = policy.startTargets(listOf(target), false).get(5, TimeUnit.SECONDS)
+            assertTrue((result as DesktopProxyConnection.StartOutcome.Failed).cleanupComplete)
+            assertEquals(1, target.closeCount.get())
+        }
         val closes = AtomicInteger()
         val exit = CompletableFuture<Throwable>()
         val connection = UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(home, "test")) { consent ->
@@ -40,7 +47,7 @@ internal class MainActiveSessionTest : MainOrchestrationFixture() {
         }
         assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect(true))
         assertTrue(connection.markVerified())
-        app(fixture = DesktopAppTestFixture(home, urNetworkConnection = connection)) {
+        app(fixture = DesktopAppTestFixture(home, policyRuntime = policy, urNetworkConnection = connection)) {
             click(onNodeWithContentDescription("Отключить VPN"))
             awaitState { connection.snapshot().state == UrnetworkDesktopConnection.State.FAILED }
             assertTrue(connection.snapshot().cleanupPending)

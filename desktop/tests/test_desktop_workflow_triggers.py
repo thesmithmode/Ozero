@@ -506,6 +506,8 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         live_init = (REPOSITORY_ROOT / ".github/scripts/windows-live-test.init.gradle").read_text()
         self.assertIn("task.outputs.upToDateWhen { false }", live_init)
         self.assertIn("task.outputs.doNotCacheIf", live_init)
+        self.assertIn("exceptionFormat = TestExceptionFormat.FULL", live_init)
+        self.assertIn("showStandardStreams = false", live_init)
         self.assertIn("verify-windows-live-test.py", windows_functional)
         self.assertIn("Remove-Item -LiteralPath $results", windows_functional)
         self.assertIn("OZERO_WINDOWS_TGWSS_INTEGRATION: '1'", windows_functional)

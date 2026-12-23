@@ -289,11 +289,12 @@ internal class WindowsNetworkServiceJournal private constructor(
     override fun recordOwned(record: WindowsDnsRecord) = synchronized(lock) {
         require(record.owner.index > 0 && record.owner.name.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}")))
         require(record.owner.guid == java.util.UUID.fromString(record.owner.guid).toString())
+        require(record.previousModeKnown) { "Windows DNS assignment mode is unknown" }
         record.previous.validate()
         record.desired.validate()
         require(!Files.exists(dnsFile, LinkOption.NOFOLLOW_LINKS)) { "Unrecovered Windows DNS journal already exists" }
         writeAtomically(dnsFile) { out ->
-            out.writeInt(DNS_OWNED_MAGIC)
+            out.writeInt(DNS_MODE_MAGIC)
             out.writeInt(record.owner.index)
             out.writeUTF(record.owner.guid)
             out.writeUTF(record.owner.name)
@@ -301,6 +302,7 @@ internal class WindowsNetworkServiceJournal private constructor(
             writeList(out, record.previous.ipv6)
             writeList(out, record.desired.ipv4)
             writeList(out, record.desired.ipv6)
+            out.writeByte(dnsModeBits(record.previous) or (dnsModeBits(record.desired) shl 2))
         }
     }
 
@@ -317,8 +319,9 @@ internal class WindowsNetworkServiceJournal private constructor(
         if (archiveLegacyDns()) return@synchronized
         val record = readDns() ?: return@synchronized
         if (!backend.isGone(record.owner)) {
+            check(record.previousModeKnown) { "Old DNS journal lacks assignment mode; settings were left untouched" }
             backend.restore(record)
-            check(backend.snapshot(record.owner.index) == record.previous) {
+            check(backend.snapshot(record.owner.index).sameConfiguration(record.previous)) {
                 "Windows DNS recovery did not restore the journaled settings exactly"
             }
         }
@@ -526,10 +529,16 @@ internal class WindowsNetworkServiceJournal private constructor(
         return true
     }
 
+    private fun dnsModeBits(snapshot: WindowsDnsSnapshot): Int =
+        (if (snapshot.ipv4Automatic) 1 else 0) or (if (snapshot.ipv6Automatic) 2 else 0)
+
     private fun readDns(): WindowsDnsRecord? {
         if (!Files.exists(dnsFile)) return null
         val input = DataInputStream(ByteArrayInputStream(readBounded(dnsFile)))
-        require(input.readInt() == DNS_OWNED_MAGIC) { "Legacy or invalid DNS journal lacks adapter ownership" }
+        val magic = input.readInt()
+        require(magic == DNS_MODE_MAGIC || magic == DNS_OWNED_MAGIC) {
+            "Legacy or invalid DNS journal lacks adapter ownership"
+        }
         val index = input.readInt()
         val guid = input.readUTF()
         val name = input.readUTF()
@@ -540,10 +549,21 @@ internal class WindowsNetworkServiceJournal private constructor(
         ) { "Invalid Windows DNS recovery owner" }
         val previous = WindowsDnsSnapshot(readList(input), readList(input))
         val desired = WindowsDnsSnapshot(readList(input), readList(input))
+        val modes = if (magic == DNS_MODE_MAGIC) input.readUnsignedByte().also { require(it in 0..15) } else null
         require(input.available() == 0) { "Trailing data in Windows DNS recovery journal" }
-        previous.validate()
-        desired.validate()
-        return WindowsDnsRecord(WindowsDnsOwner(index, guid, name), previous, desired)
+        fun withModes(snapshot: WindowsDnsSnapshot, mask: Int?): WindowsDnsSnapshot {
+            val decoded = if (mask == null) {
+                snapshot
+            } else {
+                snapshot.copy(ipv4Automatic = (mask and 1) != 0, ipv6Automatic = (mask and 2) != 0)
+            }
+            decoded.validate()
+            return decoded
+        }
+        return WindowsDnsRecord(
+            WindowsDnsOwner(index, guid, name), withModes(previous, modes), withModes(desired, modes?.ushr(2)),
+            previousModeKnown = modes != null || (previous.ipv4.isEmpty() && previous.ipv6.isEmpty()),
+        )
     }
 
     private fun readBounded(path: Path): ByteArray {
@@ -714,6 +734,7 @@ internal class WindowsNetworkServiceJournal private constructor(
         )
         private const val LEASE_MAGIC = 0x4f5a4c31
         private const val WARP_LEASE_MAGIC = 0x4f5a5731
+        private const val DNS_MODE_MAGIC = 0x4f5a4433
         private const val DNS_OWNED_MAGIC = 0x4f5a4432
         private const val DNS_MAGIC = 0x4f5a4431
         private const val PENDING = 1

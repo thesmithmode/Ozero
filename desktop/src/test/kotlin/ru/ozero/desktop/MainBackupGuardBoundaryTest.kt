@@ -5,12 +5,21 @@ import java.nio.file.Files
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import javax.swing.SwingUtilities
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
+import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopRuntimeSession
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.settings.BackupCategory
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
@@ -20,6 +29,15 @@ internal class MainBackupGuardBoundaryTest : MainDesktopActionFixture() {
     override fun createWarpConnection() = DesktopWarpConnection(
         startupOutcomeProvider = { _, _ -> DesktopWarpConnection.StartupOutcome.Started(AutoCloseable {}) },
     )
+
+    override fun createUrnetworkConnection() =
+        UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(home.resolve("urnetwork"), "test")) {
+            object : UrnetworkDesktopRuntimeSession {
+                override fun isReady() = true
+                override fun exitSignal() = CompletableFuture<Throwable>()
+                override fun close() = Unit
+            }
+        }
 
     private val noDialogs = object : DesktopBackupDialogLauncher {
         override fun chooseBackupFile(save: Boolean): File? = error("Unexpected file dialog")
@@ -85,6 +103,34 @@ internal class MainBackupGuardBoundaryTest : MainDesktopActionFixture() {
     }
 
     @Test
+    fun `live URnetwork blocks restore before the next UI snapshot`() {
+        with(desktop) {
+            backupDialogLauncher = noDialogs
+            assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, urNetworkConnection.connect(true))
+            assertEquals(UrnetworkDesktopConnection.State.STOPPED, urNetworkSnapshot.state)
+            assertFalse(settingsChangeBlocked)
+            importDesktopBackup()
+            assertEquals("Перед восстановлением завершите все операции VPN и подписок.", desktopBackupMessage)
+            assertFalse(desktopBackupBusy)
+            urNetworkConnection.disconnect()
+            assertFalse(backupImportBlocked)
+        }
+    }
+
+    @Test
+    fun `in flight restore prevents competing MASQUE profile writes`() {
+        with(desktop) {
+            val active = saveLocalMasqueProfile()
+            desktopBackupRestoring = true
+            clearMasqueProfile()
+            saveMasqueTransport(MasqueTransport.H3)
+            assertFalse(masqueBusy)
+            assertEquals(active.exportJson(), masqueProfileStore.load().profile?.exportJson())
+            assertEquals(MasqueTransport.H2, masqueProfileStore.load().transport)
+        }
+    }
+
+    @Test
     fun `restore refuses each pending owner before opening a file`() {
         with(desktop) {
             backupDialogLauncher = noDialogs
@@ -138,11 +184,13 @@ internal class MainBackupGuardBoundaryTest : MainDesktopActionFixture() {
             backupDialogLauncher = noDialogs
             val changes: List<() -> Unit> = listOf(
                 { desktopBackupBusy = true },
+                { masqueBusy = true },
                 { refreshingSubscriptionId = "source" },
                 { autoConnectPending = true },
             )
             changes.forEach { change ->
                 desktopBackupBusy = false
+                masqueBusy = false
                 refreshingSubscriptionId = null
                 autoConnectPending = false
                 desktopBackupMessage = null
@@ -151,8 +199,78 @@ internal class MainBackupGuardBoundaryTest : MainDesktopActionFixture() {
                 assertEquals("Перед восстановлением завершите все операции VPN и подписок.", desktopBackupMessage)
             }
             desktopBackupBusy = false
+            masqueBusy = false
             refreshingSubscriptionId = null
             autoConnectPending = false
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource("false, false", "false, true", "true, false", "true, true")
+    fun `restore waits for WARP file import and can be retried after reading`(
+        selectedCategories: Boolean,
+        startDuringPassword: Boolean,
+    ) {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val profile = localWarpSlot("Imported").profile
+        val password = "secret".toCharArray()
+        var fileDialogs = 0
+        var passwordDialogs = 0
+        with(desktop) {
+            fun startImport() {
+                startWarpProfileImport {
+                    entered.countDown()
+                    check(release.await(10, TimeUnit.SECONDS))
+                    DesktopWarpProfileResult.Parsed(profile)
+                }
+            }
+            fun restore() {
+                if (selectedCategories) importDesktopBackupCategories(setOf(BackupCategory.CORE)) else importDesktopBackup()
+            }
+            ui = DesktopAppUiOverrides(chooseWarpProfileFile = { home.resolve("Imported.conf").toFile() })
+            backupDialogLauncher = object : DesktopBackupDialogLauncher {
+                override fun chooseBackupFile(save: Boolean): File? {
+                    assertFalse(save)
+                    fileDialogs++
+                    return home.resolve("backup").toFile()
+                }
+
+                override fun requestPassword(confirm: Boolean): CharArray {
+                    assertFalse(confirm)
+                    passwordDialogs++
+                    if (startDuringPassword) startImport()
+                    return password
+                }
+            }
+            try {
+                if (!startDuringPassword) {
+                    SwingUtilities.invokeAndWait { startImport() }
+                    assertTrue(entered.await(10, TimeUnit.SECONDS))
+                }
+                SwingUtilities.invokeAndWait { restore() }
+                assertTrue(entered.await(10, TimeUnit.SECONDS))
+                assertFalse(settingsChangeBlocked)
+                assertFalse(desktopBackupBusy)
+                assertEquals("Дождитесь завершения импорта WARP перед восстановлением.", desktopBackupMessage)
+                assertEquals(if (startDuringPassword) 1 else 0, fileDialogs)
+                assertEquals(if (startDuringPassword) 1 else 0, passwordDialogs)
+                if (startDuringPassword) assertTrue(password.all { it == '\u0000' })
+            } finally {
+                release.countDown()
+            }
+            runBlocking { withTimeout(10_000) { checkNotNull(warpProfileImportJob).join() } }
+            assertEquals(1, warpProfileStore.load().size)
+            backupDialogLauncher = object : DesktopBackupDialogLauncher {
+                override fun chooseBackupFile(save: Boolean): File? {
+                    fileDialogs++
+                    return null
+                }
+
+                override fun requestPassword(confirm: Boolean): CharArray? = error("Unexpected password dialog")
+            }
+            SwingUtilities.invokeAndWait { restore() }
+            assertEquals(if (startDuringPassword) 2 else 1, fileDialogs)
         }
     }
 }

@@ -11,7 +11,9 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
 import java.net.UnknownHostException
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -63,7 +65,7 @@ class WarpRoutedSocksServerTest {
                 handshake(input, output, endpoint)
                 output.write(connectRequest(443))
                 assertTrue(entered.await(2, TimeUnit.SECONDS))
-                assertThrows(IOException::class.java) { server.close() }
+                assertThrows(IOException::class.java) { server.close(100) }
                 assertEquals(0, connectorCloses.get())
                 release.countDown()
                 assertTrue(childClosed.await(2, TimeUnit.SECONDS))
@@ -73,6 +75,59 @@ class WarpRoutedSocksServerTest {
             server.close()
         }
         assertEquals(1, connectorCloses.get())
+    }
+
+    @Test
+    fun `explicit close waits for a late owned child and releases child before parent`() {
+        val entered = CountDownLatch(1)
+        val interrupted = CountDownLatch(1)
+        val release = CompletableFuture<Unit>()
+        val childClosed = AtomicBoolean()
+        val parentClosed = AtomicInteger()
+        val connector = object : WarpTargetSocketConnector {
+            override fun connect(target: InetSocketAddress, timeoutMillis: Int): WarpTargetSocketConnection {
+                entered.countDown()
+                try {
+                    release.get()
+                } catch (_: InterruptedException) {
+                    interrupted.countDown()
+                    release.join()
+                }
+                return WarpTargetSocketConnection(target, Socket(), AutoCloseable { childClosed.set(true) })
+            }
+
+            override fun close() {
+                check(childClosed.get())
+                parentClosed.incrementAndGet()
+            }
+        }
+        val server = WarpRoutedSocksServer(
+            routeActive = { true },
+            destinationAllowed = { true },
+            warpTargetSocketConnector = connector,
+        )
+        val endpoint = server.start()
+        try {
+            Socket(endpoint.host, endpoint.port).use { client ->
+                client.soTimeout = 3_000
+                val input = DataInputStream(client.getInputStream())
+                val output = client.getOutputStream()
+                handshake(input, output, endpoint)
+                output.write(connectRequest(443))
+                assertTrue(entered.await(2, TimeUnit.SECONDS))
+                val closing = CompletableFuture.runAsync { server.close() }
+                assertTrue(interrupted.await(2, TimeUnit.SECONDS))
+                assertThrows(TimeoutException::class.java) { closing.get(50, TimeUnit.MILLISECONDS) }
+                assertEquals(0, parentClosed.get())
+                release.complete(Unit)
+                closing.get(3, TimeUnit.SECONDS)
+                assertTrue(childClosed.get())
+            }
+        } finally {
+            release.complete(Unit)
+            server.close()
+        }
+        assertEquals(1, parentClosed.get())
     }
 
     @Test

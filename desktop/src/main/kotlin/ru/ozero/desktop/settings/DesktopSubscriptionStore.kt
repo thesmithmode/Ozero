@@ -56,9 +56,9 @@ class DesktopSubscriptionStore(
         validateGroups(groups)
     }
 
-    @Throws(IOException::class)
-    fun load(): List<DesktopSubscriptionGroup> {
-        if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return emptyList()
+    /** Capture the exact bounded file, even when an earlier load could not decode it. */
+    internal fun snapshot(): ByteArray? {
+        if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return null
         if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
             throw IOException("Desktop subscription path is not a regular file")
         }
@@ -66,11 +66,22 @@ class DesktopSubscriptionStore(
         val bytes = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use {
             it.readNBytes(MAX_STORE_BYTES.toInt() + 1)
         }
-        if (bytes.size > MAX_STORE_BYTES) throw IOException("Desktop subscription store exceeds the size limit")
+        if (bytes.size > MAX_STORE_BYTES) {
+            bytes.fill(0)
+            throw IOException("Desktop subscription store exceeds the size limit")
+        }
+        return bytes
+    }
+
+    @Throws(IOException::class)
+    fun load(): List<DesktopSubscriptionGroup> {
+        val bytes = snapshot() ?: return emptyList()
         val root = try {
             JSONObject(bytes.toString(Charsets.UTF_8))
         } catch (_: JSONException) {
             throw IOException("Desktop subscription store is malformed")
+        } finally {
+            bytes.fill(0)
         }
         if (root.keys().asSequence().toSet() != setOf("version", "groups") || requiredInt(root, "version") != VERSION) {
             throw IOException("Desktop subscription store format is not supported")
@@ -122,11 +133,30 @@ class DesktopSubscriptionStore(
         }
         val contents = JSONObject().put("version", VERSION).put("groups", groupArray)
             .toString().toByteArray(Charsets.UTF_8)
+        try {
+            restore(contents)
+        } finally {
+            contents.fill(0)
+        }
+    }
+
+    /** Restores a bounded snapshot or the original absence of the store. */
+    internal fun restore(contents: ByteArray?) {
+        if (contents == null) {
+            if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return
+            if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+                throw IOException("Desktop subscription path is not a regular file")
+            }
+            Files.delete(path)
+            return
+        }
         if (contents.size > MAX_STORE_BYTES) throw IOException("Desktop subscription store exceeds the size limit")
         Files.createDirectories(directory)
         setPrivateDirectoryPermissions(directory)
         val temp = createPrivateTempFile(directory)
         try {
+            // Secure the empty file before it receives any subscription URL or proxy credential.
+            DesktopPrivateFiles.secureOwnedFile(temp)
             FileChannel.open(temp, StandardOpenOption.WRITE).use { channel ->
                 val buffer = ByteBuffer.wrap(contents)
                 while (buffer.hasRemaining()) channel.write(buffer)
@@ -137,7 +167,6 @@ class DesktopSubscriptionStore(
             } catch (unsupported: AtomicMoveNotSupportedException) {
                 throw IOException("Filesystem does not support atomic subscription replacement", unsupported)
             }
-            setPrivateFilePermissions(path)
         } finally {
             Files.deleteIfExists(temp)
         }
@@ -278,14 +307,6 @@ class DesktopSubscriptionStore(
         }
     }
 
-    private fun setPrivateFilePermissions(path: Path) {
-        try {
-            Files.setPosixFilePermissions(path, PRIVATE_FILE)
-        } catch (_: UnsupportedOperationException) {
-            // Windows inherits the current user's ACL on this per-user directory.
-        }
-    }
-
     companion object {
         const val VERSION = 1
         const val MAX_STORE_BYTES = 12L * 1024 * 1024
@@ -329,7 +350,7 @@ class DesktopSubscriptionStore(
 
 private const val DEFAULT_SUBSCRIPTION_UPDATE_MINUTES = 360
 
-private fun isSupportedSubscriptionUrl(value: String): Boolean = try {
+internal fun isSupportedSubscriptionUrl(value: String): Boolean = try {
     val url = value.trim().toHttpUrl()
     url.host.isNotBlank() && url.scheme in setOf("http", "https")
 } catch (_: IllegalArgumentException) {

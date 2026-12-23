@@ -288,16 +288,7 @@ private fun DesktopAppState.startUrnetworkEngine(
                 )
                 prepared = true
                 refreshUrNetworkSnapshot()
-                target.exitSignal()?.whenComplete { failure, _ ->
-                    if (failure != null) {
-                        SwingUtilities.invokeLater {
-                            profileError =
-                                failure.message
-                                    ?: "URnetwork-сеанс завершился неожиданно; " +
-                                    "защита маршрутов сохранена."
-                        }
-                    }
-                }
+                urNetworkConnection.reportOwnedExitOnEdt(target.exitSignal()) { profileError = it }
                 val policyTarget = PolicyTunTargetBridge.fromUrnetwork(
                     engineId = "urnetwork",
                     target = target,
@@ -332,6 +323,21 @@ private fun DesktopAppState.startUrnetworkEngine(
             }
         }
     }.thenCompose { it }
+}
+
+internal fun UrnetworkDesktopConnection.reportOwnedExitOnEdt(
+    signal: CompletableFuture<Throwable>,
+    report: (String) -> Unit,
+) {
+    signal.whenComplete { failure, _ ->
+        if (failure == null) return@whenComplete
+        SwingUtilities.invokeLater {
+            // A disconnect or a new URnetwork session may have overtaken this queued notification.
+            if (exitSignal() === signal) {
+                report(failure.message ?: "URnetwork-сеанс завершился неожиданно; защита маршрутов сохранена.")
+            }
+        }
+    }
 }
 
 private fun DesktopAppState.refreshUrNetworkSnapshot() {
@@ -496,7 +502,9 @@ private fun DesktopAppState.startConfiguredByeDpiChain(
     )
 }
 
-internal fun DesktopAppState.resolveConfiguredSingbox(): Result<SingboxDesktopProfile> = runCatching {
+internal fun DesktopAppState.resolveConfiguredSingbox(
+    requireChainConfig: Boolean = userPreferences.desktopProxyChainEnabled,
+): Result<SingboxDesktopProfile> = runCatching {
     val selected = checkNotNull(profile) { SINGBOX_SETUP }
     val selectedId = selectedSubscriptionProfileId
     val wrapperIds = if (selectedId == null) {
@@ -510,8 +518,7 @@ internal fun DesktopAppState.resolveConfiguredSingbox(): Result<SingboxDesktopPr
         .associateBy(DesktopSubscriptionProfile::id)
     check(wrappers.size == wrapperIds.size) { "Обновите подписку: один из узлов цепочки больше недоступен." }
 
-    val useByeDpi = userPreferences.desktopProxyChainEnabled
-    if (useByeDpi || wrapperIds.isNotEmpty()) {
+    if (requireChainConfig || wrapperIds.isNotEmpty()) {
         runCatching {
             val sources = wrapperIds.map { SingboxDesktopProfile.parse(wrappers.getValue(it).profileJson).sourceJson }
             SingboxDesktopProfile.parse(DesktopSingboxChainConfig.build(selected.sourceJson, sources))

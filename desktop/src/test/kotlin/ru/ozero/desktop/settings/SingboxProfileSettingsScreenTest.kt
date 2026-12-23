@@ -75,6 +75,42 @@ class SingboxProfileSummaryScreenTest {
     }
 
     @Test
+    fun `replacing the visible profile drops the old export consent and result`() = runComposeUiTest {
+        val a = SingboxDesktopProfile.parse(profileJson("first.example"))
+        val b = SingboxDesktopProfile.parse(profileJson("second.example"))
+        var visible by mutableStateOf(a)
+        var dialogs = 0
+        val path = exportDir.resolve("selected.json")
+        setContent {
+            OzeroDesktopTheme {
+                SingboxProfileSummary(
+                    profile = visible,
+                    selectionSaved = true,
+                    subscriptionProfile = true,
+                    onSaveSelection = {},
+                    chooseExportFile = {
+                        dialogs++
+                        path.toFile()
+                    },
+                )
+            }
+        }
+        onNodeWithText("Экспортировать JSON-профиль").performClick()
+        onNodeWithText("Выбрать файл").assertExists()
+        runOnIdle { visible = b }
+        onNodeWithText("Выбрать файл").assertDoesNotExist()
+        assertEquals(0, dialogs)
+        assertTrue(Files.notExists(path))
+        onNodeWithText("Экспортировать JSON-профиль").performClick()
+        onNodeWithText("Выбрать файл").performClick()
+        onNodeWithText("JSON-профиль экспортирован.").assertExists()
+        assertEquals(b.sourceJson, Files.readString(path))
+        runOnIdle { visible = a }
+        onNodeWithText("JSON-профиль экспортирован.").assertDoesNotExist()
+        assertEquals(1, dialogs)
+    }
+
+    @Test
     fun `profile export handles cancellation unavailable destination and recovery`() = runComposeUiTest {
         val json = profileJsonWithServers((1..7).map { "server-$it.example" })
         val profile = SingboxDesktopProfile.parse(json)
@@ -123,7 +159,7 @@ class SingboxProfileSettingsScreenTest {
         onNodeWithText("Ранее выбранный профиль sing-box недоступен.", substring = true).assertExists()
         onNodeWithText("Сохранить выбранный профиль").assertDoesNotExist()
         update(initial.copy(profileId = "current", anotherSession = true))
-        onNodeWithText("Сохранить выбранный профиль").assertExists()
+        onNodeWithText("Сохранить выбранный профиль").assertIsNotEnabled()
         onNodeWithText("Выбрать другой JSON-профиль").assertIsNotEnabled()
         onNodeWithText("Добавить подписку").assertIsNotEnabled()
         update(initial.copy(profileId = "current", savedProfileId = "current"))
@@ -316,7 +352,10 @@ class SingboxProfileSettingsScreenTest {
         render(
             Model(
                 snapshot = stopped,
-                subscriptions = listOf(group("expiry", "Expiry source", 0).copy(expiryDate = expiryDate)),
+                subscriptions = listOf(
+                    group("expiry", "Expiry source", 0).copy(expiryDate = expiryDate),
+                    group("unknown-expiry", "Other source", 1).copy(expiryDate = Long.MAX_VALUE),
+                ),
             ),
             events,
         )
@@ -325,6 +364,8 @@ class SingboxProfileSettingsScreenTest {
             java.time.Instant.ofEpochSecond(expiryDate),
         )}"
         onNodeWithText(expected).assertExists()
+        onNodeWithText("Срок подписки не указан.").assertExists()
+        onNodeWithText("Other source").assertExists()
         onNodeWithText("Подписка до: ${java.time.Instant.ofEpochSecond(expiryDate)}").assertDoesNotExist()
     }
 }
@@ -673,6 +714,11 @@ class SingboxSubscriptionSettingsScreenTest {
             onNodeWithText("↑").assertIsNotEnabled()
             onNodeWithText("↓").assertIsNotEnabled()
         }
+        update(chained.copy(refreshing = AUTO_SUBSCRIPTIONS_REFRESH_ID))
+        onNodeWithText("Alpha").assertIsEnabled()
+        onNodeWithText("Beta").assertIsSelected().assertIsNotEnabled()
+        onNodeWithText("Узел 1").assertIsNotEnabled()
+        onNodeWithText("↑").assertIsNotEnabled()
         update(chained)
         click("Узел 2")
         assertEquals(listOf("select:Beta", "chain:Gamma:true", "chain:Alpha:false"), events)
@@ -813,8 +859,8 @@ private fun ComposeUiTest.render(
                         anotherSessionActive = model.anotherSession,
                     ),
                     subscriptionActions = SingboxSubscriptionActions(
-                        onAddSubscription = { name, url -> events += "add:$name:$url" },
-                        onEditSubscription = { id, name, url -> events += "edit:$id:$name:$url" },
+                        onAddSubscription = { name, url -> events.add("add:$name:$url") },
+                        onEditSubscription = { id, name, url -> events.add("edit:$id:$name:$url") },
                         onRefreshSubscription = { events += "refresh:$it" },
                         onRefreshAllSubscriptions = { events += "refreshAll" },
                         onRemoveSubscription = { events += "remove:$it" },

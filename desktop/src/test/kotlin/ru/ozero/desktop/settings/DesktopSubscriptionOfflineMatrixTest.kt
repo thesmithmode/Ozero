@@ -4,7 +4,9 @@ import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.security.cert.CertificateException
+import javax.net.ssl.SSLException
 import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -95,6 +97,9 @@ class DesktopSubscriptionOfflineMatrixTest {
         val failures = listOf(
             SSLHandshakeException("certificate error")
                 .apply { initCause(CertificateException("issuer")) } to "tls_certificate",
+            SSLPeerUnverifiedException("hostname mismatch") to "tls_certificate",
+            SSLHandshakeException("peer closed the connection") to "network",
+            SSLException("TLS record read failed", SocketTimeoutException("private.example")) to "timeout",
             IOException("wrapper", SocketTimeoutException("timed out")) to "timeout",
             IOException("wrapper", UnknownHostException("private.example")) to "dns",
             IOException("offline") to "network",

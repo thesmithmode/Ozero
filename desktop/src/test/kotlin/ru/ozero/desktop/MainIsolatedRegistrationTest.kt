@@ -211,6 +211,9 @@ internal class MainIsolatedRegistrationTest : MainOrchestrationFixture() {
         registration({ Result.success(offlineWarpIni) }) {
             click("Сгенерировать")
             awaitMessage("Достигнут лимит сохранённых WARP-профилей.")
+            // The warning is displayed before its asynchronous diagnostic write has finished.
+            // Wait for the actual record before JUnit starts deleting this isolated Windows home.
+            awaitState { DesktopLogStore().readRecent().any { "Profile registration failed" in it } }
             assertEquals(full.map { it.id }, store.load().map { it.id })
             assertNull(preferences.load().selectedServerId)
         }

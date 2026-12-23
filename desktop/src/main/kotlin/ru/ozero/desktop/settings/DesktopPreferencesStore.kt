@@ -14,6 +14,7 @@ import java.nio.file.StandardOpenOption
 import java.util.Properties
 import java.util.prefs.Preferences
 import org.json.JSONObject
+import ru.ozero.desktop.engines.fptn.isValidDesktopFptnSniDomain
 import ru.ozero.desktop.engines.opera.OperaDesktopConfig
 import ru.ozero.desktop.engines.opera.OperaServerAddress
 import ru.ozero.enginescore.settings.LegacyEngineMigration
@@ -22,13 +23,11 @@ import ru.ozero.enginewarp.DnsPresets
 private const val MAX_IDENTIFIER_LENGTH = 128
 private const val MAX_LANGUAGE_TAG_LENGTH = 63
 private const val MAX_OPERA_ADDRESS_LENGTH = OperaServerAddress.MAX_STORED_LENGTH
-private const val MAX_FPTN_SNI_LENGTH = 253
 internal const val DEFAULT_FPTN_SNI_DOMAIN = "ads.x5.ru"
-private const val MAX_SINGBOX_CHAIN_PROFILES = 8
+internal const val MAX_SINGBOX_CHAIN_PROFILES = 8
 private val IDENTIFIER = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 private val FPTN_SERVER_ID = Regex("fptn-[a-f0-9]{64}")
 private val LANGUAGE_TAG = Regex("[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*")
-private val FPTN_SNI = Regex("[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
 
 private fun isIdentifier(value: String): Boolean =
     value.length <= MAX_IDENTIFIER_LENGTH && IDENTIFIER.matches(value)
@@ -104,7 +103,7 @@ data class DesktopUserPreferences(
                         }.isSuccess
                     )
         ) { "operaServerAddress must be a valid pinned server entry" }
-        require(fptnSniDomain.length <= MAX_FPTN_SNI_LENGTH && FPTN_SNI.matches(fptnSniDomain)) {
+        require(isValidDesktopFptnSniDomain(fptnSniDomain)) {
             "fptnSniDomain must be a valid hostname"
         }
         require(fptnServerId == null || isFptnServerId(fptnServerId)) {
@@ -133,6 +132,11 @@ class DesktopPreferencesStore(
     fun load(): DesktopUserPreferences {
         return preferencesFrom(readSettingsProperties())
     }
+
+    // Startup tolerates a damaged file; a backup must never advertise that fallback as saved settings.
+    @Throws(IOException::class)
+    internal fun loadForBackup(): DesktopUserPreferences =
+        preferencesFrom(readSettingsProperties(rejectMalformed = true))
 
     @Throws(IOException::class)
     internal fun loadMigratingLegacySetup(
@@ -167,31 +171,32 @@ class DesktopPreferencesStore(
         }
     }
 
-    private fun readSettingsProperties(): Properties? {
+    private fun readSettingsProperties(rejectMalformed: Boolean = false): Properties? {
         if (!Files.exists(settingsFile, LinkOption.NOFOLLOW_LINKS)) return null
         if (!Files.isRegularFile(settingsFile, LinkOption.NOFOLLOW_LINKS)) {
             throw IOException("Desktop preferences path is not a regular file")
         }
-        if (Files.size(settingsFile) > MAX_FILE_SIZE_BYTES) {
-            throw IOException("Desktop preferences file exceeds the size limit")
-        }
+        checkSettingsSize(Files.size(settingsFile))
 
         val bytes = Files.newInputStream(settingsFile, LinkOption.NOFOLLOW_LINKS).use {
             it.readNBytes(MAX_FILE_SIZE_BYTES.toInt() + 1)
         }
-        if (bytes.size > MAX_FILE_SIZE_BYTES) {
-            throw IOException("Desktop preferences file exceeds the size limit")
-        }
+        checkSettingsSize(bytes.size.toLong())
 
         val properties = Properties()
         try {
             properties.load(ByteArrayInputStream(bytes))
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            if (rejectMalformed) throw IOException("Desktop preferences contain invalid properties", failure)
             // A malformed Properties escape should not prevent the desktop app from starting.
             return null
         }
 
         return properties
+    }
+
+    private fun checkSettingsSize(bytes: Long) {
+        if (bytes > MAX_FILE_SIZE_BYTES) throw IOException("Desktop preferences file exceeds the size limit")
     }
 
     private fun preferencesFrom(properties: Properties?): DesktopUserPreferences {
@@ -246,7 +251,7 @@ class DesktopPreferencesStore(
                     }.isSuccess
             },
             fptnSniDomain = properties.getProperty(KEY_FPTN_SNI_DOMAIN)
-                ?.takeIf { it.length <= MAX_FPTN_SNI_LENGTH && FPTN_SNI.matches(it) }
+                ?.takeIf(::isValidDesktopFptnSniDomain)
                 ?: DEFAULT_FPTN_SNI_DOMAIN,
             fptnServerId = properties.getProperty(KEY_FPTN_SERVER_ID)?.takeIf(::isFptnServerId),
             singboxSortByName = properties.getProperty(KEY_SINGBOX_SORT_BY_NAME) == "true",
@@ -264,9 +269,6 @@ class DesktopPreferencesStore(
     internal fun onboardingPending(): Boolean = readSettingsProperties()?.getProperty(KEY_ONBOARDING_PENDING) == "true"
 
     internal fun save(preferences: DesktopUserPreferences, onboardingPending: Boolean) {
-        Files.createDirectories(directory)
-        DesktopPrivateFiles.restrictDirectory(directory)
-
         val properties = Properties().apply {
             preferences.languageTag?.let { setProperty(KEY_LANGUAGE_TAG, it) }
             preferences.lastTabId?.let { setProperty(KEY_LAST_TAB_ID, it) }
@@ -295,10 +297,31 @@ class DesktopPreferencesStore(
         val contents = ByteArrayOutputStream().also {
             properties.store(it, "Ozero desktop user preferences; non-secret allowlisted values only")
         }.toByteArray()
+        replacePreferencesBytes(contents)
+    }
+
+    internal fun snapshot(): ByteArray? =
+        DesktopPrivateFiles.snapshot(settingsFile, MAX_FILE_SIZE_BYTES.toInt(), "Desktop preferences file")
+
+    internal fun restoreSnapshot(contents: ByteArray?) {
+        if (Files.exists(settingsFile, LinkOption.NOFOLLOW_LINKS) &&
+            !Files.isRegularFile(settingsFile, LinkOption.NOFOLLOW_LINKS)
+        ) {
+            throw IOException("Desktop preferences path is not a regular file")
+        }
+        if (contents == null) {
+            Files.deleteIfExists(settingsFile)
+        } else {
+            replacePreferencesBytes(contents)
+        }
+    }
+
+    private fun replacePreferencesBytes(contents: ByteArray) {
         if (contents.size > MAX_FILE_SIZE_BYTES) {
             throw IOException("Desktop preferences file exceeds the size limit")
         }
-
+        Files.createDirectories(directory)
+        DesktopPrivateFiles.restrictDirectory(directory)
         val temporaryFile = DesktopPrivateFiles.temporary(directory, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX)
         try {
             FileChannel.open(temporaryFile, StandardOpenOption.WRITE).use { channel ->

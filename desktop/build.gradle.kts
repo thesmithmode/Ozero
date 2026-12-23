@@ -1,12 +1,10 @@
-import java.io.File
 import java.math.BigDecimal
-import java.net.URI
-import java.security.MessageDigest
-import java.util.zip.ZipFile
 import java.nio.file.Files
+import java.util.zip.ZipFile
 import org.gradle.testing.jacoco.tasks.JacocoCoverageVerification
 import org.gradle.testing.jacoco.tasks.JacocoReport
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import ozero.staging.GfVpnAsset
 
 plugins {
     alias(libs.plugins.kotlin.jvm)
@@ -136,6 +134,9 @@ dependencies {
     testRuntimeOnly(libs.junit.jupiter.engine)
 }
 
+// Exercise the actual build-time downloader in the regular JVM suite; never ship it in the app.
+sourceSets.test { java.srcDir("buildSrc/src/main/java") }
+
 tasks.test {
     if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
         systemProperty("java.util.prefs.PreferencesFactory", "ru.ozero.desktop.DesktopTestPreferencesFactory")
@@ -259,31 +260,10 @@ val stageGfVpnRuntimes by tasks.registering {
     outputs.dir(output)
     onlyIf { System.getProperty("os.name").startsWith("Linux", ignoreCase = true) }
     doLast {
-        fun sha256(file: File): String = MessageDigest.getInstance("SHA-256").let { digest ->
-            file.inputStream().use { input ->
-                val buffer = ByteArray(1 shl 16)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    digest.update(buffer, 0, count)
-                }
-            }
-            digest.digest().joinToString("") { "%02x".format(it) }
-        }
         cache.mkdirs()
         val verified = downloads.associate { download ->
             val target = cache.resolve(download.fileName)
-            if (!target.isFile || sha256(target) != download.sha256) {
-                val partial = cache.resolve(download.fileName + ".part")
-                URI(download.url).toURL().openStream().use { input ->
-                    partial.outputStream().use { input.copyTo(it) }
-                }
-                val actual = sha256(partial)
-                check(actual == download.sha256) {
-                    "SHA-256 mismatch for " + download.url + ": expected " + download.sha256 + ", got " + actual
-                }
-                check(partial.renameTo(target)) { "Cannot move " + partial }
-            }
+            GfVpnAsset.stage(download.url, download.sha256, target.toPath())
             download.fileName to target
         }
         output.mkdirs()

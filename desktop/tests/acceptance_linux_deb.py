@@ -9,6 +9,7 @@ from pathlib import Path
 import pwd
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -32,6 +33,50 @@ LIFECYCLE_STAGES = frozenset((
 ))
 
 
+def resolver_diagnostic_label(output):
+    # The private helper detail may contain runtime or machine information.
+    # Never echo it, an address, the interface, or stderr into the public summary.
+    prefix = "OZERO_INSTALLED_LINUX_HELPER_DIAGNOSTIC="
+    detail = next((line[len(prefix):].lower() for line in output.splitlines() if line.startswith(prefix)), "")
+    categories = (
+        ("activation retry failed", "activation-retry"),
+        ("systemd-resolved/d-bus timed out", "bus-timeout"),
+        ("timed out after", "command-timeout"),
+        ("systemd-resolved/d-bus is unavailable", "bus-unavailable"),
+        ("could not execute", "exec-failure"),
+        ("excessive output", "output-limit"),
+        ("invalid json", "invalid-json"),
+        ("unexpected json", "unexpected-json"),
+        ("incomplete resolvectl", "incomplete-status"),
+        ("malformed resolvectl", "malformed-status"),
+        ("unexpected resolvectl", "unexpected-status"),
+        ("invalid resolvectl", "invalid-status"),
+        ("duplicate resolvectl", "duplicate-section"),
+        ("resolver status unavailable", "command-failed"),
+    )
+    for label in (
+        "device-missing", "path-missing", "connection-refused", "connection-reset",
+        "link-query", "global-query", "not-connected", "unsupported",
+    ):
+        if f"(resolver status unavailable: {label})" in detail:
+            return label
+    return next((label for marker, label in categories if marker in detail), "unclassified")
+
+
+def resolver_failed_operation(output):
+    """A fixed label for the exact failed call, never its arguments, exit text or environment."""
+    prefix = "OZERO_INSTALLED_LINUX_HELPER_DIAGNOSTIC="
+    detail = next((line[len(prefix):].lower() for line in output.splitlines() if line.startswith(prefix)), "")
+    operations = {
+        "--json=short status": "inspect-json", "status": "inspect-text", "dns": "apply-dns",
+        "domain": "apply-domain", "default-route": "apply-default", "revert": "restore-link",
+    }
+    for command, label in operations.items():
+        if ": resolvectl " + command + " exited with status " in detail:
+            return label
+    return None
+
+
 def lifecycle_failure_diagnostics(status, output):
     prefix = "OZERO_INSTALLED_LINUX_VPN_STAGE="
     stages = [line[len(prefix):] for line in output.splitlines()
@@ -49,10 +94,45 @@ def lifecycle_failure_diagnostics(status, output):
     prefix = "OZERO_INSTALLED_VPN_CODE "
     reported_codes = [line[len(prefix):] for line in output.splitlines()
                       if line.startswith(prefix) and line[len(prefix):] in codes]
-    return "exit={} marker={} stage={} code={}".format(
-        "zero" if status == 0 else "nonzero", marker, stages[-1] if stages else "unavailable",
-        reported_codes[-1] if reported_codes else "unavailable",
+    code = reported_codes[-1] if reported_codes else "unavailable"
+    summary = "exit={} marker={} stage={} code={}".format(
+        "zero" if status == 0 else "nonzero", marker, stages[-1] if stages else "unavailable", code,
     )
+    if code == "RESOLVER_UNAVAILABLE":
+        summary += " resolver=" + resolver_diagnostic_label(output)
+        operation = resolver_failed_operation(output)
+        if operation:
+            summary += " resolver-op=" + operation
+    return summary
+
+
+def resolver_status_probe(namespace=None):
+    # A post-failure observation only: never used to decide whether a scenario passed.
+    # Keep stdout out of memory (it contains DNS names/addresses), and never publish stderr.
+    prefix = [replay.IP, "netns", "exec", namespace] if namespace else []
+    command = replay.sudo(*prefix, "/usr/bin/env", "LC_ALL=C", "/usr/bin/resolvectl", "status")
+    try:
+        result = subprocess.run(
+            command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            check=False, timeout=5,
+        )
+    except subprocess.TimeoutExpired:
+        return "probe-timeout"
+    except OSError:
+        return "probe-unavailable"
+    if result.returncode == 0:
+        return "ok"
+    stderr = result.stderr.lower()
+    labels = (
+        (b"no such device", "device-missing"), (b"not known", "not-known"),
+        (b"no such file or directory", "path-missing"), (b"permission denied", "permission"),
+        (b"access denied", "permission"), (b"connection refused", "connection-refused"),
+        (b"connection reset", "connection-reset"), (b"timed out", "timeout"),
+        (b"failed to get link data", "link-query"), (b"failed to get global data", "global-query"),
+        (b"not connected", "not-connected"), (b"not supported", "unsupported"),
+        (b"rate limit", "rate-limited"), (b"start-limit-hit", "start-limit"),
+    )
+    return next((label for marker, label in labels if marker in stderr), "unclassified")
 
 
 def sha_argument(value):
@@ -174,7 +254,13 @@ def run_phase(namespace, launcher, owner, home, fixture, steps):
         steps.append({"name": "expected-refusal", "status": "passed"})
         return
     if status != 0 or replay.VPN_MARKER not in output:
-        print("lifecycle-diagnostic: " + lifecycle_failure_diagnostics(status, output), flush=True)
+        summary = lifecycle_failure_diagnostics(status, output)
+        print("lifecycle-diagnostic: " + summary, flush=True)
+        if " code=RESOLVER_UNAVAILABLE " in summary:
+            # Probe the exact failing namespace first, then the runner. Both are read-only.
+            isolated = resolver_status_probe(namespace)
+            host = resolver_status_probe()
+            print(f"post-failure-resolver: namespace={isolated} runner={host}", flush=True)
         raise RuntimeError("Installed VPN lifecycle did not complete")
     if any(label != "expected_loopback_baseline" for label, _ in replay.classify_logged_errors(lines)):
         raise RuntimeError("Unexpected installed application errors")

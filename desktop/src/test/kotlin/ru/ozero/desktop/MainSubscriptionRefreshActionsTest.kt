@@ -2,6 +2,8 @@ package ru.ozero.desktop
 
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.swing.SwingUtilities
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -15,6 +17,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopSubscriptionClient
 
@@ -22,6 +25,11 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
     private val source = cachedSource("Source")
     private val other = cachedSource("Other", 1)
     private val requests = CopyOnWriteArrayList<String>()
+
+    private val requestEntered = CountDownLatch(1)
+
+    @Volatile
+    private var releaseResponse: CountDownLatch? = null
 
     @BeforeEach
     fun installOfflineClient() {
@@ -31,6 +39,8 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
         val transport = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             requests += request.url.toString()
+            requestEntered.countDown()
+            check(releaseResponse?.await(10, TimeUnit.SECONDS) != false)
             Response.Builder()
                 .request(request)
                 .protocol(Protocol.HTTP_1_1)
@@ -130,6 +140,36 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
 
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
+    fun `a cached endpoint can be selected and persisted while another source is waiting`(batch: Boolean) {
+        with(desktop) {
+            val cached = other.profiles.first()
+            val release = CountDownLatch(1)
+            releaseResponse = release
+            try {
+                SwingUtilities.invokeAndWait {
+                    selectSubscriptionProfile(source.profiles.first())
+                    if (batch) {
+                        refreshSubscriptionBatch(listOf(source), "batch")
+                    } else {
+                        refreshSubscription(source.id, null)
+                    }
+                }
+                assertTrue(requestEntered.await(10, TimeUnit.SECONDS))
+                SwingUtilities.invokeAndWait { selectSubscriptionProfile(cached) }
+                assertEquals(cached.id, selectedSubscriptionProfileId)
+                assertEquals(userPreferences, preferencesStore.load())
+            } finally {
+                release.countDown()
+            }
+            awaitUi { refreshingSubscriptionId == null }
+            assertEquals(cached.id, selectedSubscriptionProfileId)
+            assertEquals(cached.profileJson, profile?.sourceJson)
+            assertEquals(userPreferences, preferencesStore.load())
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
     fun `late refresh completion cannot clear a newer busy owner or an unrelated selection`(batch: Boolean) {
         with(desktop) {
             selectSubscriptionProfile(other.profiles.first())
@@ -150,6 +190,36 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
             assertSame(active, profile)
             assertEquals(before, preferencesStore.load())
             assertEquals(subscriptionGroups, subscriptionStore.load())
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["refresh", "batch", "edit", "remove"])
+    fun `invalidating a selected subscription preserves an unrelated imported preview until it can be saved`(
+        action: String,
+    ) {
+        with(desktop) {
+            val old = source.profiles.first()
+            val draft = SingboxDesktopProfile.parse(old.profileJson.replace("node0.example", "draft.example"))
+            SwingUtilities.invokeAndWait {
+                selectSubscriptionProfile(old)
+                // Both JSON and share-link import leave the new preview uncommitted until Save.
+                if (action == "edit" || action == "remove") profile = draft
+                when (action) {
+                    "refresh" -> refreshSubscription(source.id, null)
+                    "batch" -> refreshSubscriptionBatch(listOf(source), "batch")
+                    "edit" -> editSubscription(source.id, "Updated", "https://source.example/new")
+                    "remove" -> removeSubscription(source.id)
+                }
+                if (action == "refresh" || action == "batch") profile = draft
+            }
+            awaitUi { refreshingSubscriptionId == null }
+            assertNull(userPreferences.selectedServerId)
+            assertSame(draft, profile)
+            assertNull(singboxProfileStore.load())
+            saveSingboxProfileSelection()
+            assertEquals(draft.desktopSelectionId(), preferencesStore.load().selectedServerId)
+            assertEquals(draft.sourceJson, singboxProfileStore.load()?.sourceJson)
         }
     }
 

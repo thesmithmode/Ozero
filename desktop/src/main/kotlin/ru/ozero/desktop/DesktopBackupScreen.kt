@@ -1,12 +1,18 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Checkbox
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import ru.ozero.desktop.settings.BackupCategory
+import ru.ozero.desktop.settings.desktopString
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -34,48 +40,64 @@ internal fun DesktopBackupScreen(
     message: String?,
     busy: Boolean,
     onExport: (Set<BackupCategory>) -> Unit,
-    onImport: () -> Unit,
+    onImport: (Set<BackupCategory>) -> Unit,
 ) {
     var selected by remember { mutableStateOf(BackupCategory.entries.toSet()) }
     var chooseCategories by remember { mutableStateOf(false) }
     var confirmImport by remember { mutableStateOf(false) }
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 16.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text("Резервная копия настроек ПК", style = MaterialTheme.typography.titleMedium)
-        Text(
-            "В полную копию входят настройки приложения, профили WARP, sing-box и MASQUE, токен FPTN, " +
-                "настройки ByeDPI, а также группы подписок с URL, профилями и учётными данными. " +
-                "Журналы и история сеансов не включаются. Файл целиком, включая токен FPTN и учётные данные, " +
-                "шифруется паролем. Восстановить пароль нельзя, " +
-                "поэтому храните его отдельно от файла. Импорт заменяет только те категории, " +
-                "которые включены в файл.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         if (busy) {
             CircularProgressIndicator(
                 modifier = Modifier.align(Alignment.CenterHorizontally).testTag("desktop-backup-progress"),
             )
         }
-        OutlinedButton(
-            onClick = { chooseCategories = true },
-            enabled = !busy,
-            modifier = Modifier.fillMaxWidth().testTag("backup-categories"),
+        message?.let { status ->
+            // Keep the result visible even when the user scrolled down to import or export.
+            Box(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }) {
+                InfoCard(status)
+            }
+        }
+        Column(
+            modifier = Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Что включить в экспорт (${selected.size} из ${BackupCategory.entries.size})")
+            Text("Резервная копия настроек ПК", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Файл содержит учётные данные и защищён паролем. Восстановить пароль нельзя: храните его отдельно.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Button(onClick = { onExport(selected) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    if (busy) "Обработка резервной копии…" else desktopString("backup_export_button"),
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center,
+                )
+            }
+            OutlinedButton(onClick = { confirmImport = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    desktopString("backup_import_button"),
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center,
+                )
+            }
+            TextButton(
+                onClick = { chooseCategories = true },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().testTag("backup-categories"),
+            ) {
+                Text("Что включить в экспорт (${selected.size} из ${BackupCategory.entries.size})")
+            }
+            Text(
+                "Журналы и история сеансов не сохраняются. " +
+                    "Импорт заменяет только выбранные категории, которые есть в файле.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
-        Button(onClick = { onExport(selected) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-            Text(if (busy) "Обработка резервной копии…" else "Экспортировать настройки в зашифрованную копию")
-        }
-        OutlinedButton(onClick = { confirmImport = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-            Text("Импортировать настройки из зашифрованной копии")
-        }
-        message?.let { InfoCard(it) }
     }
     if (chooseCategories) {
         var draft by remember { mutableStateOf(selected) }
@@ -84,20 +106,13 @@ internal fun DesktopBackupScreen(
             title = { Text("Что включить в экспорт") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    BackupCategory.entries.forEach { category ->
-                        val checked = category in draft
-                        Row(
-                            modifier = Modifier.fillMaxWidth().testTag("backup-${category.name}")
-                                .toggleable(checked, role = Role.Checkbox) {
-                                    draft = if (it) draft + category else draft - category
-                                }.padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Checkbox(checked, onCheckedChange = null)
-                            Text(category.label, Modifier.padding(start = 12.dp))
-                        }
-                    }
-                    Text("При импорте изменятся только отмеченные категории. Частичная копия требует новой версии ПК.")
+                    Text(
+                        "Полная копия: настройки приложения, профили WARP, sing-box и MASQUE, " +
+                            "токен FPTN, настройки ByeDPI и группы подписок с URL и профилями.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    BackupCategoryRows("backup", draft) { draft = it }
+                    Text("В этот файл попадут только отмеченные категории. Выбор для импорта задаётся отдельно.")
                 }
             },
             confirmButton = {
@@ -107,29 +122,54 @@ internal fun DesktopBackupScreen(
                 }) { Text("Применить") }
             },
             dismissButton = {
-                TextButton(onClick = { chooseCategories = false }) { Text("Отмена") }
+                TextButton(onClick = { chooseCategories = false }) { Text(desktopString("backup_cancel")) }
             },
         )
     }
     if (confirmImport) {
+        var restore by remember { mutableStateOf(BackupCategory.entries.toSet()) }
         AlertDialog(
             onDismissRequest = { confirmImport = false },
             title = { Text("Заменить текущие настройки?") },
             text = {
-                Text(
-                    "Импорт заменит данные категорий из файла. " +
-                        "Полная копия заменит все настройки, профили и подписки.",
-                )
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Что восстановить из файла? Всё неотмеченное останется без изменений.")
+                    if (BackupCategory.CORE in restore) {
+                        Text("Основные настройки включают запуск Ozero при входе в систему.")
+                    }
+                    BackupCategoryRows("restore", restore) { restore = it }
+                }
             },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(enabled = !busy && restore.isNotEmpty(), onClick = {
                     confirmImport = false
-                    onImport()
+                    onImport(restore)
                 }) { Text("Продолжить импорт") }
             },
             dismissButton = {
-                TextButton(onClick = { confirmImport = false }) { Text("Отмена") }
+                TextButton(onClick = { confirmImport = false }) { Text(desktopString("backup_cancel")) }
             },
         )
+    }
+}
+
+@Composable
+private fun BackupCategoryRows(
+    prefix: String,
+    selected: Set<BackupCategory>,
+    onChange: (Set<BackupCategory>) -> Unit,
+) {
+    BackupCategory.entries.forEach { category ->
+        val checked = category in selected
+        Row(
+            modifier = Modifier.fillMaxWidth().testTag("$prefix-${category.name}")
+                .toggleable(checked, role = Role.Checkbox) {
+                    onChange(if (it) selected + category else selected - category)
+                }.padding(vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(checked, onCheckedChange = null)
+            Text(category.label, Modifier.padding(start = 12.dp))
+        }
     }
 }

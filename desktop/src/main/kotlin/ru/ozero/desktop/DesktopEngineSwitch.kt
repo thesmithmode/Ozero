@@ -16,7 +16,7 @@ internal class DesktopEngineSwitch(
         val stop: suspend () -> Unit,
     )
 
-    private class Attempt(val engineId: String) {
+    private class Attempt(val engineId: String, val owner: Cancellation?) {
         var starting = false
         var cancelled = false
         var finished = false
@@ -60,12 +60,28 @@ internal class DesktopEngineSwitch(
     private val cancellations = mutableMapOf<String, Cancellation>()
     private var active: Attempt? = null
     private var pending: Attempt? = null
+    private var latestAdmittedOwner: Cancellation? = null
+
+    /** Swing may deliver completed feedback after a newer switch has already finished. */
+    fun ifLatestAttempt(owner: Cancellation, publish: () -> Unit): Unit = synchronized(lock) {
+        if (latestAdmittedOwner === owner && !owner.isCancelled) publish()
+    }
 
     fun registerCancellation(engineId: String): Cancellation? = synchronized(lock) {
         if (engineId in cancellations) null else Cancellation(engineId).also { cancellations[engineId] = it }
     }
 
     fun cancelAttempt(engineId: String): Boolean? = synchronized(lock) { cancellations[engineId]?.cancel() }
+
+    /** Cancel only this caller's attempt, never its predecessor or a queued or replacement start. */
+    fun cancelAttempt(owner: Cancellation, cancelRunningOwner: () -> Unit): Boolean = synchronized(lock) {
+        if (cancellations[owner.engineId] !== owner || !owner.cancel()) return false
+        val attempt = active?.takeIf { it.owner === owner } ?: pending?.takeIf { it.owner === owner }
+        if (attempt != null) {
+            if (attempt.starting) cancelRunningOwner() else attempt.cancelled = true
+        }
+        true
+    }
 
     fun releaseCancellation(cancellation: Cancellation) = synchronized(lock) {
         if (cancellations[cancellation.engineId] === cancellation) cancellations.remove(cancellation.engineId)
@@ -82,10 +98,14 @@ internal class DesktopEngineSwitch(
     suspend fun connect(
         engineId: String,
         sessions: List<Session>,
+        owner: Cancellation? = null,
         start: suspend () -> DesktopEngineStartOutcome,
     ): DesktopEngineStartOutcome {
-        val attempt = Attempt(engineId)
+        val attempt = Attempt(engineId, owner)
         val predecessor = synchronized(lock) {
+            if (owner != null && (owner.isCancelled || cancellations[engineId] !== owner)) {
+                return DesktopEngineStartOutcome.Cancelled
+            }
             val existing = active
             if (pending != null || existing?.engineId == engineId) return DesktopEngineStartOutcome.Rejected
             if (existing == null) {
@@ -95,6 +115,7 @@ internal class DesktopEngineSwitch(
             } else {
                 return DesktopEngineStartOutcome.Rejected
             }
+            latestAdmittedOwner = owner
             existing
         }
         return try {
@@ -102,10 +123,18 @@ internal class DesktopEngineSwitch(
                 if (predecessor != null) {
                     waitForPreviousStart(attempt, predecessor, sessions)
                 }
-                sessions.all { !isCancelled(attempt) && stop(it) } && !isCancelled(attempt)
+                sessions.all { session ->
+                    if (isCancelled(attempt)) return@all true
+                    when (stop(session)) {
+                        State.STOPPED -> true
+                        // Cancelling the switch may leave the original live connection in place.
+                        State.VERIFIED, State.ACTIVE_UNVERIFIED -> isCancelled(attempt)
+                        // Never report an explicit cleanup failure as ordinary cancellation.
+                        else -> false
+                    }
+                }
             }
             when {
-                isCancelled(attempt) && stopped != null -> DesktopEngineStartOutcome.Cancelled
                 stopped == null -> DesktopEngineStartOutcome.Failed(
                     false,
                     "Прежний VPN-сеанс не успел отключиться. Дождитесь отключения и повторите подключение.",
@@ -133,7 +162,7 @@ internal class DesktopEngineSwitch(
     }
 
     suspend fun disconnectSessions(sessions: List<Session>): Boolean =
-        withTimeoutOrNull(timeoutMillis) { sessions.all { stop(it) } } ?: false
+        withTimeoutOrNull(timeoutMillis) { sessions.all { stop(it) == State.STOPPED } } ?: false
 
     private fun isCancelled(attempt: Attempt): Boolean = synchronized(lock) { attempt.cancelled }
 
@@ -152,12 +181,12 @@ internal class DesktopEngineSwitch(
         }
     }
 
-    private suspend fun stop(session: Session): Boolean {
+    private suspend fun stop(session: Session): State {
         if (session.readState() == State.STARTING) session.cancelStart()
         val settled = awaitStableState(session)
-        if (settled == State.STOPPED) return true
+        if (settled == State.STOPPED) return settled
         session.stop()
-        return awaitStableState(session) == State.STOPPED
+        return awaitStableState(session)
     }
 
     private suspend fun awaitStableState(session: Session): State {

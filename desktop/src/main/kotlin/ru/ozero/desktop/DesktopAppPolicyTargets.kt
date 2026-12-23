@@ -43,7 +43,13 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
         configured = configuredProxyEngineIds(),
     ).toSet()
     val factories = buildList {
-        val selected = profile
+        // Resolve the same subscription wrappers as the primary target before any native runtime
+        // is allocated. Never substitute the unwrapped profile for a missing configured hop.
+        val selected = if ("singbox" in needed || "byedpi-singbox" in needed) {
+            resolveConfiguredSingbox(requireChainConfig = false).getOrThrow()
+        } else {
+            null
+        }
         if (selected != null && "singbox" in needed) {
             add(
                 PolicyTunTargetFactory("singbox") {

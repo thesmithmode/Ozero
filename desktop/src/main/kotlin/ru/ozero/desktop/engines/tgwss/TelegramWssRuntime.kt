@@ -1,6 +1,8 @@
 package ru.ozero.desktop.engines.tgwss
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -259,7 +261,10 @@ internal class TelegramWssRuntime internal constructor(
         }
     }
 
-    private class WarpEgress(private val warp: DesktopWarpConnection) : Egress {
+    internal class WarpEgress(
+        private val warp: DesktopWarpConnection,
+        private val watchDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    ) : Egress {
         override fun start(profile: DesktopWarpProfile, name: String, consent: Boolean, ipv6: Boolean): LeaseResult =
             when (warp.connectEgressOnly(profile, name, consent, ipv6).join()) {
                 DesktopWarpConnection.StartupAttemptResult.Active -> LeaseResult.ACTIVE
@@ -277,8 +282,9 @@ internal class TelegramWssRuntime internal constructor(
         override fun close() = warp.closeEgressSession()
 
         override fun watchLoss(onLoss: () -> Unit): AutoCloseable {
-            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            scope.launch {
+            val scope = CoroutineScope(SupervisorJob() + watchDispatcher)
+            // Inspect StateFlow's current lease before startProxy can publish ACTIVE.
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 warp.observedState.collect { snapshot ->
                     val activeStates = setOf(
                         DesktopWarpConnection.State.ACTIVE_UNVERIFIED,

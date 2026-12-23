@@ -7,9 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -18,27 +16,21 @@ import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import ru.ozero.enginescore.settings.ByeDpiUiSettings
-import ru.ozero.enginescore.settings.SettingsModel
-import ru.ozero.enginescore.settings.SettingsRepository
 import ru.ozero.enginescore.settings.SplitTunnelMode
 import ru.ozero.enginescore.EngineId
 import ru.ozero.commonvpn.TunnelController
-import ru.ozero.corestorage.dao.AppSplitRuleDao
 import ru.ozero.corestorage.entity.AppSplitRule
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertIs
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SplitTunnelViewModelTest {
 
     private val dispatcher = StandardTestDispatcher()
-    private lateinit var apps: FakeAppListProvider
-    private lateinit var dao: FakeAppSplitRuleDao
-    private lateinit var settings: FakeSettingsRepository
+    private lateinit var apps: SplitTunnelTestApps
+    private lateinit var dao: SplitTunnelTestRuleDao
+    private lateinit var settings: SplitTunnelTestSettings
     private lateinit var tunnelController: TunnelController
     private lateinit var viewModel: SplitTunnelViewModel
 
@@ -51,9 +43,9 @@ class SplitTunnelViewModelTest {
     @BeforeEach
     fun setUp() {
         Dispatchers.setMain(dispatcher)
-        apps = FakeAppListProvider(sample)
-        dao = FakeAppSplitRuleDao()
-        settings = FakeSettingsRepository()
+        apps = SplitTunnelTestApps(sample)
+        dao = SplitTunnelTestRuleDao()
+        settings = SplitTunnelTestSettings()
         tunnelController = TunnelController()
         viewModel = SplitTunnelViewModel(apps, dao, settings, tunnelController)
     }
@@ -108,66 +100,6 @@ class SplitTunnelViewModelTest {
         val state = viewModel.uiState.value as SplitTunnelUiState.Content
         assertTrue(state.apps.first { it.packageName == "com.user.foo" }.included)
         assertTrue(state.apps.none { it.packageName == "com.user.bar" && it.included })
-    }
-
-    @Test
-    fun `routing changes persist DNS and reset to the engine default`() = runTest {
-        advanceUntilIdle()
-        val policy = ru.ozero.shared.routingui.RoutingConfig(
-            dnsProvider = ru.ozero.shared.routingui.DnsProvider.QUAD9,
-        )
-        viewModel.onRoutingConfigChange(policy)
-        advanceUntilIdle()
-        assertEquals(policy, viewModel.routingPolicy.value.config)
-        assertFalse(viewModel.routingPolicy.value.saving)
-        assertTrue(settings.routingJson != null)
-
-        viewModel.resetRoutingPolicy()
-        advanceUntilIdle()
-        assertNull(settings.routingJson)
-        assertEquals(ru.ozero.shared.routingui.RoutingConfig(), viewModel.routingPolicy.value.config)
-    }
-
-    @Test
-    fun `routing write failure keeps previous policy and permits retry`() = runTest {
-        advanceUntilIdle()
-        val before = viewModel.routingPolicy.value.config
-        val policy = ru.ozero.shared.routingui.RoutingConfig(
-            dnsProvider = ru.ozero.shared.routingui.DnsProvider.GOOGLE,
-        )
-        settings.failRoutingWrite = true
-        viewModel.onRoutingConfigChange(policy)
-        advanceUntilIdle()
-        assertEquals(before, viewModel.routingPolicy.value.config)
-        assertFalse(viewModel.routingPolicy.value.saving)
-        assertTrue(viewModel.routingPolicy.value.error != null)
-        val firstAttempt = viewModel.routingPolicy.value.writeAttempt
-        val firstError = viewModel.routingPolicy.value.error
-        viewModel.onRoutingConfigChange(policy)
-        advanceUntilIdle()
-        assertEquals(firstAttempt + 1, viewModel.routingPolicy.value.writeAttempt)
-        assertEquals(firstError, viewModel.routingPolicy.value.error)
-        assertEquals(before, viewModel.routingPolicy.value.config)
-
-        settings.failRoutingWrite = false
-        viewModel.onRoutingConfigChange(policy)
-        advanceUntilIdle()
-        assertEquals(policy, viewModel.routingPolicy.value.config)
-        assertEquals(firstAttempt + 2, viewModel.routingPolicy.value.writeAttempt)
-    }
-
-    @Test
-    fun `routing changes are rejected while the tunnel is active`() = runTest {
-        advanceUntilIdle()
-        tunnelController.onProbing(EngineId.BYEDPI)
-        tunnelController.onConnecting(EngineId.BYEDPI)
-        tunnelController.onEngineStarted(EngineId.BYEDPI, socksPort = 1080)
-        viewModel.onRoutingConfigChange(
-            ru.ozero.shared.routingui.RoutingConfig(dnsProvider = ru.ozero.shared.routingui.DnsProvider.GOOGLE),
-        )
-        advanceUntilIdle()
-        assertNull(settings.routingJson)
-        assertTrue(viewModel.routingPolicy.value.error != null)
     }
 
     @Test
@@ -637,19 +569,6 @@ class SplitTunnelViewModelTest {
         assertEquals(listOf("com.user.fresh"), afterStale.apps.map { it.packageName })
     }
 
-    private class FakeAppListProvider(apps: List<InstalledApp>) : AppListProvider {
-        private val events = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
-        private var currentApps = apps
-        var refreshCalls = 0
-        override val packageChanges: Flow<Unit> = events.asSharedFlow()
-        override suspend fun loadApps(): List<InstalledApp> = currentApps
-        override suspend fun refreshApps(): List<InstalledApp> {
-            refreshCalls += 1
-            return currentApps
-        }
-        override suspend fun loadIcon(packageName: String): androidx.compose.ui.graphics.ImageBitmap? = null
-    }
-
     private class GatedAppListProvider : AppListProvider {
         private val signal = CompletableDeferred<List<InstalledApp>>()
         override val packageChanges: Flow<Unit> = MutableSharedFlow<Unit>()
@@ -727,69 +646,5 @@ class SplitTunnelViewModelTest {
         fun completeRefresh(index: Int, apps: List<InstalledApp>) {
             refreshSignals[index].complete(apps)
         }
-    }
-
-    private class FakeAppSplitRuleDao : AppSplitRuleDao {
-        val flow = MutableStateFlow<List<AppSplitRule>>(emptyList())
-        val upserts = mutableListOf<AppSplitRule>()
-        val deletes = mutableListOf<String>()
-
-        fun emit(rules: List<AppSplitRule>) {
-            flow.value = rules
-        }
-
-        override suspend fun upsert(rule: AppSplitRule) {
-            upserts += rule
-            flow.value = flow.value.filterNot { it.packageName == rule.packageName } + rule
-        }
-
-        override fun observeAll(): Flow<List<AppSplitRule>> = flow.asStateFlow()
-
-        override suspend fun delete(packageName: String) {
-            deletes += packageName
-            flow.value = flow.value.filterNot { it.packageName == packageName }
-        }
-
-        override suspend fun deleteAll() {
-            flow.value = emptyList()
-        }
-    }
-
-    private class FakeSettingsRepository : SettingsRepository {
-        val modeUpdates = mutableListOf<SplitTunnelMode>()
-        var failRoutingWrite = false
-        val routingJson: String? get() = state.value.routingConfigJson
-        private val state = MutableStateFlow(SettingsModel.DEFAULT)
-        override val settings: Flow<SettingsModel> = state.asStateFlow()
-
-        override suspend fun setSplitMode(mode: SplitTunnelMode) {
-            modeUpdates += mode
-            state.value = state.value.copy(splitMode = mode)
-        }
-
-        override suspend fun setRoutingConfigJson(json: String?) {
-            if (failRoutingWrite) throw IllegalStateException("write failed")
-            state.value = state.value.copy(routingConfigJson = json)
-        }
-
-        override suspend fun setIpv6Enabled(enabled: Boolean) = Unit
-
-        override suspend fun setAutoStart(enabled: Boolean) = Unit
-
-        override suspend fun setManualEngine(engine: EngineId?) = Unit
-        override suspend fun setUrnetworkEnabled(enabled: Boolean) = Unit
-        override suspend fun setUrnetworkJwt(jwt: String?) = Unit
-        override suspend fun setUrnetworkCountryCode(code: String?) = Unit
-        override suspend fun setByedpiWinningArgs(args: String?) = Unit
-        override suspend fun setByedpiDefaultAccepted(accepted: Boolean) = Unit
-        override suspend fun setByedpiUseUiMode(enabled: Boolean) = Unit
-        override suspend fun setByedpiUiSettings(settings: ByeDpiUiSettings) = Unit
-        override suspend fun setCustomDnsServers(servers: List<String>) = Unit
-        override suspend fun setHostsMode(mode: ru.ozero.enginescore.settings.HostsMode) = Unit
-        override suspend fun setHosts(hosts: List<String>) = Unit
-        override suspend fun setUiLocaleTag(tag: String?) = Unit
-        override suspend fun setAppMode(mode: ru.ozero.enginescore.settings.AppMode) = Unit
-        override suspend fun setKillswitchEnabled(enabled: Boolean) = Unit
-        override suspend fun setAlwaysOnBannerDismissed(dismissed: Boolean) = Unit
     }
 }

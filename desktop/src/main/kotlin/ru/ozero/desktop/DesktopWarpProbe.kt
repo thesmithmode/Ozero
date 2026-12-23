@@ -1,7 +1,9 @@
 package ru.ozero.desktop
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.remember
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -12,16 +14,28 @@ import ru.ozero.desktop.engines.warp.DesktopWarpSupport
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopUserPreferences
 
+internal data class DesktopWarpProbe(
+    val platform: DesktopWarpPlatform,
+    val inspect: () -> DesktopWarpRuntimeSupport,
+)
+
+internal val LocalDesktopWarpProbe = staticCompositionLocalOf {
+    DesktopWarpProbe(DesktopWarpSupport.currentPlatform(), DesktopWarpSupport::current)
+}
+
 @Composable
 internal fun rememberDesktopWarpRuntimeSupport(
-    platform: DesktopWarpPlatform = remember { DesktopWarpSupport.currentPlatform() },
-    probe: () -> DesktopWarpRuntimeSupport = DesktopWarpSupport::current,
+    platform: DesktopWarpPlatform = LocalDesktopWarpProbe.current.platform,
+    retryGeneration: Int = 0,
+    probe: () -> DesktopWarpRuntimeSupport = LocalDesktopWarpProbe.current.inspect,
 ): DesktopWarpRuntimeSupport {
-    if (platform != DesktopWarpPlatform.WINDOWS_X64) return remember { probe() }
+    if (platform != DesktopWarpPlatform.WINDOWS_X64 && retryGeneration == 0) {
+        return remember(platform) { probe() }
+    }
 
     // The Windows broker can spend several seconds waiting for the named pipe.
     // Keep the result at the app root so switching screens never repeats the wait.
-    val pending = remember {
+    val pending = remember(platform) {
         DesktopWarpRuntimeSupport(
             state = DesktopWarpRuntimeState.CHECKING,
             platform = platform,
@@ -29,9 +43,11 @@ internal fun rememberDesktopWarpRuntimeSupport(
             connectionUnavailableReason = "Проверяем доступность службы WARP…",
         )
     }
-    return produceState(pending) {
-        value = withContext(Dispatchers.IO) { probe() }
-    }.value
+    return key(platform, retryGeneration) {
+        produceState(pending) {
+            value = withContext(Dispatchers.IO) { probe() }
+        }.value
+    }
 }
 
 internal fun DesktopUserPreferences.awaitingWarpSupport(support: DesktopWarpRuntimeSupport): Boolean =

@@ -68,7 +68,7 @@ class DesktopAppBackupFailureTest {
                     .performSemanticsAction(SemanticsActions.OnClick)
                 settle()
 
-                val exportButton = onNodeWithText("Экспортировать настройки в зашифрованную копию")
+                val exportButton = onNodeWithText("Экспортировать настройки")
                 scrollToEnd(settingsScroll)
                 exportButton.assertIsDisplayed()
                 exportButton.performClick()

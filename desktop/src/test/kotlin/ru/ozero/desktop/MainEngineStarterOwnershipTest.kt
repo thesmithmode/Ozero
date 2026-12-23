@@ -3,6 +3,7 @@ package ru.ozero.desktop
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import javax.swing.SwingUtilities
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -165,7 +166,8 @@ internal class MainEngineStarterOwnershipTest : MainOrchestrationFixture() {
                 assertNull(state.policyRuntime.currentPolicySession)
                 assertFalse(connection.snapshot().cleanupPending)
                 assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
-                assertEquals(connection.snapshot(), state.urNetworkSnapshot)
+                // Completion schedules UI publication; observe the UI only after its prior events.
+                SwingUtilities.invokeAndWait { assertEquals(connection.snapshot(), state.urNetworkSnapshot) }
             }
         }
         val linux = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)

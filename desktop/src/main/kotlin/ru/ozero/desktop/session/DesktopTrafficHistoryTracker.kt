@@ -42,9 +42,19 @@ internal class DesktopTrafficHistoryTracker(
     private val checkpointMillis: Long = CHECKPOINT_MS,
 ) {
     private var liveTraffic = DesktopLiveTraffic.EMPTY
-    private var warpSessionId: String? = null
-    private var warpStartAttempted = false
-    private var lastCheckpointAt = 0L
+    private class WarpRun(val startedAt: Long) {
+        var id: String? = null
+        var lastCheckpointAt: Long = startedAt
+        var checkpointFailedAt: Long? = null
+        var counters: Pair<Long, Long>? = null
+        var checkpointedCounters: Pair<Long, Long>? = null
+    }
+
+    private data class WarpFinish(val id: String, val endedAt: Long, val failed: Boolean)
+
+    private var warpRun: WarpRun? = null
+    private var pendingWarpFinish: WarpFinish? = null
+    private var lastWarpWriteFailure: Long? = null
     private var liveTrafficSource: String? = null
     private var linuxSessionSequence = 0L
     private var activeLinuxSessionId: Long? = null
@@ -54,7 +64,6 @@ internal class DesktopTrafficHistoryTracker(
 
     fun observe(snapshots: DesktopEngineSnapshots, now: Long): DesktopTrafficHistoryUpdate {
         errorChanged = false
-        error = null
         val before = liveTraffic
         val proxy = snapshots.proxy
         val policy = gate.observe(
@@ -128,47 +137,98 @@ internal class DesktopTrafficHistoryTracker(
             liveTraffic = liveTraffic.takeIf { it !== before },
             sessions = sessions ?: warpSessions,
             errorChanged = errorChanged,
-            error = error,
+            error = error.takeIf { errorChanged },
         ).also { warpSessions = null }
     }
 
     private fun recordWarp(warp: DesktopWarpConnection.Snapshot, active: Boolean, open: Boolean, now: Long) {
-        if (active && warpSessionId == null && !warpStartAttempted) {
-            warpStartAttempted = true
-            runCatching { store.startSession("WARP", now) }
-                .onSuccess {
-                    warpSessionId = it
-                    lastCheckpointAt = now
-                    clearError()
-                }
-                .onFailure { fail("Не удалось сохранить WARP-сессию в истории статистики.") }
+        if (active && warpRun == null) warpRun = WarpRun(now)
+        val run = warpRun
+        val sample = run != null && open && rememberWarpCounters(run, warp)
+        val failed = warp.state == DesktopWarpConnection.State.FAILED
+        if (run != null && (failed || warp.state == DesktopWarpConnection.State.STOPPED)) {
+            // Detach on the observed boundary, even if the file is still unwritable.
+            run.id?.let { pendingWarpFinish = WarpFinish(it, now, failed) }
+            warpRun = null
+            if (pendingWarpFinish == null) lastWarpWriteFailure = null
         }
-        val id = warpSessionId
-        val received = warp.receivedBytes
-        val sent = warp.sentBytes
-        val stopped = warp.state == DesktopWarpConnection.State.STOPPED ||
-            warp.state == DesktopWarpConnection.State.FAILED
-        val counters = if (received != null && sent != null) received to sent else null
-        if (id != null && open && counters != null) {
-            val checkpoint = now - lastCheckpointAt >= checkpointMillis
-            runCatching {
-                store.updateTraffic(id, counters.first, counters.second, persistNow = false)
-                if (checkpoint) store.checkpoint()
-            }.onSuccess { if (checkpoint) lastCheckpointAt = now }
-                .onFailure { fail("Не удалось сохранить счётчики WARP в истории статистики.") }
-        } else if (id != null && stopped) {
-            runCatching {
-                store.finishSession(id = id, endedAt = now, failed = warp.state == DesktopWarpConnection.State.FAILED)
-                store.load()
-            }.onSuccess {
-                warpSessions = it
-                clearError()
-                warpSessionId = null
-            }
-                .onFailure { fail("Не удалось завершить WARP-сессию в истории статистики.") }
-        }
-        if (!active && warpSessionId == null && stopped) warpStartAttempted = false
+        if (inWarpWriteCooldown(lastWarpWriteFailure, now)) return
+        // Only one durable session can await finalization. Never feed it the next run's samples.
+        val finish = pendingWarpFinish
+        if (finish != null && !finishWarp(finish, now)) return
+        val current = warpRun ?: return
+        if (!open) return
+        val newlyOpened = current.id == null
+        val id = current.id ?: startWarp(current, now) ?: return
+        writeWarpCounters(current, id, now, sample || newlyOpened)
     }
+
+    private fun writeWarpCounters(current: WarpRun, id: String, now: Long, hasSample: Boolean) {
+        val counters = current.counters ?: return
+        val previousFailure = current.checkpointFailedAt
+        val checkpoint = if (previousFailure != null) {
+            !inWarpWriteCooldown(previousFailure, now)
+        } else {
+            now - current.lastCheckpointAt >= checkpointMillis
+        }
+        // The next poll may have no sample. Flush the last complete pair when due, not once per idle interval.
+        if (counters == current.checkpointedCounters || (!hasSample && !checkpoint)) return
+        runCatching {
+            store.updateTraffic(id, counters.first, counters.second, persistNow = false)
+            if (checkpoint) store.checkpoint()
+        }.onSuccess {
+            if (checkpoint) {
+                current.lastCheckpointAt = now
+                current.checkpointedCounters = counters
+                current.checkpointFailedAt = null
+                if (previousFailure != null && error == WARP_COUNTERS_ERROR) clearError()
+            }
+        }.onFailure {
+            if (checkpoint) current.checkpointFailedAt = now
+            fail(WARP_COUNTERS_ERROR)
+        }
+    }
+
+    private fun inWarpWriteCooldown(lastFailure: Long?, now: Long): Boolean =
+        lastFailure != null && now - lastFailure in 0L until WARP_RETRY_MS
+
+    private fun rememberWarpCounters(run: WarpRun, warp: DesktopWarpConnection.Snapshot): Boolean {
+        val received = warp.receivedBytes ?: return false
+        val sent = warp.sentBytes ?: return false
+        if (received < 0 || sent < 0) {
+            fail(WARP_COUNTERS_ERROR)
+            return false
+        }
+        val previous = run.counters
+        run.counters = maxOf(previous?.first ?: 0L, received) to maxOf(previous?.second ?: 0L, sent)
+        return true
+    }
+
+    private fun startWarp(run: WarpRun, now: Long): String? =
+        runCatching { store.startSession("WARP", run.startedAt) }
+            .onSuccess {
+                run.id = it
+                run.lastCheckpointAt = now
+                lastWarpWriteFailure = null
+                clearError()
+            }.onFailure {
+                lastWarpWriteFailure = now
+                fail("Не удалось сохранить WARP-сессию в истории статистики.")
+            }.getOrNull()
+
+    private fun finishWarp(finish: WarpFinish, now: Long): Boolean =
+        runCatching {
+            store.finishSession(finish.id, endedAt = finish.endedAt, failed = finish.failed)
+            store.load()
+        }.onSuccess {
+            warpSessions = it
+            pendingWarpFinish = null
+            lastWarpWriteFailure = null
+            clearError()
+        }.onFailure {
+            lastWarpWriteFailure = now
+            fail("Не удалось завершить WARP-сессию в истории статистики.")
+        }.isSuccess
 
     private fun observations(
         snapshots: DesktopEngineSnapshots,
@@ -215,6 +275,8 @@ internal class DesktopTrafficHistoryTracker(
 
     private companion object {
         const val CHECKPOINT_MS = 15_000L
+        const val WARP_COUNTERS_ERROR = "Не удалось сохранить счётчики WARP в истории статистики."
+        const val WARP_RETRY_MS = 2_000L
     }
 }
 

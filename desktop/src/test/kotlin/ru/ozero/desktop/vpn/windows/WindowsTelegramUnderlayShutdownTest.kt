@@ -2,6 +2,8 @@ package ru.ozero.desktop.vpn.windows
 
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.nio.file.AccessDeniedException
+import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
@@ -28,7 +30,7 @@ class WindowsTelegramUnderlayShutdownTest {
         for (waits in 1..3) {
             val helper = Helper(exitOnWait = waits)
             val runtime = Files.createDirectory(temp.resolve("runtime-$waits"))
-            Files.writeString(runtime.resolve("helper"), "fixture")
+            Files.writeString(runtime.resolve("ozero-tgwss-underlay.exe"), "fixture")
             val session = session(helper, runtime)
             session.initialize()
             session.close()
@@ -39,15 +41,73 @@ class WindowsTelegramUnderlayShutdownTest {
     }
 
     @Test
+    fun `runtime deletion failure stays retryable without signalling the helper again`() {
+        val helper = Helper()
+        val runtime = Files.createDirectory(temp.resolve("runtime"))
+        val binary = Files.createFile(runtime.resolve("ozero-tgwss-underlay.exe"))
+        var deletions = 0
+        val session = WindowsTelegramUnderlayRelay.Session(helper, runtime, 12, removeRuntime = {
+            assertEquals(runtime, it)
+            assertFalse(helper.isAlive)
+            deletions++
+            if (deletions <= 2) throw AccessDeniedException(binary.toString())
+            Files.delete(binary)
+            Files.delete(runtime)
+        }) { error("unexpected permit") }
+        session.initialize()
+        val first = assertThrows(IOException::class.java) { session.close() }
+        assertTrue(first.cause is AccessDeniedException)
+        assertThrows(AccessDeniedException::class.java) { session.close() }
+        assertTrue(Files.exists(binary))
+        session.close()
+        assertFalse(Files.exists(runtime))
+        session.close()
+        assertEquals(3, deletions)
+        assertEquals(listOf("wait:5"), helper.events)
+    }
+
+    @Test
+    fun `foreign file remains and a retired path is not visited again`() {
+        val runtime = Files.createDirectory(temp.resolve("runtime"))
+        val binary = Files.createFile(runtime.resolve("ozero-tgwss-underlay.exe"))
+        val foreign = Files.createFile(runtime.resolve("keep"))
+        val session = session(Helper(), runtime)
+        session.initialize()
+        val error = assertThrows(IOException::class.java) { session.close() }
+        assertTrue(error.cause is DirectoryNotEmptyException)
+        assertFalse(Files.exists(binary))
+        assertTrue(Files.exists(foreign))
+        Files.createFile(binary) // A new file at an already-retired helper path is not ours.
+        Files.delete(foreign)
+        assertThrows(DirectoryNotEmptyException::class.java) { session.close() }
+        assertTrue(Files.exists(binary))
+        Files.delete(binary)
+        session.close()
+        assertFalse(Files.exists(runtime))
+        Files.createDirectory(runtime)
+        session.close()
+        assertTrue(Files.isDirectory(runtime))
+    }
+
+    @Test
     fun `helper still alive after forced termination reports timeout without requesting an exit code`() {
         val helper = Helper(exitOnWait = 4)
-        val session = session(helper)
+        val runtime = Files.createDirectory(temp.resolve("runtime"))
+        val binary = Files.createFile(runtime.resolve("ozero-tgwss-underlay.exe"))
+        val session = session(helper, runtime)
         session.initialize()
         val failure = assertThrows(IOException::class.java) { session.close() }
         assertEquals("Windows TGWSS underlay helper did not exit after forced termination", failure.cause?.message)
-        assertEquals(listOf("wait:5", "destroy", "wait:2", "force", "wait:2", "force"), helper.events)
+        val firstAttempt = listOf("wait:5", "destroy", "wait:2", "force", "wait:2", "force")
+        assertEquals(firstAttempt, helper.events)
         assertTrue(helper.isAlive)
-        assertFalse(Files.exists(temp.resolve("runtime")))
+        assertTrue(Files.isRegularFile(binary))
+
+        session.close()
+        assertFalse(helper.isAlive)
+        assertFalse(Files.exists(runtime))
+        session.close()
+        assertEquals(firstAttempt + "wait:5", helper.events)
     }
 
     @Test

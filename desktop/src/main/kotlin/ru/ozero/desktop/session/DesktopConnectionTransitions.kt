@@ -34,7 +34,7 @@ internal fun desktopConnectionTransition(
     val singboxError = (next.singbox.errorMessage ?: PROXY_FAILED).takeIf {
         singbox != null && next.singbox.diagnosticFailure != null
     }
-    val proxyFailed = next.proxy.state == DesktopVpnController.State.FAILED || next.proxy.diagnosticFailure != null
+    val proxyFailed = next.proxy.state == DesktopVpnController.State.FAILED || proxy?.failure != null
     val proxyError = (next.proxy.errorMessage ?: PROXY_FAILED).takeIf { proxy != null && proxyFailed }
     return DesktopConnectionTransition(events, proxyError ?: singboxError)
 }
@@ -122,11 +122,17 @@ private fun proxyEvent(previous: DesktopEngineSnapshots, next: DesktopEngineSnap
     ) {
         return null
     }
+    val stopping = value.state == DesktopVpnController.State.STOPPING ||
+        value.state == DesktopVpnController.State.STOPPED
+    // The runtime retains its last exception for diagnostics even after a successful cleanup retry.
+    val currentFailure = value.diagnosticFailure.takeUnless {
+        stopping && value.errorMessage == null && it === old.diagnosticFailure
+    }
     return event(
-        value.engineId ?: "Proxy engine",
+        value.engineId ?: value.diagnosticEngineId ?: old.engineId ?: "Proxy engine",
         value.state == DesktopVpnController.State.FAILED,
         value.errorMessage,
-        value.diagnosticFailure,
+        currentFailure,
         "Engine startup failed",
         value.errorMessage ?: value.state.name,
     )

@@ -8,12 +8,47 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.vpn.routing.WindowsDnsLease
+import ru.ozero.desktop.vpn.routing.WindowsDnsOwner
 import ru.ozero.desktop.vpn.routing.WindowsDnsBackend
 import ru.ozero.desktop.vpn.routing.WindowsDnsSnapshot
 
 class WindowsNetworkServiceJournalDnsRetryLifecycleTest {
     @TempDir
     lateinit var temp: Path
+
+    @Test
+    fun `identical effective addresses restore automatic or static assignment after close or restart`() {
+        val originalAddress = listOf("192.0.2.53")
+        val renewed = listOf("192.0.2.54")
+        for (automatic in listOf(false, true)) {
+            for (restart in listOf(false, true)) {
+                val directory = Files.createDirectory(temp.resolve("$automatic-$restart"))
+                val original = WindowsDnsSnapshot(originalAddress, emptyList(), ipv4Automatic = automatic)
+                var actual = original
+                val backend = object : WindowsDnsBackend {
+                    override fun owner(interfaceIndex: Int, expectedName: String) =
+                        WindowsDnsOwner(interfaceIndex, "00000000-0000-0000-0000-000000000001", expectedName)
+                    override fun snapshot(interfaceIndex: Int) = actual
+                    override fun set(interfaceIndex: Int, ipv4: List<String>, ipv6: List<String>) {
+                        actual = if (ipv4.isEmpty()) {
+                            WindowsDnsSnapshot(renewed, ipv6, ipv4Automatic = true)
+                        } else {
+                            WindowsDnsSnapshot(ipv4, ipv6)
+                        }
+                    }
+                }
+                val lease = WindowsDnsLease.install(
+                    17, originalAddress, backend, WindowsNetworkServiceJournal(directory), "ozeroTest",
+                )
+                assertFalse(actual.ipv4Automatic)
+                if (restart) WindowsNetworkServiceJournal(directory).recover(backend) else lease.close()
+                assertEquals(automatic, actual.ipv4Automatic)
+                assertEquals(if (automatic) renewed else originalAddress, actual.ipv4)
+                assertFalse(Files.exists(directory.resolve("dns-recovery.bin")))
+            }
+        }
+    }
 
     @Test
     fun `DNS recovery retains exact snapshot after failed confirmation and replays it after service restart`() {

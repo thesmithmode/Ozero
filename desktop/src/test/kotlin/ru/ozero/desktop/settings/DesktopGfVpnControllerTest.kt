@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.gfvpn.GfVpnBackendSource
+import ru.ozero.desktop.engines.gfvpn.GfVpnCachedLink
 import ru.ozero.desktop.engines.gfvpn.GfVpnLatencyProbe
 import ru.ozero.desktop.engines.gfvpn.GfVpnSubscriptionSource
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Catalog
@@ -37,11 +38,18 @@ class DesktopGfVpnControllerTest {
         store: DesktopGfVpnSettingsStore = DesktopGfVpnSettingsStore(dir.resolve("gfvpn.json")),
         subscription: String? = fast,
         os: String = "Linux",
+        onFetch: (String) -> Unit = {},
     ) = DesktopGfVpnController(
         store = store,
         catalog = GfVpnV2Catalog(
-            GfVpnSubscriptionSource { _, _ -> subscription ?: throw IOException("offline") },
-            GfVpnBackendSource { _, _ -> "[]" },
+            GfVpnSubscriptionSource { uri, _ ->
+                onFetch(uri.toString())
+                subscription ?: throw IOException("offline")
+            },
+            GfVpnBackendSource { uri, _ ->
+                onFetch(uri.toString())
+                "[]"
+            },
         ),
         probe = GfVpnLatencyProbe { node ->
             when (node.host) {
@@ -86,6 +94,39 @@ class DesktopGfVpnControllerTest {
         assertEquals(7L, refreshed.lastRefreshMs)
         assertEquals(listOf("🇳🇱 Slow", "🇩🇪 Fast"), controller.nodes(refreshed).map { it.name })
         assertEquals(refreshed, controller.load().getOrThrow())
+    }
+
+    @Test
+    fun removingLastSourcePersistsNoCachedEndpointOrAutoStartPlan() {
+        val controller = controller()
+        val initial = GfVpnV2Settings(subscriptionUrls = listOf("https://sub.example/a"))
+        val cached = controller.refresh(initial).getOrThrow().first
+        assertEquals(listOf("fast.example"), controller.nodes(cached).map { it.host })
+        controller.save(cached.withEditedSources("", emptyList(), "", "")).getOrThrow()
+        val reloaded = controller.load().getOrThrow()
+        assertTrue(controller.nodes(reloaded).isEmpty())
+        assertEquals(
+            DesktopGfVpnController.MISSING_NODES_MESSAGE,
+            controller.prepareStart(reloaded).exceptionOrNull()?.message,
+        )
+    }
+
+    @Test
+    fun backendCacheBelongsToTheSameSourceAndCredentialsOnly() {
+        val backend = "https://api.example/config"
+        val url = "https://sub.example/a"
+        val subscribed = GfVpnCachedLink(slow, GfVpnV2Catalog.SUBSCRIPTION + url)
+        val fetched = GfVpnCachedLink(fast, GfVpnV2Catalog.BACKEND)
+        val initial = GfVpnV2Settings(
+            subscriptionUrls = listOf(url), backendSpec = backend, backendApiKey = "old",
+            cachedLinks = listOf(subscribed, fetched),
+        )
+        assertEquals(initial.cachedLinks, initial.withEditedSources(down, listOf(url), backend, "old").cachedLinks)
+        for ((spec, key) in listOf(backend to "new", "https://other.example" to "old", "" to "old")) {
+            val edited = initial.withEditedSources("", listOf(url), spec, key)
+            assertEquals(listOf(subscribed), edited.cachedLinks)
+            assertEquals(listOf("slow.example"), controller().nodes(edited).map { it.host })
+        }
     }
 
     @Test
@@ -175,6 +216,63 @@ class DesktopGfVpnControllerTest {
             assertEquals(1, JSONObject(plan.configJson).getJSONArray("links").length())
         }
         assertEquals(GfVpnV2Settings(), controller.load().getOrThrow())
+    }
+
+    @Test
+    fun selectedManualNodeStartsWithoutReadingUnrelatedSources() {
+        val requests = mutableListOf<String>()
+        val controller = controller(onFetch = { requests += it })
+        val settings = GfVpnV2Settings(
+            manualLinks = slow,
+            subscriptionUrls = listOf("https://sub.example/new"),
+            backendSpec = "https://backend.example/config",
+        )
+        val selected = settings.copy(selection = controller.nodes(settings).single().key)
+        assertTrue(controller.validateStart(selected).isSuccess)
+        val plan = controller.prepareStart(selected).getOrThrow()
+        assertEquals(listOf("192.0.2.2", "2001:db8::2"), plan.upstreamHosts)
+        assertTrue(requests.isEmpty(), requests.toString())
+    }
+
+    @Test
+    fun unknownKeyAndGroupSelectionsStillLoadAnUncachedSubscriptionEvenWithManualNodes() {
+        val requests = mutableListOf<String>()
+        val controller = controller(onFetch = { requests += it })
+        val subscription = "https://sub.example/new"
+        val settings = GfVpnV2Settings(manualLinks = slow, subscriptionUrls = listOf(subscription))
+        val fastKey = controller.nodes(GfVpnV2Settings(manualLinks = fast)).single().key
+        val fastHosts = setOf("192.0.2.1", "2001:db8::1")
+        val slowHosts = setOf("192.0.2.2", "2001:db8::2")
+        val cases = mapOf(fastKey to fastHosts, "auto" to (fastHosts + slowHosts), "country:NL" to slowHosts)
+        for ((selection, expected) in cases) {
+            requests.clear()
+            val plan = controller.prepareStart(settings.copy(selection = selection)).getOrThrow()
+            assertEquals(listOf(subscription), requests, selection)
+            assertEquals(expected, plan.upstreamHosts.toSet(), selection)
+        }
+    }
+
+    @Test
+    fun cachedKeyFromRemovedSourceCannotBypassRefresh() {
+        val requests = mutableListOf<String>()
+        val controller = controller(subscription = slow, onFetch = { requests += it })
+        val subscription = "https://sub.example/new"
+        val settings = GfVpnV2Settings(
+            subscriptionUrls = listOf(subscription),
+            cachedLinks = listOf(GfVpnCachedLink(fast, "sub:https://sub.example/old")),
+        )
+        val selected = settings.copy(selection = controller.nodes(settings).single().key)
+        assertTrue(controller.prepareStart(selected).isFailure)
+        assertEquals(listOf(subscription), requests)
+    }
+
+    @Test
+    fun unsupportedPlatformDoesNotReadSources() {
+        val requests = mutableListOf<String>()
+        val controller = controller(os = "Windows 11", onFetch = { requests += it })
+        val settings = GfVpnV2Settings(subscriptionUrls = listOf("https://sub.example/new"))
+        assertEquals(GfVpnV2Runtime.UNSUPPORTED_MESSAGE, controller.prepareStart(settings).exceptionOrNull()?.message)
+        assertTrue(requests.isEmpty(), requests.toString())
     }
 
     @Test

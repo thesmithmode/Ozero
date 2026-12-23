@@ -180,7 +180,9 @@ class WindowsHevJobProcessNativeMatrixTest {
 
         assertEquals(1, native.terminateJobCalls)
         assertEquals(1, native.closeCount(JOB_HANDLE))
-        assertTrue(native.closeCount(READ_HANDLE) >= 1)
+        assertEquals(1, native.closeCount(READ_HANDLE))
+        process.close()
+        assertEquals(1, native.closeCount(READ_HANDLE))
         assertEquals(1, native.closeCount(THREAD_HANDLE))
         assertEquals(1, native.closeCount(PROCESS_HANDLE))
     }

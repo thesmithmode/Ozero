@@ -1,5 +1,6 @@
 package ru.ozero.desktop.session
 
+import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -183,7 +184,7 @@ class DesktopTrafficHistoryTrackerTest {
     }
 
     @Test
-    fun `WARP makes a new history attempt only after the failed startup session ends`() {
+    fun `an unrecorded WARP run ending during cooldown does not delay the next connection`() {
         val path = Files.createDirectory(directory.resolve("traffic.json"))
         val tracker = tracker(linuxHost = false)
         val active = DesktopWarpConnection.State.VERIFIED
@@ -199,6 +200,61 @@ class DesktopTrafficHistoryTrackerTest {
         assertEquals(4_000L, saved.startedAt)
         assertEquals(50L, saved.rxBytes)
         assertEquals(25L, saved.txBytes)
+    }
+
+    @Test
+    fun `transient WARP start failures are throttled and recover the same run without duplicate history`() {
+        val path = Files.createDirectory(directory.resolve("traffic.json"))
+        val tracker = tracker(linuxHost = false)
+        val active = DesktopWarpConnection.State.VERIFIED
+        assertNotNull(tracker.observe(warp(active, 100, 50), 1_000).error)
+        assertFalse(tracker.observe(warp(active, 300, 80), 1_250).errorChanged)
+        assertNotNull(tracker.observe(warp(active, 400, 90), 3_000).error)
+
+        Files.delete(path)
+        tracker.observe(warp(active, 500, null), 4_999)
+        assertTrue(Files.notExists(path))
+        val retry = tracker.observe(warp(active), 5_000)
+        assertTrue(retry.errorChanged)
+        assertNull(retry.error)
+        assertEquals(1, store.load().size)
+        tracker.observe(warp(active, 200, 60), 5_250)
+        val saved = requireNotNull(tracker.observe(idle, 6_000).sessions).single()
+        assertEquals(1_000L, saved.startedAt)
+        assertEquals(6_000L, saved.endedAt)
+        assertEquals(400L, saved.rxBytes)
+        assertEquals(90L, saved.txBytes)
+        assertEquals(listOf(saved), DesktopTrafficStatsStore(path).load())
+    }
+
+    @Test
+    fun `reconnecting after a failed WARP finish keeps counters status and timestamps on the correct runs`() {
+        val tracker = tracker(linuxHost = false)
+        val path = directory.resolve("traffic.json")
+        val active = DesktopWarpConnection.State.VERIFIED
+        tracker.observe(warp(active, 100, 25), 1_000)
+        Files.delete(path)
+        Files.createDirectory(path)
+        assertNotNull(tracker.observe(warp(DesktopWarpConnection.State.FAILED), 2_000).error)
+        tracker.observe(idle, 2_100)
+        tracker.observe(warp(active, 700, 90), 2_250)
+        Files.delete(path)
+        tracker.observe(warp(active, 750, 100), 3_750)
+        assertTrue(Files.notExists(path))
+        tracker.observe(warp(active), 4_000)
+        val sessions = requireNotNull(tracker.observe(idle, 4_500).sessions)
+        assertEquals(2, sessions.size)
+        val (first, second) = sessions
+        assertEquals(DesktopSessionStatus.FAILED, first.status)
+        assertEquals(2_000L, first.endedAt)
+        assertEquals(100L, first.rxBytes)
+        assertEquals(25L, first.txBytes)
+        assertEquals(DesktopSessionStatus.DISCONNECTED, second.status)
+        assertEquals(2_250L, second.startedAt)
+        assertEquals(4_500L, second.endedAt)
+        assertEquals(750L, second.rxBytes)
+        assertEquals(100L, second.txBytes)
+        assertEquals(sessions, DesktopTrafficStatsStore(path).load())
     }
 
     @Test
@@ -238,11 +294,78 @@ class DesktopTrafficHistoryTrackerTest {
         assertTrue(failure.errorChanged)
         assertNotNull(failure.error)
         Files.delete(path)
-        tracker.observe(warp(active, 250, 90), 2001)
+        val coolingDown = tracker.observe(warp(active, 250, 90), 2250)
+        assertFalse(coolingDown.errorChanged)
+        assertTrue(Files.notExists(path))
+        tracker.observe(warp(active, 500, null), 3999)
+        assertTrue(Files.notExists(path))
+        val recovered = tracker.observe(warp(active), 4000)
         assertTrue(Files.isRegularFile(path))
-        tracker.observe(warp(active, 500, null), 2100)
-        val finished = requireNotNull(tracker.observe(idle, 2200).sessions).single()
+        assertTrue(recovered.errorChanged)
+        assertNull(recovered.error)
+        val finished = requireNotNull(tracker.observe(idle, 4250).sessions).single()
         assertEquals(250L, finished.rxBytes)
         assertEquals(90L, finished.txBytes)
+    }
+
+    @Test
+    fun `missing samples do not postpone a WARP checkpoint and unchanged totals need no further write`() {
+        val tracker = tracker(linuxHost = false, checkpointMillis = 1000)
+        val verified = DesktopWarpConnection.State.VERIFIED
+        val path = directory.resolve("traffic.json")
+        tracker.observe(warp(verified, 100, 50), 1000)
+        tracker.observe(warp(verified, 150, 75), 1250)
+        tracker.observe(warp(verified, 999, null), 2000)
+        val persisted = JSONObject(Files.readString(path)).getJSONArray("sessions").getJSONObject(0)
+        assertEquals(150L, persisted.getLong("rxBytes"))
+        assertEquals(75L, persisted.getLong("txBytes"))
+
+        val backup = directory.resolve("saved.json")
+        Files.move(path, backup)
+        Files.createDirectory(path)
+        assertFalse(tracker.observe(warp(verified, 150, 75), 3000).errorChanged)
+        Files.delete(path)
+        Files.move(backup, path)
+        tracker.observe(warp(verified, 200, 100), 3250)
+        assertTrue(Files.readString(path).contains("\"rxBytes\":200"))
+    }
+
+    @Test
+    fun `WARP terminal persistence does not wait for a failed periodic checkpoint cooldown`() {
+        val tracker = tracker(linuxHost = false, checkpointMillis = 1000)
+        val active = DesktopWarpConnection.State.VERIFIED
+        val path = directory.resolve("traffic.json")
+        tracker.observe(warp(active, 100, 50), 1000)
+        Files.delete(path)
+        Files.createDirectory(path)
+        assertNotNull(tracker.observe(warp(active, 200, 80), 2000).error)
+        Files.delete(path)
+        tracker.observe(warp(active, 250, 90), 2250)
+        assertTrue(Files.notExists(path))
+
+        val stopped = tracker.observe(idle, 2300)
+        val saved = DesktopTrafficStatsStore(path).load().single()
+        assertEquals(saved, requireNotNull(stopped.sessions).single())
+        assertEquals(2300L, saved.endedAt)
+        assertEquals(250L, saved.rxBytes)
+        assertEquals(90L, saved.txBytes)
+    }
+
+    @Test
+    fun `recovered WARP checkpoint does not erase an unrelated recorder error`() {
+        val tracker = tracker(linuxHost = false, checkpointMillis = 1000)
+        val active = warp(DesktopWarpConnection.State.VERIFIED, 100, 50)
+        val path = directory.resolve("traffic.json")
+        tracker.observe(active, 1000)
+        Files.delete(path)
+        Files.createDirectory(path)
+        assertNotNull(tracker.observe(active, 2000).error)
+        val simultaneous = active.copy(byeDpiState = DesktopVpnController.State.VERIFIED)
+        assertEquals("Не удалось сохранить историю desktop-сессий.", tracker.observe(simultaneous, 2250).error)
+
+        Files.delete(path)
+        val recovered = tracker.observe(active, 4000)
+        assertTrue(Files.isRegularFile(path))
+        assertFalse(recovered.errorChanged)
     }
 }

@@ -42,28 +42,30 @@ internal class DesktopConnectionMonitor(
 
     suspend fun collectSingboxState() {
         val source = singboxState ?: return
-        source.collect { update ->
-            current.update { it.copy(singbox = update.snapshot) }
+        source.collect {
+            current.update { it.copy(singbox = source.value.snapshot) }
         }
     }
 
     suspend fun collectFptnState() {
         val source = fptnState ?: return
-        source.collect { update -> current.update { it.copy(fptn = update.snapshot) } }
+        source.collect { current.update { it.copy(fptn = source.value.snapshot) } }
     }
 
     suspend fun collectWarpState() {
         val source = warpState ?: return
-        source.collect { update -> current.update { it.copy(warp = update.snapshot) } }
+        source.collect { current.update { it.copy(warp = source.value.snapshot) } }
     }
 
     suspend fun tick(): DesktopConnectionTick = tickMutex.withLock {
         val next = withContext(io) { read() }
-        val merged = current.updateAndGet { latest ->
+        // The controllers may have published while read() was running, before their observer
+        // coroutines are scheduled. Do not report the old aggregate as a fresh tick.
+        val merged = current.updateAndGet {
             next.copy(
-                singbox = if (singboxState == null) next.singbox else latest.singbox,
-                fptn = if (fptnState == null) next.fptn else latest.fptn,
-                warp = if (warpState == null) next.warp else latest.warp,
+                singbox = singboxState?.value?.snapshot ?: next.singbox,
+                fptn = fptnState?.value?.snapshot ?: next.fptn,
+                warp = warpState?.value?.snapshot ?: next.warp,
             )
         }
         val update = withContext(io) { traffic.observe(merged, clock()) }

@@ -34,13 +34,11 @@ private fun DesktopAppState.cancelHomeConnect(access: DesktopHomeAccess) {
         engineSwitch.cancelDuringCleanup() -> true
         proxyConnectionSnapshot.operationPending &&
             !proxyConnectionSnapshot.disconnecting ->
-            when (proxyConnectionSnapshot.engineId) {
-                "warp" -> cancelEngineStart(DesktopEngineOption.WARP.name)
-                "fptn" -> cancelEngineStart(DesktopEngineOption.FPTN.name)
-                "byedpi-singbox" -> policyRuntime.cancelConnect()
-                "urnetwork" -> cancelEngineStart(DesktopEngineOption.URNETWORK.name)
-                else -> cancelEngineStart(DesktopEngineOption.SINGBOX.name)
-            }
+            DesktopEngineOption.entries.firstOrNull { option ->
+                option.name.equals(proxyConnectionSnapshot.engineId, ignoreCase = true)
+            }?.let { cancelEngineStart(it.name) }
+                // A chain or unknown policy does not identify a single engine attempt.
+                ?: policyRuntime.cancelConnect()
         warpRegistrationInProgress -> cancelWarpConnect()
         warpConnectionSnapshot.operationPending -> warpConnection.cancelConnect()
         fptnSnapshot.operationPending -> fptnConnection.cancelConnect()
@@ -60,7 +58,9 @@ private fun DesktopAppState.cancelHomeConnect(access: DesktopHomeAccess) {
 internal fun DesktopAppState.disconnectHomeOther() {
     cancelHomeSwitch()
     cancelDesktopIpMetadataLookup()
-    val owner = policyRuntime.snapshot().engineId ?: proxyConnectionSnapshot.engineId
+    // The monitor may still show a previous owner after a completed rollback.
+    val policy = policyRuntime.snapshot()
+    val owner = policy.engineId
     if (owner == "fptn") {
         disconnectFptn()
     } else if (owner != null) {
@@ -83,9 +83,7 @@ internal fun DesktopAppState.disconnectHomeOther() {
         byeDpiOperationPending
     ) {
         disconnectByeDpi()
-    } else if (proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED ||
-        proxyConnectionSnapshot.operationPending
-    ) {
+    } else if (policy.state != DesktopVpnController.State.STOPPED || policy.operationPending) {
         policyRuntime.disconnect()
     } else {
         warpConnection.disconnect()
@@ -103,8 +101,17 @@ internal fun DesktopAppState.homeOtherSession(): DesktopHomeOtherSession {
             UrnetworkDesktopConnection.State.STARTING,
             UrnetworkDesktopConnection.State.STOPPING,
         )
-    fun session(label: String, state: DesktopVpnController.State) =
-        DesktopHomeOtherSession(active = true, label = label, state = state, operationPending = pending)
+    fun session(label: String, state: DesktopVpnController.State) = DesktopHomeOtherSession(
+        active = true,
+        label = label,
+        // An egress engine may stay VERIFIED while its outer policy route is already being removed.
+        state = if (proxy.isStoppingPolicyFor(label)) {
+            DesktopVpnController.State.STOPPING
+        } else {
+            state
+        },
+        operationPending = pending,
+    )
 
     return when {
         autoConnectPending ->
@@ -272,6 +279,22 @@ private fun DesktopAppState.homePageActions(access: DesktopHomeAccess) = Desktop
     onOpenManualEngineSettings = navigationState::openHomeEngineSettings,
 )
 
+private fun DesktopHomeOtherSession.visibleOnHome(
+    dismissedFailure: Boolean,
+    warp: DesktopWarpConnection.Snapshot,
+): DesktopHomeOtherSession {
+    val dismissed = dismissedFailure && state == DesktopVpnController.State.FAILED
+    val warpStopped = warp.state == DesktopWarpConnection.State.STOPPED &&
+        !warp.operationPending &&
+        !warp.sessionPresent
+    val stoppedWarp = label == "WARP" && warpStopped && state != DesktopVpnController.State.STOPPING
+    return if (dismissed || stoppedWarp) {
+        DesktopHomeOtherSession(false, null, DesktopVpnController.State.STOPPED, false)
+    } else {
+        this
+    }
+}
+
 internal fun DesktopAppState.homeModel(
     access: DesktopHomeAccess,
     policyResult: LinuxPolicyProbeResult?,
@@ -289,18 +312,7 @@ internal fun DesktopAppState.homeModel(
         (if (rawOther.active) rawOther.state else connection.state) == DesktopVpnController.State.FAILED &&
         !(if (rawOther.active) rawOther.operationPending else connection.operationPending)
     val dismissedFailure = selectionChangedAfterFailure && homeFailureCleanupComplete
-    val other = rawOther.let {
-        val dismissed = dismissedFailure && it.state == DesktopVpnController.State.FAILED
-        val warpStopped = warp.state == DesktopWarpConnection.State.STOPPED &&
-            !warp.operationPending &&
-            !warp.sessionPresent
-        val stoppedWarp = it.label == "WARP" && warpStopped
-        if (dismissed || stoppedWarp) {
-            DesktopHomeOtherSession(false, null, DesktopVpnController.State.STOPPED, false)
-        } else {
-            it
-        }
-    }
+    val other = rawOther.visibleOnHome(dismissedFailure, warp)
     val dismissedConnection = dismissedFailure && connection.state == DesktopVpnController.State.FAILED
     val visibleConnection = if (dismissedConnection) {
         connection.copy(state = DesktopVpnController.State.STOPPED, errorMessage = null)
@@ -346,10 +358,15 @@ internal fun DesktopAppState.homeModel(
                     userPreferences.manualEngineId?.let(desktopEngineAvailable)
                         ?: userPreferences.engineAutoPriority.any(desktopEngineAvailable)
                     ),
+            gfVpnSupported = gfVpnController.supported,
             selectedEngineSupported = userPreferences.manualEngineId
                 ?.let(desktopEngineSupported) == true,
         ),
-        autoConnectAtLaunch = autoConnectAtLaunch && !autoConnectStartupHandled && !awaitingWarp,
+        autoConnectAtLaunch = autoConnectAtLaunch &&
+            userPreferences.autoConnect &&
+            !autoConnectStartupHandled &&
+            !awaitingWarp &&
+            !desktopBackupRestoring,
         showCancelConnect = homeShowsCancel(access),
         failureCleanupComplete = homeFailureCleanupComplete,
     )
@@ -419,6 +436,8 @@ internal fun DesktopAppState.DesktopAppContent() {
                 }
             val home = homeModel(access, policyResult)
             val actions = homePageActions(access)
+            // Startup belongs to the application, not to the currently visible tab.
+            DesktopStartupAutoConnect(home, actions)
             LocalDesktopTray.current?.let { host ->
                 DesktopTray(host, home.powerAction(), actions)
             }

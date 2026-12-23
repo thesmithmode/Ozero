@@ -10,7 +10,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.desktopPolicyTestStore
@@ -18,8 +17,9 @@ import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 class DesktopPolicyRuntimeCancellationCleanupMatrixTest {
-    @Test
-    fun `closing during target preparation cancels startup and waits for cleanup`() {
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `closing during target preparation cancels startup and waits for cleanup`(abandonObserver: Boolean) {
         val directory = Files.createTempDirectory("ozero-policy-runtime-close-")
         val entered = CountDownLatch(1)
         val interrupted = CountDownLatch(1)
@@ -48,11 +48,16 @@ class DesktopPolicyRuntimeCancellationCleanupMatrixTest {
                 ),
             )
             assertTrue(entered.await(5, TimeUnit.SECONDS))
+            if (abandonObserver) assertTrue(attempt.cancel(false))
             val closing = CompletableFuture.supplyAsync { runtime.stopAndClose(5) }
             assertTrue(interrupted.await(5, TimeUnit.SECONDS))
             release.countDown()
             assertTrue(closing.get(5, TimeUnit.SECONDS))
-            assertEquals(DesktopProxyConnection.StartOutcome.Cancelled, attempt.get(5, TimeUnit.SECONDS))
+            if (abandonObserver) {
+                assertTrue(attempt.isCancelled)
+            } else {
+                assertEquals(DesktopProxyConnection.StartOutcome.Cancelled, attempt.get(5, TimeUnit.SECONDS))
+            }
             assertEquals(1, target.closeCount.get())
             assertTrue(runtime.stopAndClose())
         } finally {

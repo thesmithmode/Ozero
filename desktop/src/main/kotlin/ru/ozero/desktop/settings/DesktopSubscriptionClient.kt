@@ -4,9 +4,12 @@ import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.security.SecureRandom
+import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLPeerUnverifiedException
 import javax.net.ssl.X509TrustManager
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -28,14 +31,17 @@ class DesktopSubscriptionRefreshException(
 
 /** Refreshes a sing-box subscription using the same parser and outbound validation as Android. */
 class DesktopSubscriptionClient(
-    private val secureClient: OkHttpClient = buildSecureClient(),
-    private val insecureClient: OkHttpClient = buildInsecureClient(),
+    secureClient: OkHttpClient = buildSecureClient(),
+    insecureClient: OkHttpClient = buildInsecureClient(),
 ) {
+    private val secureClient = secureClient.newBuilder().followRedirects(false).followSslRedirects(false).build()
+    private val insecureClient = insecureClient.newBuilder().followRedirects(false).followSslRedirects(false).build()
+
     fun refresh(group: DesktopSubscriptionGroup, now: Long = System.currentTimeMillis()): DesktopSubscriptionGroup {
         requireSupportedUrl(group.url)
         val (responseBody, userInfo) = fetch(group)
         val profiles = convertProfiles(group, parseBeans(responseBody))
-        val info = SubscriptionInfoParser.parse(userInfo)
+        val info = SubscriptionInfoParser.parseQuota(userInfo)
         val usedBytes = info?.let {
             runCatching { Math.addExact(it.uploadBytes, it.downloadBytes) }.getOrDefault(Long.MAX_VALUE)
         }
@@ -54,17 +60,35 @@ class DesktopSubscriptionClient(
 
     /** Downloads the bounded subscription body and its Subscription-Userinfo header. */
     private fun fetch(group: DesktopSubscriptionGroup): Pair<String, String?> {
-        val request = Request.Builder()
+        var request = Request.Builder()
             .url(group.url.trim())
             .header("User-Agent", USER_AGENT)
             .header("Accept", "text/plain, application/json, application/yaml, text/yaml, */*")
             .build()
         var responseReceived = false
         try {
-            val client = if (group.allowInsecureTls) insecureClient else secureClient
-            return client.newCall(request).execute().use { response ->
-                responseReceived = true
-                readBoundedBody(response) to response.header("Subscription-Userinfo")
+            var redirects = 0
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(CALL_TIMEOUT_SECONDS)
+            while (true) {
+                val client = if (redirects == 0 && group.allowInsecureTls && request.url.isHttps) {
+                    insecureClient
+                } else {
+                    secureClient
+                }
+                val call = client.newCall(request)
+                call.timeout().deadlineNanoTime(deadline)
+                call.execute().use { response ->
+                    responseReceived = true
+                    if (response.code !in REDIRECT_CODES || response.header("Location") == null) {
+                        return readBoundedBody(response) to response.header("Subscription-Userinfo")
+                    }
+                    val next = response.header("Location")?.let(request.url::resolve)
+                    if (redirects >= MAX_REDIRECTS || next == null || (request.url.isHttps && !next.isHttps)) {
+                        throw DesktopSubscriptionRefreshException(ERROR_HTTP, "Subscription redirect was rejected.")
+                    }
+                    redirects++
+                    request = request.newBuilder().url(next).build()
+                }
             }
         } catch (failure: DesktopSubscriptionRefreshException) {
             throw failure
@@ -129,7 +153,7 @@ class DesktopSubscriptionClient(
         val profiles = try {
             beans.asSequence()
                 .filter { ConfigBuilder.supportDecision(it) is BeanSupportDecision.Supported }
-                .map { bean -> toProfile(group, bean) }
+                .mapNotNull { bean -> toProfileOrNull(group, bean) }
                 .distinctBy(DesktopSubscriptionProfile::id)
                 .take(MAX_PROFILES_PER_GROUP)
                 .toList()
@@ -151,7 +175,7 @@ class DesktopSubscriptionClient(
         return profiles
     }
 
-    private fun toProfile(group: DesktopSubscriptionGroup, bean: AbstractBean): DesktopSubscriptionProfile {
+    private fun toProfileOrNull(group: DesktopSubscriptionGroup, bean: AbstractBean): DesktopSubscriptionProfile? {
         val canonical = ConfigBuilder.canonicalBean(bean)
         val config = ConfigBuilder.buildProfileChainProxyConfigFromCanonical(
             selected = canonical,
@@ -162,10 +186,8 @@ class DesktopSubscriptionClient(
         val profile = try {
             SingboxDesktopProfile.parse(config)
         } catch (_: IllegalArgumentException) {
-            throw DesktopSubscriptionRefreshException(
-                ERROR_NO_PROFILES,
-                "A subscription server produced an unsupported desktop profile.",
-            )
+            // A source can contain a mix of usable and invalid desktop endpoints.
+            return null
         }
         val name = bean.displayName()
             .filter { it >= ' ' && it.code != 0x7f }
@@ -190,7 +212,8 @@ class DesktopSubscriptionClient(
         var current: Throwable? = error
         while (current != null && causes.add(current)) current = current.cause
         return when {
-            causes.any { it is javax.net.ssl.SSLException } -> ERROR_TLS_CERTIFICATE
+            causes.any { it is SSLPeerUnverifiedException } -> ERROR_TLS_CERTIFICATE
+            causes.any { it is SSLException } && causes.any { it is CertificateException } -> ERROR_TLS_CERTIFICATE
             causes.any { it is SocketTimeoutException } -> ERROR_TIMEOUT
             causes.any { it is UnknownHostException } -> ERROR_DNS
             causes.any { it is IOException } -> ERROR_NETWORK
@@ -208,6 +231,9 @@ class DesktopSubscriptionClient(
 
     private companion object {
         const val USER_AGENT = "OzeroVPN Desktop"
+        const val CALL_TIMEOUT_SECONDS = 60L
+        const val MAX_REDIRECTS = 20
+        val REDIRECT_CODES = setOf(300, 301, 302, 303, 307, 308)
         const val MAX_BODY_BYTES = 8 * 1024 * 1024
         const val MAX_PROFILES_PER_GROUP = 50
         const val MAX_PROFILE_NAME_LENGTH = 256
@@ -226,7 +252,7 @@ class DesktopSubscriptionClient(
         fun buildSecureClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)
-            .callTimeout(60, TimeUnit.SECONDS)
+            .callTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .build()
 
         fun buildInsecureClient(): OkHttpClient {
@@ -241,7 +267,7 @@ class DesktopSubscriptionClient(
             return OkHttpClient.Builder()
                 .connectTimeout(20, TimeUnit.SECONDS)
                 .readTimeout(45, TimeUnit.SECONDS)
-                .callTimeout(60, TimeUnit.SECONDS)
+                .callTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .sslSocketFactory(context.socketFactory, trustManager)
                 .hostnameVerifier { _, _ -> true }
                 .build()

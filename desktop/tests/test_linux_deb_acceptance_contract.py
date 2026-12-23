@@ -125,6 +125,61 @@ class AcceptanceContractTest(unittest.TestCase):
             "exit=nonzero marker=missing stage=unavailable code=unavailable",
         )
 
+    def test_resolver_failure_exposes_only_a_fixed_category_from_the_helper_marker(self):
+        code = "OZERO_INSTALLED_VPN_CODE RESOLVER_UNAVAILABLE"
+        prefix = "OZERO_INSTALLED_LINUX_HELPER_DIAGNOSTIC="
+        expected = "exit=nonzero marker=missing stage=unavailable code=RESOLVER_UNAVAILABLE resolver="
+        cases = (
+            (prefix + "DNS route state could not be inspected: resolvectl returned invalid JSON private.example",
+             "invalid-json"),
+            (prefix + "Resolver activation retry failed: systemd-resolved/D-Bus timed out on private.example",
+             "activation-retry"),
+            ("unrelated output says invalid JSON private.example", "unclassified"),
+            (prefix + "private.example", "unclassified"),
+            (prefix + "failed (resolver status unavailable: device-missing), private.example", "device-missing"),
+            (prefix + "failed (resolver status unavailable: global-query), private.example", "global-query"),
+            (prefix + "failed (resolver status unavailable: private.example)", "command-failed"),
+        )
+        for detail, category in cases:
+            with self.subTest(category=category):
+                self.assertEqual(acceptance.lifecycle_failure_diagnostics(1, code + "\n" + detail), expected + category)
+
+    def test_failed_resolver_operation_names_only_fixed_command_without_private_arguments(self):
+        prefix = "OZERO_INSTALLED_LINUX_HELPER_DIAGNOSTIC=DNS: resolvectl "
+        for command, label in (
+            ("--json=short status", "inspect-json"), ("status", "inspect-text"), ("dns", "apply-dns"),
+            ("domain", "apply-domain"), ("default-route", "apply-default"), ("revert", "restore-link"),
+        ):
+            detail = prefix + command + " exited with status 1 (resolver status unavailable), private.example"
+            result = acceptance.lifecycle_failure_diagnostics(1, "OZERO_INSTALLED_VPN_CODE RESOLVER_UNAVAILABLE\n" + detail)
+            self.assertTrue(result.endswith("resolver=command-failed resolver-op=" + label), result)
+            self.assertNotIn("private", result)
+        self.assertIsNone(acceptance.resolver_failed_operation(prefix + "dns private.example exited with status 1"))
+        self.assertIsNone(acceptance.resolver_failed_operation("other diagnostic: resolvectl dns exited with status 1"))
+
+    def test_post_failure_resolver_probe_is_read_only_and_does_not_publish_private_data(self):
+        private = b"Failed to get link data on private.example: No such device secret=secret"
+        results = [
+            SimpleNamespace(returncode=1, stderr=private),
+            SimpleNamespace(returncode=0, stderr=private),
+            SimpleNamespace(returncode=1, stderr=b"private.example"),
+            acceptance.subprocess.TimeoutExpired("resolvectl", 5),
+            OSError("private.example"),
+        ]
+        with patch.object(acceptance.subprocess, "run", side_effect=results) as run:
+            self.assertEqual(acceptance.resolver_status_probe("my-ns"), "device-missing")
+            self.assertEqual(acceptance.resolver_status_probe(), "ok")
+            self.assertEqual(acceptance.resolver_status_probe(), "unclassified")
+            self.assertEqual(acceptance.resolver_status_probe(), "probe-timeout")
+            self.assertEqual(acceptance.resolver_status_probe(), "probe-unavailable")
+        expected = ["/usr/bin/env", "LC_ALL=C", "/usr/bin/resolvectl", "status"]
+        self.assertEqual(run.call_args_list[0].args[0], acceptance.replay.sudo(
+            acceptance.replay.IP, "netns", "exec", "my-ns", *expected))
+        self.assertEqual(run.call_args_list[1].args[0], acceptance.replay.sudo(*expected))
+        for invocation in run.call_args_list:
+            self.assertEqual(invocation.kwargs["stdout"], acceptance.subprocess.DEVNULL)
+            self.assertEqual(invocation.kwargs["timeout"], 5)
+
     def test_retry_failure_is_separate_from_refusal_evidence(self):
         owner = SimpleNamespace(pw_name="runner")
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:

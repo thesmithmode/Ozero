@@ -42,6 +42,7 @@ class DesktopPolicyRuntimeFactoryFailureTest {
             assertEquals(1, target.closeCount.get())
             assertNull(it.currentPolicySession)
             assertEquals(DesktopVpnController.State.FAILED, it.snapshot().state)
+            assertEquals("masque", it.snapshot().engineId)
             assertFalse("routes:activate" in events)
 
             val replacement = DesktopPolicyRuntimeTestTarget("opera", 24002, events)
@@ -84,6 +85,11 @@ class DesktopPolicyRuntimeFactoryFailureTest {
             assertSame(failure, result.failure)
             assertEquals(1, target.closeCount.get())
             assertNull(runtime.currentPolicySession)
+            val stopped = runtime.snapshot()
+            assertEquals(DesktopVpnController.State.STOPPED, stopped.state)
+            assertNull(stopped.engineId)
+            assertEquals("masque", stopped.diagnosticEngineId)
+            assertSame(failure, stopped.diagnosticFailure)
             assertFalse("routes:activate" in events)
 
             failRunner = false

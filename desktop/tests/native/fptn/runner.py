@@ -1,6 +1,5 @@
 import json
 import os
-import select
 import subprocess
 import sys
 
@@ -11,38 +10,32 @@ ready = dict(event="READY", version=1, interfaceName="ozero-fptn", mtu=1420,
              dnsServers=["192.0.2.53", "2001:db8::53"])
 
 
+def run_fixture(data, environment):
+    args = [sys.argv[1]]
+    options = dict(capture_output=True, text=True, timeout=5, env=environment)
+    scenario = environment.get("FPTN_TEST_CASE", "")
+    if scenario in ("disconnect", "buffered_stop") or scenario.startswith("terminal_before_wait"):
+        # Keep the controller alive until the runner exits. Closing stdin
+        # through communicate(input=...) would also request a normal STOP.
+        read_fd, write_fd = os.pipe()
+        with os.fdopen(read_fd, "rb") as reader, os.fdopen(write_fd, "wb") as writer:
+            writer.write(data.encode())
+            writer.flush()
+            return subprocess.run(args, stdin=reader, **options)
+    return subprocess.run(args, input=data, **options)
+
+
 def check(payload, scenario="", code=0, events=()):
     data = payload if isinstance(payload, str) else json.dumps(payload) + "\n"
-    with subprocess.Popen([sys.argv[1]], stdin=subprocess.PIPE,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          env=dict(os.environ, FPTN_TEST_CASE=scenario)) as process:
-        try:
-            if scenario == "disconnect":
-                process.stdin.write(data.encode())
-                process.stdin.flush()
-                prefix = b""
-                while prefix.count(b"\n") < 3:
-                    if not select.select([process.stdout], [], [], 5)[0]:
-                        raise subprocess.TimeoutExpired(process.args, 5)
-                    chunk = os.read(process.stdout.fileno(), 4096)
-                    if not chunk:
-                        break
-                    prefix += chunk
-                data = None
-            output, stderr = process.communicate(data.encode() if data else None, timeout=5)
-            if scenario == "disconnect":
-                output = prefix + output
-        except subprocess.TimeoutExpired:
-            process.kill()
-            raise
-        assert process.returncode == int(bool(code)), (scenario, output, stderr)
-        assert not stderr, stderr
-        actual = [json.loads(line) for line in output.splitlines()]
-        if code:
-            failure = actual.pop()
-            assert failure["event"] == "ERROR" and failure["code"] == code, failure
-            assert failure["message"].startswith("FPTN "), failure
-        assert actual == list(events), actual
+    result = run_fixture(data, dict(os.environ, FPTN_TEST_CASE=scenario))
+    assert result.returncode == int(bool(code)), (scenario, result.stdout, result.stderr)
+    assert not result.stderr, result.stderr
+    actual = [json.loads(line) for line in result.stdout.splitlines()]
+    if code:
+        failure = actual.pop()
+        assert failure["event"] == "ERROR" and failure["code"] == code, failure
+        assert failure["message"].startswith("FPTN "), failure
+    assert actual == list(events), actual
 
 
 for invalid in ("", "{}", "{\n", "[]\n", "x" * 65537, {"version": 1},
@@ -70,6 +63,8 @@ check(request, "early", 7)
 check(request, "stop_fail", 8, [ready])
 check(request, "disconnect", 7, [ready, {"event": "TERMINAL"}])
 check(request, events=[ready, {"event": "STOPPED"}])
+# A stop already in the same read as the start request must not wait for EOF.
+check(json.dumps(request) + "\nx", "buffered_stop", events=[ready, {"event": "STOPPED"}])
 check(request, "stdout_log", events=[ready, {"event": "STOPPED"}])
 check(request, "stdout_log_fail", code=3)
 custom = dict(request, mtu=9000, sni="example.invalid", md5Fingerprint="00",
@@ -112,7 +107,10 @@ check(request, "spurious_exit", events=[ready, {"event": "STOPPED"}])
 check(request, "cleanup_name_throw", 8, [ready])
 
 
-check(request, "terminal_before_wait", 7, [ready, {"event": "TERMINAL"}])
+# Even with a live controller, known-dead routes cannot become READY.
+# A failed destroy must take priority over the original termination error.
+check(request, "terminal_before_wait", 7)
+check(request, "terminal_before_wait_stop_fail", 8)
 
 
 def check_json_failures(payload, scenario="", events=(), *, strings=False):
@@ -125,16 +123,10 @@ def check_json_failures(payload, scenario="", events=(), *, strings=False):
     invalid = dict(event="ERROR", code=1, message="FPTN start request is invalid")
     failed = dict(event="ERROR", code=1, message="FPTN host runner failed")
     wire = data + "\n" if data else ""
-    baseline = subprocess.run(
-        [sys.argv[1]], input=wire, capture_output=True, text=True, timeout=5,
-        env=environment,
-    )
+    baseline = run_fixture(wire, environment)
     assert baseline.returncode in (0, 1) and not baseline.stderr
     for position in range(100):
-        result = subprocess.run(
-            [sys.argv[1]], input=wire, capture_output=True, text=True, timeout=5,
-            env=dict(environment, FPTN_FAIL_JSON=str(position)),
-        )
+        result = run_fixture(wire, dict(environment, FPTN_FAIL_JSON=str(position)))
         output = [json.loads(line) for line in result.stdout.splitlines()]
         context = (scenario, position, result.returncode, result.stderr, output)
         if result.stderr == "no fault\n":
@@ -154,7 +146,8 @@ def check_json_failures(payload, scenario="", events=(), *, strings=False):
 
 check_json_failures(request, events=[ready])
 check_json_failures(request, "stop_fail", [ready])
-check_json_failures(request, "terminal_before_wait", [ready, {"event": "TERMINAL"}])
+check_json_failures(request, "terminal_before_wait")
+check_json_failures(request, "disconnect", [ready, {"event": "TERMINAL"}])
 check_json_failures(request, "start_fail")
 check_json_failures(request, "registration_fail_stop_fail")
 for malformed in ("{", {}, dict(request, extra=True), dict(request, username=False),
@@ -165,7 +158,8 @@ for malformed in ("{", {}, dict(request, extra=True), dict(request, username=Fal
 
 check_json_failures("")
 check_json_failures("", strings=True)
-check_json_failures(request, "terminal_before_wait", [ready, {"event": "TERMINAL"}], strings=True)
+check_json_failures(request, "terminal_before_wait", strings=True)
+check_json_failures(request, "disconnect", [ready, {"event": "TERMINAL"}], strings=True)
 check_json_failures(request, "stop_fail", [ready], strings=True)
 check_json_failures(request, "start_fail", strings=True)
 check_json_failures(request, "registration_fail_stop_fail", strings=True)

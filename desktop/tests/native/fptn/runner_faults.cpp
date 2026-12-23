@@ -14,7 +14,7 @@ extern "C" int32_t __wrap_fptn_host_session_set_exit_callback(
     fptn_host_session* session, fptn_host_exit_callback callback, void* data) {
   const char* mode = std::getenv("FPTN_TEST_CASE");
   if (mode && std::string_view(mode).starts_with("registration_fail")) return 0;
-  if (mode && std::string_view(mode) == "terminal_before_wait") {
+  if (mode && std::string_view(mode).starts_with("terminal_before_wait")) {
     callback(data, FPTN_HOST_STATE_TERMINAL);
   }
   if (mode && std::string_view(mode) == "spurious_exit") {

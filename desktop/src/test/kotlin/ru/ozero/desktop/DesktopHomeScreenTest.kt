@@ -604,6 +604,21 @@ class DesktopHomeScreenTest {
     }
 
     @Test
+    fun `an unsupported gfVPN chip opens its explanation without replacing a working selection`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        setContent {
+            home(
+                state = DesktopVpnController.State.VERIFIED, manualEngineId = "SINGBOX", gfVpnSupported = false,
+                onManualEngineSelect = { events += "select:$it" }, onUnavailableEngine = { events += "settings:$it" },
+                onConnect = { events += "connect" }, onDisconnect = { events += "disconnect" },
+            )
+        }
+        onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}GFVPN").performScrollTo().performClick()
+        assertEquals(listOf("settings:GFVPN"), events)
+        onNodeWithContentDescription("Отключить VPN").assertIsEnabled()
+    }
+
+    @Test
     fun `a failed manual selection does not open setup`() = runComposeUiTest {
         val requestedSelections = mutableListOf<String?>()
         unconfiguredEngineFixture = UnconfiguredEngineFixture(selectionAccepted = false)
@@ -956,6 +971,7 @@ class DesktopHomeScreenTest {
         onAutoConnect: () -> Unit = {},
         onManualEngineSelect: (String?) -> Unit = {},
         onUnavailableEngine: (String) -> Unit = {},
+        gfVpnSupported: Boolean = true,
         onConnect: () -> Unit = {},
         onDisconnect: () -> Unit = {},
         onCancelConnect: () -> Unit = {},
@@ -963,7 +979,7 @@ class DesktopHomeScreenTest {
     ) {
         Box(Modifier.size(if (compact) 340.dp else 460.dp, 800.dp)) {
             OzeroDesktopTheme {
-                HomePage(
+                startupAndHome(
                     model = DesktopHomePageModel(
                         profileError = profileError,
                         session = DesktopHomePageSession(
@@ -1000,6 +1016,7 @@ class DesktopHomeScreenTest {
                             engineAutoPriority = engineAutoPriority,
                             selectedEngineAvailable = selectedEngineAvailable,
                             selectedEngineSupported = unconfiguredEngineFixture.supported,
+                            gfVpnSupported = gfVpnSupported,
                         ),
                         autoConnectAtLaunch = autoConnectAtLaunch,
                         showCancelConnect = showCancelConnect,
@@ -1021,5 +1038,11 @@ class DesktopHomeScreenTest {
                 )
             }
         }
+    }
+
+    @Composable
+    private fun startupAndHome(model: DesktopHomePageModel, actions: DesktopHomePageActions) {
+        DesktopStartupAutoConnect(model, actions)
+        HomePage(model = model, actions = actions)
     }
 }

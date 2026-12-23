@@ -124,7 +124,9 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
                 onNodeWithText("Не удалось сохранить подписку. Проверьте название и URL.").assertExists()
             }
             assertEquals(initial, store.load())
-            renameFirst("  Renamed  ")
+            onNode(hasSetTextAction() and hasText("Blocked")).performTextReplacement("  Renamed  ")
+            settle()
+            click("Сохранить подписку")
             assertEquals(listOf(initial.first().copy(name = "Renamed"), initial.last()), store.load())
         }
     }
@@ -193,7 +195,9 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
             onNode(hasSetTextAction() and hasText("URL подписки")).performTextReplacement("invalid")
             settle()
             click("Добавить подписку")
-            onNodeWithText("Subscription URL must be a valid HTTP or HTTPS URL").assertExists()
+            onNodeWithText("Введите полный URL подписки, начинающийся с http:// или https://.").assertExists()
+            onNode(hasSetTextAction() and hasText("Offline")).assertExists()
+            onNode(hasSetTextAction() and hasText("invalid")).assertExists()
             assertTrue(store.load().isEmpty())
         }
     }

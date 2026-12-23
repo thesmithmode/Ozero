@@ -18,6 +18,30 @@ class DesktopBackupRestoreValidationTest {
     }
 
     @Test
+    fun `standalone transport requires MASQUE to be selected and a valid preference only`() {
+        val password = "file-test-password".toCharArray()
+        fun payload() = versionSixDocument().apply {
+            remove("appMode")
+            put("version", 11)
+            put("localSingboxProfile", JSONObject.NULL)
+            put("masqueProfile", JSONObject.NULL)
+            put("categories", JSONArray().put("MASQUE"))
+            put("masqueTransport", "H2")
+        }
+        val invalid = listOf(
+            payload().put("masqueTransport", "QUIC"),
+            payload().put("masqueTransport", 2),
+            payload().put("categories", JSONArray().put("CORE")),
+            payload().apply { remove("masqueTransport") },
+        )
+        for (document in invalid) {
+            assertThrows(java.io.IOException::class.java) {
+                DesktopBackupArchive.decrypt(legacyArchive(document.toString(), 11, password), password)
+            }
+        }
+    }
+
+    @Test
     fun `invalid restore sections fail before defaults can replace user settings`() {
         reject("preferences", JSONArray(), "Backup preferences are invalid")
         reject("preferences", JSONObject().put("unexpected", true), "Backup preferences contain unsupported fields")

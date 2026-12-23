@@ -46,7 +46,9 @@ internal fun desktopGfVpnPresentation(state: DesktopVpnController.State): Deskto
     DesktopVpnController.State.VERIFIED ->
         DesktopGfVpnPresentation("Подключено; внешний трафик проверен", false, "Отключить gfVPN")
     DesktopVpnController.State.STOPPING -> DesktopGfVpnPresentation("Отключение…", null, "Отключение…")
-    DesktopVpnController.State.FAILED -> DesktopGfVpnPresentation("Ошибка соединения", true, "Подключить gfVPN")
+    // DesktopPolicyRuntime reports FAILED while a failed runner or target still needs cleanup.
+    // Retrying startTargets with such an owner is rejected. A clean start failure is already STOPPED.
+    DesktopVpnController.State.FAILED -> DesktopGfVpnPresentation("Ошибка соединения", false, "Завершить отключение")
 }
 
 /** Latency label: measured milliseconds, UDP nodes that a TCP handshake cannot measure, or unreachable. */
@@ -88,6 +90,7 @@ fun DesktopGfVpnSettingsScreen(
     modifier: Modifier = Modifier,
     scrollState: ScrollState = rememberScrollState(),
     showTitle: Boolean = true,
+    runtimeSupported: Boolean = true,
 ) {
     var manual by remember(settings.manualLinks) { mutableStateOf(settings.manualLinks) }
     var subscriptions by remember(settings.subscriptionUrls) {
@@ -109,10 +112,11 @@ fun DesktopGfVpnSettingsScreen(
         DesktopGfVpnConnectionCard(
             presentation = presentation,
             state = state,
-            connectEnabled = nodes.isNotEmpty() && !unsaved && !operationPending && !busy,
+            connectEnabled = runtimeSupported && nodes.isNotEmpty() && !unsaved && !operationPending && !busy,
+            runtimeSupported = runtimeSupported,
             disconnectEnabled = !operationPending,
             autoEnabled = autoEnabled,
-            editingEnabled = editingEnabled,
+            autoToggleEnabled = editingEnabled && (runtimeSupported || autoEnabled),
             onConnect = actions.onConnect,
             onDisconnect = actions.onDisconnect,
             onAutoEnabled = actions.onAutoEnabled,
@@ -170,7 +174,7 @@ fun DesktopGfVpnSettingsScreen(
             Button(
                 onClick = {
                     actions.onSave(
-                        settings.copy(
+                        settings.withEditedSources(
                             manualLinks = manual.trim(),
                             subscriptionUrls = lines(subscriptions),
                             backendSpec = backend.trim(),
@@ -198,7 +202,8 @@ private fun DesktopGfVpnConnectionCard(
     connectEnabled: Boolean,
     disconnectEnabled: Boolean,
     autoEnabled: Boolean,
-    editingEnabled: Boolean,
+    autoToggleEnabled: Boolean,
+    runtimeSupported: Boolean,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
     onAutoEnabled: (Boolean) -> Unit,
@@ -220,6 +225,9 @@ private fun DesktopGfVpnConnectionCard(
                     MaterialTheme.colorScheme.primary
                 },
             )
+            if (!runtimeSupported) {
+                Text(desktopString("desktop_gfvpn_unavailable"), style = MaterialTheme.typography.bodySmall)
+            }
             when (presentation.connectAction) {
                 true -> Button(onClick = onConnect, enabled = connectEnabled) { Text(presentation.label) }
                 false -> OutlinedButton(
@@ -229,7 +237,7 @@ private fun DesktopGfVpnConnectionCard(
                 ) { Text(presentation.label) }
                 null -> OutlinedButton(onClick = {}, enabled = false) { Text(presentation.label) }
             }
-            SettingsToggle("Использовать в Auto-режиме", autoEnabled, editingEnabled, onAutoEnabled)
+            SettingsToggle("Использовать в Auto-режиме", autoEnabled, autoToggleEnabled, onAutoEnabled)
         }
     }
 }

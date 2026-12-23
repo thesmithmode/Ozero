@@ -5,6 +5,7 @@ import ru.ozero.desktop.engines.gfvpn.GfVpnLatencyProbe
 import ru.ozero.desktop.engines.gfvpn.GfVpnNode
 import ru.ozero.desktop.engines.gfvpn.GfVpnNodeSelector
 import ru.ozero.desktop.engines.gfvpn.GfVpnProtocol
+import ru.ozero.desktop.engines.gfvpn.GfVpnShareLinks
 import ru.ozero.desktop.engines.gfvpn.GfVpnTcpLatencyProbe
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Catalog
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
@@ -65,11 +66,8 @@ class DesktopGfVpnController(
 
     /** Checks the same inputs as prepareStart without allocating a runtime workspace. */
     fun validateStart(settings: GfVpnV2Settings): Result<Unit> = runCatching {
-        if (needsInitialRefresh(settings)) {
-            check(runtime().supported) { GfVpnV2Runtime.UNSUPPORTED_MESSAGE }
-        } else {
-            resolveStart(settings)
-        }
+        val bundled = supportedRuntime()
+        if (!needsInitialRefresh(settings)) resolveStart(settings, bundled)
         Unit
     }
 
@@ -78,51 +76,48 @@ class DesktopGfVpnController(
         settings: GfVpnV2Settings,
         ipv6Enabled: Boolean = true,
     ): Result<DesktopGfVpnStartPlan> = runCatching {
+        val bundled = supportedRuntime()
         val effective = if (needsInitialRefresh(settings)) {
             catalog.refresh(settings, clock(), ipv6Enabled).settings
         } else {
             settings
         }
-        val start = resolveStart(effective)
-        val selected = GfVpnNodeSelector.filter(catalog.nodes(effective), effective.selection)
-            .filter { node ->
-                ipv6Enabled ||
-                    node.protocol != GfVpnProtocol.WIREGUARD ||
-                    node.localAddresses.any { address -> ':' !in address }
-            }
-        val selectedHosts = selected.map { it.host }
+        val start = resolveStart(effective, bundled)
+        val selectedHosts = start.nodes.filter { node ->
+            ipv6Enabled ||
+                node.protocol != GfVpnProtocol.WIREGUARD ||
+                node.localAddresses.any { address -> ':' !in address }
+        }.map(GfVpnNode::host)
         val addresses = if (ipv6Enabled) resolveDual(selectedHosts) else resolveIpv4(selectedHosts)
         val hosts = addresses.values.flatten().distinct()
         check(hosts.isNotEmpty()) { "Нет доступных адресов серверов gfVPN." }
-        DesktopGfVpnStartPlan({ start.runtime.createEngine(addresses, ipv6Enabled) }, start.config, hosts)
+        DesktopGfVpnStartPlan({ bundled.createEngine(addresses, ipv6Enabled) }, start.config, hosts)
     }
 
     private fun needsInitialRefresh(settings: GfVpnV2Settings): Boolean {
         val sources = settings.subscriptionUrls.filter(String::isNotBlank)
             .map { GfVpnV2Catalog.SUBSCRIPTION + it.trim() }
             .let { if (settings.backendSpec.isNotBlank()) it + GfVpnV2Catalog.BACKEND else it }
-        return sources.any { source -> settings.cachedLinks.none { it.source == source } }
+        // A selected manual link is independent of subscriptions. Group selections and cached
+        // keys still need remote candidates when a configured source has not been loaded.
+        return sources.any { source -> settings.cachedLinks.none { it.source == source } } &&
+            GfVpnShareLinks.parseAll(settings.manualLinks).none { it.key == settings.selection }
     }
 
-    private fun resolveStart(settings: GfVpnV2Settings): StartConfiguration {
-        val bundled = runtime()
-        check(bundled.supported) { GfVpnV2Runtime.UNSUPPORTED_MESSAGE }
+    private fun supportedRuntime(): GfVpnV2Runtime =
+        runtime().also { check(it.supported) { GfVpnV2Runtime.UNSUPPORTED_MESSAGE } }
+
+    private fun resolveStart(settings: GfVpnV2Settings, bundled: GfVpnV2Runtime): StartConfiguration {
         val config = checkNotNull(catalog.engineConfig(settings)) { MISSING_NODES_MESSAGE }
         val selected = GfVpnNodeSelector.filter(catalog.nodes(settings), settings.selection)
         check(selected.isNotEmpty()) { "Нет серверов gfVPN для выбранного режима." }
         check(selected.map { it.protocol.runtime }.distinct().any(bundled::hasRuntime)) {
             "Runtime gfVPN для выбранных серверов отсутствует в пакете."
         }
-        val hosts = selected.map(GfVpnNode::host).distinct()
-        check(hosts.isNotEmpty()) { MISSING_NODES_MESSAGE }
-        return StartConfiguration(bundled, config, hosts)
+        return StartConfiguration(config, selected)
     }
 
-    private data class StartConfiguration(
-        val runtime: GfVpnV2Runtime,
-        val config: String,
-        val upstreamHosts: List<String>,
-    )
+    private data class StartConfiguration(val config: String, val nodes: List<GfVpnNode>)
 
     companion object {
         const val MISSING_NODES_MESSAGE: String = "Добавьте ссылку на сервер или подписку gfVPN перед подключением."

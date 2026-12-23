@@ -1,4 +1,5 @@
 import org.gradle.api.tasks.testing.Test
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 
 // A live traffic check must execute even when compilation is restored from cache.
 gradle.rootProject { root ->
@@ -6,6 +7,11 @@ gradle.rootProject { root ->
         project.tasks.withType(Test).configureEach { task ->
             task.outputs.upToDateWhen { false }
             task.outputs.doNotCacheIf('Require live Windows traffic') { true }
+            // Keep the failing shutdown step and its underlying cause, not just the test callsite.
+            task.testLogging {
+                exceptionFormat = TestExceptionFormat.FULL
+                showStandardStreams = false
+            }
         }
     }
 }

@@ -14,6 +14,65 @@ import ru.ozero.desktop.settings.DESKTOP_SUBSCRIPTION_REMOVE_TEST_TAG_PREFIX
 @OptIn(ExperimentalTestApi::class)
 internal class MainSubscriptionEditorContentTest : MainAppContentFixture() {
     @Test
+    fun `a vanished hop blocks connection until the user explicitly changes the route`() {
+        val group = cachedSource("Active")
+        val missing = cachedSource("Expired")
+        val missingId = missing.profiles.first().id
+        content(SettingsDestination.Singbox, configure = {
+            subscriptionGroups = listOf(group)
+            selectSubscriptionProfile(group.profiles.first())
+            userPreferences = userPreferences.copy(singboxChainProfileIds = listOf(missingId))
+            preferencesStore.save(userPreferences)
+        }) { state ->
+            val remove = onNodeWithText("Убрать недоступный узел 1")
+            remove.assertIsEnabled()
+            assertEquals(listOf(missingId), state.preferencesStore.load().singboxChainProfileIds)
+            assertEquals(true, state.resolveConfiguredSingbox().isFailure)
+            runOnIdle { state.refreshingSubscriptionId = group.id }
+            settle()
+            remove.assertIsNotEnabled()
+            runOnIdle {
+                state.refreshingSubscriptionId = null
+                state.subscriptionGroups = listOf(group, missing)
+                state.changeSingboxChainMember(missingId, add = false, missingOnly = true)
+            }
+            settle()
+            remove.assertDoesNotExist()
+            assertEquals(listOf(missingId), state.preferencesStore.load().singboxChainProfileIds)
+            runOnIdle { state.subscriptionGroups = listOf(group) }
+            settle()
+            click(remove)
+            remove.assertDoesNotExist()
+            assertEquals(emptyList<String>(), state.preferencesStore.load().singboxChainProfileIds)
+            assertEquals(group.profiles.first().profileJson, state.resolveConfiguredSingbox().getOrThrow().sourceJson)
+        }
+    }
+
+    @Test
+    fun `eight hops cannot crash from a ninth click and removing a member reopens capacity`() {
+        val groups = (0..4).map { cachedSource("Group $it", it) }
+        val profiles = groups.flatMap { it.profiles }
+        val chain = profiles.drop(1).take(8).map { it.id }
+        content(SettingsDestination.Singbox, configure = {
+            subscriptionGroups = groups
+            selectSubscriptionProfile(profiles.first())
+            userPreferences = userPreferences.copy(singboxChainProfileIds = chain)
+            preferencesStore.save(userPreferences)
+        }) { state ->
+            onNodeWithText("Достигнут лимит: 8 узлов.").assertExists()
+            val add = onAllNodesWithText("Добавить в цепочку")
+            add[1].assertIsNotEnabled()
+            runOnIdle { state.changeSingboxChainMember(profiles.last().id, add = true) }
+            assertEquals(chain, state.preferencesStore.load().singboxChainProfileIds)
+            assertEquals("В цепочке может быть не более 8 узлов.", state.profileSaveError)
+            click("Узел 1")
+            onNodeWithText("Достигнут лимит: 8 узлов.").assertDoesNotExist()
+            click(add[2])
+            assertEquals(chain.drop(1) + profiles.last().id, state.preferencesStore.load().singboxChainProfileIds)
+        }
+    }
+
+    @Test
     fun `a pending removal cannot delete a replacement source with the same name`() {
         val original = cachedSource("Office")
         val replacement = cachedSource("Office").copy(url = "https://replacement.example/list")

@@ -85,7 +85,7 @@ class WindowsPowerShellSnapshotBoundaryTest {
     fun `unrelated rows with matching field counts are ignored but malformed route metrics fail`() {
         val route = runner("INFO|x|x|x\nROUTE|7|0.0.0.0|9")
         assertEquals(listOf(RouteEntry("0.0.0.0/0", 7, "0.0.0.0", 9)), route.existingRoutes("0.0.0.0/0"))
-        val dns = runner("DNS|bad\nINFO|IPv4|bad\nDNS|IPv4|192.0.2.1\nDNS|IPv6|")
+        val dns = runner("DNS|bad\nINFO|IPv4|bad\nDNS|IPv4|STATIC|192.0.2.1\nDNS|IPv6|AUTO|")
         assertEquals(WindowsDnsSnapshot(listOf("192.0.2.1"), emptyList()), dns.snapshot(7))
         val failure = assertThrows(RouteConfigurationException::class.java) {
             runner("ROUTE|7|0.0.0.0|invalid").existingRoutes("0.0.0.0/0")

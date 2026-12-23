@@ -542,6 +542,26 @@ class AggregateTest(unittest.TestCase):
         owner = Path("shared-ui/src/commonMain/kotlin/DifferentName.kt")
         self.assertEqual(coverage.class_source(name, "LazyDsl.kt", {}, {"pkg/ScreenKt": owner}), owner)
 
+    def test_counterless_mixed_inline_placeholder_preserves_each_owning_class(self):
+        # JaCoCo emits this shape for Kotlin's inlined compareBy/thenBy.
+        report = self.root / "counterless-inline.xml"
+        classes = [("pkg/ScreenKt$$inlined$compareBy", 2), ("pkg/OtherKt$$inlined$thenBy", 3)]
+        inner = "".join(
+            f'<class name="{name}" sourcefilename="Comparisons.kt"><method name="compare" desc="()V">'
+            f'<counter type="BRANCH" covered="1" missed="{missed}"/></method></class>'
+            for name, missed in classes
+        )
+        report.write_text(f'<report><package name="pkg">{inner}'
+                          '<sourcefile name="Comparisons.kt"/></package></report>')
+        sources = {"pkg/Screen.kt": Path("shared-ui/Screen.kt"), "pkg/Other.kt": Path("desktop/Other.kt")}
+        for shared, (name, missed) in zip((True, False), classes):
+            output = coverage.filter_jacoco_sources(report, sources, shared, self.root / f"{shared}.xml")
+            package = ET.parse(output).getroot().find("package")
+            self.assertEqual([cls.get("name") for cls in package.findall("class")], [name])
+            self.assertEqual(package.find("class/method/counter").attrib,
+                             {"type": "BRANCH", "covered": "1", "missed": str(missed)})
+            self.assertEqual(package.findall("sourcefile"), [])
+
     def test_mixed_inline_source_owners_fail_closed(self):
         report = self.root / "mixed.xml"
         report.write_text('<report><package name="pkg">'

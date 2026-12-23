@@ -49,9 +49,12 @@ internal fun desktopHomeBackdropState(
         access == DesktopHomeAccess.Unconfirmed ||
         access == DesktopHomeAccess.Failed -> OzeroDesktopBackdropState.Off
     access == DesktopHomeAccess.Checking -> OzeroDesktopBackdropState.Connecting
-    warp.state == DesktopWarpConnection.State.VERIFIED ||
-        proxy.state == DesktopVpnController.State.VERIFIED ||
-        singbox.state == DesktopVpnController.State.VERIFIED -> OzeroDesktopBackdropState.Connected
+    warp.state == DesktopWarpConnection.State.VERIFIED && !proxy.isStoppingPolicyFor("WARP") ->
+        OzeroDesktopBackdropState.Connected
+    proxy.state == DesktopVpnController.State.VERIFIED && !proxy.disconnecting -> OzeroDesktopBackdropState.Connected
+    singbox.showsVerifiedOnHome(proxy) -> OzeroDesktopBackdropState.Connected
+    proxy.disconnecting || proxy.state == DesktopVpnController.State.STOPPING || singbox.disconnecting ->
+        OzeroDesktopBackdropState.Off
     byeDpi.isConnectingState() ||
         byeDpi.isUnverifiedState() ||
         warp.state.toVpnControllerState().isConnectingState() ||
@@ -147,6 +150,13 @@ internal fun desktopHomeIpMetadata(
 
 private fun DesktopConnectionIpMetadata.matchesProof(session: PolicySession, result: LinuxPolicyProbeResult?): Boolean =
     proofGeneration == session.evidence.generation && session.probeResult === result
+
+private fun SingboxDesktopConnection.Snapshot.showsVerifiedOnHome(proxy: DesktopProxyConnection.Snapshot): Boolean =
+    state == DesktopVpnController.State.VERIFIED && !disconnecting && !proxy.isStoppingPolicyFor("SINGBOX")
+
+internal fun DesktopProxyConnection.Snapshot.isStoppingPolicyFor(label: String): Boolean =
+    (disconnecting || state == DesktopVpnController.State.STOPPING) &&
+        engineId?.let { homePolicyEngineMatches(it, label) } == true
 
 private fun homePolicyEngineMatches(policyEngineId: String, homeEngineId: String): Boolean {
     val chained = policyEngineId.equals("byedpi-singbox", ignoreCase = true)

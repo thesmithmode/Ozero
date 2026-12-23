@@ -87,6 +87,19 @@ class FptnPrePublicationCleanupTest {
         }
     }
 
+    @Test
+    fun `fast native rejection reports its safe cause after the process has already exited`() {
+        val frame = """{"event":"ERROR","code":3,"message":"private native detail"}""" + "\n"
+        val child = ExitingHost(eventStream = frame.byteInputStream()).apply { alive = false }
+        exercise(launch = { child }) { connection, result ->
+            assertEquals(FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP, result)
+            assertEquals("Проверьте токен и выбранный сервер FPTN.", connection.snapshot().errorMessage)
+            assertEquals("FPTN authentication failed", connection.snapshot().diagnosticFailure?.message)
+            assertEquals(listOf("start", "stop"), operations())
+            assertFalse(Files.exists(workspace))
+        }
+    }
+
     @ParameterizedTest
     @CsvSource("2,0,0", "3,1,0", "5,0,1", "9,1,1", "3,2,2")
     fun `native error retains a retryable process and tunnel until both acknowledge shutdown`(
