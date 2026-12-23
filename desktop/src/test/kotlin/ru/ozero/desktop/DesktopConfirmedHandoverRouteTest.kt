@@ -1,11 +1,14 @@
 package ru.ozero.desktop
 
+import java.io.IOException
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
@@ -76,6 +79,49 @@ internal class DesktopConfirmedHandoverRetryTest : MainDesktopActionFixture() {
         configureRetry(original.copy(interfaceIndex = 8))
         val result = desktop.retryDesktopHandover(prompt).get(5, TimeUnit.SECONDS)
         assertTrue(result is DesktopEngineStartOutcome.Failed && result.cleanupComplete)
+        assertTrue(routeActive.get())
+        assertFalse(dispatched.get())
+    }
+
+    @Test
+    fun `unknown or ambiguous routes cannot authorize a confirmed retry`() {
+        configureRetry(original)
+        val observations = listOf(
+            null,
+            emptySet(),
+            setOf(original.copy(interfaceIndex = null)),
+            setOf(original, DesktopVpnRouteOwner("tun1", "other", 9)),
+            setOf(original.copy(displayName = "other")),
+        )
+        for (observed in observations) {
+            desktop.takeoverRouteSnapshot = { observed }
+            val result = desktop.retryDesktopHandover(prompt).get(5, TimeUnit.SECONDS)
+            assertEquals(
+                DesktopEngineStartOutcome.Failed(
+                    true,
+                    "VPN изменился или его маршрут не удалось определить. Повторите подключение.",
+                ),
+                result,
+            )
+            assertTrue(routeActive.get())
+            assertFalse(dispatched.get())
+            assertNull(desktop.warpFirstConnectCancellation.get())
+        }
+    }
+
+    @Test
+    fun `a failed route inspection releases the attempt for a later retry`() {
+        configureRetry(original)
+        desktop.takeoverRouteSnapshot = { throw IOException("inspection failed") }
+        val failure = assertThrows(ExecutionException::class.java) {
+            desktop.retryDesktopHandover(prompt).get(5, TimeUnit.SECONDS)
+        }
+        assertTrue(failure.cause is IOException)
+        assertNull(desktop.warpFirstConnectCancellation.get())
+        assertFalse(dispatched.get())
+        desktop.takeoverRouteSnapshot = { emptySet() }
+        val retry = desktop.retryDesktopHandover(prompt).get(5, TimeUnit.SECONDS)
+        assertTrue(retry is DesktopEngineStartOutcome.Failed && retry.cleanupComplete)
         assertTrue(routeActive.get())
         assertFalse(dispatched.get())
     }
