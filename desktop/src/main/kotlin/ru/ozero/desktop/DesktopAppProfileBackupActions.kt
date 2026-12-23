@@ -250,6 +250,15 @@ internal val DesktopAppState.settingsChangeBlocked: Boolean get() = backupImport
 internal fun DesktopAppState.cachedSingboxSelectionBlocked(includeLive: Boolean): Boolean =
     desktopBackupRestoring || backupImportBlocked(includeLive, includeSubscriptionRefresh = false)
 
+private fun DesktopAppState.observedBackupOperationPending(): Boolean =
+    connectionSnapshot.operationPending ||
+        connectionSnapshot.disconnecting ||
+        proxyConnectionSnapshot.operationPending ||
+        proxyConnectionSnapshot.disconnecting ||
+        warpConnectionSnapshot.operationPending ||
+        byeDpiOperationPending ||
+        fptnSnapshot.operationPending
+
 private fun DesktopAppState.backupImportBlocked(
     includeLive: Boolean,
     includeSubscriptionRefresh: Boolean = true,
@@ -279,19 +288,13 @@ private fun DesktopAppState.backupImportBlocked(
             (includeLive && autoConnectCoordinator.isClosing) ||
             (includeSubscriptionRefresh && refreshingSubscriptionId != null) ||
             warpRegistrationJob?.isActive == true ||
-            connectionSnapshot.operationPending ||
-            connectionSnapshot.disconnecting ||
+            observedBackupOperationPending() ||
             liveConnection.operationPending ||
             liveConnection.disconnecting ||
             liveProxy.operationPending ||
             liveProxy.disconnecting ||
             liveFptn.operationPending ||
-            warpConnectionSnapshot.operationPending ||
-            liveWarp.operationPending ||
-            proxyConnectionSnapshot.operationPending ||
-            proxyConnectionSnapshot.disconnecting ||
-            byeDpiOperationPending ||
-            fptnSnapshot.operationPending,
+            liveWarp.operationPending,
         warpSessionPresent = warpConnectionSnapshot.sessionPresent || liveWarp.sessionPresent,
         urNetworkState = urNetworkSnapshot.state,
         urNetworkCleanupPending = urNetworkSnapshot.cleanupPending,

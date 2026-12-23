@@ -83,6 +83,26 @@ internal class DesktopBackupObservedOperationsTest : MainDesktopActionFixture() 
     }
 
     @Test
+    fun `pending application operations block restore until each finishes`() {
+        with(desktop) {
+            val operations = listOf<(Boolean) -> Unit>(
+                { desktopBackupBusy = it },
+                { masqueBusy = it },
+                { autoConnectPending = it },
+                { byeDpiOperationPending = it },
+            )
+            for (setPending in operations) {
+                setPending(true)
+                assertTrue(backupImportBlocked)
+                assertTrue(settingsChangeBlocked)
+                setPending(false)
+                assertFalse(backupImportBlocked)
+                assertFalse(settingsChangeBlocked)
+            }
+        }
+    }
+
+    @Test
     fun `partial export does not read or overwrite corrupt unselected core settings`() {
         val preferences = DesktopPaths.current.preferences()
         val subscriptions = DesktopPaths.current.subscriptions()
@@ -91,7 +111,7 @@ internal class DesktopBackupObservedOperationsTest : MainDesktopActionFixture() 
         Files.createDirectories(subscriptions.parent)
         Files.writeString(subscriptions, "{broken")
         val destination = home.resolve("partial.ozbk")
-        val password = "secret".toCharArray()
+        val password = "partial backup password".toCharArray()
         with(desktop) {
             backupDialogLauncher = object : DesktopBackupDialogLauncher {
                 override fun chooseBackupFile(save: Boolean): File {
@@ -109,7 +129,7 @@ internal class DesktopBackupObservedOperationsTest : MainDesktopActionFixture() 
         awaitUi { !desktopBackupBusy && desktopBackupMessage != null }
         assertEquals("Зашифрованная резервная копия сохранена.", desktop.desktopBackupMessage)
         assertTrue(password.all { it == '\u0000' })
-        val archive = DesktopBackupArchive.read(destination, "secret".toCharArray())
+        val archive = DesktopBackupArchive.read(destination, "partial backup password".toCharArray())
         assertEquals(setOf(BackupCategory.BYEDPI, BackupCategory.MASQUE), archive.categories)
         assertEquals("languageTag=\\uZZZZ\n", Files.readString(preferences))
         assertEquals("{broken", Files.readString(subscriptions))
