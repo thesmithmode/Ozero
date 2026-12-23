@@ -1872,7 +1872,7 @@ jobs:
           test "${#packages[@]}" -eq 1
           package="$PWD/${packages[0]}"
           install_log="$RUNNER_TEMP/ozero-deb-install.log"
-          if sudo apt-get install -y xvfb xauth xdotool libglib2.0-bin dbus-daemon "$package" >"$install_log" 2>&1; then
+          if sudo apt-get install -y xvfb xauth xdotool libglib2.0-bin dbus-daemon imagemagick "$package" >"$install_log" 2>&1; then
             cat "$install_log"
           else
             install_status=$?
@@ -1992,7 +1992,8 @@ jobs:
         timeout-minutes: 2
         run: |
           set -euo pipefail
-          bash .github/scripts/linux-deb-menu-smoke.sh "$OZERO_INSTALLED_LAUNCHER"
+          OZERO_MENU_SCREENSHOT="$RUNNER_TEMP/ozero-menu-first-launch.png" \
+            bash .github/scripts/linux-deb-menu-smoke.sh "$OZERO_INSTALLED_LAUNCHER"
       - name: Verify installed Debian app connects, routes traffic, and restores the namespace
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 8
@@ -2229,6 +2230,7 @@ jobs:
         with:
           name: linux-debian-smoke-diagnostics
           path: |
+            ${{ runner.temp }}/ozero-menu-first-launch.png
             ${{ runner.temp }}/ozero-deb-install.log
             ${{ runner.temp }}/ozero-deb-package-smoke.log
             ${{ runner.temp }}/installed-linux-vpn-smoke.log

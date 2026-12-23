@@ -3,6 +3,8 @@
 set -euo pipefail
 [[ "$(id -u)" != 0 ]] || { echo "Run the menu smoke as an ordinary user" >&2; exit 1; }
 command -v gio
+command -v import
+command -v convert
 entry=/usr/share/applications/ozero-Ozero.desktop
 test -f "$entry"
 profile="$(mktemp -d "${TMPDIR:-/tmp}/ozero-menu-XXXXXX")"
@@ -18,6 +20,12 @@ timeout --kill-after=5s 60s dbus-run-session -- xvfb-run -a bash -euo pipefail -
       pid="$(xdotool getwindowpid "$window" 2>/dev/null || true)"
       [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
       if [[ "$(readlink -f "/proc/$pid/exe" || true)" == "$(readlink -f "$2")" ]]; then
+        # A mapped Swing window may still be blank if the installed renderer failed.
+        # Capture only this fresh application window, never the desktop or other sessions.
+        if ! import -silent -window "$window" "PNG:$3"; then continue; fi
+        spread="$(convert "$3" -gravity center -crop 90%x80%+0+0 +repage -resize 128x128 \
+          -colorspace Gray -format "%[fx:standard_deviation]" info:)"
+        if ! LC_ALL=C awk -v spread="$spread" "BEGIN { exit !(spread > 0.018) }"; then continue; fi
         kill -TERM "$pid"
         printf "%s\n" "OZERO_DESKTOP_MENU_WINDOW_OK"
         exit 0
@@ -25,6 +33,6 @@ timeout --kill-after=5s 60s dbus-run-session -- xvfb-run -a bash -euo pipefail -
     done < <(xdotool search --all --onlyvisible --name "^Ozero VPN$" 2>/dev/null || true)
     sleep 1
   done
-  echo "::error::Desktop menu entry did not open a visible window owned by the installed Ozero launcher"
+  echo "::error::Desktop menu entry did not paint a nonblank window owned by the installed Ozero launcher"
   exit 1
-' bash "$entry" "${1:?installed launcher is required}"
+' bash "$entry" "${1:?installed launcher is required}" "${OZERO_MENU_SCREENSHOT:-$profile/paint.png}"

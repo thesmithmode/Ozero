@@ -45,7 +45,7 @@ sudo podman run --rm --pull=never --network=bridge --cap-drop=NET_RAW --security
     # Live images can also have an optional CD-ROM entry; no DVD is available to the container.
     if test -f /etc/apt/sources.list; then sed -i "/^deb cdrom:/d" /etc/apt/sources.list; fi
     apt-get -o Acquire::Retries=2 update -qq
-    apt-get install --no-install-recommends -y -qq /mnt/ozero-candidate.deb xvfb xauth xdotool dbus-daemon libglib2.0-bin
+    apt-get install --no-install-recommends -y -qq /mnt/ozero-candidate.deb xvfb xauth xdotool dbus-daemon libglib2.0-bin imagemagick
     package=$(dpkg-deb -f /mnt/ozero-candidate.deb Package)
     [[ "$package" == ozero ]]
     dpkg-query -W -f="\${db:Status-Status}" "$package" | grep -qx installed
