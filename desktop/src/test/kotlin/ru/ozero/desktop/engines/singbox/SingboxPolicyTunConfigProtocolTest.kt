@@ -33,35 +33,39 @@ class SingboxPolicyTunConfigProtocolTest {
         for (target in listOf(bridge, proxy)) {
             for (protocol in listOf(false, true)) {
                 for (matchAll in listOf(false, true)) {
-                    val group = RoutingGroup(
-                        "selected",
-                        "Selected",
-                        true,
-                        RoutingGroupAction.Auto,
-                        RoutingGroupSources(
-                            domains = listOf("example.org"),
-                            protocols = if (protocol) listOf("tls") else emptyList(),
-                        ),
-                        matchAll = matchAll,
-                    )
-                    val source = SingboxPolicyTunConfig.build(
-                        RoutingConfig(groups = listOf(group), privateDirect = false),
-                        target,
-                    )
-                    val rules = JSONObject(source).getJSONObject("route").getJSONArray("rules")
-                    val sniff = rules.getJSONObject(0).optString("action") == "sniff"
-                    assertEquals(!target.isBridge || protocol, sniff)
-                    val routeRules = (0 until rules.length()).map { rules.getJSONObject(it) }
-                    if (protocol && matchAll) {
-                        val logical = routeRules.single { it.optString("type") == "logical" }
-                        assertTrue(logical.getJSONArray("rules").length() >= 2)
-                    }
-                    val parsed = SingboxPolicyTunConfig.parse(source, target)
-                    assertEquals(target.upstreamHosts, parsed.upstreamHosts)
-                    assertEquals(target.supportsIpv6, parsed.ipv6Enabled)
+                    assertProtocolRouting(target, protocol, matchAll)
                 }
             }
         }
+    }
+
+    private fun assertProtocolRouting(target: DesktopPolicyTunOutboundTarget, protocol: Boolean, matchAll: Boolean) {
+        val group = RoutingGroup(
+            "selected",
+            "Selected",
+            true,
+            RoutingGroupAction.Auto,
+            RoutingGroupSources(
+                domains = listOf("example.org"),
+                protocols = if (protocol) listOf("tls") else emptyList(),
+            ),
+            matchAll = matchAll,
+        )
+        val source = SingboxPolicyTunConfig.build(
+            RoutingConfig(groups = listOf(group), privateDirect = false),
+            target,
+        )
+        val rules = JSONObject(source).getJSONObject("route").getJSONArray("rules")
+        val sniff = rules.getJSONObject(0).optString("action") == "sniff"
+        assertEquals(!target.isBridge || protocol, sniff)
+        val routeRules = (0 until rules.length()).map { rules.getJSONObject(it) }
+        if (protocol && matchAll) {
+            val logical = routeRules.single { it.optString("type") == "logical" }
+            assertTrue(logical.getJSONArray("rules").length() >= 2)
+        }
+        val parsed = SingboxPolicyTunConfig.parse(source, target)
+        assertEquals(target.upstreamHosts, parsed.upstreamHosts)
+        assertEquals(target.supportsIpv6, parsed.ipv6Enabled)
     }
 
     @Test
