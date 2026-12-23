@@ -11,7 +11,6 @@ import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
-import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
 import ru.ozero.desktop.vpn.routing.RoutingRuleSetFiles
 import ru.ozero.desktop.settings.DesktopPaths
@@ -306,9 +305,9 @@ internal class DesktopPolicyRuntime(
                 }
                 val startedRunner = runnerFactory()
                 activeRunner = startedRunner
-                val routing = policyStore.loadConfig()
-                // V3 probe routing follows user rules and only overrides a final Direct action.
-                val policy = policyStore.legacyProbePolicy()
+                val stored = policyStore.loadSnapshot()
+                val routing = stored.config
+                val policy = stored.legacy ?: publicHealthProbePolicy(routing, liveTargets.first().engineId)
                 val config = SingboxPolicyTunConfig.build(
                     routing,
                     liveTargets.first(),
@@ -674,6 +673,3 @@ private fun DesktopVpnController.State.isActive(): Boolean =
 /** Connectivity-probe hosts used when the configured final action permits the override. */
 internal val PROBE_HOSTS: List<String> =
     DesktopInternetVerifier.DEFAULT_ENDPOINTS.map { java.net.URI(it).host }.distinct()
-
-private fun DesktopRoutingPolicyStore.legacyProbePolicy(): DesktopRoutingPolicy =
-    runCatching { load() }.getOrElse { DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()) }

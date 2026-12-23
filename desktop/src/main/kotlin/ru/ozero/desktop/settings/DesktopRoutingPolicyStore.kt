@@ -51,17 +51,29 @@ class DesktopRoutingPolicyStore(
      * [saveConfig]); a missing file yields the platform default: the «Россия» preset on Linux, full tunnel on
      * Windows where Direct routing is unavailable under the kill switch.
      */
-    @Synchronized
     @Throws(IOException::class)
-    fun loadConfig(osName: String = System.getProperty("os.name").orEmpty()): RoutingConfig {
-        validatePathComponents(policyFile, requireLeaf = false)
-        if (!Files.exists(policyFile, LinkOption.NOFOLLOW_LINKS)) return defaultConfig(osName)
-        validateRegularFile(policyFile)
-        val json = decodeUtf8(readBounded(policyFile, "Routing policy file"))
+    fun loadConfig(osName: String = System.getProperty("os.name").orEmpty()): RoutingConfig =
+        loadSnapshot(osName).config
+
+    internal class RoutingSnapshot(val config: RoutingConfig, val legacy: DesktopRoutingPolicy?)
+
+    /** Config and proof policy must describe the same read, even if somebody saves new rules during startup. */
+    @Synchronized
+    internal fun loadSnapshot(osName: String = System.getProperty("os.name").orEmpty()): RoutingSnapshot {
+        val bytes = snapshot() ?: return RoutingSnapshot(defaultConfig(osName), null)
         return try {
-            DesktopRoutingConfigJson.fromJson(json)
+            val json = decodeUtf8(bytes)
+            val config = DesktopRoutingConfigJson.fromJson(json)
+            val legacy = if (org.json.JSONObject(json).getInt("version") in 1..2) {
+                DesktopRoutingPolicyJson.fromJson(json)
+            } else {
+                null
+            }
+            RoutingSnapshot(config, legacy)
         } catch (failure: IllegalArgumentException) {
             throw IOException("Routing policy JSON is invalid", failure)
+        } finally {
+            bytes.fill(0)
         }
     }
 

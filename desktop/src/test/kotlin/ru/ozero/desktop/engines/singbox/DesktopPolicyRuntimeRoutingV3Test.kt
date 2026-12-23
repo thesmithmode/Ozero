@@ -81,7 +81,7 @@ class DesktopPolicyRuntimeRoutingV3Test {
             val probeRule = (0 until rules.length()).map { rules.getJSONObject(it) }
                 .first { it.has("domain") && it.getJSONArray("domain").toList().containsAll(PROBE_HOSTS) }
             assertTrue(probeRule.getString("outbound") != "direct")
-            // A v3 file cannot be read by the legacy codec; verification falls back to the engine-default view.
+            // The public probe override follows the v3 groups, which all target the active engine here.
             assertEquals(DesktopRoutingAction.ENGINE, runtime.currentPolicySession?.policy?.defaultAction)
             assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
         } finally {
