@@ -163,7 +163,7 @@ private fun DesktopAppState.AppSettingsOverview(modifier: Modifier) {
             ),
         ),
         preferencesError = profileSaveError,
-        onOpenServers = { navigationState.openSettingsTab(DesktopTab.Servers) },
+        onOpenServers = { navigationState.openSettingsDestination(SettingsDestination.GfVpn) },
         onOpenSplitTunnel = { navigationState.openSettingsTab(DesktopTab.SplitTunnel) },
         onNavigate = navigationState::openSettingsDestination,
     )

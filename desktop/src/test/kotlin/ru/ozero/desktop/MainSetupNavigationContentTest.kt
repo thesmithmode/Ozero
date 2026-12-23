@@ -24,6 +24,19 @@ import ru.ozero.desktop.settings.DesktopUserPreferences
 @OptIn(ExperimentalTestApi::class)
 internal class MainSetupNavigationContentTest : MainAppContentFixture() {
     @Test
+    fun `settings server entry opens the live gfVPN v2 catalogue and returns to settings`() {
+        content(configure = { navigationState.openTab(DesktopTab.Settings) }) { state ->
+            click("Серверы / Double-hop")
+            assertEquals(SettingsDestination.GfVpn, state.navigationState.settingsDestinationState.value)
+            assertEquals(DesktopTab.Settings, state.navigationState.selectedTabState.value)
+            onNodeWithText(ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupport.USER_NOTICE).assertDoesNotExist()
+            runOnIdle { state.navigationState.back() }
+            assertNull(state.navigationState.settingsDestinationState.value)
+            assertEquals(DesktopTab.Settings, state.navigationState.selectedTabState.value)
+        }
+    }
+
+    @Test
     fun `language changes cannot finish onboarding until the settings are durable`() {
         content(configure = { onboarding = true }) { state ->
             val english = onNodeWithTag("onboarding_locale_en")

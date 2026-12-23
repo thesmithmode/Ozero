@@ -36,8 +36,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
@@ -667,16 +669,33 @@ private fun ProcessPicker(
     runningProcesses: () -> List<DesktopRunningProcess>,
     onDraftChange: (DesktopRoutingGroupDraft) -> Unit,
 ) {
+    var open by remember(draft.original.id) { mutableStateOf(false) }
     var processes by remember(draft.original.id) { mutableStateOf<List<DesktopRunningProcess>?>(null) }
+    var failed by remember(draft.original.id) { mutableStateOf(false) }
     var processQuery by remember(draft.original.id) { mutableStateOf("") }
-    TextButton(onClick = { processes = if (processes == null) runningProcesses() else null }) {
-        Text(if (processes == null) "Выбрать из запущенных процессов" else "Скрыть список процессов")
+    LaunchedEffect(draft.original.id, open) {
+        if (open) {
+            try {
+                processes = runInterruptible(Dispatchers.IO) { runningProcesses() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                DesktopApplicationExceptionLogging.recordCaught("Routing", "Read running processes", failure)
+                failed = true
+            }
+        }
+    }
+    TextButton(onClick = { processes = null; failed = false; open = !open }) {
+        Text(desktopString(if (open) "desktop_process_hide" else "desktop_process_pick"))
+    }
+    if (open && processes == null) {
+        Text(desktopString(if (failed) "desktop_process_load_failed" else "a11y_loading"))
     }
     processes?.let { list ->
         OutlinedTextField(
             value = processQuery,
             onValueChange = { processQuery = it },
-            label = { Text("Поиск процесса") },
+            label = { Text(desktopString("desktop_process_search")) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )

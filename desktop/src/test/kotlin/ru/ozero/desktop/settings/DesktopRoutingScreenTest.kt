@@ -78,7 +78,10 @@ class DesktopRoutingScreenTest {
                         availableEngineIds = listOf("warp", "masque"),
                         ruleSets = ruleSets,
                         checker = checker,
-                        runningProcesses = { processes },
+                        runningProcesses = {
+                            check(!javax.swing.SwingUtilities.isEventDispatchThread())
+                            processes
+                        },
                         selectedMode = DesktopSplitTunnelMode.ALL,
                         onModeChange = { modes += it },
                         onExport = { exported += it },
@@ -197,6 +200,7 @@ class DesktopRoutingScreenTest {
         show(state, processes = (0..40).map { DesktopRunningProcess("app$it", "/opt/app$it") })
         inside(DesktopRoutingScreenTags.GROUP + group.id, "Изменить").performScrollTo().performClick()
         onNodeWithText("Выбрать из запущенных процессов").performScrollTo().performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Поиск процесса").fetchSemanticsNodes().isNotEmpty() }
         field("Поиск процесса").performScrollTo().performTextReplacement("app0")
         onNodeWithTag("desktop_routing_selected_process_missing").performScrollTo().performClick()
         onNodeWithTag("desktop_routing_selected_process_app35").performScrollTo().assertExists()

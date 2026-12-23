@@ -88,7 +88,10 @@ class DesktopRoutingScreenActionsTest {
                         availableEngineIds = listOf("warp", "masque"),
                         ruleSets = ruleSets,
                         checker = checker,
-                        runningProcesses = { processes },
+                        runningProcesses = {
+                            check(!javax.swing.SwingUtilities.isEventDispatchThread())
+                            processes
+                        },
                         selectedMode = DesktopSplitTunnelMode.ALL,
                         onModeChange = { modes += it },
                         onExport = { exported += it },
@@ -161,6 +164,7 @@ class DesktopRoutingScreenActionsTest {
         field("Домены с поддоменами").performScrollTo().performTextInput("t.me")
         field("Порты (443 или 1000:2000)").performScrollTo().performTextInput("443")
         onNodeWithText("Выбрать из запущенных процессов").performScrollTo().performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Поиск процесса").fetchSemanticsNodes().isNotEmpty() }
         waitForIdle()
         field("Поиск процесса").performScrollTo().performTextInput("telegram")
         waitForIdle()
