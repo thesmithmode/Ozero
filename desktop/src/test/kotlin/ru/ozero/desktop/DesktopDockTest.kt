@@ -190,7 +190,7 @@ class DesktopDockTest {
             assertEquals(en("tab_main"), titles["home"])
             assertEquals(en("settings_title"), titles["settings"])
             assertEquals(en("tab_tunneling"), titles["tunnel"])
-            assertEquals("Серверы", titles["servers"])
+            assertEquals("Servers", titles["servers"])
             assertEquals(en("logs_title"), titles["logs"])
             assertEquals("Opera Proxy", titles["opera"])
         }
