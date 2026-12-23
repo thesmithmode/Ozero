@@ -73,6 +73,65 @@ class WindowsDnsLeaseInputValidationTest {
         assertEquals(WindowsDnsSnapshot(listOf("8.8.8.8"), emptyList()), backend.current)
     }
 
+    @Test
+    fun `snapshot validation respects each independent assignment mode`() {
+        val invalid = listOf(
+            WindowsDnsSnapshot(emptyList(), emptyList(), ipv4Automatic = false),
+            WindowsDnsSnapshot(emptyList(), emptyList(), ipv6Automatic = false),
+            WindowsDnsSnapshot(listOf("::1"), emptyList()),
+        )
+        invalid.forEach { snapshot ->
+            assertThrows(IllegalArgumentException::class.java) { snapshot.validate() }
+        }
+        WindowsDnsSnapshot(listOf("192.0.2.53"), listOf("2001:db8::53"), true, true).validate()
+        WindowsDnsSnapshot(listOf("192.0.2.53"), emptyList(), false, true).validate()
+    }
+
+    @Test
+    fun `apply rejects changed adapter identity before writing`() {
+        val owner = WindowsDnsOwner(17, "00000000-0000-0000-0000-000000000001", "Ozero1")
+        val backend = object : WindowsDnsBackend {
+            override fun owner(interfaceIndex: Int, expectedName: String) = owner.copy(index = 18)
+            override fun snapshot(interfaceIndex: Int): WindowsDnsSnapshot = error("Unexpected DNS read")
+            override fun set(interfaceIndex: Int, ipv4: List<String>, ipv6: List<String>): Unit =
+                error("Unexpected DNS write")
+        }
+        val record = WindowsDnsRecord(
+            owner,
+            WindowsDnsSnapshot(emptyList(), emptyList()),
+            WindowsDnsSnapshot(listOf("1.1.1.1"), emptyList()),
+        )
+        val failure = assertThrows(IllegalStateException::class.java) { backend.apply(record) }
+        assertEquals("DNS adapter identity changed", failure.message)
+    }
+
+    @Test
+    fun `activation preserves recognized failures after successful rollback`() {
+        val failures = listOf(
+            IllegalArgumentException("invalid DNS"),
+            RouteConfigurationException("route failure"),
+            IllegalStateException("unexpected failure"),
+        )
+        failures.forEach { failure ->
+            val previous = WindowsDnsSnapshot(listOf("192.0.2.53"), emptyList())
+            val backend = object : WindowsDnsBackend {
+                override fun owner(interfaceIndex: Int, expectedName: String) =
+                    WindowsDnsOwner(interfaceIndex, "00000000-0000-0000-0000-000000000001", expectedName)
+
+                override fun snapshot(interfaceIndex: Int) = previous
+                override fun apply(record: WindowsDnsRecord): Unit = throw failure
+            }
+            val reported = assertThrows(RuntimeException::class.java) {
+                WindowsDnsLease.install(17, listOf("1.1.1.1"), backend, tunnelName = "Ozero1")
+            }
+            if (failure is IllegalStateException && failure !is RouteConfigurationException) {
+                assertEquals(failure, reported.cause)
+            } else {
+                assertEquals(failure, reported)
+            }
+        }
+    }
+
     private class FakeBackend(initial: WindowsDnsSnapshot) : WindowsDnsBackend {
         override fun owner(interfaceIndex: Int, expectedName: String) =
             ru.ozero.desktop.vpn.routing.WindowsDnsOwner(

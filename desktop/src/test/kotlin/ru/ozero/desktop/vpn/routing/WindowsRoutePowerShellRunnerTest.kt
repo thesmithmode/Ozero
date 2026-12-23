@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Base64
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -218,6 +219,70 @@ class WindowsRoutePowerShellRunnerTest {
         assertTrue(routeScript.contains("Owned route identity is ambiguous"))
         assertTrue(routeScript.contains("-ErrorAction Stop"))
         assertTrue(routeScript.contains("RouteMetric"))
+    }
+
+    @Test
+    fun `noncanonical identities and unknown DNS modes never launch a mutation`() {
+        val fixture = createRunner("OK")
+        val owner = WindowsDnsOwner(8, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "Ozero1")
+        val record = WindowsDnsRecord(
+            owner,
+            WindowsDnsSnapshot(emptyList(), emptyList()),
+            WindowsDnsSnapshot(listOf("1.1.1.1"), emptyList()),
+        )
+        val uppercase = owner.copy(guid = owner.guid.uppercase())
+        assertThrows(IllegalArgumentException::class.java) { fixture.runner.isGone(uppercase) }
+        assertThrows(IllegalArgumentException::class.java) { fixture.runner.apply(record.copy(owner = uppercase)) }
+        assertThrows(IllegalStateException::class.java) { fixture.runner.restore(record.copy(previousModeKnown = false)) }
+        val route = RouteEntry("198.51.100.2/32", 12, "192.0.2.1", -1)
+        assertThrows(IllegalArgumentException::class.java) { fixture.runner.addRoute(route) }
+        assertThrows(IllegalArgumentException::class.java) { fixture.runner.removeRoute(route) }
+        assertTrue(fixture.launches.isEmpty())
+    }
+
+    @Test
+    fun `DNS snapshot ignores non DNS output while retaining both valid families`() {
+        val output = "warning|one|two|three\nDNS|IPv4|AUTO|\nDNS|IPv6|STATIC|2001:db8::53"
+        assertEquals(
+            WindowsDnsSnapshot(emptyList(), listOf("2001:db8::53")),
+            createRunner(output).runner.snapshot(8),
+        )
+    }
+
+    @Test
+    fun `interrupted output preserves interrupt and distinguishes queries from committed changes`() {
+        val release = CountDownLatch(1)
+        fun interruptedProcess(): Process = object : Process() {
+            override fun getInputStream(): InputStream = object : InputStream() {
+                override fun read(): Int {
+                    release.await()
+                    return -1
+                }
+            }
+            override fun getErrorStream(): InputStream = ByteArrayInputStream(byteArrayOf())
+            override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
+            override fun waitFor() = 0
+            override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+                Thread.currentThread().interrupt()
+                return true
+            }
+            override fun exitValue() = 0
+            override fun destroy() = Unit
+        }
+        val runner = createRunner("", processLauncher = { interruptedProcess() }).runner
+        val route = RouteEntry("198.51.100.2/32", 12, "192.0.2.1", 8)
+        try {
+            val failure = assertThrows(RouteConfigurationException::class.java) {
+                runner.existingRoutes(route.destinationPrefix)
+            }
+            assertTrue(Thread.interrupted())
+            assertEquals("Windows route output read was interrupted", failure.message)
+            runner.addRoute(route)
+            assertTrue(Thread.interrupted())
+        } finally {
+            Thread.interrupted()
+            release.countDown()
+        }
     }
 
     @Test
