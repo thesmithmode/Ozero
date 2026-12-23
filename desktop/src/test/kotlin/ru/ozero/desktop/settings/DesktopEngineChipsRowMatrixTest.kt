@@ -32,6 +32,36 @@ import ru.ozero.desktop.OzeroDesktopTheme
 @OptIn(ExperimentalTestApi::class)
 class DesktopEngineChipsRowMatrixTest {
     @Test
+    fun `reordering reveals the same selected engine without scrolling the page`() = runComposeUiTest {
+        val chips = ScrollState(0)
+        val page = ScrollState(0)
+        var order by mutableStateOf(listOf("WARP"))
+        setContent {
+            OzeroDesktopTheme {
+                Column(Modifier.width(240.dp).height(180.dp).verticalScroll(page)) {
+                    DesktopEngineChipsRow("WARP", order, {}, scrollState = chips)
+                    Spacer(Modifier.height(600.dp))
+                }
+            }
+        }
+
+        val row = onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG)
+        val warp = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP")
+        waitForIdle()
+        assertEquals(0, chips.value)
+        runOnIdle {
+            order = DesktopEngineOption.entries.map { it.name }.filterNot { it == "WARP" } + "WARP"
+        }
+        waitForIdle()
+        val viewport = row.getUnclippedBoundsInRoot()
+        val chip = warp.getUnclippedBoundsInRoot()
+        assertTrue(chip.left >= viewport.left && chip.right <= viewport.right)
+        assertTrue(warp.fetchSemanticsNode().config[SemanticsProperties.Selected])
+        assertTrue(chips.value > 0)
+        assertEquals(0, page.value)
+    }
+
+    @Test
     fun `unknown selection leaves scroll unchanged and returning to auto reveals the first chip`() =
         runComposeUiTest {
             val chips = ScrollState(0)

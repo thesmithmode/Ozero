@@ -192,6 +192,25 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
     }
 
     @Test
+    fun `registration blocks an open profile draft until registration ends`() = runComposeUiTest {
+        val calls = Calls().apply { acceptEdit = true }
+        val profile = slot("home", "Home", ipv6 = true)
+        val initial = State(listOf(profile), profile.id, stopped)
+        val update = render(initial, calls)
+        click("Изменить")
+        onNode(hasSetTextAction() and hasText("1280")).performTextReplacement("1360")
+        update(initial.copy(registering = true, current = 1, total = 2))
+        onNodeWithText("Сохранить").assertIsNotEnabled()
+        assertTrue(calls.edits.isEmpty())
+        update(initial)
+        onNode(hasSetTextAction() and hasText("1360")).assertExists()
+        onNodeWithText("Сохранить").assertIsEnabled().performClick()
+        waitForIdle()
+        assertEquals(profile.id, calls.edits.single().slotId)
+        assertEquals("1360", calls.edits.single().mtu)
+    }
+
+    @Test
     fun `pending cleanup locks an open WARP draft until disconnect succeeds`() = runComposeUiTest {
         val calls = Calls().apply { acceptEdit = true }
         val profile = slot("home", "Home", ipv6 = true)

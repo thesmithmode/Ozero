@@ -24,6 +24,31 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 @OptIn(ExperimentalTestApi::class)
 internal class MainHomeSessionContentTest : MainAppContentFixture() {
     @Test
+    fun `returning home shows the current failure instead of the pending session`() {
+        content(configure = { showPendingSession("direct-singbox") }) { state ->
+            onNodeWithContentDescription("Отменить подключение").assertExists()
+            runOnIdle { state.navigationState.openTab(DesktopTab.Settings) }
+            settle()
+            assertEquals(DesktopTab.Settings, state.selectedTab)
+            runOnIdle {
+                state.connectionSnapshot = state.connectionSnapshot.copy(
+                    state = State.FAILED,
+                    operationPending = false,
+                    errorMessage = "route unavailable",
+                )
+                state.homeFailureCleanupComplete = false
+                state.navigationState.openTab(DesktopTab.Home)
+            }
+            settle()
+            onNodeWithContentDescription("Отменить подключение").assertDoesNotExist()
+            onNodeWithText("Ошибка").assertExists()
+            onNodeWithContentDescription("Отключить VPN").assertExists()
+            assertEquals(DesktopPowerAction.STOP, state.homeModel(DesktopHomeAccess.Standard, null).powerAction())
+            assertNull(state.policyRuntime.currentPolicySession)
+        }
+    }
+
+    @Test
     fun `selecting Auto after a failure clears the old status and opens Auto parameters`() {
         content(configure = {
             userPreferences = userPreferences.copy(manualEngineId = "SINGBOX")

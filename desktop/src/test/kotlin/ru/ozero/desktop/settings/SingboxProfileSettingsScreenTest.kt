@@ -282,6 +282,26 @@ class SingboxProfileSettingsScreenTest {
     }
 
     @Test
+    fun `TLS confirmation waits for disconnect and other sessions to finish`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val source = group("one", "Source", 0, errorCode = "tls_certificate")
+        val initial = Model(snapshot = stopped, subscriptions = listOf(source))
+        val update = render(initial, events)
+        click("Повторить без проверки сертификата")
+        val confirm = "Доверять и повторить"
+        val stopping = stopped.copy(state = DesktopVpnController.State.STOPPING, disconnecting = true)
+        update(initial.copy(snapshot = stopping))
+        onNodeWithText(confirm).assertIsNotEnabled()
+        update(initial.copy(anotherSession = true))
+        onNodeWithText(confirm).assertIsNotEnabled()
+        assertTrue(events.isEmpty())
+        update(initial)
+        onNodeWithText(confirm).assertIsEnabled().performClick()
+        waitForIdle()
+        assertEquals(listOf("insecure:one"), events)
+    }
+
+    @Test
     fun `TLS confirmation cannot follow a replaced source or bypass a busy store`() = runComposeUiTest {
         val events = mutableListOf<String>()
         val source = group("one", "Source", 0, errorCode = "tls_certificate")

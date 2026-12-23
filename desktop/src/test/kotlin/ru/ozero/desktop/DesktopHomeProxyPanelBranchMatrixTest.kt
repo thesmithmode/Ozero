@@ -2,15 +2,22 @@ package ru.ozero.desktop
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopLiveTraffic
@@ -19,6 +26,48 @@ import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopHomeProxyPanelBranchMatrixTest {
+    @Test
+    fun `large text preserves cancel and recovery actions as proxy state changes`() = runComposeUiTest {
+        var state by mutableStateOf(DesktopVpnController.State.STARTING)
+        var endpoint by mutableStateOf<SocksEndpoint?>(SocksEndpoint("127.0.0.1", 1080))
+        var cleanupComplete by mutableStateOf(false)
+        val events = mutableListOf<String>()
+        setContent {
+            OzeroDesktopTheme {
+                CompositionLocalProvider(LocalDensity provides Density(1f, 1.5f)) {
+                    Box(Modifier.size(460.dp, 800.dp)) {
+                        HomePage(
+                            model = model(endpoint, state, cleanupComplete),
+                            actions = actions(
+                                onCancel = { events += "cancel" },
+                                onConnect = { events += "connect" },
+                                onDisconnect = { events += "disconnect" },
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+
+        onNodeWithText("Подключение…").assertExists()
+        onNodeWithContentDescription("Отменить подключение").performScrollTo().performClick()
+        assertEquals(listOf("cancel"), events)
+        onNodeWithText("Хост: 127.0.0.1").assertExists()
+
+        runOnIdle {
+            state = DesktopVpnController.State.FAILED
+            endpoint = null
+        }
+        waitForIdle()
+        onNodeWithText("Ошибка").assertExists()
+        onNodeWithText("Локальный SOCKS5 запущен").assertDoesNotExist()
+        onNodeWithContentDescription("Отключить VPN").performScrollTo().performClick()
+        runOnIdle { cleanupComplete = true }
+        waitForIdle()
+        onNodeWithContentDescription("Подключить VPN").performScrollTo().performClick()
+        assertEquals(listOf("cancel", "disconnect", "connect"), events)
+    }
+
     @Test
     fun `proxy endpoint card follows endpoint presence in wide and compact home layouts`() = runComposeUiTest {
         var endpoint by mutableStateOf<SocksEndpoint?>(null)
@@ -59,13 +108,17 @@ class DesktopHomeProxyPanelBranchMatrixTest {
         onNodeWithText("Локальный SOCKS5 запущен").assertDoesNotExist()
     }
 
-    private fun model(endpoint: SocksEndpoint?) = DesktopHomePageModel(
+    private fun model(
+        endpoint: SocksEndpoint?,
+        state: DesktopVpnController.State = DesktopVpnController.State.STOPPED,
+        cleanupComplete: Boolean = false,
+    ) = DesktopHomePageModel(
         profileError = null,
         session = DesktopHomePageSession(
             connection = DesktopHomePageConnection(
                 snapshot = SingboxDesktopConnection.Snapshot(
-                    state = DesktopVpnController.State.STOPPED,
-                    operationPending = false,
+                    state = state,
+                    operationPending = state == DesktopVpnController.State.STARTING,
                     disconnecting = false,
                     errorMessage = null,
                 ),
@@ -96,16 +149,21 @@ class DesktopHomeProxyPanelBranchMatrixTest {
             selectedEngineSupported = false,
         ),
         autoConnectAtLaunch = false,
-        showCancelConnect = false,
+        showCancelConnect = state == DesktopVpnController.State.STARTING,
+        failureCleanupComplete = cleanupComplete,
     )
 
-    private fun actions() = DesktopHomePageActions(
+    private fun actions(
+        onCancel: () -> Unit = {},
+        onConnect: () -> Unit = {},
+        onDisconnect: () -> Unit = {},
+    ) = DesktopHomePageActions(
         onAutoConnectHandled = {},
         onAutoConnectUnavailable = {},
         onManualEngineSelect = { true },
-        onCancelConnect = {},
-        onConnect = {},
-        onDisconnect = {},
+        onCancelConnect = onCancel,
+        onConnect = onConnect,
+        onDisconnect = onDisconnect,
         onDisconnectOther = {},
         onOpenManualEngineSettings = {},
     )
