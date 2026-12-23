@@ -1,0 +1,24 @@
+name: FPTN transport (dot)
+
+on:
+  push:
+    branches: [dot]
+    paths:
+      - 'engine-fptn/**'
+      - 'build-tools/build_fptn.sh'
+      - 'build-tools/Dockerfile.fptn'
+      - '.github/workflows/fptn-transport.yml'
+      - '.github/workflows/fptn-transport-dot.yml'
+      - '.github/workflows/release.yml'
+      - '.github/actions/build-fptn/**'
+      - '.github/actions/prepare-app-native/**'
+      - '.github/actions/prepare-urnetwork/**'
+      - '.github/checksums/urnetwork-sdk.lock'
+      - '.github/scripts/prepare-urnetwork-aar.sh'
+
+permissions:
+  contents: read
+
+jobs:
+  transport:
+    uses: ./.github/workflows/fptn-transport.yml

@@ -61,7 +61,7 @@ class FptnEngineBranchCoverageTest {
             InMemoryFptnConfigStore(),
             wsClient = FakeNeverStartedWsClient(),
         )
-        engine.setPrivate("_nativeHandle", 11L)
+        engine.transportFixture().setPrivate("_nativeHandle", 11L)
 
         val result = engine.awaitReady()
 
@@ -78,19 +78,19 @@ class FptnEngineBranchCoverageTest {
             input = ByteArrayInputStream(ByteArray(0)),
             output = ByteArrayOutputStream(),
         )
-        engine.setPrivate("_pfd", tunStreams.pfd)
-        engine.setPrivate("tunScope", scope)
+        engine.transportFixture().setPrivate("_pfd", tunStreams.pfd)
+        engine.transportFixture().setPrivate("tunScope", scope)
 
         engine.stop()
 
         verify(exactly = 1) { pfd.close() }
-        assertEquals(null, engine.getPrivate("_pfd"))
+        assertEquals(null, engine.transportFixture().getPrivate("_pfd"))
     }
 
     @Test
     fun `awaitReady returns ready when websocket handle starts`() = runTest {
         val engine = FptnEngine(InMemoryFptnConfigStore(), wsClient = FakeFastWsClient())
-        engine.setPrivate("_nativeHandle", 11L)
+        engine.transportFixture().setPrivate("_nativeHandle", 11L)
 
         val result = engine.awaitReady()
 
@@ -106,18 +106,18 @@ class FptnEngineBranchCoverageTest {
         assertNotNull(job)
 
         val engine = FptnEngine(InMemoryFptnConfigStore(), wsClient = ws)
-        engine.setPrivate("_nativeHandle", 11L)
-        engine.setPrivate("_pfd", pfd)
-        engine.setPrivate("tunScope", tunScope)
+        engine.transportFixture().setPrivate("_nativeHandle", 11L)
+        engine.transportFixture().setPrivate("_pfd", pfd)
+        engine.transportFixture().setPrivate("tunScope", tunScope)
 
         engine.stop()
 
         verify(exactly = 1) { pfd.close() }
         assertEquals(listOf(11L), ws.stoppedHandles)
         assertEquals(listOf(11L), ws.destroyedHandles)
-        assertEquals(null, engine.getPrivate("_pfd"))
-        assertEquals(null, engine.getPrivate("tunScope"))
-        assertEquals(0L, engine.getPrivate("_nativeHandle") as Long)
+        assertEquals(null, engine.transportFixture().getPrivate("_pfd"))
+        assertEquals(null, engine.transportFixture().getPrivate("tunScope"))
+        assertEquals(0L, engine.transportFixture().getPrivate("_nativeHandle") as Long)
         assertEquals(true, job.isCancelled)
     }
 
@@ -139,9 +139,9 @@ class FptnEngineBranchCoverageTest {
         }
         started.await()
         val engine = FptnEngine(InMemoryFptnConfigStore(), wsClient = ws)
-        engine.setPrivate("_nativeHandle", 11L)
-        engine.setPrivate("_pfd", pfd)
-        engine.setPrivate("tunScope", scope)
+        engine.transportFixture().setPrivate("_nativeHandle", 11L)
+        engine.transportFixture().setPrivate("_pfd", pfd)
+        engine.transportFixture().setPrivate("tunScope", scope)
 
         engine.stop()
 
@@ -163,8 +163,8 @@ class FptnEngineBranchCoverageTest {
             }
         }
         val engine = FptnEngine(InMemoryFptnConfigStore(), wsClient = ws)
-        engine.setPrivate("_nativeHandle", 11L)
-        engine.setPrivate("tunScope", scope)
+        engine.transportFixture().setPrivate("_nativeHandle", 11L)
+        engine.transportFixture().setPrivate("tunScope", scope)
 
         val stopJob = launch { engine.stop() }
         joinStarted.await()
@@ -173,21 +173,21 @@ class FptnEngineBranchCoverageTest {
         stopJob.join()
 
         assertEquals(listOf(11L), ws.destroyedHandles)
-        assertEquals(0L, engine.getPrivate("_nativeHandle") as Long)
+        assertEquals(0L, engine.transportFixture().getPrivate("_nativeHandle") as Long)
     }
 
     @Test
     fun `stop with scope without job does not invoke join branch`() = runTest {
         val pfd = mockk<ParcelFileDescriptor>(relaxed = true)
         val engine = FptnEngine(InMemoryFptnConfigStore())
-        engine.setPrivate("tunScope", CoroutineScope(Dispatchers.IO))
-        engine.setPrivate("_pfd", pfd)
+        engine.transportFixture().setPrivate("tunScope", CoroutineScope(Dispatchers.IO))
+        engine.transportFixture().setPrivate("_pfd", pfd)
 
         engine.stop()
 
         verify(exactly = 1) { pfd.close() }
-        assertEquals(null, engine.getPrivate("_pfd"))
-        assertEquals(null, engine.getPrivate("tunScope"))
+        assertEquals(null, engine.transportFixture().getPrivate("_pfd"))
+        assertEquals(null, engine.transportFixture().getPrivate("tunScope"))
     }
 
     @Test
@@ -335,9 +335,9 @@ class FptnEngineBranchCoverageTest {
 
         engine.stop()
 
-        assertEquals(0L, engine.getPrivate("_nativeHandle") as Long)
-        assertNull(engine.getPrivate("_pfd"))
-        assertNull(engine.getPrivate("tunScope"))
+        assertEquals(0L, engine.transportFixture().getPrivate("_nativeHandle") as Long)
+        assertNull(engine.transportFixture().getPrivate("_pfd"))
+        assertNull(engine.transportFixture().getPrivate("tunScope"))
     }
 
     @Test
@@ -524,6 +524,8 @@ class FptnEngineBranchCoverageTest {
         override fun nativeSend(handle: Long, data: ByteArray, length: Long): Boolean = true
         override fun nativeIsStarted(handle: Long): Boolean = true
     }
+
+    private fun FptnEngine.transportFixture(): Any = checkNotNull(getPrivate("transport"))
 
     private fun Any.setPrivate(name: String, value: Any?) {
         val field = javaClass.getDeclaredField(name)

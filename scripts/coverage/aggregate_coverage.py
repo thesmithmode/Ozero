@@ -87,7 +87,7 @@ FPTN_ROOTS = {
     "fptn-desktop": Path("desktop/scripts/native/fptn/overlay"),
 }
 FPTN_INLINE_HEADERS = {
-    "censorship_strategy.h", "utils.h", "wrapper_websocket_client.h",
+    "censorship_strategy.h", "jni_boundary.h", "wrapper_websocket_client.h",
 }
 WINDOWS_SHARDS = json.loads(Path(__file__).with_name("windows_shards.json").read_text(encoding="utf-8"))
 NATIVE_TARGETS = (

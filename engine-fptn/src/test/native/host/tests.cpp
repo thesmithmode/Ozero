@@ -1,4 +1,5 @@
 #include "jnienv/jnienv.h"
+#include "jni_boundary.h"
 #include "censorship_strategy.h"
 #include "wrappers/utils/utils.h"
 #include "wrappers/wrapper_https_client/wrapper_https_client.h"
@@ -62,7 +63,7 @@ void testVm() {
   vm.status = -3;
   assert(!getJniEnv());
   vm.status = JNI_OK;
-  assert(fptn::wrapper::ConvertToCString(&env, nullptr).empty());
+  assert(fptn::wrapper::jni::read_string(&env, nullptr, true).empty());
 }
 
 void testModes() {
@@ -97,23 +98,26 @@ void expectResponse(jobject result, int status, std::string body, std::string er
   assert(env.locals == 0);
 }
 
+void expectJavaFailure() {
+  assert(env.pending && env.exception_type == "java/lang/IllegalStateException");
+  assert(env.exception_message == "FPTN native operation failed");
+  assert(!env.borrowed && !env.locals && !env.weak);
+  env.ExceptionClear();
+}
+
 void testLoggerRetry() {
-  auto fails = [](auto create) {
+  auto native_failure = [](auto create) {
     fixture::allocation_failed = false;
     fixture::allocations_left = 0;
-    try {
-      create();
-      assert(false && "logger allocation unexpectedly succeeded");
-    } catch (const std::bad_alloc&) {
-      assert(fixture::allocation_failed && !fptn::logger::initializations);
-      assert(!env.weak && !env.borrowed);
-    }
+    assert(!create());
+    assert(fixture::allocation_failed && !fptn::logger::initializations);
+    expectJavaFailure();
   };
-  fails([] { HTTP(Create)(&env, nullptr, &host, 443, &name, &fingerprint, &mode); });
-  fails([] { SNI(Create)(&env, nullptr, &host, 443, &fingerprint, &mode); });
-  fails([] {
-    WS(CreateV2)(&env, &env.receiver, &host, 443, &host, &host, &name, &name,
-                 &fingerprint, &name, &mode, nullptr);
+  native_failure([] { return HTTP(Create)(&env, nullptr, &host, 443, &name, &fingerprint, &mode); });
+  native_failure([] { return SNI(Create)(&env, nullptr, &host, 443, &fingerprint, &mode); });
+  native_failure([] {
+    return WS(CreateV2)(&env, &env.receiver, &host, 443, &host, &host, &name, &name,
+                       &fingerprint, &name, &mode, nullptr);
   });
   assert(fptn::wrapper::init_logger() && fptn::logger::initializations == 1);
 }
@@ -121,13 +125,8 @@ void testLoggerRetry() {
 void testHttpTransportFailures() {
   auto create = [] { return HTTP(Create)(&env, nullptr, &host, 443, &name, &fingerprint, &mode); };
   api::fail_constructor = true;
-  try {
-    create();
-    assert(false && "constructor failure was lost");
-  } catch (const std::runtime_error& error) {
-    assert(std::string(error.what()) == "client unavailable");
-    assert(!env.borrowed && !env.locals);
-  }
+  assert(!create());
+  expectJavaFailure();
   api::fail_constructor = false;
   auto handle = create();
   assert(handle);
@@ -139,13 +138,8 @@ void testHttpTransportFailures() {
                   : HTTP(Get)(&env, nullptr, handle, &path, 5);
     };
     api::throw_download = true;
-    try {
-      request();
-      assert(false && "transport exception was lost");
-    } catch (const std::runtime_error& error) {
-      assert(std::string(error.what()) == "download");
-      assert(!env.locals && !env.borrowed);
-    }
+    assert(!request());
+    expectJavaFailure();
     api::throw_download = false;
     expectResponse(request(), 201, "done", "");
   }
@@ -169,7 +163,7 @@ void testHttp() {
                      "string:offline", "object"}) {
     env.fail = fault;
     assert(!HTTP(Get)(&env, nullptr, handle, &path, 1));
-    assert(env.locals == 0);
+    expectJavaFailure();
   }
   env.fail.clear();
   // A JNI allocation can fail even for an empty response field. The next
@@ -178,7 +172,7 @@ void testHttp() {
     api::response = response;
     env.fail = "string:";
     assert(!HTTP(Get)(&env, nullptr, handle, &path, 8));
-    assert(!env.locals && !env.borrowed);
+    expectJavaFailure();
     env.fail.clear();
     expectResponse(HTTP(Get)(&env, nullptr, handle, &path, 8), response.code, response.body, "");
   }
@@ -195,28 +189,28 @@ void testInputConversionFailures() {
                         &fingerprint, &version, &mode, &strategy);
   };
   auto client = [&] { return HTTP(Create)(&env, nullptr, &host, 443, &name, &fingerprint, &mode); };
-  auto fails = [](jstring input, auto action) {
+  for (auto input : {&host, &ipv4, &ipv6, &name, &token, &fingerprint, &version, &mode, &strategy}) {
     env.fail_utf_allocation = input;
-    try {
-      action();
-      assert(false && "input conversion failure was lost");
-    } catch (const std::bad_alloc&) {
-      assert(!env.borrowed && !env.locals && !env.weak);
-    }
+    assert(!socket() && env.pending && !env.borrowed && !env.locals && !env.weak);
+    env.ExceptionClear();
     env.fail_utf_allocation = nullptr;
-  };
-  for (auto input : {&host, &ipv4, &ipv6, &name, &token, &fingerprint, &version, &mode, &strategy})
-    fails(input, socket);
+  }
   const auto ws = socket();
   assert(ws && env.weak == 1);
   WS(Destroy)(&env, nullptr, ws);
-  for (auto input : {&host, &name, &fingerprint, &mode}) fails(input, client);
+  auto native_fails = [](jstring input, auto action) {
+    env.fail_utf_allocation = input;
+    assert(!action());
+    expectJavaFailure();
+    env.fail_utf_allocation = nullptr;
+  };
+  for (auto input : {&host, &name, &fingerprint, &mode}) native_fails(input, client);
   const auto handle = client();
   Object path{"/example"}, body{"[]"};
   auto post = [&] { return HTTP(Post)(&env, nullptr, handle, &path, &body, 5); };
-  fails(&path, [&] { return HTTP(Get)(&env, nullptr, handle, &path, 5); });
-  fails(&path, post);
-  fails(&body, post);
+  native_fails(&path, [&] { return HTTP(Get)(&env, nullptr, handle, &path, 5); });
+  native_fails(&path, post);
+  native_fails(&body, post);
   api::response = {201, "done", ""};
   expectResponse(post(), 201, "done", "");
   HTTP(Destroy)(&env, nullptr, handle);
@@ -235,12 +229,120 @@ void testResponseConstructionRecovery() {
     for (auto stage : {"class", "constructor", "partial", "offline", "object"}) {
       env.fail = std::string("throw:") + stage;
       assert(!request());
-      assert(!env.locals && !env.borrowed);
+      expectJavaFailure();
+      env.fail.clear();
+      expectResponse(request(), 503, "partial", "offline");
+
+      const auto calls = env.throw_calls;
+      env.fail = std::string("pending:") + stage;
+      assert(!request());
+      assert(env.pending && env.exception_type == "java/lang/OutOfMemoryError");
+      assert(env.exception_message == "response allocation failed in JVM");
+      assert(!env.locals && !env.borrowed && env.throw_calls == calls);
+      env.ExceptionClear();
       env.fail.clear();
       expectResponse(request(), 503, "partial", "offline");
     }
   }
   HTTP(Destroy)(&env, nullptr, handle);
+}
+
+void testBorrowedStringCopyFailureRecovery() {
+  Object long_host{std::string(128, 'h')};
+  Object long_path{std::string(128, 'p')};
+  Object long_body{std::string(128, 'b')};
+  auto create_http = [&] { return HTTP(Create)(&env, nullptr, &long_host, 443, &name, &fingerprint, &mode); };
+  auto create_sni = [&] { return SNI(Create)(&env, nullptr, &long_host, 443, &fingerprint, &mode); };
+  auto fail_copy = [](auto action, int position) {
+    fixture::allocation_failed = false;
+    fixture::allocations_left = position;
+    const auto result = action();
+    fixture::allocations_left = -1;
+    assert(fixture::allocation_failed && !result);
+    assert(!env.borrowed);
+  };
+
+  fail_copy(create_http, 0);
+  expectJavaFailure();
+  fail_copy(create_sni, 0);
+  expectJavaFailure();
+
+  const auto http = create_http();
+  const auto sni = create_sni();
+  assert(http && sni);
+  auto post = [&] { return HTTP(Post)(&env, nullptr, http, &long_path, &long_body, 5); };
+  for (int position : {0, 1}) {
+    fail_copy(post, position);
+    expectJavaFailure();
+  }
+  fail_copy([&] { return SNI(CheckSni)(&env, nullptr, sni, &long_path); }, 0);
+  assert(!env.pending);
+  api::response = {200, "ok", ""};
+  expectResponse(post(), 200, "ok", "");
+  assert(SNI(CheckSni)(&env, nullptr, sni, &name));
+  HTTP(Destroy)(&env, nullptr, http);
+  SNI(Destroy)(&env, nullptr, sni);
+}
+
+void testPendingJniFailures() {
+  auto create = [] { return HTTP(Create)(&env, nullptr, &host, 443, &name, &fingerprint, &mode); };
+  auto create_sni = [] { return SNI(Create)(&env, nullptr, &host, 443, &fingerprint, &mode); };
+  const auto calls = env.throw_calls;
+  auto pending = [&](jstring input, auto action) {
+    env.fail_utf_pending = input;
+    assert(!action());
+    assert(env.pending && env.exception_type == "java/lang/OutOfMemoryError");
+    assert(env.exception_message == "fixture pending JNI failure");
+    assert(!env.borrowed && !env.locals && env.throw_calls == calls);
+    env.fail_utf_pending = nullptr;
+    env.ExceptionClear();
+  };
+  for (auto input : {&host, &name, &fingerprint, &mode}) pending(input, create);
+  for (auto input : {&host, &fingerprint, &mode}) pending(input, create_sni);
+  const auto http = create();
+  const auto sni = create_sni();
+  Object path{"/example"}, body{"[]"};
+  pending(&path, [&] { return HTTP(Get)(&env, nullptr, http, &path, 5); });
+  pending(&body, [&] { return HTTP(Post)(&env, nullptr, http, &path, &body, 5); });
+  pending(&name, [&] { return SNI(CheckSni)(&env, nullptr, sni, &name); });
+  env.pending = true;
+  env.exception_message = "existing exception";
+  assert(!create() && !create_sni());
+  assert(!HTTP(Get)(&env, nullptr, http, &path, 5));
+  assert(!HTTP(Post)(&env, nullptr, http, &path, &body, 5));
+  assert(!SNI(CheckSni)(&env, nullptr, sni, &name));
+  assert(env.pending && env.exception_message == "existing exception" && env.throw_calls == calls);
+  env.ExceptionClear();
+
+  api::response = {200, "ok", ""};
+  expectResponse(HTTP(Get)(&env, nullptr, http, &path, 5), 200, "ok", "");
+  assert(SNI(CheckSni)(&env, nullptr, sni, &name));
+  HTTP(Destroy)(&env, nullptr, http);
+  SNI(Destroy)(&env, nullptr, sni);
+}
+
+void testSniCreateFailureRecovery() {
+  auto create = [] { return SNI(Create)(&env, nullptr, &host, 443, &fingerprint, &mode); };
+  api::fail_constructor = true;
+  assert(!create());
+  expectJavaFailure();
+  api::fail_constructor = false;
+  for (auto input : {&host, &fingerprint, &mode}) {
+    env.fail_utf_allocation = input;
+    assert(!create());
+    expectJavaFailure();
+    env.fail_utf_allocation = nullptr;
+  }
+  auto handle = create();
+  assert(handle);
+  const auto calls = env.throw_calls;
+  env.fail_utf_allocation = &name;
+  assert(!SNI(CheckSni)(&env, nullptr, handle, &name));
+  assert(!env.borrowed && !env.pending && env.throw_calls == calls);
+  env.fail_utf_allocation = nullptr;
+  api::response = {200, "ok", ""};
+  assert(SNI(CheckSni)(&env, nullptr, handle, &name));
+  SNI(Destroy)(&env, nullptr, handle);
 }
 
 void testSni() {
@@ -359,16 +461,23 @@ void testSend(jlong handle) {
   env.fail = "buffer";
   assert(!send(20) && env.releases == 0);
   env.fail.clear();
-  assert(!send(0) && !send(1));
+  const auto borrows = env.byte_borrows;
+  assert(!send(0) && !send(-1) && !send(22));
+  assert(env.byte_borrows == borrows);
+  env.fail = "buffer_pending";
+  assert(!send(20) && env.pending && env.releases == 0);
+  env.ExceptionClear();
+  env.fail.clear();
+  assert(!send(1));
   for (int fault : {1, 2}) {
     transport::send_error = fault;
     assert(!send(20));
   }
   transport::send_error = 0;
-  assert(send(20) && env.releases == 5);
+  assert(send(20) && env.releases == 4);
   assert(transport::sent == api::net::IPPacketData(data.bytes.begin(), data.bytes.end() - 1));
   assert(WS(Stop)(&env, nullptr, handle));
-  assert(!send(20) && env.releases == 6);
+  assert(!send(20) && env.releases == 5);
 }
 
 void testCallbacks() {
@@ -550,13 +659,10 @@ void testWorkerStartupRecovery() {
                              &credential, &fingerprint, &version, &mode, nullptr);
   assert(handle && env.weak == 1 && !env.borrowed);
   fixture::allocations_left = 0;
-  try {
-    WS(Run)(&env, nullptr, handle);
-    assert(false && "worker started without thread storage");
-  } catch (const std::bad_alloc&) {
-    assert(!WS(IsStarted)(&env, nullptr, handle));
-    assert(WS(Stop)(&env, nullptr, handle));
-  }
+  assert(!WS(Run)(&env, nullptr, handle) && env.pending);
+  env.ExceptionClear();
+  assert(!WS(IsStarted)(&env, nullptr, handle));
+  // Start's thread allocation failure must leave the same owner retryable.
   int validations = 0;
   fixture::before_validation = [&] {
     if (++validations == 1) throw std::runtime_error("validation unavailable");
@@ -713,6 +819,9 @@ void testStopFromFailureCallback() {
   env.on_failure = [&] {
     const auto handle = id.get();
     assert(!WS(IsStarted)(&env, nullptr, handle));
+    WS(Destroy)(&env, nullptr, handle);
+    assert(env.pending && env.weak == 1);
+    env.ExceptionClear();
     assert(WS(Stop)(&env, nullptr, handle));
   };
   auto handle = socketHandle("");
@@ -728,6 +837,62 @@ void testStopFromFailureCallback() {
   assert(WS(IsStarted)(&env, nullptr, handle));
   WS(Destroy)(&env, nullptr, handle);
   assert(!env.weak && !env.failed.try_acquire());
+}
+
+void testWsNativeAdmissionAndOwnership() {
+  auto create = [] {
+    return WS(CreateV2)(&env, &env.receiver, &host, 443, &host, &host, &name, &name,
+                        &fingerprint, &name, &mode, nullptr);
+  };
+  for (const auto* fault : {"weak", "weak_without_exception"}) {
+    env.fail = fault;
+    assert(!create() && env.pending && !env.weak && !env.borrowed && !env.locals);
+    env.ExceptionClear();
+    env.fail.clear();
+  }
+  env.pending = true;
+  const auto clears = env.clears;
+  assert(!create() && env.pending && env.clears == clears && !env.weak);
+  env.ExceptionClear();
+  for (int position = 0; position < 64; ++position) {
+    fixture::allocations_left = position;
+    fixture::allocation_failed = false;
+    auto handle = create();
+    fixture::allocations_left = -1;
+    if (handle) {
+      assert(!env.pending && env.weak == 1);
+      WS(Destroy)(&env, nullptr, handle);
+      break;
+    }
+    assert(fixture::allocation_failed && env.pending && !env.weak && !env.borrowed && !env.locals);
+    env.ExceptionClear();
+    assert(position < 63);
+  }
+  auto handle = socketHandle("");
+  assert(transport::started.try_acquire_for(3s));
+  transport::stop_error = 1;
+  assert(!WS(Stop)(&env, nullptr, handle));
+  WS(Destroy)(&env, nullptr, handle);
+  assert(env.pending && env.weak == 1);
+  env.ExceptionClear();
+  transport::stop_error = 0;
+  WS(Destroy)(&env, nullptr, handle);
+  assert(!env.pending && !env.weak);
+
+  const auto old_handle = create();
+  assert(old_handle);
+  WS(Destroy)(&env, nullptr, old_handle);
+  const auto new_handle = create();
+  assert(new_handle && new_handle != old_handle);
+  // A delayed operation from the released handle must not start or destroy
+  // the newly allocated owner, even if the allocator reused the same address.
+  assert(!WS(Run)(&env, nullptr, old_handle));
+  assert(!WS(Stop)(&env, nullptr, old_handle));
+  WS(Destroy)(&env, nullptr, old_handle);
+  assert(env.weak == 1);
+  assert(WS(Run)(&env, nullptr, new_handle));
+  WS(Destroy)(&env, nullptr, new_handle);
+  assert(!env.pending && !env.weak);
 }
 
 void testFailures() {
@@ -749,6 +914,7 @@ void testFailures() {
 }
 
 int main() {
+  assert(!getJniEnv());
   assert(JNI_OnLoad(&vm, nullptr) == JNI_VERSION_1_6);
   testVm();
   testModes();
@@ -757,6 +923,9 @@ int main() {
   testHttp();
   testInputConversionFailures();
   testResponseConstructionRecovery();
+  testBorrowedStringCopyFailureRecovery();
+  testPendingJniFailures();
+  testSniCreateFailureRecovery();
   testSni();
   testSniAllocationFailures();
   testHttpAllocationFailures();
@@ -772,8 +941,10 @@ int main() {
   testSendDuringStartupAndStop();
   testCancelDuringAddressValidation();
   testStopFromFailureCallback();
+  testWsNativeAdmissionAndOwnership();
   testFailures();
   assert(fptn::logger::initializations == 1);
   assert(!env.locals && !env.globals && !env.weak && !env.borrowed && !env.pending);
   JNI_OnUnload(&vm, nullptr);
+  assert(!getJniEnv());
 }

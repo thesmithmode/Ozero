@@ -43,8 +43,12 @@ struct JNIEnv {
   int locals = 0, globals = 0, weak = 0, borrowed = 0, releases = 0;
   int opens = 0, socket_fd = -1, clears = 0, messages = 0;
   Batch received;
-  int byte_requests = 0;
+  int byte_requests = 0, byte_borrows = 0;
   jstring fail_utf_allocation = nullptr;
+  jstring fail_utf_pending = nullptr;
+  int throw_calls = 0;
+  std::string exception_type;
+  std::string exception_message;
   std::binary_semaphore failed{0};
   std::function<void()> on_failure;
 
@@ -68,6 +72,8 @@ struct JNIEnv {
     delete obj;
   }
   jweak NewWeakGlobalRef(jobject obj) {
+    if (fail == "weak") { pending = true; return nullptr; }
+    if (fail == "weak_without_exception") return nullptr;
     ++weak;
     return obj;
   }
@@ -78,6 +84,12 @@ struct JNIEnv {
   const char* GetStringUTFChars(jstring value, void*) {
     if (!value) return nullptr;
     if (value == fail_utf_allocation) throw std::bad_alloc();
+    if (value == fail_utf_pending) {
+      pending = true;
+      exception_type = "java/lang/OutOfMemoryError";
+      exception_message = "fixture pending JNI failure";
+      return nullptr;
+    }
     ++borrowed;
     return value->text.c_str();
   }
@@ -87,12 +99,20 @@ struct JNIEnv {
       --borrowed;
     }
   }
-  void checkResponseFailure(const std::string& stage) {
+  bool checkResponseFailure(const std::string& stage) {
     if (fail == "throw:" + stage) throw std::runtime_error(stage);
+    if (fail == "pending:" + stage) {
+      pending = true;
+      exception_type = "java/lang/OutOfMemoryError";
+      exception_message = "response allocation failed in JVM";
+      return true;
+    }
+    return false;
   }
   jclass FindClass(std::string name) {
-    checkResponseFailure("class");
-    assert(name == "[B" || name == "ru/ozero/enginefptn/FptnNativeResponse");
+    if (name == "ru/ozero/enginefptn/FptnNativeResponse" && checkResponseFailure("class")) return nullptr;
+    assert(name == "[B" || name == "ru/ozero/enginefptn/FptnNativeResponse" ||
+           name == "java/lang/IllegalStateException");
     return fail == name ? nullptr : local({name});
   }
   jclass GetObjectClass(jobject obj) {
@@ -102,7 +122,7 @@ struct JNIEnv {
   jmethodID GetMethodID(jclass cls, const char* id, std::string signature) {
     std::string name(id);
     if (name == "<init>") {
-      checkResponseFailure("constructor");
+      if (checkResponseFailure("constructor")) return nullptr;
       assert(cls->text == "ru/ozero/enginefptn/FptnNativeResponse");
       assert(signature == "(ILjava/lang/String;Ljava/lang/String;)V");
     } else {
@@ -113,16 +133,21 @@ struct JNIEnv {
     return fail == name ? nullptr : id;
   }
   jstring NewStringUTF(std::string value) {
-    checkResponseFailure(value);
+    if (checkResponseFailure(value)) return nullptr;
     return fail == "string:" + value ? nullptr : local({value});
   }
   jobject NewObject(jclass, std::string method, int code, jstring body, jstring error) {
     assert(method == "<init>");
-    checkResponseFailure("object");
+    if (checkResponseFailure("object")) return nullptr;
     if (!body || !error || fail == "object") return nullptr;
     return local({body->text, {}, {}, code, error->text});
   }
+  jsize GetArrayLength(jbyteArray data) {
+    return static_cast<jsize>(data->bytes.size());
+  }
   jbyte* GetByteArrayElements(jbyteArray data, void*) {
+    ++byte_borrows;
+    if (fail == "buffer_pending") { pending = true; return nullptr; }
     return fail == "buffer" ? nullptr : data->bytes.data();
   }
   void ReleaseByteArrayElements(jbyteArray data, jbyte* buffer, int mode) {
@@ -180,6 +205,14 @@ struct JNIEnv {
     received = array->batch;
     ++messages;
     pending = fail == "callback";
+  }
+  jint ThrowNew(jclass type, const char* message) {
+    assert(!pending && type && type->text == "java/lang/IllegalStateException");
+    ++throw_calls;
+    pending = true;
+    exception_type = type->text;
+    exception_message = message;
+    return JNI_OK;
   }
   bool ExceptionCheck() { return pending; }
   void ExceptionClear() {

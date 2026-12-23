@@ -30,6 +30,8 @@ class WrapperWebsocketClient final {
 
   bool IsStarted();
 
+  bool IsWorkerThread() const noexcept;
+
   bool Send(fptn::common::network::IPPacketData pkt);
 
   jobject GetWrapper() const noexcept { return wrapper_; }
@@ -49,6 +51,7 @@ class WrapperWebsocketClient final {
   const int kMaxReconnectionAttempts_ = 2;
 
   std::thread th_;
+  std::atomic<bool> worker_finished_{true};
   mutable std::mutex mutex_;
   mutable std::atomic<bool> running_;
   mutable std::atomic<int> reconnection_attempts_;
