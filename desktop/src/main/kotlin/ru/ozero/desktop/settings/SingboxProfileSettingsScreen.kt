@@ -418,9 +418,9 @@ private fun SubscriptionEditorFields(
     val subscriptions = state.subscriptions
     val busyGroupId = state.refreshingSubscriptionId
     val source = editor.editingSource
-    val sourceUnchanged = source == null || subscriptions.any {
-        it.id == source.id && it.name == source.name && it.url == source.url
-    }
+    val sourceUnchanged = source?.let { original ->
+        subscriptions.any { it.id == original.id && it.name == original.name && it.url == original.url }
+    } ?: true
     OutlinedTextField(
         value = editor.name,
         onValueChange = { editor.name = it.take(128) },

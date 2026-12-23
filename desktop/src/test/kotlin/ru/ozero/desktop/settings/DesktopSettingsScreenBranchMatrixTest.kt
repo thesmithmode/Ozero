@@ -257,6 +257,7 @@ class DesktopSettingsScreenBranchMatrixTest {
                 sessionPresent = true,
             ),
         )
+        var importError by mutableStateOf<String?>("Import fallback")
         val disconnectCalls = mutableListOf<String>()
         setContent {
             Box(Modifier.size(900.dp, 900.dp)) {
@@ -265,7 +266,7 @@ class DesktopSettingsScreenBranchMatrixTest {
                         runtimeSupport = windowsWarpSupport(serviceAvailable = true),
                         profiles = emptyList(),
                         selectedProfileId = null,
-                        importError = "Import fallback",
+                        importError = importError,
                         connectionSnapshot = snapshot,
                         registrationInProgress = false,
                         registrationProgress = null,
@@ -296,8 +297,16 @@ class DesktopSettingsScreenBranchMatrixTest {
         snapshot = snapshot.copy(peerHandshakeConfirmed = false, errorMessage = "Connection diagnostic")
         waitForIdle()
         onNodeWithText("Состояние: подключён").assertIsDisplayed()
+        onNodeWithText("Connection diagnostic\nImport fallback").assertIsDisplayed()
+        importError = "Connection diagnostic"
+        waitForIdle()
         onNodeWithText("Connection diagnostic").assertIsDisplayed()
-        onNodeWithText("Import fallback").assertDoesNotExist()
+        onNodeWithText("Connection diagnostic\nImport fallback").assertDoesNotExist()
+        snapshot = snapshot.copy(errorMessage = null)
+        importError = null
+        waitForIdle()
+        onNodeWithText("Connection diagnostic").assertDoesNotExist()
+        onNodeWithText("Отключить").assertIsEnabled()
         assertTrue(disconnectCalls.isNotEmpty())
     }
 
