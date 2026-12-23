@@ -258,6 +258,7 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                 self.assertEqual(
                     {
                         "libasound2t64 | libasound2", "libc6", "libexpat1", "libfontconfig1", "libfreetype6",
+                        "fonts-wqy-microhei | fonts-noto-cjk", "fonts-lohit-deva | fonts-noto-core",
                         "libgl1", "libpng16-16t64 | libpng16-16", "libx11-6", "libxext6", "libxi6",
                         "libxrender1", "libxtst6", "xdg-utils", "zlib1g",
                         "python3", "iproute2", "pkexec", "util-linux", "nftables",

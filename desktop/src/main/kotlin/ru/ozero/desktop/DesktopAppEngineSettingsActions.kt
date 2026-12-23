@@ -88,9 +88,8 @@ internal fun DesktopAppState.startFptnTokenImport(read: (File) -> String = ::rea
     fptnImportError = null
     fptnTokenImportJob = coroutineScope.launch(Dispatchers.Main) {
         val result = readDesktopProfileFile(file, read)
-        if (fptnToken !== originalToken || selectedFptnServer != originalServer ||
-            fptnImportError != null || !fptnTokenChangeAllowed()
-        ) return@launch
+        if (fptnToken !== originalToken || selectedFptnServer != originalServer) return@launch
+        if (fptnImportError != null || !fptnTokenChangeAllowed()) return@launch
         result.fold(
             onSuccess = { saveFptnTokenText(it) },
             onFailure = { fptnImportError = it.message ?: "Не удалось импортировать токен FPTN." },

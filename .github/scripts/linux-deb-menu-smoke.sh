@@ -5,6 +5,15 @@ set -euo pipefail
 command -v gio
 command -v import
 command -v convert
+# The first-run window can paint correctly yet render native language names as empty squares.
+# Check the exact scripts in the shipped Chinese, Hindi and Japanese menu labels using fontconfig.
+# fc-list rather than fc-match: the latter silently substitutes a font that lacks the glyph.
+for glyph in 4e2d 7b80 8a9e 0939 093f; do
+  if [[ -z "$(fc-list ":charset=$glyph" --format "%{family}")" ]]; then
+    echo "::error::No installed font can render Ozero language-menu glyph U+$glyph" >&2
+    exit 1
+  fi
+done
 entry=/usr/share/applications/ozero-Ozero.desktop
 test -f "$entry"
 profile="$(mktemp -d "${TMPDIR:-/tmp}/ozero-menu-XXXXXX")"
@@ -29,6 +38,30 @@ timeout --kill-after=5s 60s dbus-run-session -- xvfb-run -a bash -euo pipefail -
         spread="$(convert "$3" -gravity center -crop 90%x80%+0+0 +repage -resize 128x128 \
           -colorspace Gray -format "%[fx:standard_deviation]" info:)"
         if ! LC_ALL=C awk -v spread="$spread" "BEGIN { exit !(spread > 0.018) }"; then continue; fi
+        # The shipped fresh-profile menu opens the same two-column onboarding at 460x800
+        # on this fixed-DPI virtual display. Exercise its actual Skip control, not app internals.
+        geometry="$(xdotool getwindowgeometry --shell "$window")"
+        width="$(sed -n "s/^WIDTH=//p" <<<"$geometry")"
+        height="$(sed -n "s/^HEIGHT=//p" <<<"$geometry")"
+        [[ "$width" =~ ^[0-9]+$ && "$height" =~ ^[0-9]+$ && "$width" -ge 400 ]]
+        prefs="$XDG_CONFIG_HOME/ozero/preferences.properties"
+        [[ ! -e "$prefs" ]]
+        xdotool mousemove --window "$window" "$(( width / 4 ))" "$((height - 48))" click 1
+        home="${3%.png}-home.png"
+        for refresh in {1..20}; do
+          if [[ -s "$prefs" ]] && ! grep -q "^onboardingPending=true" "$prefs"; then
+            if timeout -k 2s 5s import -silent -window "$window" "PNG:$home"; then
+              delta="$(convert "$3" "$home" -compose difference -composite -colorspace Gray -format "%[fx:mean]" info:)"
+              if LC_ALL=C awk -v delta="$delta" "BEGIN {exit !(delta > 0.01)}"; then break; fi
+            fi
+          fi
+          if [[ "$refresh" == 20 ]]; then
+            echo "::error::The first-run button did not save settings and paint a different home screen"
+            exit 1
+          fi
+          sleep 0.25
+        done
+        echo OZERO_ONBOARDING_TO_HOME_OK
         kill -TERM "$pid"
         printf "%s\n" "OZERO_DESKTOP_MENU_WINDOW_OK"
         exit 0

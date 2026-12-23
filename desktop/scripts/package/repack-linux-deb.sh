@@ -193,6 +193,7 @@ time64_alternatives = {
 }
 baseline = (
     "libasound2t64 | libasound2", "libc6", "libexpat1", "libfontconfig1", "libfreetype6",
+    "fonts-wqy-microhei | fonts-noto-cjk", "fonts-lohit-deva | fonts-noto-core",
     "libgl1", "libpng16-16t64 | libpng16-16", "libx11-6", "libxext6", "libxi6",
     "libxrender1", "libxtst6", "libgtk-3-0t64 | libgtk-3-0", "xdg-utils", "zlib1g",
 )

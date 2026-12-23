@@ -2231,6 +2231,7 @@ jobs:
           name: linux-debian-smoke-diagnostics
           path: |
             ${{ runner.temp }}/ozero-menu-first-launch.png
+            ${{ runner.temp }}/ozero-menu-first-launch-home.png
             ${{ runner.temp }}/ozero-deb-install.log
             ${{ runner.temp }}/ozero-deb-package-smoke.log
             ${{ runner.temp }}/installed-linux-vpn-smoke.log

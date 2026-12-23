@@ -391,9 +391,8 @@ internal fun DesktopAppState.startSingboxProfileImport(
     singboxProfileImportJob = coroutineScope.launch(Dispatchers.Main) {
         val result = readDesktopProfileFile(file, read)
         // The rest of the application stays interactive while the selected file is read.
-        if (profile !== originalProfile || userPreferences.selectedServerId != originalSelection ||
-            userPreferences.lastEngineId != originalEngine || singboxProfileChangeBlocked()
-        ) return@launch
+        if (profile !== originalProfile || userPreferences.selectedServerId != originalSelection) return@launch
+        if (userPreferences.lastEngineId != originalEngine || singboxProfileChangeBlocked()) return@launch
         result.fold(
             onSuccess = { profile = it },
             onFailure = { failure ->
