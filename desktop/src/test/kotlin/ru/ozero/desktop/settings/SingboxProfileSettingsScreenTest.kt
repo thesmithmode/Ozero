@@ -906,7 +906,7 @@ private fun ComposeUiTest.render(
                         onRefreshAllSubscriptions = { events += "refreshAll" },
                         onRemoveSubscription = { events += "remove:$it" },
                         onMoveSubscription = { id, delta -> events += "move:$id:$delta" },
-                        onAllowInsecureTlsRetry = { events += "insecure:$it" },
+                        onAllowInsecureTlsRetry = { events += "insecure:${it.id}" },
                         onDisableInsecureTls = { events += "secure:$it" },
                         onToggleAutoUpdate = { id, value -> events += "auto:$id:$value" },
                     ),

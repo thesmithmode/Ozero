@@ -25,7 +25,7 @@ internal class MainSubscriptionActionsTest : MainDesktopActionFixture() {
             assertEquals("Источник больше не доступен.", subscriptionError)
             subscriptionError = null
             removeSubscription("missing")
-            allowInsecureTlsRetry("missing")
+            allowInsecureTlsRetry(second.copy(id = "missing"))
             assertNull(refreshingSubscriptionId)
             refreshingSubscriptionId = first.id
             refreshSubscription(second.id, null)
@@ -63,18 +63,53 @@ internal class MainSubscriptionActionsTest : MainDesktopActionFixture() {
     }
 
     @Test
-    fun `TLS and automatic refresh preferences only affect the specified source`() {
+    fun `stale TLS consent cannot weaken a replaced or currently valid subscription`() {
         with(desktop) {
-            subscriptionGroups = groups
-            refreshingSubscriptionId = first.id
-            allowInsecureTlsRetry(second.id)
-            assertEquals(listOf(first, second.copy(allowInsecureTls = true)), subscriptionStore.load())
-            assertEquals(first.id, refreshingSubscriptionId)
+            val failed = second.copy(lastRefreshErrorCode = "tls_certificate")
+            subscriptionGroups = listOf(first, failed)
+            subscriptionStore.save(subscriptionGroups)
+            val initial = subscriptionGroups
+            allowInsecureTlsRetry(failed.copy(url = "https://other.example/list"))
+            allowInsecureTlsRetry(first)
+            refreshSubscription(failed.id, true)
+            refreshSubscriptionBatch(listOf(failed.copy(allowInsecureTls = true)), "stale")
+            assertNull(refreshingSubscriptionId)
+            assertEquals(initial, subscriptionGroups)
+            assertEquals(initial, subscriptionStore.load())
+        }
+    }
+
+    @Test
+    fun `catalog writes cannot race a refresh or restore and never overwrite an unavailable store`() {
+        with(desktop) {
+            val insecure = first.copy(allowInsecureTls = true)
+            val failed = second.copy(lastRefreshErrorCode = "tls_certificate")
+            subscriptionGroups = listOf(insecure, failed)
+            subscriptionStore.save(subscriptionGroups)
+            val initial = subscriptionGroups
+            fun staleActions() {
+                allowInsecureTlsRetry(failed)
+                disableInsecureTls(insecure.id)
+                toggleSubscriptionAutoUpdate(insecure.id, true)
+                moveSubscription(insecure.id, 1)
+                removeSubscription(failed.id)
+                assertEquals(initial, subscriptionGroups)
+                assertEquals(initial, subscriptionStore.load())
+            }
+            refreshingSubscriptionId = insecure.id
+            staleActions()
+            assertEquals(insecure.id, refreshingSubscriptionId)
             refreshingSubscriptionId = null
-            disableInsecureTls(second.id)
-            assertEquals(groups, subscriptionStore.load())
+            desktopBackupRestoring = true
+            staleActions()
+            desktopBackupRestoring = false
+            subscriptionStoreAvailable = false
+            staleActions()
+            subscriptionStoreAvailable = true
+            disableInsecureTls(insecure.id)
+            assertEquals(listOf(first, failed), subscriptionStore.load())
             toggleSubscriptionAutoUpdate(first.id, true)
-            assertEquals(listOf(first.copy(autoUpdate = true), second), subscriptionStore.load())
+            assertEquals(listOf(first.copy(autoUpdate = true), failed), subscriptionStore.load())
         }
     }
 

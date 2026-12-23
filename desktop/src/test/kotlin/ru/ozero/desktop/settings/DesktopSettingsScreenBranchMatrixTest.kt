@@ -161,7 +161,7 @@ class DesktopSettingsScreenBranchMatrixTest {
                         subscriptionActions = SingboxSubscriptionActions(
                             onRefreshSubscription = { events += "refresh:$it" },
                             onRefreshAllSubscriptions = { events += "refresh-all" },
-                            onAllowInsecureTlsRetry = { events += "insecure:$it" },
+                            onAllowInsecureTlsRetry = { events += "insecure:${it.id}" },
                             onDisableInsecureTls = { events += "secure:$it" },
                         ),
                         onImport = { events += "import" },

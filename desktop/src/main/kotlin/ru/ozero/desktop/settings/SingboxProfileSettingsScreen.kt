@@ -66,7 +66,7 @@ internal data class SingboxSubscriptionActions(
     val onRefreshAllSubscriptions: () -> Unit = {},
     val onRemoveSubscription: (String) -> Unit = {},
     val onMoveSubscription: (String, Int) -> Unit = { _, _ -> },
-    val onAllowInsecureTlsRetry: (String) -> Unit = {},
+    val onAllowInsecureTlsRetry: (DesktopSubscriptionGroup) -> Unit = {},
     val onDisableInsecureTls: (String) -> Unit = {},
     val onToggleAutoUpdate: (String, Boolean) -> Unit = { _, _ -> },
 )
@@ -694,7 +694,7 @@ private fun SubscriptionDialogs(
                 TextButton(
                     enabled = canRetry,
                     onClick = {
-                        actions.onAllowInsecureTlsRetry(source.id)
+                        actions.onAllowInsecureTlsRetry(source)
                         editor.pendingInsecureRetry = null
                     },
                 ) {

@@ -148,8 +148,9 @@ private fun DesktopAppState.discardPreviewOf(removed: DesktopSubscriptionProfile
 }
 
 internal val DesktopAppState.refreshSubscription: (String, Boolean?) -> Unit get() = refresh@{ id, allowInsecureTls ->
-    if (desktopBackupRestoring || refreshingSubscriptionId != null) return@refresh
+    if (!canEditSubscriptionCatalog()) return@refresh
     val existingGroup = subscriptionGroups.firstOrNull { it.id == id } ?: return@refresh
+    if (allowInsecureTls == true && !existingGroup.allowInsecureTls) return@refresh
     val group = allowInsecureTls?.let { existingGroup.copy(allowInsecureTls = it) } ?: existingGroup
     refreshingSubscriptionId = id
     subscriptionError = null
@@ -206,8 +207,9 @@ internal val DesktopAppState.refreshSubscriptionBatch:
             requested,
             busyId
         ->
-        if (desktopBackupRestoring || refreshingSubscriptionId != null || requested.isEmpty()) return@refreshBatch
-        val groupsToRefresh = requested
+        if (!canEditSubscriptionCatalog()) return@refreshBatch
+        val groupsToRefresh = requested.filter { it in subscriptionGroups }
+        if (groupsToRefresh.isEmpty()) return@refreshBatch
         refreshingSubscriptionId = busyId
         subscriptionError = null
         coroutineScope.launch {
@@ -268,8 +270,12 @@ internal val DesktopAppState.refreshDueSubscriptions: () -> Unit get() = {
     )
 }
 
+// Recheck action admission even when a dialog or callback was rendered before a refresh or restore.
+private fun DesktopAppState.canEditSubscriptionCatalog(): Boolean =
+    !desktopBackupRestoring && refreshingSubscriptionId == null && subscriptionStoreAvailable
+
 private fun DesktopAppState.canSubmitSubscription(url: String): Boolean {
-    if (desktopBackupRestoring || refreshingSubscriptionId != null || !subscriptionStoreAvailable) return false
+    if (!canEditSubscriptionCatalog()) return false
     if (isSupportedSubscriptionUrl(url)) return true
     subscriptionError = "Введите полный URL подписки, начинающийся с http:// или https://."
     return false
@@ -324,9 +330,10 @@ internal val DesktopAppState.editSubscription: (String, String, String) -> Boole
         .isSuccess
 }
 
-internal val DesktopAppState.removeSubscription: (String) -> Unit get() = { id ->
+internal val DesktopAppState.removeSubscription: (String) -> Unit get() = remove@{ id ->
+    if (!canEditSubscriptionCatalog()) return@remove
     val group = subscriptionGroups.firstOrNull { it.id == id }
-    if (group != null && refreshingSubscriptionId == null) {
+    if (group != null) {
         val updatedGroups = removeDesktopSubscriptionGroup(subscriptionGroups, id)
         runCatching { subscriptionStore.save(updatedGroups) }
             .onSuccess {
@@ -357,7 +364,8 @@ internal val DesktopAppState.removeSubscription: (String) -> Unit get() = { id -
     }
 }
 
-internal val DesktopAppState.moveSubscription: (String, Int) -> Unit get() = { id, offset ->
+internal val DesktopAppState.moveSubscription: (String, Int) -> Unit get() = move@{ id, offset ->
+    if (!canEditSubscriptionCatalog()) return@move
     val ordered = subscriptionGroups.sortedBy(DesktopSubscriptionGroup::userOrder).toMutableList()
     val from = ordered.indexOfFirst { it.id == id }
     val to = from + offset
@@ -371,22 +379,30 @@ internal val DesktopAppState.moveSubscription: (String, Int) -> Unit get() = { i
     }
 }
 
-internal val DesktopAppState.allowInsecureTlsRetry: (String) -> Unit get() = { id ->
-    val group = subscriptionGroups.firstOrNull { it.id == id }
-    if (group != null) {
-        val updatedGroups = subscriptionGroups.map {
-            if (it.id == id) it.copy(allowInsecureTls = true) else it
-        }
-        runCatching { subscriptionStore.save(updatedGroups) }
-            .onSuccess {
-                subscriptionGroups = updatedGroups
-                refreshSubscription(id, true)
-            }
-            .onFailure { subscriptionError = "Не удалось сохранить настройку TLS." }
+internal val DesktopAppState.allowInsecureTlsRetry: (DesktopSubscriptionGroup) -> Unit get() = retry@{ approved ->
+    if (!canEditSubscriptionCatalog()) return@retry
+    val group = subscriptionGroups.firstOrNull { it.id == approved.id } ?: return@retry
+    // Consent belongs to the exact source shown in the dialog, not just its reusable ID.
+    if (group != approved ||
+        group.allowInsecureTls ||
+        group.lastRefreshErrorCode != "tls_certificate"
+    ) {
+        return@retry
     }
+    val updatedGroups = subscriptionGroups.map {
+        if (it.id == group.id) it.copy(allowInsecureTls = true) else it
+    }
+    runCatching { subscriptionStore.save(updatedGroups) }
+        .onSuccess {
+            subscriptionGroups = updatedGroups
+            refreshSubscription(group.id, true)
+        }
+        .onFailure { subscriptionError = "Не удалось сохранить настройку TLS." }
 }
 
-internal val DesktopAppState.disableInsecureTls: (String) -> Unit get() = { id ->
+internal val DesktopAppState.disableInsecureTls: (String) -> Unit get() = secure@{ id ->
+    if (!canEditSubscriptionCatalog()) return@secure
+    if (subscriptionGroups.none { it.id == id && it.allowInsecureTls }) return@secure
     val updatedGroups = subscriptionGroups.map {
         if (it.id == id) it.copy(allowInsecureTls = false) else it
     }
@@ -395,7 +411,9 @@ internal val DesktopAppState.disableInsecureTls: (String) -> Unit get() = { id -
         .onFailure { subscriptionError = "Не удалось включить проверку TLS." }
 }
 
-internal val DesktopAppState.toggleSubscriptionAutoUpdate: (String, Boolean) -> Unit get() = { id, enabled ->
+internal val DesktopAppState.toggleSubscriptionAutoUpdate: (String, Boolean) -> Unit get() = update@{ id, enabled ->
+    if (!canEditSubscriptionCatalog()) return@update
+    if (subscriptionGroups.none { it.id == id && it.autoUpdate != enabled }) return@update
     val updatedGroups = subscriptionGroups.map { if (it.id == id) it.copy(autoUpdate = enabled) else it }
     runCatching { subscriptionStore.save(updatedGroups) }
         .onSuccess { subscriptionGroups = updatedGroups }

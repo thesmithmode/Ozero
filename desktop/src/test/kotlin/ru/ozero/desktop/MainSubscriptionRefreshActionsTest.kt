@@ -25,6 +25,7 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
     private val source = cachedSource("Source")
     private val other = cachedSource("Other", 1)
     private val requests = CopyOnWriteArrayList<String>()
+    private val insecureRequests = CopyOnWriteArrayList<String>()
 
     private val requestEntered = CountDownLatch(1)
 
@@ -36,9 +37,10 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
         val link = "vless://00000000-0000-4000-8000-000000000000@fresh.example:443?" +
             "encryption=none&security=tls&sni=fresh.example#Replacement"
         val body = Base64.getEncoder().encode(link.toByteArray())
-        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+        fun transport(insecure: Boolean) = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             requests += request.url.toString()
+            if (insecure) insecureRequests += request.url.toString()
             requestEntered.countDown()
             check(releaseResponse?.await(10, TimeUnit.SECONDS) != false)
             Response.Builder()
@@ -49,13 +51,31 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
                 .body(body.toResponseBody())
                 .build()
         }.build()
-        val offline = DesktopSubscriptionClient(transport, transport)
+        val offline = DesktopSubscriptionClient(transport(false), transport(true))
         val field = DesktopAppState::class.java.getDeclaredField("subscriptionClient")
         field.isAccessible = true
         field.set(desktop, offline)
         assertSame(offline, desktop.subscriptionClient)
         desktop.subscriptionGroups = listOf(source, other)
         desktop.subscriptionStore.save(desktop.subscriptionGroups)
+    }
+
+    @Test
+    fun `only current certificate failure consent persists and starts an insecure retry`() {
+        with(desktop) {
+            val failed = source.copy(lastRefreshErrorCode = "tls_certificate")
+            subscriptionGroups = listOf(failed, other)
+            subscriptionStore.save(subscriptionGroups)
+            SwingUtilities.invokeAndWait { allowInsecureTlsRetry(failed) }
+            awaitUi { refreshingSubscriptionId == null }
+            assertEquals(listOf(source.url), requests.toList())
+            assertEquals(listOf(source.url), insecureRequests.toList())
+            val refreshed = subscriptionStore.load().first()
+            assertTrue(refreshed.allowInsecureTls)
+            assertNull(refreshed.lastRefreshErrorCode)
+            assertEquals("Replacement", refreshed.profiles.single().name)
+            assertEquals(other, subscriptionGroups.last())
+        }
     }
 
     @ParameterizedTest
