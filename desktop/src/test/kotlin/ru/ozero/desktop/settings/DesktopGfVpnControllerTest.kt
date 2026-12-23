@@ -272,6 +272,23 @@ class DesktopGfVpnControllerTest {
     }
 
     @Test
+    fun cachedExplicitSelectionStartsWithoutRefreshingAnUnrelatedSource() {
+        val requests = mutableListOf<String>()
+        val controller = controller(onFetch = { requests += it })
+        val loaded = "https://sub.example/loaded"
+        val settings = GfVpnV2Settings(
+            subscriptionUrls = listOf(loaded, "https://sub.example/unrelated"),
+            cachedLinks = listOf(GfVpnCachedLink(fast, GfVpnV2Catalog.SUBSCRIPTION + loaded)),
+        )
+        val selected = settings.copy(selection = controller.nodes(settings).single().key)
+        assertTrue(controller.validateStart(selected).isSuccess)
+        val plan = controller.prepareStart(selected).getOrThrow()
+        assertEquals(listOf("192.0.2.1", "2001:db8::1"), plan.upstreamHosts)
+        assertNull(plan.initialRefresh)
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test
     fun cachedKeyFromRemovedSourceCannotBypassRefresh() {
         val requests = mutableListOf<String>()
         val controller = controller(subscription = slow, onFetch = { requests += it })
@@ -280,9 +297,16 @@ class DesktopGfVpnControllerTest {
             subscriptionUrls = listOf(subscription),
             cachedLinks = listOf(GfVpnCachedLink(fast, "sub:https://sub.example/old")),
         )
-        val selected = settings.copy(selection = controller.nodes(settings).single().key)
+        assertTrue(controller.nodes(settings).isEmpty())
+        val removedKey = controller.nodes(GfVpnV2Settings(manualLinks = fast)).single().key
+        val selected = settings.copy(selection = removedKey)
         assertTrue(controller.prepareStart(selected).isFailure)
         assertEquals(listOf(subscription), requests)
+        requests.clear()
+        val withoutSource = selected.copy(subscriptionUrls = emptyList())
+        assertFalse(controller.hasStartInput(withoutSource, controller.nodes(withoutSource)))
+        assertTrue(controller.prepareStart(withoutSource).isFailure)
+        assertTrue(requests.isEmpty())
     }
 
     @Test

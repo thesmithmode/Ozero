@@ -210,6 +210,9 @@ internal class DesktopAppState(
     }
     var gfVpnLatencies by run { mutableStateOf<Map<String, Long?>>(emptyMap()) }
     var gfVpnBusy by run { mutableStateOf(false) }
+    var gfVpnAutoRefreshPending by mutableStateOf(false)
+    var gfVpnAutoRefreshError by mutableStateOf<String?>(null)
+    var gfVpnLastAutoRefreshAttemptMs = 0L
     var gfVpnMessage by run { mutableStateOf<String?>(null) }
     var gfVpnError by run {
         mutableStateOf(if (loadedGfVpnSettings.isFailure) "Не удалось загрузить настройки gfVPN." else null)

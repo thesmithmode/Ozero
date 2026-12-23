@@ -48,7 +48,8 @@ class GfVpnWireGuardIdentityRegressionTest {
         val cached =
             GfVpnV2Settings(
                 manualLinks = six,
-                cachedLinks = listOf(GfVpnCachedLink(four, "fixture", "DE")),
+                subscriptionUrls = listOf("https://fixture.example.invalid/sub"),
+                cachedLinks = listOf(GfVpnCachedLink(four, "sub:https://fixture.example.invalid/sub", "DE")),
             )
         assertEquals(nodes.map { it.key }, catalog.nodes(cached).map { it.key })
         assertEquals(1, GfVpnShareLinks.parseAll("$four\n$four").size)
@@ -76,10 +77,11 @@ class GfVpnWireGuardIdentityRegressionTest {
         val catalog = GfVpnV2Catalog()
         val settings =
             GfVpnV2Settings(
+                subscriptionUrls = listOf("https://fixture.example.invalid/sub"),
                 cachedLinks =
                 listOf(
-                    GfVpnCachedLink(six, "fixture", "DE"),
-                    GfVpnCachedLink(four, "fixture", "NL"),
+                    GfVpnCachedLink(six, "sub:https://fixture.example.invalid/sub", "DE"),
+                    GfVpnCachedLink(four, "sub:https://fixture.example.invalid/sub", "NL"),
                 ),
             )
         val original = catalog.nodes(settings)

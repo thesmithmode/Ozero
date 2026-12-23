@@ -16,6 +16,7 @@ import ru.ozero.desktop.settings.DesktopAboutScreen
 import ru.ozero.desktop.settings.DesktopAutoModeSettingsScreen
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopGfVpnActions
+import ru.ozero.desktop.settings.desktopString
 import ru.ozero.desktop.settings.DesktopGfVpnSettingsScreen
 import ru.ozero.desktop.settings.DesktopLanguageScreen
 import ru.ozero.desktop.settings.DesktopLogExport
@@ -464,16 +465,16 @@ private fun DesktopAppState.AppSettingsGfVpn(modifier: Modifier) {
         nodes = gfVpnNodes,
         latencies = gfVpnLatencies,
         autoEnabled = DesktopEngineOption.GFVPN.name in userPreferences.engineAutoPriority,
-        message = gfVpnMessage,
+        message = if (gfVpnAutoRefreshPending) desktopString("desktop_gfvpn_refreshing_background") else gfVpnMessage,
         runtimeSupported = gfVpnController.supported,
         error = gfVpnError ?: proxyConnectionSnapshot.errorMessage
-            .takeIf { gfVpnSessionActive },
+            .takeIf { gfVpnSessionActive } ?: gfVpnAutoRefreshError,
         busy = gfVpnBusy || desktopBackupRestoring,
         state = gfVpnConnectionState,
         operationPending = gfVpnOperationPending,
         actions = DesktopGfVpnActions(
             onSave = saveGfVpnSettings,
-            onRefresh = refreshGfVpn,
+            onRefresh = refreshGfVpn.takeUnless { gfVpnAutoRefreshPending },
             onMeasure = measureGfVpn,
             onSelect = selectGfVpnNode,
             onAutoEnabled = setGfVpnAutoEnabled,

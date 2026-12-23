@@ -70,6 +70,27 @@ class GfVpnV2CatalogTest {
     }
 
     @Test
+    fun removedOrInvalidSourcesCannotContributeCachedEndpoints() {
+        val valid = "https://sub.example/a"
+        val invalid = "http://sub.example/invalid"
+        val settings = GfVpnV2Settings(
+            subscriptionUrls = listOf(valid, invalid),
+            backendSpec = "invalid",
+            cachedLinks = listOf(
+                GfVpnCachedLink(subLink, GfVpnV2Catalog.SUBSCRIPTION + valid),
+                GfVpnCachedLink(manual, GfVpnV2Catalog.SUBSCRIPTION + "https://sub.example/removed"),
+                GfVpnCachedLink(manual, GfVpnV2Catalog.SUBSCRIPTION + invalid),
+                GfVpnCachedLink(backendLink, GfVpnV2Catalog.BACKEND, "FI"),
+            ),
+        )
+        assertEquals(listOf("Sub"), catalog().nodes(settings).map { it.name })
+        assertEquals(listOf("s.example"), catalog().upstreamHosts(settings))
+        val removed = settings.copy(subscriptionUrls = emptyList(), backendSpec = "")
+        assertTrue(catalog().nodes(removed).isEmpty())
+        assertNull(catalog().engineConfig(removed))
+    }
+
+    @Test
     fun emptySettingsHaveNoConfig() {
         assertNull(catalog().engineConfig(GfVpnV2Settings()))
         val expected = GfVpnRefreshResult(GfVpnV2Settings(lastRefreshMs = 5), emptyList())

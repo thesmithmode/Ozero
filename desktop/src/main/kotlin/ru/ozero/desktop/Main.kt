@@ -596,6 +596,7 @@ private fun DesktopAppState.MonitorDesktopBackgroundTasks() {
     LaunchedEffect(subscriptionStore) {
         while (isActive) {
             currentRefreshDueSubscriptions.value()
+            refreshDueGfVpn()
             delay(SUBSCRIPTION_AUTO_UPDATE_TICK_MS)
         }
     }

@@ -7,12 +7,14 @@ import java.util.concurrent.CompletableFuture
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.fptn.FptnDesktopServer
 import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
 import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
 import ru.ozero.desktop.engines.gfvpn.GfVpnRefreshResult
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
+import ru.ozero.desktop.engines.gfvpn.configuredGfVpnSources
 import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.singbox.DesktopPolicyEnginePlan
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime.PolicySession
@@ -281,10 +283,14 @@ internal val DesktopAppState.saveGfVpnSettings: (GfVpnV2Settings) -> Unit get() 
             gfVpnSettings = it
             gfVpnLatencies = emptyMap()
             gfVpnError = null
+            gfVpnAutoRefreshError = null
             gfVpnMessage = "Настройки gfVPN сохранены."
         }
         .onFailure { gfVpnError = "Не удалось сохранить настройки gfVPN." }
 }
+
+private fun DesktopAppState.gfVpnInputsUnchanged(original: GfVpnV2Settings, ipv6Enabled: Boolean): Boolean =
+    !desktopBackupRestoring && gfVpnSettings == original && userPreferences.ipv6Enabled == ipv6Enabled
 
 /** Publish initial-start cache only when the user has not replaced the settings. */
 internal fun DesktopAppState.cacheInitialGfVpnRefresh(
@@ -293,7 +299,7 @@ internal fun DesktopAppState.cacheInitialGfVpnRefresh(
     ipv6Enabled: Boolean,
 ): Boolean {
     return when {
-        desktopBackupRestoring || gfVpnSettings != original || userPreferences.ipv6Enabled != ipv6Enabled -> false
+        !gfVpnInputsUnchanged(original, ipv6Enabled) -> false
         gfVpnController.save(refresh.settings).isFailure -> {
             gfVpnError = "Не удалось сохранить загруженные серверы gfVPN."
             false
@@ -308,7 +314,7 @@ internal fun DesktopAppState.cacheInitialGfVpnRefresh(
 }
 
 internal val DesktopAppState.refreshGfVpn: () -> Unit get() = refresh@{
-    if (desktopBackupRestoring || gfVpnBusy) return@refresh
+    if (desktopBackupRestoring || gfVpnBusy || gfVpnAutoRefreshPending) return@refresh
     val current = gfVpnSettings
     gfVpnBusy = true
     gfVpnError = null
@@ -320,17 +326,57 @@ internal val DesktopAppState.refreshGfVpn: () -> Unit get() = refresh@{
         SwingUtilities.invokeLater {
             gfVpnBusy = false
             val refreshed = result?.getOrNull()
-            if (gfVpnSettings != current) {
-                gfVpnMessage = null
+            if (!gfVpnInputsUnchanged(current, ipv6Enabled)) {
+                if (gfVpnMessage == "Обновление подписок…") gfVpnMessage = null
             } else if (refreshed != null && gfVpnController.save(refreshed.first).isSuccess) {
                 gfVpnSettings = refreshed.first
                 gfVpnLatencies = emptyMap()
                 gfVpnMessage = "Подписки обновлены: серверов — " + gfVpnController.nodes(refreshed.first).size + "."
+                gfVpnAutoRefreshError = null
                 gfVpnError = refreshed.second.takeIf { it.isNotEmpty() }?.joinToString(separator = "; ")
             } else {
                 gfVpnMessage = null
                 gfVpnError = "Не удалось обновить подписки gfVPN."
             }
+        }
+    }
+}
+
+private const val GFVPN_REFRESH_INTERVAL_MS = 6L * 60 * 60 * 1_000
+private const val GFVPN_REFRESH_RETRY_MS = 15L * 60 * 1_000
+
+/** Reuse the desktop subscription cadence; never make the first request on the user's behalf. */
+internal fun gfVpnAutomaticRefreshDue(settings: GfVpnV2Settings, now: Long, lastAttempt: Long): Boolean =
+    settings.lastRefreshMs > 0L &&
+        configuredGfVpnSources(settings).isNotEmpty() &&
+        (now < settings.lastRefreshMs || now - settings.lastRefreshMs >= GFVPN_REFRESH_INTERVAL_MS) &&
+        (lastAttempt <= 0L || now < lastAttempt || now - lastAttempt >= GFVPN_REFRESH_RETRY_MS)
+
+/** Background updates do not occupy the user interaction/connection state. The app owns their cancellation. */
+internal fun DesktopAppState.refreshDueGfVpn(now: Long = System.currentTimeMillis()) {
+    val current = gfVpnSettings
+    val blocked = onboarding || desktopBackupRestoring || gfVpnBusy || gfVpnAutoRefreshPending
+    if (blocked || gfVpnOperationPending) return
+    if (!gfVpnController.supported || !gfVpnAutomaticRefreshDue(current, now, gfVpnLastAutoRefreshAttemptMs)) return
+    val ipv6Enabled = userPreferences.ipv6Enabled
+    gfVpnLastAutoRefreshAttemptMs = now
+    gfVpnAutoRefreshPending = true
+    coroutineScope.launch {
+        try {
+            val refresh = runInterruptible(Dispatchers.IO) {
+                gfVpnController.refresh(current, persist = false, ipv6Enabled = ipv6Enabled)
+            }.getOrNull()
+            if (gfVpnInputsUnchanged(current, ipv6Enabled)) {
+                if (refresh != null && gfVpnController.save(refresh.first).isSuccess) {
+                    gfVpnSettings = refresh.first
+                    gfVpnLatencies = emptyMap()
+                    gfVpnAutoRefreshError = refresh.second.takeIf { it.isNotEmpty() }?.joinToString("; ")
+                } else {
+                    gfVpnAutoRefreshError = "Не удалось автоматически обновить подписки gfVPN."
+                }
+            }
+        } finally {
+            gfVpnAutoRefreshPending = false
         }
     }
 }
@@ -344,8 +390,8 @@ internal val DesktopAppState.measureGfVpn: () -> Unit get() = measure@{
     CompletableFuture.supplyAsync { gfVpnController.measure(current, ipv6Enabled) }.whenComplete { result, _ ->
         SwingUtilities.invokeLater {
             gfVpnBusy = false
-            gfVpnLatencies = result.orEmpty()
-            gfVpnMessage = null
+            if (gfVpnInputsUnchanged(current, ipv6Enabled)) gfVpnLatencies = result.orEmpty()
+            if (gfVpnMessage == "Проверка задержки…") gfVpnMessage = null
         }
     }
 }

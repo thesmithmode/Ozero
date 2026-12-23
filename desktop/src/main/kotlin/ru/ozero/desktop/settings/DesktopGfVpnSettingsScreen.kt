@@ -82,7 +82,7 @@ internal fun desktopGfVpnLatencyLabel(
 /** User actions of the gfVPN settings screen. */
 class DesktopGfVpnActions(
     val onSave: (GfVpnV2Settings) -> Unit = {},
-    val onRefresh: () -> Unit = {},
+    val onRefresh: (() -> Unit)? = {},
     val onMeasure: () -> Unit = {},
     val onSelect: (String) -> Unit = {},
     val onAutoEnabled: (Boolean) -> Unit = {},
@@ -121,6 +121,7 @@ fun DesktopGfVpnSettingsScreen(
         apiKey != settings.backendApiKey
     val editingEnabled = state == DesktopVpnController.State.STOPPED && !operationPending && !busy
     val presentation = desktopGfVpnPresentation(state, LocalDesktopLanguageTag.current)
+    val configured = hasGfVpnStartInput(settings, nodes)
     Column(
         modifier = modifier.fillMaxWidth().padding(16.dp).verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -129,7 +130,7 @@ fun DesktopGfVpnSettingsScreen(
         DesktopGfVpnConnectionCard(
             presentation = presentation,
             state = state,
-            connectEnabled = runtimeSupported && nodes.isNotEmpty() && !unsaved && !operationPending && !busy,
+            connectEnabled = runtimeSupported && configured && !unsaved && !operationPending && !busy,
             runtimeSupported = runtimeSupported,
             disconnectEnabled = !operationPending,
             autoEnabled = autoEnabled,
@@ -141,6 +142,7 @@ fun DesktopGfVpnSettingsScreen(
         DesktopGfVpnServerList(
             selection = GfVpnNodeSelector.canonicalSelection(nodes, settings.selection),
             nodes = nodes,
+            emptyText = desktopString(if (configured) "desktop_gfvpn_load_source" else "desktop_gfvpn_add_source"),
             latencies = latencies,
             enabled = editingEnabled,
             onSelect = actions.onSelect,
@@ -204,8 +206,9 @@ fun DesktopGfVpnSettingsScreen(
                 enabled = editingEnabled && unsaved,
             ) { Text(desktopString("singbox_save_button")) }
             OutlinedButton(
-                onClick = actions.onRefresh,
+                onClick = { actions.onRefresh?.invoke() },
                 enabled = editingEnabled &&
+                    actions.onRefresh != null &&
                     !unsaved &&
                     (settings.subscriptionUrls.isNotEmpty() || settings.backendSpec.isNotBlank()),
                 colors = desktopSurfaceOutlinedButtonColors(),
@@ -264,6 +267,7 @@ private fun DesktopGfVpnConnectionCard(
 private fun DesktopGfVpnServerList(
     selection: String,
     nodes: List<GfVpnNode>,
+    emptyText: String,
     latencies: Map<String, Long?>,
     enabled: Boolean,
     onSelect: (String) -> Unit,
@@ -271,7 +275,7 @@ private fun DesktopGfVpnServerList(
 ) {
     Text(desktopString("desktop_servers_heading"), style = MaterialTheme.typography.titleMedium)
     if (nodes.isEmpty()) {
-        Text(desktopString("desktop_gfvpn_add_source"), style = MaterialTheme.typography.bodyMedium)
+        Text(emptyText, style = MaterialTheme.typography.bodyMedium)
         return
     }
     val countries = nodes.mapNotNull(GfVpnNode::country).distinct().sorted()

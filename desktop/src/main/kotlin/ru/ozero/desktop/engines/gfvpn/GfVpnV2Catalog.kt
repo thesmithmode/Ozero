@@ -50,7 +50,8 @@ class GfVpnV2Catalog(
 ) {
     fun nodes(settings: GfVpnV2Settings): List<GfVpnNode> {
         val manual = GfVpnShareLinks.parseAll(settings.manualLinks)
-        val cached = settings.cachedLinks.mapNotNull { entry ->
+        val admittedSources = configuredGfVpnSources(settings)
+        val cached = settings.cachedLinks.filter { it.source in admittedSources }.mapNotNull { entry ->
             runCatching {
                 val node = GfVpnShareLinks.parse(entry.link)
                 entry.country?.let(GfVpnCountries::normalize)?.let { node.copy(countryCode = it) } ?: node
@@ -118,4 +119,19 @@ class GfVpnV2Catalog(
         const val SUBSCRIPTION: String = "sub:"
         const val BACKEND: String = "backend"
     }
+}
+
+/** Only a currently configured and syntactically valid source may contribute cached endpoints. */
+internal fun configuredGfVpnSources(settings: GfVpnV2Settings): Set<String> {
+    val sources = settings.subscriptionUrls.filter { url ->
+        url.isNotBlank() && runCatching { GfVpnSources.requireHttpUri(url) }.isSuccess
+    }.mapTo(mutableSetOf()) { GfVpnV2Catalog.SUBSCRIPTION + it.trim() }
+    if (settings.backendSpec.isNotBlank() &&
+        runCatching {
+            GfVpnSources.requireHttpUri(GfVpnBackendSpec.parse(settings.backendSpec, settings.backendApiKey).url)
+        }.isSuccess
+    ) {
+        sources += GfVpnV2Catalog.BACKEND
+    }
+    return sources
 }

@@ -86,6 +86,41 @@ class DesktopGfVpnSettingsScreenTest {
     }
 
     @Test
+    fun savedSubscriptionCanConnectBeforeItsFirstRefreshButInvalidSourceCannot() = runComposeUiTest {
+        val source = GfVpnV2Settings(subscriptionUrls = listOf("https://fixture.example.invalid/sub"))
+        var settings by mutableStateOf(source)
+        var connected = 0
+        setContent {
+            Screen(settings, emptyList(), onConnect = { connected++ })
+        }
+        onNodeWithText("Подключить gfVPN").assertIsEnabled().performClick()
+        assertEquals(1, connected)
+        onNodeWithText("Подключитесь или обновите подписки, чтобы загрузить серверы.").assertIsDisplayed()
+        settings = GfVpnV2Settings(subscriptionUrls = listOf("invalid"))
+        waitForIdle()
+        onNodeWithText("Подключить gfVPN").assertIsNotEnabled()
+        onNodeWithText("Добавьте ссылку на сервер или подписку.").assertIsDisplayed()
+    }
+
+    @Test
+    fun backgroundRefreshDoesNotBlockCachedConnectOrEditing() = runComposeUiTest {
+        val requests = mutableListOf<String>()
+        setContent {
+            Screen(
+                GfVpnV2Settings(manualLinks = links.first(), subscriptionUrls = listOf("https://fixture.example/sub")),
+                nodes.take(1),
+                autoRefreshPending = true,
+                onConnect = { requests += "connect" },
+                onRefresh = { requests += "refresh" },
+            )
+        }
+        onNodeWithText("Подключить gfVPN").assertIsEnabled().performClick()
+        onNodeWithText("Обновить подписки").performScrollTo().assertIsNotEnabled()
+        assertEquals(listOf("connect"), requests)
+        onNodeWithText("Подписки обновляются в фоне.").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
     fun serverListSelectsAutoCountryOrNodeAndMeasuresLatency() = runComposeUiTest {
         val selected = mutableListOf<String>()
         var measured = 0
@@ -303,6 +338,7 @@ class DesktopGfVpnSettingsScreenTest {
         operationPending: Boolean = false,
         state: DesktopVpnController.State = DesktopVpnController.State.STOPPED,
         runtimeSupported: Boolean = true,
+        autoRefreshPending: Boolean = false,
         onSave: (GfVpnV2Settings) -> Unit = {},
         onRefresh: () -> Unit = {},
         onMeasure: () -> Unit = {},
@@ -318,7 +354,7 @@ class DesktopGfVpnSettingsScreenTest {
                     nodes = nodes,
                     latencies = latencies,
                     autoEnabled = autoEnabled,
-                    message = message,
+                    message = if (autoRefreshPending) "Подписки обновляются в фоне." else message,
                     error = error,
                     busy = busy,
                     state = state,
@@ -326,7 +362,7 @@ class DesktopGfVpnSettingsScreenTest {
                     runtimeSupported = runtimeSupported,
                     actions = DesktopGfVpnActions(
                         onSave = onSave,
-                        onRefresh = onRefresh,
+                        onRefresh = onRefresh.takeUnless { autoRefreshPending },
                         onMeasure = onMeasure,
                         onSelect = onSelect,
                         onAutoEnabled = onAutoEnabled,

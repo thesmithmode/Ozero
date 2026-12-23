@@ -275,6 +275,7 @@ private fun DesktopAppState.backupImportBlocked(
         ),
         operationPending = desktopBackupBusy ||
             gfVpnBusy ||
+            gfVpnAutoRefreshPending ||
             masqueBusy ||
             liveUrnetworkBlocked ||
             autoConnectPending ||

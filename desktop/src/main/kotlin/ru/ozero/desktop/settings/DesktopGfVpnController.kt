@@ -1,18 +1,16 @@
 package ru.ozero.desktop.settings
 
-import ru.ozero.desktop.engines.gfvpn.GfVpnBackendSpec
 import ru.ozero.desktop.engines.gfvpn.GfVpnRefreshResult
-import ru.ozero.desktop.engines.gfvpn.GfVpnSources
 import ru.ozero.desktop.engines.gfvpn.GfVpnIpv4Endpoints
 import ru.ozero.desktop.engines.gfvpn.GfVpnLatencyProbe
 import ru.ozero.desktop.engines.gfvpn.GfVpnNode
 import ru.ozero.desktop.engines.gfvpn.GfVpnNodeSelector
-import ru.ozero.desktop.engines.gfvpn.GfVpnShareLinks
 import ru.ozero.desktop.engines.gfvpn.GfVpnTcpLatencyProbe
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Catalog
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.engines.gfvpn.StagedGfVpnV2Engine
+import ru.ozero.desktop.engines.gfvpn.configuredGfVpnSources
 import ru.ozero.desktop.engines.gfvpn.ipv4Probe
 
 /** Everything the policy runtime needs to start gfVPN v2. */
@@ -69,12 +67,12 @@ class DesktopGfVpnController(
 
     /** A valid unloaded source is configured, even before its first network refresh. */
     fun hasStartInput(settings: GfVpnV2Settings, knownNodes: List<GfVpnNode>): Boolean =
-        knownNodes.isNotEmpty() || needsInitialRefresh(settings)
+        hasGfVpnStartInput(settings, knownNodes)
 
     /** Checks the same inputs as prepareStart without allocating a runtime workspace. */
     fun validateStart(settings: GfVpnV2Settings): Result<Unit> = runCatching {
         val bundled = supportedRuntime()
-        if (!needsInitialRefresh(settings)) resolveStart(settings, bundled)
+        if (!needsInitialRefresh(settings, catalog.nodes(settings))) resolveStart(settings, bundled)
         Unit
     }
 
@@ -84,7 +82,7 @@ class DesktopGfVpnController(
         ipv6Enabled: Boolean = true,
     ): Result<DesktopGfVpnStartPlan> = runCatching {
         val bundled = supportedRuntime()
-        val initialRefresh = if (needsInitialRefresh(settings)) {
+        val initialRefresh = if (needsInitialRefresh(settings, catalog.nodes(settings))) {
             catalog.refresh(settings, clock(), ipv6Enabled)
         } else {
             null
@@ -118,21 +116,17 @@ class DesktopGfVpnController(
     }
 }
 
-private fun needsInitialRefresh(settings: GfVpnV2Settings): Boolean {
-    // Use the catalog's URI validator; malformed inputs must not make the
-    // home screen report that a network start is possible.
-    val sources = settings.subscriptionUrls.filter { url ->
-        url.isNotBlank() && runCatching { GfVpnSources.requireHttpUri(url) }.isSuccess
-    }.map { GfVpnV2Catalog.SUBSCRIPTION + it.trim() }
-    val backend = settings.backendSpec.isNotBlank() &&
-        runCatching {
-            GfVpnSources.requireHttpUri(GfVpnBackendSpec.parse(settings.backendSpec, settings.backendApiKey).url)
-        }.isSuccess
-    val configuredSources = if (backend) sources + GfVpnV2Catalog.BACKEND else sources
-    // A selected manual link is independent of subscriptions. Group selections and cached
-    // keys still need remote candidates when a configured source has not been loaded.
+/** The home and engine settings must use exactly the same offline readiness rule. */
+internal fun hasGfVpnStartInput(settings: GfVpnV2Settings, nodes: List<GfVpnNode>): Boolean =
+    nodes.isNotEmpty() || needsInitialRefresh(settings, nodes)
+
+private fun needsInitialRefresh(settings: GfVpnV2Settings, nodes: List<GfVpnNode>): Boolean {
+    val configuredSources = configuredGfVpnSources(settings)
+    if (nodes.isEmpty()) return configuredSources.isNotEmpty()
     if (configuredSources.none { source -> settings.cachedLinks.none { it.source == source } }) return false
-    val manual = GfVpnShareLinks.parseAll(settings.manualLinks)
-    val selectedKey = GfVpnNodeSelector.canonicalSelection(manual, settings.selection)
-    return manual.none { it.key == selectedKey }
+    // An explicitly selected, currently admitted manual or cached node can start
+    // without waiting for unrelated subscriptions. Auto/group selections still
+    // refresh missing sources to rank the complete set of candidates.
+    val selectedKey = GfVpnNodeSelector.canonicalSelection(nodes, settings.selection)
+    return nodes.none { it.key == selectedKey }
 }
