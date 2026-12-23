@@ -184,9 +184,29 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("acceptClient = { serveOnePipe(leases, journal) }", binding)
         self.assertEqual(1, production.count("serveOnePipe("))
 
-        loop = host[loop_start:host.index("private fun runRecoveryStep", loop_start)]
+        startup_start = host.index("private fun recoverStartup(")
+        stages_start = host.index("private fun recoverStartupStages(", startup_start)
+        loop = host[loop_start:host.index("internal fun serviceStatus", loop_start)]
         running = loop.index("while (true) {\n                serviceStatus(SERVICE_RUNNING")
-        recovery = loop[loop.index("leases.recoverBeforeAcceptingClients"):running]
+        self.assertIn(
+            "if (!recoverStartup(leases, journal, recoverHev, recoverWarp, recoverNetwork, retryDelay, ::serviceStatus)) return",
+            loop,
+        )
+        self.assertLess(loop.index("if (!recoverStartup("), running)
+        startup = host[startup_start:stages_start]
+        self.assertIn("recover = { recoverStartupStages(leases, journal, recoverHev, recoverWarp, recoverNetwork) }", startup)
+        self.assertIn("ERROR_OPERATION_ABORTED", startup)
+        self.assertIn("ERROR_EXCEPTION_IN_SERVICE", startup)
+        self.assertIn("catch (failure: InterruptedException)", startup)
+        self.assertIn("catch (failure: Throwable)", startup)
+        self.assertIn("reportStartupFailure(journal, failure, ERROR_OPERATION_ABORTED, reportStatus)", startup)
+        self.assertIn("reportStartupFailure(journal, failure, ERROR_EXCEPTION_IN_SERVICE, reportStatus)", startup)
+        self.assertEqual(2, startup.count("return false"))
+        self.assertLess(startup.index("return false"), startup.index("return true"))
+        failure_report = host[host.index("private fun reportStartupFailure("):stages_start]
+        self.assertIn("reportStatus(SERVICE_STOPPED, 0, 0, exitCode)", failure_report)
+        recovery = host[stages_start:host.index("private fun runRecoveryStep", stages_start)]
+        self.assertIn("leases.recoverBeforeAcceptingClients(", recovery)
         self.assertLess(recovery.index("recoverHevProcesses"), recovery.index("recoverWarpTunnel"))
         self.assertLess(recovery.index("recoverWarpTunnel"), recovery.index("recoverNetworkState"))
         for argument, stage, callback in (
@@ -205,6 +225,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         steps = lease[lease.index("recoverHevProcesses: () -> Unit"):lease.index("fun stopForServiceShutdown")]
         self.assertLess(steps.index("recoverHevProcesses()"), steps.index("recoverWarpTunnel()"))
         self.assertLess(steps.index("recoverWarpTunnel()"), steps.index("recoverNetworkState()"))
+        self.assertLess(steps.index("recoverNetworkState()"), steps.index("clearRecovered()"))
         self.assertIn("releaseOwner = leases::releaseAfterPipeDisconnect", serve_method)
 
     def test_installer_and_updater_enable_scm_restart_for_process_failures(self):

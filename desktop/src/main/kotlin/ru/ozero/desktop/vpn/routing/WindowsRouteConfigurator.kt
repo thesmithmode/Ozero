@@ -543,30 +543,34 @@ class WindowsRouteConfigurator internal constructor(
 
         override fun existingRoutes(prefix: String): List<RouteEntry> {
             val output = run(EXISTING_ROUTES, mapOf("DESTINATION_PREFIX" to prefix))
-            return output.lineSequence().mapNotNull { line ->
-                val fields = line.split('|')
-                if (fields[0] != "ROUTE") return@mapNotNull null
-                if (fields.size != 4) throw RouteConfigurationException("Invalid route snapshot shape")
-                val interfaceIndex = fields[1].toIntOrNull()
-                    ?: throw RouteConfigurationException("Invalid interface index in route snapshot")
-                val nextHop = runCatching { RouteInputs.ip(fields[2]).literal }.getOrElse {
-                    throw RouteConfigurationException("Existing route returned a non-numeric next hop", it)
-                }
-                val metric = fields[3].toIntOrNull()
-                    ?: throw RouteConfigurationException("Invalid metric in route snapshot")
-                if (interfaceIndex <= 0 || metric < 0) {
-                    throw RouteConfigurationException("Invalid values in existing route snapshot")
-                }
-                RouteEntry(prefix, interfaceIndex, nextHop, metric)
-            }.toList().also { routes ->
-                if (routes.isEmpty() && output.lineSequence().none { it.trim() == "NONE" }) {
-                    throw RouteConfigurationException("Windows route snapshot was missing")
-                }
-                if (routes.isNotEmpty() && output.lineSequence().any { it.trim() == "NONE" }) {
-                    throw RouteConfigurationException("Windows route snapshot was ambiguous")
-                }
+            val routes = output.lineSequence().mapNotNull { parseExistingRoute(it, prefix) }.toList()
+            val hasNone = output.lineSequence().any { it.trim() == "NONE" }
+            if (routes.isEmpty() && !hasNone) {
+                throw RouteConfigurationException("Windows route snapshot was missing")
             }
+            if (routes.isNotEmpty() && hasNone) {
+                throw RouteConfigurationException("Windows route snapshot was ambiguous")
+            }
+            return routes
         }
+
+        private fun parseExistingRoute(line: String, prefix: String): RouteEntry? {
+            val fields = line.split('|')
+            if (fields[0] != "ROUTE") return null
+            if (fields.size != 4) throw RouteConfigurationException("Invalid route snapshot shape")
+            val interfaceIndex = parseRouteNumber(fields[1], "Invalid interface index in route snapshot")
+            val nextHop = runCatching { RouteInputs.ip(fields[2]).literal }.getOrElse {
+                throw RouteConfigurationException("Existing route returned a non-numeric next hop")
+            }
+            val metric = parseRouteNumber(fields[3], "Invalid metric in route snapshot")
+            if (interfaceIndex <= 0 || metric < 0) {
+                throw RouteConfigurationException("Invalid values in existing route snapshot")
+            }
+            return RouteEntry(prefix, interfaceIndex, nextHop, metric)
+        }
+
+        private fun parseRouteNumber(value: String, message: String): Int =
+            value.toIntOrNull() ?: throw RouteConfigurationException(message)
 
         override fun addRoute(entry: RouteEntry) {
             validateRoute(entry)
@@ -730,18 +734,22 @@ class WindowsRouteConfigurator internal constructor(
             if (status != 0) {
                 throw RouteConfigurationException("Windows route command failed with status $status")
             }
-            // A successful change must remain owned even if its informational output cannot be read.
-            return try {
-                outputFuture.get(2, TimeUnit.SECONDS).trim()
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-                if (requireOutput) throw RouteConfigurationException("Windows route output read was interrupted")
-                ""
-            } catch (_: Exception) {
-                if (requireOutput) throw RouteConfigurationException("Could not read Windows route command output")
+            return readCommandOutput(outputFuture, requireOutput)
+        }
+
+        private fun readCommandOutput(outputFuture: CompletableFuture<String>, requireOutput: Boolean): String =
+            runCatching { outputFuture.get(2, TimeUnit.SECONDS).trim() }.getOrElse { failure ->
+                if (failure !is Exception) throw failure
+                if (failure is InterruptedException) Thread.currentThread().interrupt()
+                // A successful change must remain owned even if its informational output cannot be read.
+                val message = if (failure is InterruptedException) {
+                    "Windows route output read was interrupted"
+                } else {
+                    "Could not read Windows route command output"
+                }
+                if (requireOutput) throw RouteConfigurationException(message)
                 ""
             }
-        }
 
         private fun readBoundedOutput(reader: Reader): String {
             val retained = StringBuilder()
