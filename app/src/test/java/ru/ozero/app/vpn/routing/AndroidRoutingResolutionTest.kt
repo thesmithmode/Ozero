@@ -395,5 +395,79 @@ class AndroidRoutingResolutionTest {
         assertEquals("proxy", tunnel.getString("detour"))
     }
 
+    @Test
+    fun `numeric engine DNS stays protected without adding a bootstrap server`() {
+        val policy = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    "direct", "Direct", true, RoutingGroupAction.Direct,
+                    RoutingGroupSources(domains = listOf("example.org")),
+                ),
+            ),
+            privateDirect = false,
+        )
+        for (ipv6 in listOf(false, true)) {
+            val original = JSONObject(
+                ConfigBuilder.buildLocalSocksBridgeConfig(socksPort = 1081, dnsServers = emptyList()),
+            )
+            val dns = original.getJSONObject("dns")
+            val upstream = JSONObject()
+                .put("tag", "engine-dns")
+                .put("type", "udp")
+                .put("server", "192.0.2.53")
+                .put("detour", "proxy")
+            dns.put("servers", JSONArray().put(upstream)).put("final", "engine-dns")
+
+            val root = JSONObject(applyAndroidRouting(original.toString(), policy, files, ipv6))
+            val result = root.getJSONObject("dns")
+            val servers = result.getJSONArray("servers").items()
+            val tunnel = servers.single { it.optString("tag") == "ozero-tunnel-dns" }
+            val direct = servers.single { it.optString("tag") == "ozero-direct-dns" }
+            assertEquals("192.0.2.53", tunnel.getString("server"))
+            assertEquals("proxy", tunnel.getString("detour"))
+            assertFalse(tunnel.has("domain_resolver"))
+            assertFalse(servers.any { it.optString("tag") == "ozero-bootstrap-dns" })
+            assertEquals("192.0.2.53", direct.getString("server"))
+            assertFalse(direct.has("detour"))
+            assertFalse(direct.has("domain_resolver"))
+            assertEquals(!ipv6, result.has("strategy"))
+            assertEquals(
+                "ozero-direct-dns",
+                root.getJSONArray("outbounds").items().single { it.optString("tag") == "direct" }
+                    .getString("domain_resolver"),
+            )
+        }
+    }
+
+    @Test
+    fun `unprotected engine DNS is never reused for direct domain resolution`() {
+        val policy = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    "direct", "Direct", true, RoutingGroupAction.Direct,
+                    RoutingGroupSources(domains = listOf("example.org")),
+                ),
+            ),
+            privateDirect = false,
+        )
+        val original = JSONObject(ConfigBuilder.buildLocalSocksBridgeConfig(socksPort = 1081, dnsServers = emptyList()))
+        original.getJSONObject("dns").apply {
+            val otherTunnel = JSONObject().put("tag", "other").put("detour", "proxy").put("server", "192.0.2.54")
+            val local = JSONObject().put("tag", "local").put("server", "192.0.2.53")
+            put("servers", JSONArray().put(otherTunnel).put(local))
+            put("final", "local")
+        }
+        val root = JSONObject(applyAndroidRouting(original.toString(), policy, files, ipv6Enabled = true))
+        val servers = root.getJSONObject("dns").getJSONArray("servers").items()
+        val tunnel = servers.single { it.optString("tag") == "ozero-tunnel-dns" }
+        val direct = servers.single { it.optString("tag") == "ozero-direct-dns" }
+        assertEquals("9.9.9.9", tunnel.getString("server"))
+        assertEquals("proxy", tunnel.getString("detour"))
+        assertEquals("9.9.9.9", direct.getString("server"))
+        assertFalse(direct.has("detour"))
+        val rules = root.getJSONObject("dns").getJSONArray("rules").items()
+        assertTrue(rules.any { it.optString("server") == "ozero-direct-dns" })
+    }
+
     private fun JSONArray.items(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
 }

@@ -369,6 +369,41 @@ class AndroidRuleSetValidationTest {
         }
     }
 
+    @Test
+    fun `unknown rule types and items and invalid boolean values never enter the cache`() {
+        val cache = RuleSetValidationCache()
+        val invalid = listOf(
+            octets(1, 2), // Unknown rule type.
+            octets(1, 1, 2), // Unknown logical mode.
+            octets(1, 0, 1, 1, 1, 97, 255, 2), // Invalid default invert.
+            octets(1, 1, 0, 1) + testDefaultRuleBytes() + octets(2), // Invalid logical invert.
+            octets(1, 0, 23, 255, 0), // Unknown item outside the field mask.
+        )
+        for ((index, payload) in invalid.withIndex()) {
+            file.writeBytes(testRuleSetBytes(4, payload))
+            assertFalse(isValidRuleSet(file), "case=$index")
+            assertFalse(cache.isValid(file), "case=$index")
+            assertFalse(cache.isValid(file), "repeated case=$index")
+        }
+        file.writeBytes(testRuleSetBytes())
+        assertTrue(cache.isValid(file))
+    }
+
+    @Test
+    fun `matching content digest cannot make an invalid envelope trusted`() {
+        val cache = RuleSetValidationCache()
+        val valid = testRuleSetBytes()
+        val invalid = valid.copyOf().also { it[3] = 5 }
+        file.writeBytes(invalid)
+        assertFalse(cache.isValid(file))
+        assertFalse(cache.isValid(file))
+
+        file.writeBytes(valid)
+        assertTrue(cache.isValid(file))
+        file.writeBytes(invalid)
+        assertFalse(cache.isValid(file))
+    }
+
     private fun itemPayload(item: Int, data: ByteArray): ByteArray = octets(1, 0, item) + data + octets(255, 0)
 
     private fun matcher(leaves: List<Long>, bitmap: List<Long>, labels: ByteArray): ByteArray =
