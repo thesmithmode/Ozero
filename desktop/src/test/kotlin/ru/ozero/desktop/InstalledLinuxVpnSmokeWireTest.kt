@@ -168,29 +168,31 @@ class InstalledLinuxVpnSmokeWireTest {
                 release.await(5, TimeUnit.SECONDS)
             }
         }.use { server ->
-            Socket(loopback, server.port).use { client ->
-                client.soTimeout = 5_000
-                client.getOutputStream().write(dns)
-                val completion = FutureTask<Unit> { server.awaitRequests() }
-                try {
-                    assertTrue(reserved.await(3, TimeUnit.SECONDS))
-                    assertTrue(exchange(server, http + headers.toByteArray()).decodeToString().endsWith("marker"))
-                    Thread(completion).apply {
-                        isDaemon = true
-                        start()
-                    }
-                    assertThrows(TimeoutException::class.java) { completion.get(200, TimeUnit.MILLISECONDS) }
-                } finally {
-                    release.countDown()
-                }
-                assertEquals(12, client.getInputStream().readNBytes(12).size)
-                client.getOutputStream().write(InstalledDnsProbe.query)
-                assertArrayEquals(
-                    InstalledDnsProbe.response,
-                    client.getInputStream().readNBytes(InstalledDnsProbe.response.size),
-                )
-                completion.get(3, TimeUnit.SECONDS)
+            verifyReservedDns(server, reserved, release)
+        }
+    }
+
+    private fun verifyReservedDns(server: ControlledSocksUpstream, reserved: CountDownLatch, release: CountDownLatch) {
+        Socket(loopback, server.port).use { client ->
+            client.soTimeout = 5_000
+            client.getOutputStream().write(dns)
+            val completion = FutureTask<Unit> { server.awaitRequests() }
+            val waiter = Thread(completion).apply { isDaemon = true }
+            try {
+                assertTrue(reserved.await(3, TimeUnit.SECONDS))
+                assertTrue(exchange(server, http + headers.toByteArray()).decodeToString().endsWith("marker"))
+                waiter.start()
+                assertThrows(TimeoutException::class.java) { completion.get(200, TimeUnit.MILLISECONDS) }
+            } finally {
+                release.countDown()
             }
+            assertEquals(12, client.getInputStream().readNBytes(12).size)
+            client.getOutputStream().write(InstalledDnsProbe.query)
+            assertArrayEquals(
+                InstalledDnsProbe.response,
+                client.getInputStream().readNBytes(InstalledDnsProbe.response.size),
+            )
+            completion.get(3, TimeUnit.SECONDS)
         }
     }
 

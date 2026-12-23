@@ -179,7 +179,23 @@ class InstalledLinuxPolicySessionTest {
                 Broker(exited = true)
             }
         }
-        assertEquals("Policy TUN did not restore the isolated network", failure.message)
+        assertEquals(
+            "Policy smoke did not restore the isolated network: ipv6-rules (entries=1->1, fields=snapshot)",
+            failure.message,
+        )
+        val primary = IllegalArgumentException("policy exercise failed")
+        lab.changedRules = false
+        val exerciseFailure = assertThrows(IllegalArgumentException::class.java) {
+            InstalledLinuxVpnLifecycleSmoke.run(lab, "1") { _, _ ->
+                lab.changedRules = true
+                throw primary
+            }
+        }
+        assertTrue(exerciseFailure === primary)
+        assertEquals(
+            "Policy smoke did not restore the isolated network: ipv6-rules (entries=1->1, fields=snapshot)",
+            exerciseFailure.suppressed.single().message,
+        )
     }
 
     private data class LabMetadata(
