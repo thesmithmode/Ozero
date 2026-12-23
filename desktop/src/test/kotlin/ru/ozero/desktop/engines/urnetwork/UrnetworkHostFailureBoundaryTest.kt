@@ -43,15 +43,19 @@ class UrnetworkHostFailureBoundaryTest {
         val pending = UrnetworkStartupCleanupException(IOException("unavailable")) { closes++ }
         connection = UrnetworkDesktopConnection(host()) {
             assertTrue(connection.cancelConnect())
-            assertTrue(Thread.interrupted())
+            assertFalse(Thread.currentThread().isInterrupted)
+            val retry = assertThrows(IllegalStateException::class.java) { connection.connect(true) }
+            assertEquals("URnetwork startup cleanup is still pending", retry.message)
             throw pending
         }
         try {
             assertSame(pending, assertThrows(UrnetworkStartupCleanupException::class.java) { connection.connect(true) })
             assertFalse(connection.startupCleanupComplete())
             assertEquals(UrnetworkDesktopConnection.State.FAILED, connection.snapshot().state)
+            assertSame(pending, connection.snapshot().diagnosticFailure)
             connection.disconnect()
             assertTrue(connection.startupCleanupComplete())
+            assertNull(connection.snapshot().diagnosticFailure)
             assertEquals(1, closes)
         } finally {
             Thread.interrupted()
@@ -155,7 +159,7 @@ class UrnetworkHostFailureBoundaryTest {
         val failure = IOException()
         connection = UrnetworkDesktopConnection(host()) {
             assertTrue(connection.cancelConnect())
-            assertTrue(Thread.interrupted())
+            assertFalse(Thread.currentThread().isInterrupted)
             object : UrnetworkDesktopRuntimeSession {
                 override fun isReady() = false
                 override fun exitSignal() = CompletableFuture<Throwable>()
@@ -167,6 +171,7 @@ class UrnetworkHostFailureBoundaryTest {
         try {
             assertSame(failure, assertThrows(IOException::class.java) { connection.connect(true) })
             assertTrue(connection.snapshot().cleanupPending)
+            assertSame(failure, connection.snapshot().diagnosticFailure)
             assertThrows(IllegalStateException::class.java) { connection.prepareEgressTarget(true) }
             assertSame(failure, assertThrows(IOException::class.java) { connection.disconnect() })
             assertEquals("URnetwork cleanup failed", connection.snapshot().failure)

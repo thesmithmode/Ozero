@@ -47,7 +47,13 @@ internal class UrnetworkDesktopConnection(
             "URnetwork cleanup must complete before another start"
         }
         synchronized(startupLock) {
-            check(startupThread == null) { "URnetwork startup cleanup is still pending" }
+            check(startupThread == null) {
+                if (cancelConnectRequested) {
+                    "URnetwork startup cleanup is still pending"
+                } else {
+                    "URnetwork is already starting or connected"
+                }
+            }
             check(
                 state.compareAndSet(State.STOPPED, State.STARTING) ||
                     state.compareAndSet(State.FAILED, State.STARTING),
