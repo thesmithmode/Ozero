@@ -29,12 +29,20 @@ if [[ "${OZERO_MINT_PRIVATE_DISPLAY:-}" == 1 ]]; then
   [[ "$DBUS_SESSION_BUS_ADDRESS" == "unix:path=$XDG_RUNTIME_DIR/ozero-test-bus" ]]
   display_runner=()
 fi
-timeout --foreground --kill-after=5s 60s "${display_runner[@]}" bash -euo pipefail -c '
+menu_timeout=60s
+if [[ "${OZERO_MINT_PRIVATE_DISPLAY:-}" == 1 ]]; then menu_timeout=90s; fi
+timeout --foreground --kill-after=5s "$menu_timeout" "${display_runner[@]}" bash -euo pipefail -c '
   echo "OZERO_MENU_STAGE=display-ready"
   launch_pid=""
   if [[ "${OZERO_MINT_PRIVATE_DISPLAY:-}" == 1 ]]; then
     receipt="$(mktemp "$XDG_RUNTIME_DIR/ozero-gio-pid-XXXXXX")"
-    timeout -k 2s 15s /usr/bin/python3 -I -B /mnt/ozero-launch-entry.py "$1" "$2" "$receipt"
+    timeout --foreground -k 3s 85s /usr/bin/python3 -I -B /mnt/ozero-launch-entry.py "$1" "$2" "$receipt" &
+    launcher_supervisor=$!
+    for poll in {1..60}; do
+      if [[ -s "$receipt" ]]; then break; fi
+      kill -0 "$launcher_supervisor"
+      sleep 0.1
+    done
     launch_pid="$(<"$receipt")"
     [[ "$launch_pid" =~ ^[1-9][0-9]*$ ]]
     printf "OZERO_MENU_GIO_LAUNCHED_PID=%s\n" "$launch_pid"
@@ -94,7 +102,15 @@ timeout --foreground --kill-after=5s 60s "${display_runner[@]}" bash -euo pipefa
           sleep 0.25
         done
         echo OZERO_ONBOARDING_TO_HOME_OK
-        kill -TERM "$pid"
+        if [[ -n "$launch_pid" ]]; then
+          timeout -k 2s 5s /usr/bin/python3 -I -B /mnt/ozero-launch-entry.py --close "$window" "$pid"
+          # This is the original GIO direct child, not merely a disappearance of a window.
+          # Require an ordinary application close, never force or overlook a failed shutdown.
+          wait "$launcher_supervisor"
+          echo OZERO_DESKTOP_NORMAL_CLOSE_OK
+        else
+          kill -TERM "$pid"
+        fi
         printf "%s\n" "OZERO_DESKTOP_MENU_WINDOW_OK"
         exit 0
       fi

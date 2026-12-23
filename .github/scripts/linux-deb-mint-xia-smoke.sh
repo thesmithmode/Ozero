@@ -63,7 +63,7 @@ sudo timeout --kill-after=10s 12m podman run --rm --init --hostname=ozero-mint-c
     if test -f /etc/apt/sources.list; then sed -i "/^deb cdrom:/d" /etc/apt/sources.list; fi
     echo "OZERO_MINT_STAGE=dependencies"
     timeout -k 10s 180s apt-get -o Acquire::Retries=2 update -qq
-    timeout -k 10s 240s apt-get install --no-install-recommends -y -qq /mnt/ozero-candidate.deb xvfb xauth xdotool dbus-daemon libglib2.0-bin imagemagick python3-gi gir1.2-glib-2.0 libgl1-mesa-dri libglx-mesa0 mesa-utils
+    timeout -k 10s 240s apt-get install --no-install-recommends -y -qq /mnt/ozero-candidate.deb xvfb xauth xdotool dbus-daemon libglib2.0-bin imagemagick python3-gi gir1.2-glib-2.0 python3-xlib libgl1-mesa-dri libglx-mesa0 mesa-utils
     package=$(dpkg-deb -f /mnt/ozero-candidate.deb Package)
     [[ "$package" == ozero ]]
     dpkg-query -W -f="\${db:Status-Status}" "$package" | grep -qx installed
