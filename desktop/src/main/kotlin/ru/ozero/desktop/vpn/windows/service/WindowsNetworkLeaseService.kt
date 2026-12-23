@@ -634,7 +634,7 @@ internal class WindowsNetworkLeaseService(
         val lease = current ?: return // Stop is idempotent after a completed cleanup.
         require(lease.owner == caller) { "Windows network lease belongs to another interactive process" }
         require(lease.id == leaseId) { "Unknown Windows network lease" }
-        stopLease(lease)
+        stopForServiceShutdown()
     }
 
     /** Called before the pipe starts listening; backend recovery restores orphaned routes/WFP/DNS. */
@@ -675,10 +675,6 @@ internal class WindowsNetworkLeaseService(
     @Synchronized
     fun stopForServiceShutdown() {
         val lease = current ?: return
-        stopLease(lease)
-    }
-
-    private fun stopLease(lease: Lease) {
         check(!mutationInProgress) { "Windows network lease transition is already in progress" }
         mutationInProgress = true
         lease.stopping = true
