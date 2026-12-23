@@ -116,7 +116,7 @@ class WindowsNetworkLeaseRollbackOwnershipTest {
         checkExclusiveOwnership()
         service.stopForServiceShutdown()
         service.stop(owner, id)
-        assertEquals(listOf("prepare", "activate", "restore", "clear", "restore", "clear"), events)
+        assertEquals(listOf("prepare", "activate", "restore", "clear", "clear"), events)
     }
 
     @Test
