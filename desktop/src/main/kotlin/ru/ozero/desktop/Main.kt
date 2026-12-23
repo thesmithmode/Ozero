@@ -99,6 +99,7 @@ fun main(args: Array<String>) {
 internal class DesktopCommandRunner(
     private val stage: (String) -> Unit = ::recordWindowsHealthcheckStage,
     private val byeDpi: () -> Unit = { runByeDpiPackageUiSmoke() },
+    private val linuxFirstLaunch: () -> Unit = DesktopLinuxFirstLaunchSmoke::run,
     private val linuxPackage: () -> Unit = {
         DesktopLinuxFirstLaunchSmoke.run()
         DesktopLinuxPackageSmoke.run(installedPackageSmoke = true)
@@ -116,6 +117,7 @@ internal class DesktopCommandRunner(
     fun run(command: DesktopCliCommand) {
         when (command) {
             DesktopCliCommand.LINUX_BYE_DPI_UI_SMOKE -> byeDpi()
+            DesktopCliCommand.LINUX_FIRST_LAUNCH_SMOKE -> linuxFirstLaunch()
             DesktopCliCommand.LINUX_PACKAGE_SMOKE -> {
                 linuxPackage()
                 System.out.flush()
@@ -216,6 +218,7 @@ internal class DesktopCommandRunner(
 
 internal enum class DesktopCliCommand(val argument: String) {
     LINUX_BYE_DPI_UI_SMOKE("--linux-bye-dpi-ui-smoke"),
+    LINUX_FIRST_LAUNCH_SMOKE("--linux-first-launch-smoke"),
     LINUX_PACKAGE_SMOKE("--linux-package-smoke"),
     LINUX_INSTALLED_VPN_SMOKE("--linux-installed-vpn-smoke"),
     LINUX_INSTALLED_GFVPN_SMOKE("--linux-installed-gfvpn-smoke"),

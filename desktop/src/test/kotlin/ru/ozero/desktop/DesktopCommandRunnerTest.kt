@@ -15,6 +15,7 @@ internal class DesktopCommandRunnerTest : MainOrchestrationFixture() {
         val runner = DesktopCommandRunner(
             stage = { events += it },
             byeDpi = { events += "bye" },
+            linuxFirstLaunch = { events += "first-profile" },
             linuxPackage = { events += "package" },
             linuxVpn = { events += "vpn" },
             windowsPackage = { it("windows") },
@@ -22,13 +23,14 @@ internal class DesktopCommandRunnerTest : MainOrchestrationFixture() {
             health = { _, _ -> error("unexpected health probe") },
             exit = { throw Exit(it) },
         )
+        runner.run(DesktopCliCommand.LINUX_FIRST_LAUNCH_SMOKE)
         runner.run(DesktopCliCommand.LINUX_BYE_DPI_UI_SMOKE)
         runner.run(DesktopCliCommand.LINUX_INSTALLED_VPN_SMOKE)
         runner.run(DesktopCliCommand.WINDOWS_PACKAGE_SMOKE)
         runner.run(DesktopCliCommand.WINDOWS_NETWORK_SERVICE)
         val exit = assertThrows(Exit::class.java) { runner.run(DesktopCliCommand.LINUX_PACKAGE_SMOKE) }
         assertEquals(0, exit.code)
-        assertEquals(listOf("bye", "vpn", "windows", "service", "package"), events)
+        assertEquals(listOf("first-profile", "bye", "vpn", "windows", "service", "package"), events)
     }
 
     @Test

@@ -1992,32 +1992,7 @@ jobs:
         timeout-minutes: 2
         run: |
           set -euo pipefail
-          command -v gio
-          entry=/usr/share/applications/ozero-Ozero.desktop
-          test -f "$entry"
-          profile="$(mktemp -d "${RUNNER_TEMP:?}/ozero-menu-XXXXXX")"
-          # Keep the fresh menu profile separate from the CLI smokes and their migration paths.
-          export XDG_CONFIG_HOME="$profile/config" XDG_STATE_HOME="$profile/state"
-          export JAVA_TOOL_OPTIONS="-Duser.home=$profile"
-          export XDG_CURRENT_DESKTOP=X-Cinnamon
-          timeout --kill-after=5s 60s dbus-run-session -- xvfb-run -a bash -euo pipefail -c '
-            gio launch "$1"
-            for attempt in $(seq 1 45); do
-              while read -r window; do
-                [[ -n "$window" ]] || continue
-                pid="$(xdotool getwindowpid "$window" 2>/dev/null || true)"
-                [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
-                if [[ "$(readlink -f "/proc/$pid/exe" || true)" == "$(readlink -f "$2")" ]]; then
-                  kill -TERM "$pid"
-                  printf "%s\n" "OZERO_DESKTOP_MENU_WINDOW_OK"
-                  exit 0
-                fi
-              done < <(xdotool search --all --onlyvisible --name "^Ozero VPN$" 2>/dev/null || true)
-              sleep 1
-            done
-            echo "::error::Desktop menu entry did not open a visible window owned by the installed Ozero launcher"
-            exit 1
-          ' bash "$entry" "$OZERO_INSTALLED_LAUNCHER"
+          bash .github/scripts/linux-deb-menu-smoke.sh "$OZERO_INSTALLED_LAUNCHER"
       - name: Verify installed Debian app connects, routes traffic, and restores the namespace
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 8
@@ -2391,6 +2366,37 @@ jobs:
         timeout-minutes: 25
         run: |
           bash .github/scripts/linux-deb-distro-smoke.sh "${{ runner.temp }}/ozero-linux-deb" "${{ matrix.image }}"
+
+  linux-mint-xia-userspace:
+    name: Mint 22.1 Cinnamon userspace (install and desktop entry)
+    if: >-
+      always() && !cancelled() && needs.linux-deb-build.result == 'success' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/dot' &&
+      contains(github.event.head_commit.message, '[mint22]')
+    needs: [linux-deb-build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.linux-deb-build.outputs.candidate_artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/ozero-mint-candidate
+      - name: Verify source artifact and install it against the official Mint live filesystem
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/ozero-mint-candidate" && sha256sum -c SHA256SUMS)
+          sudo apt-get update -qq
+          sudo apt-get install --yes --no-install-recommends podman
+          bash .github/scripts/linux-deb-mint-xia-smoke.sh "$RUNNER_TEMP/ozero-mint-candidate"
 
   windows-routing-smokes:
     if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')

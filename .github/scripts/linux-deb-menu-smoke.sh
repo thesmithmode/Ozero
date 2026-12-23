@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Run as an ordinary user on a throwaway display, never in an existing desktop session.
+set -euo pipefail
+[[ "$(id -u)" != 0 ]] || { echo "Run the menu smoke as an ordinary user" >&2; exit 1; }
+command -v gio
+entry=/usr/share/applications/ozero-Ozero.desktop
+test -f "$entry"
+profile="$(mktemp -d "${TMPDIR:-/tmp}/ozero-menu-XXXXXX")"
+# Keep the fresh menu profile separate from the CLI smokes and their migration paths.
+export XDG_CONFIG_HOME="$profile/config" XDG_STATE_HOME="$profile/state"
+export JAVA_TOOL_OPTIONS="-Duser.home=$profile"
+export XDG_CURRENT_DESKTOP=X-Cinnamon
+timeout --kill-after=5s 60s dbus-run-session -- xvfb-run -a bash -euo pipefail -c '
+  gio launch "$1"
+  for attempt in $(seq 1 45); do
+    while read -r window; do
+      [[ -n "$window" ]] || continue
+      pid="$(xdotool getwindowpid "$window" 2>/dev/null || true)"
+      [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
+      if [[ "$(readlink -f "/proc/$pid/exe" || true)" == "$(readlink -f "$2")" ]]; then
+        kill -TERM "$pid"
+        printf "%s\n" "OZERO_DESKTOP_MENU_WINDOW_OK"
+        exit 0
+      fi
+    done < <(xdotool search --all --onlyvisible --name "^Ozero VPN$" 2>/dev/null || true)
+    sleep 1
+  done
+  echo "::error::Desktop menu entry did not open a visible window owned by the installed Ozero launcher"
+  exit 1
+' bash "$entry" "${1:?installed launcher is required}"
