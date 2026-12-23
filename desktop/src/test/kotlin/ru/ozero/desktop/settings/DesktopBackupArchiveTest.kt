@@ -23,6 +23,41 @@ class DesktopBackupArchiveTest {
     lateinit var directory: Path
 
     @Test
+    fun `standalone transport requires a MASQUE category and an explicit supported mode`() {
+        val password = "correct horse battery staple".toCharArray()
+        fun document(): JSONObject = versionSixDocument().apply {
+            remove("appMode")
+            put("version", 11)
+            put("categories", JSONArray().put("MASQUE"))
+            put("localSingboxProfile", JSONObject.NULL)
+            put("masqueTransport", "H2")
+        }
+
+        val valid = document()
+        val restored = DesktopBackupArchive.decrypt(legacyArchive(valid.toString(), 11, password), password)
+        assertEquals("H2", restored.masqueTransport)
+        val invalid = listOf(
+            document().put("masqueTransport", "AUTO"),
+            document().put("masqueTransport", 7),
+            document().put("categories", JSONArray().put("CORE")),
+        )
+        invalid.forEach { payload ->
+            assertThrows(java.io.IOException::class.java) {
+                DesktopBackupArchive.decrypt(legacyArchive(payload.toString(), 11, password), password)
+            }
+        }
+    }
+
+    @Test
+    fun `numeric strings cannot masquerade as archive versions`() {
+        val password = "correct horse battery staple".toCharArray()
+        val payload = versionSixDocument().put("version", "6")
+        assertThrows(java.io.IOException::class.java) {
+            DesktopBackupArchive.decrypt(legacyArchive(payload.toString(), 6, password), password)
+        }
+    }
+
+    @Test
     fun `transport without a registered profile survives full and selected backup`() {
         val password = "file-test-password".toCharArray()
         for ((mode, categories) in listOf(

@@ -18,6 +18,31 @@ class DesktopPreferencesStoreTest {
     lateinit var temporaryDirectory: Path
 
     @Test
+    fun `restore refuses nonregular paths and oversized snapshots without changing existing data`() {
+        val directory = Files.createDirectory(temporaryDirectory.resolve("not-a-file"))
+        val child = Files.writeString(directory.resolve("keep"), "original")
+        val directoryStore = DesktopPreferencesStore(directory)
+        assertThrows(IOException::class.java) { directoryStore.restoreSnapshot(null) }
+        assertThrows(IOException::class.java) { directoryStore.restoreSnapshot(byteArrayOf(1)) }
+        assertEquals("original", Files.readString(child))
+
+        val file = temporaryDirectory.resolve("preferences.properties")
+        val store = DesktopPreferencesStore(file)
+        Files.writeString(file, "original")
+        assertThrows(IOException::class.java) { store.restoreSnapshot(ByteArray(16 * 1024 + 1)) }
+        assertEquals("original", Files.readString(file))
+    }
+
+    @Test
+    fun `priority containing only removed engines falls back to the full default order`() {
+        val file = temporaryDirectory.resolve("preferences.properties")
+        Files.writeString(file, "engineAutoPriority=MasterDns\nipv6Enabled=true\n")
+        val loaded = DesktopPreferencesStore(file).load()
+        assertEquals(DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY, loaded.engineAutoPriority)
+        assertTrue(loaded.ipv6Enabled)
+    }
+
+    @Test
     fun `removed engine selection migrates to Auto without connecting or losing network settings`() {
         val settingsFile = temporaryDirectory.resolve("legacy.properties")
         Files.writeString(

@@ -12,6 +12,22 @@ import org.junit.jupiter.api.Test
 
 class DesktopAutoStartManagerTest {
     @Test
+    @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.LINUX)
+    fun `invalid XDG executable path is preserved as a custom command`() = withLauncher { root, launcher ->
+        val manager = DesktopAutoStartManager("Linux", { launcher }, { root })
+        manager.enable()
+        val entry = root.resolve("autostart/ozero.desktop")
+        val original = Files.readString(entry).replace(
+            Regex("(?m)^Exec=.*$"),
+            "Exec=\"/invalid\u0000/Ozero\"",
+        )
+        Files.writeString(entry, original)
+        assertFalse(manager.isRegisteredForCurrentLauncher())
+        manager.enable()
+        assertEquals(original, Files.readString(entry))
+    }
+
+    @Test
     fun `registration cannot match without an executable launcher`() = withLauncher { root, _ ->
         val registry = RecordingWindowsRunRegistry()
         registry.values["Ozero VPN"] = "\"C:\\old\\Ozero.exe\""
