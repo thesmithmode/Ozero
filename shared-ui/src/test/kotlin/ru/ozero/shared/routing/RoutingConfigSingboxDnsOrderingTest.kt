@@ -1,7 +1,6 @@
 package ru.ozero.shared.routing
 
 import org.json.JSONArray
-import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -68,5 +67,4 @@ class RoutingConfigSingboxDnsOrderingTest {
         assertEquals(listOf("direct.example"), allowed[1].getJSONArray("domain").toList())
         assertThrows(IllegalArgumentException::class.java) { compile(config, directAllowed = false) }
     }
-
 }
