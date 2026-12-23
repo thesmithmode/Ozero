@@ -12,6 +12,7 @@ import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -54,6 +55,25 @@ class GfVpnV2CatalogTest {
         assertEquals(listOf("Backend"), GfVpnNodeSelector.filter(decoded, selection).map { it.name })
         assertEquals(listOf("m.example", "s.example", "b.example"), catalog().upstreamHosts(result.settings))
         assertEquals("GfVpnV2Settings(<redacted>)", settings.toString())
+    }
+
+    @Test
+    fun repeatedUiReadsReuseParsedNodesAndSourceEditsInvalidateTheCache() {
+        val url = "https://source.example/sub"
+        val entries = (1..GfVpnShareLinks.MAX_NODES).map { index ->
+            GfVpnCachedLink("trojan://pw@node$index.example:443#Node$index", "sub:$url")
+        }.toMutableList()
+        val settings = GfVpnV2Settings(subscriptionUrls = listOf(url), cachedLinks = entries)
+        val catalogue = GfVpnV2Catalog()
+        val first = catalogue.nodes(settings)
+        assertEquals(GfVpnShareLinks.MAX_NODES, first.size)
+        repeat(100) { assertSame(first, catalogue.nodes(settings)) }
+        assertSame(first, catalogue.nodes(settings.copy(selection = first.last().key, lastRefreshMs = 123)))
+        // Even callers that supplied mutable lists cannot keep stale nodes in the cache.
+        entries.removeAt(entries.lastIndex)
+        assertEquals(GfVpnShareLinks.MAX_NODES - 1, catalogue.nodes(settings).size)
+        assertTrue(catalogue.nodes(settings.copy(subscriptionUrls = emptyList())).isEmpty())
+        assertEquals(GfVpnShareLinks.MAX_NODES - 1, catalogue.nodes(settings).size)
     }
 
     @Test

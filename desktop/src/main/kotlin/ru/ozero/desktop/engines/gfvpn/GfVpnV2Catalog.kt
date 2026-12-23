@@ -1,5 +1,6 @@
 package ru.ozero.desktop.engines.gfvpn
 
+import java.util.Collections
 import java.util.concurrent.Callable
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
@@ -52,16 +53,39 @@ class GfVpnV2Catalog(
     private val subscriptions: GfVpnSubscriptionSource = GfVpnSubscriptionSource(),
     private val backend: GfVpnBackendSource = GfVpnBackendSource(),
 ) {
+    private data class NodeCache(val source: GfVpnV2Settings, val nodes: List<GfVpnNode>) {
+        fun matches(settings: GfVpnV2Settings): Boolean =
+            source.manualLinks == settings.manualLinks &&
+                source.subscriptionUrls == settings.subscriptionUrls &&
+                source.backendSpec == settings.backendSpec &&
+                source.backendApiKey == settings.backendApiKey &&
+                source.cachedLinks == settings.cachedLinks
+    }
+
+    // Home, settings and routing may read the same catalogue on each recomposition.
+    // Keep one immutable input snapshot; selection and refresh timestamps do not change the nodes.
+    @Volatile
+    private var parsedNodes: NodeCache? = null
+
     fun nodes(settings: GfVpnV2Settings): List<GfVpnNode> {
-        val manual = GfVpnShareLinks.parseAll(settings.manualLinks)
-        val admittedSources = configuredGfVpnSources(settings)
-        val cached = settings.cachedLinks.filter { it.source in admittedSources }.mapNotNull { entry ->
+        parsedNodes?.takeIf { it.matches(settings) }?.let { return it.nodes }
+        val snapshot = settings.copy(
+            subscriptionUrls = settings.subscriptionUrls.toList(),
+            cachedLinks = settings.cachedLinks.toList(),
+        )
+        val manual = GfVpnShareLinks.parseAll(snapshot.manualLinks)
+        val admittedSources = configuredGfVpnSources(snapshot)
+        val cached = snapshot.cachedLinks.filter { it.source in admittedSources }.mapNotNull { entry ->
             runCatching {
                 val node = GfVpnShareLinks.parse(entry.link)
                 entry.country?.let(GfVpnCountries::normalize)?.let { node.copy(countryCode = it) } ?: node
             }.getOrNull()
         }
-        return (manual + cached).distinctBy(GfVpnNode::key).take(GfVpnShareLinks.MAX_NODES)
+        val nodes = Collections.unmodifiableList(
+            (manual + cached).distinctBy(GfVpnNode::key).take(GfVpnShareLinks.MAX_NODES),
+        )
+        parsedNodes = NodeCache(snapshot, nodes)
+        return nodes
     }
 
     fun refresh(settings: GfVpnV2Settings, nowMs: Long, ipv6Enabled: Boolean = true): GfVpnRefreshResult {
