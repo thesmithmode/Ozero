@@ -55,7 +55,10 @@ class SingboxPolicyTunConfigCorruptionMatrixTest {
             { getJSONObject("dns").getJSONArray("servers").getJSONObject(1).put("bind_interface", "eth0") },
             {
                 getJSONObject("dns").getJSONArray("servers").getJSONObject(1)
-                    .apply { remove("bind_interface"); put("detour", "engine") }
+                    .apply {
+                        remove("bind_interface")
+                        put("detour", "engine")
+                    }
             },
         )
         assertCorruptions(
@@ -96,7 +99,10 @@ class SingboxPolicyTunConfigCorruptionMatrixTest {
             { getJSONObject("dns").getJSONArray("servers").getJSONObject(1).put("detour", "direct") },
             {
                 getJSONObject("dns").getJSONArray("servers").getJSONObject(1)
-                    .apply { remove("detour"); put("bind_interface", "eth0") }
+                    .apply {
+                        remove("detour")
+                        put("bind_interface", "eth0")
+                    }
             },
         )
         assertCorruptions(
@@ -155,20 +161,20 @@ class SingboxPolicyTunConfigCorruptionMatrixTest {
     @Test
     fun `routing rejects malformed and unknown outbound references before admission`() {
         val invalid: List<Pair<String, JSONObject.() -> Unit>> = listOf(
-            "sing-box final route references an unknown outbound." to {
+            corruption("sing-box final route references an unknown outbound.") {
                 getJSONObject("route").put("final", "missing")
             },
-            "sing-box route rule outbound must be a string." to {
+            corruption("sing-box route rule outbound must be a string.") {
                 getJSONObject("route").getJSONArray("rules").put(
                     JSONObject().put("action", "route").put("outbound", 7),
                 )
             },
-            "sing-box route rule references an unknown outbound." to {
+            corruption("sing-box route rule references an unknown outbound.") {
                 getJSONObject("route").getJSONArray("rules").put(
                     JSONObject().put("action", "route").put("outbound", "missing"),
                 )
             },
-            "sing-box route rules must be objects." to {
+            corruption("sing-box route rules must be objects.") {
                 getJSONObject("route").getJSONArray("rules").put("invalid")
             },
         )
@@ -177,6 +183,9 @@ class SingboxPolicyTunConfigCorruptionMatrixTest {
         }
     }
 
+    private fun corruption(reason: String, change: JSONObject.() -> Unit): Pair<String, JSONObject.() -> Unit> =
+        reason to change
+
     private fun assertCorruptions(
         target: DesktopPolicyTunOutboundTarget,
         reason: String,
@@ -184,6 +193,17 @@ class SingboxPolicyTunConfigCorruptionMatrixTest {
     ) {
         val source = SingboxPolicyTunConfig.build(RoutingConfig(privateDirect = false), target)
         SingboxPolicyTunConfig.parse(source, target)
+        val baseline = JSONObject(source)
+        assertEquals("engine", baseline.getJSONArray("outbounds").getJSONObject(0).getString("tag"))
+        val servers = baseline.getJSONObject("dns").getJSONArray("servers")
+        assertEquals(2, servers.length())
+        assertEquals(SingboxPolicyTunConfig.FAKEIP_DNS_TAG, servers.getJSONObject(0).getString("tag"))
+        val realTag = if (target.isBridge) {
+            SingboxPolicyTunConfig.RESOLVE_DNS_TAG
+        } else {
+            SingboxPolicyTunConfig.ENGINE_DNS_TAG
+        }
+        assertEquals(realTag, servers.getJSONObject(1).getString("tag"))
         for (change in changes) {
             val config = JSONObject(source).apply(change)
             val failure = assertThrows(IllegalArgumentException::class.java) {
