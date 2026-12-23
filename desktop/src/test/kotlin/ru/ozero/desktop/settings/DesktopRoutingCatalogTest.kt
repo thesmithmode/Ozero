@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -55,6 +56,37 @@ class DesktopRoutingCatalogTest {
         assertEquals(RoutingGroupAction.Block.kind, draft.value.actionKind)
         assertEquals(RoutingDnsMode.TUNNEL, draft.value.dnsMode)
         assertEquals(true, draft.value.matchAll)
+    }
+
+    @Test
+    fun `unknown selected entries remain removable after an empty search`() = runComposeUiTest {
+        val group = RoutingGroup(
+            id = "work",
+            name = "Работа",
+            enabled = true,
+            action = RoutingGroupAction.Auto,
+            sources = RoutingGroupSources(ruleSets = listOf("geosite:telegram")),
+        )
+        val draft = mutableStateOf(RoutingGroupDraft(group).copy(ruleSets = setOf("geosite:telegram", "old:list")))
+        setContent {
+            MaterialTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    RoutingGroupEditor(draft.value, emptyList(), true, { draft.value = it }, {}, {})
+                }
+            }
+        }
+        val search = onNodeWithTag("routing_catalog_search")
+        search.performScrollTo().performTextReplacement("no-such-catalog-entry")
+        onNodeWithText("Других совпадений нет").assertExists()
+        onNodeWithText("old:list").assertExists()
+        onNodeWithTag("routing_catalog_old:list").performScrollTo().assertIsOn().performClick()
+        onNodeWithTag("routing_catalog_old:list").assertDoesNotExist()
+        search.performScrollTo().performTextReplacement("Google")
+        onNodeWithTag("routing_catalog_geosite:google").performScrollTo().performClick().assertIsOn()
+        search.performScrollTo().performTextReplacement("no-such-catalog-entry")
+        onNodeWithTag("routing_catalog_geosite:google").performScrollTo().assertIsOn().performClick()
+        onNodeWithTag("routing_catalog_geosite:google").assertDoesNotExist()
+        assertEquals(listOf("geosite:telegram"), draft.value.toGroup().sources.ruleSets)
     }
 
     @Test

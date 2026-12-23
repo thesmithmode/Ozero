@@ -32,7 +32,9 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.OzeroDesktopTheme
+import ru.ozero.desktop.vpn.routing.DesktopRoutingEngineOutbound
 import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
+import ru.ozero.desktop.vpn.routing.RoutingConfigSingboxCompiler
 import ru.ozero.desktop.vpn.routing.RoutingCheckResult
 import ru.ozero.desktop.vpn.routing.RuleSetDomainMatcher
 import ru.ozero.desktop.vpn.routing.RuleSetFetcher
@@ -40,6 +42,7 @@ import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupSources
+import ru.ozero.shared.routingui.RoutingNetwork
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopRoutingScreenTest {
@@ -200,6 +203,43 @@ class DesktopRoutingScreenTest {
         onNodeWithText("Сохранить").performScrollTo().performClick()
         waitForIdle()
         assertEquals(listOf("app35"), store().loadConfig().groups.single().sources.processNames)
+    }
+
+    @Test
+    fun `network and protocol changes reach the saved and compiled policy`() = runComposeUiTest {
+        val group = RoutingGroup(
+            "transport", "Transport", true, RoutingGroupAction.Block,
+            RoutingGroupSources(
+                domains = listOf("example.org"),
+                networks = listOf(RoutingNetwork.TCP),
+                protocols = listOf("tls"),
+            ),
+        )
+        store().saveConfig(RoutingConfig(groups = listOf(group), privateDirect = false))
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        show(state)
+        inside(DesktopRoutingScreenTags.GROUP + group.id, "Изменить").performScrollTo().performClick()
+        onNodeWithText("TCP").performScrollTo().performClick()
+        onNodeWithText("UDP").performScrollTo().performClick()
+        onNodeWithText("TLS").performScrollTo().performClick()
+        onNodeWithText("HTTP").performScrollTo().performClick()
+        onNodeWithText("Сохранить").performScrollTo().performClick()
+        waitForIdle()
+        val saved = store().loadConfig()
+        val sources = saved.groups.single().sources
+        assertEquals(listOf(RoutingNetwork.UDP), sources.networks)
+        assertEquals(listOf("http"), sources.protocols)
+        val rules = RoutingConfigSingboxCompiler.compile(
+            config = saved,
+            activeEngine = DesktopRoutingEngineOutbound("engine"),
+            fakeipServerTag = "fake",
+            directDnsServerTag = "direct-dns",
+            resolveServerTag = "resolve",
+        ).routeRules
+        val entries = (0 until rules.length()).map(rules::getJSONObject)
+        assertEquals(listOf("udp"), entries.single { it.has("network") }.getJSONArray("network").toList())
+        assertEquals(listOf("http"), entries.single { it.has("protocol") }.getJSONArray("protocol").toList())
+        assertEquals("block", entries.single { it.has("protocol") }.getString("outbound"))
     }
 
     @Test
