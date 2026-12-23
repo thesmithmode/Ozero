@@ -8,6 +8,7 @@ packages=("${1:?verified candidate directory is required}"/*.deb)
 (( ${#packages[@]} == 1 ))
 package="$(realpath -e -- "${packages[0]}")"
 menu="$(realpath -e -- "$(dirname -- "$0")/linux-deb-menu-smoke.sh")"
+session="$(realpath -e -- "$(dirname -- "$0")/linux-deb-mint-session.sh")"
 work="$(mktemp -d "${RUNNER_TEMP:?}/ozero-xia-XXXXXX")"
 iso=linuxmint-22.1-cinnamon-64bit.iso
 # https://linuxmint.com/edition.php?id=319 ; sha256sum.txt signed by Linux Mint's ISO key
@@ -46,9 +47,10 @@ sudo mount -t overlay overlay -o "lowerdir=$work/squash,upperdir=$work/upper,wor
 # Only the reviewed menu check and the immutable candidate enter the container. Its network is
 # separate; it has no NET_ADMIN/SYS_ADMIN, no runner credentials, host devices or repository mount.
 echo "OZERO_MINT_STAGE=image-verified"
-sudo timeout --kill-after=10s 12m podman run --rm --cidfile="$work/cid" --pull=never --network=bridge \
-  --tmpfs /tmp:rw,mode=1777 --tmpfs /run:rw,mode=755 --shm-size=256m --cap-drop=NET_RAW --security-opt=no-new-privileges \
+sudo timeout --kill-after=10s 12m podman run --rm --init --hostname=ozero-mint-ci --cidfile="$work/cid" --pull=never --network=bridge \
+  --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777 --tmpfs /run:rw,mode=755 --shm-size=256m --cap-drop=NET_RAW --security-opt=no-new-privileges \
   --volume "$package:/mnt/ozero-candidate.deb:ro" --volume "$menu:/mnt/ozero-menu-smoke.sh:ro" \
+  --volume "$session:/mnt/ozero-mint-session.sh:ro" \
   --env DEBIAN_FRONTEND=noninteractive --rootfs "$work/merged" /bin/bash -euo pipefail -c '
     trap "echo OZERO_MINT_STAGE_ERROR:line=\$LINENO" ERR
     [[ "$(stat -c %u /)" == 0 ]]
@@ -69,14 +71,12 @@ sudo timeout --kill-after=10s 12m podman run --rm --cidfile="$work/cid" --pull=n
     useradd --create-home ozeroqa
     echo "OZERO_MINT_STAGE=installed"
     stat -c "mode=%a owner=%u path=%n" / /tmp /run /home/ozeroqa /usr/share/applications/ozero-Ozero.desktop "$launcher"
-    timeout -k 5s 90s runuser -u ozeroqa -- env HOME=/home/ozeroqa bash /mnt/ozero-menu-smoke.sh "$launcher"
-    echo "OZERO_MINT_STAGE=menu-passed"
-    log=$(mktemp)
-    if ! timeout -k 8s 180s runuser -u ozeroqa -- env HOME=/home/ozeroqa xvfb-run -a "$launcher" --linux-first-launch-smoke >"$log" 2>&1; then
-      echo "Installed launcher failed its first-profile check on Mint" >&2; exit 1
-    fi
-    grep -Fqx OZERO_LINUX_FIRST_LAUNCH_OK "$log"
-    echo "OZERO_MINT_STAGE=first-profile-passed"
+    uid=$(id -u ozeroqa)
+    install -d -m 1777 -o root -g root /tmp/.X11-unix
+    install -d -m 0700 -o "$uid" -g "$(id -g ozeroqa)" "/run/user/$uid"
+    if [[ ! -s /etc/machine-id ]]; then dbus-uuidgen --ensure=/etc/machine-id; fi
+    timeout --foreground -k 5s 220s runuser -u ozeroqa -- env HOME=/home/ozeroqa XDG_RUNTIME_DIR="/run/user/$uid" \
+      bash /mnt/ozero-mint-session.sh "$launcher"
     apt-get purge -y -qq "$package"
     [[ ! -e "$launcher" ]]
     if dpkg-query -W "$package" >/dev/null 2>&1; then

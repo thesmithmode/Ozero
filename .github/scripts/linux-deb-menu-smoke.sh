@@ -22,7 +22,14 @@ export XDG_CONFIG_HOME="$profile/config" XDG_STATE_HOME="$profile/state"
 export JAVA_TOOL_OPTIONS="-Duser.home=$profile"
 export XDG_CURRENT_DESKTOP=X-Cinnamon
 echo "OZERO_MENU_STAGE=starting-display"
-timeout --kill-after=5s 60s dbus-run-session -- xvfb-run -a bash -euo pipefail -c '
+display_runner=(dbus-run-session -- xvfb-run -a)
+if [[ "${OZERO_MINT_PRIVATE_DISPLAY:-}" == 1 ]]; then
+  # The Mint harness owns both sockets in a throwaway test container. Never use a login display.
+  [[ -f /run/.containerenv && "$DISPLAY" == :91 && "$XAUTHORITY" == "$XDG_RUNTIME_DIR/ozero-xauth" ]]
+  [[ "$DBUS_SESSION_BUS_ADDRESS" == "unix:path=$XDG_RUNTIME_DIR/ozero-test-bus" ]]
+  display_runner=()
+fi
+timeout --foreground --kill-after=5s 60s "${display_runner[@]}" bash -euo pipefail -c '
   echo "OZERO_MENU_STAGE=display-ready"
   timeout -k 2s 15s gio launch "$1"
   echo "OZERO_MENU_STAGE=launch-returned"
