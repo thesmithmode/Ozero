@@ -75,10 +75,19 @@ class GfVpnV2Engine(
         check(candidates.isNotEmpty()) { "Нет доступных серверов gfVPN для выбранного режима" }
         val attempts = candidateAttempts(candidates)
         var lastFailure: Exception? = null
+        var retriedLocalBind = false
         for ((node, runtimeNode) in attempts) {
             checkStartupNotInterrupted()
             try {
-                return startNode(node, runtimeNode)
+                try {
+                    return startNode(node, runtimeNode)
+                } catch (exit: GfVpnRuntimeExit) {
+                    // Core binaries bind their own listener. Re-select once, and only for this exact endpoint.
+                    if (retriedLocalBind || exit.kind != GfVpnExitCause.LOCAL_BIND) throw exit
+                    retriedLocalBind = true
+                    checkStartupNotInterrupted()
+                    return startNode(node, runtimeNode)
+                }
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 throw IllegalStateException("Запуск gfVPN прерван")
@@ -97,6 +106,7 @@ class GfVpnV2Engine(
     private fun safeStartReason(failure: Exception?): String {
         val message = failure?.message.orEmpty()
         return when {
+            failure is GfVpnRuntimeExit -> failure.safeDescription
             failure != null && failure.message == null -> "неизвестная ошибка"
             message.matches(Regex("Runtime завершился при запуске: код -?[0-9]+")) -> message
             message.matches(Regex("Runtime (xray|hysteria|singbox) отсутствует в пакете")) -> message
@@ -134,8 +144,8 @@ class GfVpnV2Engine(
             builder.environment()["HYSTERIA_DISABLE_UPDATE_CHECK"] = "1"
             val launched = processStarter(builder)
             ownedProcess = launched
-            drainRuntimeOutput(launched)
-            awaitSocks(launched, port, credentials)
+            val output = GfVpnStartupOutput(port) { launched.inputStream }
+            awaitSocks(launched, port, credentials, output)
             check(trafficProbe(port, credentials) && launched.isAlive) {
                 "Не удалось подтвердить HTTPS через runtime gfVPN"
             }
@@ -198,11 +208,16 @@ class GfVpnV2Engine(
         return file
     }
 
-    private fun awaitSocks(process: Process, port: Int, credentials: SocksCredentials) {
+    private fun awaitSocks(
+        process: Process,
+        port: Int,
+        credentials: SocksCredentials,
+        output: GfVpnStartupOutput,
+    ) {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(startupTimeoutMs)
         while (System.nanoTime() < deadline) {
             if (!process.isAlive) {
-                throw IllegalStateException("Runtime завершился при запуске: код " + process.exitValue())
+                throw output.failure(process.exitValue())
             }
             if (probeAuthenticatedSocks(port, credentials) && process.isAlive) return
             Thread.sleep(POLL_INTERVAL_MS)
@@ -256,23 +271,6 @@ class GfVpnV2Engine(
         }.distinctBy(GfVpnNode::key)
         require(nodes.isNotEmpty()) { "В конфигурации gfVPN нет поддерживаемых серверов" }
         return nodes to json.optString("selection", GfVpnNodeSelector.AUTO)
-    }
-
-    /** Runtime output can contain imported credentials. Drain it without retaining or exposing it. */
-    private fun drainRuntimeOutput(process: Process) {
-        Thread({
-            try {
-                process.inputStream.use { stream ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                    while (stream.read(buffer) != -1) Unit
-                }
-            } catch (_: IOException) {
-                // The runtime closed its output.
-            }
-        }, "ozero-gfvpn-output").apply {
-            isDaemon = true
-            start()
-        }
     }
 
     companion object {
