@@ -42,6 +42,42 @@ class WindowsNetworkServiceJournalProtectedIoMatrixTest {
     }
 
     @Test
+    fun `trace and startup writes reject existing unsafe targets before truncation`() {
+        val trace = fixture()
+        val traceFile = trace.directory.resolve("health-rpc.trace")
+        Files.writeString(traceFile, "original trace")
+        trace.security.reparsePath = traceFile
+        assertThrows(IllegalArgumentException::class.java) { trace.journal.beginHealthRpcTrace() }
+        assertEquals("original trace", Files.readString(traceFile))
+
+        val startup = fixture(directory = temp.resolve("Ozero/Startup"))
+        val startupFile = startup.directory.resolve("startup-stage.txt")
+        Files.writeString(startupFile, "original stage")
+        startup.security.reparsePath = startupFile
+        assertThrows(IllegalArgumentException::class.java) { startup.journal.recordStartupStage("SERVICE_STARTING") }
+        assertEquals("original stage", Files.readString(startupFile))
+    }
+
+    @Test
+    fun `diagnostic rotation rejects unsafe source and destination before moving files`() {
+        for (unsafeName in listOf("service-diagnostics.log", "service-diagnostics.previous.log")) {
+            val fixture = fixture(directory = temp.resolve("Ozero/$unsafeName"))
+            val current = fixture.directory.resolve("service-diagnostics.log")
+            val previous = fixture.directory.resolve("service-diagnostics.previous.log")
+            val contents = "x".repeat(1024 * 1024)
+            Files.writeString(current, contents)
+            Files.writeString(previous, "previous")
+            fixture.security.reparsePath = fixture.directory.resolve(unsafeName)
+
+            assertThrows(IllegalArgumentException::class.java) {
+                fixture.journal.recordFailure("STARTUP", IllegalStateException("failed"))
+            }
+            assertEquals(contents, Files.readString(current))
+            assertEquals("previous", Files.readString(previous))
+        }
+    }
+
+    @Test
     fun `protected write validates paths owner and ACL then atomically publishes with checkpoints`() {
         val fixture = fixture()
         val stages = mutableListOf<WindowsWarpStartupStage>()

@@ -339,7 +339,7 @@ internal class WindowsNetworkServiceJournal private constructor(
 
     /** Starts a fresh bounded trace for the current broker process; no permissions are changed. */
     fun beginHealthRpcTrace(): Unit = synchronized(lock) {
-        requireProtectedPath(directory)
+        requireProtectedPath(healthRpcTraceFile)
         Files.writeString(
             healthRpcTraceFile,
             "",
@@ -361,13 +361,12 @@ internal class WindowsNetworkServiceJournal private constructor(
     ): Unit = synchronized(lock) {
         require(stage in HEALTH_RPC_STAGES) { "Invalid Windows health RPC trace stage" }
         require(clientProcessId == null || clientProcessId > 0) { "Invalid Windows pipe client process ID" }
-        requireProtectedPath(directory)
+        requireProtectedPath(healthRpcTraceFile)
         val line = "${Instant.now()} connection=$connectionId clientPid=${clientProcessId ?: "-"} " +
             "requestId=${requestId ?: "-"} stage=$stage${System.lineSeparator()}"
         val lineBytes = line.toByteArray(Charsets.UTF_8).size
         val currentBytes = if (Files.exists(healthRpcTraceFile)) Files.size(healthRpcTraceFile) else 0L
         if (currentBytes + lineBytes <= MAX_HEALTH_RPC_TRACE_BYTES) {
-            requireProtectedPath(healthRpcTraceFile)
             Files.writeString(
                 healthRpcTraceFile,
                 line,
@@ -383,7 +382,7 @@ internal class WindowsNetworkServiceJournal private constructor(
     /** Records a bounded recovery breadcrumb before and after each security-sensitive startup step. */
     fun recordStartupStage(stage: String): Unit = synchronized(lock) {
         require(stage in STARTUP_STAGES) { "Invalid Windows service startup stage" }
-        requireProtectedPath(directory)
+        requireProtectedPath(startupStageFile)
         Files.writeString(
             startupStageFile,
             "${Instant.now()} $stage\n",
@@ -423,10 +422,11 @@ internal class WindowsNetworkServiceJournal private constructor(
     }
 
     private fun appendDiagnostic(rendered: String) {
-        requireProtectedPath(directory)
+        requireProtectedPath(diagnosticFile)
         val bytes = rendered.toByteArray(Charsets.UTF_8)
         val currentSize = if (Files.exists(diagnosticFile)) Files.size(diagnosticFile) else 0L
         if (currentSize + bytes.size > MAX_DIAGNOSTIC_FILE_BYTES) {
+            requireProtectedPath(previousDiagnosticFile)
             Files.move(
                 diagnosticFile,
                 previousDiagnosticFile,

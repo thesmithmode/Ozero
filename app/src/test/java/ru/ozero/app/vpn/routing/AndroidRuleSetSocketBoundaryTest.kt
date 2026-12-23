@@ -32,25 +32,28 @@ class AndroidRuleSetSocketBoundaryTest {
                 attempted = firstArg()
                 true
             }
-            ServerSocket(0, 0, loopback).use { server ->
-                server.soTimeout = 2_000
-                factory.createSocket(loopback, server.localPort).use { client ->
-                    server.accept().use { assertFalse(client.isClosed) }
-                }
-                factory.createSocket(loopback, server.localPort, loopback, 0).use { client ->
-                    server.accept().use { assertFalse(client.isClosed) }
-                }
-
-                assertFailsWith<IOException> {
-                    factory.createSocket(loopback, server.localPort, loopback, server.localPort)
-                }
-                assertTrue(assertNotNull(attempted).isClosed)
-                assertFailsWith<IOException> {
-                    factory.createSocket("example.org", server.localPort, loopback, 0)
-                }
-            }
+            verifySocketBoundaries(factory, loopback) { attempted }
         } finally {
             unmockkObject(VpnSocketProtectorHolder)
         }
+    }
+
+    private fun verifySocketBoundaries(factory: SocketFactory, loopback: InetAddress, attempted: () -> Socket?) {
+        ServerSocket(0, 0, loopback).use { server ->
+            server.soTimeout = 2_000
+            verifyConnected(factory.createSocket(loopback, server.localPort), server)
+            verifyConnected(factory.createSocket(loopback, server.localPort, loopback, 0), server)
+            assertFailsWith<IOException> {
+                factory.createSocket(loopback, server.localPort, loopback, server.localPort)
+            }
+            assertTrue(assertNotNull(attempted()).isClosed)
+            assertFailsWith<IOException> {
+                factory.createSocket("example.org", server.localPort, loopback, 0)
+            }
+        }
+    }
+
+    private fun verifyConnected(client: Socket, server: ServerSocket) {
+        client.use { server.accept().use { assertFalse(client.isClosed) } }
     }
 }

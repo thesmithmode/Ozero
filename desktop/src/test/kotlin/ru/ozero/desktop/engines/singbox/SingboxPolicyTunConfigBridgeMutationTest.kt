@@ -75,6 +75,8 @@ class SingboxPolicyTunConfigBridgeMutationTest {
             { getJSONArray("outbounds").getJSONObject(1).put("interface", "eth0") },
             { getJSONArray("outbounds").getJSONObject(1).put("iproute2_table_index", 0) },
             { getJSONArray("outbounds").getJSONObject(1).put("iproute2_rule_index", "18000") },
+            { getJSONArray("outbounds").getJSONObject(1).put("iproute2_rule_index", 18000.5) },
+            { getJSONArray("outbounds").getJSONObject(1).put("iproute2_rule_index", 4_294_985_296L) },
             { getJSONArray("outbounds").getJSONObject(1).put("detour", "direct") },
         )
         SingboxPolicyTunConfig.parse(source, proxy, targets)

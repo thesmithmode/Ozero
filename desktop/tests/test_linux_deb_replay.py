@@ -110,12 +110,16 @@ class LinuxDebReplayTest(unittest.TestCase):
     def test_installed_managed_handover_decline_failure_and_retry_are_ordered(self):
         source = inspect.getsource(replay.Replay.managed_handover)
         stages = (
-            "managed_route_plan(consent=False)",
+            "generic = broker.request(\"start\", generic_id, managed_route_plan(consent=True))",
+            "assert_handover_declined(generic)",
+            'managed_ip(namespace, "link", "add", "dev", MANAGED_INTERFACE, "type", "wireguard")',
+            'declined = broker.request("start", route_id, managed_route_plan(consent=False))',
             "assert_handover_declined(declined)",
             "fail_domain.touch()",
-            "managed_route_plan(consent=True)",
+            'failed = broker.request("start", route_id, managed_route_plan(consent=True))',
             "assert_dns_handover_failure(failed)",
             "fail_domain.unlink()",
+            'started = broker.request("start", route_id, managed_route_plan(consent=True))',
             "Clean retry did not connect after managed handover DNS rollback",
             "managed VPN fixture was not restored after Ozero stopped",
         )
