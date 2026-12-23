@@ -2,6 +2,7 @@ package ru.ozero.desktop.vpn.windows.service
 
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
+import java.io.EOFException
 import java.nio.file.Files
 import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -175,5 +176,27 @@ class WindowsNetworkServiceJournalOwnedDnsCorruptionTest {
 
         assertEquals(failure, assertThrows(IllegalStateException::class.java) { journal.recover(backend) })
         assertTrue(original.contentEquals(Files.readAllBytes(file)))
+    }
+
+    @Test
+    fun `invalid or missing assignment mode retains the journal without adapter access`() {
+        val journal = WindowsNetworkServiceJournal(temp)
+        val file = temp.resolve("dns-recovery.bin")
+        journal.recordOwned(WindowsDnsRecord(owner, previous, desired))
+        val original = Files.readAllBytes(file)
+        val backend = object : WindowsDnsBackend {
+            override fun isGone(owner: WindowsDnsOwner): Boolean = error("Unexpected adapter lookup")
+            override fun snapshot(interfaceIndex: Int): WindowsDnsSnapshot = error("Unexpected DNS read")
+        }
+
+        val invalidMode = original.copyOf().apply { this[lastIndex] = 16 }
+        Files.write(file, invalidMode)
+        assertThrows(IllegalArgumentException::class.java) { journal.recover(backend) }
+        assertTrue(invalidMode.contentEquals(Files.readAllBytes(file)))
+
+        val truncated = original.copyOf(original.size - 1)
+        Files.write(file, truncated)
+        assertThrows(EOFException::class.java) { journal.recover(backend) }
+        assertTrue(truncated.contentEquals(Files.readAllBytes(file)))
     }
 }

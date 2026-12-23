@@ -146,7 +146,10 @@ class WindowsHevLeaseCancellationTest {
         assertFalse("clear" in events)
         assertThrows(IllegalStateException::class.java) { start() }
         service.retryDisconnectedOwnerCleanup()
-        assertEquals(listOf("route.undo", "clear"), events.takeLast(2))
+        assertEquals(
+            listOf("process.close", "process.close", "route.undo", "route.undo", "clear"),
+            events.takeLast(5),
+        )
         assertEquals(2, events.count { it == "process.close" })
         assertEquals(1, events.count { it == "launch" })
         assertEquals(2, events.count { it == "route.undo" })

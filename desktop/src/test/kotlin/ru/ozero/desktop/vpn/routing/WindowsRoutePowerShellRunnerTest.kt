@@ -233,7 +233,9 @@ class WindowsRoutePowerShellRunnerTest {
         val uppercase = owner.copy(guid = owner.guid.uppercase())
         assertThrows(IllegalArgumentException::class.java) { fixture.runner.isGone(uppercase) }
         assertThrows(IllegalArgumentException::class.java) { fixture.runner.apply(record.copy(owner = uppercase)) }
-        assertThrows(IllegalStateException::class.java) { fixture.runner.restore(record.copy(previousModeKnown = false)) }
+        assertThrows(IllegalStateException::class.java) {
+            fixture.runner.restore(record.copy(previousModeKnown = false))
+        }
         val route = RouteEntry("198.51.100.2/32", 12, "192.0.2.1", -1)
         assertThrows(IllegalArgumentException::class.java) { fixture.runner.addRoute(route) }
         assertThrows(IllegalArgumentException::class.java) { fixture.runner.removeRoute(route) }
