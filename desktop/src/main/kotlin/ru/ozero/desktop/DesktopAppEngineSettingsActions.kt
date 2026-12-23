@@ -26,11 +26,13 @@ import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.routing.RoutingConfigInspector
 
-private fun DesktopAppState.fptnTokenChangeAllowed(): Boolean {
-    val busy = listOf(fptnSnapshot, fptnConnection.snapshot()).any {
+private fun DesktopAppState.fptnSettingsChangeBlocked(): Boolean =
+    desktopBackupRestoring || listOf(fptnSnapshot, fptnConnection.snapshot()).any {
         !canSelectFptnServer(it.state, it.operationPending)
     }
-    val blocked = desktopBackupRestoring || busy
+
+private fun DesktopAppState.fptnTokenChangeAllowed(): Boolean {
+    val blocked = fptnSettingsChangeBlocked()
     if (blocked) fptnImportError = "Дождитесь завершения операции и отключите FPTN перед заменой токена."
     return !blocked
 }
@@ -85,14 +87,18 @@ internal val DesktopAppState.importFptnToken: () -> Unit get() = import@{
 
 internal val DesktopAppState.selectFptnServer: (FptnDesktopServer) -> Unit get() = { server ->
     if (fptnToken?.servers?.contains(server) == true) {
-        val updated = userPreferences.copy(fptnServerId = FptnDesktopServerSelection.serverId(server))
-        runCatching { preferencesStore.save(updated) }
-            .onSuccess {
-                userPreferences = updated
-                selectedFptnServer = server
-                fptnServerPreferenceError = null
-            }
-            .onFailure { fptnServerPreferenceError = "Не удалось сохранить сервер FPTN." }
+        if (fptnSettingsChangeBlocked()) {
+            fptnServerPreferenceError = "Дождитесь завершения операции и отключите FPTN перед сменой сервера."
+        } else {
+            val updated = userPreferences.copy(fptnServerId = FptnDesktopServerSelection.serverId(server))
+            runCatching { preferencesStore.save(updated) }
+                .onSuccess {
+                    userPreferences = updated
+                    selectedFptnServer = server
+                    fptnServerPreferenceError = null
+                }
+                .onFailure { fptnServerPreferenceError = "Не удалось сохранить сервер FPTN." }
+        }
     }
 }
 

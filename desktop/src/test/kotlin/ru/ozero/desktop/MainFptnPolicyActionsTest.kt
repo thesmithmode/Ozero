@@ -6,10 +6,40 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.fptn.FptnDesktopServer
+import ru.ozero.desktop.engines.fptn.FptnDesktopToken
 import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.settings.FptnDesktopServerSelection
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
 internal class MainFptnPolicyActionsTest : MainDesktopActionFixture() {
+    @Test
+    fun `server selection cannot change during startup or backup restoration`() {
+        val first = FptnDesktopServer("First", "first.example", 443, "first-fingerprint", null)
+        val second = FptnDesktopServer("Second", "second.example", 443, "second-fingerprint", null)
+        with(desktop) {
+            fptnToken = FptnDesktopToken(1, "user", "password", listOf(first, second))
+            selectFptnServer(first)
+            val saved = userPreferences
+            val idle = fptnSnapshot
+            fptnSnapshot = idle.copy(state = State.STARTING, operationPending = true)
+            selectFptnServer(second)
+            assertEquals(first, selectedFptnServer)
+            assertEquals(saved, userPreferences)
+            assertFalse(fptnServerPreferenceError.isNullOrBlank())
+            fptnSnapshot = idle
+            desktopBackupRestoring = true
+            selectFptnServer(second)
+            assertEquals(first, selectedFptnServer)
+            assertEquals(saved.fptnServerId, preferencesStore.load().fptnServerId)
+            desktopBackupRestoring = false
+            selectFptnServer(second)
+            assertEquals(second, selectedFptnServer)
+            assertEquals(FptnDesktopServerSelection.serverId(second), preferencesStore.load().fptnServerId)
+            assertNull(fptnServerPreferenceError)
+        }
+    }
+
     @Test
     fun `failed token write preserves the current server and permits a retry`() {
         saveLocalFptnToken()
