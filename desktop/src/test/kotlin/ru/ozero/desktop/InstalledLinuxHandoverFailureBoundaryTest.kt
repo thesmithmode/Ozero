@@ -43,8 +43,8 @@ class InstalledLinuxHandoverFailureBoundaryTest {
             var injected = false
             val probe = object : InstalledLinuxHandoverPorts by base {
                 override fun snapshot(): Set<DesktopVpnRouteOwner>? {
-                    val rollback = "stop-restore" in base.events &&
-                        base.events.count { it == "foreign-stop" } == 2 && base.owner == null
+                    val stoppedTwice = base.events.count { it == "foreign-stop" } == 2
+                    val rollback = "stop-restore" in base.events && stoppedTwice && base.owner == null
                     if (!injected && rollback) {
                         injected = true
                         if (!replacement) return null
@@ -82,6 +82,7 @@ class InstalledLinuxHandoverFailureBoundaryTest {
         assertEquals(3, base.events.count { it == "foreign-start" })
         assertEquals("foreign0", base.owner?.interfaceName)
         assertTrue(base.active)
+        assertFalse(base.current)
     }
 
     @Test
