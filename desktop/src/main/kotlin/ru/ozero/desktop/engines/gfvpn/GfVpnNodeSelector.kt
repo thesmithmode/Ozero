@@ -52,7 +52,18 @@ object GfVpnNodeSelector {
             val code = GfVpnCountries.normalize(selection.removePrefix(COUNTRY_PREFIX))
             nodes.filter { code != null && it.country == code }
         }
-        else -> nodes.filter { it.key == selection }
+        else -> {
+            val selectedKey = canonicalSelection(nodes, selection)
+            nodes.filter { it.key == selectedKey }
+        }
+    }
+
+    /** An old endpoint key previously selected the first WireGuard variant in catalogue order. */
+    internal fun canonicalSelection(nodes: List<GfVpnNode>, selection: String): String {
+        if (selection.isBlank() || selection == AUTO || selection.startsWith(COUNTRY_PREFIX)) return selection
+        return nodes.firstOrNull { it.key == selection }?.key
+            ?: nodes.firstOrNull { it.protocol == GfVpnProtocol.WIREGUARD && it.legacyKey == selection }?.key
+            ?: selection
     }
 
     /** Ranks candidates by measured latency; unreachable nodes are dropped. Probes run in parallel. */

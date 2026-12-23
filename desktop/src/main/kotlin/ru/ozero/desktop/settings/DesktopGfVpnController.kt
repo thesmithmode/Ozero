@@ -4,7 +4,6 @@ import ru.ozero.desktop.engines.gfvpn.GfVpnIpv4Endpoints
 import ru.ozero.desktop.engines.gfvpn.GfVpnLatencyProbe
 import ru.ozero.desktop.engines.gfvpn.GfVpnNode
 import ru.ozero.desktop.engines.gfvpn.GfVpnNodeSelector
-import ru.ozero.desktop.engines.gfvpn.GfVpnProtocol
 import ru.ozero.desktop.engines.gfvpn.GfVpnShareLinks
 import ru.ozero.desktop.engines.gfvpn.GfVpnTcpLatencyProbe
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Catalog
@@ -83,11 +82,7 @@ class DesktopGfVpnController(
             settings
         }
         val start = resolveStart(effective, bundled)
-        val selectedHosts = start.nodes.filter { node ->
-            ipv6Enabled ||
-                node.protocol != GfVpnProtocol.WIREGUARD ||
-                node.localAddresses.any { address -> ':' !in address }
-        }.map(GfVpnNode::host)
+        val selectedHosts = start.nodes.filter { it.supportsAddressFamily(ipv6Enabled) }.map(GfVpnNode::host)
         val addresses = if (ipv6Enabled) resolveDual(selectedHosts) else resolveIpv4(selectedHosts)
         val hosts = addresses.values.flatten().distinct()
         check(hosts.isNotEmpty()) { "Нет доступных адресов серверов gfVPN." }
@@ -100,8 +95,10 @@ class DesktopGfVpnController(
             .let { if (settings.backendSpec.isNotBlank()) it + GfVpnV2Catalog.BACKEND else it }
         // A selected manual link is independent of subscriptions. Group selections and cached
         // keys still need remote candidates when a configured source has not been loaded.
-        return sources.any { source -> settings.cachedLinks.none { it.source == source } } &&
-            GfVpnShareLinks.parseAll(settings.manualLinks).none { it.key == settings.selection }
+        if (sources.none { source -> settings.cachedLinks.none { it.source == source } }) return false
+        val manual = GfVpnShareLinks.parseAll(settings.manualLinks)
+        val selectedKey = GfVpnNodeSelector.canonicalSelection(manual, settings.selection)
+        return manual.none { it.key == selectedKey }
     }
 
     private fun supportedRuntime(): GfVpnV2Runtime =

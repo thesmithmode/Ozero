@@ -69,9 +69,12 @@ class GfVpnV2Engine(
         check(ownedProcess == null && ownedDirectory == null) { "Предыдущий runtime gfVPN ещё не остановлен" }
         checkStartupNotInterrupted()
         val (nodes, selection) = parseConfig(configJson)
-        val eligible = if (ipv4Hosts == null) nodes else nodes.filter { !ipv4Hosts[it.host].isNullOrEmpty() }
+        val selectedKey = GfVpnNodeSelector.canonicalSelection(nodes, selection)
+        val eligible = nodes.filter { node ->
+            node.supportsAddressFamily(ipv6Enabled) && (ipv4Hosts == null || !ipv4Hosts[node.host].isNullOrEmpty())
+        }
         val probe = if (ipv4Hosts == null) latencyProbe else ipv4Probe(ipv4Hosts, latencyProbe)
-        val candidates = GfVpnNodeSelector.candidates(eligible, selection, probe)
+        val candidates = GfVpnNodeSelector.candidates(eligible, selectedKey, probe)
         check(candidates.isNotEmpty()) { "Нет доступных серверов gfVPN для выбранного режима" }
         val attempts = ArrayDeque(candidateAttempts(candidates))
         var lastFailure: Exception? = null
@@ -266,6 +269,7 @@ class GfVpnV2Engine(
         val nodes = (0 until links.length()).mapNotNull { index ->
             (links.opt(index) as? String)?.let { runCatching { GfVpnShareLinks.parse(it) }.getOrNull() }?.let { node ->
                 val country = countries?.optString(node.key)?.let(GfVpnCountries::normalize)
+                    ?: countries?.optString(node.legacyKey)?.let(GfVpnCountries::normalize)
                 if (country == null) node else node.copy(countryCode = country)
             }
         }.distinctBy(GfVpnNode::key)
