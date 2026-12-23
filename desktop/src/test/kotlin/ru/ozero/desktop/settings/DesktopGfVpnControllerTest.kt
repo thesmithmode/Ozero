@@ -97,6 +97,25 @@ class DesktopGfVpnControllerTest {
     }
 
     @Test
+    fun initialSourceCanStartBeforeCacheAndExposesRefreshWithoutOverwritingStore() {
+        val fetched = mutableListOf<String>()
+        val controller = controller(onFetch = { fetched += it })
+        val settings = GfVpnV2Settings(subscriptionUrls = listOf("https://sub.example/a"))
+        controller.save(settings).getOrThrow()
+        assertTrue(controller.hasStartInput(settings, emptyList()))
+        assertTrue(fetched.isEmpty())
+        assertFalse(controller.hasStartInput(GfVpnV2Settings(subscriptionUrls = listOf("invalid")), emptyList()))
+        val plan = controller.prepareStart(settings).getOrThrow()
+        val refreshed = checkNotNull(plan.initialRefresh)
+        assertEquals(listOf("https://sub.example/a"), fetched)
+        assertEquals(listOf("fast.example"), controller.nodes(refreshed.settings).map { it.host })
+        assertEquals(settings, controller.load().getOrThrow())
+        controller.save(refreshed.settings).getOrThrow()
+        assertNull(controller.prepareStart(refreshed.settings).getOrThrow().initialRefresh)
+        assertEquals(1, fetched.size)
+    }
+
+    @Test
     fun removingLastSourcePersistsNoCachedEndpointOrAutoStartPlan() {
         val controller = controller()
         val initial = GfVpnV2Settings(subscriptionUrls = listOf("https://sub.example/a"))

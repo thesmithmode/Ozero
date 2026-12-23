@@ -8,6 +8,9 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import ru.ozero.desktop.engines.gfvpn.GfVpnCachedLink
+import ru.ozero.desktop.engines.gfvpn.GfVpnRefreshResult
+import ru.ozero.desktop.engines.gfvpn.GfVpnV2Catalog
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
@@ -35,6 +38,52 @@ internal class MainEngineSettingsActionsTest : MainDesktopActionFixture() {
                 assertEquals(selected, gfVpnSettings)
             }
             assertEquals(selected, gfVpnController.load().getOrThrow())
+        }
+    }
+
+    @Test
+    fun `valid gfVPN subscription is configured before the first refresh without network requests`() {
+        with(desktop) {
+            gfVpnSettings = GfVpnV2Settings(subscriptionUrls = listOf("https://fixture.example.invalid/sub"))
+            assertTrue(gfVpnNodes.isEmpty())
+            assertTrue(desktopEngineReadiness.gfVpnConfigured)
+            assertEquals(desktopEngineReadiness.gfVpnSupported, desktopEngineAvailable("GFVPN"))
+
+            gfVpnSettings = GfVpnV2Settings(subscriptionUrls = listOf("not-a-url"))
+            assertFalse(desktopEngineReadiness.gfVpnConfigured)
+            gfVpnSettings = GfVpnV2Settings(backendSpec = "https://fixture.example.invalid/backend")
+            assertTrue(desktopEngineReadiness.gfVpnConfigured)
+            gfVpnSettings = GfVpnV2Settings(backendSpec = "http://fixture.example.invalid/backend")
+            assertFalse(desktopEngineReadiness.gfVpnConfigured)
+        }
+    }
+
+    @Test
+    fun `initial start refresh preserves cache for next start and never replaces newer settings`() {
+        with(desktop) {
+            val original = GfVpnV2Settings(subscriptionUrls = listOf("https://fixture.example.invalid/sub"))
+            val fresh = original.copy(
+                cachedLinks = listOf(
+                    GfVpnCachedLink(
+                        "trojan://fixture@node.example:443#Fixture",
+                        GfVpnV2Catalog.SUBSCRIPTION + original.subscriptionUrls.single()
+                    ),
+                ),
+                lastRefreshMs = 10L,
+            )
+            val result = GfVpnRefreshResult(fresh, emptyList())
+            gfVpnSettings = original
+            val ipv6 = userPreferences.ipv6Enabled
+            assertTrue(cacheInitialGfVpnRefresh(original, result, ipv6))
+            assertEquals(fresh, gfVpnController.load().getOrThrow())
+            assertEquals(fresh, gfVpnSettings)
+            assertEquals("node.example", gfVpnNodes.single().host)
+
+            val newer = fresh.copy(manualLinks = "trojan://fixture@new.example:443#New")
+            saveGfVpnSettings(newer)
+            assertFalse(cacheInitialGfVpnRefresh(original, result, ipv6))
+            assertEquals(newer, gfVpnSettings)
+            assertEquals(newer, gfVpnController.load().getOrThrow())
         }
     }
 

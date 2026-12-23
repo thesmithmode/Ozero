@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.fptn.FptnDesktopServer
 import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
 import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
+import ru.ozero.desktop.engines.gfvpn.GfVpnRefreshResult
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.singbox.DesktopPolicyEnginePlan
@@ -285,6 +286,27 @@ internal val DesktopAppState.saveGfVpnSettings: (GfVpnV2Settings) -> Unit get() 
         .onFailure { gfVpnError = "Не удалось сохранить настройки gfVPN." }
 }
 
+/** Publish initial-start cache only when the user has not replaced the settings. */
+internal fun DesktopAppState.cacheInitialGfVpnRefresh(
+    original: GfVpnV2Settings,
+    refresh: GfVpnRefreshResult,
+    ipv6Enabled: Boolean,
+): Boolean {
+    return when {
+        desktopBackupRestoring || gfVpnSettings != original || userPreferences.ipv6Enabled != ipv6Enabled -> false
+        gfVpnController.save(refresh.settings).isFailure -> {
+            gfVpnError = "Не удалось сохранить загруженные серверы gfVPN."
+            false
+        }
+        else -> {
+            gfVpnSettings = refresh.settings
+            gfVpnLatencies = emptyMap()
+            gfVpnError = refresh.errors.takeIf { it.isNotEmpty() }?.joinToString(separator = "; ")
+            true
+        }
+    }
+}
+
 internal val DesktopAppState.refreshGfVpn: () -> Unit get() = refresh@{
     if (desktopBackupRestoring || gfVpnBusy) return@refresh
     val current = gfVpnSettings
@@ -383,7 +405,7 @@ internal val DesktopAppState.desktopEngineReadiness get() = DesktopEngineReadine
     fptnConfigured = fptnToken != null && selectedFptnServer != null,
     urNetworkSupported = UrnetworkDesktopHostAdapter.isSupportedPlatform(),
     gfVpnSupported = gfVpnController.supported,
-    gfVpnConfigured = gfVpnNodes.isNotEmpty(),
+    gfVpnConfigured = gfVpnController.hasStartInput(gfVpnSettings, gfVpnNodes),
 )
 
 internal val DesktopAppState.desktopEngineAvailable: (String) -> Boolean get() = desktopEngineReadiness::isAvailable

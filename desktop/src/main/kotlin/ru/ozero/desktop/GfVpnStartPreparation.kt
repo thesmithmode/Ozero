@@ -2,6 +2,7 @@ package ru.ozero.desktop
 
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
+import javax.swing.SwingUtilities
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopGfVpnController
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
@@ -42,6 +43,14 @@ internal fun DesktopAppState.startGfVpnEngine(
         attempt = attempt,
         prepare = { gfVpnController.prepareStart(settings, ipv6Enabled) },
         start = { plan ->
+            // Initial subscription loading is already authorized by the chosen
+            // engine start. Persist usable results for the next connection on
+            // the same guarded EDT path as an ordinary user refresh.
+            plan.initialRefresh?.let { initial ->
+                SwingUtilities.invokeLater {
+                    if (!attempt.isCancelled) cacheInitialGfVpnRefresh(settings, initial, ipv6Enabled)
+                }
+            }
             runCatching { plan.engine }.fold(
                 onSuccess = { engine ->
                     connectPolicyProxyEngine(

@@ -6,15 +6,17 @@ WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/desktop.yml"
 
 
 class DebianParallelContract(unittest.TestCase):
-    def test_fast_compression_is_limited_to_pc_and_pull_request_validation(self):
+    def test_fast_compression_is_limited_to_pc_dot_and_pull_request_validation(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         build = workflow.split("\n  linux-deb-build:\n", 1)[1].split("\n  linux-deb:", 1)[0]
         step = build.split("      - name: Repack Linux package with root-owned network helper\n", 1)[1]
         step = step.split("      - name:", 1)[0]
-        self.assertIn("inputs.desktop-ref == ''", step)
-        self.assertIn("github.event_name == 'pull_request'", step)
-        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/PC'", step)
-        self.assertIn("&& '1' || '0'", step)
+        self.assertIn(
+            "OZERO_DEB_FAST_COMPRESSION: ${{ inputs.desktop-ref == '' && "
+            "(github.event_name == 'pull_request' || (github.event_name == 'push' && "
+            "(github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot'))) && '1' || '0' }}",
+            step,
+        )
         self.assertIn("run: bash desktop/scripts/package/repack-linux-deb.sh", step)
         self.assertEqual(1, workflow.count("OZERO_DEB_FAST_COMPRESSION:"))
 
