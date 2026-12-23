@@ -20,7 +20,7 @@ internal suspend fun refreshDesktopSubscriptionBatch(
 ): List<DesktopSubscriptionGroup> = coroutineScope {
     val ordered = groups.sortedBy(DesktopSubscriptionGroup::userOrder)
     val lanes = ordered.withIndex().groupBy { (_, group) ->
-        group.url.toHttpUrlOrNull()?.takeIf { it.isHttps && !group.allowInsecureTls }?.host
+        group.url.toHttpUrlOrNull()?.takeIf { it.isHttps && !group.allowInsecureTls }?.host?.removeSuffix(".")
     }
     if (null in lanes) {
         // Preserve the serial path for legacy sources: only verified HTTPS batches get parallelism.

@@ -52,7 +52,7 @@ class DesktopSubscriptionRefreshBatchTest {
         withTimeout(5_000) {
             val sources = listOf(
                 group("a1", 0, url = "https://SAME.example/one"),
-                group("a2", 1, url = "https://same.example:8443/two"),
+                group("a2", 1, url = "https://same.example.:8443/two"),
                 group("b", 2), group("c", 3), group("d", 4),
             )
             val entered = Channel<String>(Channel.UNLIMITED)
