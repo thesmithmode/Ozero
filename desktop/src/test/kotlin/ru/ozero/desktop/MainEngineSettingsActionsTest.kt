@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -21,6 +22,8 @@ import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.settings.DesktopGfVpnStartFailure
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 import ru.ozero.shared.routingui.RoutingGroupAction
 
@@ -243,6 +246,60 @@ internal class MainEngineSettingsActionsTest : MainDesktopActionFixture() {
                 assertNull(gfVpnAutoRefreshError)
                 assertFalse(gfVpnSettings.lastRefreshIncomplete)
                 assertEquals(gfVpnSettings, gfVpnController.load().getOrThrow())
+            }
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `failed first source load is saved for background retry even when the primary or secondary VPN cannot start`(
+        primary: Boolean,
+    ) {
+        val requests = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/sub") { exchange ->
+                requests.incrementAndGet()
+                try {
+                    exchange.sendResponseHeaders(503, -1)
+                } finally {
+                    exchange.close()
+                }
+            }
+            start()
+        }
+        try {
+            with(desktop) {
+                val original = GfVpnV2Settings(
+                    subscriptionUrls = listOf("http://127.0.0.1:${server.address.port}/sub"),
+                )
+                if (!gfVpnController.supported) {
+                    assertTrue(gfVpnController.prepareStart(original).isFailure)
+                    assertEquals(0, requests.get())
+                    return
+                }
+                SwingUtilities.invokeAndWait {
+                    onboarding = false
+                    saveGfVpnSettings(original)
+                }
+                if (primary) {
+                    val outcome = startGfVpnEngine(false).get(10, TimeUnit.SECONDS)
+                    assertTrue(outcome is DesktopEngineStartOutcome.Failed)
+                } else {
+                    val target = configuredProxyTargetFactories(
+                        setOf(GFVPN_ENGINE_ID), emptySet(), userPreferences.ipv6Enabled,
+                    ).single()
+                    assertThrows(DesktopGfVpnStartFailure::class.java) { target.create() }
+                }
+                awaitUi { gfVpnSettings.lastRefreshIncomplete }
+                assertEquals(1, requests.get())
+                assertTrue(gfVpnNodes.isEmpty())
+                assertNull(policyRuntime.currentPolicySession)
+                assertEquals(gfVpnSettings, gfVpnController.load().getOrThrow())
+                val retryAt = gfVpnSettings.lastRefreshMs + 15L * 60 * 1_000
+                assertFalse(gfVpnAutomaticRefreshDue(gfVpnSettings, retryAt - 1, 0))
+                assertTrue(gfVpnAutomaticRefreshDue(gfVpnSettings, retryAt, 0))
             }
         } finally {
             server.stop(0)

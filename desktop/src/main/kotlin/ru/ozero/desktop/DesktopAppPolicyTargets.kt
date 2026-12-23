@@ -4,6 +4,7 @@ import java.util.concurrent.CompletableFuture
 import javax.swing.SwingUtilities
 import ru.ozero.desktop.engines.gfvpn.GfVpnRefreshResult
 import ru.ozero.desktop.settings.DesktopGfVpnStartPlan
+import ru.ozero.desktop.settings.DesktopGfVpnStartFailure
 import ru.ozero.desktop.engines.byedpi.BundledByeDpiRuntime
 import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
@@ -40,7 +41,12 @@ internal fun gfVpnPolicyTargetFactory(
     prepare: () -> DesktopGfVpnStartPlan,
     publishRefresh: (GfVpnRefreshResult) -> Unit = {},
 ): PolicyTunTargetFactory = PolicyTunTargetFactory(GFVPN_ENGINE_ID) {
-    val plan = prepare()
+    val plan = try {
+        prepare()
+    } catch (failure: DesktopGfVpnStartFailure) {
+        publishRefresh(failure.initialRefresh)
+        throw failure
+    }
     plan.initialRefresh?.let(publishRefresh)
     PolicyTunTargetProxy.start(plan.engine, plan.configJson, plan.upstreamHosts, GFVPN_ENGINE_ID)
 }

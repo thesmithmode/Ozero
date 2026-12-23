@@ -7,6 +7,7 @@ import java.nio.file.Path
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -113,6 +114,23 @@ class DesktopGfVpnControllerTest {
         controller.save(refreshed.settings).getOrThrow()
         assertNull(controller.prepareStart(refreshed.settings).getOrThrow().initialRefresh)
         assertEquals(1, fetched.size)
+    }
+
+    @Test
+    fun failedInitialSourcePreservesRetryMetadataWithoutWritingOnTheWorker() {
+        val controller = controller(subscription = null)
+        val settings = GfVpnV2Settings(subscriptionUrls = listOf("https://sub.example/a"))
+        controller.save(settings).getOrThrow()
+        val failure = assertInstanceOf(
+            DesktopGfVpnStartFailure::class.java,
+            controller.prepareStart(settings).exceptionOrNull(),
+        )
+        assertEquals("Не удалось загрузить серверы gfVPN. Проверьте подписку и сеть.", failure.message)
+        assertEquals(7L, failure.initialRefresh.settings.lastRefreshMs)
+        assertTrue(failure.initialRefresh.settings.lastRefreshIncomplete)
+        assertTrue(failure.initialRefresh.settings.cachedLinks.isEmpty())
+        assertEquals(1, failure.initialRefresh.errors.size)
+        assertEquals(settings, controller.load().getOrThrow())
     }
 
     @Test

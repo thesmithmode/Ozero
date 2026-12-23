@@ -1,5 +1,6 @@
 package ru.ozero.desktop.settings
 
+import java.util.concurrent.CancellationException
 import ru.ozero.desktop.engines.gfvpn.GfVpnRefreshResult
 import ru.ozero.desktop.engines.gfvpn.GfVpnIpv4Endpoints
 import ru.ozero.desktop.engines.gfvpn.GfVpnLatencyProbe
@@ -22,6 +23,12 @@ class DesktopGfVpnStartPlan(
 ) {
     val engine: StagedGfVpnV2Engine by lazy(createEngine)
 }
+
+/** The attempted refresh remains useful even when no admissible VPN start plan could be built. */
+internal class DesktopGfVpnStartFailure(
+    val initialRefresh: GfVpnRefreshResult,
+    cause: Exception,
+) : IllegalStateException(cause.message ?: DesktopGfVpnController.MISSING_NODES_MESSAGE, cause)
 
 /** Non-UI logic behind the gfVPN settings screen: persistence, refresh, latency and start planning. */
 class DesktopGfVpnController(
@@ -88,12 +95,25 @@ class DesktopGfVpnController(
             null
         }
         val effective = initialRefresh?.settings ?: settings
-        val start = resolveStart(effective, bundled)
-        val selectedHosts = start.nodes.filter { it.supportsAddressFamily(ipv6Enabled) }.map(GfVpnNode::host)
-        val addresses = if (ipv6Enabled) resolveDual(selectedHosts) else resolveIpv4(selectedHosts)
-        val hosts = addresses.values.flatten().distinct()
-        check(hosts.isNotEmpty()) { "Нет доступных адресов серверов gfVPN." }
-        DesktopGfVpnStartPlan({ bundled.createEngine(addresses, ipv6Enabled) }, start.config, hosts, initialRefresh)
+        try {
+            if (initialRefresh?.errors?.isNotEmpty() == true && catalog.nodes(effective).isEmpty()) {
+                error("Не удалось загрузить серверы gfVPN. Проверьте подписку и сеть.")
+            }
+            val start = resolveStart(effective, bundled)
+            val selectedHosts = start.nodes.filter { it.supportsAddressFamily(ipv6Enabled) }.map(GfVpnNode::host)
+            val addresses = if (ipv6Enabled) resolveDual(selectedHosts) else resolveIpv4(selectedHosts)
+            val hosts = addresses.values.flatten().distinct()
+            check(hosts.isNotEmpty()) { "Нет доступных адресов серверов gfVPN." }
+            DesktopGfVpnStartPlan({ bundled.createEngine(addresses, ipv6Enabled) }, start.config, hosts, initialRefresh)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw interrupted
+        } catch (failure: Exception) {
+            if (initialRefresh == null) throw failure
+            throw DesktopGfVpnStartFailure(initialRefresh, failure)
+        }
     }
 
     private fun supportedRuntime(): GfVpnV2Runtime =

@@ -5,6 +5,8 @@ import java.util.concurrent.CompletableFuture
 import javax.swing.SwingUtilities
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopGfVpnController
+import ru.ozero.desktop.settings.DesktopGfVpnStartFailure
+import ru.ozero.desktop.engines.gfvpn.GfVpnRefreshResult
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 
@@ -39,6 +41,11 @@ internal fun DesktopAppState.startGfVpnEngine(
     val ipv6Enabled = userPreferences.ipv6Enabled
     val bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN
     val attempt = cancellation ?: DesktopEngineSwitch.Cancellation(DesktopEngineOption.GFVPN.name)
+    val publishRefresh: (GfVpnRefreshResult) -> Unit = { initial ->
+        SwingUtilities.invokeLater {
+            if (!attempt.isCancelled) cacheInitialGfVpnRefresh(settings, initial, ipv6Enabled)
+        }
+    }
     return prepareGfVpnStart(
         attempt = attempt,
         prepare = { gfVpnController.prepareStart(settings, ipv6Enabled) },
@@ -46,11 +53,7 @@ internal fun DesktopAppState.startGfVpnEngine(
             // Initial subscription loading is already authorized by the chosen
             // engine start. Persist usable results for the next connection on
             // the same guarded EDT path as an ordinary user refresh.
-            plan.initialRefresh?.let { initial ->
-                SwingUtilities.invokeLater {
-                    if (!attempt.isCancelled) cacheInitialGfVpnRefresh(settings, initial, ipv6Enabled)
-                }
-            }
+            plan.initialRefresh?.let(publishRefresh)
             runCatching { plan.engine }.fold(
                 onSuccess = { engine ->
                     connectPolicyProxyEngine(
@@ -66,6 +69,11 @@ internal fun DesktopAppState.startGfVpnEngine(
                 onFailure = { failedBeforeStart("Не удалось подготовить runtime gfVPN.") },
             )
         },
-        failure = { failedBeforeStart(it.message ?: DesktopGfVpnController.MISSING_NODES_MESSAGE) },
+        failure = { failure ->
+            // A failed first load has already been requested by the user. Record its attempt
+            // and retained cache so the background scheduler can retry without another click.
+            (failure as? DesktopGfVpnStartFailure)?.initialRefresh?.let(publishRefresh)
+            failedBeforeStart(failure.message ?: DesktopGfVpnController.MISSING_NODES_MESSAGE)
+        },
     )
 }
