@@ -186,6 +186,35 @@ def has_warp_peer_handshake(interface_name):
     return False
 
 
+def egress_handshake_peer(profile, egress_only):
+    # validate_warp_request normalizes absent and explicit zero to this exact value.
+    # Don't alter configured persistent intervals or initiate traffic on a full-tunnel lease here.
+    if not egress_only or "PersistentKeepalive = 0" not in profile.splitlines():
+        return None
+    for line in profile.splitlines():
+        if line.startswith("PublicKey = "):
+            peer = line.removeprefix("PublicKey = ")
+            if valid_wg_key(peer):
+                return peer
+    raise HelperError("The WARP handshake peer is invalid")
+
+
+def set_egress_handshake_interval(interface_name, peer, seconds):
+    # addconf updates this field on the existing peer without replacing it or resetting its handshake.
+    # Keep the public identifier off the process command line and never surface config/tool output.
+    fragment = "[Peer]\nPublicKey = " + peer + "\nPersistentKeepalive = " + str(seconds) + "\n"
+    try:
+        result = subprocess.run(
+            [AWG_PATH, "addconf", interface_name, "/dev/stdin"],
+            input=fragment.encode("ascii"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=IP_TIMEOUT_SECONDS, check=False, close_fds=True, env=SAFE_ENVIRONMENT, shell=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise HelperError("Could not configure the WARP startup keepalive") from None
+    if result.returncode:
+        raise HelperError("Could not configure the WARP startup keepalive")
+
+
 def verify_warp_handshake(interface_name, process, cancel_event=None):
     deadline = time.monotonic() + AWG_HANDSHAKE_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
@@ -296,7 +325,14 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
             state["dnsApplied"] = True
             write_state(state)
             apply_warp_dns(interface_name, state["dnsServers"], state["dnsBackend"], state["linkIndex"], state["uuid"])
+        # A bridge has no user traffic before the policy TUN is created. An idle peer with
+        # keepalive disabled would otherwise never initiate the handshake this check waits for.
+        handshake_peer = egress_handshake_peer(request["profile"], plan["egressOnly"])
+        if handshake_peer is not None:
+            set_egress_handshake_interval(interface_name, handshake_peer, 25)
         verify_warp_handshake(interface_name, process, cancel_event)
+        if handshake_peer is not None:
+            set_egress_handshake_interval(interface_name, handshake_peer, 0)
         check_cancelled()
         state["phase"] = "active"
         write_state(state)

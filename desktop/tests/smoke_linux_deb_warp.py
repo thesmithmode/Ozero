@@ -247,6 +247,22 @@ def exercise(uid, helper):
             require(handshake(peer, helper.AWG_PATH, PEER, public) == 0, "Wrong peer key established a session")
             assert_clean(client, lease, helper, baseline, shim, dns_state)
             print("WARP wrong-key timeout and rollback passed", flush=True)
+
+            # Use a new lease and a real peer. With no external client traffic and no explicit
+            # keepalive the bridge must establish a handshake, yet leave the saved interval off.
+            bridge = request(helper, private, peer_public)
+            bridge.update(egressOnly=True, tunnelRoutes=[])
+            bridge["profile"] = bridge["profile"].replace("PersistentKeepalive = 1\n", "")
+            bridge_lease = str(uuid.uuid4())
+            active = broker.request("start", bridge_lease, bridge, timeout=100)
+            require_ready(active)
+            require(handshake(client, helper.AWG_PATH, CLIENT, peer_public) > 0, "Idle egress-only peer had no handshake")
+            keepalive = command(*netns(client), helper.AWG_PATH, "show", CLIENT, "persistent-keepalive").split()
+            require(len(keepalive) == 2 and keepalive[0] == peer_public and keepalive[1] in {"off", "0"},
+                    "WARP startup changed the saved keepalive interval")
+            deb.stop_lease_twice(broker, bridge_lease)
+            assert_clean(client, bridge_lease, helper, baseline, shim, dns_state)
+            print("Idle egress-only WARP handshake, restored keepalive and cleanup passed", flush=True)
             for attempt in range(2):
                 lease = str(uuid.uuid4())
                 offset = len(deb.read_dns_calls(calls))
