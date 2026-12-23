@@ -281,6 +281,50 @@ class DesktopSubscriptionClientEdgeMatrixTest {
         assertEquals(21, calls)
     }
 
+    @Test
+    fun `missing or invalid redirect locations fail without another request`() {
+        for (location in listOf(null, "ftp://private.example/secret", "https://[invalid/secret")) {
+            var calls = 0
+            val body = TrackingBody()
+            val secure = fakeClient { request ->
+                calls++
+                val headers = location?.let { mapOf("Location" to it) } ?: emptyMap()
+                response(request, body, headers).newBuilder().code(302).build()
+            }
+            val failure = assertThrows(DesktopSubscriptionRefreshException::class.java) {
+                DesktopSubscriptionClient(secureClient = secure).refresh(group())
+            }
+            assertEquals("http", failure.errorCode)
+            assertEquals(1, calls)
+            assertTrue(body.closed)
+            assertFalse(failure.message.orEmpty().contains("private.example"))
+            assertFalse(failure.message.orEmpty().contains("secret"))
+        }
+    }
+
+    @Test
+    fun `certificate failure after an insecure initial request remains a TLS error`() {
+        val calls = mutableListOf<String>()
+        val body = TrackingBody()
+        val insecure = fakeClient { request ->
+            calls += "insecure"
+            response(request, body, mapOf("Location" to "https://private.example/secret"))
+                .newBuilder().code(302).build()
+        }
+        val secure = fakeClient {
+            calls += "secure"
+            throw javax.net.ssl.SSLPeerUnverifiedException("Certificate rejected")
+        }
+        val failure = assertThrows(DesktopSubscriptionRefreshException::class.java) {
+            DesktopSubscriptionClient(secureClient = secure, insecureClient = insecure)
+                .refresh(group().copy(allowInsecureTls = true))
+        }
+        assertEquals("tls_certificate", failure.errorCode)
+        assertEquals(listOf("insecure", "secure"), calls)
+        assertTrue(body.closed)
+        assertFalse(failure.message.orEmpty().contains("private.example"))
+    }
+
     private class TrackingBody : ResponseBody() {
         var closed = false
         private val tracked = object : ForwardingSource(Buffer()) {

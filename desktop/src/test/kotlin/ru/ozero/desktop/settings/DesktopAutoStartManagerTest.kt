@@ -12,6 +12,94 @@ import org.junit.jupiter.api.Test
 
 class DesktopAutoStartManagerTest {
     @Test
+    fun `registration cannot match without an executable launcher`() = withLauncher { root, _ ->
+        val registry = RecordingWindowsRunRegistry()
+        registry.values["Ozero VPN"] = "\"C:\\old\\Ozero.exe\""
+        val windows = DesktopAutoStartManager("Windows", { null }, windowsRunRegistry = registry)
+        val linux = DesktopAutoStartManager("Linux", { root }, { root })
+        val unsupported = DesktopAutoStartManager("Other", { root })
+
+        assertFalse(windows.isRegisteredForCurrentLauncher())
+        assertFalse(linux.isRegisteredForCurrentLauncher())
+        assertFalse(unsupported.isRegisteredForCurrentLauncher())
+        assertThrows(java.io.IOException::class.java) { windows.enable() }
+        assertEquals(0, registry.writes)
+    }
+
+    @Test
+    fun `Windows replaces only absolute unmodified Ozero commands`() = withLauncher { _, launcher ->
+        val registry = RecordingWindowsRunRegistry()
+        val manager = DesktopAutoStartManager("Windows", { launcher }, windowsRunRegistry = registry)
+        for (old in listOf("\"C:\\old\\Ozero.exe\"", "\"\\\\server\\share\\Ozero.exe\"")) {
+            registry.values["Ozero VPN"] = old
+            assertFalse(manager.isRegisteredForCurrentLauncher())
+            manager.enable()
+            assertEquals("\"$launcher\"", registry.values["Ozero VPN"])
+            assertTrue(manager.isRegisteredForCurrentLauncher())
+        }
+        val writes = registry.writes
+        for (custom in listOf(
+            "\"C:\\old\\Other.exe\"",
+            "\"Ozero.exe\"",
+            "\"C:\\old\\Ozero.exe\" --option",
+            "\"C:\\old\\Ozero.exe\" \"C:\\other\\Ozero.exe\"",
+            "C:\\old\\Ozero.exe",
+        )) {
+            registry.values["Ozero VPN"] = custom
+            assertFalse(manager.isRegisteredForCurrentLauncher())
+            manager.enable()
+            assertEquals(custom, registry.values["Ozero VPN"])
+        }
+        assertEquals(writes, registry.writes)
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.LINUX)
+    fun `XDG launch restrictions are repaired while comments and other sections are ignored`() =
+        withLauncher { root, launcher ->
+            val manager = DesktopAutoStartManager("Linux", { launcher }, { root })
+            manager.enable()
+            val entry = root.resolve("autostart/ozero.desktop")
+            val original = Files.readString(entry)
+            for (restriction in listOf(
+                "Type=Link",
+                "Hidden=true",
+                "X-GNOME-Autostart-enabled=false",
+                "DBusActivatable=true",
+                "OnlyShowIn=Other;",
+                "NotShowIn=Other;",
+                "TryExec=/missing",
+            )) {
+                val restricted = original.replace(Regex("(?m)^${restriction.substringBefore('=')}=.*$"), "")
+                Files.writeString(entry, restricted + "$restriction\n")
+                assertFalse(manager.isRegisteredForCurrentLauncher())
+                manager.enable()
+                assertEquals(original, Files.readString(entry))
+            }
+            val comments = original + "# Exec=ignored\n[Desktop Action More]\nExec=ignored\n"
+            Files.writeString(entry, comments)
+            assertTrue(manager.isRegisteredForCurrentLauncher())
+            manager.enable()
+            assertEquals(comments, Files.readString(entry))
+        }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.LINUX)
+    fun `ambiguous or malformed XDG entries are preserved`() = withLauncher { root, launcher ->
+        val manager = DesktopAutoStartManager("Linux", { launcher }, { root })
+        manager.enable()
+        val entry = root.resolve("autostart/ozero.desktop")
+        val original = Files.readString(entry)
+        for (suffix in listOf("Exec=/other/Ozero\n", "invalid line\n", "=missing-key\n")) {
+            val malformed = original + suffix
+            Files.writeString(entry, malformed)
+            assertFalse(manager.isRegisteredForCurrentLauncher())
+            manager.enable()
+            assertEquals(malformed, Files.readString(entry))
+        }
+    }
+
+    @Test
     @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.LINUX)
     fun `Linux enable repairs moved and disabled managed entries and leaves matching entries untouched`() =
         withLauncher { root, launcher ->
