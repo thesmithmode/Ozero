@@ -1,8 +1,16 @@
 package ru.ozero.desktop.settings
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class DesktopSubscriptionRefreshBatchTest {
@@ -37,6 +45,87 @@ class DesktopSubscriptionRefreshBatchTest {
         assertEquals("timeout", result.last().lastRefreshErrorCode)
         assertEquals(1234L, result.last().lastAttemptAt)
         assertEquals(listOf(profile("previous-profile")), result.last().profiles)
+    }
+
+    @Test
+    fun `slow providers do not block requests to independent hosts or reorder results`() = runBlocking {
+        withTimeout(5_000) {
+            val sources = listOf(
+                group("a1", 0, url = "https://SAME.example/one"),
+                group("a2", 1, url = "https://same.example:8443/two"),
+                group("b", 2), group("c", 3), group("d", 4),
+            )
+            val entered = Channel<String>(Channel.UNLIMITED)
+            val gates = sources.associate { it.id to CompletableDeferred<Unit>() }
+            val result = async {
+                refreshDesktopSubscriptionBatch(sources.reversed(), 123L) { item, now ->
+                    entered.send(item.id)
+                    gates.getValue(item.id).await()
+                    item.copy(lastUpdated = now)
+                }
+            }
+            val initial = List(3) { entered.receive() }.toSet()
+            assertEquals(setOf("a1", "b", "c"), initial)
+            yield()
+            assertTrue(entered.tryReceive().isFailure)
+            gates.getValue("c").complete(Unit)
+            assertEquals("d", entered.receive())
+            gates.getValue("a1").complete(Unit)
+            assertEquals("a2", entered.receive())
+            gates.values.forEach { it.complete(Unit) }
+            assertEquals(sources.map { it.copy(lastUpdated = 123L) }, result.await())
+        }
+    }
+
+    @Test
+    fun `legacy or invalid sources do not opt the batch into parallel requests`() = runBlocking {
+        val legacySources = listOf(
+            group("legacy", 1, url = "http://legacy.example/sub"),
+            group("legacy", 1, url = "not a URL"),
+            group("legacy", 1).copy(allowInsecureTls = true),
+        )
+        for (legacy in legacySources) {
+            withTimeout(5_000) {
+                val entered = Channel<String>(Channel.UNLIMITED)
+                val next = CompletableDeferred<Unit>()
+                val sources = listOf(group("first", 0), legacy, group("last", 2))
+                val result = async {
+                    refreshDesktopSubscriptionBatch(sources, 7L) { item, _ ->
+                        entered.send(item.id)
+                        if (item.id == "first") next.await()
+                        item
+                    }
+                }
+                assertEquals("first", entered.receive())
+                yield()
+                assertTrue(entered.tryReceive().isFailure)
+                next.complete(Unit)
+                assertEquals(sources, result.await())
+                assertEquals(listOf("legacy", "last"), List(2) { entered.receive() })
+            }
+        }
+    }
+
+    @Test
+    fun `cancelling a batch releases active providers without starting queued work`() = runBlocking {
+        withTimeout(5_000) {
+            val entered = Channel<String>(Channel.UNLIMITED)
+            val stopped = mutableSetOf<String>()
+            val request = async {
+                refreshDesktopSubscriptionBatch((1..5).map { group("h$it", it) }, 1L) { item, _ ->
+                    entered.send(item.id)
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        stopped += item.id
+                    }
+                }
+            }
+            val active = List(3) { entered.receive() }.toSet()
+            request.cancelAndJoin()
+            assertEquals(active, stopped)
+            assertTrue(entered.tryReceive().isFailure)
+        }
     }
 
     @Test

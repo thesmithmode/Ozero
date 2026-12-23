@@ -23,7 +23,7 @@ internal class MainProfileFileImportTest : MainOrchestrationFixture() {
         app(SettingsDestination.Singbox) { fixture ->
             fixture.singboxProfileFile = file
             click("Импортировать JSON-профиль")
-            onNodeWithText("Импортированный профиль").assertExists()
+            awaitMessage("Импортированный профиль")
             fixture.singboxProfileFile = null
             click("Выбрать другой JSON-профиль")
             onNodeWithText("node0.example").assertExists()
@@ -58,16 +58,16 @@ internal class MainProfileFileImportTest : MainOrchestrationFixture() {
             val invalid = home.resolve("invalid.json").toFile()
             fixture.singboxProfileFile = invalid
             click("Выбрать другой JSON-профиль")
-            onNodeWithText("Не удалось прочитать JSON-файл профиля.").assertExists()
+            awaitMessage("Не удалось прочитать JSON-файл профиля.")
             onNodeWithText("Сервер из подписки").assertExists()
             invalid.writeText("")
             click("Выбрать другой JSON-профиль")
-            onNodeWithText("The sing-box JSON profile is empty.").assertExists()
+            awaitMessage("The sing-box JSON profile is empty.")
             onNodeWithText("Выбор сохранён").assertIsNotEnabled()
             assertEquals(initial, prefs.load())
             invalid.writeText(selected.profileJson.replace("node0.example", "manual.example"))
             click("Выбрать другой JSON-профиль")
-            onNodeWithText("manual.example").assertExists()
+            awaitMessage("manual.example")
             onNodeWithText("The sing-box JSON profile is empty.").assertDoesNotExist()
             assertEquals(initial, prefs.load())
         }

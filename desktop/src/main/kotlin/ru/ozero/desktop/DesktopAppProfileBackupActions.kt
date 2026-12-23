@@ -8,13 +8,11 @@ import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
 import java.util.Arrays
 import javax.swing.SwingUtilities
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -110,13 +108,7 @@ internal fun DesktopAppState.startWarpProfileImport(
     val originalSelection = selectedWarpProfileId
     warpProfileError = null
     warpProfileImportJob = coroutineScope.launch(Dispatchers.Main) {
-        val result = try {
-            Result.success(runInterruptible(Dispatchers.IO) { read(selectedFile) })
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            Result.failure(failure)
-        }
+        val result = readDesktopProfileFile(selectedFile, read)
         if (!warpCatalogEditAllowed(WARP_IMPORT_BUSY)) return@launch
         if (warpProfiles !== originalCatalog || selectedWarpProfileId != originalSelection) return@launch
         result.fold(
@@ -401,6 +393,14 @@ internal val DesktopAppState.importDesktopBackup get() = {
 private fun DesktopAppState.canStartBackupImport(): Boolean {
     if (warpProfileImportJob?.isActive == true) {
         desktopBackupMessage = "Дождитесь завершения импорта WARP перед восстановлением."
+        return false
+    }
+    if (fptnTokenImportJob?.isActive == true) {
+        desktopBackupMessage = "Дождитесь завершения импорта FPTN перед восстановлением."
+        return false
+    }
+    if (singboxProfileImportJob?.isActive == true) {
+        desktopBackupMessage = "Дождитесь завершения импорта sing-box перед восстановлением."
         return false
     }
     if (!backupImportBlocked) return true

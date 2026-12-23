@@ -220,6 +220,8 @@ internal class DesktopAppState(
     }
     val warpAutoConfig = run { DesktopWarpAutoConfig() }
     val warpFirstConnect = run { DesktopWarpFirstConnect(warpAutoConfig) }
+    var fptnTokenImportJob: Job? = null
+    var singboxProfileImportJob: Job? = null
     var warpProfileImportJob: Job? = null
     var warpRegistrationInProgress by run { mutableStateOf(false) }
     var warpRegistrationProgress by run { mutableStateOf<String?>(null) }

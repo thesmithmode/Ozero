@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import androidx.compose.foundation.layout.size
+import java.io.File
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -374,19 +375,35 @@ internal val DesktopAppState.cancelWarpProfileGeneration: () -> Unit get() = {
     warpRegistrationJob?.cancel()
 }
 
-internal val DesktopAppState.importSingboxProfile: () -> Unit get() = pick@{
-    if (singboxProfileChangeBlocked()) return@pick
-    val selectedFile = ui.chooseSingboxProfileFile()
-    if (selectedFile != null && !singboxProfileChangeBlocked()) {
-        singboxImportError = null
-        profileSaveError = null
-        try {
-            profile = SingboxDesktopProfile.read(selectedFile.toPath())
-        } catch (failure: IllegalArgumentException) {
-            singboxImportError = failure.message ?: "Профиль sing-box не поддерживается."
-        } catch (failure: Exception) {
-            DesktopApplicationExceptionLogging.recordCaught("Desktop", "Read sing-box profile", failure)
-            singboxImportError = "Не удалось прочитать JSON-файл профиля."
-        }
+internal val DesktopAppState.importSingboxProfile: () -> Unit get() = { startSingboxProfileImport() }
+
+internal fun DesktopAppState.startSingboxProfileImport(
+    read: (File) -> SingboxDesktopProfile = { SingboxDesktopProfile.read(it.toPath()) },
+) {
+    if (singboxProfileImportJob?.isActive == true || singboxProfileChangeBlocked()) return
+    val file = ui.chooseSingboxProfileFile() ?: return
+    if (singboxProfileImportJob?.isActive == true || singboxProfileChangeBlocked()) return
+    val originalProfile = profile
+    val originalSelection = userPreferences.selectedServerId
+    val originalEngine = userPreferences.lastEngineId
+    singboxImportError = null
+    profileSaveError = null
+    singboxProfileImportJob = coroutineScope.launch(Dispatchers.Main) {
+        val result = readDesktopProfileFile(file, read)
+        // The rest of the application stays interactive while the selected file is read.
+        if (profile !== originalProfile || userPreferences.selectedServerId != originalSelection ||
+            userPreferences.lastEngineId != originalEngine || singboxProfileChangeBlocked()
+        ) return@launch
+        result.fold(
+            onSuccess = { profile = it },
+            onFailure = { failure ->
+                if (failure is IllegalArgumentException) {
+                    singboxImportError = failure.message ?: "Профиль sing-box не поддерживается."
+                } else {
+                    DesktopApplicationExceptionLogging.recordCaught("Desktop", "Read sing-box profile", failure)
+                    singboxImportError = "Не удалось прочитать JSON-файл профиля."
+                }
+            },
+        )
     }
 }

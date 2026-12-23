@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import androidx.compose.foundation.layout.size
+import java.io.File
 import java.util.concurrent.CompletableFuture
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.Dispatchers
@@ -67,22 +68,33 @@ internal fun DesktopAppState.saveFptnTokenText(raw: String): Boolean {
     return fptnImportError == null
 }
 
-internal val DesktopAppState.importFptnToken: () -> Unit get() = import@{
-    if (!fptnTokenChangeAllowed()) return@import
-    val file = ui.chooseFptnTokenFile()
-    if (file != null) {
-        if (!fptnTokenChangeAllowed()) return@import
-        try {
-            require(file.length() <= MAX_FPTN_TOKEN_BYTES) { "Файл токена слишком большой." }
-            val raw = file.inputStream().use { input ->
-                val bytes = input.readNBytes((MAX_FPTN_TOKEN_BYTES + 1).toInt())
-                require(bytes.size <= MAX_FPTN_TOKEN_BYTES) { "Файл токена слишком большой." }
-                String(bytes, Charsets.UTF_8)
-            }
-            saveFptnTokenText(raw)
-        } catch (failure: Exception) {
-            fptnImportError = failure.message ?: "Не удалось импортировать токен FPTN."
-        }
+internal val DesktopAppState.importFptnToken: () -> Unit get() = { startFptnTokenImport() }
+
+private fun readFptnTokenFile(file: File): String {
+    require(file.length() <= MAX_FPTN_TOKEN_BYTES) { "Файл токена слишком большой." }
+    return file.inputStream().use { input ->
+        val bytes = input.readNBytes((MAX_FPTN_TOKEN_BYTES + 1).toInt())
+        require(bytes.size <= MAX_FPTN_TOKEN_BYTES) { "Файл токена слишком большой." }
+        String(bytes, Charsets.UTF_8)
+    }
+}
+
+internal fun DesktopAppState.startFptnTokenImport(read: (File) -> String = ::readFptnTokenFile) {
+    if (fptnTokenImportJob?.isActive == true || !fptnTokenChangeAllowed()) return
+    val file = ui.chooseFptnTokenFile() ?: return
+    if (fptnTokenImportJob?.isActive == true || !fptnTokenChangeAllowed()) return
+    val originalToken = fptnToken
+    val originalServer = selectedFptnServer
+    fptnImportError = null
+    fptnTokenImportJob = coroutineScope.launch(Dispatchers.Main) {
+        val result = readDesktopProfileFile(file, read)
+        if (fptnToken !== originalToken || selectedFptnServer != originalServer ||
+            fptnImportError != null || !fptnTokenChangeAllowed()
+        ) return@launch
+        result.fold(
+            onSuccess = { saveFptnTokenText(it) },
+            onFailure = { fptnImportError = it.message ?: "Не удалось импортировать токен FPTN." },
+        )
     }
 }
 

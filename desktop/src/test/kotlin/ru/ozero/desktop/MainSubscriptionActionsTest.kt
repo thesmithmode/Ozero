@@ -209,6 +209,7 @@ internal class MainSubscriptionActionsTest : MainDesktopActionFixture() {
             proxyConnectionSnapshot = idle
             ui = DesktopAppUiOverrides(chooseSingboxProfileFile = { file.toFile() })
             importSingboxProfile()
+            awaitUi { singboxProfileImportJob?.isCompleted == true }
             assertEquals(after.profileJson, profile?.sourceJson)
             saveSingboxProfileSelection()
             assertEquals(profileId, preferencesStore.load().selectedServerId)

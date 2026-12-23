@@ -62,6 +62,7 @@ internal class MainSubscriptionIdentityTest : MainOrchestrationFixture() {
             onNodeWithText("Выбор сохранён").assertIsNotEnabled()
             fixture.singboxProfileFile = file
             click("Выбрать другой JSON-профиль")
+            awaitMessage("Сохранить выбранный профиль")
             assertEquals(original, store.load()?.sourceJson)
             blockWrites(DesktopPaths.current.preferences()) {
                 click("Сохранить выбранный профиль")

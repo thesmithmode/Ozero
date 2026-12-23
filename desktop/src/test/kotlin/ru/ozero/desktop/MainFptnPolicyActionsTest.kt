@@ -92,12 +92,15 @@ internal class MainFptnPolicyActionsTest : MainDesktopActionFixture() {
             ui = ui.copy(chooseFptnTokenFile = { file })
             file.writeText("other:invalid")
             importFptnToken()
+            awaitUi { fptnTokenImportJob?.isCompleted == true }
             assertEquals("Поддерживаются токены fptn: и fptnb:.", fptnImportError)
             file.writeText("fptn:!")
             importFptnToken()
+            awaitUi { fptnTokenImportJob?.isCompleted == true }
             assertEquals("Не удалось прочитать токен FPTN.", fptnImportError)
             RandomAccessFile(file, "rw").use { it.setLength(MAX_FPTN_TOKEN_BYTES + 1) }
             importFptnToken()
+            awaitUi { fptnTokenImportJob?.isCompleted == true }
             assertEquals("Файл токена слишком большой.", fptnImportError)
             assertEquals(server, selectedFptnServer)
             assertTrue(stored == fptnRawToken && stored == fptnTokenStore.load()?.rawToken)
@@ -117,6 +120,7 @@ internal class MainFptnPolicyActionsTest : MainDesktopActionFixture() {
             fptnServerPreferenceError = "Previous selection"
             assertFalse(desktopEngineReadiness.fptnConfigured)
             importFptnToken()
+            awaitUi { fptnTokenImportJob?.isCompleted == true }
             assertNull(fptnImportError)
             assertNull(fptnServerPreferenceError)
             assertTrue(desktopEngineReadiness.fptnConfigured)
