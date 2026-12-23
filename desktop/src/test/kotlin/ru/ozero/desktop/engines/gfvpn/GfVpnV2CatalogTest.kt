@@ -81,6 +81,7 @@ class GfVpnV2CatalogTest {
         val previous = GfVpnV2Settings(
             subscriptionUrls = listOf("https://sub.example/a"),
             backendSpec = "https://api.example/get_config",
+            backendApiKey = "key",
             cachedLinks = listOf(
                 GfVpnCachedLink(subLink, GfVpnV2Catalog.SUBSCRIPTION + "https://sub.example/a"),
                 GfVpnCachedLink(backendLink, GfVpnV2Catalog.BACKEND, "FI"),
@@ -92,8 +93,23 @@ class GfVpnV2CatalogTest {
         assertEquals("Подписка 1: не удалось загрузить серверы", result.errors[0])
         assertEquals("get_config: не удалось загрузить серверы", result.errors[1])
         assertEquals(previous.cachedLinks, result.settings.cachedLinks)
+        assertTrue(result.settings.lastRefreshIncomplete)
+        val recovered = catalog().refresh(result.settings, 2)
+        assertFalse(recovered.settings.lastRefreshIncomplete)
+        assertTrue(recovered.errors.isEmpty())
         assertEquals(listOf("Sub", "Backend"), catalog().nodes(result.settings).map { it.name })
         assertEquals("FI", catalog().nodes(result.settings).last().country)
+    }
+
+    @Test
+    fun invalidSourcesReportErrorsWithoutAcceleratingOtherSources() {
+        val result = catalog().refresh(
+            GfVpnV2Settings(subscriptionUrls = listOf("https://sub.example/a", "not-a-url"), backendSpec = "invalid"),
+            1,
+        )
+        assertEquals(2, result.errors.size)
+        assertFalse(result.settings.lastRefreshIncomplete)
+        assertEquals(listOf("Sub"), catalog().nodes(result.settings).map { it.name })
     }
 
     @Test

@@ -177,6 +177,76 @@ internal class MainEngineSettingsActionsTest : MainDesktopActionFixture() {
         assertTrue(gfVpnAutomaticRefreshDue(due, now, now - 15 * 60_000))
         assertFalse(gfVpnAutomaticRefreshDue(due.copy(subscriptionUrls = listOf("invalid")), now, 0))
         assertTrue(gfVpnAutomaticRefreshDue(due.copy(lastRefreshMs = now + 1), now, 0))
+        val retry = 15L * 60 * 1_000
+        val incomplete = source.copy(lastRefreshMs = now - retry, lastRefreshIncomplete = true)
+        assertFalse(gfVpnAutomaticRefreshDue(incomplete, now - 1, 0))
+        assertTrue(gfVpnAutomaticRefreshDue(incomplete, now, 0))
+        assertFalse(gfVpnAutomaticRefreshDue(incomplete, now, now - 1))
+        assertFalse(gfVpnAutomaticRefreshDue(incomplete.copy(lastRefreshIncomplete = false), now, 0))
+    }
+
+    @Test
+    fun `a failed background subscription keeps cached nodes and retries after fifteen minutes even after reload`() {
+        val requests = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/sub") { exchange ->
+                try {
+                    if (requests.incrementAndGet() == 1) {
+                        exchange.sendResponseHeaders(503, -1)
+                    } else {
+                        val body = "trojan://fixture@new.example.invalid:443#New".toByteArray()
+                        exchange.sendResponseHeaders(200, body.size.toLong())
+                        exchange.responseBody.use { it.write(body) }
+                    }
+                } finally {
+                    exchange.close()
+                }
+            }
+            start()
+        }
+        try {
+            with(desktop) {
+                if (!gfVpnController.supported) return
+                val now = System.currentTimeMillis()
+                val url = "http://127.0.0.1:${server.address.port}/sub"
+                val original = GfVpnV2Settings(
+                    subscriptionUrls = listOf(url),
+                    cachedLinks = listOf(
+                        GfVpnCachedLink(
+                            "trojan://fixture@old.example.invalid:443#Old",
+                            GfVpnV2Catalog.SUBSCRIPTION + url,
+                        ),
+                    ),
+                    lastRefreshMs = now - 6L * 60 * 60 * 1_000,
+                )
+                SwingUtilities.invokeAndWait {
+                    onboarding = false
+                    saveGfVpnSettings(original)
+                    refreshDueGfVpn(now)
+                }
+                awaitUi { !gfVpnAutoRefreshPending }
+                assertEquals(1, requests.get())
+                assertEquals("old.example.invalid", gfVpnNodes.single().host)
+                assertNotNull(gfVpnAutoRefreshError)
+                assertTrue(gfVpnSettings.lastRefreshIncomplete)
+                val retryAt = gfVpnSettings.lastRefreshMs + 15L * 60 * 1_000
+                SwingUtilities.invokeAndWait {
+                    gfVpnSettings = gfVpnController.load().getOrThrow()
+                    gfVpnLastAutoRefreshAttemptMs = 0L
+                    refreshDueGfVpn(retryAt - 1)
+                    assertFalse(gfVpnAutoRefreshPending)
+                    refreshDueGfVpn(retryAt)
+                }
+                awaitUi { !gfVpnAutoRefreshPending }
+                assertEquals(2, requests.get())
+                assertEquals("new.example.invalid", gfVpnNodes.single().host)
+                assertNull(gfVpnAutoRefreshError)
+                assertFalse(gfVpnSettings.lastRefreshIncomplete)
+                assertEquals(gfVpnSettings, gfVpnController.load().getOrThrow())
+            }
+        } finally {
+            server.stop(0)
+        }
     }
 
     @ParameterizedTest

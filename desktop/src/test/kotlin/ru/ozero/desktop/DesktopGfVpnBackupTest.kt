@@ -117,7 +117,7 @@ internal class DesktopGfVpnBackupTest : MainOrchestrationFixture() {
             { it.put("cachedLinks", JSONArray().put(JSONObject().put("link", "a"))) },
             { it.getJSONArray("cachedLinks").getJSONObject(0).put("country", 12) },
             { it.getJSONArray("cachedLinks").getJSONObject(0).put("extra", true) },
-            { it.put("extra", true) },
+            { it.put("extra", true) }, { it.put("lastRefreshIncomplete", "true") },
         )
         for (change in changes) {
             val json = DesktopGfVpnSettingsStore.encode(settings)
@@ -129,5 +129,17 @@ internal class DesktopGfVpnBackupTest : MainOrchestrationFixture() {
         assertThrows(IOException::class.java) { store.savedSettings(strictBackup = true) }
         store.save(settings)
         assertEquals(settings, store.savedSettings(strictBackup = true))
+    }
+
+    @Test
+    fun `short retry state survives local reload but does not alter portable archive schema`() {
+        val store = DesktopGfVpnSettingsStore(home.resolve("gfvpn-retry.json"))
+        val incomplete = settings.copy(lastRefreshIncomplete = true)
+        store.save(incomplete)
+        assertEquals(incomplete, store.load())
+        assertEquals(incomplete, store.savedSettings(strictBackup = true))
+        val bytes = DesktopBackupArchive.encrypt(standard.copy(categories = gf, gfVpnSettings = incomplete), password)
+        assertEquals(settings, DesktopBackupArchive.decrypt(bytes, password).gfVpnSettings)
+        assertFalse(DesktopGfVpnSettingsStore.encode(incomplete).has("lastRefreshIncomplete"))
     }
 }

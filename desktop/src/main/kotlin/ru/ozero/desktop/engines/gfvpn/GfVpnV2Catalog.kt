@@ -21,6 +21,8 @@ data class GfVpnV2Settings(
     val selection: String = GfVpnNodeSelector.AUTO,
     val cachedLinks: List<GfVpnCachedLink> = emptyList(),
     val lastRefreshMs: Long = 0,
+    // Local scheduling state: keep failed sources eligible for the shorter retry interval.
+    val lastRefreshIncomplete: Boolean = false,
 ) {
     /** Keep offline nodes only for sources still selected by the user after an edit. */
     fun withEditedSources(
@@ -93,9 +95,17 @@ class GfVpnV2Catalog(
             .let { if (settings.backendSpec.isNotBlank()) it + BACKEND else it }
         val refreshed = refreshSources(sources, settings, ipv6Enabled)
         checkRefreshCancelled()
+        val errors = refreshed.mapNotNull(SourceRefresh::error)
+        val retryable = configuredGfVpnSources(settings)
         return GfVpnRefreshResult(
-            settings.copy(cachedLinks = refreshed.flatMap(SourceRefresh::links), lastRefreshMs = nowMs),
-            refreshed.mapNotNull(SourceRefresh::error),
+            settings.copy(
+                cachedLinks = refreshed.flatMap(SourceRefresh::links),
+                lastRefreshMs = nowMs,
+                lastRefreshIncomplete = refreshed.indices.any {
+                    refreshed[it].error != null && sources[it] in retryable
+                },
+            ),
+            errors,
         )
     }
 

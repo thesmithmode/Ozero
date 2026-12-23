@@ -345,11 +345,14 @@ internal val DesktopAppState.refreshGfVpn: () -> Unit get() = refresh@{
 private const val GFVPN_REFRESH_INTERVAL_MS = 6L * 60 * 60 * 1_000
 private const val GFVPN_REFRESH_RETRY_MS = 15L * 60 * 1_000
 
+private fun gfVpnRefreshInterval(settings: GfVpnV2Settings): Long =
+    if (settings.lastRefreshIncomplete) GFVPN_REFRESH_RETRY_MS else GFVPN_REFRESH_INTERVAL_MS
+
 /** Reuse the desktop subscription cadence; never make the first request on the user's behalf. */
 internal fun gfVpnAutomaticRefreshDue(settings: GfVpnV2Settings, now: Long, lastAttempt: Long): Boolean =
     settings.lastRefreshMs > 0L &&
         configuredGfVpnSources(settings).isNotEmpty() &&
-        (now < settings.lastRefreshMs || now - settings.lastRefreshMs >= GFVPN_REFRESH_INTERVAL_MS) &&
+        (now < settings.lastRefreshMs || now - settings.lastRefreshMs >= gfVpnRefreshInterval(settings)) &&
         (lastAttempt <= 0L || now < lastAttempt || now - lastAttempt >= GFVPN_REFRESH_RETRY_MS)
 
 /** Background updates do not occupy the user interaction/connection state. The app owns their cancellation. */

@@ -27,7 +27,7 @@ class DesktopGfVpnSettingsStore(file: Path = DesktopPaths.current.gfVpn()) {
     internal fun savedSettings(strictBackup: Boolean = false): GfVpnV2Settings? = snapshot()?.let { bytes ->
         try {
             val json = JSONObject(bytes.decodeToString(throwOnInvalidSequence = true))
-            if (strictBackup) decodeBackup(json) else decode(json)
+            if (strictBackup) decodeLocalForBackup(json) else decode(json)
         } catch (failure: org.json.JSONException) {
             throw IOException("Файл настроек gfVPN повреждён", failure)
         } finally {
@@ -67,7 +67,9 @@ class DesktopGfVpnSettingsStore(file: Path = DesktopPaths.current.gfVpn()) {
 
     @Synchronized
     fun save(settings: GfVpnV2Settings) {
-        val content = encode(settings).toString().toByteArray(Charsets.UTF_8)
+        val content = encode(settings).apply {
+            if (settings.lastRefreshIncomplete) put("lastRefreshIncomplete", true)
+        }.toString().toByteArray(Charsets.UTF_8)
         try {
             writePrivate(content)
         } finally {
@@ -120,6 +122,14 @@ class DesktopGfVpnSettingsStore(file: Path = DesktopPaths.current.gfVpn()) {
                 ),
             )
 
+        // This is operational metadata, not portable configuration. Older archive readers keep
+        // the same strict schema; only a locally stored file may include the retry state.
+        private fun decodeLocalForBackup(json: JSONObject): GfVpnV2Settings {
+            val retry = json.remove("lastRefreshIncomplete")
+            if (retry != null && retry !is Boolean) throw IOException("Некорректное состояние обновления gfVPN")
+            return decodeBackup(json).copy(lastRefreshIncomplete = retry == true)
+        }
+
         /** An archive is portable input: reject invalid shapes instead of optString coercion or dropping data. */
         internal fun decodeBackup(json: JSONObject): GfVpnV2Settings {
             val fields = setOf(
@@ -156,6 +166,10 @@ class DesktopGfVpnSettingsStore(file: Path = DesktopPaths.current.gfVpn()) {
             if (json.optInt("version", -1) != FORMAT_VERSION) {
                 throw IOException("Неподдерживаемая версия настроек gfVPN")
             }
+            val incomplete = json.opt("lastRefreshIncomplete")
+            if (incomplete != null && incomplete !is Boolean) {
+                throw IOException("Некорректное состояние обновления gfVPN")
+            }
             val urls = json.optJSONArray("subscriptionUrls") ?: JSONArray()
             val cached = json.optJSONArray("cachedLinks") ?: JSONArray()
             return GfVpnV2Settings(
@@ -165,6 +179,7 @@ class DesktopGfVpnSettingsStore(file: Path = DesktopPaths.current.gfVpn()) {
                 backendApiKey = json.optString("backendApiKey"),
                 selection = json.optString("selection").ifEmpty { GfVpnNodeSelector.AUTO },
                 lastRefreshMs = json.optLong("lastRefreshMs"),
+                lastRefreshIncomplete = incomplete == true,
                 cachedLinks = (0 until cached.length()).map { index ->
                     val entry = cached.getJSONObject(index)
                     GfVpnCachedLink(
