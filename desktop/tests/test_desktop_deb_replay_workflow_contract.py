@@ -84,6 +84,20 @@ class DesktopDebReplayWorkflowContractTest(unittest.TestCase):
         self.assertNotIn("AllowUnauthenticated", script)
         self.assertNotIn("AllowInsecureRepositories", script)
 
+    def test_final_download_retains_the_validated_candidate_identity_and_manifest(self):
+        workflow = self.desktop_workflow
+        stage = workflow.index("name: Stage and checksum the repacked Debian candidate")
+        restore = workflow.index("name: Verify and restore Debian candidate", stage)
+        final = workflow.index("name: Upload Linux Debian package", restore)
+        identity = workflow[stage:restore]
+        self.assertIn("git rev-parse --verify HEAD", identity)
+        self.assertIn("sha256sum -- *.deb THIRD-PARTY-SOURCE.txt OZERO-BUILD.txt > SHA256SUMS", identity)
+        self.assertIn("*.deb THIRD-PARTY-SOURCE.txt OZERO-BUILD.txt SHA256SUMS", workflow[restore:final])
+        self.assertIn("sha256sum --strict --check SHA256SUMS", workflow[restore:final])
+        download = workflow[final : workflow.index("  linux-deb-acceptance:", final)]
+        for expected in ("*.deb", "OZERO-BUILD.txt", "SHA256SUMS"):
+            self.assertIn("desktop/build/compose/binaries/main/deb/" + expected, download)
+
     def test_pc_package_candidate_replay_is_independent_of_later_smokes(self):
         workflow = self.desktop_workflow
         candidate = workflow.index("name: Upload Linux Debian replay candidate")

@@ -1809,7 +1809,14 @@ jobs:
           mkdir -p "$dir"
           cp "${packages[0]}" "$dir/"
           cp desktop/src/main/resources/THIRD-PARTY-SOURCE.txt "$dir/"
-          (cd "$dir" && sha256sum -- *.deb THIRD-PARTY-SOURCE.txt > SHA256SUMS)
+          {
+            printf 'source_commit=%s\n' "$(git rev-parse --verify HEAD)"
+            printf 'actions_run=%s\n' "$GITHUB_RUN_ID"
+            printf 'package=%s\nversion=%s\narchitecture=%s\n' \
+              "$(dpkg-deb -f "${packages[0]}" Package)" "$(dpkg-deb -f "${packages[0]}" Version)" \
+              "$(dpkg-deb -f "${packages[0]}" Architecture)"
+          } > "$dir/OZERO-BUILD.txt"
+          (cd "$dir" && sha256sum -- *.deb THIRD-PARTY-SOURCE.txt OZERO-BUILD.txt > SHA256SUMS)
       - name: Upload Linux Debian replay candidate
         id: upload-linux-deb-candidate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -1857,7 +1864,7 @@ jobs:
           cd "$RUNNER_TEMP/ozero-linux-deb-candidate"
           sha256sum -c SHA256SUMS
           mkdir -p "$GITHUB_WORKSPACE/desktop/build/compose/binaries/main/deb"
-          cp -- *.deb THIRD-PARTY-SOURCE.txt "$GITHUB_WORKSPACE/desktop/build/compose/binaries/main/deb/"
+          cp -- *.deb THIRD-PARTY-SOURCE.txt OZERO-BUILD.txt SHA256SUMS "$GITHUB_WORKSPACE/desktop/build/compose/binaries/main/deb/"
       - name: Refresh Debian dependency indexes
         run: timeout 5m sudo apt-get update
       - name: Install Debian package and verify its launcher opens
@@ -2238,6 +2245,9 @@ jobs:
             ${{ runner.temp }}/installed-linux-policy-tun-smoke.log
           if-no-files-found: ignore
           retention-days: 7
+      - name: Verify the downloadable Debian files still match the tested candidate
+        shell: bash
+        run: cd desktop/build/compose/binaries/main/deb && sha256sum --strict --check SHA256SUMS
       - name: Upload Linux Debian package
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         timeout-minutes: 10
@@ -2247,6 +2257,8 @@ jobs:
           path: |
             desktop/build/compose/binaries/main/deb/*.deb
             desktop/build/compose/binaries/main/deb/THIRD-PARTY-SOURCE.txt
+            desktop/build/compose/binaries/main/deb/OZERO-BUILD.txt
+            desktop/build/compose/binaries/main/deb/SHA256SUMS
           if-no-files-found: error
           retention-days: 7
 
