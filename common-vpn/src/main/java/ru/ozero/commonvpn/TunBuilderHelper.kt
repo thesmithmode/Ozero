@@ -28,6 +28,9 @@ class TunBuilderHelper(
 ) {
 
     fun applyEngineTunSpec(spec: TunSpec, ipv6Enabled: Boolean): VpnService.Builder {
+        // Android implicitly allows a family when an address or route is added.
+        require(':' !in spec.ipv4Address) { "IPv6 address in IPv4 interface configuration" }
+        require(spec.routeCidrsV4.none { ':' in it }) { "IPv6 route in IPv4 configuration" }
         val ipv6Address = spec.ipv6Address?.takeIf { ipv6Enabled && spec.allowFamilyV6 }
         val useIpv6 = ipv6Address != null
         val builder = builderFactory()

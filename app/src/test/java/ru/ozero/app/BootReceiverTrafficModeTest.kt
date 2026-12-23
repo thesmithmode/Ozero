@@ -18,6 +18,7 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -64,7 +65,7 @@ class BootReceiverTrafficModeTest {
                 BootReceiver.setAutoStart(app, scenario.autoStart)
                 ShadowVpnService.setPrepareResult(scenario.prepareResult)
 
-                val dataStore = FakePreferencesDataStore(scenario.rawTrafficMode)
+                val dataStore = FakePreferencesDataStore(scenario.rawTrafficMode, scenario.autoStart)
                 val receiver = BootReceiver().apply {
                     settingsDataStore = dataStore
                     coroutineDispatcher = StandardTestDispatcher(testScheduler)
@@ -165,6 +166,55 @@ class BootReceiverTrafficModeTest {
     }
 
     @Test
+    fun `restored and rolled back settings take precedence over stale boot preferences`() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val store = FakePreferencesDataStore("PROXY")
+        val manager = BackupModule.provideAppBackupManager(
+            ozeroSettings = store,
+            warpSlotStore = mockk(),
+            urnetworkStore = mockk(),
+            splitRuleDao = mockk(),
+            fptnStore = mockk(),
+            strategyProvider = mockk(),
+            urnetworkDeviceIdentity = mockk(),
+            masqueStore = mockk(),
+            autoStartGateway = BootReceiverAutoStartGateway(app),
+            singboxProvider = mockk(),
+        )
+        val receiver = BootReceiver().apply {
+            settingsDataStore = store
+            coroutineDispatcher = StandardTestDispatcher(testScheduler)
+        }
+        ShadowVpnService.setPrepareResult(null)
+        val services = shadowOf(app)
+        for (enabled in listOf(true, false)) {
+            val backup = AppBackupSerializer.deserialize(
+                """{"version":4,"settings":{"autoStart":$enabled,"ipv6Enabled":true}}""",
+            )
+            manager.import(backup, setOf(BackupCategory.GENERAL_SETTINGS))
+            // Simulate an interrupted mirror write or a rollback of the durable setting.
+            BootReceiver.setAutoStart(app, !enabled)
+            services.clearStartedServices()
+            sendBroadcastTo(receiver, app, Intent(Intent.ACTION_BOOT_COMPLETED))
+            advanceUntilIdle()
+            assertEquals(if (enabled) 1 else 0, services.getAllStartedServices().size)
+            assertEquals(true, store.data.first()[SettingsKeys.IPV6_ENABLED])
+        }
+        val beforeRestore = store.data.first()
+        val enabledBackup = AppBackupSerializer.deserialize("""{"version":4,"settings":{"autoStart":true}}""")
+        manager.import(enabledBackup, setOf(BackupCategory.GENERAL_SETTINGS))
+        store.updateData { beforeRestore }
+        assertTrue(BootReceiver.prefs(app).getBoolean("auto_start_on_boot", false))
+        services.clearStartedServices()
+        sendBroadcastTo(receiver, app, Intent(Intent.ACTION_BOOT_COMPLETED))
+        advanceUntilIdle()
+        assertTrue(services.getAllStartedServices().isEmpty())
+        assertEquals(true, store.data.first()[SettingsKeys.IPV6_ENABLED])
+        BootReceiver.prefs(app).edit().clear().commit()
+        services.clearStartedServices()
+    }
+
+    @Test
     fun `receiver finishes asynchronous boot when settings read fails`() = runTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val shadowApplication = shadowOf(app)
@@ -234,9 +284,12 @@ class BootReceiverTrafficModeTest {
         }
     }
 
-    private class FakePreferencesDataStore(rawTrafficMode: String?) : DataStore<Preferences> {
+    private class FakePreferencesDataStore(rawTrafficMode: String?, autoStart: Boolean? = null) : DataStore<Preferences> {
         private val value = MutableStateFlow(
-            rawTrafficMode?.let { preferencesOf(SettingsKeys.TRAFFIC_MODE to it) } ?: preferencesOf(),
+            preferencesOf().toMutablePreferences().apply {
+                rawTrafficMode?.let { this[SettingsKeys.TRAFFIC_MODE] = it }
+                autoStart?.let { this[SettingsKeys.AUTO_START] = it }
+            }.toPreferences(),
         )
         val readCount = MutableStateFlow(0)
         override val data: Flow<Preferences> = flow {
@@ -275,7 +328,7 @@ class BootReceiverTrafficModeTest {
                 rawTrafficMode = "PROXY",
                 prepareResult = null,
                 expectedStarted = false,
-                expectedDataReads = 0,
+                expectedDataReads = 1,
             ),
             Scenario(
                 name = "TUN without permission is skipped",

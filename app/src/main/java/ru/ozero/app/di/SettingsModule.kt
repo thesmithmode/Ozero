@@ -14,16 +14,18 @@ import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import ru.ozero.enginescore.settings.AutoStartGateway
+import ru.ozero.app.BootReceiver
 import ru.ozero.app.settings.BootReceiverAutoStartGateway
+import ru.ozero.app.settings.LegacyAutoStartPreferencesMigration
 import ru.ozero.app.settings.LegacyEnginePreferencesMigration
-import ru.ozero.enginescore.settings.SettingsKeys
-import ru.ozero.enginescore.settings.SettingsRepository
 import ru.ozero.app.settings.SettingsRepositoryImpl
 import ru.ozero.app.settings.UserFlagsRepository
 import ru.ozero.app.settings.UserFlagsRepositoryImpl
 import ru.ozero.app.ui.onboarding.FirstRunBootstrap
 import ru.ozero.app.ui.onboarding.NoOpFirstRunBootstrap
+import ru.ozero.enginescore.settings.AutoStartGateway
+import ru.ozero.enginescore.settings.SettingsKeys
+import ru.ozero.enginescore.settings.SettingsRepository
 import javax.inject.Singleton
 
 @Module
@@ -37,7 +39,10 @@ object SettingsDataStoreModule {
     ): DataStore<Preferences> =
         PreferenceDataStoreFactory.create(
             scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
-            migrations = listOf(LegacyEnginePreferencesMigration),
+            migrations = listOf(
+                LegacyAutoStartPreferencesMigration(BootReceiver.prefs(context)),
+                LegacyEnginePreferencesMigration,
+            ),
             produceFile = { context.preferencesDataStoreFile(SettingsKeys.DATASTORE_NAME) },
         )
 }

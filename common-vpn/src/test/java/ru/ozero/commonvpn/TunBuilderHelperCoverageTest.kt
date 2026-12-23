@@ -355,6 +355,41 @@ class TunBuilderHelperCoverageTest {
     }
 
     @Test
+    fun `IPv6 in IPv4 fields is rejected before creating a builder`() {
+        val helper = TunBuilderHelper(mockk(), builderFactory = { error("Builder must not be created") })
+        val invalidSpecs = listOf(
+            baseSpec().copy(ipv4Address = "2001:db8::1"),
+            baseSpec(routeAllV4 = false, routeCidrsV4 = listOf("8.8.8.0/24", "2001:db8::/32")),
+            baseSpec(routeAllV4 = true, routeCidrsV4 = listOf("::/0")),
+        )
+        for (spec in invalidSpecs) {
+            for (enabled in listOf(false, true)) {
+                assertFailsWith<IllegalArgumentException> { helper.applyEngineTunSpec(spec, enabled) }
+            }
+        }
+    }
+
+    @Test
+    fun `IPv4 fields and enabled IPv6 fields remain routable`() {
+        val builder = builder()
+        helper(builder).applyEngineTunSpec(
+            baseSpec(
+                allowFamilyV6 = true,
+                ipv6Address = "2001:db8::1",
+                ipv6PrefixLength = 64,
+                routeAllV4 = false,
+                routeCidrsV4 = listOf("8.8.8.0/24"),
+                routeCidrsV6 = listOf("2001:db8::/32"),
+            ),
+            ipv6Enabled = true,
+        )
+        verify(exactly = 1) { builder.addAddress("10.0.0.2", 32) }
+        verify(exactly = 1) { builder.addRoute("8.8.8.0", 24) }
+        verify(exactly = 1) { builder.addAddress("2001:db8::1", 64) }
+        verify(exactly = 1) { builder.addRoute("2001:db8::", 32) }
+    }
+
+    @Test
     fun `buildTunBuilder applies base byedpi address session fallback dns and split config`() {
         val builder = builder()
 
