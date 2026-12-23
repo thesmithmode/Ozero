@@ -16,10 +16,25 @@ internal object WindowsNativeVpnHandover {
         ${'$'}connected = @(${'$'}profiles | Where-Object { ${'$'}_.ConnectionStatus -eq 'Connected' -and -not ${'$'}_.SplitTunneling })
         ${'$'}candidates = @()
         ${'$'}families = if (${'$'}connected.Count -gt 0) { @('IPv4', 'IPv6') } else { @() }
+        ${'$'}allRoutes = @()
+        ${'$'}allInterfaces = @()
+        if (${'$'}connected.Count -gt 0) {
+            try {
+                ${'$'}allRoutes = @(Get-NetRoute -PolicyStore ActiveStore -ErrorAction Stop)
+                ${'$'}allInterfaces = @(Get-NetIPInterface -PolicyStore ActiveStore -ErrorAction Stop)
+            } catch {
+                throw 'Native VPN route inspection failed'
+            }
+        }
         foreach (${'$'}family in ${'$'}families) {
             ${'$'}prefix = if (${'$'}family -eq 'IPv4') { '0.0.0.0/0' } else { '::/0' }
-            ${'$'}interfaces = @(Get-NetIPInterface -AddressFamily ${'$'}family -PolicyStore ActiveStore)
-            ${'$'}routes = @(Get-NetRoute -AddressFamily ${'$'}family -DestinationPrefix ${'$'}prefix -PolicyStore ActiveStore -ErrorAction SilentlyContinue)
+            ${'$'}familyNumber = if (${'$'}family -eq 'IPv4') { '2' } else { '23' }
+            ${'$'}interfaces = @(${'$'}allInterfaces | Where-Object {
+                [string]${'$'}_.AddressFamily -in @(${'$'}family, ${'$'}familyNumber)
+            })
+            ${'$'}routes = @(${'$'}allRoutes | Where-Object {
+                [string]${'$'}_.AddressFamily -in @(${'$'}family, ${'$'}familyNumber) -and ${'$'}_.DestinationPrefix -eq ${'$'}prefix
+            })
             ${'$'}ranked = @(foreach (${'$'}route in ${'$'}routes) {
                 ${'$'}ip = @(${'$'}interfaces | Where-Object InterfaceIndex -eq ${'$'}route.InterfaceIndex)
                 if (${'$'}ip.Count -eq 1) {
