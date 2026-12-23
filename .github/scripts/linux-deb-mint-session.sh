@@ -37,7 +37,16 @@ for attempt in {1..20}; do
   sleep 0.15
 done
 echo OZERO_MINT_STAGE=private-bus-ready
-bash /mnt/ozero-menu-smoke.sh "$launcher"
+# This disposable X server has no DRI device. Use Mesa's real CPU OpenGL backend;
+# do not override Skiko's renderer selection in the normal launch or alter an installed host.
+export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+timeout -k 2s 12s glxinfo -B 2>&1 | grep -E 'direct rendering|renderer string|version string|Error' | head -12 || true
+if ! bash /mnt/ozero-menu-smoke.sh "$launcher"; then
+  echo "::warning::Mint default rendering failed; checking the exact same UI through Skiko software for diagnosis"
+  # Never let the secondary diagnostic turn a broken normal launch green.
+  SKIKO_RENDER_API=SOFTWARE bash /mnt/ozero-menu-smoke.sh "$launcher" || true
+  exit 1
+fi
 echo OZERO_MINT_STAGE=menu-passed
 log="$XDG_RUNTIME_DIR/ozero-first-profile.log"
 if ! timeout --foreground -k 5s 90s "$launcher" --linux-first-launch-smoke >"$log" 2>&1; then

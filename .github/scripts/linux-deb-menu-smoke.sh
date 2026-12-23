@@ -33,17 +33,29 @@ timeout --foreground --kill-after=5s 60s "${display_runner[@]}" bash -euo pipefa
   echo "OZERO_MENU_STAGE=display-ready"
   timeout -k 2s 15s gio launch "$1"
   echo "OZERO_MENU_STAGE=launch-returned"
+  expected="$(readlink -f "$2")"
   for attempt in $(seq 1 45); do
+    if [[ "$attempt" == 5 || "$attempt" == 30 ]]; then
+      # Only the disposable app display and its named process, never argv or other windows.
+      printf "OZERO_MENU_DIAGNOSTIC attempt=%s visible=%s app_pids=%s\n" "$attempt" \
+        "$(xdotool search --all --onlyvisible --name "^Ozero VPN$" 2>/dev/null | tr "\n" "," || true)" \
+        "$(pgrep -u "$(id -u)" -x Ozero | tr "\n" "," || true)"
+    fi
     while read -r window; do
       [[ -n "$window" ]] || continue
       pid="$(xdotool getwindowpid "$window" 2>/dev/null || true)"
       [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
-      if [[ "$(readlink -f "/proc/$pid/exe" || true)" == "$(readlink -f "$2")" ]]; then
+      actual="$(readlink -f "/proc/$pid/exe" 2>/dev/null || true)"
+      if [[ "$attempt" == 5 || "$attempt" == 30 ]]; then
+        printf "OZERO_MENU_WINDOW window=%s pid=%s expected=%s actual=%s\n" "$window" "$pid" "$expected" "${actual:-unreadable}"
+      fi
+      if [[ "$actual" == "$expected" ]]; then
         # A mapped Swing window may still be blank if the installed renderer failed.
         # Capture only this fresh application window, never the desktop or other sessions.
         if ! timeout -k 2s 5s import -silent -window "$window" "PNG:$3"; then continue; fi
         spread="$(convert "$3" -gravity center -crop 90%x80%+0+0 +repage -resize 128x128 \
           -colorspace Gray -format "%[fx:standard_deviation]" info:)"
+        if [[ "$attempt" == 5 || "$attempt" == 30 ]]; then echo "OZERO_MENU_PAINT spread=$spread"; fi
         if ! LC_ALL=C awk -v spread="$spread" "BEGIN { exit !(spread > 0.018) }"; then continue; fi
         # The shipped fresh-profile menu opens the same two-column onboarding at 460x800
         # on this fixed-DPI virtual display. Exercise its actual Skip control, not app internals.
