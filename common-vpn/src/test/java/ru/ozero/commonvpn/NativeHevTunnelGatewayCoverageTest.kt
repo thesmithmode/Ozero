@@ -24,8 +24,14 @@ class NativeHevTunnelGatewayCoverageTest {
         override val loadError: String? = null
     }
 
-    private fun pfd(fd: Int): ParcelFileDescriptor = mockk(relaxed = true) {
-        every { this@mockk.fd } returns fd
+    private fun pfd(fd: Int): ParcelFileDescriptor {
+        val duplicate = mockk<ParcelFileDescriptor>(relaxed = true) {
+            every { this@mockk.fd } returns fd + 1000
+        }
+        return mockk(relaxed = true) {
+            every { this@mockk.fd } returns fd
+            every { this@mockk.dup() } returns duplicate
+        }
     }
 
     private fun waitUntil(predicate: () -> Boolean): Boolean {

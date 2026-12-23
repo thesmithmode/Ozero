@@ -99,15 +99,14 @@ class NativeHevTunnelGatewayLogTest {
     }
 
     @Test
-    fun `start больше не делает dup — raw tunPfd_fd передаётся в native`() {
+    fun `start передаёт в native собственную копию TUN`() {
         assertTrue(
-            !startBody.contains(".dup()"),
-            "Phase A4: dup() убран. Теперь передаём raw config.tunPfd.fd в native. " +
-                "Симметрия с ByeDPIAndroid/ByeByeDPI. Закрытие fd — ответственность OzeroVpnService.",
+            startBody.contains("config.tunPfd.dup()") && startBody.contains("ownedTun.fd"),
+            "Native должен получать FD копии, принадлежащей шлюзу.",
         )
         assertTrue(
-            !startBody.contains("dupedRef"),
-            "dupedRef instance field removed — gateway больше не владеет fd lifecycle.",
+            funBody(source, "stopActive").contains("closeTun("),
+            "Копия закрывается после остановки native.",
         )
     }
 

@@ -18,12 +18,18 @@ class NativeHevTunnelGatewayTest {
         override val loadError: String? = null
     }
 
-    private fun pfd(fd: Int): ParcelFileDescriptor = mockk(relaxed = true) {
-        every { this@mockk.fd } returns fd
+    private fun pfd(fd: Int): ParcelFileDescriptor {
+        val duplicate = mockk<ParcelFileDescriptor>(relaxed = true) {
+            every { this@mockk.fd } returns fd + 1000
+        }
+        return mockk(relaxed = true) {
+            every { this@mockk.fd } returns fd
+            every { this@mockk.dup() } returns duplicate
+        }
     }
 
     @Test
-    fun `start passes raw tunPfd_fd to native (no dup)`(@TempDir tmp: File) {
+    fun `start passes duplicated tun fd to native`(@TempDir tmp: File) {
         val tun = pfd(42)
         var capturedFd = -1
         var capturedPath: String? = null
@@ -42,7 +48,7 @@ class NativeHevTunnelGatewayTest {
         val rc = gateway.start(cfg)
 
         assertEquals(0, rc)
-        assertEquals(42, capturedFd, "native должен получить raw tunPfd.fd, без dup")
+        assertEquals(1042, capturedFd, "native получает копию TUN")
         val path = assertNotNull(capturedPath)
         assertTrue(File(path).readText().contains("address: 127.0.0.1"))
     }
@@ -120,7 +126,7 @@ class NativeHevTunnelGatewayTest {
     }
 
     @Test
-    fun `повторный start с другим fd — оба вызова идут в native с raw fd`(@TempDir tmp: File) {
+    fun `повторный start передаёт новую копию fd`(@TempDir tmp: File) {
         val tun1 = pfd(11)
         val tun2 = pfd(22)
         val captured = mutableListOf<Int>()
@@ -136,7 +142,7 @@ class NativeHevTunnelGatewayTest {
         gateway.start(HevTunnelConfig(tunPfd = tun1, socksAddress = "127.0.0.1", socksPort = 1080))
         gateway.start(HevTunnelConfig(tunPfd = tun2, socksAddress = "127.0.0.1", socksPort = 1080))
 
-        assertEquals(listOf(11, 22), captured, "каждый start пробрасывает свой raw fd")
+        assertEquals(listOf(1011, 1022), captured, "каждый start передаёт свою копию")
     }
 
     @Test

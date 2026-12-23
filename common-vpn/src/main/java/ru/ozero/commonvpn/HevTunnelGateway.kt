@@ -1,6 +1,7 @@
 package ru.ozero.commonvpn
 
 import android.content.Context
+import android.os.ParcelFileDescriptor
 import ru.ozero.enginescore.PersistentLoggers
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -34,6 +35,7 @@ class NativeHevTunnelGateway(
     private val nativeLock = ReentrantLock()
     private val stopEpoch = AtomicLong()
     private var activeEpoch = 0L // Guarded by nativeLock.
+    private var nativeTun: ParcelFileDescriptor? = null // Guarded by nativeLock.
     private val started = AtomicBoolean(false)
     private val statsPoller = AtomicReference<Thread?>(null)
 
@@ -67,23 +69,41 @@ class NativeHevTunnelGateway(
         )
 
         if (generation != stopEpoch.get()) return@startExclusively -1
-        PersistentLoggers.info(TAG, "checkpoint pre-nativeStart fd=$fd")
-        val tNative0 = System.nanoTime()
-        val code = runCatching { nativeStart(configFile.absolutePath, fd) }
-            .onFailure { PersistentLoggers.error(TAG, "TProxyStartService threw", it) }
-            .getOrElse { -1 }
-        val tNativeMs = (System.nanoTime() - tNative0) / 1_000_000
-        PersistentLoggers.info(TAG, "checkpoint post-nativeStart code=$code dt=${tNativeMs}ms")
-        if (code == 0) {
-            activeEpoch = generation
-            started.set(true)
-            if (generation != stopEpoch.get()) {
-                stopActive()
+        // HEV borrows the raw descriptor until nativeStop returns. Keep its own
+        // duplicate alive even if the service closes the original during shutdown.
+        val ownedTun = runCatching { config.tunPfd.dup() }
+            .getOrElse {
+                PersistentLoggers.error(TAG, "TUN dup failed", it)
                 return@startExclusively -1
             }
-            if (statsPollerEnabled) startStatsPoller()
+        var retained = false
+        try {
+            if (generation != stopEpoch.get()) return@startExclusively -1
+            val nativeFd = ownedTun.fd
+            PersistentLoggers.info(TAG, "checkpoint pre-nativeStart fd=$nativeFd")
+            val tNative0 = System.nanoTime()
+            val code = runCatching { nativeStart(configFile.absolutePath, nativeFd) }
+                .onFailure { PersistentLoggers.error(TAG, "TProxyStartService threw", it) }
+                .getOrElse { -1 }
+            if (code == 0) {
+                nativeTun = ownedTun
+                retained = true
+                activeEpoch = generation
+                started.set(true)
+            }
+            val tNativeMs = (System.nanoTime() - tNative0) / 1_000_000
+            PersistentLoggers.info(TAG, "checkpoint post-nativeStart code=$code dt=${tNativeMs}ms")
+            if (code == 0) {
+                if (generation != stopEpoch.get()) {
+                    stopActive()
+                    return@startExclusively -1
+                }
+                if (statsPollerEnabled) startStatsPoller()
+            }
+            code
+        } finally {
+            if (!retained) closeTun(ownedTun)
         }
-        code
     }
 
     private inline fun startExclusively(start: (Long) -> Int): Int {
@@ -163,8 +183,18 @@ class NativeHevTunnelGateway(
         statsPoller.getAndSet(null)?.interrupt()
         return runCatching { nativeStop() }
             .onSuccess { started.set(false) }
+            .onSuccess {
+                val ownedTun = nativeTun
+                nativeTun = null
+                if (ownedTun != null) closeTun(ownedTun)
+            }
             .onFailure { PersistentLoggers.warn(TAG, "TProxyStopService threw", it) }
             .isSuccess
+    }
+
+    private fun closeTun(tun: ParcelFileDescriptor) {
+        runCatching { tun.close() }
+            .onFailure { PersistentLoggers.warn(TAG, "TUN duplicate close failed", it) }
     }
 
     private fun writeConfig(config: HevTunnelConfig): File {

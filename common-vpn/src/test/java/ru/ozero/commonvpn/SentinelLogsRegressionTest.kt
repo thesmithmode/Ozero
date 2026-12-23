@@ -22,28 +22,26 @@ class SentinelLogsRegressionTest {
     }
 
     @Test
-    fun `gateway передаёт raw tunPfd_fd в nativeStart (no dup)`() {
+    fun `gateway передаёт копию TUN в nativeStart`() {
         val body = funBody(gatewaySrc, "start")
         assertTrue(
-            !body.contains(".dup()"),
-            "Phase A4: dup() удалён. ByeDPIAndroid/ByeByeDPI передают raw fd.fd в native. " +
-                "Закрытие fd — ответственность OzeroVpnService.tunFdRef в performShutdown finally.",
+            body.contains("config.tunPfd.dup()") && body.contains("ownedTun.fd"),
+            "Копия защищает native от закрытия исходного FD сервисом.",
         )
-        val nativePattern = Regex("nativeStart\\([^,]+,\\s*fd\\)")
+        val nativePattern = Regex("nativeStart\\([^,]+,\\s*nativeFd\\)")
         assertTrue(
             nativePattern.containsMatchIn(body),
-            "В nativeStart должен передаваться raw fd (val fd = config.tunPfd.fd, потом nativeStart(path, fd)).",
+            "В nativeStart передаётся FD копии.",
         )
     }
 
     @Test
-    fun `gateway stop делегирует close fd на сервис`() {
+    fun `gateway закрывает копию после nativeStop`() {
         val stopBody = funBody(gatewaySrc, "stop")
         val nativeStopBody = funBody(gatewaySrc, "stopActive")
         assertTrue(
-            listOf(stopBody, nativeStopBody).none { it.contains("closeDuped") || it.contains(".close()") },
-            "Phase A4: gateway больше не закрывает fd. Только nativeStop. Закрытие fd живёт в " +
-                "OzeroVpnService.performShutdown finally — после chainOrchestrator.stop() + tunnelGateway.stop().",
+            nativeStopBody.indexOf("closeTun(") > nativeStopBody.indexOf("nativeStop()"),
+            "Копия закрывается после успешного nativeStop.",
         )
         assertTrue(stopBody.contains("stopActive()") && nativeStopBody.contains("nativeStop()"))
     }

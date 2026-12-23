@@ -3,6 +3,7 @@ package ru.ozero.commonvpn
 import android.os.ParcelFileDescriptor
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -20,30 +21,161 @@ class HevTunnelGatewayShutdownOrderTest {
         override val loadError: String? = null
     }
 
-    private fun pfd(fd: Int): ParcelFileDescriptor = mockk(relaxed = true) {
-        every { this@mockk.fd } returns fd
+    private fun pfd(fd: Int): ParcelFileDescriptor {
+        val duplicate = mockk<ParcelFileDescriptor>(relaxed = true) {
+            every { this@mockk.fd } returns fd + 1000
+        }
+        return mockk(relaxed = true) {
+            every { this@mockk.fd } returns fd
+            every { this@mockk.dup() } returns duplicate
+        }
     }
 
     @Test
-    fun `stop вызывает только nativeStop — gateway не владеет fd`(@TempDir tmp: File) {
+    fun `stop закрывает копию после nativeStop и оставляет оригинал сервису`(@TempDir tmp: File) {
         val events = mutableListOf<String>()
+        val original = pfd(42)
+        val duplicate = mockk<ParcelFileDescriptor>(relaxed = true) {
+            every { fd } returns 142
+            every { close() } answers {
+                events.add("close")
+                Unit
+            }
+        }
+        every { original.dup() } returns duplicate
         val gateway = NativeHevTunnelGateway(
             cacheDir = tmp,
             loader = loader,
-            nativeStart = { _, _ -> 0 },
+            nativeStart = { _, fd ->
+                assertEquals(142, fd)
+                0
+            },
             nativeStop = { events.add("nativeStop") },
         )
-        gateway.start(HevTunnelConfig(tunPfd = pfd(42), socksAddress = "127.0.0.1", socksPort = 1080))
+        gateway.start(HevTunnelConfig(tunPfd = original, socksAddress = "127.0.0.1", socksPort = 1080))
+        assertTrue(events.isEmpty())
 
         gateway.stop()
 
         assertEquals(
-            listOf("nativeStop"),
+            listOf("nativeStop", "close"),
             events,
-            "Gateway больше НЕ закрывает fd. Закрытие — ответственность OzeroVpnService.tunFdRef в " +
-                "performShutdown ПОСЛЕ nativeStop. Это симметрия с upstream ByeDPIAndroid/ByeByeDPI: " +
-                "raw fd передаётся в native, OzeroVpnService.tunFdRef.close() в shutdown finally.",
         )
+        verify(exactly = 0) { original.close() }
+    }
+
+    @Test
+    fun `failed start closes duplicate and dup failure skips native`(@TempDir tmp: File) {
+        val original = pfd(42)
+        val duplicate = pfd(142)
+        every { original.dup() } returns duplicate
+        var starts = 0
+        val gateway = NativeHevTunnelGateway(
+            cacheDir = tmp, loader = loader,
+            nativeStart = { _, _ ->
+                starts++
+                -1
+            },
+            nativeStop = { error("unexpected stop") },
+        )
+        val config = HevTunnelConfig(tunPfd = original, socksAddress = "127.0.0.1", socksPort = 1080)
+        assertEquals(-1, gateway.start(config))
+        verify(exactly = 1) { duplicate.close() }
+        val thrownStart = NativeHevTunnelGateway(
+            cacheDir = tmp, loader = loader,
+            nativeStart = { _, _ -> throw IllegalStateException("start failed") },
+            nativeStop = { error("unexpected stop") },
+        )
+        assertEquals(-1, thrownStart.start(config))
+        verify(exactly = 2) { duplicate.close() }
+        every { original.dup() } throws java.io.IOException("dup failed")
+        assertEquals(-1, gateway.start(config))
+        assertEquals(1, starts)
+        verify(exactly = 0) { original.close() }
+        gateway.stop()
+    }
+
+    @Test
+    fun `failed stop retains duplicate until retry succeeds`(@TempDir tmp: File) {
+        val original = pfd(42)
+        val duplicate = pfd(142)
+        every { original.dup() } returns duplicate
+        var stops = 0
+        var starts = 0
+        val gateway = NativeHevTunnelGateway(
+            cacheDir = tmp, loader = loader,
+            nativeStart = { _, _ ->
+                starts++
+                0
+            },
+            nativeStop = { if (++stops < 3) error("stop failed") },
+        )
+        val config = HevTunnelConfig(tunPfd = original, socksAddress = "127.0.0.1", socksPort = 1080)
+        assertEquals(0, gateway.start(config))
+        gateway.stop()
+        verify(exactly = 0) { duplicate.close() }
+        assertEquals(-1, gateway.start(config))
+        verify(exactly = 0) { duplicate.close() }
+        assertEquals(1, starts)
+        gateway.stop()
+        verify(exactly = 1) { duplicate.close() }
+        verify(exactly = 0) { original.close() }
+    }
+
+    @Test
+    fun `blocked stop keeps duplicate until native returns`(@TempDir tmp: File) {
+        val original = pfd(42)
+        val duplicate = pfd(142)
+        every { original.dup() } returns duplicate
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val gateway = NativeHevTunnelGateway(
+            cacheDir = tmp, loader = loader,
+            nativeStart = { _, _ -> 0 },
+            nativeStop = {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+            },
+        )
+        val config = HevTunnelConfig(tunPfd = original, socksAddress = "127.0.0.1", socksPort = 1080)
+        assertEquals(0, gateway.start(config))
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val stop = executor.submit { gateway.stop() }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            original.close()
+            verify(exactly = 0) { duplicate.close() }
+            assertEquals(-1, gateway.start(config))
+            release.countDown()
+            stop.get(5, TimeUnit.SECONDS)
+            verify(exactly = 1) { duplicate.close() }
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `stop during dup closes copy without starting native`(@TempDir tmp: File) {
+        val original = pfd(42)
+        val duplicate = pfd(142)
+        var starts = 0
+        val gateway = NativeHevTunnelGateway(
+            cacheDir = tmp, loader = loader,
+            nativeStart = { _, _ ->
+                starts++
+                0
+            },
+            nativeStop = { error("unexpected stop") },
+        )
+        every { original.dup() } answers {
+            gateway.stop()
+            duplicate
+        }
+        val config = HevTunnelConfig(tunPfd = original, socksAddress = "127.0.0.1", socksPort = 1080)
+        assertEquals(-1, gateway.start(config))
+        assertEquals(0, starts)
+        verify(exactly = 1) { duplicate.close() }
     }
 
     @Test
