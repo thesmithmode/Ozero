@@ -10,6 +10,28 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class InstalledLinuxGfVpnScenarioTest {
+    @Test
+    fun `each destination witness must match the current phase`() {
+        for (read in 1..5) {
+            for (offset in listOf(-1, 1)) {
+                val base = Ports()
+                var reads = 0
+                val ports = object : InstalledLinuxGfVpnPorts by base {
+                    override fun hits(): Int {
+                        val actual = base.hits()
+                        return if (++reads == read) actual + offset else actual
+                    }
+                }
+                assertThrows(IllegalStateException::class.java) {
+                    InstalledLinuxGfVpnScenario(ports) {}.runScenarios()
+                }
+                assertTrue(reads >= read)
+                assertTrue(base.closed)
+                assertFalse(base.engineUp || base.peerUp)
+            }
+        }
+    }
+
     private enum class Fault {
         NONE,
         PEER_START,

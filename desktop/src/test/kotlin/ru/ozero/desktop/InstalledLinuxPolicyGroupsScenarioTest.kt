@@ -3,10 +3,37 @@ package ru.ozero.desktop
 import java.io.IOException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class InstalledLinuxPolicyGroupsScenarioTest {
+    @Test
+    fun `each successful response must contain the expected marker`() {
+        val markers = mapOf(
+            true to listOf("policy-direct", "policy-ipv4", "policy-ipv6", "policy-allowed"),
+            false to listOf("policy-direct", "policy-ipv4-retry", "policy-ipv6-retry", "policy-overlap"),
+        )
+        for ((blockFirst, expected) in markers) {
+            for (marker in expected) {
+                val traffic = Traffic(blockFirst)
+                var corrupted = false
+                val broken = object : InstalledLinuxPolicyGroupsSmoke.GroupTraffic by traffic {
+                    override fun request(address: String, host: String): String {
+                        val response = traffic.request(address, host)
+                        if (response != marker) return response
+                        corrupted = true
+                        return "incorrect-marker"
+                    }
+                }
+                assertThrows(IllegalStateException::class.java) {
+                    InstalledLinuxPolicyGroupsSmoke.verifyGroups(broken, blockFirst)
+                }
+                assertTrue(corrupted)
+            }
+        }
+    }
+
     @Test
     fun `both group orders require their corresponding traffic and shutdown checks`() {
         for (blockFirst in listOf(true, false)) {
