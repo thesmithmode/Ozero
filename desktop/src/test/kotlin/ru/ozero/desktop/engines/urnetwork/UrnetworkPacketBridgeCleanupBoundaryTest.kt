@@ -6,10 +6,62 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 
 class UrnetworkPacketBridgeCleanupBoundaryTest {
+    @Test
+    fun `malformed callback fails the bridge without writing subsequent packets`() {
+        var writes = 0
+        var closes = 0
+        lateinit var receive: (ByteArray) -> Unit
+        val tunnel = object : PacketTunnelDevice {
+            override val name = "test"
+            override fun readPacket(): ByteArray? = null
+            override fun writePacket(packet: ByteArray) { writes++ }
+            override fun close() { closes++ }
+        }
+        val port = object : UrnetworkPacketBatchPort {
+            override fun send(batch: ByteArray) = 1
+            override fun subscribe(onBatch: (ByteArray) -> Unit): AutoCloseable {
+                receive = onBatch
+                return AutoCloseable { }
+            }
+        }
+        UrnetworkPacketTunnelBridge(tunnel, port).use { bridge ->
+            val failure = bridge.start()
+            receive(byteArrayOf(0, 3, 1))
+            assertTrue(failure.get(3, TimeUnit.SECONDS) is IOException)
+            assertFalse(bridge.isHealthy())
+            receive(UrnetworkPacketBatchCodec.encode(listOf(byteArrayOf(1))))
+            assertEquals(0, writes)
+        }
+        assertEquals(1, closes)
+    }
+
+    @Test
+    fun `rejected outbound packet signals failure and releases resources`() {
+        var closes = 0
+        val tunnel = object : PacketTunnelDevice {
+            override val name = "test"
+            override fun readPacket() = byteArrayOf(1, 2)
+            override fun writePacket(packet: ByteArray) = Unit
+            override fun close() { closes++ }
+        }
+        val port = object : UrnetworkPacketBatchPort {
+            override fun send(batch: ByteArray) = 0
+            override fun subscribe(onBatch: (ByteArray) -> Unit) = AutoCloseable { }
+        }
+        UrnetworkPacketTunnelBridge(tunnel, port).use { bridge ->
+            val failure = bridge.start().get(3, TimeUnit.SECONDS)
+            assertTrue(failure is IllegalStateException)
+            assertEquals("URnetwork SDK did not accept the tunnel packet", failure.message)
+            assertFalse(bridge.isHealthy())
+        }
+        assertEquals(1, closes)
+    }
+
     @Test
     fun `failed startup leaves a caller-owned tunnel for the caller to close`() {
         var tunnelCloses = 0

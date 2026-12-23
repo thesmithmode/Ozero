@@ -16,7 +16,8 @@ class VpnServiceLifecycleContractTest {
 
     @Test
     fun `onDestroy не блокирует Main и закрывает TUN после shutdown`() {
-        val destroy = source.substringAfter("override fun onDestroy()").substringBefore("private fun releaseInstanceResources")
+        val destroy = source.substringAfter("override fun onDestroy()")
+            .substringBefore("private fun releaseInstanceResources")
         val release = source.substringAfter("private fun releaseInstanceResources")
         assertFalse(destroy.contains("runBlocking"))
         assertTrue(destroy.contains("ServiceTeardownBarrier.launchTracked"))
@@ -26,7 +27,8 @@ class VpnServiceLifecycleContractTest {
 
     @Test
     fun `socketProtector освобождается после performShutdown`() {
-        val destroy = source.substringAfter("override fun onDestroy()").substringBefore("private fun releaseInstanceResources")
+        val destroy = source.substringAfter("override fun onDestroy()")
+            .substringBefore("private fun releaseInstanceResources")
         val release = source.substringAfter("private fun releaseInstanceResources")
         val shutdownIdx = destroy.indexOf("performShutdown(callStopSelf = false)")
         val releaseIdx = destroy.lastIndexOf("releaseInstanceResources()")

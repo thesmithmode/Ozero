@@ -211,8 +211,12 @@ internal class DesktopPolicyRuntime(
         val revisions = expected?.proof?.revisions().orEmpty()
         return synchronized(lock) {
             if (expected != null && policySession !== expected) return@synchronized false
+            if (expected == null) {
+                val session = policySession ?: return@synchronized false
+                if (session.proof.hasReaders() || session.networkProof.generation != 0L) return@synchronized false
+            }
             if (result is LinuxPolicyProbeResult.Failed) return@synchronized false
-            if (operationPending || disconnecting || runner?.state() != SingboxPolicyTunRunner.State.Active) {
+            if (closed || operationPending || disconnecting || runner?.state() != SingboxPolicyTunRunner.State.Active) {
                 return@synchronized false
             }
             if (expected != null) {

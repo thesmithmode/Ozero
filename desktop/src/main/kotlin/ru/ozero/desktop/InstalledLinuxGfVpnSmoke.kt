@@ -19,7 +19,6 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
-import ru.ozero.desktop.engines.gfvpn.StagedGfVpnV2Engine
 import ru.ozero.desktop.engines.tgwss.WarpSocksSocketFactory
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 
@@ -47,7 +46,16 @@ internal object InstalledLinuxGfVpnSmoke {
                 progress.stage = "peer-setup"
                 MarkerEndpoint().use { endpoint ->
                     val peer = Peer(workspace, endpoint.port)
-                    val ports = RealPorts(peer, endpoint, GfVpnV2Runtime.bundled().createEngine())
+                    val runtime = GfVpnV2Runtime.bundled().createEngine()
+                    val ports = RealPorts(
+                        peer,
+                        endpoint,
+                        object : RuntimePort {
+                            override fun start(config: String) = runtime.start(config)
+                            override fun close() = runtime.close()
+                        },
+                        markerPort = endpoint.port,
+                    )
                     InstalledLinuxGfVpnScenario(ports) { progress.stage = it }.runScenarios()
                 }
             } finally {
@@ -63,17 +71,37 @@ internal object InstalledLinuxGfVpnSmoke {
         }
     }
 
-    private class RealPorts(
-        private val peer: Peer,
-        private val endpoint: MarkerEndpoint,
-        private val runtime: StagedGfVpnV2Engine,
+    internal interface PeerPort {
+        val id: String
+        val port: Int
+        fun start()
+        fun stop()
+    }
+
+    internal interface EndpointPort {
+        val marker: String
+        fun hitCount(): Int
+    }
+
+    internal interface RuntimePort {
+        fun start(config: String): ProxyEngineSession
+        fun close()
+    }
+
+    internal class RealPorts(
+        private val peer: PeerPort,
+        private val endpoint: EndpointPort,
+        private val runtime: RuntimePort,
+        private val markerPort: Int,
+        private val isListening: (Int) -> Boolean = InstalledLinuxGfVpnSmoke::canConnect,
+        private val request: (ProxyEngineSession, Int) -> String = InstalledLinuxGfVpnSmoke::requestMarker,
     ) : InstalledLinuxGfVpnPorts {
         private var session: ProxyEngineSession? = null
         override val marker: String get() = endpoint.marker
 
         override fun startPeer() = peer.start()
         override fun stopPeer() = peer.stop()
-        override fun hits(): Int = endpoint.hits.get()
+        override fun hits(): Int = endpoint.hitCount()
 
         override fun startEngine() {
             check(session == null)
@@ -89,11 +117,11 @@ internal object InstalledLinuxGfVpnSmoke {
             val active = checkNotNull(session)
             active.close()
             check(active.onExit?.toCompletableFuture()?.get(5, TimeUnit.SECONDS) != null)
-            check(!canConnect(active.port))
+            check(!isListening(active.port))
             session = null
         }
 
-        override fun request(): String = requestMarker(checkNotNull(session), endpoint.port)
+        override fun request(): String = request(checkNotNull(session), markerPort)
 
         override fun close() {
             try {
@@ -144,11 +172,12 @@ internal object InstalledLinuxGfVpnSmoke {
         return listOf(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
     }
 
-    internal class MarkerEndpoint : AutoCloseable {
+    internal class MarkerEndpoint : AutoCloseable, EndpointPort {
         private val server = ServerSocket(0, 16, InetAddress.getByName(HOST))
         val port: Int = server.localPort
-        val marker = UUID.randomUUID().toString()
+        override val marker = UUID.randomUUID().toString()
         val hits = AtomicInteger()
+        override fun hitCount(): Int = hits.get()
 
         init {
             Thread({
@@ -206,9 +235,9 @@ internal object InstalledLinuxGfVpnSmoke {
             .put("settings", JSONObject().put("finalRules", rules))
     }
 
-    private class Peer(private val workspace: Path, markerPort: Int) {
-        val id = UUID.randomUUID().toString()
-        val port = ServerSocket(0, 1, InetAddress.getByName(HOST)).use { it.localPort }
+    private class Peer(private val workspace: Path, markerPort: Int) : PeerPort {
+        override val id = UUID.randomUUID().toString()
+        override val port = ServerSocket(0, 1, InetAddress.getByName(HOST)).use { it.localPort }
         private var process: Process? = null
         private val binary = workspace.resolve("xray")
         private val config = workspace.resolve("peer.json")
@@ -238,7 +267,7 @@ internal object InstalledLinuxGfVpnSmoke {
             )
         }
 
-        fun start() {
+        override fun start() {
             check(process == null)
             val child = GfVpnV2Runtime.startParentBound(
                 ProcessBuilder(binary.toString(), "run", "-c", config.toString())
@@ -255,7 +284,7 @@ internal object InstalledLinuxGfVpnSmoke {
             error("Peer startup timed out")
         }
 
-        fun stop() {
+        override fun stop() {
             val child = process ?: return
             child.destroy()
             if (!child.waitFor(5, TimeUnit.SECONDS)) {

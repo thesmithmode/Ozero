@@ -599,9 +599,8 @@ class RoutingConfigSingboxCompilerTest {
             )
             assertFalse(out.usesDirectDns)
             assertEquals(listOf("fake"), out.dnsRules.objects().map { it.getString("server") })
-            assertEquals(listOf(remote.tag), out.routeRules.objects().first {
-                it.has("rule_set")
-            }.getJSONArray("rule_set").toList())
+            val remoteRule = out.routeRules.objects().first { it.has("rule_set") }
+            assertEquals(listOf(remote.tag), remoteRule.getJSONArray("rule_set").toList())
         }
     }
 

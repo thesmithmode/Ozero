@@ -1,5 +1,6 @@
 package ru.ozero.commonvpn
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -19,6 +20,49 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 class OzeroVpnServiceStartCoordinatorTest {
+
+    @Test
+    fun `denied runtime ownership leaves the tunnel untouched and permits a later start`() = runTest {
+        var allowed = false
+        val fixture = fixture(acquireRuntime = { allowed })
+
+        fixture.coordinator.start()
+        runCurrent()
+        assertEquals(0, fixture.closeStaleTunCalls)
+        assertEquals(0, fixture.startSequenceCalls)
+        assertEquals(false, fixture.starting.get())
+
+        allowed = true
+        fixture.coordinator.start()
+        runCurrent()
+        assertEquals(1, fixture.closeStaleTunCalls)
+        assertEquals(1, fixture.startSequenceCalls)
+    }
+
+    @Test
+    fun `cancelled previous shutdown does not acquire runtime`() = runTest {
+        var cancelled = 0
+        var acquisitions = 0
+        val fixture = fixture(
+            acquireRuntime = {
+                acquisitions++
+                true
+            },
+            onShutdownCancelled = { cancelled++ },
+        )
+        val shutdown = Job()
+        fixture.shutdownJobRef.set(shutdown)
+        fixture.coordinator.start()
+        runCurrent()
+        shutdown.cancel(CancellationException("shutdown cancelled"))
+        runCurrent()
+
+        assertEquals(1, cancelled)
+        assertEquals(0, acquisitions)
+        assertEquals(0, fixture.startSequenceCalls)
+        assertEquals(shutdown, fixture.shutdownJobRef.get())
+        assertEquals(false, fixture.starting.get())
+    }
 
     @Test
     fun `start resets runtime flags and runs immediate start sequence`() = runTest {
@@ -278,6 +322,8 @@ class OzeroVpnServiceStartCoordinatorTest {
         externalVpnReleaseDelayMs: Long = 10L,
         closeStaleTun: () -> Unit = {},
         loadTunnelLibrary: () -> Unit = {},
+        acquireRuntime: suspend () -> Boolean = { true },
+        onShutdownCancelled: () -> Unit = {},
         startSequence: suspend () -> Unit = {},
     ): Fixture {
         val dispatcher = StandardTestDispatcher(testScheduler)
@@ -306,6 +352,8 @@ class OzeroVpnServiceStartCoordinatorTest {
                     runCatching { loadTunnelLibrary() }
                 },
                 isTunnelLibraryLoaded = { true },
+                acquireRuntime = acquireRuntime,
+                onShutdownCancelled = onShutdownCancelled,
                 startSequence = {
                     fixture.startSequenceCalls++
                     startSequence()

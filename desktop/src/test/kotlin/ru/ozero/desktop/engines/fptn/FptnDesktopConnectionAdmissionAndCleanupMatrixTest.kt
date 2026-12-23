@@ -10,6 +10,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -20,6 +21,48 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 /** Public lifecycle edge cases exercised with injected sessions; no native runner or network is used. */
 class FptnDesktopConnectionAdmissionAndCleanupMatrixTest {
+    @Test
+    fun `interrupted disconnect wait preserves cleanup for a later waiter`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val result = AtomicReference<Pair<Boolean, Boolean>>()
+        val fixture = SessionFixture()
+        val session = fixture.session.copy(routeLease = AutoCloseable {
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            fixture.session.routeLease.close()
+        })
+        val connection = FptnDesktopConnection.forTesting(
+            tunInterfaceExists = { true },
+            runnerStarter = { _, _, _, _, _ -> session },
+        )
+        val waiter = Thread {
+            val stopped = connection.disconnectAndWait()
+            result.set(stopped to Thread.currentThread().isInterrupted)
+        }
+        try {
+            assertEquals(
+                FptnDesktopConnection.StartAttemptResult.ACTIVE,
+                connection.connectAsync(token, server, "example.org").get(2, TimeUnit.SECONDS),
+            )
+            waiter.start()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            waiter.interrupt()
+            waiter.join(5_000)
+            assertFalse(waiter.isAlive)
+            assertEquals(false to true, result.get())
+            assertEquals(0, fixture.tunCloseCount.get())
+            release.countDown()
+            assertTrue(connection.disconnectAndWait())
+            assertEquals(1, fixture.routeCloseCount.get())
+            assertEquals(1, fixture.tunCloseCount.get())
+        } finally {
+            release.countDown()
+            waiter.join(5_000)
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
     @Test
     fun `sync invalid SNI throws while async invalid SNI completes without entering lifecycle`() {
         val connection = FptnDesktopConnection()

@@ -215,8 +215,9 @@ class OzeroVpnService : android.net.VpnService() {
                 acquireRuntime = {
                     if (ServiceTeardownBarrier.awaitIdle(TEARDOWN_WAIT_MS)) {
                         synchronized(ownershipLock) {
-                            if (destroyed.get() || stopping.get()) false
-                            else {
+                            if (destroyed.get() || stopping.get()) {
+                                false
+                            } else {
                                 ownsRuntime.set(true)
                                 socketProtector?.let {
                                     ru.ozero.enginescore.VpnSocketProtectorHolder.bind(it, this::protect)
@@ -396,12 +397,9 @@ class OzeroVpnService : android.net.VpnService() {
             synchronized(ownershipLock) {
                 if (destroyed.get()) return@synchronized
                 val restartCancelled = runtimeConfigRestartCancelled.get()
-                if (
-                    shutdown?.isCancelled != true &&
-                    !restartCancelled &&
-                    !stopping.get() &&
-                    notificationFactory.enterForeground(this@OzeroVpnService)
-                ) {
+                val restartAllowed = shutdown?.isCancelled != true &&
+                    !restartCancelled && !stopping.get()
+                if (restartAllowed && notificationFactory.enterForeground(this@OzeroVpnService)) {
                     startVpn()
                 } else {
                     runtimeConfigRestartInProgress.set(false)
@@ -477,7 +475,9 @@ class OzeroVpnService : android.net.VpnService() {
                 if (inFlight != null) {
                     inFlight.join()
                     if (inFlight.isCancelled) shutdownCoord.performShutdown(callStopSelf = false)
-                } else shutdownCoord.performShutdown(callStopSelf = false)
+                } else {
+                    shutdownCoord.performShutdown(callStopSelf = false)
+                }
             } finally {
                 runCatching { healthMonitor.stop() }
                 releaseInstanceResources()

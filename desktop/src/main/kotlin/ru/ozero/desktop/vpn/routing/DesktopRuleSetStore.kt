@@ -163,7 +163,7 @@ class DesktopRuleSetStore(
         }
         if (updated.isEmpty()) return RuleSetUpdateReport(updated, failed)
         state.put(FILES, files)
-        if (advanceSchedule && updated.isNotEmpty()) state.put(LAST_UPDATE, clock().toString())
+        if (advanceSchedule) state.put(LAST_UPDATE, clock().toString())
         writeAtomically(stateFile, state.toString(2).toByteArray(Charsets.UTF_8))
         return RuleSetUpdateReport(updated, failed)
     }

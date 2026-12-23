@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
+import ru.ozero.desktop.vpn.windows.service.DefinitiveWindowsBrokerStopRejection
 
 class DesktopWarpPackageSmokeReportingFailureTest {
     @Test
@@ -82,5 +83,61 @@ class DesktopWarpPackageSmokeReportingFailureTest {
         assertSame(reporterFailure, failure)
         assertEquals("package:warp-synthetic-cleanup-verified", stages.last())
         assertTrue("package:warp-synthetic-cleanup-attempt-1-succeeded" in stages)
+    }
+
+    @Test
+    fun `synthetic IPv4 route verification releases its session`() {
+        val stages = mutableListOf<String>()
+        DesktopWarpPackageSmoke.verifyWindowsConnectionRoutePlan(profile()) { stages += it }
+        assertEquals(
+            listOf(
+                "package:warp-synthetic-connect-started",
+                "package:warp-synthetic-session-verified",
+                "package:warp-synthetic-cleanup-attempt-1-started",
+                "package:warp-synthetic-cleanup-attempt-1-succeeded",
+                "package:warp-synthetic-cleanup-verified",
+            ),
+            stages,
+        )
+    }
+
+    @Test
+    fun `only a definitive broker rejection permits a cleanup retry`() {
+        for (definitive in listOf(false, true)) {
+            var closes = 0
+            val stages = mutableListOf<String>()
+            val connection = DesktopWarpConnection(
+                egressStartupOutcomeProvider = { _, _ ->
+                    DesktopWarpConnection.StartupOutcome.Started(
+                        AutoCloseable {
+                            closes++
+                            if (closes == 1) {
+                                if (definitive) {
+                                    throw IllegalStateException(DefinitiveWindowsBrokerStopRejection())
+                                }
+                                throw IllegalStateException("Uncertain stop")
+                            }
+                        },
+                        "ozeroWarp1",
+                        listOf("198.51.100.1"),
+                    )
+                },
+            )
+            try {
+                if (definitive) {
+                    DesktopWarpPackageSmoke.verifyInstalledWindowsRuntime(profile(), { stages += it }, connection)
+                    assertEquals(2, closes)
+                    assertTrue("package:warp-installed-cleanup-attempt-2-succeeded" in stages)
+                } else {
+                    assertThrows(IllegalStateException::class.java) {
+                        DesktopWarpPackageSmoke.verifyInstalledWindowsRuntime(profile(), { stages += it }, connection)
+                    }
+                    assertEquals(1, closes)
+                    assertTrue("package:warp-installed-cleanup-attempt-2-started" !in stages)
+                }
+            } finally {
+                connection.stopAndClose()
+            }
+        }
     }
 }

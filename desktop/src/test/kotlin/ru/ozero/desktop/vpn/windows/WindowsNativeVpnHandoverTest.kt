@@ -196,7 +196,7 @@ class WindowsNativeVpnHandoverTest {
                 }
                 function Get-NetRoute {
                     [CmdletBinding()] param([string]${'$'}PolicyStore)
-                    ${routeBody}
+                    $routeBody
                 }
                 function Get-NetIPInterface {
                     [CmdletBinding()] param([string]${'$'}PolicyStore)

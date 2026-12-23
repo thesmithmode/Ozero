@@ -190,6 +190,79 @@ class StartSequenceCoordinatorExtraTest {
     }
 
     @Test
+    fun `singbox applies routing without starting a second bridge`() = runTest {
+        for (mode in listOf(TrafficMode.PROXY, TrafficMode.TUN)) {
+            val engine = FakeEnginePlugin(
+                id = EngineId.SINGBOX,
+                socksPort = 2201,
+                capabilities = standaloneProxyCapabilities(),
+            )
+            val fixture = startFixture(
+                engine,
+                settings = SettingsModel(
+                    trafficMode = mode,
+                    manualEngine = EngineId.SINGBOX,
+                    routingConfigJson = "policy",
+                    killswitchEnabled = false,
+                ),
+            )
+            if (mode == TrafficMode.TUN) {
+                fixture.establishedTunFd()
+                every { fixture.tunnelGateway.start(any()) } returns 0
+            }
+
+            fixture.coordinator.run()
+
+            val config = assertIs<EngineConfig.Singbox>(engine.startedConfigs.single())
+            assertFalse(config.localSocksBridge)
+            assertIs<TunnelState.Connected>(fixture.tunnelController.state.value)
+            verify(exactly = if (mode == TrafficMode.TUN) 1 else 0) { fixture.tunnelGateway.start(any()) }
+        }
+    }
+
+    @Test
+    fun `tun routing readiness failure stops HEV and both engines`() = runTest {
+        for (sourceFails in listOf(true, false)) {
+            val source = FakeEnginePlugin(
+                id = EngineId.BYEDPI,
+                socksPort = 2200,
+                capabilities = standaloneProxyCapabilities(),
+                readyResult = if (sourceFails) {
+                    EnginePlugin.ReadyResult.Timeout("source")
+                } else {
+                    EnginePlugin.ReadyResult.Ready
+                },
+            )
+            val bridge = FakeEnginePlugin(
+                id = EngineId.SINGBOX,
+                socksPort = 2201,
+                capabilities = standaloneProxyCapabilities().copy(supportsUpstreamSocks = true),
+                readyResult = EnginePlugin.ReadyResult.Timeout("bridge"),
+            )
+            val fixture = startFixture(
+                source,
+                bridge,
+                settings = SettingsModel(
+                    trafficMode = TrafficMode.TUN,
+                    manualEngine = EngineId.BYEDPI,
+                    routingConfigJson = "policy",
+                    killswitchEnabled = false,
+                ),
+            )
+            fixture.establishedTunFd()
+            every { fixture.tunnelGateway.start(any()) } returns 0
+
+            fixture.coordinator.run()
+
+            verify(exactly = 1) { fixture.tunnelGateway.stop() }
+            assertEquals(1, source.stopCalls)
+            assertEquals(1, bridge.stopCalls)
+            assertFalse(fixture.tunnelController.state.value is TunnelState.Connected)
+            assertTrue(fixture.stopRequested.get())
+        }
+    }
+
+    @Test
     fun `no registered plugins requests stop without probing`() = runTest {
         val fixture = startFixture(
             settings = SettingsModel(

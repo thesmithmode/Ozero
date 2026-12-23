@@ -41,6 +41,22 @@ class DesktopPolicyRecheckTest {
     }
 
     @Test
+    fun `failed startup verification cannot publish a verified session`() {
+        runtime().use { runtime ->
+            val target = DesktopPolicyRuntimeTestTarget("masque", 24001, events)
+            val started = runtime.startTargets(emptyList(), false, listOf(PolicyTunTargetFactory("masque") { target }))
+            assertEquals(DesktopProxyConnection.StartOutcome.Started, started.get(5, TimeUnit.SECONDS))
+            val session = checkNotNull(runtime.currentPolicySession)
+            assertFalse(runtime.markVerified(session, LinuxPolicyProbeResult.Failed("DNS failed")))
+            assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+            assertNull(session.probeResult)
+            assertFalse(events.contains("routes:close"))
+            assertTrue(runtime.markVerified(session, verified))
+            assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
+        }
+    }
+
+    @Test
     fun `a newer network change rejects an in flight result and schedules only one probe at a time`() =
         runBlocking {
             runtime().use { runtime ->

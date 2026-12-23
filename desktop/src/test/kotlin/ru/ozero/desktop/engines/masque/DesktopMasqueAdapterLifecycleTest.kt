@@ -575,6 +575,26 @@ class DesktopMasqueAdapterLifecycleTest {
     }
 
     @Test
+    fun `process exit during a successful probe invalidates readiness`() {
+        val child = FakeProcess()
+        var probes = 0
+        val runtime = runtime(child, ready = true, probe = {
+            probes++
+            if (probes == 2) child.finish()
+            true
+        })
+        val adapter = adapter(runtime)
+        try {
+            adapter.start(PROFILE_JSON, MasqueTransport.H2)
+            assertFalse(adapter.isReady())
+            assertEquals(2, probes)
+        } finally {
+            adapter.stop()
+        }
+        assertTrue(Files.list(privateRoot()).use { it.findAny().isEmpty })
+    }
+
+    @Test
     fun `stale session close does not stop a replacement using the same port`() {
         val firstProcess = FakeProcess()
         val replacementProcess = FakeProcess(forceAfter = 1)

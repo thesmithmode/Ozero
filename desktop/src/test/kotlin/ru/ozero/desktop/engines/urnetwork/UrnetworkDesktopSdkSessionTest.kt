@@ -17,6 +17,25 @@ import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 
 class UrnetworkDesktopSdkSessionTest {
     @Test
+    fun `intentional close does not publish an unexpected monitor failure`() {
+        val calls = mutableListOf<String>()
+        val bridge = UrnetworkPacketTunnelBridge(TestTunnel(), TestPacketPort())
+        val session = newSession(nativeApi(calls), bootstrap(), bridge, calls, bridge.start())
+        val exit = session.exitSignal()
+        try {
+            assertTrue(session.isReady())
+            session.close()
+            assertFalse(session.isReady())
+            assertFalse(exit.isDone)
+            session.close()
+            assertFalse(exit.isDone)
+            assertEquals(1, calls.count { it == "route.close" })
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun `release retry does not close an already closed native handle again`() {
         val calls = mutableListOf<String>()
         var fail = true

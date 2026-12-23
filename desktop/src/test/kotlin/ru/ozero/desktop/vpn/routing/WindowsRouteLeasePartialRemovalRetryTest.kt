@@ -7,6 +7,39 @@ import org.junit.jupiter.api.Test
 
 class WindowsRouteLeasePartialRemovalRetryTest {
     @Test
+    fun `guard close retry does not remove routes a second time`() {
+        val backend = StrictRemovalBackend(failTunnelRouteRemoval = false)
+        var guardCloseCount = 0
+        val configurator = WindowsRouteConfigurator(
+            isWindows = { true },
+            backendFactory = { backend },
+            recoverOrphanedGuard = {},
+            acquireEgressGuard = {
+                AutoCloseable {
+                    guardCloseCount++
+                    if (guardCloseCount == 1) error("guard cleanup failed")
+                }
+            },
+        )
+        val lease = configurator.activate(
+            RoutePlan(
+                interfaceName = "ozero-test",
+                fwmark = null,
+                tunnelRoutes = listOf("0.0.0.0/0"),
+                bypassRoutes = listOf("203.0.113.8/32"),
+            ),
+        )
+
+        assertThrows(IllegalStateException::class.java) { lease.close() }
+        val removed = backend.removeCalls.toList()
+        assertTrue(backend.installedPrefixes.isEmpty())
+        lease.close()
+        lease.close()
+        assertEquals(removed, backend.removeCalls)
+        assertEquals(2, guardCloseCount)
+    }
+
+    @Test
     fun `successful route removals are not repeated when a later lease cleanup retries`() {
         val backend = StrictRemovalBackend()
         var guardCloseCount = 0
@@ -38,7 +71,7 @@ class WindowsRouteLeasePartialRemovalRetryTest {
         assertTrue(backend.installedPrefixes.isEmpty())
     }
 
-    private class StrictRemovalBackend : WindowsRouteBackend {
+    private class StrictRemovalBackend(private var failTunnelRouteRemoval: Boolean = true) : WindowsRouteBackend {
         override fun owner(interfaceIndex: Int, expectedName: String) =
             ru.ozero.desktop.vpn.routing.WindowsDnsOwner(
                 interfaceIndex,
@@ -49,7 +82,6 @@ class WindowsRouteLeasePartialRemovalRetryTest {
         val installedPrefixes = mutableSetOf<String>()
         val removedPrefixes = mutableSetOf<String>()
         val removeCalls = mutableListOf<String>()
-        private var failTunnelRouteRemoval = true
 
         override fun findRoute(interfaceName: String, address: String) =
             UpstreamRoute(7, 2, "192.0.2.1", "0.0.0.0/0", true)

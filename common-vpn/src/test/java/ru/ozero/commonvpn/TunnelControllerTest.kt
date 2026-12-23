@@ -24,6 +24,25 @@ abstract class TunnelControllerTestBase {
 
 class TunnelControllerStateTest : TunnelControllerTestBase() {
     @Test
+    fun `automatic switching uses supplied timeout and replacement cancels old watchdog`() = runTest {
+        val ctl = TunnelController(watchdogScope = backgroundScope)
+        ctl.onSwitchingStarted(EngineId.WARP, null, autoTimeoutMs = 100L)
+        testScheduler.advanceTimeBy(50L)
+        assertNotNull(ctl.switching.value)
+
+        ctl.onSwitchingStarted(EngineId.WARP, null, autoTimeoutMs = 200L)
+        testScheduler.advanceTimeBy(51L)
+        assertNotNull(ctl.switching.value)
+        testScheduler.advanceTimeBy(150L)
+        assertNull(ctl.switching.value)
+
+        ctl.onSwitchingStarted(EngineId.WARP, null)
+        ctl.onSwitchingFinished("completed")
+        testScheduler.advanceTimeBy(TunnelController.SWITCHING_TIMEOUT_MS + 1)
+        assertNull(ctl.switching.value)
+    }
+
+    @Test
     fun initialStateIsIdle() {
         assertIs<TunnelState.Idle>(controller.state.value)
     }

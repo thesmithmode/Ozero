@@ -5,9 +5,9 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -17,6 +17,8 @@ import ru.ozero.enginescore.ChainOrchestrator
 import ru.ozero.enginescore.EnginePlugin
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.SettingsRepository
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.assertFailsWith
@@ -51,11 +53,6 @@ class OzeroVpnServiceBranchCoverageTest {
         val service = preparedService()
             .also { it.setDependency("shutdownCoord", shutdownCoordinator) }
             .also { it.setAtomicReference("shutdownJobRef", Job().apply { complete() }) }
-        OzeroVpnService::class.java.getDeclaredField("ownsRuntime").apply {
-            isAccessible = true
-            (get(service) as AtomicBoolean).set(true)
-        }
-
         service.onDestroy()
         runBlocking { assertTrue(ServiceTeardownBarrier.awaitIdle(10_000)) }
 
@@ -66,7 +63,7 @@ class OzeroVpnServiceBranchCoverageTest {
     @Test
     fun `restartVpn with no shutdown job in flight still tries to restart`() {
         val notificationFactory = mockk<OzeroNotificationFactory>(relaxed = true)
-        val restartStarted = AtomicBoolean(false)
+        val restartStarted = CountDownLatch(1)
         val startCoordinator = mockk<OzeroVpnServiceStartCoordinator>(relaxed = true)
         val shutdownCoordinator = mockk<ShutdownCoordinator>(relaxed = true)
         val service = preparedService()
@@ -76,7 +73,7 @@ class OzeroVpnServiceBranchCoverageTest {
             .also { it.setAtomicReference("shutdownJobRef", null) }
 
         every { startCoordinator.start() } answers {
-            restartStarted.set(true)
+            restartStarted.countDown()
         }
         every { notificationFactory.enterForeground(service) } answers {
             true
@@ -84,7 +81,7 @@ class OzeroVpnServiceBranchCoverageTest {
 
         service.callRestartVpn()
 
-        assertTrue(waitUntil { restartStarted.get() })
+        assertTrue(restartStarted.await(10, TimeUnit.SECONDS))
         verify(exactly = 1) { startCoordinator.start() }
         verify(exactly = 1) { shutdownCoordinator.stopVpn(false) }
     }
@@ -94,6 +91,10 @@ class OzeroVpnServiceBranchCoverageTest {
         settingsRepository: SettingsRepository? = null,
     ): OzeroVpnService {
         val service = Robolectric.buildService(OzeroVpnService::class.java).get()
+        OzeroVpnService::class.java.getDeclaredField("ownsRuntime").apply {
+            isAccessible = true
+            (get(service) as AtomicBoolean).set(true)
+        }
         val repo = settingsRepository ?: mockk<SettingsRepository>(relaxed = true).also {
             every { it.settings } returns flowOf(SettingsModel())
         }
@@ -140,20 +141,5 @@ class OzeroVpnServiceBranchCoverageTest {
         val method = OzeroVpnService::class.java.getDeclaredMethod("restartVpn")
         method.isAccessible = true
         method.invoke(this)
-    }
-
-    private fun waitUntil(
-        timeoutMs: Long = 500,
-        stepMs: Long = 10,
-        condition: () -> Boolean,
-    ): Boolean {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            if (condition()) {
-                return true
-            }
-            Thread.sleep(stepMs)
-        }
-        return condition()
     }
 }

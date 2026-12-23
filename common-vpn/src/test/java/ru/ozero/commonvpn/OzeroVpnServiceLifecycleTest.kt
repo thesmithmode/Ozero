@@ -368,7 +368,8 @@ class OzeroVpnServiceLifecycleTest {
 
     @Test
     fun `onDestroy передаёт очистку процессному барьеру без блокировки Main`() {
-        val body = source.substringAfter("override fun onDestroy()").substringBefore("private fun releaseInstanceResources")
+        val body = source.substringAfter("override fun onDestroy()")
+            .substringBefore("private fun releaseInstanceResources")
         assertFalse(body.contains("runBlocking"))
         assertTrue(body.contains("ServiceTeardownBarrier.launchTracked"))
         assertTrue(body.contains("inFlight.join()"))

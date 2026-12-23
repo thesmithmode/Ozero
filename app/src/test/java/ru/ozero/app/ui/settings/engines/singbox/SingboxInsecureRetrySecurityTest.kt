@@ -102,6 +102,36 @@ class SingboxInsecureRetrySecurityTest {
     }
 
     @Test
+    fun `declining one TLS exception leaves the next consent available`() = runTest {
+        val first = group(5L)
+        val second = group(6L)
+        val groupsFlow = MutableStateFlow(listOf(first, second))
+        val rawUpdater = mockk<RawUpdater>()
+        coEvery { rawUpdater.refresh(any(), false) } returns
+            Result.failure(IllegalStateException(SubscriptionRefreshErrorCode.TLS_CERTIFICATE))
+        coEvery { rawUpdater.refresh(match { it.id == second.id }, true) } returns Result.success(1)
+
+        val viewModel = viewModel(groupsFlow, rawUpdater)
+        backgroundScope.launch(Dispatchers.Main) { viewModel.state.collect { } }
+        advanceUntilIdle()
+        viewModel.onRefresh(first.id)
+        advanceUntilIdle()
+        viewModel.onRefresh(second.id)
+        advanceUntilIdle()
+
+        assertEquals(first.id, viewModel.state.value.pendingInsecureRefreshGroupId)
+        viewModel.onConfirmInsecureRefresh(false)
+        runCurrent()
+        assertEquals(second.id, viewModel.state.value.pendingInsecureRefreshGroupId)
+        coVerify(exactly = 0) { rawUpdater.refresh(any(), true) }
+        viewModel.onConfirmInsecureRefresh(true)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { rawUpdater.refresh(match { it.id == second.id }, true) }
+        coVerify(exactly = 0) { rawUpdater.refresh(match { it.id == first.id }, true) }
+        assertNull(viewModel.state.value.pendingInsecureRefreshGroupId)
+    }
+
+    @Test
     fun `queued consent is dropped when newer secure refresh starts`() = runTest {
         val first = group(3L)
         val second = group(4L)

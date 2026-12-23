@@ -1,5 +1,5 @@
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 import json
 from pathlib import Path
 import tempfile
@@ -11,6 +11,11 @@ import acceptance_linux_deb as acceptance
 
 
 class AcceptanceContractTest(unittest.TestCase):
+    def private_resolver(self, stack):
+        resolver = SimpleNamespace(pid=123)
+        stack.enter_context(patch.object(acceptance, "isolated_resolver", return_value=nullcontext(resolver)))
+        return resolver
+
     def test_route_snapshot_ignores_dump_order_but_preserves_rules_and_duplicates(self):
         replay = acceptance.replay
         routes = [{"dst": "default", "dev": "lab0"}, {"dst": "2001:db8::/64", "dev": "lab0"}]
@@ -39,6 +44,7 @@ class AcceptanceContractTest(unittest.TestCase):
     def test_refusal_and_retry_share_namespace_and_home(self):
         owner = SimpleNamespace(pw_name="runner")
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            resolver = self.private_resolver(stack)
             stack.enter_context(patch.object(acceptance.os, "geteuid", return_value=1000))
             stack.enter_context(patch.object(acceptance, "resolver_snapshot", return_value="dns"))
             stack.enter_context(patch.object(acceptance, "namespace_resources", return_value="links"))
@@ -57,8 +63,8 @@ class AcceptanceContractTest(unittest.TestCase):
             acceptance.exercise(Path("/launcher"), owner, root, "effective-ipv6", refusal_steps, retry_steps, progress)
             home = root / "home"
             self.assertEqual(phase.call_args_list, [
-                call("isolated", Path("/launcher"), owner, home, "effective-ipv6", refusal_steps),
-                call("isolated", Path("/launcher"), owner, home, None, retry_steps),
+                call("isolated", Path("/launcher"), owner, home, "effective-ipv6", refusal_steps, resolver),
+                call("isolated", Path("/launcher"), owner, home, None, retry_steps, resolver),
             ])
             self.assertIn({"name": "routing-interfaces-ports-processes-restored", "status": "passed"}, refusal_steps)
             self.assertIn({"name": "resolver-and-leases-restored", "status": "passed"}, refusal_steps)
@@ -69,6 +75,7 @@ class AcceptanceContractTest(unittest.TestCase):
     def test_failure_still_cleans_namespace_and_never_retries(self):
         owner = SimpleNamespace(pw_name="runner")
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            self.private_resolver(stack)
             stack.enter_context(patch.object(acceptance.os, "geteuid", return_value=1000))
             stack.enter_context(patch.object(acceptance, "resolver_snapshot", return_value="dns"))
             stack.enter_context(patch.object(acceptance, "namespace_resources", return_value="links"))
@@ -183,6 +190,7 @@ class AcceptanceContractTest(unittest.TestCase):
     def test_retry_failure_is_separate_from_refusal_evidence(self):
         owner = SimpleNamespace(pw_name="runner")
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            self.private_resolver(stack)
             stack.enter_context(patch.object(acceptance.os, "geteuid", return_value=1000))
             stack.enter_context(patch.object(acceptance, "resolver_snapshot", return_value="dns"))
             stack.enter_context(patch.object(acceptance, "namespace_resources", return_value="links"))

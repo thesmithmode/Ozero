@@ -8,6 +8,37 @@ import java.util.concurrent.TimeUnit
 
 class WindowsWarpRuntimeFileDeletionTest {
     @Test
+    fun `service reappearing during retry prevents further runtime deletion`() {
+        var checks = 0
+        var deletes = 0
+        var now = 0L
+        val target = WindowsWarpRuntimeDeleteTarget(
+            WindowsWarpRuntimeFileRole.EXECUTABLE,
+            isDirectory = false,
+            isReadOnly = false,
+        )
+        val serviceFailure = IllegalStateException("service registered again")
+        val failure = assertThrows(IllegalStateException::class.java) {
+            WindowsWarpRuntimeFileDeletion.delete(
+                assertTunnelUnregistered = {
+                    checks++
+                    if (checks == 2) throw serviceFailure
+                },
+                inspect = { target },
+                delete = {
+                    deletes++
+                    WindowsWarpRuntimeDeleteResult(false, WindowsWarpRuntimeFileDeletion.ERROR_SHARING_VIOLATION)
+                },
+                nowNanos = { now },
+                sleepNanos = { now += it },
+            )
+        }
+        assertTrue(failure === serviceFailure)
+        assertEquals(2, checks)
+        assertEquals(1, deletes)
+    }
+
+    @Test
     fun `sharing failure retries under repeated service absence checks then succeeds`() {
         var now = 0L
         var serviceChecks = 0

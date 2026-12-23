@@ -284,7 +284,10 @@ class BootReceiverTrafficModeTest {
         }
     }
 
-    private class FakePreferencesDataStore(rawTrafficMode: String?, autoStart: Boolean? = null) : DataStore<Preferences> {
+    private class FakePreferencesDataStore(
+        rawTrafficMode: String?,
+        autoStart: Boolean? = null,
+    ) : DataStore<Preferences> {
         private val value = MutableStateFlow(
             preferencesOf().toMutablePreferences().apply {
                 rawTrafficMode?.let { this[SettingsKeys.TRAFFIC_MODE] = it }

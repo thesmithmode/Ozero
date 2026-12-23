@@ -2,6 +2,7 @@ package ru.ozero.commonvpn
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -12,6 +13,36 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ServiceTeardownBarrierTest {
+    @Test
+    fun `wait follows cleanup appended while previous cleanup is running`() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val nextEntered = CompletableDeferred<Unit>()
+        val nextRelease = CompletableDeferred<Unit>()
+        ServiceTeardownBarrier.enqueue {
+            entered.complete(Unit)
+            release.await()
+        }
+        try {
+            withTimeout(5_000) { entered.await() }
+            val waiter = async(start = CoroutineStart.UNDISPATCHED) {
+                ServiceTeardownBarrier.awaitIdle(10_000)
+            }
+            ServiceTeardownBarrier.enqueue {
+                nextEntered.complete(Unit)
+                nextRelease.await()
+            }
+            release.complete(Unit)
+            withTimeout(5_000) { nextEntered.await() }
+            assertFalse(waiter.isCompleted)
+            nextRelease.complete(Unit)
+            assertTrue(withTimeout(5_000) { waiter.await() })
+        } finally {
+            release.complete(Unit)
+            nextRelease.complete(Unit)
+        }
+    }
+
     @Test
     fun `failed cleanup does not poison later waits`() = runBlocking {
         val completed = CompletableDeferred<Unit>()

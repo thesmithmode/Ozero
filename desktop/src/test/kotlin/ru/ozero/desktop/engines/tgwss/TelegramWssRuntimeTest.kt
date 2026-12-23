@@ -349,6 +349,35 @@ class TelegramWssRuntimeTest {
     }
 
     @Test
+    fun `failed close retains dependencies for retry while rejecting new starts`() {
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val egress = FakeEgress(events)
+        val proxy = FakeProxy(events).apply { failClose = true }
+        val runtime = TelegramWssRuntime(egress, proxy)
+        try {
+            assertEquals(
+                TelegramWssRuntime.Result.Active,
+                runtime.start(profile, "test", false, false).get(5, TimeUnit.SECONDS),
+            )
+            assertFalse(runtime.stopAndClose())
+            assertEquals(TelegramWssRuntime.State.FAILED, runtime.state)
+            assertNull(runtime.listenPort)
+            assertEquals(TelegramWssRuntime.Result.Rejected, runtime.start(profile, "test", false, false).get())
+            assertEquals(listOf("unwatch", "proxy.close"), events.takeLast(2))
+            assertFalse(events.contains("egress.close"))
+
+            proxy.failClose = false
+            assertTrue(runtime.stopAndClose())
+            assertEquals(TelegramWssRuntime.State.STOPPED, runtime.state)
+            assertEquals(listOf("proxy.close", "egress.close"), events.takeLast(2))
+            assertTrue(runtime.stopAndClose())
+        } finally {
+            proxy.failClose = false
+            assertTrue(runtime.stopAndClose())
+        }
+    }
+
+    @Test
     fun `failed startup retains egress until cleanup retry succeeds`() {
         val events = Collections.synchronizedList(mutableListOf<String>())
         val egress = FakeEgress(events).apply { failClose = true }

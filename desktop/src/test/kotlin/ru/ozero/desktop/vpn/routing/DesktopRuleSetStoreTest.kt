@@ -6,6 +6,7 @@ import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.TimeUnit
+import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -50,6 +51,85 @@ class DesktopRuleSetStoreTest {
 
     private fun store(fetcher: RuleSetFetcher, bundled: Path? = null) =
         DesktopRuleSetStore(root.resolve("ozero/rulesets"), bundled, fetcher, { RuleSetValidator {} }) { now }
+
+    @Test
+    fun `failed metadata publication never exposes an uncommitted remote version`() {
+        var payload = "SRSold"
+        val store = store({ _, _ -> payload.toByteArray() })
+        assertTrue(store.updateMissingRemote(listOf(remote)).failed.isEmpty())
+        val original = checkNotNull(store.remotePath(remote))
+        val state = store.cacheDirectory.resolve("state.json")
+        val originalState = Files.readString(state)
+        Files.delete(state)
+        Files.createDirectory(state)
+        val marker = Files.writeString(state.resolve("occupied"), "keep")
+        try {
+            payload = "SRSnew"
+            assertThrows(IOException::class.java) { store.updateMissingRemote(listOf(remote)) }
+            assertNull(store.remotePath(remote))
+            assertEquals("SRSold", Files.readString(Path.of(original)))
+        } finally {
+            Files.delete(marker)
+            Files.delete(state)
+            Files.writeString(state, originalState)
+        }
+        assertEquals(original, store.remotePath(remote))
+    }
+
+    @Test
+    fun `malformed remote metadata cannot select a cached file`() {
+        val store = store({ _, _ -> "SRSold".toByteArray() })
+        assertTrue(store.updateMissingRemote(listOf(remote)).failed.isEmpty())
+        val original = checkNotNull(store.remotePath(remote))
+        val state = store.cacheDirectory.resolve("state.json")
+        val originalState = Files.readString(state)
+        for (hash in listOf("", "../outside", "a".repeat(63), "A".repeat(64), "0".repeat(64))) {
+            val modified = JSONObject(originalState)
+            modified.getJSONObject("files").getJSONObject("remote-mine.srs").put("sha256", hash)
+            Files.writeString(state, modified.toString())
+            assertNull(store.remotePath(remote))
+            assertEquals(listOf(remote), store.missingRemote(config))
+        }
+        Files.writeString(state, originalState)
+        assertEquals(original, store.remotePath(remote))
+    }
+
+    @Test
+    fun `tampered remote is unavailable until validated again and rejected refresh preserves published version`() {
+        var payload = "SRSoriginal".toByteArray()
+        var reject = false
+        var validations = 0
+        val store = DesktopRuleSetStore(
+            cacheDirectory = root.resolve("ozero/rulesets"),
+            bundledDirectory = null,
+            fetcher = { _, _ -> payload },
+            validatorFactory = {
+                RuleSetValidator {
+                    validations++
+                    if (reject) throw IOException("invalid rules")
+                }
+            },
+        )
+        assertTrue(store.updateMissingRemote(listOf(remote)).failed.isEmpty())
+        val published = Path.of(checkNotNull(store.remotePath(remote)))
+        assertNull(store.lastUpdate())
+        assertTrue(store.updateMissingRemote(listOf(remote)).failed.isEmpty())
+        assertEquals(1, validations)
+
+        payload = "SRSreplacement".toByteArray()
+        reject = true
+        assertTrue(store.updateMissingRemote(listOf(remote)).failed.isNotEmpty())
+        assertEquals(published.toString(), store.remotePath(remote))
+        assertEquals("SRSoriginal", Files.readString(published))
+
+        Files.writeString(published, "SRStampered")
+        assertNull(store.remotePath(remote))
+        assertEquals(listOf(remote), store.missingRemote(config))
+        reject = false
+        assertTrue(store.updateMissingRemote(listOf(remote)).failed.isEmpty())
+        assertEquals("SRSreplacement", Files.readString(Path.of(checkNotNull(store.remotePath(remote)))))
+        assertNull(store.lastUpdate())
+    }
 
     @Test
     fun `cache directory must be an absolute ozero rulesets directory`() {

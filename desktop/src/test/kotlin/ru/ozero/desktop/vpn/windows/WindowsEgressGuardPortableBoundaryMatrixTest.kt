@@ -10,6 +10,22 @@ import org.junit.jupiter.api.Test
 
 class WindowsEgressGuardPortableBoundaryMatrixTest {
     @Test
+    fun `recovery marker requires a filter and replaces only the final filter`() {
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            WindowsEgressGuard.attachRecoveryMarker(emptyList(), "payload")
+        }
+        assertEquals("Windows WFP guard needs a filter for recovery metadata", failure.message)
+        val first = WindowsEgressGuard.buildUnderlayFlowPermit(7, underlayFlow(), 0x1234)
+        val last = first.copy(key = java.util.UUID.randomUUID())
+        val marked = WindowsEgressGuard.attachRecoveryMarker(listOf(first, last), "payload")
+        assertEquals(first, marked.first())
+        assertEquals(
+            last.copy(key = marked.last().key, descriptionOverride = marked.last().descriptionOverride),
+            marked.last(),
+        )
+        assertEquals(WindowsEgressGuard.MARKER_FILTER_KEY, marked.last().key.toString())
+    }
+    @Test
     fun `public guard operations fail closed away from Windows and without an installed lease`() {
         val originalOsName = System.getProperty("os.name")
         assertThrows(WindowsEgressGuardException::class.java) { WindowsEgressGuard.underlayInterfaceIndex() }

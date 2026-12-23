@@ -363,6 +363,34 @@ class WindowsTelegramUnderlayRelayControlEventBoundaryTest {
     }
 
     @Test
+    fun `runtime deletion is retried after the helper has stopped`() {
+        val helper = FakeHelper()
+        val directory = Files.createTempDirectory(temp, "runtime")
+        var attempts = 0
+        val session = WindowsTelegramUnderlayRelay.Session(
+            helper,
+            directory,
+            12,
+            removeRuntime = {
+                assertEquals(directory, it)
+                attempts++
+                if (attempts == 1) throw IOException("runtime busy")
+                Files.delete(it)
+            },
+        ) { error("Unexpected permit") }
+        session.initialize()
+
+        val failure = assertThrows(IOException::class.java) { session.close() }
+        assertEquals("runtime busy", failure.cause?.message)
+        assertFalse(helper.isAlive)
+        assertTrue(Files.isDirectory(directory))
+        session.close()
+        session.close()
+        assertEquals(2, attempts)
+        assertFalse(Files.exists(directory))
+    }
+
+    @Test
     fun `invalid CLOSED identifiers do not release an existing lease before a valid event`() {
         val helper = FakeHelper()
         val released = AtomicInteger()

@@ -48,8 +48,9 @@ class OzeroVpnServiceRuntimeRestartTest {
             startAnchor = "private fun restartVpn()",
             endAnchor = "private fun logActiveExternalVpn()",
         )
-        val stopCallStart = restartBody.indexOf("shutdownCoord.stopVpn(callStopSelf = false)")
-        val shutdownJoinStart = restartBody.indexOf("shutdownJobRef.get()?.let")
+        val stopCallStart = restartBody.indexOf("coordinator.stopVpn(callStopSelf = false)")
+        val shutdownRead = restartBody.indexOf("val shutdown = shutdownJobRef.get()")
+        val shutdownJoinStart = restartBody.indexOf("shutdown?.join()")
         val fgCheckStart = restartBody.indexOf("notificationFactory.enterForeground(this@OzeroVpnService)")
         val startVpnCall = restartBody.indexOf("startVpn()", fgCheckStart)
         val stopSelfCall = restartBody.indexOf("stopSelf(latestStartId.get())")
@@ -57,7 +58,8 @@ class OzeroVpnServiceRuntimeRestartTest {
         assertTrue(stopCallStart >= 0)
         assertTrue(restartBody.contains("runtimeConfigRestartCancelled.set(false)"))
         assertTrue(restartBody.contains("runtimeConfigRestartInProgress.set(true)"))
-        assertTrue(shutdownJoinStart > stopCallStart)
+        assertTrue(shutdownRead > stopCallStart)
+        assertTrue(shutdownJoinStart > shutdownRead)
         assertTrue(fgCheckStart > shutdownJoinStart)
         assertTrue(startVpnCall > fgCheckStart)
         assertTrue(stopSelfCall > startVpnCall)

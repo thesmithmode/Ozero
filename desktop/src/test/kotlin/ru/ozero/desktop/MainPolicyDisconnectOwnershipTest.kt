@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
@@ -18,6 +19,29 @@ import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
 internal class MainPolicyDisconnectOwnershipTest : MainOrchestrationFixture() {
+    @Test
+    fun `home disconnect cleans up the live policy despite a stale FPTN monitor`() {
+        val events = CopyOnWriteArrayList<String>()
+        val policy = desktopPolicyTestStore()
+        val runtime = DesktopPolicyRuntime(policy) { desktopPolicyRuntimeFakeRunner(home.resolve("runner"), events) }
+        val target = DesktopPolicyRuntimeTestTarget("singbox", 24001, events)
+        DesktopAppTestFixture(home, policy, policyRuntime = runtime).use { fixture ->
+            val state = fixture.contentState()
+            val outcome = runtime.startTargets(listOf(target), false).get(5, TimeUnit.SECONDS)
+            assertEquals(DesktopProxyConnection.StartOutcome.Started, outcome)
+            assertTrue(runtime.markVerified())
+            state.fptnSnapshot = state.fptnSnapshot.copy(state = State.VERIFIED)
+            state.disconnectHomeOther()
+            runBlocking {
+                withTimeout(5_000) {
+                    while (runtime.snapshot().state != State.STOPPED) delay(10)
+                }
+            }
+            assertEquals(1, target.closeCount.get())
+            assertTrue(events.indexOf("routes:close") in 0 until events.indexOf("target:singbox"))
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(strings = ["byedpi-singbox", "fptn"])
     fun `failed cleanup remains visible and can be retried`(owner: String) {

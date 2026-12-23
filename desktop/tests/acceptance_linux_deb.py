@@ -16,6 +16,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import smoke_linux_deb_replay as replay
+from isolated_linux_resolver import isolated_resolver
 
 LIFECYCLE_STAGES = frozenset((
     "startup", "loopback-namespace-validated", "pkexec-authorization-available",
@@ -106,11 +107,12 @@ def lifecycle_failure_diagnostics(status, output):
     return summary
 
 
-def resolver_status_probe(namespace=None):
+def resolver_status_probe(namespace=None, address=None):
     # A post-failure observation only: never used to decide whether a scenario passed.
     # Keep stdout out of memory (it contains DNS names/addresses), and never publish stderr.
     prefix = [replay.IP, "netns", "exec", namespace] if namespace else []
-    command = replay.sudo(*prefix, "/usr/bin/env", "LC_ALL=C", "/usr/bin/resolvectl", "status")
+    environment = ["LC_ALL=C"] + (["DBUS_SYSTEM_BUS_ADDRESS=" + address] if address else [])
+    command = replay.sudo(*prefix, "/usr/bin/env", *environment, "/usr/bin/resolvectl", "status")
     try:
         result = subprocess.run(
             command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
@@ -178,11 +180,13 @@ def namespace_resources(namespace):
     }
 
 
-def await_namespace_exit(namespace):
+def await_namespace_exit(namespace, resolver):
     deadline = time.monotonic() + 5
     while True:
         pids = replay.run_privileged(replay.IP, "netns", "pids", namespace).split()
-        if not pids:
+        if resolver.process.poll() is not None:
+            raise RuntimeError("Private resolver exited")
+        if not (set(pids) - {str(resolver.pid)}):
             return
         if time.monotonic() >= deadline:
             raise RuntimeError("Namespace processes remained after the launcher exited")
@@ -200,8 +204,9 @@ def remove_policy_fixture(namespace, fixture):
     replay.managed_ip(namespace, family, "rule", "del", "priority", replay.POLICY_PRIORITY, "table", replay.POLICY_TABLE)
 
 
-def verify_restored(namespace, baseline, resources, dns_before, leases_before):
-    await_namespace_exit(namespace)
+def verify_restored(namespace, baseline, resources, dns_before, leases_before, resolver):
+    await_namespace_exit(namespace, resolver)
+    resolver.verify_state()
     if replay.routing_policy_snapshot(namespace) != baseline:
         raise RuntimeError("IPv4 or IPv6 routing policy was not restored")
     if namespace_resources(namespace) != resources:
@@ -227,6 +232,11 @@ def failure_reason(error):
         "IPv4 or IPv6 routing policy was not restored": "routing-not-restored",
         "Namespace interfaces or listeners were not restored": "resources-not-restored",
         "System resolver configuration changed": "resolver-changed",
+        "Private resolver dependencies unavailable": "resolver-dependencies-missing",
+        "Private resolver bus did not start": "resolver-bus-start-failed",
+        "Private resolver did not start": "resolver-start-failed",
+        "Private resolver exited": "resolver-exited",
+        "Private resolver state was not restored": "resolver-state-not-restored",
         "Installed helper lease state changed": "lease-state-changed",
         "Installed launcher timed out": "launcher-timeout",
         "Privileged setup command": "ip-command-failed",
@@ -239,8 +249,8 @@ def failure_reason(error):
     return next((reason for prefix, reason in reasons.items() if message.startswith(prefix)), "other")
 
 
-def run_phase(namespace, launcher, owner, home, fixture, steps):
-    command = replay.launcher_command(namespace, launcher, home, owner.pw_name)
+def run_phase(namespace, launcher, owner, home, fixture, steps, resolver):
+    command = resolver.launcher_command(replay.launcher_command(namespace, launcher, home, owner.pw_name))
     status, output, timeout = replay.run_capture(command, timeout=180)
     if timeout:
         raise RuntimeError("Installed launcher timed out")
@@ -258,7 +268,7 @@ def run_phase(namespace, launcher, owner, home, fixture, steps):
         print("lifecycle-diagnostic: " + summary, flush=True)
         if " code=RESOLVER_UNAVAILABLE " in summary:
             # Probe the exact failing namespace first, then the runner. Both are read-only.
-            isolated = resolver_status_probe(namespace)
+            isolated = resolver_status_probe(namespace, resolver.address)
             host = resolver_status_probe()
             print(f"post-failure-resolver: namespace={isolated} runner={host}", flush=True)
         raise RuntimeError("Installed VPN lifecycle did not complete")
@@ -291,34 +301,36 @@ def exercise(launcher, owner, root, fixture, steps, retry_steps, progress):
     try:
         progress["phase"] = "loopback-setup"
         replay.setup_loopback_namespace(namespace)
-        progress["phase"] = "baseline-snapshot"
-        clean = replay.routing_policy_snapshot(namespace)
-        clean_resources = namespace_resources(namespace)
-        if fixture:
-            progress["phase"] = "policy-fixture"
-            replay.install_policy_fixture(namespace, fixture)
-        progress["phase"] = "policy-snapshot"
-        baseline = replay.routing_policy_snapshot(namespace)
-        resources = namespace_resources(namespace)
-        progress["phase"] = "installed-refusal" if fixture else "installed-lifecycle"
-        run_phase(namespace, launcher, owner, home, fixture, steps)
-        progress["phase"] = "restore-check"
-        verify_restored(namespace, baseline, resources, dns_before, leases_before)
-        steps.append({"name": "routing-interfaces-ports-processes-restored", "status": "passed"})
-        steps.append({"name": "resolver-and-leases-restored", "status": "passed"})
-        if fixture:
-            progress["phase"] = "fixture-removal"
-            remove_policy_fixture(namespace, fixture)
-            verify_restored(namespace, clean, clean_resources, dns_before, leases_before)
-            steps.append({"name": "fixture-removed", "status": "passed"})
-            logs = home / "state" / "ozero" / "logs"
-            if logs.exists():
-                logs.rename(home / "refusal-logs")
-            progress["phase"] = "retry-lifecycle"
-            run_phase(namespace, launcher, owner, home, None, retry_steps)
-            progress["phase"] = "retry-restore"
-            verify_restored(namespace, clean, clean_resources, dns_before, leases_before)
-            retry_steps.append({"name": "same-namespace-home-restored", "status": "passed"})
+        progress["phase"] = "resolver-setup"
+        with isolated_resolver(namespace, root) as resolver:
+            progress["phase"] = "baseline-snapshot"
+            clean = replay.routing_policy_snapshot(namespace)
+            clean_resources = namespace_resources(namespace)
+            if fixture:
+                progress["phase"] = "policy-fixture"
+                replay.install_policy_fixture(namespace, fixture)
+            progress["phase"] = "policy-snapshot"
+            baseline = replay.routing_policy_snapshot(namespace)
+            resources = namespace_resources(namespace)
+            progress["phase"] = "installed-refusal" if fixture else "installed-lifecycle"
+            run_phase(namespace, launcher, owner, home, fixture, steps, resolver)
+            progress["phase"] = "restore-check"
+            verify_restored(namespace, baseline, resources, dns_before, leases_before, resolver)
+            steps.append({"name": "routing-interfaces-ports-processes-restored", "status": "passed"})
+            steps.append({"name": "resolver-and-leases-restored", "status": "passed"})
+            if fixture:
+                progress["phase"] = "fixture-removal"
+                remove_policy_fixture(namespace, fixture)
+                verify_restored(namespace, clean, clean_resources, dns_before, leases_before, resolver)
+                steps.append({"name": "fixture-removed", "status": "passed"})
+                logs = home / "state" / "ozero" / "logs"
+                if logs.exists():
+                    logs.rename(home / "refusal-logs")
+                progress["phase"] = "retry-lifecycle"
+                run_phase(namespace, launcher, owner, home, None, retry_steps, resolver)
+                progress["phase"] = "retry-restore"
+                verify_restored(namespace, clean, clean_resources, dns_before, leases_before, resolver)
+                retry_steps.append({"name": "same-namespace-home-restored", "status": "passed"})
     finally:
         try:
             replay.cleanup_namespace(namespace)
@@ -366,8 +378,11 @@ def main():
                 if retry:
                     retry["status"] = "passed"
             except Exception as error:
+                reason = failure_reason(error)
+                if progress["phase"] == "resolver-setup" and reason == "other":
+                    reason = "resolver-setup-failed"
                 failure = {"name": "scenario-failure", "status": "failed",
-                           "phase": progress["phase"], "reason": failure_reason(error)}
+                           "phase": progress["phase"], "reason": reason}
                 if retry and progress["phase"] in ("retry-lifecycle", "retry-restore"):
                     result["status"] = "passed"
                     retry["steps"].append(failure)

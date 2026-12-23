@@ -178,6 +178,63 @@ class WindowsNetworkLeaseServicePolicyActivationRecoveryTest {
         assertEquals(1, flowPermits)
     }
 
+    @Test
+    fun `retry clears policy journal without closing an already released route again`() {
+        val events = mutableListOf<String>()
+        val caller = WindowsPipeCaller("S-1-5-21-1-2-3-1001", sessionId = 1, processId = 44, local = true)
+        val leaseId = UUID.randomUUID()
+        var clearAttempts = 0
+        val service = WindowsNetworkLeaseService(
+            configurator = object : RouteConfigurator {
+                override fun activate(plan: RoutePlan) = AutoCloseable { events += "policy-close" }
+            },
+            journal = object : WindowsNetworkLeaseJournal {
+                override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) = Unit
+                override fun markActive(leaseId: UUID): Unit = throw IOException("active write failed")
+                override fun clear(leaseId: UUID) {
+                    clearAttempts++
+                    events += "policy-clear-$clearAttempts"
+                    if (clearAttempts == 1) throw IOException("clear failed")
+                }
+            },
+            warpJournal = object : WindowsWarpTunnelJournal {
+                override fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String) = Unit
+                override fun markWarpActive(leaseId: UUID) = Unit
+                override fun clearWarp(leaseId: UUID) {
+                    events += "warp-clear"
+                }
+                override fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend) = Unit
+            },
+            warpBackend = object : WindowsWarpTunnelBackend {
+                override fun validateAndBuildPlan(
+                    configIni: String,
+                    tunnelName: String,
+                    bypassLan: Boolean,
+                    egressOnly: Boolean,
+                ) = warpPlan(tunnelName, egressOnly)
+
+                override fun install(configIni: String, tunnelName: String) = AutoCloseable { events += "warp-close" }
+                override fun recover(tunnelName: String) = Unit
+            },
+        )
+        val tunnel = service.startWarp(caller, leaseId, "synthetic profile", bypassLan = false, egressOnly = true)
+        val policy = warpPlan(tunnel, egressOnly = false).copy(interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE)
+        val attachmentId = UUID.randomUUID()
+
+        val failure = assertThrows(IOException::class.java) {
+            service.attachWarpPolicy(caller, leaseId, attachmentId, policy)
+        }
+        assertEquals("active write failed", failure.message)
+        assertEquals("clear failed", failure.suppressed.single().message)
+        service.detachWarpPolicy(caller, leaseId, attachmentId)
+        service.stop(caller, leaseId)
+
+        assertEquals(
+            listOf("policy-close", "policy-clear-1", "policy-clear-2", "warp-close", "warp-clear"),
+            events,
+        )
+    }
+
     private fun WindowsNetworkLeaseService.permitFlow(caller: WindowsPipeCaller, leaseId: UUID, interfaceName: String) {
         permitWarpFlow(
             caller = caller,

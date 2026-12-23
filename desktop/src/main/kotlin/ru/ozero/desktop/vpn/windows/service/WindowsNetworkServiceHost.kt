@@ -527,7 +527,10 @@ internal object WindowsNetworkServiceHost {
             acceptClient: () -> Unit,
             retryDelay: () -> Unit = { Thread.sleep(1_000) },
         ) {
-            if (!recoverStartup(leases, journal, recoverHev, recoverWarp, recoverNetwork, retryDelay, ::serviceStatus)) return
+            val startupRecovered = recoverStartup(
+                leases, journal, recoverHev, recoverWarp, recoverNetwork, retryDelay, ::serviceStatus,
+            )
+            if (!startupRecovered) return
             while (true) {
                 serviceStatus(SERVICE_RUNNING, SERVICE_ACCEPT_STOP or SERVICE_ACCEPT_SHUTDOWN, 0)
                 while (!stopRequested.get()) {

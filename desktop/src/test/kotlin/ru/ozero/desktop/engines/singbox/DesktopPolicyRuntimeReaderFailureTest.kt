@@ -20,6 +20,42 @@ class DesktopPolicyRuntimeReaderFailureTest {
     lateinit var directory: Path
 
     @Test
+    fun `verification without a session cannot bypass revision or network evidence`() {
+        for (guarded in listOf(false, true)) {
+            val events = mutableListOf<String>()
+            val target = DesktopPolicyRuntimeTestTarget("masque", 24001, events)
+            val selected = object : PolicyTunTarget by target {
+                override fun revisionReader(): (() -> String?)? = if (guarded) ({ "first" }) else null
+            }
+            DesktopPolicyRuntime(
+                policyStore = desktopPolicyTestStore(directory.resolve("policy.json")),
+                runnerFactory = { desktopPolicyRuntimeFakeRunner(directory, events) },
+            ).use { runtime ->
+                assertEquals(
+                    DesktopProxyConnection.StartOutcome.Started,
+                    runtime.startTargets(listOf(selected), false).get(5, TimeUnit.SECONDS),
+                )
+                val session = checkNotNull(runtime.currentPolicySession)
+                val startup = Job()
+                assertTrue(runtime.attachProbe(session, startup))
+                startup.complete()
+                if (guarded) assertFalse(runtime.markVerified()) else assertTrue(runtime.markVerified())
+                val verified = LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.1", null, null, null))
+                assertTrue(runtime.markVerified(session, verified))
+                runtime.networkChanged()
+                assertFalse(runtime.markVerified())
+                assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+                val retry = Job()
+                assertTrue(runtime.recheck(session, retry))
+                runtime.completeRecheck(session, retry, verified)
+                retry.complete()
+                assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
+                assertFalse(events.contains("routes:close"))
+            }
+        }
+    }
+
+    @Test
     fun `a reader exception during startup or recheck fails closed and permits later proof`() {
         val events = mutableListOf<String>()
         val target = DesktopPolicyRuntimeTestTarget("masque", 24001, events)

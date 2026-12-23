@@ -6,9 +6,10 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -213,28 +214,33 @@ class ShutdownCoordinatorBehaviorTest {
         runCurrent()
         fixture.state.startJobRef.set(start)
         fixture.state.stopping.set(true)
-        var cancelled = false
+        val releaseChain = CompletableDeferred<Unit>()
+        var chainEntered = false
+        var chainFinished = false
         coEvery { fixture.chainOrchestrator.stop() } coAnswers {
-            try {
-                awaitCancellation()
-            } finally {
-                cancelled = true
-            }
+            chainEntered = true
+            releaseChain.await()
+            chainFinished = true
         }
 
-        fixture.coordinator.performShutdown(stopRequestStartId = 57)
-        runCurrent()
-
-        assertEquals(2 * budget, testScheduler.currentTime)
-        assertTrue(start.isCancelled)
-        assertFalse(start.isCompleted)
-        assertTrue(cancelled)
-        assertFalse(fixture.state.stopping.get())
-        assertEquals(null, fixture.state.startJobRef.get())
-        verify(exactly = 1) { fixture.tunnelGateway.stop() }
-        verify(exactly = 1) { fixture.stopSelfRequest.invoke(57) }
+        try {
+            fixture.coordinator.performShutdown(stopRequestStartId = 57)
+            runCurrent()
+            assertEquals(2 * budget, testScheduler.currentTime)
+            assertTrue(start.isCancelled)
+            assertFalse(start.isCompleted)
+            assertTrue(chainEntered)
+            assertFalse(chainFinished)
+            assertFalse(fixture.state.stopping.get())
+            assertEquals(null, fixture.state.startJobRef.get())
+            verify(exactly = 1) { fixture.tunnelGateway.stop() }
+            verify(exactly = 1) { fixture.stopSelfRequest.invoke(57) }
+        } finally {
+            releaseChain.complete(Unit)
+        }
         advanceUntilIdle()
         assertTrue(start.isCompleted)
+        assertTrue(chainFinished)
     }
 
     @Test

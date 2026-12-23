@@ -4,11 +4,44 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 
 class DesktopWarpConnectionCleanupRetryMatrixTest {
+    @Test
+    fun `authorization and DNS failures remain actionable without exposing helper diagnostics`() {
+        val cases = mapOf(
+            "POLKIT_CANCELLED" to "Polkit отменён",
+            "POLKIT_FAILED" to "pkexec",
+            "RESOLVER_UNAVAILABLE" to "systemd-resolved",
+            "RESOLVER_ACCESS_DENIED" to "D-Bus",
+        )
+        for ((code, hint) in cases) {
+            val failure = IOException("private wrapper", LinuxHelperBrokerException("private detail", errorCode = code))
+            val connection = DesktopWarpConnection(
+                startupOutcomeProvider = { _, _ -> DesktopWarpConnection.StartupOutcome.Failed(failure) },
+            )
+            try {
+                assertEquals(
+                    DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete,
+                    connection.connect(profile(), "Helper failure").get(2, TimeUnit.SECONDS),
+                )
+                val snapshot = connection.snapshot()
+                assertSame(failure, snapshot.diagnosticFailure)
+                assertFalse(snapshot.sessionPresent)
+                assertTrue(snapshot.errorMessage.orEmpty().contains(hint))
+                assertFalse(snapshot.errorMessage.orEmpty().contains("private"))
+                connection.clearRecoverableFailure()
+                assertEquals(DesktopWarpConnection.State.STOPPED, connection.snapshot().state)
+            } finally {
+                assertTrue(connection.stopAndClose())
+            }
+        }
+    }
+
     @Test
     fun `egress cleanup retains a failed lease and retry closes it exactly once`() {
         val session = FlakySession(failuresBeforeClose = 1)

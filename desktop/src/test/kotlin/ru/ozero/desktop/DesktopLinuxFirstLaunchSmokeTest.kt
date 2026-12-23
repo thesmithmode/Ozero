@@ -5,6 +5,7 @@ import java.nio.file.Path
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -113,5 +114,39 @@ class DesktopLinuxFirstLaunchSmokeTest {
     fun `diagnostic reads a bounded sanitized prefix`() {
         val log = Files.writeString(root.resolve("check.log"), "x".repeat(8192))
         assertTrue(DesktopLinuxFirstLaunchSmoke.diagnostic(log).length <= 4096)
+    }
+
+    @Test
+    fun `missing bundled rule set fails before invoking the engine`() {
+        val bundled = packaged()
+        val requiredId = RoutingPresets.russia().enabledGroups.flatMap { it.sources.ruleSets }.first()
+        val required = checkNotNull(RuleSetCatalog.find(requiredId))
+        Files.delete(bundled.resolve(required.fileName))
+        val work = Files.createDirectory(root.resolve("missing"))
+        var calls = 0
+        val failure = assertThrows(IllegalStateException::class.java) {
+            DesktopLinuxFirstLaunchSmoke.verify(work, bundled) { _, _ ->
+                calls++
+                0
+            }
+        }
+        assertTrue(failure.message.orEmpty().contains("Installed rule-set is unavailable"))
+        assertEquals(0, calls)
+        assertFalse(Files.exists(work.resolve("routing.json")))
+        assertFalse(Files.exists(work.resolve("ozero/rulesets")))
+    }
+
+    @Test
+    fun `engine invocation failure preserves the cause and installed files`() {
+        val bundled = packaged()
+        val work = Files.createDirectory(root.resolve("engine-failure"))
+        val failure = IllegalArgumentException("engine unavailable")
+        val actual = assertThrows(IllegalArgumentException::class.java) {
+            DesktopLinuxFirstLaunchSmoke.verify(work, bundled) { _, _ -> throw failure }
+        }
+        assertSame(failure, actual)
+        assertFalse(Files.exists(work.resolve("routing.json")))
+        assertFalse(Files.exists(work.resolve("ozero/rulesets")))
+        assertTrue(Files.list(bundled).use { paths -> paths.allMatch { Files.readString(it) == "SRSfixture" } })
     }
 }

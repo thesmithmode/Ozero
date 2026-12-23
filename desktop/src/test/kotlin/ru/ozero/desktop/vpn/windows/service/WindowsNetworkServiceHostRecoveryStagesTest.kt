@@ -1,10 +1,13 @@
 package ru.ozero.desktop.vpn.windows.service
 
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -16,6 +19,38 @@ import ru.ozero.desktop.vpn.routing.WindowsDnsSnapshot
 class WindowsNetworkServiceHostRecoveryStagesTest {
     @TempDir
     lateinit var temp: Path
+
+    @Test
+    fun `exhausted startup recovery propagates the final failure without another delay`() {
+        val events = mutableListOf<String>()
+        val failures = listOf(IOException("first"), IOException("last"))
+        var attempt = 0
+        val recovery = WindowsNetworkServiceStartupRecovery(maxAttempts = 2, retryDelay = { events += "delay" })
+
+        val failure = assertThrows(IOException::class.java) {
+            recovery.recover(
+                recover = { throw failures[attempt++] },
+                onFailure = { events += it.message.orEmpty() },
+            )
+        }
+
+        assertSame(failures.last(), failure)
+        assertEquals(listOf("first", "delay", "last"), events)
+        assertEquals(2, attempt)
+    }
+
+    @Test
+    fun `interrupted recovery exits without reporting or retrying`() {
+        val interrupted = InterruptedException("cancelled")
+        val recovery = WindowsNetworkServiceStartupRecovery(retryDelay = { error("unexpected delay") })
+        val failure = assertThrows(InterruptedException::class.java) {
+            recovery.recover(
+                recover = { throw interrupted },
+                onFailure = { error("unexpected failure report") },
+            )
+        }
+        assertSame(interrupted, failure)
+    }
 
     @Test
     fun `host retries later recovery stages without opening clients or clearing earlier journals`() {

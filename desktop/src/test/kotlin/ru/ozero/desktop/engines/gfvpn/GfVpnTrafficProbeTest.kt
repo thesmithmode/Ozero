@@ -83,6 +83,25 @@ class GfVpnTrafficProbeTest {
     }
 
     @Test
+    fun `DNS rejects malformed questions and numeric answers without resolving hosts`() {
+        val format = GfVpnTrafficProbe.Format.DNS
+        val question = """{"name":"example.com.","type":1}"""
+        fun response(questions: String, data: String) =
+            """{"Status":0,"TC":false,"Question":[$questions],""" +
+                """"Answer":[{"name":"example.com.","type":1,"data":"$data"}]}"""
+
+        assertTrue(GfVpnTrafficProbe.validResponse(format, response(question, "8.8.4.4")))
+        val invalid = listOf(
+            response("$question,$question", "8.8.4.4"),
+            response("null", "8.8.4.4"),
+            response(question.replace("example.com.", "other.example."), "8.8.4.4"),
+            response(question.replace("\"type\":1", "\"type\":28"), "8.8.4.4"),
+        ) + listOf("8.8.8", "8.8.8.8.8", "8..8.8", "8.8.8.256", "8.8.8.0000", "8.8.8.a", "8.8.8.-1")
+            .map { response(question, it) }
+        invalid.forEach { assertFalse(GfVpnTrafficProbe.validResponse(format, it), it) }
+    }
+
+    @Test
     fun `requires authenticated SOCKS and verifies TLS and response`() {
         val tls = localTls
         MockWebServer().use { server ->

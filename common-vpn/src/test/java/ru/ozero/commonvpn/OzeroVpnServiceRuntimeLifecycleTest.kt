@@ -881,13 +881,56 @@ class OzeroVpnServiceRuntimeLifecycleTest {
     }
 
     @Test
-    fun `onDestroy joins in-flight shutdown job`() {
+    fun `onDestroy joins completed shutdown without repeating it`() {
         val service = preparedService()
+        val coordinator = mockk<ShutdownCoordinator>(relaxed = true)
+        val router = mockk<RuntimeFailureRouter>(relaxed = true)
         val shutdownJob = Job().apply { complete() }
+        service.setDependency("shutdownCoord", coordinator)
+        service.setDependency("runtimeFailureRouter", router)
         service.setAtomicReference("shutdownJobRef", shutdownJob)
         service.setAtomicBoolean("stopping", false)
         service.destroyAndAwait()
-        assertTrue(true)
+        coVerify(exactly = 0) { coordinator.performShutdown(any()) }
+        verify(exactly = 1) { router.unbind(any()) }
+    }
+
+    @Test
+    fun `onDestroy finishes cleanup after a cancelled shutdown`() {
+        val service = preparedService()
+        val coordinator = mockk<ShutdownCoordinator>(relaxed = true)
+        val router = mockk<RuntimeFailureRouter>(relaxed = true)
+        service.setDependency("shutdownCoord", coordinator)
+        service.setDependency("runtimeFailureRouter", router)
+        service.setAtomicReference("shutdownJobRef", Job().apply { cancel() })
+
+        service.destroyAndAwait()
+        service.onDestroy()
+
+        coVerify(exactly = 1) { coordinator.performShutdown(false) }
+        verify(exactly = 1) { router.unbind(any()) }
+    }
+
+    @Test
+    fun `a service without ownership cannot stop or restart another runtime`() {
+        val service = preparedService()
+        val coordinator = mockk<ShutdownCoordinator>(relaxed = true)
+        service.setDependency("shutdownCoord", coordinator)
+        service.setAtomicBoolean("ownsRuntime", false)
+
+        service.callRestartVpn()
+        service.callStopVpn()
+        assertTrue(service.getAtomicBoolean("stopping"))
+        service.destroyAndAwait()
+        service.callRestartVpn()
+        service.callStopVpn()
+
+        verify(exactly = 0) { coordinator.stopVpn(any()) }
+        coVerify(exactly = 0) { coordinator.performShutdown(any()) }
+        assertEquals(
+            android.app.Service.START_NOT_STICKY,
+            service.onStartCommand(Intent(OzeroVpnService.ACTION_START), 0, 98),
+        )
     }
 
     @Test
@@ -895,6 +938,7 @@ class OzeroVpnServiceRuntimeLifecycleTest {
         val service = preparedService()
         val runtimeFailureRouter = mockk<RuntimeFailureRouter>(relaxed = true)
         val shutdownJob = Job()
+        service.setDependency("shutdownCoord", mockk<ShutdownCoordinator>(relaxed = true))
         service.setDependency("runtimeFailureRouter", runtimeFailureRouter)
         service.setAtomicReference("shutdownJobRef", shutdownJob)
 

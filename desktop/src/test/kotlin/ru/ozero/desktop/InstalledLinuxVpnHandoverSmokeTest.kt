@@ -35,6 +35,8 @@ class InstalledLinuxVpnHandoverSmokeTest {
         var replacePreflight = false
         var cancelConfirmation = false
         var policyChanged = false
+        var policyFailureAt = 0
+        var foreignTrafficFailureAt = 0
         var replaceSessionOnDnsFailure = false
         var rejectDisconnectCommand = false
         var retainForeignOnDisconnect = false
@@ -62,6 +64,8 @@ class InstalledLinuxVpnHandoverSmokeTest {
         private var connects = 0
         private var stops = 0
         private var emptyBeforeStart = 0
+        private var policyChecks = 0
+        private var foreignRequests = 0
         val events: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
         override val handover = KaringHandover(
@@ -140,7 +144,10 @@ class InstalledLinuxVpnHandoverSmokeTest {
         }
 
         override fun request(address: String): String = when {
-            owner != null -> "foreign"
+            owner != null -> {
+                foreignRequests++
+                if (foreignRequests == foreignTrafficFailureAt) "wrong" else "foreign"
+            }
             active && address == InstalledLinuxVpnHandoverSmoke.SPLIT -> if (badSplitTraffic) "wrong" else "split"
             active -> if (badTunnelTraffic) "unexpected" else "ozero"
             else -> if (badUplink || (badUplinkAfterYield && events.contains("takeover"))) {
@@ -150,7 +157,10 @@ class InstalledLinuxVpnHandoverSmokeTest {
             }
         }
 
-        override fun policyUnchanged() = !policyChanged
+        override fun policyUnchanged(): Boolean {
+            policyChecks++
+            return !policyChanged && policyChecks != policyFailureAt
+        }
         override fun verifyDns() {
             if (failDns && replaceSessionOnDnsFailure) current = false
             check(!failDns) { "DNS failed" }
@@ -589,6 +599,37 @@ class InstalledLinuxVpnHandoverSmokeTest {
         dependencies.helperAvailable = false
         assertThrows(IllegalStateException::class.java) {
             InstalledLinuxVpnHandoverSmoke.requirePrivateLab(inaccessible, "1")
+        }
+    }
+
+    @Test
+    fun `foreign traffic is checked at baseline and after each restoration`() {
+        for (failureAt in 1..4) {
+            val ports = Ports().apply { foreignTrafficFailureAt = failureAt }
+            assertThrows(IllegalStateException::class.java) {
+                runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+            }
+            assertFalse(ports.active)
+            assertEquals("foreign0", ports.owner?.interfaceName)
+            assertEquals(failureAt - 1, ports.events.count { it == "foreign-stop" })
+        }
+    }
+
+    @Test
+    fun `policy changes during rollback or takeover prevent further switching`() {
+        for (failureAt in listOf(2, 4, 5)) {
+            val ports = Ports().apply { policyFailureAt = failureAt }
+            assertThrows(IllegalStateException::class.java) {
+                runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+            }
+            assertFalse(ports.active)
+            val expectedStops = if (failureAt == 2) 2 else failureAt - 1
+            assertEquals(expectedStops, ports.events.count { it == "foreign-stop" })
+            if (failureAt == 5) {
+                assertEquals(null, ports.owner)
+            } else {
+                assertEquals("foreign0", ports.owner?.interfaceName)
+            }
         }
     }
 }

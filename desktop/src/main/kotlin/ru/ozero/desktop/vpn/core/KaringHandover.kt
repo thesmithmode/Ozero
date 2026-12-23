@@ -666,7 +666,13 @@ internal class KaringHandover(
             return withContext(NonCancellable + Dispatchers.IO) {
                 // Cleanup must survive cancellation of the startup. Its own timeout still
                 // cancels suspended waits if route inspection or recovery takes too long.
-                withTimeoutOrNull(24_000) { restoreRoutes(pendingDisconnect) } ?: restoreFailed()
+                try {
+                    withTimeoutOrNull(24_000) { restoreRoutes(pendingDisconnect) } ?: restoreFailed()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    restoreFailed()
+                }
             }
         } finally {
             owner.compareAndSet(restoringOwner, null)

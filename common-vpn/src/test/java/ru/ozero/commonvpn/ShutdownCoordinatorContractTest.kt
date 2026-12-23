@@ -121,9 +121,12 @@ class ShutdownCoordinatorContractTest {
 
     @Test
     fun `OzeroVpnService stopVpn delegates to ShutdownCoordinator`() {
+        val stopBody = serviceSource.substringAfter("private fun stopVpn()").substringBefore("private fun restartVpn()")
         assertTrue(
-            serviceSource.contains("private fun stopVpn() {") && serviceSource.contains("shutdownCoord.stopVpn()"),
-            "stopVpn в сервисе должен делегировать в shutdownCoord без inline body.",
+            stopBody.contains("if (!ownsRuntime.get())") &&
+                stopBody.contains("val coordinator = shutdownCoord") &&
+                stopBody.contains("coordinator.stopVpn()"),
+            "stopVpn должен делегировать остановку координатору после проверки владения.",
         )
         assertTrue(
             !serviceSource.contains("private fun recordSessionEnd"),

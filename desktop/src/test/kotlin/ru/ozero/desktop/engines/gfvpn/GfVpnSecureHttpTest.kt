@@ -21,6 +21,37 @@ class GfVpnSecureHttpTest {
     private val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
 
     @Test
+    fun `chunked response is bounded even when content length is unknown`() {
+        MockWebServer().use { server ->
+            val transport = GfVpnSecureHttp(Duration.ofSeconds(5), 4)
+            server.enqueue(MockResponse().setChunkedBody("12345", 2))
+            val failure = assertThrows(IOException::class.java) {
+                transport.get(server.url("/").toUri(), emptyMap(), false)
+            }
+            assertEquals("Ответ источника слишком большой", failure.cause?.message)
+            server.enqueue(MockResponse().setChunkedBody("1234", 2))
+            assertEquals("1234", transport.get(server.url("/").toUri(), emptyMap(), false))
+        }
+    }
+
+    @Test
+    fun `same origin redirect retains credentials and rejects error response`() {
+        MockWebServer().use { server ->
+            val transport = GfVpnSecureHttp(Duration.ofSeconds(5), 100)
+            server.enqueue(MockResponse().setResponseCode(307).setHeader("Location", "/next"))
+            server.enqueue(MockResponse().setResponseCode(403).setBody("denied"))
+            val failure = assertThrows(IOException::class.java) {
+                transport.get(server.url("/").toUri(), mapOf("apikey" to "secret"), false)
+            }
+            assertEquals("Сервер ответил HTTP 403", failure.cause?.message)
+            assertEquals("secret", server.takeRequest().getHeader("apikey"))
+            val redirected = server.takeRequest()
+            assertEquals("/next", redirected.path)
+            assertEquals("secret", redirected.getHeader("apikey"))
+        }
+    }
+
+    @Test
     fun `numeric IPv4 and IPv6 never reach the DNS resolver`() {
         val names = mutableListOf<String>()
         val dns = gfVpnBootstrapDns(object : Dns {

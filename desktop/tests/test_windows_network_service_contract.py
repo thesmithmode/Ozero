@@ -188,11 +188,15 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         stages_start = host.index("private fun recoverStartupStages(", startup_start)
         loop = host[loop_start:host.index("internal fun serviceStatus", loop_start)]
         running = loop.index("while (true) {\n                serviceStatus(SERVICE_RUNNING")
-        self.assertIn(
-            "if (!recoverStartup(leases, journal, recoverHev, recoverWarp, recoverNetwork, retryDelay, ::serviceStatus)) return",
+        startup_guard = re.search(
+            r"\bval\s+startupRecovered\s*=\s*recoverStartup\s*\(\s*"
+            r"leases\s*,\s*journal\s*,\s*recoverHev\s*,\s*recoverWarp\s*,\s*"
+            r"recoverNetwork\s*,\s*retryDelay\s*,\s*::\s*serviceStatus\s*,?\s*\)\s*"
+            r"if\s*\(\s*!\s*startupRecovered\s*\)\s*(?:\{\s*return\s*\}|return\b)",
             loop,
         )
-        self.assertLess(loop.index("if (!recoverStartup("), running)
+        self.assertIsNotNone(startup_guard)
+        self.assertLess(startup_guard.end(), running)
         startup = host[startup_start:stages_start]
         self.assertIn("recover = { recoverStartupStages(leases, journal, recoverHev, recoverWarp, recoverNetwork) }", startup)
         self.assertIn("ERROR_OPERATION_ABORTED", startup)
@@ -318,10 +322,16 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
         client = (SERVICE_SOURCE / "WindowsNetworkBrokerClient.kt").read_text(encoding="utf-8")
         main = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/Main.kt").read_text(encoding="utf-8")
-        self.assertIn("is WindowsNetworkBrokerProtocol.Request.Health -> {", host)
-        self.assertIn("leases.hevExitCode(authenticatedCaller, request.leaseId)", host)
-        self.assertIn("fun hevExitCode(caller: WindowsPipeCaller, leaseId: UUID)", (SERVICE_SOURCE / "WindowsNetworkLeaseService.kt").read_text(encoding="utf-8"))
-        self.assertNotIn("configurator.activate", host[host.index("Request.Health -> {"):host.index("\n                        }", host.index("Request.Health -> {"))])
+        lease = (SERVICE_SOURCE / "WindowsNetworkLeaseService.kt").read_text(encoding="utf-8")
+        health = re.search(r"is\s+WindowsNetworkBrokerProtocol\.Request\.Health\s*->\s*\{([^{}]*)\}", host)
+        self.assertIsNotNone(health)
+        self.assertRegex(
+            health.group(1),
+            r"\A\s*processExitCode\s*=\s*leases\.hevExitCode\s*\(\s*authenticatedCaller\s*,\s*request\.leaseId\s*\)\s*\Z",
+        )
+        self.assertIn("fun hevExitCode(caller: WindowsPipeCaller, leaseId: UUID)", lease)
+        self.assertIn("caller.requireInteractiveLocal()", lease)
+        self.assertIn("lease.owner == caller && lease.id == leaseId", lease)
         self.assertIn("fun healthCheck()", client)
         self.assertIn("--windows-network-service-healthcheck", main)
 
