@@ -121,6 +121,8 @@ internal fun DesktopAppState.restoreDesktopBackup(
     val categories = archive.categories.intersect(requested)
     if (categories.isEmpty()) throw NoSelectedBackupCategories()
     val backup = archive.copy(categories = categories).selectedData()
+    // Validate platform-specific rules before, not after, writing any section.
+    backup.routingConfig?.let(routingEditor::checkPlatform)
     val singbox = backup.singboxSelection()
     val token = backup.fptnToken?.let(::restoreToken)
     val masque = DesktopMasqueSettings(
@@ -147,6 +149,11 @@ private fun DesktopAppState.persistDesktopRestore(
     val backup = restored.backup
     DesktopBackupStoreTransaction.run {
         if (BackupCategory.CORE in backup.categories) {
+            backup.routingConfig?.let { routing ->
+                replace(routingPolicyStore::snapshot, routingPolicyStore::restoreSnapshot) {
+                    routingPolicyStore.saveConfig(routing)
+                }
+            }
             replace(warpProfileStore::snapshot, warpProfileStore::restore) {
                 warpProfileStore.save(backup.warpProfiles)
             }
@@ -205,6 +212,7 @@ private fun DesktopAutoStartManager.restoreRegistration(enabled: Boolean): Strin
 private fun DesktopAppState.applyCoreRestore(restored: PreparedDesktopRestore) {
     val backup = restored.backup
     val preferences = restored.preferences
+    backup.routingConfig?.let(routingEditor::displayRestoredConfig)
     warpProfiles = backup.warpProfiles
     warpProfileStoreAvailable = true
     warpProfileError = null

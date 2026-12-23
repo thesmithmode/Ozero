@@ -112,6 +112,37 @@ class DesktopRoutingPolicyStore(
         writeAtomically(destination, bytes)
     }
 
+    /** Only an explicitly saved policy belongs in an archive; absent means preserve the recipient's configuration. */
+    @Synchronized
+    internal fun backupConfig(): RoutingConfig? = snapshot()?.let { bytes ->
+        try {
+            DesktopRoutingConfigJson.fromJson(decodeUtf8(bytes))
+        } finally {
+            bytes.fill(0)
+        }
+    }
+
+    @Synchronized
+    internal fun snapshot(): ByteArray? {
+        validatePathComponents(policyFile, requireLeaf = false)
+        if (Files.notExists(policyFile, LinkOption.NOFOLLOW_LINKS)) return null
+        validateRegularFile(policyFile)
+        return readBounded(policyFile, "Routing policy file")
+    }
+
+    @Synchronized
+    internal fun restoreSnapshot(bytes: ByteArray?) {
+        validatePathComponents(policyFile, requireLeaf = false)
+        validateRegularFile(policyFile)
+        if (bytes == null) {
+            Files.deleteIfExists(policyFile)
+        } else {
+            ensurePrivateDirectory()
+            writeAtomically(policyFile, bytes)
+        }
+        mutableRevision.value += 1
+    }
+
     private fun encode(policy: DesktopRoutingPolicy): ByteArray = try {
         DesktopRoutingPolicyJson.toJson(policy).toByteArray(StandardCharsets.UTF_8).also { bytes ->
             if (bytes.size > MAX_FILE_BYTES) throw IOException("Routing policy file exceeds the size limit")

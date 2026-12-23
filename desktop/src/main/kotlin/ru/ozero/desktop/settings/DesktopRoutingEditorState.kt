@@ -135,7 +135,14 @@ internal class DesktopRoutingEditorState(
         )
     }
 
-    private fun checkPlatform(next: RoutingConfig) {
+    internal fun displayRestoredConfig(next: RoutingConfig) {
+        config = next
+        valid = true
+        actionError = null
+        blockingError = null
+    }
+
+    internal fun checkPlatform(next: RoutingConfig) {
         if (directAllowed) return
         val direct = next.finalAction.kind == RoutingGroupActionKind.DIRECT ||
             next.enabledGroups.any { it.action.kind == RoutingGroupActionKind.DIRECT }

@@ -108,7 +108,8 @@ internal fun DesktopBackupScreen(
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(
                         "Полная копия: настройки приложения, профили WARP, sing-box и MASQUE, " +
-                            "токен FPTN, настройки ByeDPI и группы подписок с URL и профилями.",
+                            "токен FPTN, настройки ByeDPI, сохранённые правила маршрутизации " +
+                            "и группы подписок с URL и профилями.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     BackupCategoryRows("backup", draft) { draft = it }

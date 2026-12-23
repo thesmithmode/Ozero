@@ -317,6 +317,7 @@ private fun DesktopAppState.readCoreBackupSources(): DesktopBackupData {
     }
     return DesktopBackupData(
         preferences = preferences,
+        routingConfig = readBackupSource("правила маршрутизации", routingPolicyStore::backupConfig),
         warpProfiles = readBackupSource("WARP-профили", warpProfileStore::load),
         fptnToken = readBackupSource("токен FPTN", fptnTokenStore::load)?.rawToken,
         subscriptionGroups = groups,

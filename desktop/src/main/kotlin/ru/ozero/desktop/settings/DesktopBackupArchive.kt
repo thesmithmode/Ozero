@@ -1,5 +1,7 @@
 package ru.ozero.desktop.settings
 
+import ru.ozero.desktop.vpn.routing.DesktopRoutingConfigJson
+import ru.ozero.shared.routingui.RoutingConfig
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -49,6 +51,7 @@ internal data class DesktopBackupData(
     val localSingboxProfileJson: String? = null,
     val containsFptnTokenSection: Boolean = true,
     val containsSubscriptionSection: Boolean = true,
+    val routingConfig: RoutingConfig? = null,
 ) {
     // Sanitize before validation and serialization, including credentials in unselected profiles.
     fun selectedData(): DesktopBackupData {
@@ -57,6 +60,7 @@ internal data class DesktopBackupData(
         val masque = BackupCategory.MASQUE in categories
         return copy(
             preferences = if (core) preferences else DesktopUserPreferences(),
+            routingConfig = if (core) routingConfig else null,
             warpProfiles = if (core) warpProfiles else emptyList(),
             singboxProfileJson = if (core) singboxProfileJson else null,
             localSingboxProfileJson = if (core) localSingboxProfileJson else null,
@@ -90,6 +94,7 @@ internal object DesktopBackupArchive {
         validatePassword(password)
         val selected = data.selectedData()
         val version = when {
+            selected.routingConfig != null -> ROUTING_VERSION
             selected.masqueProfileJson == null && selected.masqueTransport != MasqueTransport.AUTO.name ->
                 STANDALONE_TRANSPORT_VERSION
             selected.categories.size == BackupCategory.entries.size -> LOCAL_PROFILE_VERSION
@@ -261,7 +266,10 @@ internal object DesktopBackupArchive {
                 if (version >= LOCAL_PROFILE_PARTIAL_VERSION) {
                     put("categories", JSONArray(data.categories.map { it.name }))
                 }
-                if (version == STANDALONE_TRANSPORT_VERSION) {
+                if (version == ROUTING_VERSION) {
+                    put("routingPolicy", JSONObject(DesktopRoutingConfigJson.toJson(requireNotNull(data.routingConfig))))
+                }
+                if (version >= STANDALONE_TRANSPORT_VERSION) {
                     put("masqueTransport", MasqueTransport.valueOf(data.masqueTransport).name)
                 }
             }
@@ -301,6 +309,9 @@ internal object DesktopBackupArchive {
             PARTIAL_VERSION -> BYEDPI_ROOT_FIELDS - "appMode" + "categories"
             LOCAL_PROFILE_VERSION -> BYEDPI_ROOT_FIELDS - "appMode" + "localSingboxProfile"
             LOCAL_PROFILE_PARTIAL_VERSION -> BYEDPI_ROOT_FIELDS - "appMode" + setOf("categories", "localSingboxProfile")
+            ROUTING_VERSION ->
+                BYEDPI_ROOT_FIELDS - "appMode" +
+                    setOf("categories", "localSingboxProfile", "masqueTransport", "routingPolicy")
             STANDALONE_TRANSPORT_VERSION ->
                 BYEDPI_ROOT_FIELDS - "appMode" + setOf("categories", "localSingboxProfile", "masqueTransport")
             else -> emptySet()
@@ -519,6 +530,13 @@ internal object DesktopBackupArchive {
             categories = categories,
             containsFptnTokenSection = root.has("fptnToken"),
             containsSubscriptionSection = root.has("subscriptionGroups"),
+            routingConfig = if (version == ROUTING_VERSION) {
+                if (BackupCategory.CORE !in categories) throw IOException("Routing must belong to core settings")
+                val value = root.optJSONObject("routingPolicy") ?: throw IOException("Backup routing policy is invalid")
+                DesktopRoutingConfigJson.fromJson(value.toString())
+            } else {
+                null
+            },
             preferences = preferences,
             warpProfiles = profiles,
             singboxProfileJson = singboxProfileJson,
@@ -542,7 +560,15 @@ internal object DesktopBackupArchive {
                 null
             },
             masqueProfileJson = masqueFields?.getString("profileJson"),
-            masqueTransport = if (version == STANDALONE_TRANSPORT_VERSION) {
+            masqueTransport = if (version == ROUTING_VERSION) {
+                val value = root.opt("masqueTransport") as? String
+                    ?: throw IOException("Backup MASQUE transport is invalid")
+                when {
+                    masqueFields != null && value == masqueFields.getString("transport") -> value
+                    masqueFields == null && value == MasqueTransport.AUTO.name -> value
+                    else -> standaloneMasqueTransport(root, categories)
+                }
+            } else if (version == STANDALONE_TRANSPORT_VERSION) {
                 standaloneMasqueTransport(root, categories)
             } else {
                 masqueFields?.getString("transport") ?: MasqueTransport.AUTO.name
@@ -778,6 +804,7 @@ internal object DesktopBackupArchive {
     private const val LOCAL_PROFILE_VERSION = 9
     private const val LOCAL_PROFILE_PARTIAL_VERSION = 10
     private const val STANDALONE_TRANSPORT_VERSION = 11
+    private const val ROUTING_VERSION = 12
     private val SUPPORTED_FORMAT_VERSIONS =
         setOf(
             LEGACY_FORMAT_VERSION,
@@ -791,6 +818,7 @@ internal object DesktopBackupArchive {
             LOCAL_PROFILE_VERSION,
             LOCAL_PROFILE_PARTIAL_VERSION,
             STANDALONE_TRANSPORT_VERSION,
+            ROUTING_VERSION,
         )
     private const val SALT_BYTES = 16
     private const val NONCE_BYTES = 12
