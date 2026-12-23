@@ -59,7 +59,11 @@ internal object InstalledLinuxPolicyTunSmoke {
             "The policy smoke is outside its isolated client network namespace"
         }
         requireLabResolver(files.resolverLines)
-        requireLabNetwork(dependencies, System.getenv("OZERO_INSTALLED_POLICY_GROUPS") == "1")
+        requireLabNetwork(
+            dependencies,
+            System.getenv("OZERO_INSTALLED_POLICY_GROUPS") == "1" ||
+                System.getenv("OZERO_INSTALLED_POLICY_GFVPN_SECONDARY") == "1",
+        )
     }
 
     internal fun requireLabResolver(lines: List<String>) {
@@ -112,6 +116,10 @@ internal object InstalledLinuxPolicyTunSmoke {
     }
 
     fun exercise(dependencies: RunDependencies) {
+        if (System.getenv("OZERO_INSTALLED_POLICY_GFVPN_SECONDARY") == "1") {
+            InstalledLinuxGfVpnPolicySmoke.exercise(dependencies)
+            return
+        }
         if (System.getenv("OZERO_INSTALLED_POLICY_GROUPS") == "1") {
             InstalledLinuxPolicyGroupsSmoke.exercise(dependencies)
             return

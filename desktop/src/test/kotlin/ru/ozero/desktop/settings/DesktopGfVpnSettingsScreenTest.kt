@@ -202,6 +202,23 @@ class DesktopGfVpnSettingsScreenTest {
     }
 
     @Test
+    fun sharedPolicyExplainsWhyIndividualDisconnectIsNotAvailable() = runComposeUiTest {
+        val message = "gfVPN используется правилами маршрутизации. Управляйте общим подключением на главном экране."
+        setContent {
+            Screen(
+                GfVpnV2Settings(manualLinks = links.first()),
+                nodes.take(1),
+                message = message,
+                state = DesktopVpnController.State.VERIFIED,
+                operationPending = true,
+            )
+        }
+        onNodeWithText("Отключить gfVPN").assertIsNotEnabled()
+        onNodeWithText(message).assertIsDisplayed()
+        onNode(isToggleable()).assertIsNotEnabled()
+    }
+
+    @Test
     fun activeSessionOffersDisconnectAndLocksEditing() = runComposeUiTest {
         var disconnected = 0
         var state by mutableStateOf(DesktopVpnController.State.VERIFIED)

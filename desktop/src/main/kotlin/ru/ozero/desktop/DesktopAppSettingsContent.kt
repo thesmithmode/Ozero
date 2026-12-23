@@ -465,13 +465,17 @@ private fun DesktopAppState.AppSettingsGfVpn(modifier: Modifier) {
         nodes = gfVpnNodes,
         latencies = gfVpnLatencies,
         autoEnabled = DesktopEngineOption.GFVPN.name in userPreferences.engineAutoPriority,
-        message = if (gfVpnAutoRefreshPending) desktopString("desktop_gfvpn_refreshing_background") else gfVpnMessage,
+        message = when {
+            gfVpnSharedPolicyOwned -> desktopString("desktop_gfvpn_shared_policy")
+            gfVpnAutoRefreshPending -> desktopString("desktop_gfvpn_refreshing_background")
+            else -> gfVpnMessage
+        },
         runtimeSupported = gfVpnController.supported,
         error = gfVpnError ?: proxyConnectionSnapshot.errorMessage
-            .takeIf { gfVpnSessionActive } ?: gfVpnAutoRefreshError,
+            .takeIf { gfVpnSessionActive || gfVpnSharedPolicyOwned } ?: gfVpnAutoRefreshError,
         busy = gfVpnBusy || desktopBackupRestoring,
         state = gfVpnConnectionState,
-        operationPending = gfVpnOperationPending,
+        operationPending = gfVpnOperationPending || gfVpnSharedPolicyOwned,
         actions = DesktopGfVpnActions(
             onSave = saveGfVpnSettings,
             onRefresh = refreshGfVpn.takeUnless { gfVpnAutoRefreshPending },

@@ -419,7 +419,17 @@ internal val DesktopAppState.setGfVpnAutoEnabled: (Boolean) -> Unit get() = { en
 
 internal val DesktopAppState.gfVpnSessionActive get() = proxyConnectionSnapshot.engineId == GFVPN_ENGINE_ID
 
-internal val DesktopAppState.gfVpnConnectionState get() = if (gfVpnSessionActive) {
+/** A secondary egress belongs to the primary policy session, not to its settings-screen stop button. */
+internal val DesktopAppState.gfVpnSharedPolicyOwned: Boolean
+    get() {
+        val snapshot = proxyConnectionSnapshot
+        val owner = snapshot.engineId ?: return false
+        if (owner == GFVPN_ENGINE_ID) return false
+        return GFVPN_ENGINE_ID in snapshot.liveEngineIds ||
+            (snapshot.operationPending && GFVPN_ENGINE_ID in requiredPolicyEngineIds(owner))
+    }
+
+internal val DesktopAppState.gfVpnConnectionState get() = if (gfVpnSessionActive || gfVpnSharedPolicyOwned) {
     when {
         proxyConnectionSnapshot.disconnecting -> DesktopVpnController.State.STOPPING
         proxyConnectionSnapshot.operationPending &&
@@ -431,7 +441,7 @@ internal val DesktopAppState.gfVpnConnectionState get() = if (gfVpnSessionActive
     DesktopVpnController.State.STOPPED
 }
 
-internal val DesktopAppState.gfVpnOperationPending get() = gfVpnSessionActive &&
+internal val DesktopAppState.gfVpnOperationPending get() = (gfVpnSessionActive || gfVpnSharedPolicyOwned) &&
     proxyConnectionSnapshot.operationPending
 
 internal val DesktopAppState.awaitingWarp get() = userPreferences.awaitingWarpSupport(warpRuntimeSupport)
@@ -480,5 +490,6 @@ internal fun DesktopAppState.configuredProxyEngineIds(): List<String> =
             byeDpiSingbox = profile != null && byeDpiCapabilities.availableForFullTunnel,
             opera = userPreferences.operaServerAddress != null,
             masque = masqueSettings.profile != null,
+            gfVpn = gfVpnController.supported && gfVpnController.hasStartInput(gfVpnSettings, gfVpnNodes),
         ),
     )

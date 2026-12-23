@@ -36,14 +36,15 @@ class DesktopPolicyEnginePlanTest {
                 byeDpiSingbox = true,
                 opera = true,
                 masque = true,
+                gfVpn = true,
             ),
         )
 
-        assertEquals(listOf("singbox", "byedpi-singbox", "opera", "masque"), configured)
+        assertEquals(listOf("singbox", "byedpi-singbox", "opera", "masque", "gfvpn"), configured)
         assertEquals(
-            listOf("opera", "masque"),
+            listOf("opera", "masque", "gfvpn"),
             DesktopPolicyEnginePlan.additionalTargetIds(
-                required = linkedSetOf("singbox", "masque", "opera"),
+                required = linkedSetOf("singbox", "gfvpn", "masque", "opera"),
                 alreadyPrepared = setOf("singbox"),
                 configured = configured,
             ),
@@ -130,6 +131,7 @@ class DesktopPolicyEnginePlanTest {
             DesktopProxyTargetAvailability(byeDpiSingbox = true) to listOf("byedpi-singbox"),
             DesktopProxyTargetAvailability(opera = true) to listOf("opera"),
             DesktopProxyTargetAvailability(masque = true) to listOf("masque"),
+            DesktopProxyTargetAvailability(gfVpn = true) to listOf("gfvpn"),
         )
 
         cases.forEach { (availability, expected) ->

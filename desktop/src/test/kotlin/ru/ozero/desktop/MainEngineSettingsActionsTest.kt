@@ -22,6 +22,7 @@ import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
+import ru.ozero.shared.routingui.RoutingGroupAction
 
 internal class MainEngineSettingsActionsTest : MainDesktopActionFixture() {
     @Test
@@ -271,6 +272,30 @@ internal class MainEngineSettingsActionsTest : MainDesktopActionFixture() {
             userPreferences = userPreferences.copy(engineAutoPriority = listOf("GFVPN"))
             setGfVpnAutoEnabled(false)
             assertEquals(DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY, preferencesStore.load().engineAutoPriority)
+        }
+    }
+
+    @Test
+    fun `secondary gfVPN reports the shared policy without taking primary ownership`() {
+        with(desktop) {
+            val idle = proxyConnectionSnapshot.copy(engineId = "singbox")
+            proxyConnectionSnapshot = idle.copy(
+                state = State.VERIFIED,
+                liveEngineIds = listOf("singbox", GFVPN_ENGINE_ID),
+            )
+            assertTrue(gfVpnSharedPolicyOwned)
+            assertFalse(gfVpnSessionActive)
+            assertEquals(State.VERIFIED, gfVpnConnectionState)
+            proxyConnectionSnapshot = idle.copy(state = State.VERIFIED, liveEngineIds = listOf("singbox"))
+            assertFalse(gfVpnSharedPolicyOwned)
+            assertEquals(State.STOPPED, gfVpnConnectionState)
+            assertTrue(routingEditor.setFinal(RoutingGroupAction.engine(GFVPN_ENGINE_ID)))
+            proxyConnectionSnapshot = idle.copy(state = State.STARTING, operationPending = true)
+            assertTrue(gfVpnSharedPolicyOwned)
+            assertTrue(gfVpnOperationPending)
+            assertEquals(State.STARTING, gfVpnConnectionState)
+            proxyConnectionSnapshot = idle
+            assertFalse(gfVpnSharedPolicyOwned)
         }
     }
 

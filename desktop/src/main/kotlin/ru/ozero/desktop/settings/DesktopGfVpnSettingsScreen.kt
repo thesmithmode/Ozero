@@ -139,6 +139,7 @@ fun DesktopGfVpnSettingsScreen(
             onDisconnect = actions.onDisconnect,
             onAutoEnabled = actions.onAutoEnabled,
         )
+        message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         DesktopGfVpnServerList(
             selection = GfVpnNodeSelector.canonicalSelection(nodes, settings.selection),
             nodes = nodes,
@@ -186,7 +187,6 @@ fun DesktopGfVpnSettingsScreen(
             singleLine = true,
             enabled = editingEnabled,
         )
-        message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (unsaved) {
             Text(desktopString("desktop_gfvpn_save_before_connect"), style = MaterialTheme.typography.bodySmall)

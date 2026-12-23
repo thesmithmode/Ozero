@@ -1,6 +1,9 @@
 package ru.ozero.desktop
 
 import java.util.concurrent.CompletableFuture
+import javax.swing.SwingUtilities
+import ru.ozero.desktop.engines.gfvpn.GfVpnRefreshResult
+import ru.ozero.desktop.settings.DesktopGfVpnStartPlan
 import ru.ozero.desktop.engines.byedpi.BundledByeDpiRuntime
 import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
@@ -31,6 +34,28 @@ internal fun masqueUpstreamHosts(
         if (ipv6Enabled) fields.optString("endpoint_h2_v6").takeIf(String::isNotBlank)?.let(::add)
     }
 }.distinctBy { ru.ozero.desktop.vpn.routing.RouteInputs.ip(it).literal }
+
+/** A gfVPN child owns only its loopback SOCKS listener; the policy runner owns system routes. */
+internal fun gfVpnPolicyTargetFactory(
+    prepare: () -> DesktopGfVpnStartPlan,
+    publishRefresh: (GfVpnRefreshResult) -> Unit = {},
+): PolicyTunTargetFactory = PolicyTunTargetFactory(GFVPN_ENGINE_ID) {
+    val plan = prepare()
+    plan.initialRefresh?.let(publishRefresh)
+    PolicyTunTargetProxy.start(plan.engine, plan.configJson, plan.upstreamHosts, GFVPN_ENGINE_ID)
+}
+
+private fun DesktopAppState.configuredGfVpnFactory(ipv6Enabled: Boolean): PolicyTunTargetFactory {
+    val settings = gfVpnSettings
+    // The preflight verifies configuration without reading a remote source or staging binaries.
+    gfVpnController.validateStart(settings).getOrThrow()
+    return gfVpnPolicyTargetFactory(
+        prepare = { gfVpnController.prepareStart(settings, ipv6Enabled).getOrThrow() },
+        publishRefresh = { refresh ->
+            SwingUtilities.invokeLater { cacheInitialGfVpnRefresh(settings, refresh, ipv6Enabled) }
+        },
+    )
+}
 
 internal fun DesktopAppState.configuredProxyTargetFactories(
     requiredEngineIds: Set<String>,
@@ -144,6 +169,7 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
                 }
             )
         }
+        if (GFVPN_ENGINE_ID in needed) add(configuredGfVpnFactory(ipv6Enabled))
     }
     val available = factories.map(PolicyTunTargetFactory::engineId).toSet()
     val missing = needed - available

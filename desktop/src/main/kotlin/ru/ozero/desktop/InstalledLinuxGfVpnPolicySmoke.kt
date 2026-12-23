@@ -1,0 +1,118 @@
+package ru.ozero.desktop
+
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.Socket
+import java.util.concurrent.TimeUnit
+import ru.ozero.desktop.InstalledLinuxVpnLifecycleSmoke.RunDependencies
+import ru.ozero.desktop.engines.gfvpn.GfVpnV2Engine
+import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
+import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
+import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
+import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.engines.tgwss.WarpSocksSocketFactory
+import ru.ozero.desktop.settings.DesktopGfVpnStartPlan
+import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.vpn.core.DesktopProxyConnection
+import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.shared.routingui.RoutingConfig
+import ru.ozero.shared.routingui.RoutingGroup
+import ru.ozero.shared.routingui.RoutingGroupAction
+import ru.ozero.shared.routingui.RoutingGroupSources
+
+/** Only runs in the root-owned isolated Debian policy lab; both egresses use packaged engines. */
+internal object InstalledLinuxGfVpnPolicySmoke {
+    private const val PEER = "192.0.2.2"
+    private const val PRIMARY = "203.0.113.7"
+    private const val SECONDARY = "203.0.113.14"
+    private const val MARKER = "policy-gfvpn"
+    private const val PORT = 18080
+    private const val FIXTURE = "vless://b831381d-6324-4d53-ad4f-8cda48b30811@192.0.2.2:1082?type=tcp&security=none"
+
+    fun exercise(dependencies: RunDependencies) {
+        BundledSingboxRuntime.extract().use { bundle ->
+            val store = DesktopRoutingPolicyStore(bundle.runtimeDirectory.resolve("gfvpn-policy.json"))
+            store.saveConfig(
+                RoutingConfig(
+                    listOf(
+                        RoutingGroup(
+                            "gf-secondary", "gfVPN target", true, RoutingGroupAction.engine(GFVPN_ENGINE_ID),
+                            RoutingGroupSources(ipCidrs = listOf("$SECONDARY/32")),
+                        )
+                    ),
+                    RoutingGroupAction.Auto,
+                    privateDirect = false,
+                )
+            )
+            val profile = SingboxDesktopProfile.parse(
+                """{"inbounds":[{"type":"socks","tag":"in","listen":"127.0.0.1","listen_port":1080}],
+                    "outbounds":[{"type":"socks","tag":"peer","server":"$PEER","server_port":1081}],
+                    "route":{"final":"peer"}}""",
+            )
+            val secondary = gfVpnPolicyTargetFactory(prepare = {
+                DesktopGfVpnStartPlan(
+                    createEngine = {
+                        GfVpnV2Runtime.bundled().createEngine(
+                            ipv4Hosts = mapOf(PEER to listOf(PEER)),
+                            trafficProbe = { port, credentials ->
+                                // A real authenticated SOCKS request through the packaged Xray peer,
+                                // not an assumed readiness result or a connection to the Internet.
+                                WarpSocksSocketFactory(port, credentials.username, credentials.password)
+                                    .createSocket(SECONDARY, PORT).use { request(it, SECONDARY) == MARKER }
+                            },
+                        )
+                    },
+                    configJson = GfVpnV2Engine.configJson(listOf(FIXTURE), "auto"),
+                    upstreamHosts = listOf(PEER),
+                )
+            })
+            DesktopPolicyRuntime(store).use { runtime ->
+                InstalledLinuxPolicyGroupsSmoke.verifyAndDisconnect(
+                    disconnect = { runtime.disconnect().get(60, TimeUnit.SECONDS) },
+                    stopped = { runtime.snapshot().state == DesktopVpnController.State.STOPPED },
+                ) {
+                    val outcome = runtime.connectWithOutcome(
+                        bundle.createEngine(profile), profile.sourceJson, profile.upstreamHosts,
+                        bypassLan = false,
+                        additionalTargetFactories = listOf(secondary),
+                        ipv6Enabled = true,
+                    ).get(100, TimeUnit.SECONDS)
+                    check(outcome == DesktopProxyConnection.StartOutcome.Started) {
+                        "Mixed egress policy failed: $outcome"
+                    }
+                    check(runtime.snapshot().liveEngineIds == listOf("singbox", GFVPN_ENGINE_ID))
+                    // gfVPN has no validated IPv6 capability, so the existing policy conservatively
+                    // blocks IPv6 for this mixed session instead of allowing an unprotected path.
+                    check(runtime.currentPolicySession?.ipv4Only == true)
+                    for (address in listOf(PRIMARY, SECONDARY)) {
+                        InstalledLinuxPolicyTunSmoke.requireRoute(
+                            dependencies, address, RoutePlan.SINGBOX_LINUX_INTERFACE,
+                        )
+                    }
+                    InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, PEER, "lab0")
+                    check(request(SECONDARY) == MARKER)
+                    check(request(PRIMARY) == "policy-primary")
+                    InstalledLinuxPolicyTunSmoke.requireUnavailable { request("2001:db8::7") }
+                    println("OZERO_GFVPN_SECONDARY_TRAFFIC_OK")
+                }
+            }
+        }
+        InstalledLinuxPolicyTunSmoke.requireLabNetwork(dependencies, physicalDefault = true)
+        println("OZERO_GFVPN_SECONDARY_CLEANUP_OK")
+    }
+
+    private fun request(address: String): String = Socket(Proxy.NO_PROXY).use { socket ->
+        socket.connect(InetSocketAddress(address, PORT), 4_000)
+        request(socket, address)
+    }
+
+    private fun request(socket: Socket, address: String): String {
+        socket.soTimeout = 4_000
+        socket.getOutputStream().write(
+            "GET /ozero-vpn-smoke HTTP/1.1\r\nHost: $address\r\nConnection: close\r\n\r\n"
+                .toByteArray(Charsets.US_ASCII),
+        )
+        return readInstalledHttpMarker(socket.getInputStream())
+    }
+}

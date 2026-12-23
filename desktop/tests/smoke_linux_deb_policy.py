@@ -9,11 +9,13 @@ from pathlib import Path
 import pwd
 import runpy
 import select
+import shutil
 import socket
 import subprocess
 import sys
 import threading
 import time
+import zipfile
 from types import SimpleNamespace
 
 
@@ -34,6 +36,11 @@ GROUP_EXPECTED = {
 }
 DIRECT_DNS = "77.88.8.8"
 DIRECT_IP = "203.0.113.9"
+GF_DEST = "203.0.113.14"
+GF_PORT = 1082
+GF_UUID = "b831381d-6324-4d53-ad4f-8cda48b30811"
+GF_MARKER = b"policy-gfvpn"
+XRAY_RESOURCE = "native/gfvpn/linux-x86_64/xray"
 POLICY_DOMAIN_IPS = {
     b"ozero.test": "203.0.113.10",
     b"allowed.ozero.test": "203.0.113.11",
@@ -186,9 +193,9 @@ def serve_marker(listener, client, remaining, ordered=False, lock=None, resolved
         return finished
 
 
-def peer(groups=False):
+def peer(groups=False, expected=None):
     require(os.geteuid() != 0, "The SOCKS peer must run as the unprivileged user")
-    remaining = (GROUP_EXPECTED if groups else EXPECTED).copy()
+    remaining = (expected if expected is not None else (GROUP_EXPECTED if groups else EXPECTED)).copy()
     with socket.socket() as listener:
         listener.bind((lab.ENDPOINT, 1081))
         listener.listen()
@@ -239,6 +246,82 @@ def peer(groups=False):
 
 def group_peer():
     peer(groups=True)
+
+
+def gf_primary_peer():
+    peer(expected={"203.0.113.7": b"policy-primary"})
+
+
+def gf_marker_peer():
+    require(os.geteuid() != 0, "The gfVPN marker peer must be unprivileged")
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind((GF_DEST, 18080))
+        listener.listen()
+        listener.settimeout(120)
+        print("ready", flush=True)
+        for _ in range(2):
+            connection, source = listener.accept()
+            # A physical bypass from the client namespace is never accepted as proxy evidence.
+            require(source[0] in (GF_DEST, lab.ENDPOINT, "127.0.0.1"), "gfVPN marker arrived from the client")
+            with connection, connection.makefile("rb") as stream:
+                connection.settimeout(8)
+                require(stream.readline(256) == b"GET /ozero-vpn-smoke HTTP/1.1\r\n", "Missing gfVPN marker request")
+                for _ in range(32):
+                    if stream.readline(2048) == b"\r\n":
+                        break
+                else:
+                    raise RuntimeError("Malformed gfVPN marker headers")
+                connection.sendall(
+                    b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s"
+                    % (len(GF_MARKER), GF_MARKER)
+                )
+                print("marker", flush=True)
+
+
+def start_gf_xray_peer(stack, namespace, user):
+    directory = LAB / "gfvpn"
+    directory.mkdir(mode=0o700)
+    binary = directory / "xray"
+    matching = []
+    for jar in Path("/opt/ozero/lib/app").glob("*.jar"):
+        with zipfile.ZipFile(jar) as archive:
+            if XRAY_RESOURCE in archive.namelist():
+                matching.append(jar)
+    require(len(matching) == 1, "Installed gfVPN Xray binary is missing or ambiguous")
+    with zipfile.ZipFile(matching[0]) as archive, archive.open(XRAY_RESOURCE) as source, binary.open("wb") as target:
+        shutil.copyfileobj(source, target)
+    binary.chmod(0o700)
+    config = directory / "peer.json"
+    config.write_text(json.dumps({
+        "log": {"loglevel": "none"},
+        "inbounds": [{"listen": lab.ENDPOINT, "port": GF_PORT, "protocol": "vless",
+                      "settings": {"clients": [{"id": GF_UUID}], "decryption": "none"}}],
+        "outbounds": [{"protocol": "freedom", "settings": {"finalRules": [
+            {"action": "allow", "network": "tcp", "ip": [GF_DEST + "/32"], "port": 18080},
+            {"action": "block"},
+        ]}}],
+    }), encoding="utf-8")
+    config.chmod(0o600)
+    for path in (directory, binary, config):
+        os.chown(path, user.pw_uid, user.pw_gid)
+    process = subprocess.Popen(
+        [*lab.netns(namespace), "/usr/sbin/runuser", "-u", user.pw_name, "--",
+         str(binary), "run", "-c", str(config)],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    stack.callback(lab.stop_process, process)
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        require(process.poll() is None, "The packaged gfVPN peer exited before readiness")
+        ready = subprocess.run(
+            [*lab.netns(namespace), *RUN, "-c",
+             f'import socket; socket.create_connection(("{lab.ENDPOINT}", {GF_PORT}), .5).close()'],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2,
+        )
+        if ready.returncode == 0:
+            return process
+        time.sleep(.1)
+    raise RuntimeError("The packaged gfVPN peer did not become ready")
 
 
 def direct_dns_answer(data):
@@ -329,7 +412,7 @@ def install_private_resolver():
 
 def start_service(stack, namespace, user, action, uid):
     prefix = [*lab.netns(namespace)]
-    if action in ("peer", "group_peer"):
+    if action in ("peer", "group_peer", "gf_primary_peer", "gf_marker_peer"):
         prefix += ["/usr/sbin/runuser", "-u", user, "--"]
     process = subprocess.Popen(
         [*prefix, *RUN, "-c", 'import runpy,sys; runpy.run_path(sys.argv[1])[sys.argv[2]](*map(int,sys.argv[3:]))',
@@ -368,7 +451,7 @@ def wait_ipv6_ready(client):
         time.sleep(0.1)
 
 
-def exercise(uid, launcher, groups=False):
+def exercise(uid, launcher, groups=False, gfvpn=False):
     user = pwd.getpwuid(uid)
     client, server = lab.create_pair()
     LAB.mkdir()
@@ -377,18 +460,24 @@ def exercise(uid, launcher, groups=False):
     calls, state = install_private_resolver()
     helper = SimpleNamespace(**runpy.run_path(lab.deb.HELPER))
     require(helper.warp_dns_backend() == "resolved", "Isolated resolver fixture is not active")
-    if groups:
+    if groups or gfvpn:
         configure_direct_peer(client, server)
+    if gfvpn:
+        lab.deb.run_ip(server, "address", "add", GF_DEST + "/32", "dev", "lab1")
     with ExitStack() as stack:
-        upstream = start_service(stack, server, user.pw_name, "group_peer" if groups else "peer", uid)
+        peer_action = "gf_primary_peer" if gfvpn else "group_peer" if groups else "peer"
+        upstream = start_service(stack, server, user.pw_name, peer_action, uid)
         direct_peer = start_service(stack, server, user.pw_name, "direct", uid) if groups else None
+        gf_marker = start_service(stack, server, user.pw_name, "gf_marker_peer", uid) if gfvpn else None
+        gf_xray = start_gf_xray_peer(stack, server, user) if gfvpn else None
         resolver = start_service(stack, client, user.pw_name, "stub", uid)
         wait_ipv6_ready(client)
         result = subprocess.run(
             [*lab.netns(client), "/usr/sbin/runuser", "-u", user.pw_name, "--", "/usr/bin/env",
              "HOME=" + user.pw_dir, "OZERO_INSTALLED_POLICY_LAB=1",
-             "OZERO_INSTALLED_POLICY_GROUPS=" + ("1" if groups else "0"), "/usr/bin/xvfb-run", "-a",
-             launcher, "--linux-installed-vpn-smoke"],
+             "OZERO_INSTALLED_POLICY_GROUPS=" + ("1" if groups else "0"),
+             "OZERO_INSTALLED_POLICY_GFVPN_SECONDARY=" + ("1" if gfvpn else "0"),
+             "/usr/bin/xvfb-run", "-a", launcher, "--linux-installed-vpn-smoke"],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=280 if groups else 220,
         )
         print(result.stdout, flush=True)
@@ -397,6 +486,9 @@ def exercise(uid, launcher, groups=False):
         if groups:
             require("OZERO_INSTALLED_LINUX_POLICY_GROUPS_OK" in result.stdout.splitlines(),
                     "Missing policy group ordering marker")
+        elif gfvpn:
+            for marker in ("OZERO_GFVPN_SECONDARY_TRAFFIC_OK", "OZERO_GFVPN_SECONDARY_CLEANUP_OK"):
+                require(marker in result.stdout.splitlines(), "Missing gfVPN policy marker: " + marker)
         else:
             for marker in ("OZERO_POLICY_DNS_UDP_AND_SYSTEM_OK", "OZERO_POLICY_UPSTREAM_LOSS_CONFIRMED"):
                 require(marker in result.stdout.splitlines(), "Missing policy assertion marker: " + marker)
@@ -406,6 +498,10 @@ def exercise(uid, launcher, groups=False):
             lab.stop_process(direct_peer)
             require(direct_peer.stdout.read().splitlines() == ["dns", "http"] * 2,
                     "Direct DNS and HTTP did not use the controlled peer exactly once per cycle")
+        elif gfvpn:
+            require(gf_marker.wait(timeout=5) == 0 and gf_marker.stdout.read().splitlines() == ["marker", "marker"],
+                    "The gfVPN peer did not serve both authenticated readiness and policy TUN traffic")
+            require(gf_xray.poll() is None, "The isolated Xray peer exited unexpectedly")
         else:
             require(resolver.poll() is None and select.select([resolver.stdout], [], [], 5)[0]
                     and resolver.stdout.readline() == "forwarded\n", "System DNS did not use the test stub")
@@ -413,7 +509,7 @@ def exercise(uid, launcher, groups=False):
     print("OZERO_INSTALLED_LINUX_POLICY_LAB_OK", flush=True)
 
 
-def isolated(uid, launcher, descriptors, groups=False):
+def isolated(uid, launcher, descriptors, groups=False, gfvpn=False):
     require(os.getpid() == 1 and len(descriptors) == len(lab.NS_TYPES), "Missing private PID namespace")
     for kind, fd in zip(lab.NS_TYPES, descriptors):
         require(os.fstat(fd).st_ino != os.stat("/proc/self/ns/" + kind).st_ino, "Missing private " + kind)
@@ -425,7 +521,7 @@ def isolated(uid, launcher, descriptors, groups=False):
         require(not any(tag.startswith("shared:") for tag in tags), "Mount propagation is not private")
     # Keep namespace handles, helper state and resolver fixtures off the host.
     lab.command("/usr/bin/mount", "-n", "-t", "tmpfs", "-o", "mode=0755,nosuid,nodev", "tmpfs", "/run")
-    exercise(uid, launcher, groups)
+    exercise(uid, launcher, groups, gfvpn)
 
 
 def main():
@@ -441,13 +537,13 @@ def main():
             fd = os.open("/proc/self/ns/" + kind, os.O_RDONLY)
             stack.callback(os.close, fd)
             descriptors.append(fd)
-        for groups in (False, True):
+        for mode in (0, 1, 2):
             subprocess.run(
                 ["/usr/bin/unshare", "--mount", "--net", "--pid", "--fork", "--kill-child", "--mount-proc",
                  "--propagation", "private", "--", *RUN, "-c",
                  'import runpy,sys; runpy.run_path(sys.argv[1])["isolated"]('
-                 'int(sys.argv[2]),sys.argv[3],list(map(int,sys.argv[5:])),sys.argv[4]=="1")',
-                 str(Path(__file__).resolve()), str(args.owner_uid), args.launcher, str(int(groups)), *map(str, descriptors)],
+                 'int(sys.argv[2]),sys.argv[3],list(map(int,sys.argv[5:])),sys.argv[4]=="1",sys.argv[4]=="2")',
+                 str(Path(__file__).resolve()), str(args.owner_uid), args.launcher, str(mode), *map(str, descriptors)],
                 check=True, pass_fds=descriptors, timeout=350,
                 env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8", "HOME": "/"},
             )
