@@ -12,8 +12,11 @@ profile="$(mktemp -d "${TMPDIR:-/tmp}/ozero-menu-XXXXXX")"
 export XDG_CONFIG_HOME="$profile/config" XDG_STATE_HOME="$profile/state"
 export JAVA_TOOL_OPTIONS="-Duser.home=$profile"
 export XDG_CURRENT_DESKTOP=X-Cinnamon
+echo "OZERO_MENU_STAGE=starting-display"
 timeout --kill-after=5s 60s dbus-run-session -- xvfb-run -a bash -euo pipefail -c '
-  gio launch "$1"
+  echo "OZERO_MENU_STAGE=display-ready"
+  timeout -k 2s 15s gio launch "$1"
+  echo "OZERO_MENU_STAGE=launch-returned"
   for attempt in $(seq 1 45); do
     while read -r window; do
       [[ -n "$window" ]] || continue
@@ -22,7 +25,7 @@ timeout --kill-after=5s 60s dbus-run-session -- xvfb-run -a bash -euo pipefail -
       if [[ "$(readlink -f "/proc/$pid/exe" || true)" == "$(readlink -f "$2")" ]]; then
         # A mapped Swing window may still be blank if the installed renderer failed.
         # Capture only this fresh application window, never the desktop or other sessions.
-        if ! import -silent -window "$window" "PNG:$3"; then continue; fi
+        if ! timeout -k 2s 5s import -silent -window "$window" "PNG:$3"; then continue; fi
         spread="$(convert "$3" -gravity center -crop 90%x80%+0+0 +repage -resize 128x128 \
           -colorspace Gray -format "%[fx:standard_deviation]" info:)"
         if ! LC_ALL=C awk -v spread="$spread" "BEGIN { exit !(spread > 0.018) }"; then continue; fi

@@ -25,39 +25,58 @@ done
 [[ "$downloaded" == 1 ]] || { echo "Verified Linux Mint Cinnamon ISO unavailable" >&2; exit 1; }
 mkdir "$work"/{iso,squash,upper,work,merged}
 cleanup() {
+  if [[ -s "$work/cid" ]]; then
+    read -r id < "$work/cid" || true
+    if [[ "${id:-}" =~ ^[[:xdigit:]]{64}$ ]]; then
+      sudo timeout --kill-after=3s 20s podman rm --force --time=2 "$id" >/dev/null 2>&1 || true
+    fi
+  fi
   for dir in merged squash iso; do
-    if mountpoint -q -- "$work/$dir"; then sudo umount -- "$work/$dir" || true; fi
+    if mountpoint -q -- "$work/$dir"; then sudo umount --lazy -- "$work/$dir" || true; fi
   done
 }
 trap cleanup EXIT
 sudo mount -o loop,ro,nodev,nosuid,noexec "$work/$iso" "$work/iso"
 sudo mount -t squashfs -o loop,ro,nodev,nosuid "$work/iso/casper/filesystem.squashfs" "$work/squash"
+# Overlayfs takes the ownership/mode of its upper root, not just its lower filesystem.
+# The official image must remain root-owned and traversable by the simulated login user.
+sudo chown 0:0 "$work/upper" "$work/work"
+sudo chmod --reference="$work/squash" "$work/upper"
 sudo mount -t overlay overlay -o "lowerdir=$work/squash,upperdir=$work/upper,workdir=$work/work" "$work/merged"
 # Only the reviewed menu check and the immutable candidate enter the container. Its network is
 # separate; it has no NET_ADMIN/SYS_ADMIN, no runner credentials, host devices or repository mount.
-sudo podman run --rm --pull=never --network=bridge --cap-drop=NET_RAW --security-opt=no-new-privileges \
+echo "OZERO_MINT_STAGE=image-verified"
+sudo timeout --kill-after=10s 12m podman run --rm --cidfile="$work/cid" --pull=never --network=bridge \
+  --tmpfs /tmp:rw,mode=1777 --tmpfs /run:rw,mode=755 --shm-size=256m --cap-drop=NET_RAW --security-opt=no-new-privileges \
   --volume "$package:/mnt/ozero-candidate.deb:ro" --volume "$menu:/mnt/ozero-menu-smoke.sh:ro" \
   --env DEBIAN_FRONTEND=noninteractive --rootfs "$work/merged" /bin/bash -euo pipefail -c '
+    trap "echo OZERO_MINT_STAGE_ERROR:line=\$LINENO" ERR
+    [[ "$(stat -c %u /)" == 0 ]]
     . /etc/os-release
     [[ "$ID" == linuxmint && "$VERSION_ID" == 22.1 ]]
     grep -Eq "^EDITION=\"?Cinnamon\"?$" /etc/linuxmint/info
     dpkg-query -W -f="\${db:Status-Status}" cinnamon | grep -qx installed
     # Live images can also have an optional CD-ROM entry; no DVD is available to the container.
     if test -f /etc/apt/sources.list; then sed -i "/^deb cdrom:/d" /etc/apt/sources.list; fi
-    apt-get -o Acquire::Retries=2 update -qq
-    apt-get install --no-install-recommends -y -qq /mnt/ozero-candidate.deb xvfb xauth xdotool dbus-daemon libglib2.0-bin imagemagick
+    echo "OZERO_MINT_STAGE=dependencies"
+    timeout -k 10s 180s apt-get -o Acquire::Retries=2 update -qq
+    timeout -k 10s 240s apt-get install --no-install-recommends -y -qq /mnt/ozero-candidate.deb xvfb xauth xdotool dbus-daemon libglib2.0-bin imagemagick
     package=$(dpkg-deb -f /mnt/ozero-candidate.deb Package)
     [[ "$package" == ozero ]]
     dpkg-query -W -f="\${db:Status-Status}" "$package" | grep -qx installed
     launcher=/opt/ozero/bin/Ozero
     test -x "$launcher"
     useradd --create-home ozeroqa
-    runuser -u ozeroqa -- env HOME=/home/ozeroqa bash /mnt/ozero-menu-smoke.sh "$launcher"
+    echo "OZERO_MINT_STAGE=installed"
+    stat -c "mode=%a owner=%u path=%n" / /tmp /run /home/ozeroqa /usr/share/applications/ozero-Ozero.desktop "$launcher"
+    timeout -k 5s 90s runuser -u ozeroqa -- env HOME=/home/ozeroqa bash /mnt/ozero-menu-smoke.sh "$launcher"
+    echo "OZERO_MINT_STAGE=menu-passed"
     log=$(mktemp)
     if ! timeout -k 8s 180s runuser -u ozeroqa -- env HOME=/home/ozeroqa xvfb-run -a "$launcher" --linux-first-launch-smoke >"$log" 2>&1; then
       echo "Installed launcher failed its first-profile check on Mint" >&2; exit 1
     fi
     grep -Fqx OZERO_LINUX_FIRST_LAUNCH_OK "$log"
+    echo "OZERO_MINT_STAGE=first-profile-passed"
     apt-get purge -y -qq "$package"
     [[ ! -e "$launcher" ]]
     if dpkg-query -W "$package" >/dev/null 2>&1; then
