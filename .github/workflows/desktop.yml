@@ -9,6 +9,7 @@ on:
     branches:
       - PC
       - PC-grok-bot
+      - dot
     tags:
       - 'deb-build/*'
   pull_request:
@@ -36,7 +37,7 @@ permissions:
 
 jobs:
   android-ci:
-    if: github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot')
+    if: github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
@@ -44,7 +45,7 @@ jobs:
       actions: read
 
   repository-native-coverage:
-    if: github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot')
+    if: github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')
     uses: ./.github/workflows/coverage-only.yml
     permissions:
       contents: read
@@ -101,7 +102,7 @@ jobs:
         if: always()
         run: printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > coverage-origin.txt
       - name: Upload Python coverage
-        if: always() && github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot')
+        if: always() && github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-python
@@ -645,7 +646,7 @@ jobs:
         if: always()
         run: printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > coverage-origin.txt
       - name: Upload repository Desktop coverage
-        if: always() && github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot')
+        if: always() && github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-desktop
@@ -1610,7 +1611,7 @@ jobs:
     if: >-
       always() && !cancelled() && (
       (github.event_name == 'push' && github.ref == 'refs/heads/PC') ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/PC-grok-bot') ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
       (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
     timeout-minutes: 10
     permissions:
@@ -2093,7 +2094,7 @@ jobs:
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
           (github.event_name == 'push' && github.ref == 'refs/heads/PC') ||
-          (github.event_name == 'push' && github.ref == 'refs/heads/PC-grok-bot') ||
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
         timeout-minutes: 6
         run: |
@@ -2246,7 +2247,7 @@ jobs:
       always() &&
       !cancelled() &&
       github.event_name == 'push' &&
-      github.ref == 'refs/heads/PC' &&
+      (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot') &&
       needs.linux-deb-build.result == 'success'
     uses: ./.github/workflows/desktop-acceptance.yml
     with:
@@ -2265,7 +2266,7 @@ jobs:
       needs.linux-deb-build.outputs.candidate_artifact_id != '' &&
       (
         (github.event_name == 'push' && github.ref == 'refs/heads/PC') ||
-        (github.event_name == 'push' && github.ref == 'refs/heads/PC-grok-bot') ||
+        (github.event_name == 'push' && (github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
         (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC')
       )
     timeout-minutes: 30
@@ -3186,7 +3187,7 @@ jobs:
       !cancelled() &&
       (
         (github.event_name == 'push' && github.ref == 'refs/heads/PC') ||
-        (github.event_name == 'push' && github.ref == 'refs/heads/PC-grok-bot') ||
+        (github.event_name == 'push' && (github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
         (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC') ||
         (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/PC') ||
         (github.event_name == 'workflow_call' && inputs.desktop-ref != '')
@@ -3253,7 +3254,7 @@ jobs:
           ANDROID_RESULT: ${{ needs.android-ci.result }}
           REPOSITORY_NATIVE_RESULT: ${{ needs.repository-native-coverage.result }}
           WHOLE_REPOSITORY_RESULT: ${{ needs.whole-repository-coverage.result }}
-          REPOSITORY_COVERAGE_REQUIRED: ${{ github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot') }}
+          REPOSITORY_COVERAGE_REQUIRED: ${{ github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot') }}
           HELPER_RESULT: ${{ needs.desktop-linux-helper-tests.result }}
           COVERAGE_SCOPE_RESULT: ${{ needs.desktop-coverage-scope.result }}
           KOTLIN_COVERAGE_RESULT: ${{ needs.desktop-kotlin-coverage.result }}
@@ -3272,8 +3273,8 @@ jobs:
           DEBIAN_DISTRO_RESULT: ${{ needs.linux-deb-distro-matrix.result }}
           DEBIAN_REPLAY_RESULT: ${{ needs.linux-deb-replay.result }}
           DEBIAN_ACCEPTANCE_RESULT: ${{ needs.linux-deb-acceptance.result }}
-          DEBIAN_ACCEPTANCE_REQUIRED: ${{ github.event_name == 'push' && github.ref == 'refs/heads/PC' }}
-          WARP_HTTPS_REQUIRED: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot')) || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC') }}
+          DEBIAN_ACCEPTANCE_REQUIRED: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot') }}
+          WARP_HTTPS_REQUIRED: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC') }}
           WINDOWS_ROUTING_RESULT: ${{ needs.windows-routing-smokes.result }}
           WINDOWS_FUNCTIONAL_RESULT: ${{ needs.windows-functional-smokes.result }}
           WINDOWS_TESTS_RESULT: ${{ needs.windows-tests.result }}
@@ -3281,8 +3282,8 @@ jobs:
           WINDOWS_PACKAGE_RESULT: ${{ needs.windows-package.result }}
           WINDOWS_AGGREGATE_RESULT: ${{ needs.windows-exe.result }}
           COVERAGE_REPORT_RESULT: ${{ steps.coverage_report.outcome }}
-          ENGINE_CONTRACT_REQUIRED: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/PC') || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC') }}
-          DEBIAN_REPLAY_REQUIRED: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/PC') || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC') }}
+          ENGINE_CONTRACT_REQUIRED: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot')) || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC') }}
+          DEBIAN_REPLAY_REQUIRED: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot')) || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC') }}
         shell: bash
         run: |
           set -euo pipefail
@@ -3373,7 +3374,7 @@ jobs:
     name: Whole-repository line and branch coverage summary
     if: >-
       always() && !cancelled() && github.event_name == 'push' && inputs.desktop-ref == '' &&
-      (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot')
+      (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')
     needs: [android-ci, repository-native-coverage, desktop-kotlin-coverage, desktop-linux-helper-tests]
     permissions:
       contents: read

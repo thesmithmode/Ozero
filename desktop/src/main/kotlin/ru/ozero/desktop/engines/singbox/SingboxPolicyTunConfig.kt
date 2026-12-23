@@ -19,7 +19,11 @@ import ru.ozero.shared.routing.toSingboxServer
 import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RoutingConfig
 
-private fun JSONObject.policyInt(key: String): Int? = (opt(key) as? Number)?.exactSingboxInt()
+private fun JSONObject.policyInt(key: String): Int? = try {
+    (opt(key) as? Number)?.exactSingboxInt()
+} catch (_: IllegalArgumentException) {
+    null // The caller supplies the field-specific validation error.
+}
 
 /** Redacted, structurally validated config for the helper-owned desktop policy TUN. */
 internal class SingboxPolicyTunConfig private constructor(

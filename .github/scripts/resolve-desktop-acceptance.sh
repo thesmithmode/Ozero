@@ -5,9 +5,11 @@ set -Eeuo pipefail
 [[ "${SOURCE_RUN_ID:?}" =~ ^[0-9]+$ && "${SOURCE_SHA:?}" =~ ^[0-9a-f]{40}$ ]]
 repo="${GITHUB_REPOSITORY:?}"
 run="$(gh api "repos/$repo/actions/runs/$SOURCE_RUN_ID")"
-jq -e --arg repo "$repo" --arg sha "$SOURCE_SHA" '
+branch="${SOURCE_BRANCH:-PC}"
+[[ "$branch" == PC || "$branch" == dot ]]
+jq -e --arg repo "$repo" --arg sha "$SOURCE_SHA" --arg branch "$branch" '
   .repository.full_name == $repo and .head_repository.full_name == $repo and
-  .event == "push" and .head_branch == "PC" and .head_sha == $sha and
+  .event == "push" and .head_branch == $branch and .head_sha == $sha and
   (.path == ".github/workflows/desktop.yml" or (.path | startswith(".github/workflows/desktop.yml@")))
 ' <<< "$run" >/dev/null
 jobs="$(gh api --paginate --slurp "repos/$repo/actions/runs/$SOURCE_RUN_ID/jobs?filter=latest&per_page=100")"

@@ -32,6 +32,7 @@ class TelegramWarpEgressObservationTest {
                 DesktopWarpConnection.StartupOutcome.Started(
                     session = AutoCloseable { closes++ },
                     interfaceName = "ozero-warp0",
+                    upstreamHosts = listOf("198.51.100.1"),
                     onExit = exit,
                 )
             },

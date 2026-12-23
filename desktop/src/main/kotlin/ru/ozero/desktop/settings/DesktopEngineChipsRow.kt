@@ -50,7 +50,8 @@ fun DesktopEngineChipsRow(
     val scroll = scrollState
     val engines = desktopManualEngineChipOrder(engineOrder)
     var viewport by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    val chipCoordinates = remember { mutableStateMapOf<String?, LayoutCoordinates>() }
+    // Coordinates from the previous order may still be attached before the next layout pass.
+    val chipCoordinates = remember(engines) { mutableStateMapOf<String?, LayoutCoordinates>() }
     LaunchedEffect(selectedEngineId, engines, scroll) {
         if (selectedEngineId == null) {
             scroll.scrollTo(0)
