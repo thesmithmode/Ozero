@@ -1,9 +1,16 @@
 package ru.ozero.desktop.engines.gfvpn
 
 import java.io.IOException
+import java.util.Collections
 import java.util.concurrent.CancellationException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -121,8 +128,130 @@ class GfVpnV2CatalogTest {
     }
 
     @Test
+    fun independentSourcesRefreshConcurrentlyWithBoundedWorkersAndStableOrder() {
+        val initial = CountDownLatch(4)
+        val release = CountDownLatch(1)
+        val fifth = CountDownLatch(1)
+        val sources = (1..5).map { "https://source$it.example/sub" }
+        val catalogue = GfVpnV2Catalog(
+            GfVpnSubscriptionSource { uri, _ ->
+                if (uri.host == "source5.example") {
+                    fifth.countDown()
+                } else {
+                    initial.countDown()
+                    check(release.await(10, TimeUnit.SECONDS))
+                }
+                "trojan://pw@${uri.host}:443#${uri.host}"
+            }
+        )
+        val caller = Executors.newSingleThreadExecutor()
+        try {
+            val refresh = caller.submit<GfVpnRefreshResult> {
+                catalogue.refresh(GfVpnV2Settings(subscriptionUrls = sources), 22)
+            }
+            assertTrue(initial.await(10, TimeUnit.SECONDS), "Four independent sources should already be loading")
+            assertFalse(fifth.await(100, TimeUnit.MILLISECONDS), "The fifth request must wait for a worker")
+            release.countDown()
+            val result = refresh.get(10, TimeUnit.SECONDS)
+            assertTrue(result.errors.isEmpty())
+            assertEquals(
+                sources.map {
+                    GfVpnV2Catalog.SUBSCRIPTION + it
+                },
+                result.settings.cachedLinks.map { it.source }
+            )
+            assertEquals(22, result.settings.lastRefreshMs)
+        } finally {
+            release.countDown()
+            caller.shutdownNow()
+        }
+    }
+
+    @Test
+    fun cancellingRefreshInterruptsAllInFlightSourcesAndDoesNotReturnPartialCache() {
+        val entered = CountDownLatch(2)
+        val finished = CountDownLatch(2)
+        val release = CountDownLatch(1)
+        val catalogue = GfVpnV2Catalog(
+            GfVpnSubscriptionSource { _, _ ->
+                entered.countDown()
+                try {
+                    check(release.await(10, TimeUnit.SECONDS))
+                    subLink
+                } catch (failure: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw IOException("interrupted", failure)
+                } finally {
+                    finished.countDown()
+                }
+            }
+        )
+        val outcome = AtomicReference<Throwable?>()
+        val interrupted = AtomicBoolean()
+        val caller = Thread {
+            outcome.set(
+                runCatching {
+                    catalogue.refresh(
+                        GfVpnV2Settings(subscriptionUrls = listOf("https://one.example", "https://two.example")), 22,
+                    )
+                }.exceptionOrNull()
+            )
+            interrupted.set(Thread.currentThread().isInterrupted)
+        }
+        try {
+            caller.start()
+            assertTrue(entered.await(10, TimeUnit.SECONDS))
+            caller.interrupt()
+            caller.join(10_000)
+            assertFalse(caller.isAlive)
+            assertTrue(outcome.get() is CancellationException)
+            assertTrue(interrupted.get())
+            assertTrue(finished.await(10, TimeUnit.SECONDS), "Both source workers must be interrupted")
+        } finally {
+            release.countDown()
+            caller.interrupt()
+            caller.join(10_000)
+        }
+    }
+
+    @Test
+    fun cancelledSourceCancelsOtherSourcesWithoutWaitingForTheirTimeout() {
+        val entered = CountDownLatch(1)
+        val interrupted = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val catalogue = GfVpnV2Catalog(
+            GfVpnSubscriptionSource { uri, _ ->
+                if (uri.host == "cancel.example") {
+                    check(entered.await(10, TimeUnit.SECONDS))
+                    throw CancellationException("source cancelled")
+                }
+                entered.countDown()
+                try {
+                    check(release.await(10, TimeUnit.SECONDS))
+                    subLink
+                } catch (failure: InterruptedException) {
+                    interrupted.countDown()
+                    Thread.currentThread().interrupt()
+                    throw IOException("interrupted", failure)
+                }
+            }
+        )
+        try {
+            val failure = assertThrows(CancellationException::class.java) {
+                catalogue.refresh(
+                    GfVpnV2Settings(subscriptionUrls = listOf("https://slow.example", "https://cancel.example")), 22,
+                )
+            }
+            assertEquals("source cancelled", failure.message)
+            assertTrue(interrupted.await(10, TimeUnit.SECONDS))
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
     fun refreshPassesIpv4OnlyModeToBothSources() {
-        val modes = mutableListOf<Boolean>()
+        val modes = Collections.synchronizedList(mutableListOf<Boolean>())
         val http = object : GfVpnHttpGet {
             override fun get(uri: java.net.URI, headers: Map<String, String>): String = error("Mode required")
 
