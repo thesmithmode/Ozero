@@ -157,6 +157,36 @@ class DesktopRuleSetStoreTest {
     }
 
     @Test
+    fun `partial refresh advances schedule while total failure and on demand updates do not`() {
+        var failAll = false
+        val store = store({ url, _ ->
+            if (failAll || url != remote.url) throw IOException("offline")
+            "SRSdata".toByteArray()
+        })
+        val partial = store.update(config)
+        assertEquals(listOf("remote-mine.srs"), partial.updated)
+        assertTrue(partial.failed.isNotEmpty())
+        val published = checkNotNull(store.remotePath(remote))
+        val scheduled = now
+        assertEquals(scheduled, store.lastUpdate())
+        now = scheduled.plus(Duration.ofHours(24)).minusNanos(1)
+        assertFalse(store.isUpdateDue())
+        now = now.plusNanos(1)
+        assertTrue(store.isUpdateDue())
+
+        failAll = true
+        val failed = store.update(config)
+        assertTrue(failed.updated.isEmpty())
+        assertTrue(failed.failed.isNotEmpty())
+        assertEquals(scheduled, store.lastUpdate())
+        assertEquals(published, store.remotePath(remote))
+        failAll = false
+        assertTrue(store.updateMissingRemote(listOf(remote)).failed.isEmpty())
+        assertEquals(scheduled, store.lastUpdate())
+        assertTrue(store.isUpdateDue())
+    }
+
+    @Test
     fun `full remote cache rejects refresh and preserves the previously published list`() {
         var payload = "SRSold".toByteArray()
         val store = DesktopRuleSetStore(

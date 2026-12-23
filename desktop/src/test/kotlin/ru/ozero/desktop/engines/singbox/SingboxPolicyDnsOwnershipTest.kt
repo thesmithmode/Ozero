@@ -15,6 +15,7 @@ import ru.ozero.shared.routingui.RoutingDnsMode
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupSources
+import ru.ozero.shared.routingui.RoutingNetwork
 
 class SingboxPolicyDnsOwnershipTest {
     private val target = DesktopPolicyRuntimeTestTarget("test", 24000, mutableListOf())
@@ -101,6 +102,33 @@ class SingboxPolicyDnsOwnershipTest {
             assertEquals(2, root.getJSONObject("dns").getJSONArray("servers").length())
             assertEquals(listOf("ozero-engine-dns", "ozero-fakeip"), root.dnsRules().map { it.getString("server") })
             assertEquals("direct", root.getJSONObject("route").getString("final"))
+        }
+    }
+
+    @Test
+    fun `connection selectors cannot authorize DNS for an AND domain group`() = withRoutingHost("Linux") {
+        val sources = listOf(
+            RoutingGroupSources(domains = listOf("mixed.example"), ports = listOf(443)),
+            RoutingGroupSources(domains = listOf("mixed.example"), networks = listOf(RoutingNetwork.TCP)),
+            RoutingGroupSources(domains = listOf("mixed.example"), protocols = listOf("tls")),
+            RoutingGroupSources(domains = listOf("mixed.example"), processPaths = listOf("/usr/bin/browser")),
+        )
+        sources.forEach { source ->
+            for (matchAll in listOf(false, true)) {
+                val mixed = RoutingGroup(
+                    "mixed", "Mixed", true, RoutingGroupAction.Direct, source, matchAll = matchAll,
+                )
+                val root = build(listOf(mixed, group("later", RoutingGroupAction.Direct)))
+                val routes = root.dnsRules()
+                val direct = routes.filter { it.optString("server") == "ozero-direct-dns" }
+                if (matchAll) {
+                    assertTrue(direct.isEmpty())
+                } else {
+                    assertEquals(1, direct.size)
+                    assertEquals(listOf("mixed.example"), direct.single().getJSONArray("domain").toList())
+                }
+                SingboxPolicyTunConfig.parse(root.toString(), target)
+            }
         }
     }
 

@@ -63,6 +63,29 @@ class ConfigBuilderTlsServerNameTest {
         }
     }
 
+    @Test
+    fun `invalid transport names fall back to the endpoint without emitting invalid SNI`() {
+        val invalidHosts = listOf(
+            "-bad.example", "bad-.example", "bad..example", "bad_name.example",
+            "203.0.113.10", "2001:db8::1", "${"a".repeat(64)}.example",
+        )
+        for (host in invalidHosts) {
+            val domain = vless().apply { this.host = host }
+            val address = vless("203.0.113.10").apply { this.host = host }
+            assertEquals("gateway.example.com", serverName(domain), host)
+            assertFalse(tls(address).has("server_name"), host)
+        }
+    }
+
+    @Test
+    fun `maximum label length and explicit SNI take precedence over endpoint fallback`() {
+        val host = "${"a".repeat(63)}.example"
+        val bean = vless().apply { this.host = host }
+        assertEquals(host, serverName(bean))
+        bean.sni = " certificate.example.com "
+        assertEquals("certificate.example.com", serverName(bean))
+    }
+
     private fun vless(endpoint: String = "gateway.example.com") = V2RayFmt.parseVLESS(
         "vless://12345678-1234-1234-1234-123456789abc@$endpoint:443" +
             "?type=ws&security=tls&host=transport.example.com&path=%2Ftransport",
