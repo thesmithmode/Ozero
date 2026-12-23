@@ -184,7 +184,7 @@ internal class DesktopPolicyRuntime(
     fun completeRecheck(session: PolicySession, job: Job, result: LinuxPolicyProbeResult) {
         val revisions = session.proof.revisions()
         synchronized(lock) {
-            if (policySession !== session || session.probe !== job) return@synchronized
+            if (policySession !== session || session.probe !== job || job.isCancelled) return@synchronized
             if (operationPending || disconnecting) return@synchronized
             if (runner?.state() != SingboxPolicyTunRunner.State.Active) return@synchronized
             if (!session.proof.matches(revisions)) return@synchronized

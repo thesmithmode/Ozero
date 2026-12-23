@@ -127,4 +127,28 @@ class DesktopPolicyRuntimeOverlappingEvidenceTest {
             assertFalse(events.contains("routes:close"))
         }
     }
+
+    @Test
+    fun `cancelled recheck cannot restore verification`() {
+        runtime().use { runtime ->
+            val session = runtime.start { "current" }
+            runtime.networkChanged()
+            val cancelled = Job()
+            assertTrue(runtime.recheck(session, cancelled))
+            assertTrue(runtime.cancelConnect())
+            assertTrue(cancelled.isCancelled)
+
+            val evidence = session.evidence
+            runtime.completeRecheck(session, cancelled, verified)
+            assertEquals(evidence, session.evidence)
+            assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+
+            val current = Job()
+            assertTrue(runtime.recheck(session, current))
+            runtime.completeRecheck(session, current, verified)
+            current.complete()
+            assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
+            assertFalse(events.contains("routes:close"))
+        }
+    }
 }

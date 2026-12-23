@@ -65,6 +65,21 @@ class FptnPrePublicationCleanupTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["not-json", "{}", """{"event":"UNKNOWN"}""", ""])
+    fun `invalid readiness frames release the host workspace and TUN`(frame: String) {
+        val child = ExitingHost(eventStream = frame.byteInputStream())
+        exercise(launch = { child }) { connection, result ->
+            assertEquals(FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP, result)
+            assertFalse(child.isAlive)
+            assertEquals(1, child.waits)
+            assertFalse(Files.exists(workspace))
+            assertEquals(listOf("start", "stop"), operations())
+            assertEquals(null, connection.activeEgressTarget())
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
     @Test
     fun `exit before publication immediately releases workspace and TUN`() {
         val child = ExitingHost()
