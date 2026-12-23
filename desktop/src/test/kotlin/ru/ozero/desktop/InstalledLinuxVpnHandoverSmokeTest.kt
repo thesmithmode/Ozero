@@ -57,6 +57,7 @@ class InstalledLinuxVpnHandoverSmokeTest {
         var replaceAfterStop = false
         var replaceBeforeStart = false
         var unknownBeforeStart = false
+        var postStartInspection: String? = null
         var rejectDisconnectAfterYield = false
         var retainForeignAfterYield = false
         var badUplinkAfterYield = false
@@ -89,6 +90,8 @@ class InstalledLinuxVpnHandoverSmokeTest {
             if (throwingStart) error("Startup failed before cleanup was confirmed")
             if (failedStart) return DesktopEngineStartOutcome.Failed(true, "Startup failed")
             active = true
+            if (postStartInspection == "replaced") owner = DesktopVpnRouteOwner("other0", "Other")
+            if (postStartInspection == "lost") current = false
             return DesktopEngineStartOutcome.Started
         }
 
@@ -108,6 +111,14 @@ class InstalledLinuxVpnHandoverSmokeTest {
         override fun stopped() = !active && stops != unconfirmedStopAt
         override fun currentOwner() = active && current
         override fun snapshot(): Set<DesktopVpnRouteOwner>? {
+            if (active && postStartInspection in listOf("unknown", "lost")) {
+                postStartInspection = null
+                return null
+            }
+            if (active && postStartInspection == "throws") {
+                postStartInspection = null
+                error("Route inspection failed")
+            }
             val stoppedWithoutOwner = stops > 0 && !active && owner == null
             if (unknownOnceAfterStop && stoppedWithoutOwner) {
                 unknownOnceAfterStop = false
@@ -282,6 +293,39 @@ class InstalledLinuxVpnHandoverSmokeTest {
         assertTrue(ports.active)
         assertEquals(1, ports.events.count { it == "stop" })
         assertFalse("foreign-start" in ports.events)
+    }
+
+    @Test
+    fun `post startup inspection failures stop only the owned tunnel`() {
+        for (inspection in listOf("unknown", "throws", "replaced")) {
+            val ports = Ports().apply { postStartInspection = inspection }
+            assertThrows(IllegalStateException::class.java) {
+                runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+            }
+            assertEquals(1, ports.events.count { it == "start" })
+            assertEquals(1, ports.events.count { it == "stop" })
+            assertFalse(ports.active)
+            if (inspection == "replaced") {
+                assertEquals("other0", ports.owner?.interfaceName)
+                assertFalse("foreign-start" in ports.events)
+            } else {
+                assertEquals("foreign0", ports.owner?.interfaceName)
+                assertEquals(1, ports.events.count { it == "foreign-start" })
+            }
+            assertFalse("yield" in ports.events)
+        }
+    }
+
+    @Test
+    fun `lost session ownership after startup never stops or restores over the replacement`() {
+        val ports = Ports().apply { postStartInspection = "lost" }
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+        }
+        assertTrue(ports.active)
+        assertFalse("stop" in ports.events)
+        assertFalse("foreign-start" in ports.events)
+        assertFalse("yield" in ports.events)
     }
 
     @Test

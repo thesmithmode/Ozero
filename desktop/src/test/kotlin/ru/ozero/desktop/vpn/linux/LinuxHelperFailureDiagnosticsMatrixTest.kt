@@ -41,6 +41,21 @@ class LinuxHelperFailureDiagnosticsMatrixTest {
     }
 
     @Test
+    fun `unknown helper codes do not hide a recognized nested failure`() {
+        val resolver = LinuxHelperBrokerException("resolver", errorCode = "RESOLVER_ACCESS_DENIED")
+        val cancelled = LinuxHelperBrokerException("cancelled", errorCode = "POLKIT_CANCELLED")
+        val unknown = LinuxHelperBrokerException("unknown", resolver, errorCode = "FUTURE_CODE")
+        val outer = LinuxHelperBrokerException("outer", cancelled, errorCode = "RESOLVER_UNAVAILABLE")
+
+        assertEquals(linuxHelperFailureText("RESOLVER_ACCESS_DENIED", JSONObject()), linuxHelperInstallHint(unknown))
+        assertEquals(
+            linuxHelperFailureText("POLKIT_CANCELLED", JSONObject()),
+            linuxHelperInstallHint(IllegalStateException(cancelled)),
+        )
+        assertEquals(linuxHelperFailureText("RESOLVER_UNAVAILABLE", JSONObject()), linuxHelperInstallHint(outer))
+    }
+
+    @Test
     fun `unclassified and cyclic failures terminate without a hint`() {
         val first = IllegalStateException("first")
         val second = IllegalStateException("second")
