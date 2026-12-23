@@ -24,7 +24,6 @@ import ru.ozero.app.ui.settings.SwitchRow
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.settings.desktopCanSelectEngine
-import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopKillSwitchRow
 import ru.ozero.desktop.settings.DesktopStrings
@@ -316,11 +315,7 @@ internal fun SettingsDestinationPage(
             GfVpnV2Runtime.bundled().supported,
             LocalDesktopLanguageTag.current,
         )
-        SettingsDestination.TelegramWss -> if (LocalDesktopLanguageTag.current == "ru") {
-            DESKTOP_TGWSS_BLOCKER_UI
-        } else {
-            desktopString("desktop_tg_unavailable")
-        }
+        SettingsDestination.TelegramWss -> desktopString("desktop_tg_unavailable")
         SettingsDestination.Urnetwork -> desktopUrnetworkRuntimeNotice(
             UrnetworkDesktopHostAdapter.isSupportedPlatform(),
         )

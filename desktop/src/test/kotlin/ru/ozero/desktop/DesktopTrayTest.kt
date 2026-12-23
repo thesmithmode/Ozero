@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.settings.DesktopStrings
 
 internal class DesktopTrayTest {
     @Test
@@ -29,6 +30,20 @@ internal class DesktopTrayTest {
             }
         }
         assertFalse(desktopPowerAction(true, false, false, false, false).enabled)
+    }
+
+    @Test
+    fun `tray power and status labels follow the chosen language without claiming a verified VPN`() {
+        val keys = DesktopPowerAction.entries.flatMap { listOf(it.labelKey, it.statusKey) } +
+            listOf("desktop_tray_show", "desktop_tray_quit", "desktop_tg_unavailable", "desktop_servers_heading")
+        for (tag in DesktopStrings.SUPPORTED_TAGS.filter(String::isNotEmpty)) {
+            for (key in keys) {
+                val text = DesktopStrings.get(key, tag)
+                assertTrue(text.isNotBlank(), "$key/$tag")
+                if (tag != "ru") assertFalse(text.any { it in 'А'..'я' }, "$key/$tag")
+            }
+            assertTrue(DesktopStrings.get("desktop_tg_unavailable", tag).contains("WARP"), tag)
+        }
     }
 
     private fun expectedAction(idle: Boolean, other: Boolean) = when {

@@ -14,7 +14,7 @@ import ru.ozero.desktop.engines.tgwss.TelegramWssRuntime
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.warpStartupFailureOutcome
-import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
+import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopGfVpnController
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
@@ -174,7 +174,7 @@ internal fun DesktopAppState.startIdleDesktopEngineAttempt(
             DesktopEngineOption.TGWSS.name -> {
                 val slot = warpProfileForAttempt
                 if (!DesktopEngineReadiness().isSupported(engineId)) {
-                    failedBeforeStart(DESKTOP_TGWSS_BLOCKER_UI)
+                    failedBeforeStart(DesktopStrings.get("desktop_tg_unavailable", DesktopStrings.resolveTag(userPreferences.languageTag)))
                 } else if (slot == null) {
                     failedBeforeStart("Импортируйте профиль WARP перед подключением.")
                 } else {

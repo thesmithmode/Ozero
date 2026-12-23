@@ -15,6 +15,8 @@ import java.awt.SystemTray
 import java.awt.TrayIcon
 import java.awt.image.BufferedImage
 import javax.imageio.ImageIO
+import ru.ozero.desktop.settings.DesktopStrings
+import ru.ozero.desktop.settings.LocalDesktopLanguageTag
 
 internal class DesktopTrayHost(val frame: Frame, val exit: () -> Unit) {
     fun show() {
@@ -27,13 +29,13 @@ internal class DesktopTrayHost(val frame: Frame, val exit: () -> Unit) {
 
 internal val LocalDesktopTray = staticCompositionLocalOf<DesktopTrayHost?> { null }
 
-internal enum class DesktopPowerAction(val label: String, val status: String) {
-    START("Подключить", "Отключено"),
-    CANCEL("Отменить", "Подключение"),
-    STOP("Отключить", "Активный сеанс"),
-    STOP_OTHER("Отключить", "Активный сеанс"),
-    BUSY("Подождите…", "Выполняется операция"),
-    UNAVAILABLE("Подключить", "Недоступно");
+internal enum class DesktopPowerAction(val labelKey: String, val statusKey: String) {
+    START("main_connect", "main_status_disconnected"),
+    CANCEL("backup_cancel", "main_status_connecting"),
+    STOP("main_disconnect", "desktop_tray_active"),
+    STOP_OTHER("main_disconnect", "desktop_tray_active"),
+    BUSY("desktop_tray_wait", "desktop_tray_busy"),
+    UNAVAILABLE("main_connect", "desktop_tray_unavailable");
 
     val enabled: Boolean get() = this != BUSY && this != UNAVAILABLE
 
@@ -82,12 +84,13 @@ internal fun DesktopTray(host: DesktopTrayHost, action: DesktopPowerAction, acti
     if (!remember { SystemTray.isSupported() }) return
     val current by rememberUpdatedState { action.perform(actions) }
     val power = remember { MenuItem().apply { addActionListener { current() } } }
-    val icon = remember(host) {
+    val language = LocalDesktopLanguageTag.current
+    val icon = remember(host, language) {
         val menu = PopupMenu().apply {
-            add(MenuItem("Показать").apply { addActionListener { host.show() } })
+            add(MenuItem(DesktopStrings.get("desktop_tray_show", language)).apply { addActionListener { host.show() } })
             add(power)
             addSeparator()
-            add(MenuItem("Выход").apply { addActionListener { host.exit() } })
+            add(MenuItem(DesktopStrings.get("desktop_tray_quit", language)).apply { addActionListener { host.exit() } })
         }
         TrayIcon(desktopLauncherIcon(), "Ozero VPN", menu).apply {
             isImageAutoSize = true
@@ -95,9 +98,9 @@ internal fun DesktopTray(host: DesktopTrayHost, action: DesktopPowerAction, acti
         }
     }
     LaunchedEffect(icon, action) {
-        power.label = action.label
+        power.label = DesktopStrings.get(action.labelKey, language)
         power.isEnabled = action.enabled
-        icon.toolTip = "Ozero VPN · ${action.status}"
+        icon.toolTip = "Ozero VPN · ${DesktopStrings.get(action.statusKey, language)}"
     }
     DisposableEffect(icon) {
         val tray = SystemTray.getSystemTray()

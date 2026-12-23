@@ -14,7 +14,7 @@ val DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY = listOf(
     DesktopEngineOption.MASQUE.name,
 )
 
-/** gfVPN v2 is manual-only (it needs user-supplied servers); TGWSS remains unselectable until the desktop runtime owns its standalone routing lifecycle. */
+/** gfVPN v2 is manual-only (it needs user-supplied servers); TGWSS remains unselectable until the routing and installed-traffic gates in TGWSS_RELEASE_GATE.md pass. */
 val DESKTOP_SELECTABLE_ENGINE_IDS =
     (
         DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY +
@@ -39,9 +39,7 @@ internal fun desktopManualEngineChipOrder(engineAutoPriority: List<String>): Lis
         .distinct()
 }
 
-const val DESKTOP_TGWSS_BLOCKER_UI =
-    "Telegram WSS пока недоступен на ПК. Подключение Telegram WSS ещё не интегрировано " +
-        "в управление подключениями приложения."
+val DESKTOP_TGWSS_BLOCKER_UI: String get() = DesktopStrings.get("desktop_tg_unavailable", "ru")
 
 internal fun desktopGfVpnRuntimeNotice(supported: Boolean, languageTag: String): String =
     DesktopStrings.get(if (supported) "desktop_gfvpn_notice" else "desktop_gfvpn_unavailable", languageTag)

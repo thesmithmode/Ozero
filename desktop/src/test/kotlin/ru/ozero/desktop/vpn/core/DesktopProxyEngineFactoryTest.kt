@@ -33,11 +33,12 @@ class DesktopProxyEngineFactoryTest {
     }
 
     @Test
-    fun `TGWSS remains visible but cannot be selected until its routing APIs exist`() {
+    fun `TGWSS remains visible but cannot be selected until its direct and fallback routing are verified`() {
         assertTrue(DesktopEngineOption.entries.any { it == DesktopEngineOption.TGWSS })
         assertTrue(DesktopEngineOption.TGWSS.name !in DESKTOP_SELECTABLE_ENGINE_IDS)
         assertFalse(DesktopEngineOption.TGWSS.name in DesktopProxyEngineFactory.supportedEngineIds())
-        assertTrue(DESKTOP_TGWSS_BLOCKER_UI.contains("не интегрировано"))
+        assertTrue(DESKTOP_TGWSS_BLOCKER_UI.contains("WARP"))
+        assertTrue(DESKTOP_TGWSS_BLOCKER_UI.contains("не прошли полную проверку"))
     }
 
     @Test
