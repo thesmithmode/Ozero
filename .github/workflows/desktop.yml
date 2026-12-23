@@ -2370,6 +2370,53 @@ jobs:
         run: |
           bash .github/scripts/linux-deb-distro-smoke.sh "${{ runner.temp }}/ozero-linux-deb" "${{ matrix.image }}"
 
+  debian-trixie-first-launch:
+    name: Debian 13 clean install and first profile (no host privileges)
+    if: >-
+      always() && !cancelled() && needs.linux-deb-build.result == 'success' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/dot' &&
+      contains(github.event.head_commit.message, '[mint22]')
+    needs: [linux-deb-build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.linux-deb-build.outputs.candidate_artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/ozero-trixie-candidate
+      - name: Install the verified amd64 package, run the normal-user first-profile check and purge
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ozero-trixie-candidate"
+          sha256sum -c SHA256SUMS
+          shopt -s nullglob
+          packages=("$PWD"/*.deb)
+          (( ${#packages[@]} == 1 ))
+          # Official Debian 13-slim amd64 manifest (docker-library/repo-info, repos/debian/remote/13-slim.md).
+          # The image receives just this Debian file, not the checkout, Actions token, host socket or devices.
+          docker run --rm --init --pids-limit=512 --cap-drop=NET_RAW --security-opt=no-new-privileges \
+            --volume "${packages[0]}:/mnt/ozero.deb:ro" --env DEBIAN_FRONTEND=noninteractive \
+            debian:13-slim@sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea \
+            bash -euo pipefail -c '
+              . /etc/os-release
+              [[ "$ID" == debian && "$VERSION_ID" == 13 && "$(dpkg --print-architecture)" == amd64 ]]
+              apt-get -o Acquire::Retries=2 update -qq
+              apt-get install -y --no-install-recommends /mnt/ozero.deb
+              [[ "$(dpkg-query -W -f="\${Version}" ozero)" == "$(dpkg-deb -f /mnt/ozero.deb Version)" ]]
+              useradd --create-home ozeroqa
+              runuser -u ozeroqa -- env HOME=/home/ozeroqa /opt/ozero/bin/Ozero --linux-first-launch-smoke | tee /tmp/profile.log
+              grep -Fqx OZERO_LINUX_FIRST_LAUNCH_OK /tmp/profile.log
+              apt-get purge -y ozero
+              [[ ! -e /opt/ozero/bin/Ozero ]]
+              if dpkg-query -W ozero >/dev/null 2>&1; then exit 1; fi
+              echo OZERO_DEBIAN_13_INSTALL_FIRST_PROFILE_PURGE_OK
+            '
+
   linux-mint-xia-userspace:
     name: Mint 22.1 Cinnamon userspace (install and desktop entry)
     if: >-
