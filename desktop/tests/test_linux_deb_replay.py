@@ -1,14 +1,53 @@
 import inspect
+import io
 import json
+import os
 from pathlib import Path
+import runpy
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from unittest import mock
 
 import smoke_linux_deb_replay as replay
 
 
 class LinuxDebReplayTest(unittest.TestCase):
+    def test_nmcli_fixture_distinguishes_wireguard_from_unverified_vpn(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            calls, shim = replay.write_nmcli_shim(root)
+            original_exists = os.path.exists
+            show = ["--terse", "--escape", "no", "--fields", "UUID,TYPE,DEVICE",
+                    "connection", "show", "--active"]
+            query = ["--escape", "no", "--get-values", "IP4.ADDRESS,IP6.ADDRESS",
+                     "connection", "show", "--active", "uuid", replay.MANAGED_UUID]
+
+            def invoke(arguments):
+                output = io.StringIO()
+                with (
+                    mock.patch("sys.argv", [str(shim), *arguments]),
+                    mock.patch("os.path.exists", side_effect=lambda path: (
+                        path == "/sys/class/net/" + replay.MANAGED_INTERFACE or original_exists(path)
+                    )),
+                    mock.patch("subprocess.run") as run,
+                    redirect_stdout(output),
+                ):
+                    run.return_value.returncode = 0
+                    runpy.run_path(str(shim), run_name="__main__")
+                return output.getvalue().strip(), run.call_args_list
+
+            self.assertEqual(invoke(show)[0], f"{replay.MANAGED_UUID}:wireguard:{replay.MANAGED_INTERFACE}")
+            (root / "generic-vpn").touch()
+            self.assertEqual(invoke(show)[0], f"{replay.MANAGED_UUID}:vpn:{replay.MANAGED_INTERFACE}")
+            self.assertEqual(invoke(query)[0], "")
+            (root / "generic-vpn").unlink()
+            _, down = invoke(["connection", "down", "uuid", replay.MANAGED_UUID])
+            _, up = invoke(["connection", "up", "uuid", replay.MANAGED_UUID])
+            self.assertEqual(down[-1].args[0][1:], ["link", "del", "dev", replay.MANAGED_INTERFACE])
+            self.assertEqual(up[0].args[0][1:], ["link", "add", "dev", replay.MANAGED_INTERFACE, "type", "wireguard"])
+            self.assertEqual(len(replay.helper_smoke.read_dns_calls(calls)), 5)
+
     def test_managed_route_plan_requires_explicit_handover_consent(self):
         declined = replay.managed_route_plan(consent=False)
         accepted = replay.managed_route_plan(consent=True)

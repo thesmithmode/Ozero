@@ -785,6 +785,7 @@ def apply_warp_dns(interface_name, dns_servers, backend=None, link_index=None, o
         apply_nft_dns_redirect(dns_servers, tunnel_ipv6=interface_has_ipv6(interface_name), owner=owner,
                                interface_name=interface_name)
         return
+    validate_resolved_dns_root_exclusive(interface_name)
     link = str(link_index) if link_index is not None else interface_name
     run_resolvectl(["dns", link, *dns_servers])
     run_resolvectl(["domain", link, "~."])

@@ -108,7 +108,8 @@ class InstalledLinuxVpnHandoverSmokeTest {
         override fun stopped() = !active && stops != unconfirmedStopAt
         override fun currentOwner() = active && current
         override fun snapshot(): Set<DesktopVpnRouteOwner>? {
-            if (unknownOnceAfterStop && stops > 0 && !active && owner == null) {
+            val stoppedWithoutOwner = stops > 0 && !active && owner == null
+            if (unknownOnceAfterStop && stoppedWithoutOwner) {
                 unknownOnceAfterStop = false
                 return null
             }
@@ -249,7 +250,7 @@ class InstalledLinuxVpnHandoverSmokeTest {
             Triple("traffic-dns-split", 1, 1),
             Triple("stop-restore", 1, 1),
             Triple("rollback", 1, 2),
-            Triple("takeover", 2, 2),
+            Triple("takeover", 2, 3),
         )
         for ((stage, starts, restores) in cases) {
             val ports = Ports().apply { failStage = stage }

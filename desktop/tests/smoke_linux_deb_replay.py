@@ -28,7 +28,7 @@ EXPECTED_POLICY_LOG_MESSAGE = "Обнаружено раннее правило 
 POLICY_CODE_MARKER = "OZERO_INSTALLED_VPN_CODE ROUTING_POLICY_UNVERIFIED"
 DEFAULT_TIMEOUT_SECONDS = 180
 MANAGED_UUID = "12345678-1234-4234-8234-123456789abc"
-MANAGED_INTERFACE = "nm-tun"
+MANAGED_INTERFACE = "nm-wg"
 
 
 def sanitized(value, replacements=()):
@@ -245,11 +245,13 @@ def install_policy_fixture(namespace, fixture):
 
 def write_nmcli_shim(directory):
     calls = directory / "nmcli-calls.jsonl"
+    generic_vpn = directory / "generic-vpn"
     shim = directory / "nmcli"
     shim.write_text(
         "#!/usr/bin/python3\n"
         "import json, os, subprocess, sys\n"
         f"calls = {str(calls)!r}\n"
+        f"generic_vpn = {str(generic_vpn)!r}\n"
         f"connection_uuid = {MANAGED_UUID!r}\n"
         f"interface = {MANAGED_INTERFACE!r}\n"
         f"prefix = {POLICY_PREFIX!r}\n"
@@ -265,13 +267,17 @@ def write_nmcli_shim(directory):
         "        sys.exit(result.returncode)\n"
         "if arguments == show:\n"
         "    if os.path.exists('/sys/class/net/' + interface):\n"
-        "        print(connection_uuid + ':vpn:' + interface)\n"
+        "        kind = 'vpn' if os.path.exists(generic_vpn) else 'wireguard'\n"
+        "        print(connection_uuid + ':' + kind + ':' + interface)\n"
+        "elif arguments == ['--escape', 'no', '--get-values', 'IP4.ADDRESS,IP6.ADDRESS', "
+        "'connection', 'show', '--active', 'uuid', connection_uuid]:\n"
+        "    pass\n"
         "elif arguments == ['connection', 'down', 'uuid', connection_uuid]:\n"
         "    ip('-4', 'route', 'del', prefix, 'dev', interface, 'table', table)\n"
         "    ip('-4', 'rule', 'del', 'priority', priority, 'table', table)\n"
         "    ip('link', 'del', 'dev', interface)\n"
         "elif arguments == ['connection', 'up', 'uuid', connection_uuid]:\n"
-        "    ip('tuntap', 'add', 'dev', interface, 'mode', 'tun')\n"
+        "    ip('link', 'add', 'dev', interface, 'type', 'wireguard')\n"
         "    ip('link', 'set', 'dev', interface, 'up')\n"
         "    ip('-4', 'rule', 'add', 'priority', priority, 'table', table)\n"
         "    ip('-4', 'route', 'add', prefix, 'dev', interface, 'table', table)\n"
@@ -606,6 +612,32 @@ class Replay:
                 namespace, "-4", "route", "add", POLICY_PREFIX, "dev", MANAGED_INTERFACE,
                 "table", POLICY_TABLE,
             )
+            # A generic VPN row cannot establish ownership of this persistent TUN.
+            generic_vpn = fixture_dir / "generic-vpn"
+            generic_vpn.touch()
+            generic_id = str(uuid.uuid4())
+            generic = broker.request("start", generic_id, managed_route_plan(consent=True))
+            assert_handover_declined(generic)
+            assert_managed_state_absent(generic_id)
+            if managed_foreign_state(namespace) != (True, True) or dns_state.exists():
+                raise RuntimeError("Unverified generic VPN was changed during handover")
+            generic_calls = helper_smoke.read_dns_calls(nmcli_calls)
+            address_query = [
+                "--escape", "no", "--get-values", "IP4.ADDRESS,IP6.ADDRESS",
+                "connection", "show", "--active", "uuid", MANAGED_UUID,
+            ]
+            if address_query not in generic_calls:
+                raise RuntimeError("Unverified generic VPN identity was not inspected")
+            if ["connection", "down", "uuid", MANAGED_UUID] in generic_calls:
+                raise RuntimeError("Unverified generic VPN was disconnected")
+            generic_vpn.unlink()
+            managed_ip(namespace, "link", "del", "dev", MANAGED_INTERFACE)
+            managed_ip(namespace, "link", "add", "dev", MANAGED_INTERFACE, "type", "wireguard")
+            managed_ip(namespace, "link", "set", "dev", MANAGED_INTERFACE, "up")
+            managed_ip(
+                namespace, "-4", "route", "add", POLICY_PREFIX, "dev", MANAGED_INTERFACE,
+                "table", POLICY_TABLE,
+            )
             if managed_foreign_state(namespace) != (True, True):
                 raise RuntimeError("The managed VPN fixture was not fully installed")
 
@@ -664,7 +696,7 @@ class Replay:
                 raise RuntimeError("The installed helper did not restore the managed VPN fixture")
             restored = managed_route_table(namespace, "-4", helper_smoke.FOREIGN_ROUTE_TABLE)
             if not any(route.get("dev") == MANAGED_INTERFACE for route in restored):
-                raise RuntimeError("The managed VPN TUN route was not restored")
+                raise RuntimeError("The managed VPN WireGuard route was not restored")
 
             stopped_tunnel = broker.request("stop", tunnel_id, None)
             if stopped_tunnel.get("ok") is not True:
@@ -821,8 +853,8 @@ class Replay:
             "environment": "Ubuntu 22.04 CI approximation of Mint; isolated network namespaces",
             "scope": [
                 "Installed helper non-destructive conflict with a real unmanaged TUN",
-                "Installed helper refused managed VPN handover without consent, restored after DNS rollback, "
-                "and retried",
+                "Installed helper rejected an unverified generic VPN, refused WireGuard handover without consent, "
+                "restored after DNS rollback, and retried",
                 "Installed app routed IPv4 and IPv6 with empty custom lookup and inert nop rules preserved",
                 "Installed app refused an effective IPv6 lookup without mutating foreign policy",
                 "Installed app clean traffic and lifecycle in a fresh loopback-only namespace",

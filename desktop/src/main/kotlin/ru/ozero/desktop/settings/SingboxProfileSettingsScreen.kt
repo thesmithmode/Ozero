@@ -95,10 +95,10 @@ internal data class SingboxSettingsAccess(
     companion object {
         fun from(snapshot: SingboxDesktopConnection.Snapshot, state: SingboxSubscriptionState): SingboxSettingsAccess =
             SingboxSettingsAccess(
-                !state.anotherSessionActive
-                    && snapshot.state == DesktopVpnController.State.STOPPED
-                    && !snapshot.operationPending
-                    && !snapshot.disconnecting,
+                !state.anotherSessionActive &&
+                    snapshot.state == DesktopVpnController.State.STOPPED &&
+                    !snapshot.operationPending &&
+                    !snapshot.disconnecting,
                 state.refreshingSubscriptionId,
                 state.subscriptionStoreAvailable,
             )

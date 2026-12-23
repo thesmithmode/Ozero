@@ -240,18 +240,18 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         assertEquals(listOf("rename:home:New name"), calls.events)
 
         click("Удалить")
-        val deleteConfirmation = onAllNodesWithText("Удалить").let { nodes ->
-            nodes[nodes.fetchSemanticsNodes().size - 1]
-        }
         update(busy)
-        deleteConfirmation.assertIsNotEnabled()
+        onNodeWithText("Удалить профиль?").assertExists()
+        onNodeWithTag("warp_delete_confirmation").assertIsNotEnabled()
         update(replaced)
-        deleteConfirmation.assertIsNotEnabled()
+        onNodeWithText("Удалить профиль?").assertExists()
+        onNodeWithTag("warp_delete_confirmation").assertIsNotEnabled()
         onNodeWithText("Профиль изменился или удалён. Закройте окно и откройте профиль заново.").assertExists()
         update(initial.copy(profiles = emptyList(), selected = null))
-        deleteConfirmation.assertIsNotEnabled()
+        onNodeWithText("Удалить профиль?").assertExists()
+        onNodeWithTag("warp_delete_confirmation").assertIsNotEnabled()
         update(initial)
-        deleteConfirmation.assertIsEnabled().performClick()
+        onNodeWithTag("warp_delete_confirmation").assertIsEnabled().performClick()
         waitForIdle()
         assertEquals(listOf("rename:home:New name", "delete:home"), calls.events)
     }

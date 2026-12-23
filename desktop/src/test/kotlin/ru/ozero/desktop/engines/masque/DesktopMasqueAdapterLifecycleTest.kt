@@ -121,7 +121,9 @@ internal class DesktopMasqueAdapterLifecycleTest : DesktopMasqueLifecycleFixture
         val commands = mutableListOf<List<String>>()
         val runtime = runtime(FakeProcess().apply { finish() }, ready = false, onLaunch = { commands += it })
         val adapter = adapter(runtime)
-        val profile = JSONObject(DesktopMasqueLifecycleFixture.PROFILE_JSON).put("endpoint_h2_v6", "2001:db8::8").toString()
+        val profile = JSONObject(DesktopMasqueLifecycleFixture.PROFILE_JSON)
+            .put("endpoint_h2_v6", "2001:db8::8")
+            .toString()
         val previous = System.setProperty("os.name", "Windows 11")
         try {
             val failure = assertThrows(MasqueException::class.java) {

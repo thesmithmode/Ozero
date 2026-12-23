@@ -168,7 +168,9 @@ class InstalledLinuxPolicySessionTest {
                 InstalledLinuxVpnLifecycleSmoke.run(lab, "1") { _, _ -> helper }
             }
             assertEquals("Policy helper broker did not exit", failure.message)
-            assertEquals(5, lab.snapshots.size)
+            assertEquals(10, lab.snapshots.size)
+            assertEquals(lab.snapshots.take(5), lab.snapshots.takeLast(5))
+            if (helper != null) assertEquals(listOf(10L), helper.waits)
         }
         val lab = Lab()
         val failure = assertThrows(IllegalStateException::class.java) {

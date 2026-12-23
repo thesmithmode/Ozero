@@ -232,7 +232,8 @@ class HelperRuntimePreflightTest(unittest.TestCase):
 
     def test_dns_mutation_failure_is_typed_without_logging_servers_or_raw_stderr(self):
         failed = subprocess.CompletedProcess([], 1, b"", b"Access denied: private diagnostic")
-        with mock.patch.object(helper.subprocess, "run", return_value=failed), \
+        with mock.patch.object(helper, "validate_resolved_dns_root_exclusive"), \
+                mock.patch.object(helper.subprocess, "run", return_value=failed), \
                 self.assertRaises(helper.ResolverAccessError) as raised:
             helper.apply_warp_dns("awg0", ["192.0.2.53"])
 

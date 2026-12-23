@@ -240,6 +240,7 @@ class NftDnsRedirectLifecycleTest(unittest.TestCase):
     def test_journaled_backend_controls_apply_after_host_backend_changes(self):
         with (
             mock.patch.object(helper, "warp_dns_backend", return_value="nftables") as select,
+            mock.patch.object(helper, "validate_resolved_dns_root_exclusive"),
             mock.patch.object(helper, "run_resolvectl") as resolver,
             mock.patch.object(helper, "verify_system_dns") as verify,
         ):

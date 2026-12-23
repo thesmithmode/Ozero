@@ -431,6 +431,7 @@ private fun WarpProfileDialogContent(
             confirmButton = {
                 TextButton(
                     enabled = canManageProfiles && target in profiles,
+                    modifier = Modifier.testTag("warp_delete_confirmation"),
                     onClick = {
                         actions.onDelete(target.id)
                         dialogs.deleteTarget = null

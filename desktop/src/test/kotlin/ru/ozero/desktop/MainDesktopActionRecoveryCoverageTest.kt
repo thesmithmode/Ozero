@@ -150,7 +150,7 @@ internal class MainDesktopActionRecoveryCoverageTest : MainDesktopActionFixture(
     fun `unreadable preferences prevent a core export from replacing an existing backup`() {
         val preferences = DesktopPaths.current.preferences()
         Files.createDirectories(preferences.parent)
-        Files.writeString(preferences, "{broken")
+        Files.writeString(preferences, "languageTag=\\uZZZZ\n")
         val destination = home.resolve("existing.backup")
         Files.writeString(destination, "previous backup")
         val password = "secret".toCharArray()

@@ -16,11 +16,12 @@ import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.linux.currentLinuxUid
 
+private const val TEST_DESTINATION = "203.0.113.7"
+private const val TEST_DESTINATION_IPV6 = "2001:db8::7"
+
 /** Installed HEV smoke uses only loopback. Policy TUN needs an isolated, non-loopback peer. */
 internal object InstalledLinuxVpnLifecycleSmoke {
     private const val HELPER_PATH = "/usr/libexec/ozero/ozero-net-helper"
-    private const val TEST_DESTINATION = "203.0.113.7"
-    private const val TEST_DESTINATION_IPV6 = "2001:db8::7"
     private const val TEST_PORT = 18_080
     private const val CONNECTION_CYCLES = 2
     private const val HTTP_MARKER = "OZERO_INSTALLED_VPN_TUNNEL_MARKER"
@@ -183,18 +184,6 @@ internal object InstalledLinuxVpnLifecycleSmoke {
         }
         reportStage("cleanup-verified")
         println("OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_OK")
-    }
-
-    private fun requireLoopbackOnlyNetworkNamespace(dependencies: RunDependencies) {
-        val links = dependencies.ip("-o", "link", "show")
-        val ipv4Preflight = dependencies.ip("-4", "route", "get", TEST_DESTINATION)
-        val ipv6Preflight = dependencies.ip("-6", "route", "get", TEST_DESTINATION_IPV6)
-        validateLoopbackOnlyNetworkNamespace(
-            linksExitCode = links.exitCode,
-            linksOutput = links.stdout,
-            ipv4RouteExitCode = ipv4Preflight.exitCode,
-            ipv6RouteExitCode = ipv6Preflight.exitCode,
-        )
     }
 
     internal fun routeUsesInterface(result: CommandResult, interfaceName: String): Boolean {
@@ -483,6 +472,18 @@ internal object InstalledLinuxVpnLifecycleSmoke {
     }
 
     internal data class CommandResult(val exitCode: Int, val stdout: String)
+}
+
+private fun requireLoopbackOnlyNetworkNamespace(dependencies: InstalledLinuxVpnLifecycleSmoke.RunDependencies) {
+    val links = dependencies.ip("-o", "link", "show")
+    val ipv4Preflight = dependencies.ip("-4", "route", "get", TEST_DESTINATION)
+    val ipv6Preflight = dependencies.ip("-6", "route", "get", TEST_DESTINATION_IPV6)
+    InstalledLinuxVpnLifecycleSmoke.validateLoopbackOnlyNetworkNamespace(
+        linksExitCode = links.exitCode,
+        linksOutput = links.stdout,
+        ipv4RouteExitCode = ipv4Preflight.exitCode,
+        ipv6RouteExitCode = ipv6Preflight.exitCode,
+    )
 }
 
 private fun reportStage(stage: String) {

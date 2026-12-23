@@ -280,12 +280,16 @@ private fun DesktopAppState.backupImportBlocked(
             (includeSubscriptionRefresh && refreshingSubscriptionId != null) ||
             warpRegistrationJob?.isActive == true ||
             connectionSnapshot.operationPending ||
+            connectionSnapshot.disconnecting ||
             liveConnection.operationPending ||
+            liveConnection.disconnecting ||
             liveProxy.operationPending ||
+            liveProxy.disconnecting ||
             liveFptn.operationPending ||
             warpConnectionSnapshot.operationPending ||
             liveWarp.operationPending ||
             proxyConnectionSnapshot.operationPending ||
+            proxyConnectionSnapshot.disconnecting ||
             byeDpiOperationPending ||
             fptnSnapshot.operationPending,
         warpSessionPresent = warpConnectionSnapshot.sessionPresent || liveWarp.sessionPresent,

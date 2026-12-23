@@ -1,6 +1,8 @@
 package ru.ozero.desktop.engines.warp
 
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.routing.DesktopLanRoutePolicy
@@ -60,7 +62,15 @@ class DesktopWarpWindowsSocksEligibilityMatrixTest {
         val owned = WarpTelegramRoute("ozero-warp", "149.154.175.50/32")
         val foreign = WarpTelegramRoute("Ethernet", "149.154.175.51/32")
         for (routes in listOf(listOf(owned, foreign), listOf(foreign, owned))) {
-            assertFalse(shouldEnableWindowsWarpSocks(plan(telegramRoutes = routes)))
+            val failure = assertThrows(IllegalArgumentException::class.java) { plan(telegramRoutes = routes) }
+            assertEquals("WARP Telegram route list is invalid", failure.message)
+
+            // Exercise the eligibility guard if a caller changes a list after validation.
+            val mutableRoutes = mutableListOf(owned)
+            val validatedPlan = plan(telegramRoutes = mutableRoutes)
+            mutableRoutes.clear()
+            mutableRoutes.addAll(routes)
+            assertFalse(shouldEnableWindowsWarpSocks(validatedPlan))
         }
         assertTrue(shouldEnableWindowsWarpSocks(plan(telegramRoutes = listOf(owned))))
     }

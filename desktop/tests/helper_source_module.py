@@ -29,7 +29,11 @@ def pin_systemd_resolved_dns_backend(test_case, *helpers):
     The nftables backend has its own tests.
     """
     for helper in helpers:
-        for name, value in (("warp_dns_backend", "resolved"), ("remove_nft_dns_redirect", None)):
+        for name, value in (
+            ("warp_dns_backend", "resolved"),
+            ("remove_nft_dns_redirect", None),
+            ("validate_resolved_dns_root_exclusive", None),
+        ):
             patcher = mock.patch.object(helper, name, return_value=value)
             patcher.start()
             test_case.addCleanup(patcher.stop)

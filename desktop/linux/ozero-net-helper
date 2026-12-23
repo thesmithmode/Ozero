@@ -3158,7 +3158,7 @@ def resolved_dns_root_route_devices_from_text(output):
             raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl scopes")
         if active_field == "Current Scopes" and "none" in values and len(values) != 1:
             raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl scopes")
-        if current_device is not None and domain_field and "~." in values and current_device not in devices:
+        if domain_field and "~." in values and current_device not in devices:
             devices.append(current_device)
     if "Global" not in fields or any(
         "Protocols" not in labels or (name != "Global" and "Current Scopes" not in labels)
@@ -3229,7 +3229,7 @@ def resolved_status(arguments, optional=False, inspection=True):
     return result
 
 
-def conflicting_resolved_dns_tunnel(interface_name):
+def conflicting_resolved_dns_tunnel(interface_name, require_exclusive_root=False):
     try:
         result = resolved_status(["--json=short", "status"], optional=True)
     except ResolverActivationTimeout:
@@ -3238,6 +3238,8 @@ def conflicting_resolved_dns_tunnel(interface_name):
         except ResolverInspectionError as retry_failure:
             raise type(retry_failure)(f"Resolver activation retry failed: {retry_failure}") from None
     if result is None:
+        if require_exclusive_root:
+            raise MissingHelperDependency("resolvectl is unavailable")
         return None
     incomplete = False
     if result.returncode == 0:
@@ -3260,16 +3262,28 @@ def conflicting_resolved_dns_tunnel(interface_name):
         except UnicodeDecodeError:
             raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl status text") from None
         devices = resolved_dns_root_route_devices_from_text(output)
+    foreign_root = False
     for device in devices:
         if device == interface_name:
+            continue
+        if device is None:
+            foreign_root = True
             continue
         conflict = describe_tunnel_device("DNS", device)
         if conflict is not None:
             return conflict
+        foreign_root = True
     # Report a known conflict first, but never infer a clear route from partial data.
     if incomplete:
         raise ResolverInspectionError("DNS route state could not be inspected: malformed resolvectl link data")
+    if require_exclusive_root and foreign_root:
+        raise ResolverInspectionError("Another DNS scope owns an explicit root route; refusing to change DNS")
     return None
+
+
+def validate_resolved_dns_root_exclusive(interface_name):
+    if conflicting_resolved_dns_tunnel(interface_name, require_exclusive_root=True) is not None:
+        raise ResolverInspectionError("Another VPN owns a DNS root route; refusing to change DNS")
 
 
 def resolved_dns_root_route_devices_from_json(status):
@@ -3278,13 +3292,17 @@ def resolved_dns_root_route_devices_from_json(status):
         raise ResolverInspectionError("DNS route state could not be inspected: resolvectl returned unexpected JSON")
     devices = []
     incomplete = False
-    for link in interfaces:
+    scopes = [(link, False) for link in interfaces]
+    if "Global" in status:
+        scopes.append((status["Global"], True))
+    for link, global_scope in scopes:
         if not isinstance(link, dict):
             incomplete = True
             continue
-        device = link.get("Name")
-        domains = link.get("Domains")
-        if not isinstance(device, str) or not re.fullmatch(r"[^\s()/]+", device) or not isinstance(domains, list):
+        device = None if global_scope else link.get("Name")
+        domains = link.get("Domains", []) if global_scope else link.get("Domains")
+        if (not global_scope and (not isinstance(device, str) or not re.fullmatch(r"[^\s()/]+", device))
+                or not isinstance(domains, list)):
             incomplete = True
             continue
         root_route = False
@@ -5463,6 +5481,7 @@ def apply_warp_dns(interface_name, dns_servers, backend=None, link_index=None, o
         apply_nft_dns_redirect(dns_servers, tunnel_ipv6=interface_has_ipv6(interface_name), owner=owner,
                                interface_name=interface_name)
         return
+    validate_resolved_dns_root_exclusive(interface_name)
     link = str(link_index) if link_index is not None else interface_name
     run_resolvectl(["dns", link, *dns_servers])
     run_resolvectl(["domain", link, "~."])

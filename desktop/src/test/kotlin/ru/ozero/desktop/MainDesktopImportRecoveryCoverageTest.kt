@@ -74,13 +74,15 @@ internal class MainDesktopImportRecoveryCoverageTest : MainDesktopActionFixture(
 
     @Test
     fun `unreadable subscription data cannot overwrite an existing core backup`() {
+        val state = desktop
+        assertTrue(state.subscriptionStoreAvailable)
         val path = DesktopPaths.current.subscriptions()
         Files.createDirectories(path.parent)
         Files.writeString(path, "{broken")
         val destination = home.resolve("existing.backup")
         Files.writeString(destination, "previous")
         val password = "secret".toCharArray()
-        with(desktop) {
+        with(state) {
             backupDialogLauncher = object : DesktopBackupDialogLauncher {
                 override fun chooseBackupFile(save: Boolean): File {
                     assertTrue(save)
@@ -102,6 +104,28 @@ internal class MainDesktopImportRecoveryCoverageTest : MainDesktopActionFixture(
     }
 
     @Test
+    fun `unreadable startup subscriptions prevent opening the export dialog`() {
+        val path = DesktopPaths.current.subscriptions()
+        Files.createDirectories(path.parent)
+        Files.writeString(path, "{broken")
+        val destination = home.resolve("existing.backup")
+        Files.writeString(destination, "previous")
+        with(desktop) {
+            assertFalse(subscriptionStoreAvailable)
+            backupDialogLauncher = object : DesktopBackupDialogLauncher {
+                override fun chooseBackupFile(save: Boolean): File = error("Export must be blocked before the dialog")
+
+                override fun requestPassword(confirm: Boolean): CharArray = error("Export must not request a password")
+            }
+            exportDesktopBackup(setOf(BackupCategory.CORE))
+            assertEquals("Не удалось прочитать подписки, поэтому резервная копия не создана.", desktopBackupMessage)
+            assertFalse(desktopBackupBusy)
+        }
+        assertEquals("previous", Files.readString(destination))
+        assertEquals("{broken", Files.readString(path))
+    }
+
+    @Test
     fun `backup import guards observed operations before opening a dialog`() {
         var picks = 0
         with(desktop) {
@@ -114,6 +138,7 @@ internal class MainDesktopImportRecoveryCoverageTest : MainDesktopActionFixture(
                 override fun requestPassword(confirm: Boolean): CharArray? = error("No file selected")
             }
             val idle = connectionSnapshot
+            val proxyIdle = proxyConnectionSnapshot
             for (busy in listOf(
                 idle.copy(state = State.STARTING),
                 idle.copy(operationPending = true),
@@ -127,6 +152,12 @@ internal class MainDesktopImportRecoveryCoverageTest : MainDesktopActionFixture(
                 assertFalse(desktopBackupRestoring)
             }
             connectionSnapshot = idle
+            proxyConnectionSnapshot = proxyIdle.copy(disconnecting = true)
+            assertTrue(backupImportBlocked)
+            assertTrue(cachedSingboxSelectionBlocked(includeLive = false))
+            importDesktopBackupCategories(setOf(BackupCategory.CORE))
+            assertEquals(0, picks)
+            proxyConnectionSnapshot = proxyIdle
             refreshingSubscriptionId = "refresh"
             assertTrue(backupImportBlocked)
             assertFalse(cachedSingboxSelectionBlocked(includeLive = false))

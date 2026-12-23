@@ -284,7 +284,13 @@ private fun parseInstalledHttpMarker(input: InputStream, first: Int, reportStage
     check(length != null && length in 1..16_384) { "The smoke HTTP response has an invalid Content-Length" }
     val body = input.readNBytes(length)
     check(body.size == length) { "The smoke HTTP response ended before its marker" }
-    check(input.read() == -1) { "The smoke HTTP response exceeded its Content-Length" }
+    val closesConnection = headers.drop(1).any {
+        it.startsWith("Connection:", ignoreCase = true) &&
+            it.substringAfter(':').split(',').any { token -> token.trim().equals("close", ignoreCase = true) }
+    }
+    // Explicitly closed responses must end at the frame boundary. Persistent responses need no EOF.
+    val hasNoSurplus = if (closesConnection) input.read() == -1 else input.available() == 0
+    check(hasNoSurplus) { "The smoke HTTP response exceeded its Content-Length" }
     reportStage("http-response-body-received")
     return body.toString(StandardCharsets.US_ASCII)
 }

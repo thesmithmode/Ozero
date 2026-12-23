@@ -289,9 +289,10 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                         takeoverRoutes = desktopTakeoverBaseline(observed)
                     }
                     val confirmedRoute = confirmedOriginalRoute?.let { desktopConfirmedHandoverRoute(it, observed) }
+                    val routeUnavailable = !systemVpn || confirmedRoute == null
+                    val routeChangedDuringRegistration = registrationRequired && routesBeforeRegistration != observed
                     if (confirmedOriginalRoute != null &&
-                        (!systemVpn || confirmedRoute == null ||
-                            (registrationRequired && routesBeforeRegistration != observed))
+                        (routeUnavailable || routeChangedDuringRegistration)
                     ) {
                         return@connect DesktopEngineStartOutcome.Failed(true, HANDOVER_ROUTE_CHANGED)
                     }

@@ -103,12 +103,25 @@ class DesktopFptnEgressTargetTest {
         val endpoint = "203.0.113.2/32"
         val subnet = "203.0.113.0/24"
         for (routes in listOf(listOf(endpoint, subnet), listOf(subnet, endpoint))) {
-            val failure = assertThrows(IllegalArgumentException::class.java) {
+            val planFailure = assertThrows(IllegalArgumentException::class.java) {
+                plan().copy(bypassRoutes = routes)
+            }
+            assertEquals(
+                "Upstream bypass routes must be exact endpoint host routes (/32 or /128)",
+                planFailure.message,
+            )
+
+            // A caller can retain and mutate the list after RoutePlan validates it.
+            val mutableRoutes = mutableListOf(endpoint)
+            val validatedPlan = plan().copy(bypassRoutes = mutableRoutes)
+            mutableRoutes.clear()
+            mutableRoutes.addAll(routes)
+            val targetFailure = assertThrows(IllegalArgumentException::class.java) {
                 DesktopFptnEgressTarget.create(
-                    plan().copy(bypassRoutes = routes), { true }, CompletableFuture(), { true }, HELPER_LEASE_ID, false,
+                    validatedPlan, { true }, CompletableFuture(), { true }, HELPER_LEASE_ID, false,
                 )
             }
-            assertEquals("FPTN upstream routes must be exact endpoint host routes", failure.message)
+            assertEquals("FPTN upstream routes must be exact endpoint host routes", targetFailure.message)
         }
     }
 
