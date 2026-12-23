@@ -94,5 +94,12 @@ class GfVpnV2RuntimeTest {
         val payload = ("staged-" + UUID.randomUUID()).toByteArray(StandardCharsets.UTF_8)
         assertArrayEquals(payload, support.socksRoundTrip(session.port, session.socksCredentials!!, echo, payload))
         assertEquals("R", staged.engine.activeNode?.name)
+        val candidates = listOf("127.0.0.1") + (1..130).map { "198.51.100.$it" }
+        assertEquals(listOf("127.0.0.1"), staged.engine.policyUpstreamHosts(candidates))
+        assertThrows(IllegalArgumentException::class.java) {
+            staged.engine.policyUpstreamHosts(listOf("198.51.100.7"))
+        }
+        session.close()
+        assertThrows(IllegalStateException::class.java) { staged.engine.policyUpstreamHosts(candidates) }
     }
 }

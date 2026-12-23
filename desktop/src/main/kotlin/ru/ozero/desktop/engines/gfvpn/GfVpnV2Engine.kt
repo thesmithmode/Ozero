@@ -48,6 +48,16 @@ class GfVpnV2Engine(
     var activeNode: GfVpnNode? = null
         private set
 
+    private var activeUpstreamHost: String? = null
+
+    /** Only the endpoint actually selected and dialed may bypass the policy TUN. */
+    @Synchronized
+    internal fun policyUpstreamHosts(candidates: List<String>): List<String> {
+        val selected = checkNotNull(activeUpstreamHost) { "gfVPN has no active upstream endpoint" }
+        require(selected in candidates) { "The active gfVPN endpoint is not among its admitted candidates" }
+        return listOf(selected)
+    }
+
     private var ownedProcess: Process? = null
     private var ownedDirectory: Path? = null
 
@@ -154,6 +164,7 @@ class GfVpnV2Engine(
             }
             checkStartupNotInterrupted()
             activeNode = node
+            activeUpstreamHost = runtimeNode.host
             return ProxyEngineSession(
                 GfVpnRuntimeConfigs.LOOPBACK,
                 port,
@@ -199,6 +210,7 @@ class GfVpnV2Engine(
             throw GfVpnStopFailure()
         }
         activeNode = null
+        activeUpstreamHost = null
         ownedProcess = null
         ownedDirectory = null
     }

@@ -788,12 +788,17 @@ internal class PolicyTunTargetProxy private constructor(
                 runCatching { owner?.close() }.onFailure { addSuppressedFailure(failure, it) }
                 throw failure
             }
-            val routingTarget = try {
+            val (routingTarget, protectedHosts) = try {
+                val selectedHosts = if (engine is ru.ozero.desktop.engines.gfvpn.StagedGfVpnV2Engine) {
+                    engine.engine.policyUpstreamHosts(upstreamHosts)
+                } else {
+                    upstreamHosts
+                }
                 ru.ozero.desktop.vpn.routing.DesktopRoutingProxyTarget.fromRunningSession(
                     session = session,
                     engineId = routingEngineId,
-                    upstreamHosts = upstreamHosts,
-                )
+                    upstreamHosts = selectedHosts,
+                ) to selectedHosts
             } catch (failure: Throwable) {
                 runCatching { session.close() }.onFailure { addSuppressedFailure(failure, it) }
                 runCatching { owner?.close() }.onFailure { addSuppressedFailure(failure, it) }
@@ -803,7 +808,7 @@ internal class PolicyTunTargetProxy private constructor(
                 engineId = routingEngineId,
                 host = session.host,
                 port = session.port,
-                upstreamHosts = upstreamHosts.distinct(),
+                upstreamHosts = protectedHosts.distinct(),
                 session = session,
                 engineOwner = owner,
                 routingTarget = routingTarget,

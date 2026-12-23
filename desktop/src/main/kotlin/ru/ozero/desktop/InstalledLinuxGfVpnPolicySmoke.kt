@@ -26,6 +26,7 @@ internal object InstalledLinuxGfVpnPolicySmoke {
     private const val PEER = "192.0.2.2"
     private const val PRIMARY = "203.0.113.7"
     private const val SECONDARY = "203.0.113.14"
+    private const val UNUSED_CANDIDATE = "198.51.100.7"
     private const val MARKER = "policy-gfvpn"
     private const val PORT = 18080
     private const val FIXTURE = "vless://b831381d-6324-4d53-ad4f-8cda48b30811@192.0.2.2:1082?type=tcp&security=none"
@@ -64,7 +65,10 @@ internal object InstalledLinuxGfVpnPolicySmoke {
                         )
                     },
                     configJson = GfVpnV2Engine.configJson(listOf(FIXTURE), "auto"),
-                    upstreamHosts = listOf(PEER),
+                    // A real subscription may contain more than the routing target's 128-host cap.
+                    // Keep all candidates admissible for startup, but only the actual connected
+                    // endpoint may get an underlay bypass route.
+                    upstreamHosts = listOf(PEER) + (1..130).map { "198.51.100.$it" },
                 )
             })
             DesktopPolicyRuntime(store).use { runtime ->
@@ -85,7 +89,7 @@ internal object InstalledLinuxGfVpnPolicySmoke {
                     // gfVPN has no validated IPv6 capability, so the existing policy conservatively
                     // blocks IPv6 for this mixed session instead of allowing an unprotected path.
                     check(runtime.currentPolicySession?.ipv4Only == true)
-                    for (address in listOf(PRIMARY, SECONDARY)) {
+                    for (address in listOf(PRIMARY, SECONDARY, UNUSED_CANDIDATE)) {
                         InstalledLinuxPolicyTunSmoke.requireRoute(
                             dependencies, address, RoutePlan.SINGBOX_LINUX_INTERFACE,
                         )
