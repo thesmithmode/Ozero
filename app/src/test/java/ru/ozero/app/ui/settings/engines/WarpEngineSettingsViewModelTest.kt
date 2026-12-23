@@ -184,9 +184,22 @@ class WarpEngineSettingsViewModelTest {
     }
 
     @Test
+    fun `unreadable document leaves the current catalog intact and another selection can succeed`() = runTest {
+        vm.onImportFile({ null })
+        vm.uiState.first { it.errorMessage == "Файл недоступен" }
+        vm.onImportFile({ throw SecurityException("revoked") })
+        vm.uiState.first { it.errorMessage == "revoked" }
+        assertEquals(0, store.slotCount())
+        importer.setConfig(SAMPLE)
+        vm.onImportFile({ ByteArrayInputStream(byteArrayOf(1)) }, "Recovered")
+        vm.uiState.first { it.importSuccessCount == 1 }
+        assertEquals("Recovered", vm.uiState.value.slots.single().name)
+    }
+
+    @Test
     fun `onImportFile success добавляет слот и увеличивает importSuccessCount`() = runTest {
         importer.setConfig(SAMPLE)
-        vm.onImportFile(ByteArrayInputStream(ByteArray(0)))
+        vm.onImportFile({ ByteArrayInputStream(ByteArray(0)) })
         vm.uiState.first { it.importSuccessCount == 1 }
         assertEquals(1, store.slotCount())
         assertNull(vm.uiState.value.errorMessage)
@@ -196,7 +209,7 @@ class WarpEngineSettingsViewModelTest {
     @Test
     fun `onImportFile success uses exact display name`() = runTest {
         importer.setConfig(SAMPLE)
-        vm.onImportFile(ByteArrayInputStream(ByteArray(0)), "WARPv2_83.conf")
+        vm.onImportFile({ ByteArrayInputStream(ByteArray(0)) }, "WARPv2_83.conf")
         vm.uiState.first { it.importSuccessCount == 1 }
         assertEquals("WARPv2_83.conf", vm.uiState.value.slots.first().name)
     }
@@ -204,10 +217,10 @@ class WarpEngineSettingsViewModelTest {
     @Test
     fun `onImportFile blank display name falls back to generated slot names`() = runTest {
         importer.setConfig(SAMPLE)
-        vm.onImportFile(ByteArrayInputStream(ByteArray(0)), " ")
+        vm.onImportFile({ ByteArrayInputStream(ByteArray(0)) }, " ")
         vm.uiState.first { it.importSuccessCount == 1 }
         importer.setConfig(SAMPLE.copy(privateKey = "second-private-key"))
-        vm.onImportFile(ByteArrayInputStream(ByteArray(0)), null)
+        vm.onImportFile({ ByteArrayInputStream(ByteArray(0)) }, null)
         vm.uiState.first { it.importSuccessCount == 2 }
         val names = vm.uiState.value.slots.map { it.name }.sorted()
         assertEquals(listOf("Ozero-1", "Ozero-2"), names)
@@ -216,7 +229,7 @@ class WarpEngineSettingsViewModelTest {
     @Test
     fun `onImportFile failure ставит errorMessage и не добавляет слот`() = runTest {
         importer.result = Result.failure<ImportedWarpConfig>(IOException("bad file"))
-        vm.onImportFile(ByteArrayInputStream(ByteArray(0)))
+        vm.onImportFile({ ByteArrayInputStream(ByteArray(0)) })
         vm.uiState.first { it.errorMessage == "bad file" }
         assertEquals("bad file", vm.uiState.value.errorMessage)
         assertEquals(0, store.slotCount())
@@ -225,7 +238,7 @@ class WarpEngineSettingsViewModelTest {
     @Test
     fun `onImportFile failure без message — fallback import failed`() = runTest {
         importer.result = Result.failure<ImportedWarpConfig>(RuntimeException())
-        vm.onImportFile(ByteArrayInputStream(ByteArray(0)))
+        vm.onImportFile({ ByteArrayInputStream(ByteArray(0)) })
         vm.uiState.first { it.errorMessage == "import failed" }
         assertEquals("import failed", vm.uiState.value.errorMessage)
     }
@@ -233,10 +246,10 @@ class WarpEngineSettingsViewModelTest {
     @Test
     fun `onImportFile успешный дважды разными конфигами — importSuccessCount равен двум`() = runTest {
         importer.setConfig(SAMPLE)
-        vm.onImportFile(ByteArrayInputStream(ByteArray(0)))
+        vm.onImportFile({ ByteArrayInputStream(ByteArray(0)) })
         vm.uiState.first { it.importSuccessCount == 1 }
         importer.setConfig(SAMPLE.copy(privateKey = "second-private-key"))
-        vm.onImportFile(ByteArrayInputStream(ByteArray(0)))
+        vm.onImportFile({ ByteArrayInputStream(ByteArray(0)) })
         vm.uiState.first { it.importSuccessCount == 2 }
         assertEquals(2, vm.uiState.value.importSuccessCount)
     }
@@ -244,9 +257,9 @@ class WarpEngineSettingsViewModelTest {
     @Test
     fun `onImportFile дубликата возвращает errorMessageRes warp_duplicate_hint`() = runTest {
         importer.setConfig(SAMPLE)
-        vm.onImportFile(ByteArrayInputStream(ByteArray(0)))
+        vm.onImportFile({ ByteArrayInputStream(ByteArray(0)) })
         vm.uiState.first { it.importSuccessCount == 1 }
-        vm.onImportFile(ByteArrayInputStream(ByteArray(0)))
+        vm.onImportFile({ ByteArrayInputStream(ByteArray(0)) })
         vm.uiState.first { it.errorMessageRes == R.string.warp_duplicate_hint }
         assertEquals(1, store.slotCount(), "дубликат не должен добавляться")
         assertEquals(1, vm.uiState.value.importSuccessCount)

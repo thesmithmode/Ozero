@@ -1,6 +1,7 @@
 package ru.ozero.app.ui.settings.engines.singbox
 
 import android.content.Context
+import android.database.sqlite.SQLiteException
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
@@ -11,6 +12,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -25,6 +27,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import ru.ozero.app.di.bundledSingboxGroups
 import ru.ozero.enginewarp.DnsPresets
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.PersistentLoggers
@@ -92,9 +96,12 @@ data class SingboxSettingsUiState(
     val manualLinksInput: String = "",
     val manualLinksGroupName: String = "",
     val manualLinksError: String? = null,
+    val savingManualLinks: Boolean = false,
     val pendingInsecureRefreshGroupId: Long? = null,
     val probeTimeoutSeconds: Int = SingboxProbeService.DEFAULT_PROBE_TIMEOUT_MS / 1_000,
 )
+
+internal val SubscriptionGroup.hasRefreshSource: Boolean get() = subscriptionUrl.isNotBlank()
 
 private class GroupProbeCompletionTracker(
     profiles: List<ProxyProfile>,
@@ -144,6 +151,7 @@ class SingboxEngineSettingsViewModel @Inject constructor(
     private val secureRefreshGenerations = mutableMapOf<Long, Long>()
     private val probeGeneration = AtomicLong()
     private val probeMutex = Mutex()
+    private var manualImportJob: Job? = null
     private var pingJob: Job? = null
     private var expandedGroupProfilesJob: Job? = null
     private val refreshingGroups = mutableSetOf<Long>()
@@ -309,7 +317,8 @@ class SingboxEngineSettingsViewModel @Inject constructor(
             if (groupId != null) {
                 refreshGroupInternal(groupId)
             } else {
-                groupDao.getAll().map { group -> async { refreshGroupInternal(group.id) } }.awaitAll()
+                groupDao.getAll().filter(SubscriptionGroup::hasRefreshSource)
+                    .map { group -> async { refreshGroupInternal(group.id) } }.awaitAll()
             }
         }
     }
@@ -469,6 +478,7 @@ class SingboxEngineSettingsViewModel @Inject constructor(
 
     private suspend fun refreshGroupInternal(groupId: Long, allowInsecureRetry: Boolean = false) {
         val group = groupDao.getById(groupId) ?: return
+        if (!group.hasRefreshSource) return
         val secureRefreshGeneration = if (allowInsecureRetry) null else beginSecureRefresh(groupId)
         _uiState.update {
             it.copy(
@@ -674,16 +684,19 @@ class SingboxEngineSettingsViewModel @Inject constructor(
 
     fun onShowAddMenu(show: Boolean) = _uiState.update { it.copy(showAddMenu = show) }
 
-    fun onShowAddManualLinksDialog(show: Boolean) = _uiState.update {
-        if (show) {
-            it.copy(showAddManualLinksDialog = true, showAddMenu = false)
-        } else {
-            it.copy(
-                showAddManualLinksDialog = false,
-                manualLinksInput = "",
-                manualLinksGroupName = "",
-                manualLinksError = null,
-            )
+    fun onShowAddManualLinksDialog(show: Boolean) {
+        if (!show) manualImportJob?.cancel()
+        _uiState.update {
+            if (show) {
+                it.copy(showAddManualLinksDialog = true, showAddMenu = false)
+            } else {
+                it.copy(
+                    showAddManualLinksDialog = false,
+                    manualLinksInput = "",
+                    manualLinksGroupName = "",
+                    manualLinksError = null,
+                )
+            }
         }
     }
 
@@ -695,100 +708,86 @@ class SingboxEngineSettingsViewModel @Inject constructor(
         )
     }
 
-    fun onConfirmManualLinks() {
-        val raw = _uiState.value.manualLinksInput.trim()
-        if (raw.isEmpty()) {
+    fun onConfirmManualLinks(): Job? {
+        manualImportJob?.takeUnless { it.isCompleted }?.let { return it }
+        val draft = _uiState.value
+        if (draft.manualLinksInput.isBlank()) {
             _uiState.update { it.copy(manualLinksError = "empty") }
+            return null
+        }
+        return viewModelScope.launch {
+            _uiState.update { it.copy(savingManualLinks = true) }
+            try {
+                saveManualDraft(draft)
+            } catch (_: SQLiteException) {
+                _uiState.update { it.copy(manualLinksError = "storage") }
+            } finally {
+                _uiState.update { it.copy(savingManualLinks = false) }
+            }
+        }.also { manualImportJob = it }
+    }
+
+    private suspend fun saveManualDraft(draft: SingboxSettingsUiState) {
+        val prepared = prepareLocalProfiles(draft.manualLinksInput)
+        if (prepared.isNullOrEmpty()) {
+            _uiState.update { it.copy(manualLinksError = if (prepared == null) "parse" else "unsupported") }
             return
         }
-        val parsed = RawShareLinksParser.parse(raw)
-        if (parsed.isEmpty()) {
-            _uiState.update { it.copy(manualLinksError = "parse") }
-            return
-        }
-        val rawName = _uiState.value.manualLinksGroupName.trim()
-        val name = rawName.ifEmpty { "Ozero-${state.value.groups.size + 1}" }
-        viewModelScope.launch {
-            val groupId = groupDao.insert(
-                SubscriptionGroup(
-                    name = name,
-                    subscriptionUrl = "",
-                    autoUpdate = false,
-                    userOrder = nextGroupOrder(),
-                ),
+        insertLocalProfiles(draft.manualLinksGroupName.trim().ifEmpty { null }, prepared)
+        _uiState.update {
+            it.copy(
+                showAddManualLinksDialog = false,
+                manualLinksInput = "",
+                manualLinksGroupName = "",
+                manualLinksError = null,
             )
-            val profiles = parsed
-                .filter { ConfigBuilder.supportDecision(it) is BeanSupportDecision.Supported }
-                .take(MAX_IMPORT_PROFILES)
-                .mapIndexed { idx, bean ->
-                    ProxyProfile(
-                        groupId = groupId,
-                        name = bean.name.ifBlank { "Server ${idx + 1}" },
-                        beanBlob = KryoSerializer.serialize(bean),
-                        protocolType = protocolTypeOf(bean),
-                        userOrder = idx,
-                    )
-                }
-            if (profiles.isEmpty()) {
-                val createdGroup = groupDao.getById(groupId)
-                if (createdGroup != null) groupDao.delete(createdGroup)
-                _uiState.update { it.copy(manualLinksError = "unsupported") }
-                return@launch
-            }
-            profileDao.insertAll(profiles)
-            _uiState.update {
-                it.copy(
-                    showAddManualLinksDialog = false,
-                    manualLinksInput = "",
-                    manualLinksGroupName = "",
-                    manualLinksError = null,
-                )
-            }
         }
     }
 
-    fun onImportFromFile(text: String, fileName: String?) {
+    // Large lists from either the clipboard or a document are decoded off the UI thread.
+    private suspend fun prepareLocalProfiles(text: String): List<ProxyProfile>? = withContext(Dispatchers.Default) {
         val parsed = RawShareLinksParser.parse(text)
-        if (parsed.isEmpty()) {
+        if (parsed.isEmpty()) return@withContext null
+        parsed.asSequence()
+            .filter { ConfigBuilder.supportDecision(it) is BeanSupportDecision.Supported }
+            .take(MAX_IMPORT_PROFILES)
+            .mapIndexed { index, bean ->
+                ProxyProfile(
+                    groupId = 0L,
+                    name = bean.name.ifBlank { "Server ${index + 1}" },
+                    beanBlob = KryoSerializer.serialize(bean),
+                    protocolType = protocolTypeOf(bean),
+                    userOrder = index,
+                )
+            }.toList()
+    }
+
+    suspend fun onImportFromFile(text: String, fileName: String?) {
+        val prepared = prepareLocalProfiles(text)
+        val name = fileName?.substringBeforeLast(".")?.trim()?.ifEmpty { null }
+        if (prepared.isNullOrEmpty()) {
             _uiState.update {
                 it.copy(
                     showAddManualLinksDialog = true,
                     manualLinksInput = text.take(2000),
-                    manualLinksGroupName = fileName?.substringBeforeLast(".") ?: "",
-                    manualLinksError = "parse",
+                    manualLinksGroupName = name.orEmpty(),
+                    manualLinksError = if (prepared == null) "parse" else "unsupported",
                 )
             }
             return
         }
-        val name = fileName?.substringBeforeLast(".") ?: "Ozero-${state.value.groups.size + 1}"
-        viewModelScope.launch {
-            val groupId = groupDao.insert(
-                SubscriptionGroup(
-                    name = name,
-                    subscriptionUrl = "",
-                    autoUpdate = false,
-                    userOrder = nextGroupOrder(),
-                ),
-            )
-            val profiles = parsed
-                .filter { ConfigBuilder.supportDecision(it) is BeanSupportDecision.Supported }
-                .take(MAX_IMPORT_PROFILES)
-                .mapIndexed { idx, bean ->
-                    ProxyProfile(
-                        groupId = groupId,
-                        name = bean.name.ifBlank { "Server ${idx + 1}" },
-                        beanBlob = KryoSerializer.serialize(bean),
-                        protocolType = protocolTypeOf(bean),
-                        userOrder = idx,
-                    )
-                }
-            if (profiles.isEmpty()) {
-                val createdGroup = groupDao.getById(groupId)
-                if (createdGroup != null) groupDao.delete(createdGroup)
-                _uiState.update { it.copy(manualLinksError = "unsupported") }
-                return@launch
-            }
-            profileDao.insertAll(profiles)
+        insertLocalProfiles(name, prepared)
+    }
+
+    private suspend fun insertLocalProfiles(name: String?, prepared: List<ProxyProfile>) {
+        val group = SubscriptionGroup(
+            name = name ?: "Ozero-${state.value.groups.size + 1}",
+            subscriptionUrl = "",
+            autoUpdate = false,
+            userOrder = nextGroupOrder(),
+        )
+        groupDao.insertWithProfiles(group) { groupId ->
+            profileDao.insertAll(prepared.map { it.copy(groupId = groupId) })
         }
     }
 
@@ -809,14 +808,7 @@ class SingboxEngineSettingsViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isRestoringDefaults = true, restoreError = null) }
             val error = runCatching {
-                val json = appContext.assets.open("singbox/preset_groups.json").bufferedReader().readText()
-                val obj = org.json.JSONObject(json)
-                val arr = obj.getJSONArray("groups")
-                val presets = (0 until arr.length()).map { i ->
-                    val g = arr.getJSONObject(i)
-                    GroupSeeder.PresetGroup(name = g.getString("name"), url = g.getString("url"))
-                }
-                groupSeeder.seedPresets(presets)
+                groupSeeder.seedPresets(bundledSingboxGroups(appContext))
             }.exceptionOrNull()
             _uiState.update {
                 it.copy(

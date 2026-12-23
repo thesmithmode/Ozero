@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -101,6 +102,40 @@ class BackupAndLogsScreenInteractionMatrixTest {
         ).assertIsNotEnabled()
         composeRule.onNodeWithTag(BackupTestTags.CATEGORY_CONFIRM).performClick()
         verify(exactly = 1) { viewModel.confirmImport(available) }
+    }
+
+    @Test
+    fun replacementWarningFollowsTheEffectiveSelectionAndNeverAppearsDuringExport() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val warning = context.getString(R.string.backup_singbox_replace_warning)
+        val available = mutableStateOf(setOf(BackupCategory.GENERAL_SETTINGS, BackupCategory.SINGBOX))
+        var importing by mutableStateOf(false)
+        val confirmed = mutableListOf<Set<BackupCategory>>()
+        composeRule.setContent {
+            OzeroTheme {
+                CategoryPickerDialog(
+                    title = "Fixture",
+                    available = available.value,
+                    initiallySelected = setOf(BackupCategory.GENERAL_SETTINGS, BackupCategory.SINGBOX),
+                    warnSingboxReplacement = importing,
+                    onConfirm = { confirmed += it },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText(warning).assertCountEquals(0)
+        composeRule.runOnIdle { importing = true }
+        composeRule.onNodeWithText(warning).assertExists()
+        val box = composeRule.onNodeWithTag(BackupTestTags.CATEGORY_CHECKBOX_PREFIX + BackupCategory.SINGBOX.name)
+        box.performScrollTo().performClick()
+        composeRule.onAllNodesWithText(warning).assertCountEquals(0)
+        box.performScrollTo().performClick()
+        composeRule.onNodeWithText(warning).assertExists()
+        composeRule.runOnIdle { available.value = setOf(BackupCategory.GENERAL_SETTINGS) }
+        composeRule.onAllNodesWithText(warning).assertCountEquals(0)
+        composeRule.onNodeWithTag(BackupTestTags.CATEGORY_CONFIRM).performClick()
+        assertEquals(listOf(setOf(BackupCategory.GENERAL_SETTINGS)), confirmed)
     }
 
     @Test

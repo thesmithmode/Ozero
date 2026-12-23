@@ -13,7 +13,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.runTest
+import org.json.JSONObject
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.parallel.ResourceLock
 import ru.ozero.corestorage.dao.AppSplitRuleDao
 import ru.ozero.corestorage.entity.AppSplitRule
 import ru.ozero.enginescore.settings.SettingsKeys
@@ -33,6 +35,8 @@ import ru.ozero.enginewarp.AwgParams
 import ru.ozero.enginewarp.WarpConfig
 import ru.ozero.enginewarp.WarpConfigSlot
 import ru.ozero.enginewarp.WarpConfigSlotStore
+import java.time.Instant
+import java.util.TimeZone
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -86,6 +90,47 @@ class AppBackupManagerTest {
             ),
         ),
     )
+
+    @Test
+    @ResourceLock("java.util.TimeZone.default")
+    fun exportedTimeNamesTheActualUtcInstantOutsideTheUtcZone() = runTest {
+        val previous = TimeZone.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("GMT+09:00"))
+            val before = Instant.now().epochSecond
+            val stamp = manager.export(setOf(BackupCategory.GENERAL_SETTINGS)).exportedAt
+            val after = Instant.now().epochSecond
+            assertTrue(Instant.parse(stamp).epochSecond in before..after)
+        } finally {
+            TimeZone.setDefault(previous)
+        }
+    }
+
+    @Test
+    fun `full encrypted archive restores sing-box only when selected and legacy backups remain unchanged`() = runTest {
+        val snapshot = BackupSingbox("""{"groups":[],"chain":[],"selected":-1}""")
+        val restored = mutableListOf<BackupSingbox>()
+        val provider = object : SingboxBackupProvider {
+            override suspend fun export(): BackupSingbox = snapshot
+            override suspend fun restore(data: BackupSingbox) {
+                restored += data
+            }
+        }
+        val withSingbox = AppBackupManager(ozeroDs, warpStore, urnStore, splitDao, singboxProvider = provider)
+        val full = AppBackupSerializer.deserializeAuto(AppBackupSerializer.serializeEncrypted(withSingbox.export()))
+        assertTrue(BackupCategory.SINGBOX in BackupCategory.availableIn(full))
+        assertNull(withSingbox.export(setOf(BackupCategory.SPLIT_TUNNEL)).singbox)
+        withSingbox.import(full, setOf(BackupCategory.GENERAL_SETTINGS))
+        assertTrue(restored.isEmpty())
+        withSingbox.import(full)
+        val parsed = JSONObject(restored.single().json)
+        assertEquals(-1, parsed.getInt("selected"))
+        assertEquals(0, parsed.getJSONArray("groups").length())
+        assertEquals(0, parsed.getJSONArray("chain").length())
+        val old = AppBackupSerializer.deserialize("""{"version":4,"exportedAt":"fixture"}""")
+        withSingbox.import(old)
+        assertEquals(1, restored.size)
+    }
 
     @Test
     fun `Opera settings survive export and import`() = runTest {

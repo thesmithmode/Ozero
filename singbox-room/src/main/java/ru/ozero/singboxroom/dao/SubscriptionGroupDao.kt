@@ -15,6 +15,11 @@ interface SubscriptionGroupDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(group: SubscriptionGroup): Long
 
+    @Transaction
+    suspend fun insertWithProfiles(group: SubscriptionGroup, insertProfiles: suspend (Long) -> Unit) {
+        insertProfiles(insert(group))
+    }
+
     @Query("SELECT * FROM subscription_groups WHERE id = :id")
     suspend fun getById(id: Long): SubscriptionGroup?
 

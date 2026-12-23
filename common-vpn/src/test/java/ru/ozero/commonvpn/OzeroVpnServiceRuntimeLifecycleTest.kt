@@ -472,6 +472,10 @@ class OzeroVpnServiceRuntimeLifecycleTest {
             isChainOrchestratorReady = { false },
             enterForeground = { false },
             isTunnelIdle = { false },
+            isStartPending = { false },
+            isTerminalStopPending = { false },
+            requirePlatformTunnel = { error("Unexpected Android always-on request") },
+            clearPlatformRequest = { error("Unexpected explicit STOP") },
             clearStopping = {},
             stopSelf = {},
             startVpn = {},
@@ -500,6 +504,10 @@ class OzeroVpnServiceRuntimeLifecycleTest {
             isChainOrchestratorReady = { true },
             enterForeground = { true },
             isTunnelIdle = { false },
+            isStartPending = { false },
+            isTerminalStopPending = { false },
+            requirePlatformTunnel = { error("Unexpected Android always-on request") },
+            clearPlatformRequest = { error("Unexpected explicit STOP") },
             clearStopping = {},
             stopSelf = {},
             startVpn = {},
@@ -529,6 +537,10 @@ class OzeroVpnServiceRuntimeLifecycleTest {
             isChainOrchestratorReady = { true },
             enterForeground = { true },
             isTunnelIdle = { false },
+            isStartPending = { false },
+            isTerminalStopPending = { false },
+            requirePlatformTunnel = { error("Unexpected Android always-on request") },
+            clearPlatformRequest = { error("Unexpected explicit STOP") },
             clearStopping = {},
             stopSelf = {},
             startVpn = {},
@@ -562,6 +574,56 @@ class OzeroVpnServiceRuntimeLifecycleTest {
         assertFalse(service.getAtomicBoolean("stopping"))
         assertEquals(21, service.getAtomicInteger("latestStartId"))
         verify(exactly = 1) { startCoordinator.start() }
+    }
+
+    @Test
+    fun `Android always-on forwards only idle requests and hands later ids to a terminal stop`() {
+        val service = preparedServiceForRealDispatcher()
+        val startup = mockk<OzeroVpnServiceStartCoordinator>(relaxed = true)
+        val shutdown = mockk<ShutdownCoordinator>(relaxed = true)
+        service.setLazy("startCoordinator", startup)
+        service.setLazy("shutdownCoord", shutdown)
+        val alwaysOn = Intent(android.net.VpnService.SERVICE_INTERFACE)
+        fun deliver(id: Int) {
+            assertEquals(android.app.Service.START_STICKY, service.onStartCommand(alwaysOn, 0, id))
+            assertEquals(id, service.getAtomicInteger("latestStartId"))
+        }
+
+        // Hilt's real dispatcher wiring matters: a second platform Intent must not
+        // create a second tunnel between start admission and Android establish().
+        deliver(301)
+        service.setAtomicBoolean("starting", true)
+        deliver(302)
+        service.setAtomicBoolean("starting", false)
+        service.setAtomicBoolean("runtimeConfigRestartInProgress", true)
+        service.setAtomicBoolean("stopping", true)
+        deliver(303)
+        verify(exactly = 1) { startup.start() }
+        verify(exactly = 0) { shutdown.stopVpn() }
+
+        service.setAtomicBoolean("runtimeConfigRestartInProgress", false)
+        deliver(304)
+        verify(exactly = 1) { shutdown.stopVpn() }
+        verify(exactly = 1) { startup.start() }
+    }
+
+    @Test
+    fun `manual START preserves an active teardown reservation but releases a finished one`() {
+        val service = preparedServiceForRealDispatcher()
+        val startup = mockk<OzeroVpnServiceStartCoordinator>(relaxed = true)
+        service.setLazy("startCoordinator", startup)
+        val teardown = Job()
+        service.setAtomicReference("shutdownJobRef", teardown)
+        service.setAtomicBoolean("stopping", true)
+        val manual = Intent(OzeroVpnService.ACTION_START)
+
+        service.onStartCommand(manual, 0, 310)
+        assertTrue(service.getAtomicBoolean("stopping"))
+        assertTrue(service.getAtomicReference("shutdownJobRef") === teardown)
+        teardown.complete()
+        service.onStartCommand(manual, 0, 311)
+        assertFalse(service.getAtomicBoolean("stopping"))
+        verify(exactly = 2) { startup.start() }
     }
 
     @Test
@@ -707,6 +769,10 @@ class OzeroVpnServiceRuntimeLifecycleTest {
             isChainOrchestratorReady = { true },
             enterForeground = { true },
             isTunnelIdle = { false },
+            isStartPending = { false },
+            isTerminalStopPending = { false },
+            requirePlatformTunnel = { error("Unexpected Android always-on request") },
+            clearPlatformRequest = { error("Unexpected explicit STOP") },
             clearStopping = {},
             stopSelf = { stopSelfId = it },
             startVpn = {},

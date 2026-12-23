@@ -46,8 +46,10 @@ object SingboxModule {
     @SingboxPrefs
     fun provideSingboxDataStore(
         @ApplicationContext context: Context,
+        database: SingboxDatabase,
     ): DataStore<Preferences> =
         PreferenceDataStoreFactory.create(
+            migrations = listOf(SingboxRestoreRecovery(database.restoreCommitDao())),
             scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
             produceFile = { context.preferencesDataStoreFile("singbox_prefs") },
         )
@@ -64,6 +66,7 @@ object SingboxModule {
                 SingboxDatabase.MIGRATION_3_4,
                 SingboxDatabase.MIGRATION_4_5,
                 SingboxDatabase.MIGRATION_5_6,
+                SingboxDatabase.MIGRATION_6_7,
             )
             .build()
 

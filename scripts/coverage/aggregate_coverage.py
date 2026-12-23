@@ -319,7 +319,7 @@ GFVPN_SHADOWS = {
         "coverage-gfvpn/engine-gfvpn/build/intermediates/javac/debug/compileDebugJavaWithJavac/classes",
     ),
     "hev/TProxyService": (
-        "2ae16d0efc27a175", "1f202021e1352180", "Legacy",
+        "b29c609de922b93e", "9cead9db57b7c102", "Legacy",
         "coverage-android/common-vpn/build/tmp/kotlin-classes/debug",
     ),
 }

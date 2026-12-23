@@ -122,6 +122,34 @@ class ShutdownCoordinatorBehaviorTest {
     }
 
     @Test
+    fun `a waiting newer start retains the foreground service and startup reservation`() = runTest {
+        val fixture = shutdownFixture(this)
+        fixture.coordinator.stopVpn()
+        val queued = Job()
+        fixture.state.startJobRef.set(queued)
+        fixture.state.starting.set(true)
+        advanceUntilIdle()
+        verify(exactly = 0) { fixture.stopForegroundRequest.invoke() }
+        assertTrue(fixture.state.starting.get())
+        assertFalse(queued.isCancelled)
+        queued.complete()
+    }
+
+    @Test
+    fun `terminal stop cancels the queued replacement without a second teardown`() = runTest {
+        val fixture = shutdownFixture(this)
+        fixture.coordinator.stopVpn()
+        val queued = Job()
+        fixture.state.startJobRef.set(queued)
+        fixture.coordinator.stopVpn()
+        advanceUntilIdle()
+        assertTrue(queued.isCancelled)
+        assertEquals(null, fixture.state.startJobRef.get())
+        verify(exactly = 1) { fixture.stopForegroundRequest.invoke() }
+        coVerify(exactly = 1) { fixture.chainOrchestrator.stop() }
+    }
+
+    @Test
     fun `repeated newer stop terminates latest service generation after in-flight shutdown`() = runTest {
         var latestStartId = 10
         val fixture = shutdownFixture(this, latestStartIdProvider = { latestStartId })

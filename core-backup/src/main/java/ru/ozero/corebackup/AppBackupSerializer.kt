@@ -5,7 +5,7 @@ import org.json.JSONObject
 
 object AppBackupSerializer {
 
-    private const val MAX_BACKUP_BYTES = 10 * 1024 * 1024
+    const val MAX_BACKUP_BYTES = 10 * 1024 * 1024
 
     class BackupParseException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
@@ -51,6 +51,7 @@ object AppBackupSerializer {
 
         data.strategy?.let { root.put("strategy", BackupStrategySerializer.serialize(it)) }
         data.masque?.let { root.put("masque", serializeMasque(it)) }
+        data.singbox?.let { root.put("singbox", JSONObject(it.json)) }
 
         return root.toString(2)
     }
@@ -68,7 +69,11 @@ object AppBackupSerializer {
     )
 
     fun serializeEncrypted(data: AppBackupData): ByteArray =
-        BackupCipher.encrypt(serialize(data).toByteArray(Charsets.UTF_8))
+        BackupCipher.encrypt(serialize(data).toByteArray(Charsets.UTF_8)).also { bytes ->
+            require(bytes.size <= MAX_BACKUP_BYTES) {
+                "Backup file too large: ${bytes.size} > $MAX_BACKUP_BYTES bytes. Select fewer categories."
+            }
+        }
 
     fun deserializeAuto(bytes: ByteArray): AppBackupData {
         if (bytes.size > MAX_BACKUP_BYTES) {
@@ -146,6 +151,7 @@ object AppBackupSerializer {
             splitRules = splitRules,
             strategy = strategy,
             masque = root.optJSONObject("masque")?.let(::deserializeMasque),
+            singbox = if (root.has("singbox")) BackupSingbox(root.getJSONObject("singbox").toString()) else null,
         )
     }.getOrElse { e ->
         if (e is BackupParseException) throw e

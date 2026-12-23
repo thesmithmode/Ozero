@@ -154,9 +154,19 @@ class WarpEngineSettingsViewModel @Inject constructor(
         _uiState.value = _uiState.value.copy(isRegistering = false)
     }
 
-    fun onImportFile(stream: InputStream, displayName: String? = null) {
+    fun onImportFile(open: () -> InputStream?, displayName: String? = null) {
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) { fileImporter.import(stream) }
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    open()?.use(fileImporter::import)
+                        ?: Result.failure(java.io.FileNotFoundException("Файл недоступен"))
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                onImportOpenFailed(failure)
+                return@launch
+            }
             result.fold(
                 onSuccess = { imported ->
                     val name = importedSlotName(displayName, store.slots().first())

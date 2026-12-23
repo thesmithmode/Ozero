@@ -2,6 +2,7 @@ package ru.ozero.commonvpn
 
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -54,6 +55,8 @@ class ShutdownCoordinator(
                 // Only STOP-like terminal requests advance the active generation. A newer START
                 // merely changes latestStartIdProvider and therefore remains untouched by teardown.
                 activeStopGenerationRef.get()?.set(stopRequestStartId)
+                // A manual START may be waiting on this shutdown. A newer STOP wins.
+                state.startJobRef.getAndSet(null)?.cancel()
             }
             return
         }
@@ -65,7 +68,8 @@ class ShutdownCoordinator(
         runCatching { deps.tunnelController.onKillswitchReleased() }
         val priorState = deps.tunnelController.state.value
         deps.tunnelController.onDisconnecting()
-        state.startJobRef.getAndSet(null)?.cancel()
+        val interruptedStartup = state.startJobRef.getAndSet(null)
+        interruptedStartup?.cancel()
         deps.statsLogger.cancel()
         deps.engineWatchdog.cancelWatchers()
         state.lockdownStartupFdRef.getAndSet(null)?.runCatching { close() }
@@ -80,9 +84,10 @@ class ShutdownCoordinator(
             try {
                 // Resource teardown must finish before stopSelf can trigger onDestroy. The terminal
                 // startId is generation-local so a later shutdown cannot be consumed by this one.
-                performShutdown(
+                performShutdownWithStartup(
                     callStopSelf = false,
                     stopRequestStartId = stopRequestStartId,
+                    interruptedStartup = interruptedStartup,
                 )
             } finally {
                 val terminalStopStartId = stopGeneration.get()
@@ -99,18 +104,28 @@ class ShutdownCoordinator(
         callStopSelf: Boolean = true,
         stopRequestStartId: Int? = null,
     ) {
+        performShutdownWithStartup(callStopSelf, stopRequestStartId, state.startJobRef.getAndSet(null))
+    }
+
+    private suspend fun performShutdownWithStartup(
+        callStopSelf: Boolean,
+        stopRequestStartId: Int?,
+        interruptedStartup: Job?,
+    ) {
         PersistentLoggers.info(TAG, "performShutdown begin")
         try {
             deps.statsLogger.cancel()
-            cancelStartBeforeStopPass()
+            cancelStartBeforeStopPass(interruptedStartup)
 
             val chainStopJob = scope.launch {
                 runCatching { deps.chainOrchestrator.stop() }
                     .onFailure { PersistentLoggers.warn(TAG, "chainOrchestrator.stop threw: ${it.message}") }
             }
+            val nativeStopped = CompletableDeferred<Unit>()
             val nativeStopThread = Thread({
                 runCatching { deps.tunnelGateway.stop() }
                     .onFailure { PersistentLoggers.warn(TAG, "tunnelGateway.stop threw: ${it.message}") }
+                nativeStopped.complete(Unit)
             }, "ozero-native-stop").also {
                 it.isDaemon = true
                 it.start()
@@ -133,22 +148,37 @@ class ShutdownCoordinator(
 
             runCatching { state.lockdownStartupFdRef.getAndSet(null)?.close() }
                 .onFailure { PersistentLoggers.warn(TAG, "lockdownStartupFd.close threw: ${it.message}") }
-            runCatching { state.tunFdRef.getAndSet(null)?.close() }
-                .onFailure { PersistentLoggers.warn(TAG, "tunFd.close threw: ${it.message}") }
+            closeOwnedTun(interruptedStartup, nativeStopped)
         } finally {
             deps.tunnelController.reset()
-            state.starting.set(false)
+            val queuedStart = state.startJobRef.get()?.isCompleted == false
+            if (!queuedStart) state.starting.set(false)
             state.stopping.set(false)
             state.stopSignal.set(false)
             state.tunIfaceNameRef.set(null)
-            stopForegroundRequest()
+            // A later START has already promoted the very same service. Do not demote
+            // its notification while its start job is waiting for this shutdown.
+            if (!queuedStart) stopForegroundRequest()
             if (callStopSelf) stopSelfRequest(stopRequestStartId ?: latestStartIdProvider())
             PersistentLoggers.info(TAG, "performShutdown end")
         }
     }
 
-    private suspend fun cancelStartBeforeStopPass() {
-        val startJob = state.startJobRef.getAndSet(null) ?: return
+    private fun closeOwnedTun(interruptedStartup: Job?, nativeStopped: Job) {
+        val ownedFd = state.tunFdRef.getAndSet(null) ?: return
+        val close = {
+            runCatching { ownedFd.close() }
+                .onFailure { PersistentLoggers.warn(TAG, "tunFd.close threw: ${it.message}") }
+            Unit
+        }
+        // A timed-out JNI call may still use the raw fd. Never close a replacement session's fd.
+        nativeStopped.invokeOnCompletion {
+            if (interruptedStartup == null) close() else interruptedStartup.invokeOnCompletion { close() }
+        }
+    }
+
+    private suspend fun cancelStartBeforeStopPass(startJob: Job?) {
+        if (startJob == null) return
         val joined = withTimeoutOrNull(PARALLEL_STOP_TIMEOUT_MS) { startJob.cancelAndJoin() }
         if (joined == null) {
             PersistentLoggers.warn(TAG, "start sequence cancel hung > ${PARALLEL_STOP_TIMEOUT_MS}ms")

@@ -39,11 +39,12 @@ class SingboxDatabaseMigrationMatrixTest {
     }
 
     @Test
-    fun `version one database preserves rows and applies every migration through six`() = runBlocking {
+    fun `version one database preserves rows and applies every migration through seven`() = runBlocking {
         createLegacyDatabase(databaseNames[0], version = 1)
         val database = open(databaseNames[0])
         try {
-            assertEquals(6, database.openHelper.writableDatabase.version)
+            assertEquals(7, database.openHelper.writableDatabase.version)
+            assertNull(database.restoreCommitDao().latest())
 
             val groups = database.subscriptionGroupDao()
             assertEquals(true, groups.getById(1)?.autoUpdate)
@@ -88,7 +89,8 @@ class SingboxDatabaseMigrationMatrixTest {
         createLegacyDatabase(databaseNames[1], version = 4)
         val database = open(databaseNames[1])
         try {
-            assertEquals(6, database.openHelper.writableDatabase.version)
+            assertEquals(7, database.openHelper.writableDatabase.version)
+            assertNull(database.restoreCommitDao().latest())
 
             val group = database.subscriptionGroupDao().getById(1)!!
             assertEquals("preserved group", group.name)
@@ -115,10 +117,13 @@ class SingboxDatabaseMigrationMatrixTest {
     @Test
     fun `migration rejects unexpected columns in each persisted table`() {
         val name = databaseNames.last()
-        for (table in listOf("subscription_groups", "proxy_profiles", "proxy_chain_steps")) {
+        for (table in listOf("subscription_groups", "proxy_profiles", "proxy_chain_steps", "restore_commit")) {
             context.deleteDatabase(name)
             createLegacyDatabase(name, version = 4)
             context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use {
+                if (table == "restore_commit") {
+                    it.execSQL("CREATE TABLE restore_commit (slot INTEGER NOT NULL PRIMARY KEY, token TEXT NOT NULL)")
+                }
                 it.execSQL("ALTER TABLE $table ADD COLUMN unexpected TEXT")
             }
             val database = open(name)
@@ -200,6 +205,7 @@ class SingboxDatabaseMigrationMatrixTest {
                 SingboxDatabase.MIGRATION_3_4,
                 SingboxDatabase.MIGRATION_4_5,
                 SingboxDatabase.MIGRATION_5_6,
+                SingboxDatabase.MIGRATION_6_7,
             )
             .allowMainThreadQueries()
             .build()

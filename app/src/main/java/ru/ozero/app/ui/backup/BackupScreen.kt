@@ -35,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -174,6 +175,7 @@ fun BackupScreen(
             title = stringResource(R.string.backup_select_import_title),
             available = pending.availableCategories,
             initiallySelected = pending.availableCategories,
+            warnSingboxReplacement = true,
             onConfirm = { selected -> viewModel.confirmImport(selected) },
             onDismiss = { viewModel.cancelImport() },
         )
@@ -208,21 +210,39 @@ private fun BackupResultEffects(
     }
 }
 
+// Preserve only the unconfirmed category draft, never the authorization for a returned document URI.
+// An empty selection is significant: a rotation must not silently select every sensitive section.
+private val backupCategoryDraftSaver = Saver<Set<BackupCategory>, String>(
+    save = { selected -> selected.joinToString(",") { it.name } },
+    restore = { encoded ->
+        val names = encoded.split(',').toSet()
+        BackupCategory.ALL.filterTo(linkedSetOf()) { it.name in names }
+    },
+)
+
 @Composable
 internal fun CategoryPickerDialog(
     title: String,
     available: Set<BackupCategory>,
     initiallySelected: Set<BackupCategory>,
+    warnSingboxReplacement: Boolean = false,
     onConfirm: (Set<BackupCategory>) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var selected by remember { mutableStateOf(initiallySelected) }
+    var selected by rememberSaveable(stateSaver = backupCategoryDraftSaver) { mutableStateOf(initiallySelected) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                val replacingSingbox = BackupCategory.SINGBOX in selected && BackupCategory.SINGBOX in available
+                if (warnSingboxReplacement && replacingSingbox) {
+                    Text(
+                        stringResource(R.string.backup_singbox_replace_warning),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
                 BackupCategory.ALL.forEach { category ->
                     val enabled = category in available
                     val checked = enabled && category in selected
@@ -279,6 +299,7 @@ private fun BackupCategory.labelRes(): Int = when (this) {
     BackupCategory.BYEDPI -> R.string.backup_category_byedpi
     BackupCategory.WARP -> R.string.backup_category_warp
     BackupCategory.MASQUE -> R.string.masque_title
+    BackupCategory.SINGBOX -> R.string.settings_singbox_title
     BackupCategory.URNETWORK -> R.string.backup_category_urnetwork
     BackupCategory.STRATEGY -> R.string.backup_category_strategy
     BackupCategory.SPLIT_TUNNEL -> R.string.backup_category_split_tunnel

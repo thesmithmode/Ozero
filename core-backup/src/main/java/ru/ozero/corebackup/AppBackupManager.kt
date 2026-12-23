@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import kotlinx.coroutines.flow.first
 import ru.ozero.corestorage.dao.AppSplitRuleDao
 import ru.ozero.corestorage.entity.AppSplitRule
+import ru.ozero.enginescore.settings.AutoStartGateway
 import ru.ozero.enginescore.settings.GfVpnOptions
 import ru.ozero.enginescore.settings.LegacyEngineMigration
 import ru.ozero.enginescore.settings.OperaServerAddress
@@ -28,6 +29,7 @@ import ru.ozero.enginewarp.WarpConfigSlotStore
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 class AppBackupManager(
     private val ozeroSettings: DataStore<Preferences>,
@@ -38,6 +40,8 @@ class AppBackupManager(
     private val strategyProvider: StrategyBackupProvider? = null,
     private val urnetworkDeviceIdentity: UrnetworkDeviceIdentity? = null,
     private val masqueStore: MasqueProfileStore? = null,
+    private val autoStartGateway: AutoStartGateway? = null,
+    private val singboxProvider: SingboxBackupProvider? = null,
 ) {
 
     suspend fun export(categories: Set<BackupCategory> = BackupCategory.ALL): AppBackupData {
@@ -48,13 +52,16 @@ class AppBackupManager(
         val splitRules = if (BackupCategory.SPLIT_TUNNEL in categories) exportSplit() else emptyList()
         val strategy = if (BackupCategory.STRATEGY in categories) strategyProvider?.export() else null
         return AppBackupData(
-            exportedAt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(Date()),
+            exportedAt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }.format(Date()),
             settings = exportSettings(prefs, categories),
             urnetwork = urnetwork,
             warpSlots = warpSlots,
             splitRules = splitRules,
             strategy = strategy,
             masque = if (BackupCategory.MASQUE in categories) exportMasque() else null,
+            singbox = if (BackupCategory.SINGBOX in categories) singboxProvider?.export() else null,
         )
     }
 
@@ -189,12 +196,21 @@ class AppBackupManager(
         if (BackupCategory.SPLIT_TUNNEL in categories) {
             require((importedSettings.routingConfigJson?.toByteArray(Charsets.UTF_8)?.size ?: 0) <= 524288)
         }
+        // Sing-box validates and stages all relationships before writing. Fail before changing
+        // unrelated settings if this selected section cannot be restored on the device.
+        data.singbox?.takeIf { BackupCategory.SINGBOX in categories }?.let {
+            requireNotNull(singboxProvider) { "Sing-box restore unavailable" }.restore(it)
+        }
+        var restoredAutoStart: Boolean? = null
         ozeroSettings.edit { prefs ->
-            if (BackupCategory.GENERAL_SETTINGS in categories) importGeneral(prefs, importedSettings)
+            if (BackupCategory.GENERAL_SETTINGS in categories) {
+                restoredAutoStart = importGeneral(prefs, importedSettings)
+            }
             if (BackupCategory.BYEDPI in categories) importByedpi(prefs, importedSettings)
             if (BackupCategory.URNETWORK in categories) importUrnPrefs(prefs, importedSettings)
             if (BackupCategory.DNS_HOSTS in categories) importDns(prefs, importedSettings)
         }
+        restoredAutoStart?.let { autoStartGateway?.setAutoStart(it) }
         if (BackupCategory.GENERAL_SETTINGS in categories) importFptnToken(importedSettings)
         if (BackupCategory.URNETWORK in categories) importUrnConfig(data.urnetwork)
         if (BackupCategory.WARP in categories && data.warpSlots.isNotEmpty()) {
@@ -207,17 +223,18 @@ class AppBackupManager(
         }
     }
 
-    private fun importGeneral(prefs: MutablePreferences, s: BackupSettings) {
+    private fun importGeneral(prefs: MutablePreferences, s: BackupSettings): Boolean? {
         s.ipv6Enabled?.let { prefs[SettingsKeys.IPV6_ENABLED] = it }
         val removedSelection = LegacyEngineMigration.isRemoved(s.manualEngine)
         val existingRemoved = LegacyEngineMigration.isRemoved(prefs[SettingsKeys.MANUAL_ENGINE])
-        if (removedSelection || (existingRemoved && s.manualEngine == null)) {
+        val restoredAutoStart = if (removedSelection || (existingRemoved && s.manualEngine == null)) {
             prefs.remove(SettingsKeys.MANUAL_ENGINE)
-            prefs[SettingsKeys.AUTO_START] = false
+            false
         } else {
-            s.autoStart?.let { prefs[SettingsKeys.AUTO_START] = it }
             s.manualEngine?.let { prefs[SettingsKeys.MANUAL_ENGINE] = it }
+            s.autoStart
         }
+        restoredAutoStart?.let { prefs[SettingsKeys.AUTO_START] = it }
         s.uiLocaleTag?.let { prefs[SettingsKeys.UI_LOCALE_TAG] = it }
         s.appMode?.let { prefs[SettingsKeys.APP_MODE] = it }
         s.engineAutoPriority?.let { priority ->
@@ -239,6 +256,7 @@ class AppBackupManager(
         }
         s.operaAutoEnabled?.let { prefs[SettingsKeys.OPERA_AUTO_ENABLED] = it }
         s.gfVpnOptions?.let { prefs[SettingsKeys.GFVPN_OPTIONS] = GfVpnOptions.decode(it).encode() }
+        return restoredAutoStart
     }
 
     private suspend fun importSplitTunnel(data: AppBackupData) {

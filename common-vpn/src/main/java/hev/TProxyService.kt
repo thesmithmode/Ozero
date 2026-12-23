@@ -77,21 +77,27 @@ object TProxyService {
     }
 
     private fun dumpVendorMaps() {
+        // A missing optional logger has nowhere to record diagnostics; do not read procfs on startup failure.
+        val logger = PersistentLoggers.instance ?: return
+        val summary = java.io.File("/proc/self/maps").bufferedReader().useLines(::vendorMapSummary)
+        logger.info(TAG, summary)
+    }
+
+    internal fun vendorMapSummary(lines: Sequence<String>): String {
         val keywords = listOf("nubia", "glnubia", "perf", "tencent", "game", "booster", "libgl")
         val matches = mutableListOf<String>()
-        java.io.File("/proc/self/maps").bufferedReader().useLines { seq ->
-            for (line in seq) {
-                if (matches.size >= MAX_MAPS_LINES) break
-                val lower = line.lowercase()
-                if (keywords.any { it in lower }) matches.add(redactProcMapsLine(line))
+        for (line in lines) {
+            val lower = line.lowercase()
+            if (keywords.any { it in lower }) {
+                matches.add(redactProcMapsLine(line))
+                if (matches.size == MAX_MAPS_LINES) break
             }
         }
-        val payload = if (matches.isEmpty()) {
+        return if (matches.isEmpty()) {
             "proc/maps vendor: none"
         } else {
             "proc/maps vendor:\n${matches.joinToString("\n")}"
         }
-        PersistentLoggers.instance?.info(TAG, payload)
     }
 
     private fun redactProcMapsLine(line: String): String {

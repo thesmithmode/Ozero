@@ -666,61 +666,62 @@ class AggregateTest(unittest.TestCase):
 
     @patch.object(coverage, "exec_class_ids")
     def test_jacoco_verifies_shadow_origin_and_keeps_unexecuted_original(self, inspect):
-        name = "hev/htproxy/TProxyService"
-        _, shadow_id, suffix, directory = coverage.GFVPN_SHADOWS[name]
-        test = "ru/ozero/enginegfvpn/GfVpnTunNativeBoundaryTest"
-        shadow = f"{test}${suffix}"
-        test_dir = self.root / ("coverage-gfvpn/engine-gfvpn/build/intermediates/javac/"
-                                "debugUnitTest/compileDebugUnitTestJavaWithJavac/classes")
+        for name in ("hev/htproxy/TProxyService", "hev/TProxyService"):
+            with self.subTest(name=name):
+                _, shadow_id, suffix, directory = coverage.GFVPN_SHADOWS[name]
+                test = "ru/ozero/enginegfvpn/GfVpnTunNativeBoundaryTest"
+                shadow = f"{test}${suffix}"
+                test_dir = self.root / ("coverage-gfvpn/engine-gfvpn/build/intermediates/javac/"
+                                        "debugUnitTest/compileDebugUnitTestJavaWithJavac/classes")
 
-        def fixture(base, cls):
-            path = base / (cls + ".class")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(cls.encode())
-            return coverage.jacoco_id(path)
+                def fixture(base, cls):
+                    path = base / (cls + ".class")
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(cls.encode())
+                    return coverage.jacoco_id(path)
 
-        original = fixture(self.root / directory, name)
-        other = "pkg/Other"
-        records = {test: {fixture(test_dir, test)}, shadow: {fixture(test_dir, shadow)},
-                   name: {shadow_id}, other: {fixture(self.root / directory, other)}}
-        with patch.dict(coverage.GFVPN_SHADOWS, {name: (original, shadow_id, suffix, directory)}):
-            for case in ("shadow", "both", "foreign", "unknown", "wrong_test", "wrong_shadow",
-                         "wrong_original", "no_real_hits"):
-                with self.subTest(case=case):
-                    ids = {key: value.copy() for key, value in records.items()}
-                    if case == "both":
-                        ids[name].add(original)
-                    if case == "unknown":
-                        ids[name].add("0000000000000001")
-                    if case == "wrong_test":
-                        ids.pop(test)
-                    if case == "wrong_shadow":
-                        ids[shadow] = {"0000000000000002"}
-                    if case == "no_real_hits":
-                        ids.pop(other)
-                    if case == "wrong_original":
-                        (self.root / directory / (name + ".class")).write_bytes(b"rebuilt")
-                    else:
-                        fixture(self.root / directory, name)
-                    inspect.return_value = ids
-                    label = "Android" if case == "foreign" else "GFVPN"
-                    missing, raw = [], {}
-                    hits = coverage.production_hits(
-                        Path("cli"), [(label, Path("input"), {name, other})], missing,
-                        root=self.root, raw=raw, measured={name, other},
-                    )
-                    self.assertIn(shadow_id, raw[name])
-                    out = self.root / case
-                    incompatible = coverage.stage_production_classes(self.root, {name}, hits, out, missing)
-                    if case in ("shadow", "both", "no_real_hits"):
-                        self.assertEqual(hits.get(name, set()), {original} if case == "both" else set())
-                        self.assertEqual(coverage.jacoco_id(out / (name + ".class")), original)
-                        self.assertFalse(incompatible)
-                        self.assertEqual(missing, ["JaCoCo GFVPN: no production hits"]
-                                         if case == "no_real_hits" else [])
-                    else:
-                        self.assertEqual(incompatible, {name})
-                        self.assertIn("incompatible", missing[0])
+                original = fixture(self.root / directory, name)
+                other = "pkg/Other"
+                records = {test: {fixture(test_dir, test)}, shadow: {fixture(test_dir, shadow)},
+                           name: {shadow_id}, other: {fixture(self.root / directory, other)}}
+                with patch.dict(coverage.GFVPN_SHADOWS, {name: (original, shadow_id, suffix, directory)}):
+                    for case in ("shadow", "both", "foreign", "unknown", "wrong_test", "wrong_shadow",
+                                 "wrong_original", "no_real_hits"):
+                        with self.subTest(case=case):
+                            ids = {key: value.copy() for key, value in records.items()}
+                            if case == "both":
+                                ids[name].add(original)
+                            if case == "unknown":
+                                ids[name].add("0000000000000001")
+                            if case == "wrong_test":
+                                ids.pop(test)
+                            if case == "wrong_shadow":
+                                ids[shadow] = {"0000000000000002"}
+                            if case == "no_real_hits":
+                                ids.pop(other)
+                            if case == "wrong_original":
+                                (self.root / directory / (name + ".class")).write_bytes(b"rebuilt")
+                            else:
+                                fixture(self.root / directory, name)
+                            inspect.return_value = ids
+                            label = "Android" if case == "foreign" else "GFVPN"
+                            missing, raw = [], {}
+                            hits = coverage.production_hits(
+                                Path("cli"), [(label, Path("input"), {name, other})], missing,
+                                root=self.root, raw=raw, measured={name, other},
+                            )
+                            self.assertIn(shadow_id, raw[name])
+                            out = self.root / case
+                            incompatible = coverage.stage_production_classes(self.root, {name}, hits, out, missing)
+                            if case in ("shadow", "both", "no_real_hits"):
+                                self.assertEqual(hits.get(name, set()), {original} if case == "both" else set())
+                                self.assertEqual(coverage.jacoco_id(out / (name + ".class")), original)
+                                self.assertFalse(incompatible)
+                                self.assertEqual(missing, ["JaCoCo GFVPN: no production hits"]
+                                                 if case == "no_real_hits" else [])
+                            else:
+                                self.assertEqual(incompatible, {name})
+                                self.assertIn("incompatible", missing[0])
 
     def test_jacoco_rejects_missing_lines_and_lost_branches_with_same_class_names(self):
         source = self.root / "source.xml"

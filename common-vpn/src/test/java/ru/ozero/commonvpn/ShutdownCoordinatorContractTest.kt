@@ -73,7 +73,9 @@ class ShutdownCoordinatorContractTest {
         val body = source.substringAfter("suspend fun performShutdown(")
             .substringBefore("private fun recordSessionEnd(")
         val nativeIdx = body.indexOf("tunnelGateway.stop()")
-        val closeIdx = body.indexOf("state.tunFdRef.getAndSet(null)?.close()")
+        val closeIdx = body.indexOf("closeOwnedTun(interruptedStartup, nativeStopped)")
+        assertTrue(source.contains("val ownedFd = state.tunFdRef.getAndSet(null)"))
+        assertTrue(source.contains("runCatching { ownedFd.close() }"))
         assertTrue(
             nativeIdx in 0 until closeIdx,
             "tunFd закрывается ПОСЛЕ native stop — libhev завершается на ECONNREFUSED.",

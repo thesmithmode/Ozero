@@ -671,6 +671,15 @@ class AppBackupSerializerTest {
     }
 
     @Test
+    fun `export rejects an archive that this app could not read back`() {
+        val data = minimalBackupData.copy(
+            settings = minimalBackupData.settings.copy(hostsList = "x".repeat(AppBackupSerializer.MAX_BACKUP_BYTES)),
+        )
+        val error = assertFailsWith<IllegalArgumentException> { AppBackupSerializer.serializeEncrypted(data) }
+        assertTrue(error.message.orEmpty().contains("Select fewer categories"))
+    }
+
+    @Test
     fun `deserializeAuto rejects oversized and unreadable payloads`() {
         val oversized = ByteArray(10 * 1024 * 1024 + 1)
         val encrypted = AppBackupSerializer.serializeEncrypted(minimalBackupData)

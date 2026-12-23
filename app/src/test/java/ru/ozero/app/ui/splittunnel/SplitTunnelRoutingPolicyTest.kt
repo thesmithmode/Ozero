@@ -3,6 +3,7 @@ package ru.ozero.app.ui.splittunnel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -11,14 +12,15 @@ import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import ru.ozero.commonvpn.TunnelController
 import ru.ozero.enginescore.EngineId
+import ru.ozero.enginescore.settings.SettingsRepository
 import ru.ozero.shared.routing.RoutingConfigCodec
 import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupSources
-import ru.ozero.commonvpn.TunnelController
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -105,6 +107,50 @@ class SplitTunnelRoutingPolicyTest {
     }
 
     @Test
+    fun `default resets are idempotent and a confirmed import can still repair unreadable rules`() = runTest {
+        val draft = RoutingConfig(dnsProvider = DnsProvider.QUAD9)
+        val firstRead = CompletableDeferred<Unit>()
+        val repository = settings
+        val delayed = object : SettingsRepository by repository {
+            override val settings = repository.settings.onStart { firstRead.await() }
+        }
+        val model = SplitTunnelViewModel(apps, dao, delayed, tunnelController)
+        advanceUntilIdle()
+        assertFalse(model.routingPolicy.value.loaded)
+        model.resetRoutingPolicy()
+        model.onRoutingConfigChange(draft)
+        assertTrue(settings.routingWrites.isEmpty())
+        firstRead.complete(Unit)
+        advanceUntilIdle()
+        val initial = model.routingPolicy.value
+        assertTrue(initial.loaded)
+        assertTrue(settings.routingWrites.isEmpty())
+
+        model.resetRoutingPolicy()
+        advanceUntilIdle()
+        assertEquals(initial, model.routingPolicy.value)
+        settings.emitRoutingJson("{broken")
+        advanceUntilIdle()
+        val unreadable = model.routingPolicy.value
+        assertNull(unreadable.config)
+        assertEquals("{broken", settings.routingJson)
+        assertTrue(settings.routingWrites.isEmpty())
+        model.onRoutingConfigChange(draft)
+        advanceUntilIdle()
+        assertEquals(draft, model.routingPolicy.value.config)
+        model.resetRoutingPolicy()
+        advanceUntilIdle()
+        assertEquals(RoutingConfig(), model.routingPolicy.value.config)
+        assertFalse(model.routingPolicy.value.saving)
+        model.resetRoutingPolicy()
+        model.onRoutingConfigChange(draft)
+        advanceUntilIdle()
+        assertEquals(draft, model.routingPolicy.value.config)
+        val encoded = RoutingConfigCodec.toJson(draft)
+        assertEquals(listOf(encoded, null, encoded), settings.routingWrites)
+    }
+
+    @Test
     fun `an unreadable policy can be explicitly reset and edited again`() = runTest {
         settings.emitRoutingJson("{broken")
         advanceUntilIdle()
@@ -126,6 +172,30 @@ class SplitTunnelRoutingPolicyTest {
         advanceUntilIdle()
         assertEquals(draft, viewModel.routingPolicy.value.config)
         assertEquals(listOf(null, RoutingConfigCodec.toJson(draft)), settings.routingWrites)
+    }
+
+    @Test
+    fun `a failed reset preserves unreadable rules and can be retried`() = runTest {
+        settings.emitRoutingJson("{broken")
+        advanceUntilIdle()
+        settings.failRoutingWrite = true
+        viewModel.resetRoutingPolicy()
+        advanceUntilIdle()
+        val failed = viewModel.routingPolicy.value
+        assertNull(failed.config)
+        assertFalse(failed.saving)
+        assertEquals("Не удалось сохранить правила.", failed.error)
+        assertEquals("{broken", settings.routingJson)
+        assertEquals(listOf<String?>(null), settings.routingWrites)
+
+        settings.failRoutingWrite = false
+        viewModel.resetRoutingPolicy()
+        advanceUntilIdle()
+        assertEquals(RoutingConfig(), viewModel.routingPolicy.value.config)
+        assertNull(viewModel.routingPolicy.value.error)
+        assertNull(settings.routingJson)
+        assertEquals(failed.writeAttempt + 1, viewModel.routingPolicy.value.writeAttempt)
+        assertEquals(listOf<String?>(null, null), settings.routingWrites)
     }
 
     @Test

@@ -16,11 +16,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -46,6 +49,10 @@ import ru.ozero.enginewarp.WarpConfigSlot
 import ru.ozero.enginewarp.WarpSettingsUiState
 import java.io.ByteArrayInputStream
 import java.io.InputStream
+import java.io.InterruptedIOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w480dp-h900dp")
@@ -119,12 +126,29 @@ class WarpAndSingboxImportComposeTest {
     fun providerReturningNoStreamDoesNotStartEitherImportAndCanBeRetried() {
         val missing = document("missing.conf")
         val provider = mockk<ContentResolver>()
-        every { provider.query(missing, any(), null, null, null) } returns null
+        val nameLookup = CountDownLatch(1)
+        val releaseName = CountDownLatch(1)
+        every { provider.query(missing, any(), null, null, null) } answers {
+            nameLookup.countDown()
+            check(releaseName.await(10, TimeUnit.SECONDS)) { "WARP document metadata blocked the UI" }
+            null
+        }
         every { provider.openInputStream(missing) } returns null
         val warp = mockk<WarpEngineSettingsViewModel>(relaxed = true)
         every { warp.uiState } returns MutableStateFlow(WarpSettingsUiState())
         every { warp.cooldownRemainingMs } returns MutableStateFlow(0L)
+        val warpOpens = AtomicInteger()
+        every { warp.onImportFile(any(), any()) } answers {
+            assertEquals(null, firstArg<() -> InputStream?>().invoke())
+            warpOpens.incrementAndGet()
+            Unit
+        }
         val singbox = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
+        val imports = AtomicInteger()
+        coEvery { singbox.onImportFromFile(any(), any()) } answers {
+            imports.incrementAndGet()
+            Unit
+        }
         val state = MutableStateFlow(SingboxSettingsUiState())
         every { singbox.state } returns state
         every { singbox.onShowAddMenu(any()) } answers {
@@ -148,17 +172,28 @@ class WarpAndSingboxImportComposeTest {
                 }
             }
         }
-        chooseWarp(missing)
-        verify(exactly = 0) { warp.onImportFile(any(), any()) }
+        try {
+            chooseWarp(missing)
+            compose.waitUntil { nameLookup.count == 0L }
+            compose.onNodeWithTag("warp_import_button_empty").assertIsDisplayed()
+            assertEquals(0, warpOpens.get())
+        } finally {
+            releaseName.countDown()
+        }
+        compose.waitUntil { warpOpens.get() == 1 }
+        verify(exactly = 1) { warp.onImportFile(any(), any()) }
         verify(exactly = 0) { warp.onImportOpenFailed(any()) }
         compose.runOnIdle { showWarp.value = false }
         chooseSingbox(missing)
+        dismissImportError(R.string.singbox_file_import_failed)
         verify(exactly = 2) { provider.openInputStream(missing) }
-        verify(exactly = 0) { singbox.onImportFromFile(any(), any()) }
+        coVerify(exactly = 0) { singbox.onImportFromFile(any(), any()) }
         val content = "fixture://example.invalid/#North"
         every { provider.openInputStream(missing) } returns content.byteInputStream()
+        every { provider.query(missing, any(), null, null, null) } throws UnsupportedOperationException()
         chooseSingbox(missing)
-        verify(exactly = 1) { singbox.onImportFromFile(content, "missing.conf") }
+        compose.waitUntil { imports.get() == 1 }
+        coVerify(exactly = 1) { singbox.onImportFromFile(content, "missing.conf") }
     }
 
     @Test
@@ -167,9 +202,15 @@ class WarpAndSingboxImportComposeTest {
         val state = MutableStateFlow(WarpSettingsUiState())
         every { model.uiState } returns state
         every { model.cooldownRemainingMs } returns MutableStateFlow(0L)
-        val imports = mutableListOf<Pair<String?, String>>()
+        val imports = java.util.concurrent.CopyOnWriteArrayList<Pair<String?, String>>()
+        val rejections = AtomicInteger()
+        every { model.onClashYamlRejected() } answers {
+            rejections.incrementAndGet()
+            Unit
+        }
         every { model.onImportFile(any(), any()) } answers {
-            imports += secondArg<String?>() to firstArg<InputStream>().bufferedReader().use { it.readText() }
+            val opened = requireNotNull(firstArg<() -> InputStream?>().invoke())
+            imports += secondArg<String?>() to opened.bufferedReader().use { it.readText() }
         }
         compose.setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) {
@@ -183,15 +224,28 @@ class WarpAndSingboxImportComposeTest {
             val cursor = displayName(uri, name)
             resolver.registerInputStreamSupplier(uri) { error("YAML must be rejected before opening") }
             chooseWarp(uri)
+            compose.waitUntil(timeoutMillis = 10_000) { rejections.get() == index + 1 }
             assertTrue(cursor.getCloseWasCalled())
         }
         verify(exactly = 2) { model.onClashYamlRejected() }
         verify(exactly = 0) { model.onImportOpenFailed(any()) }
         val denied = document("denied")
         val failure = SecurityException("permission revoked")
-        resolver.registerInputStreamSupplier(denied) { throw failure }
+        val failed = AtomicInteger()
+        every { model.onImportOpenFailed(any()) } answers {
+            failed.incrementAndGet()
+            Unit
+        }
+        val deniedCursor = object : RoboCursor() {
+            override fun moveToFirst(): Boolean = throw failure
+        }
+        resolver.setCursor(denied, deniedCursor)
         chooseWarp(denied)
-        verify(exactly = 1) { model.onImportOpenFailed(failure) }
+        compose.waitUntil(timeoutMillis = 10_000) { failed.get() == 1 }
+        assertTrue(deniedCursor.getCloseWasCalled())
+        verify(exactly = 1) {
+            model.onImportOpenFailed(match { it is SecurityException && it.message == failure.message })
+        }
         assertTrue(imports.isEmpty())
 
         val config = WarpConfig(
@@ -207,6 +261,7 @@ class WarpAndSingboxImportComposeTest {
             val cursor = displayName(uri, name)
             resolver.registerInputStream(uri, "profile $index".byteInputStream())
             chooseWarp(uri, configured = true)
+            compose.waitUntil(timeoutMillis = 10_000) { imports.size == index + 1 }
             assertTrue(cursor.getCloseWasCalled())
             compose.onNodeWithText(active.name).assertIsDisplayed()
         }
@@ -215,9 +270,14 @@ class WarpAndSingboxImportComposeTest {
     }
 
     @Test
-    fun singboxIgnoresCancellationUnreadableAndOversizedDocumentsThenImportsUtf8() {
+    fun singboxShowsImportFailuresAndRemainsResponsiveWhileDocumentProviderIsBlocked() {
         val model = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
         val state = MutableStateFlow(SingboxSettingsUiState())
+        val imports = AtomicInteger()
+        coEvery { model.onImportFromFile(any(), any()) } answers {
+            imports.incrementAndGet()
+            Unit
+        }
         every { model.state } returns state
         every { model.onShowAddMenu(any()) } answers {
             state.value = state.value.copy(showAddMenu = firstArg())
@@ -231,23 +291,118 @@ class WarpAndSingboxImportComposeTest {
         val denied = document("denied")
         resolver.registerInputStreamSupplier(denied) { throw SecurityException("expired") }
         chooseSingbox(denied)
+        dismissImportError(R.string.singbox_file_import_failed)
         val large = document("oversized")
         val oversized = TrackedInput(ByteArray(2 * 1024 * 1024 + 1))
         resolver.registerInputStream(large, oversized)
         chooseSingbox(large)
+        dismissImportError(R.string.singbox_file_import_too_large)
         assertTrue(oversized.closed)
-        verify(exactly = 0) { model.onImportFromFile(any(), any()) }
+        coVerify(exactly = 0) { model.onImportFromFile(any(), any()) }
 
-        val valid = document("routes.txt")
+        val valid = document("opaque-1042")
+        val nameCursor = displayName(valid, "Мои серверы.txt")
         val content = "fixture://example.invalid/#Север\nfixture://example.invalid/#南"
         val stream = TrackedInput(content.toByteArray())
-        resolver.registerInputStream(valid, stream)
-        chooseSingbox(valid)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        resolver.registerInputStreamSupplier(valid) {
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS)) { "Document read blocked the UI" }
+            stream
+        }
+        try {
+            chooseSingbox(valid)
+            compose.waitUntil { entered.count == 0L }
+            compose.onNodeWithTag("singbox_add_button").assertIsDisplayed()
+            assertEquals(0, imports.get())
+        } finally {
+            release.countDown()
+        }
+        compose.waitUntil { imports.get() == 1 }
         assertTrue(stream.closed)
-        verify(exactly = 1) { model.onImportFromFile(content, "routes.txt") }
+        assertTrue(nameCursor.getCloseWasCalled())
+        coVerify(exactly = 1) { model.onImportFromFile(content, "Мои серверы.txt") }
+    }
+
+    @Test
+    fun replacingAnImportInterruptsAndClosesTheOldProviderAndKeepsReadableFilesWithoutLabels() {
+        val model = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
+        val state = MutableStateFlow(SingboxSettingsUiState())
+        every { model.state } returns state
+        every { model.onShowAddMenu(any()) } answers {
+            state.value = state.value.copy(showAddMenu = firstArg())
+        }
+        val received = AtomicInteger()
+        coEvery { model.onImportFromFile(any(), any()) } answers {
+            received.incrementAndGet()
+            Unit
+        }
+        compose.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) {
+                OzeroTheme { SingboxEngineSettingsScreen(onBack = {}, viewModel = model) }
+            }
+        }
+
+        val old = document("old")
+        val entered = CountDownLatch(1)
+        val interruptSeen = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        resolver.registerInputStream(
+            old,
+            object : InputStream() {
+                override fun read(): Int {
+                    entered.countDown()
+                    try {
+                        check(release.await(15, TimeUnit.SECONDS)) { "Timed out reading the old document" }
+                    } catch (_: InterruptedException) {
+                        interruptSeen.countDown()
+                        throw InterruptedIOException("Previous document was replaced")
+                    }
+                    return -1
+                }
+
+                override fun close() = closed.countDown()
+            },
+        )
+        try {
+            chooseSingbox(old)
+            compose.waitUntil { entered.count == 0L }
+            for ((index, label) in listOf("", "  ", null).withIndex()) {
+                val name = "readable-$index"
+                val uri = document(name)
+                resolver.registerInputStream(uri, "row-$index".byteInputStream())
+                if (label == null) {
+                    val unavailable = mockk<RoboCursor>(relaxed = true)
+                    every { unavailable.moveToFirst() } throws SecurityException("optional display name unavailable")
+                    resolver.setCursor(uri, unavailable)
+                } else {
+                    displayName(uri, label)
+                }
+                chooseSingbox(uri)
+                compose.waitUntil { received.get() == index + 1 }
+                coVerify(exactly = 1) { model.onImportFromFile("row-$index", name) }
+            }
+            compose.waitUntil { interruptSeen.count == 0L && closed.count == 0L }
+            compose.onNodeWithText(app.getString(R.string.singbox_file_import_failed)).assertDoesNotExist()
+        } finally {
+            release.countDown()
+        }
+        assertEquals(3, received.get())
+    }
+
+    private fun dismissImportError(resource: Int) {
+        val message = app.getString(resource)
+        compose.waitUntil {
+            compose.onAllNodesWithText(message).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(message).assertIsDisplayed()
+        compose.onNodeWithText(app.getString(android.R.string.ok)).performClick()
     }
 
     private class TrackedInput(bytes: ByteArray) : ByteArrayInputStream(bytes) {
+        @Volatile
         var closed = false
         override fun close() {
             closed = true

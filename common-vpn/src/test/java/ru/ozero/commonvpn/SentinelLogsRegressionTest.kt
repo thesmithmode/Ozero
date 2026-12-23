@@ -39,12 +39,13 @@ class SentinelLogsRegressionTest {
     @Test
     fun `gateway stop делегирует close fd на сервис`() {
         val stopBody = funBody(gatewaySrc, "stop")
+        val nativeStopBody = funBody(gatewaySrc, "stopActive")
         assertTrue(
-            !stopBody.contains("closeDuped") && !stopBody.contains(".close()"),
+            listOf(stopBody, nativeStopBody).none { it.contains("closeDuped") || it.contains(".close()") },
             "Phase A4: gateway больше не закрывает fd. Только nativeStop. Закрытие fd живёт в " +
                 "OzeroVpnService.performShutdown finally — после chainOrchestrator.stop() + tunnelGateway.stop().",
         )
-        assertTrue(stopBody.contains("nativeStop"), "stop обязан вызвать nativeStop")
+        assertTrue(stopBody.contains("stopActive()") && nativeStopBody.contains("nativeStop()"))
     }
 
     @Test
@@ -52,7 +53,9 @@ class SentinelLogsRegressionTest {
         val body = shutdownSrc.substringAfter("suspend fun performShutdown(")
             .substringBefore("private fun recordSessionEnd")
         val nativeIdx = body.indexOf("tunnelGateway.stop()")
-        val closeIdx = body.indexOf("tunFdRef.getAndSet(null)?.close()")
+        val closeIdx = body.indexOf("closeOwnedTun(interruptedStartup, nativeStopped)")
+        assertTrue(body.contains("val ownedFd = state.tunFdRef.getAndSet(null) ?: return"))
+        assertTrue(body.contains("nativeStopped.invokeOnCompletion") && body.contains("ownedFd.close()"))
         assertTrue(nativeIdx >= 0, "tunnelGateway.stop() должен присутствовать в performShutdown")
         assertTrue(closeIdx > nativeIdx, "tunFd close обязан быть ПОСЛЕ tunnelGateway.stop()")
     }

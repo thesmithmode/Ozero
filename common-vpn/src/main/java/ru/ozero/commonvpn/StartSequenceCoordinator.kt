@@ -27,6 +27,36 @@ import ru.ozero.enginescore.settings.TrafficMode
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
+// The service main thread and startup worker must agree on which kind of session is being built.
+internal class PlatformVpnRequest {
+    private var required = false
+    private var chosen: TrafficMode? = null
+
+    @Synchronized
+    fun requireTunnel(): Boolean {
+        val replaceProxy = !required && chosen == TrafficMode.PROXY
+        required = true
+        return replaceProxy
+    }
+
+    @Synchronized
+    fun select(saved: SettingsModel): SettingsModel {
+        val effective = if (required && saved.trafficMode != TrafficMode.TUN) {
+            saved.copy(trafficMode = TrafficMode.TUN)
+        } else {
+            saved
+        }
+        chosen = effective.trafficMode
+        return effective
+    }
+
+    @Synchronized
+    fun clear() {
+        required = false
+        chosen = null
+    }
+}
+
 class StartSequenceState(
     val tunFdRef: AtomicReference<ParcelFileDescriptor?>,
     val tunIfaceNameRef: AtomicReference<String?>,
@@ -34,7 +64,9 @@ class StartSequenceState(
     val sessionStartMsRef: AtomicReference<Long>,
     val sessionIdRef: AtomicReference<Long>,
     val stopping: AtomicBoolean,
-)
+) {
+    internal val platformRequest = PlatformVpnRequest()
+}
 
 internal fun TunSpec.forSplitMode(mode: SplitTunnelMode): TunSpec =
     if (mode != SplitTunnelMode.BYPASS_LAN) {
@@ -79,6 +111,7 @@ class StartSequenceCoordinator(
     suspend fun run() {
         if (state.stopping.get()) return
         val settings = readStartupSetting { deps.settingsRepository.settings.first() }
+            ?.let(state.platformRequest::select)
         if (state.stopping.get()) return
         val effectiveSettings = settings ?: run {
             PersistentLoggers.error(TAG, "Settings unavailable; startup aborted")
@@ -244,6 +277,7 @@ class StartSequenceCoordinator(
         ) ?: return false
         val fd = established.first
         val chainResult = established.second
+        val routingEngineId = if (bridge != null) EngineId.SINGBOX else activeEngineId
         if (
             !routeTrafficForEngine(
                 activeEngineId,
@@ -251,7 +285,7 @@ class StartSequenceCoordinator(
                 chainResult.finalSocksPort,
                 notifyFailure,
                 preserveTunOnFailure,
-                routingEngineId = if (bridge != null) EngineId.SINGBOX else activeEngineId,
+                routingEngineId = routingEngineId,
             )
         ) {
             return false
@@ -259,6 +293,8 @@ class StartSequenceCoordinator(
 
         if (!awaitEngineReady(activeEngineId) || (bridge != null && !awaitEngineReady(EngineId.SINGBOX))) {
             runCatching { deps.chainOrchestrator.stop() }
+            // HEV is not a chain step. Stop it before retrying, without releasing the blocking TUN.
+            if (!engineNeedsCustomTun(routingEngineId)) deps.tunnelGateway.stop()
             reportEngineFailure(
                 activeEngineId,
                 "awaitReady fail — handshake/probe не подтверждён",
@@ -597,16 +633,22 @@ class StartSequenceCoordinator(
         socksPort: Int,
         notifyFailure: Boolean = true,
     ): Boolean {
+        currentCoroutineContext().ensureActive()
         val code = try {
             deps.tunnelGateway.start(
                 HevTunnelConfig(tunPfd = fd, socksAddress = "127.0.0.1", socksPort = socksPort),
             )
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (t: Throwable) {
+            currentCoroutineContext().ensureActive()
             PersistentLoggers.error(TAG, "tunnelGateway.start threw: ${t.message}")
             runCatching { deps.chainOrchestrator.stop() }
             reportEngineFailure(engineId, "tunnel threw: ${t.message}", notifyFailure)
             return false
         }
+        currentCoroutineContext().ensureActive()
+        if (state.stopping.get()) return false
         if (code != 0) {
             PersistentLoggers.error(TAG, "tunnel start failed code=$code")
             runCatching { deps.chainOrchestrator.stop() }

@@ -12,6 +12,7 @@ import ru.ozero.app.ui.strategy.StrategyTestSettingsStore
 import ru.ozero.corebackup.AppBackupManager
 import ru.ozero.corebackup.StrategyBackupProvider
 import ru.ozero.corestorage.dao.AppSplitRuleDao
+import ru.ozero.enginescore.settings.AutoStartGateway
 import ru.ozero.enginefptn.FptnConfigStore
 import ru.ozero.enginemasque.MasqueProfileStore
 import ru.ozero.engineurnetwork.UrnetworkConfigStore
@@ -44,6 +45,8 @@ object BackupModule {
         strategyProvider: StrategyBackupProvider,
         urnetworkDeviceIdentity: UrnetworkDeviceIdentity,
         masqueStore: MasqueProfileStore,
+        autoStartGateway: AutoStartGateway,
+        singboxProvider: SingboxBackupStore,
     ): AppBackupManager = AppBackupManager(
         ozeroSettings = ozeroSettings,
         warpSlotStore = warpSlotStore,
@@ -53,5 +56,7 @@ object BackupModule {
         strategyProvider = strategyProvider,
         urnetworkDeviceIdentity = urnetworkDeviceIdentity,
         masqueStore = masqueStore,
+        autoStartGateway = autoStartGateway,
+        singboxProvider = singboxProvider,
     )
 }

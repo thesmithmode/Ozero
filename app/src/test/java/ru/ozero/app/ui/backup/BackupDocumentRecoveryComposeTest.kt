@@ -4,13 +4,20 @@ import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
@@ -21,12 +28,14 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
 import androidx.lifecycle.viewModelScope
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -42,6 +51,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.R
+import ru.ozero.app.ui.saveComparisonScreenshot
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.corebackup.AppBackupManager
 import ru.ozero.corebackup.AppBackupSerializer
@@ -82,7 +92,7 @@ class BackupDocumentRecoveryComposeTest {
     }
 
     private fun render(importOnly: Boolean = false): StateRestorationTester {
-        model = rule.runOnUiThread { BackupViewModel(manager) }
+        model = rule.runOnUiThread { BackupViewModel(manager, Dispatchers.Main.immediate) }
         val restoration = StateRestorationTester(rule)
         restoration.setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) {
@@ -149,6 +159,31 @@ class BackupDocumentRecoveryComposeTest {
     }
 
     @Test
+    @Config(qualifiers = "ru-rRU-w480dp-h1050dp-mdpi")
+    fun compactBackupShowsWarningAndBothActionsBeforeOpeningDocuments() {
+        lateinit var view: View
+        model = rule.runOnUiThread { BackupViewModel(manager, Dispatchers.Main.immediate) }
+        rule.setContent {
+            view = LocalView.current
+            Box(Modifier.size(360.dp, 640.dp).testTag("backup_comparison_viewport")) {
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) {
+                    OzeroTheme { BackupScreen(onBack = {}, viewModel = model) }
+                }
+            }
+        }
+        text(R.string.backup_warning).assertIsDisplayed()
+        text(R.string.backup_export_button).assertIsDisplayed().assertIsEnabled()
+        text(R.string.backup_import_button).assertIsDisplayed().assertIsEnabled()
+        val bounds = rule.onNodeWithTag("backup_comparison_viewport").fetchSemanticsNode().boundsInRoot
+        rule.runOnIdle { saveComparisonScreenshot(view, bounds, "backup-360x640.png") }
+        text(R.string.backup_export_button).performClick()
+        confirm().assertIsDisplayed()
+        cancel().performClick()
+        text(R.string.backup_import_button).performClick()
+        rule.runOnIdle { assertEquals(Intent.ACTION_OPEN_DOCUMENT, checkNotNull(request).second.action) }
+    }
+
+    @Test
     fun cancellingDocumentPickersDoesNotReadOrWriteAndAllowsAnotherAttempt() {
         render()
         text(R.string.backup_export_button).performClick()
@@ -174,6 +209,28 @@ class BackupDocumentRecoveryComposeTest {
         coVerify(exactly = 0) { manager.import(any(), any()) }
         text(R.string.backup_export_button).assertIsEnabled().performClick()
         checkBox(split).assertIsOn()
+        cancel().performClick()
+    }
+
+    @Test
+    fun recreatingAnOpenPickerPreservesExcludedSecretsAndAnExplicitlyEmptyDraft() {
+        val restoration = render()
+        text(R.string.backup_export_button).performClick()
+        toggle(BackupCategory.WARP)
+        restoration.emulateSavedInstanceStateRestore()
+        checkBox(BackupCategory.WARP).assertIsOff()
+        (BackupCategory.ALL - BackupCategory.WARP).forEach { category ->
+            checkBox(category).assertIsOn()
+            toggle(category)
+        }
+        confirm().assertIsNotEnabled()
+        restoration.emulateSavedInstanceStateRestore()
+        BackupCategory.ALL.forEach { checkBox(it).assertIsOff() }
+        confirm().assertIsNotEnabled()
+        assertNull(request)
+        coVerify(exactly = 0) { manager.export(any()) }
+        toggle(dns)
+        confirm().assertIsEnabled()
         cancel().performClick()
     }
 

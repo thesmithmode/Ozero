@@ -35,7 +35,7 @@ class BackupImportOwnershipTest {
     private val uri = mockk<Uri>(relaxed = true)
     private val categories = setOf(BackupCategory.GENERAL_SETTINGS)
     private val legacy = """{"version":1,"settings":{"ipv6Enabled":false}}"""
-    private val vm = BackupViewModel(manager)
+    private val vm = BackupViewModel(manager, dispatcher)
 
     @BeforeEach
     fun setup() = Dispatchers.setMain(dispatcher)

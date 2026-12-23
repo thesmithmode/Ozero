@@ -1,5 +1,6 @@
 package ru.ozero.singboxroom
 
+import android.database.sqlite.SQLiteFullException
 import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.runBlocking
@@ -15,6 +16,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import ru.ozero.singboxroom.entity.ProxyProfile
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 
 @RunWith(RobolectricTestRunner::class)
@@ -34,6 +36,28 @@ class SubscriptionGroupDaoTest {
     @After
     fun tearDown() {
         db.close()
+    }
+
+    @Test
+    fun failedLocalProfileImportRollsBackBothTheGroupAndAPreviouslyInsertedRow() = runBlocking {
+        val groups = db.subscriptionGroupDao()
+        val profiles = db.proxyProfileDao()
+        val original = groups.insert(SubscriptionGroup(name = "Existing"))
+        val existing = ProxyProfile(groupId = original, name = "Keep", beanBlob = byteArrayOf(1), protocolType = 2)
+        val prior = profiles.insert(existing)
+        var attemptedId = 0L
+        val error = runCatching {
+            groups.insertWithProfiles(SubscriptionGroup(name = "New")) { id ->
+                attemptedId = id
+                profiles.insert(ProxyProfile(groupId = id, name = "First", beanBlob = byteArrayOf(2), protocolType = 2))
+                throw SQLiteFullException("test fixture")
+            }
+        }.exceptionOrNull()
+        assertTrue(error is SQLiteFullException)
+        assertTrue(attemptedId > 0)
+        assertNull(groups.getById(attemptedId))
+        assertTrue(profiles.getByGroupId(attemptedId).isEmpty())
+        assertEquals(listOf(prior), profiles.getIdsByGroupId(original))
     }
 
     @Test

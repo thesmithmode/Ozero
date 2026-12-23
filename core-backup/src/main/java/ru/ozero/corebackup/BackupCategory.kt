@@ -9,6 +9,7 @@ enum class BackupCategory {
     STRATEGY,
     SPLIT_TUNNEL,
     MASQUE,
+    SINGBOX,
     ;
 
     fun isPresentIn(data: AppBackupData): Boolean =
@@ -18,6 +19,7 @@ enum class BackupCategory {
             BYEDPI -> data.settings.hasByedpi()
             WARP -> data.warpSlots.isNotEmpty()
             MASQUE -> data.masque != null
+            SINGBOX -> data.singbox != null
             URNETWORK -> data.settings.hasUrnPrefs() || data.urnetwork.hasAny()
             STRATEGY -> data.strategy != null
             SPLIT_TUNNEL ->

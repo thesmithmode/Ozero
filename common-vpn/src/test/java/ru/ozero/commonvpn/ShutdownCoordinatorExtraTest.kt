@@ -209,6 +209,35 @@ class ShutdownCoordinatorExtraTest {
     }
 
     @Test
+    fun `stop joins the captured startup and holds only its borrowed fd when cancellation times out`() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val startup = launch { withContext(NonCancellable) { release.await() } }
+        runCurrent()
+        val owned = mockk<ParcelFileDescriptor>(relaxed = true)
+        val later = mockk<ParcelFileDescriptor>(relaxed = true)
+        val fixture = shutdownFixture(this, tunFd = owned, startJob = startup)
+
+        fixture.coordinator.stopVpn()
+        runCurrent()
+        assertTrue(startup.isCancelled)
+        assertFalse(startup.isCompleted)
+        verify(exactly = 0) { fixture.tunnelGateway.stop() }
+        advanceTimeBy(ShutdownCoordinator.PARALLEL_STOP_TIMEOUT_MS)
+        runCurrent()
+        verify(exactly = 1) { fixture.tunnelGateway.stop() }
+        verify(exactly = 0) { owned.close() }
+        assertEquals(null, fixture.state.tunFdRef.get())
+        fixture.state.tunFdRef.set(later)
+
+        release.complete(Unit)
+        advanceUntilIdle()
+
+        verify(exactly = 1) { owned.close() }
+        verify(exactly = 0) { later.close() }
+        assertEquals(later, fixture.state.tunFdRef.get())
+    }
+
+    @Test
     fun `performShutdown times out waiting for cancellation resistant startup`() = runTest {
         val release = CompletableDeferred<Unit>()
         val startJob = launch {

@@ -155,11 +155,15 @@ class OzeroVpnServiceLifecycleTest {
     }
 
     @Test
-    fun `performShutdown закрывает TUN fd ПОСЛЕ tunnelGateway_stop в finally`() {
+    fun `performShutdown releases only its owned TUN after native stop and cancelled startup`() {
         val body = shutdownSource.substringAfter("suspend fun performShutdown(")
             .substringBefore("private fun recordSessionEnd(")
         val nativeIdx = body.indexOf("tunnelGateway.stop()")
-        val closeIdx = body.indexOf("state.tunFdRef.getAndSet(null)?.close()")
+        val closeIdx = body.indexOf("closeOwnedTun(interruptedStartup, nativeStopped)")
+        assertTrue(body.contains("val ownedFd = state.tunFdRef.getAndSet(null) ?: return"))
+        assertTrue(body.contains("nativeStopped.invokeOnCompletion"))
+        assertTrue(body.contains("interruptedStartup.invokeOnCompletion { close() }"))
+        assertTrue(body.contains("ownedFd.close()"))
         assertTrue(
             nativeIdx in 0 until closeIdx,
             "tunFd закрывается ПОСЛЕ tunnelGateway.stop() (libhev). Сначала kill byedpi → " +

@@ -92,7 +92,8 @@ class NativeHevTunnelGatewayLogTest {
     fun `stop останавливает stats poller`() {
         val stopBody = funBody(source, "stop")
         assertTrue(
-            stopBody.contains("statsPoller.getAndSet(null)?.interrupt()"),
+            stopBody.contains("stopActive()") &&
+                funBody(source, "stopActive").contains("statsPoller.getAndSet(null)?.interrupt()"),
             "stop обязан interrupt() stats poller — иначе daemon thread утечёт после tunnel teardown",
         )
     }

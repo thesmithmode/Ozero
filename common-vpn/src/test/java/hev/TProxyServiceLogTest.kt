@@ -145,12 +145,15 @@ class TProxyServiceLogTest {
     @Test
     fun `dumpVendorMaps redacts proc self maps lines before persistent logging`() {
         val body = funBody(source, "dumpVendorMaps")
+        assertTrue(body.contains("useLines(::vendorMapSummary)"))
+        assertTrue(body.contains("logger.info(TAG, summary)"))
+        val summary = funBody(source, "vendorMapSummary")
         assertTrue(
-            body.contains("redactProcMapsLine(line)"),
+            summary.contains("redactProcMapsLine(line)"),
             "proc maps строки должны редактироваться перед PersistentLoggers, чтобы не сохранять ASLR адреса",
         )
         assertFalse(
-            body.contains("matches.add(line)"),
+            summary.contains("matches.add(line)") || body.contains("matches.add(line)"),
             "нельзя писать raw /proc/self/maps строки в persistent logs",
         )
     }

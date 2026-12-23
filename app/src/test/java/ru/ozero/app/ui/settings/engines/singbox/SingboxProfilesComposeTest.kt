@@ -278,6 +278,7 @@ class SingboxProfilesComposeTest {
             "empty" to R.string.singbox_manual_links_error_empty,
             "unsupported" to R.string.singbox_manual_links_error_unsupported,
             "malformed" to R.string.singbox_manual_links_error_parse,
+            "storage" to R.string.singbox_manual_links_error_storage,
         ).forEach { (error, resource) ->
             update { copy(manualLinksError = error) }
             text(resource).assertExists()
@@ -371,6 +372,8 @@ class SingboxProfilesComposeTest {
         }
         error.assertDoesNotExist()
         compose.onNodeWithContentDescription(app.getString(R.string.singbox_group_refresh)).assertDoesNotExist()
+        compose.onNodeWithTag("singbox_refresh_all_button").assertIsNotEnabled()
+        compose.onNodeWithTag("singbox_ping_all_button").assertIsEnabled()
         compose.onNodeWithText("0 ms").assertIsDisplayed()
         compose.onNodeWithText(cached.name).performClick()
         verify(exactly = 1) { model.onProfileSelect(cached) }

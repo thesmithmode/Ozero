@@ -2,14 +2,20 @@ package ru.ozero.app.ui.backup
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import ru.ozero.app.ui.splittunnel.RoutingImportResult
+import ru.ozero.app.ui.splittunnel.parseAndroidRoutingImport
 import ru.ozero.app.util.readBytesBounded
 import ru.ozero.corebackup.AppBackupData
 import ru.ozero.corebackup.AppBackupManager
@@ -20,14 +26,20 @@ import java.io.IOException
 import javax.inject.Inject
 
 @HiltViewModel
-class BackupViewModel @Inject constructor(
+class BackupViewModel internal constructor(
     private val backupManager: AppBackupManager,
+    private val documentDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
+
+    @Inject
+    constructor(backupManager: AppBackupManager) : this(backupManager, Dispatchers.IO)
 
     private val _uiState = MutableStateFlow<BackupUiState>(BackupUiState.Idle)
     val uiState: StateFlow<BackupUiState> = _uiState.asStateFlow()
 
-    private var pendingImport: AppBackupData? = null
+    private class PendingBackup(val data: AppBackupData, val routingSupported: Boolean)
+
+    private var pendingImport: PendingBackup? = null
 
     private var operationId = 0L
 
@@ -57,28 +69,43 @@ class BackupViewModel @Inject constructor(
     fun export(context: Context, uri: Uri, categories: Set<BackupCategory>) {
         runOperation("export", {
             val data = backupManager.export(categories)
-            val bytes = AppBackupSerializer.serializeEncrypted(data)
-            context.contentResolver.openOutputStream(uri)?.use { stream ->
-                stream.write(bytes)
-            } ?: throw IOException("Cannot open output stream for $uri")
+            withContext(documentDispatcher) {
+                val bytes = AppBackupSerializer.serializeEncrypted(data)
+                // Request truncation explicitly when replacing a longer document.
+                context.contentResolver.openOutputStream(uri, "wt")?.use { stream ->
+                    stream.write(bytes)
+                } ?: throw IOException("Cannot open output stream for $uri")
+            }
         }) { BackupUiState.ExportSuccess }
     }
 
     fun beginImport(context: Context, uri: Uri) {
         runOperation("import parse", {
-            val bytes = context.contentResolver.openInputStream(uri)?.use {
-                it.readBytesBounded(MAX_IMPORT_BYTES)
-            } ?: throw IOException("Cannot open input stream for $uri")
-            AppBackupSerializer.deserializeAuto(bytes)
-        }) { data ->
-            pendingImport = data
-            BackupUiState.PendingImport(BackupCategory.availableIn(data))
+            withContext(documentDispatcher) {
+                val bytes = context.contentResolver.openInputStream(uri)?.use {
+                    it.readBytesBounded(MAX_IMPORT_BYTES)
+                } ?: throw IOException("Cannot open input stream for $uri")
+                val data = AppBackupSerializer.deserializeAuto(bytes)
+                val routing = data.settings.routingConfigJson
+                val supported = routing.isNullOrEmpty() ||
+                    parseAndroidRoutingImport(routing, Build.VERSION.SDK_INT) is RoutingImportResult.Accepted
+                PendingBackup(data, supported)
+            }
+        }) { pending ->
+            pendingImport = pending
+            BackupUiState.PendingImport(BackupCategory.availableIn(pending.data))
         }
     }
 
     fun confirmImport(categories: Set<BackupCategory>) {
-        val data = pendingImport ?: return
-        runOperation("import", { backupManager.import(data, categories) }) { BackupUiState.ImportSuccess }
+        val pending = pendingImport ?: return
+        runOperation("import", {
+            require(BackupCategory.SPLIT_TUNNEL !in categories || pending.routingSupported) {
+                "Правила маршрутизации повреждены или несовместимы с этим устройством. " +
+                    "Ничего не изменено. Можно повторить импорт без правил маршрутизации."
+            }
+            backupManager.import(pending.data, categories)
+        }) { BackupUiState.ImportSuccess }
     }
 
     fun cancelImport() {
@@ -93,7 +120,7 @@ class BackupViewModel @Inject constructor(
 
     internal companion object {
         const val TAG = "BackupViewModel"
-        const val MAX_IMPORT_BYTES = 10 * 1024 * 1024
+        const val MAX_IMPORT_BYTES = AppBackupSerializer.MAX_BACKUP_BYTES
     }
 }
 

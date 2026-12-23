@@ -4,7 +4,10 @@ import android.content.Context
 import ru.ozero.enginescore.PersistentLoggers
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 interface HevTunnelGateway {
     fun start(config: HevTunnelConfig): Int
@@ -28,10 +31,13 @@ class NativeHevTunnelGateway(
 
     constructor(context: Context) : this(cacheDir = context.cacheDir, statsPollerEnabled = true)
 
+    private val nativeLock = ReentrantLock()
+    private val stopEpoch = AtomicLong()
+    private var activeEpoch = 0L // Guarded by nativeLock.
     private val started = AtomicBoolean(false)
     private val statsPoller = AtomicReference<Thread?>(null)
 
-    override fun start(config: HevTunnelConfig): Int {
+    override fun start(config: HevTunnelConfig): Int = startExclusively { generation ->
         val fd = config.tunPfd.fd
         PersistentLoggers.info(
             TAG,
@@ -50,7 +56,7 @@ class NativeHevTunnelGateway(
                 TAG,
                 "libhev-ozero-socks5-tunnel не загружена: ${loader.loadError}",
             )
-            return -1
+            return@startExclusively -1
         }
 
         PersistentLoggers.info(TAG, "checkpoint pre-writeConfig")
@@ -60,6 +66,7 @@ class NativeHevTunnelGateway(
             "checkpoint post-writeConfig path=${configFile.absolutePath} bytes=${configFile.length()}",
         )
 
+        if (generation != stopEpoch.get()) return@startExclusively -1
         PersistentLoggers.info(TAG, "checkpoint pre-nativeStart fd=$fd")
         val tNative0 = System.nanoTime()
         val code = runCatching { nativeStart(configFile.absolutePath, fd) }
@@ -68,10 +75,25 @@ class NativeHevTunnelGateway(
         val tNativeMs = (System.nanoTime() - tNative0) / 1_000_000
         PersistentLoggers.info(TAG, "checkpoint post-nativeStart code=$code dt=${tNativeMs}ms")
         if (code == 0) {
+            activeEpoch = generation
             started.set(true)
+            if (generation != stopEpoch.get()) {
+                stopActive()
+                return@startExclusively -1
+            }
             if (statsPollerEnabled) startStatsPoller()
         }
-        return code
+        code
+    }
+
+    private inline fun startExclusively(start: (Long) -> Int): Int {
+        val generation = stopEpoch.get()
+        if (!nativeLock.tryLock()) return -1
+        return try {
+            if (generation != stopEpoch.get() || (started.get() && !stopActive())) -1 else start(generation)
+        } finally {
+            nativeLock.unlock()
+        }
     }
 
     private fun startStatsPoller() {
@@ -127,13 +149,22 @@ class NativeHevTunnelGateway(
     // если start не был успешен: воспроизводилось когда URnetwork падал на step 0
     // → performShutdown вызывал tunnelGateway.stop() → следующий BYEDPI start висел.
     override fun stop() {
-        if (!started.compareAndSet(true, false)) {
-            PersistentLoggers.info(TAG, "stop skipped — gateway not started")
-            return
+        val retiredEpoch = stopEpoch.getAndIncrement()
+        nativeLock.withLock {
+            if (started.get() && activeEpoch <= retiredEpoch) {
+                stopActive()
+            } else {
+                PersistentLoggers.info(TAG, "stop skipped — gateway not started")
+            }
         }
+    }
+
+    private fun stopActive(): Boolean {
         statsPoller.getAndSet(null)?.interrupt()
-        runCatching { nativeStop() }
+        return runCatching { nativeStop() }
+            .onSuccess { started.set(false) }
             .onFailure { PersistentLoggers.warn(TAG, "TProxyStopService threw", it) }
+            .isSuccess
     }
 
     private fun writeConfig(config: HevTunnelConfig): File {

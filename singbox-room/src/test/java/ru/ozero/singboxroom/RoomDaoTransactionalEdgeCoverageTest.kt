@@ -77,6 +77,38 @@ class RoomDaoTransactionalEdgeCoverageTest {
     }
 
     @Test
+    fun `replaceForGroup updates a conflicting stable id without deleting its chain steps`() = runBlocking {
+        val groups = db.subscriptionGroupDao()
+        val profiles = db.proxyProfileDao()
+        val chain = db.proxyChainDao()
+        val targetGroup = groups.insert(SubscriptionGroup(name = "Target"))
+        val otherGroup = groups.insert(SubscriptionGroup(name = "Other"))
+        val retainedId = profiles.insert(profile(targetGroup, "Retained"))
+        val removedId = profiles.insert(profile(targetGroup, "Removed"))
+        val conflictingId = profiles.insert(profile(otherGroup, "Original"))
+        chain.replace(listOf(retainedId, removedId, conflictingId))
+
+        val removed = profiles.replaceForGroupAndReturnRemovedIds(
+            targetGroup,
+            listOf(
+                profile(targetGroup, "Retained updated", retainedId),
+                profile(targetGroup, "Moved", conflictingId),
+                profile(targetGroup, "New"),
+            ),
+        )
+
+        assertEquals(setOf(removedId), removed)
+        assertEquals("Moved", profiles.getById(conflictingId)?.name)
+        assertEquals(targetGroup, profiles.getById(conflictingId)?.groupId)
+        assertTrue(profiles.getByGroupId(otherGroup).isEmpty())
+        assertEquals(
+            setOf("Retained updated", "Moved", "New"),
+            profiles.getByGroupId(targetGroup).map { it.name }.toSet(),
+        )
+        assertEquals(listOf(retainedId, conflictingId), chain.getAll().map { it.profileId })
+    }
+
+    @Test
     fun `deleteBuiltinGroupWithProfiles deletes only builtins and cascades profiles`() = runBlocking {
         val groups = db.subscriptionGroupDao()
         val profiles = db.proxyProfileDao()
@@ -97,6 +129,27 @@ class RoomDaoTransactionalEdgeCoverageTest {
         assertEquals(1, profiles.countByGroupId(customId))
         assertTrue(groups.getById(customId) != null)
         assertFalse(groups.getById(builtinId) != null)
+    }
+
+    @Test
+    fun `failed local import commits neither its new group nor its first profile`() = runBlocking {
+        val groups = db.subscriptionGroupDao()
+        val profiles = db.proxyProfileDao()
+        val existing = groups.insert(SubscriptionGroup(name = "Existing"))
+        profiles.insert(profile(existing, "Unchanged"))
+        var imported = -1L
+        val failure = runCatching {
+            groups.insertWithProfiles(SubscriptionGroup(name = "Import")) { id ->
+                imported = id
+                profiles.insert(profile(id, "Partial"))
+                error("fixture: provider or storage failure")
+            }
+        }.exceptionOrNull()
+        assertEquals("fixture: provider or storage failure", failure?.message)
+        assertTrue(imported > 0)
+        assertEquals(listOf("Existing"), groups.getAll().map { it.name })
+        assertEquals(0, profiles.countByGroupId(imported))
+        assertEquals(listOf("Unchanged"), profiles.getByGroupId(existing).map { it.name })
     }
 
     private fun profile(groupId: Long, name: String, id: Long = 0L) =

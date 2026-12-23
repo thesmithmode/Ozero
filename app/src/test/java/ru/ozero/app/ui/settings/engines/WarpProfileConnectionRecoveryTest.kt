@@ -167,19 +167,19 @@ class WarpProfileConnectionRecoveryTest {
     @Test
     fun failedImportDoesNotActivateUntilRetryCommits() = runTest {
         runCurrent()
-        model.onImportFile("".byteInputStream())
+        model.onImportFile({ "".byteInputStream() })
         model.uiState.first { it.errorMessage == "import failed" }
         coVerify(exactly = 0) { store.addSlot(any(), any(), any(), any()) }
 
         coEvery { store.addSlot(any(), replacement, "ini", any()) } throws IOException("disk full")
-        model.onImportFile("ini".byteInputStream(), "  ")
+        model.onImportFile({ "ini".byteInputStream() }, "  ")
         val failed = model.uiState.first { it.errorMessage == "disk full" }
         assertEquals(0, failed.importSuccessCount)
         assertEquals(original.id, failed.activeSlotId)
         coVerify(exactly = 0) { store.setActive(any()) }
 
         coEvery { store.addSlot("Backup", replacement, "ini", any()) } throws IOException()
-        model.onImportFile("ini".byteInputStream(), " Backup ")
+        model.onImportFile({ "ini".byteInputStream() }, " Backup ")
         val unavailable = model.uiState.first { it.errorMessage == "import failed" }
         assertEquals(0, unavailable.importSuccessCount)
         assertEquals(original.id, unavailable.activeSlotId)
@@ -189,7 +189,7 @@ class WarpProfileConnectionRecoveryTest {
         coEvery { store.setActive("saved") } answers {
             slots.value = listOf(original.copy(isActive = false), original.copy(id = "saved", config = replacement))
         }
-        model.onImportFile("ini".byteInputStream(), " Backup ")
+        model.onImportFile({ "ini".byteInputStream() }, " Backup ")
         val saved = model.uiState.first { it.activeSlotId == "saved" }
         assertEquals(1, saved.importSuccessCount)
         assertNull(saved.errorMessage)

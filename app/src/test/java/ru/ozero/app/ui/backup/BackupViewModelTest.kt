@@ -11,6 +11,7 @@ import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -19,7 +20,11 @@ import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import ru.ozero.corebackup.AppBackupData
 import ru.ozero.corebackup.AppBackupManager
 import ru.ozero.corebackup.AppBackupSerializer
@@ -56,7 +61,7 @@ class BackupViewModelTest {
         coEvery { manager.export(setOf(BackupCategory.GENERAL_SETTINGS)) } returns data
         every { AppBackupSerializer.serializeEncrypted(data) } returns byteArrayOf(1, 2, 3, 4)
 
-        val vm = BackupViewModel(manager)
+        val vm = BackupViewModel(manager, dispatcher)
         vm.export(context, uri, setOf(BackupCategory.GENERAL_SETTINGS))
         advanceUntilIdle()
 
@@ -67,13 +72,79 @@ class BackupViewModelTest {
     }
 
     @Test
+    fun `replacing a longer document truncates it only after new backup encoding succeeds`(
+        @TempDir directory: Path,
+    ) = runTest(dispatcher) {
+        val document = directory.resolve("existing.backup")
+        val original = byteArrayOf(1, 2, 3, 4, 5)
+        val replacement = byteArrayOf(8, 9)
+        Files.write(document, original)
+        val uri = backupUri()
+        val resolver = mockk<ContentResolver>()
+        val context = mockk<Context> { every { contentResolver } returns resolver }
+        // A legitimate Android 14 provider can open at offset zero without truncating in default mode.
+        every { resolver.openOutputStream(uri) } answers { Files.newOutputStream(document, StandardOpenOption.WRITE) }
+        every { resolver.openOutputStream(uri, "wt") } answers {
+            Files.newOutputStream(document, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)
+        }
+        val data = sampleBackupData()
+        coEvery { manager.export(any()) } returns data
+        every { AppBackupSerializer.serializeEncrypted(data) } throws IllegalArgumentException("Cannot encode")
+        val vm = BackupViewModel(manager, dispatcher)
+        vm.export(context, uri, BackupCategory.ALL)
+        advanceUntilIdle()
+        assertIs<BackupUiState.Error>(vm.uiState.value)
+        assertEquals(original.toList(), Files.readAllBytes(document).toList())
+        every { AppBackupSerializer.serializeEncrypted(data) } returns replacement
+        vm.export(context, uri, BackupCategory.ALL)
+        advanceUntilIdle()
+        assertIs<BackupUiState.ExportSuccess>(vm.uiState.value)
+        assertEquals(replacement.toList(), Files.readAllBytes(document).toList())
+    }
+
+    @Test
+    fun `document provider and encode decode do not run on the UI dispatcher`() = runTest(dispatcher) {
+        val uiThread = Thread.currentThread()
+        val data = sampleBackupData()
+        val resolver = mockk<ContentResolver>()
+        val context = mockk<Context> { every { contentResolver } returns resolver }
+        val uri = backupUri()
+        val bytes = byteArrayOf(1, 2)
+        val output = java.io.ByteArrayOutputStream()
+        coEvery { manager.export(any()) } returns data
+        every { resolver.openOutputStream(uri, "wt") } answers {
+            check(Thread.currentThread() !== uiThread)
+            output
+        }
+        every { resolver.openInputStream(uri) } answers {
+            check(Thread.currentThread() !== uiThread)
+            output.toByteArray().inputStream()
+        }
+        every { AppBackupSerializer.serializeEncrypted(data) } answers {
+            check(Thread.currentThread() !== uiThread)
+            bytes
+        }
+        every { AppBackupSerializer.deserializeAuto(bytes) } answers {
+            check(Thread.currentThread() !== uiThread)
+            data
+        }
+
+        val vm = BackupViewModel(manager)
+        vm.export(context, uri, BackupCategory.ALL)
+        assertIs<BackupUiState.ExportSuccess>(vm.uiState.first { it != BackupUiState.InProgress })
+        assertEquals(bytes.toList(), output.toByteArray().toList())
+        vm.beginImport(context, uri)
+        assertIs<BackupUiState.PendingImport>(vm.uiState.first { it != BackupUiState.InProgress })
+    }
+
+    @Test
     fun `export failure surfaces error and leaves state readable`() = runTest(dispatcher) {
         val context = contextWithOutput(java.io.ByteArrayOutputStream())
         val uri = backupUri()
 
         coEvery { manager.export(any()) } throws IllegalStateException("boom")
 
-        val vm = BackupViewModel(manager)
+        val vm = BackupViewModel(manager, dispatcher)
         vm.export(context, uri, BackupCategory.ALL)
         advanceUntilIdle()
 
@@ -88,7 +159,7 @@ class BackupViewModelTest {
 
         every { AppBackupSerializer.deserializeAuto(byteArrayOf(9, 8, 7)) } returns data
 
-        val vm = BackupViewModel(manager)
+        val vm = BackupViewModel(manager, dispatcher)
         vm.beginImport(context, backupUri())
         advanceUntilIdle()
 
@@ -119,7 +190,7 @@ class BackupViewModelTest {
         every { AppBackupSerializer.deserializeAuto(byteArrayOf(2)) } returns second
         coEvery { manager.import(second, any()) } returns Unit
 
-        val vm = BackupViewModel(manager)
+        val vm = BackupViewModel(manager, dispatcher)
         vm.beginImport(contextA, backupUri())
         advanceUntilIdle()
         vm.beginImport(contextB, backupUri())
@@ -138,7 +209,7 @@ class BackupViewModelTest {
         val context = contextWithInput(byteArrayOf(1))
         every { AppBackupSerializer.deserializeAuto(byteArrayOf(1)) } throws IllegalArgumentException("bad")
 
-        val vm = BackupViewModel(manager)
+        val vm = BackupViewModel(manager, dispatcher)
         vm.beginImport(context, backupUri())
         advanceUntilIdle()
 
@@ -154,7 +225,7 @@ class BackupViewModelTest {
 
     @Test
     fun `confirmImport without pending data does nothing`() = runTest(dispatcher) {
-        val vm = BackupViewModel(manager)
+        val vm = BackupViewModel(manager, dispatcher)
         vm.confirmImport(setOf(BackupCategory.GENERAL_SETTINGS))
         advanceUntilIdle()
 
@@ -169,7 +240,7 @@ class BackupViewModelTest {
 
         every { AppBackupSerializer.deserializeAuto(byteArrayOf(9, 8, 7)) } returns data
 
-        val vm = BackupViewModel(manager)
+        val vm = BackupViewModel(manager, dispatcher)
         vm.beginImport(context, backupUri())
         advanceUntilIdle()
         assertIs<BackupUiState.PendingImport>(vm.uiState.value)
@@ -184,18 +255,22 @@ class BackupViewModelTest {
 
     @Test
     fun `export failure when output stream missing surfaces unknown error`() = runTest(dispatcher) {
+        val data = sampleBackupData()
+        coEvery { manager.export(BackupCategory.ALL) } returns data
+        every { AppBackupSerializer.serializeEncrypted(data) } returns byteArrayOf(4, 2)
         val resolver = mockk<ContentResolver>()
-        every { resolver.openOutputStream(any()) } returns null
+        every { resolver.openOutputStream(any(), "wt") } returns null
         val context = mockk<Context> {
             every { contentResolver } returns resolver
         }
 
-        val vm = BackupViewModel(manager)
+        val vm = BackupViewModel(manager, dispatcher)
         vm.export(context, backupUri(), BackupCategory.ALL)
         advanceUntilIdle()
 
         val state = assertIs<BackupUiState.Error>(vm.uiState.value)
         assertTrue(state.message.contains("Cannot open output stream"))
+        verify(exactly = 1) { resolver.openOutputStream(any(), "wt") }
     }
 
     @Test
@@ -212,7 +287,7 @@ class BackupViewModelTest {
         coEvery { manager.export(BackupCategory.ALL) } returns data
         every { AppBackupSerializer.serializeEncrypted(data) } returns byteArrayOf(1, 2, 3)
 
-        val vm = BackupViewModel(manager)
+        val vm = BackupViewModel(manager, dispatcher)
         vm.export(context, backupUri(), BackupCategory.ALL)
         advanceUntilIdle()
 
@@ -229,7 +304,7 @@ class BackupViewModelTest {
             every { contentResolver } returns resolver
         }
 
-        val vm = BackupViewModel(manager)
+        val vm = BackupViewModel(manager, dispatcher)
         vm.beginImport(context, backupUri())
         advanceUntilIdle()
 
@@ -241,7 +316,7 @@ class BackupViewModelTest {
     fun `beginImport rejects oversized payload before deserializing`() = runTest(dispatcher) {
         val context = contextWithInputStream(SizedInputStream(BackupViewModel.MAX_IMPORT_BYTES + 1))
 
-        val vm = BackupViewModel(manager)
+        val vm = BackupViewModel(manager, dispatcher)
         vm.beginImport(context, backupUri())
         advanceUntilIdle()
 
@@ -258,7 +333,7 @@ class BackupViewModelTest {
         every { AppBackupSerializer.deserializeAuto(byteArrayOf(9, 8, 7)) } returns data
         coEvery { manager.import(data, any()) } throws IllegalStateException("import boom")
 
-        val vm = BackupViewModel(manager)
+        val vm = BackupViewModel(manager, dispatcher)
         vm.beginImport(context, backupUri())
         advanceUntilIdle()
 
@@ -283,7 +358,7 @@ class BackupViewModelTest {
 
         coEvery { manager.export(any()) } throws IllegalStateException("boom")
 
-        val vm = BackupViewModel(manager)
+        val vm = BackupViewModel(manager, dispatcher)
         vm.export(context, uri, BackupCategory.ALL)
         advanceUntilIdle()
         assertIs<BackupUiState.Error>(vm.uiState.value)
@@ -294,7 +369,7 @@ class BackupViewModelTest {
 
     private fun contextWithOutput(output: java.io.OutputStream): Context {
         val resolver = mockk<ContentResolver>()
-        every { resolver.openOutputStream(any()) } returns output
+        every { resolver.openOutputStream(any(), "wt") } returns output
         return mockk {
             every { contentResolver } returns resolver
         }

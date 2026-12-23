@@ -59,6 +59,7 @@
     <string name="singbox_group_name_auto_hint">Ozero-N (auto)</string>
     <string name="singbox_manual_links_name_hint">Nombre del grupo (opcional)</string>
     <string name="singbox_manual_links_error_empty">Pegue al menos un enlace</string>
+    <string name="singbox_manual_links_error_storage">No se pudieron guardar los perfiles. Los enlaces se conservan. Comprueba el espacio disponible y vuelve a intentarlo.</string>
     <string name="singbox_manual_links_error_parse">No se encontraron enlaces válidos</string>
     <string name="singbox_manual_links_error_unsupported">No se encontraron perfiles compatibles</string>
     <string name="singbox_probe_timeout_label">Tiempo de espera, seg</string>
@@ -70,4 +71,7 @@
     <string name="singbox_insecure_retry_title">Certificado no válido</string>
     <string name="singbox_insecure_retry_message">No se pudo verificar el certificado del servidor. ¿Descargar esta suscripción sin verificarlo solo esta vez?</string>
     <string name="singbox_insecure_retry_confirm">Descargar de todos modos</string>
+    <string name="singbox_file_import_failed">No se pudo importar el archivo. Tus perfiles no han cambiado.</string>
+    <string name="singbox_file_import_too_large">El archivo supera los 2 MiB. Selecciona uno más pequeño.</string>
+    <string name="backup_singbox_replace_warning">Se reemplazarán los grupos, servidores y la cadena de sing-box. No se restauran excepciones de certificados.</string>
 </resources>

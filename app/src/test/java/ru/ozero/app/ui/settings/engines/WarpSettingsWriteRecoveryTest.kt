@@ -160,15 +160,15 @@ class WarpSettingsWriteRecoveryTest {
         assertEquals("unreadable", state.errorMessage)
         every { importer.import(any()) } returns Result.success(ImportedWarpConfig(config, "ini"))
         coEvery { store.addSlot("local", config, "ini", any()) } throws IOException()
-        model.onImportFile("copy".byteInputStream(), "local")
+        model.onImportFile({ "copy".byteInputStream() }, "local")
         val failed = model.uiState.first { it.errorMessage == "import failed" }
         assertEquals(0, failed.importSuccessCount)
         coVerify(exactly = 0) { store.setActive(any()) }
         coEvery { store.addSlot("local", config, "ini", any()) } throws IOException("full")
-        model.onImportFile("copy".byteInputStream(), "local")
+        model.onImportFile({ "copy".byteInputStream() }, "local")
         assertEquals(0, model.uiState.first { it.errorMessage == "full" }.importSuccessCount)
         coEvery { store.addSlot("local", config, "ini", any()) } returns "saved"
-        model.onImportFile("copy".byteInputStream(), "local")
+        model.onImportFile({ "copy".byteInputStream() }, "local")
         assertNull(model.uiState.first { it.importSuccessCount == 1 }.errorMessage)
         coVerify(exactly = 1) { store.setActive("saved") }
     }

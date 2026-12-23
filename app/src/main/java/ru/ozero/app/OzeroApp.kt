@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import ru.ozero.app.di.bundledSingboxGroups
 import ru.ozero.app.data.CrashLogStore
 import ru.ozero.app.logging.AppLogger
 import ru.ozero.app.logging.BootDiagnostics
@@ -98,20 +99,10 @@ class OzeroApp : Application(), Configuration.Provider {
         runCatching { runtimeConfigRestartCoordinator.start(appScope) }
             .onFailure { BootFileLogger.warn(TAG, "runtimeConfigRestartCoordinator.start failed", it) }
         appScope.launch {
-            runCatching { groupSeeder.seedPresets(loadPresetGroups()) }
+            runCatching { groupSeeder.seedPresets(bundledSingboxGroups(this@OzeroApp)) }
                 .onFailure { BootFileLogger.warn(TAG, "groupSeeder.seedPresets failed", it) }
             runCatching { SubscriptionUpdateWorker.schedule(WorkManager.getInstance(this@OzeroApp)) }
                 .onFailure { BootFileLogger.warn(TAG, "SubscriptionUpdateWorker.schedule failed", it) }
-        }
-    }
-
-    private fun loadPresetGroups(): List<GroupSeeder.PresetGroup> {
-        val json = assets.open("singbox/preset_groups.json").bufferedReader().readText()
-        val obj = org.json.JSONObject(json)
-        val arr = obj.getJSONArray("groups")
-        return (0 until arr.length()).map { i ->
-            val g = arr.getJSONObject(i)
-            GroupSeeder.PresetGroup(name = g.getString("name"), url = g.getString("url"))
         }
     }
 

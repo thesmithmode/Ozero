@@ -72,7 +72,7 @@ class BackupViewModelTransitionMatrixTest {
             every { AppBackupSerializer.serializeEncrypted(payload) } returns case.bytes
         }
 
-        val vm = BackupViewModel(manager)
+        val vm = BackupViewModel(manager, dispatcher)
         vm.export(context, uri(), case.categories)
         advanceUntilIdle()
 
@@ -103,7 +103,7 @@ class BackupViewModelTransitionMatrixTest {
             every { AppBackupSerializer.deserializeAuto(any()) } returns case.parseResult
         }
 
-        val vm = BackupViewModel(manager)
+        val vm = BackupViewModel(manager, dispatcher)
         vm.beginImport(context, uri())
         advanceUntilIdle()
 
@@ -134,7 +134,7 @@ class BackupViewModelTransitionMatrixTest {
             case.failure?.let { throw it }
             Unit
         }
-        val vm = BackupViewModel(manager)
+        val vm = BackupViewModel(manager, dispatcher)
         vm.beginImport(contextWithInput(ByteArrayInputStream(payloadBytes)), uri())
         advanceUntilIdle()
         assertIs<BackupUiState.PendingImport>(vm.uiState.value)
@@ -159,7 +159,7 @@ class BackupViewModelTransitionMatrixTest {
         val payloadBytes = byteArrayOf(7)
         val payload = backupData()
         every { AppBackupSerializer.deserializeAuto(payloadBytes) } returns payload
-        val vm = BackupViewModel(manager)
+        val vm = BackupViewModel(manager, dispatcher)
         if (case.hasPending) {
             vm.beginImport(contextWithInput(ByteArrayInputStream(payloadBytes)), uri())
             advanceUntilIdle()
@@ -359,7 +359,7 @@ class BackupViewModelTransitionMatrixTest {
 
     private fun contextWithOutput(output: OutputStream): Context {
         val resolver = mockk<ContentResolver>()
-        every { resolver.openOutputStream(any()) } returns if (output === MissingOutputStream) null else output
+        every { resolver.openOutputStream(any(), "wt") } returns if (output === MissingOutputStream) null else output
         return mockk { every { contentResolver } returns resolver }
     }
 

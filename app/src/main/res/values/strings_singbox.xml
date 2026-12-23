@@ -11,6 +11,7 @@
     <string name="singbox_group_name_auto_hint">Ozero-N (авто)</string>
     <string name="singbox_manual_links_name_hint">Имя группы (необязательно)</string>
     <string name="singbox_manual_links_error_empty">Вставьте хотя бы одну ссылку</string>
+    <string name="singbox_manual_links_error_storage">Не удалось сохранить профили. Ссылки остались в поле ввода. Проверьте свободное место и попробуйте ещё раз.</string>
     <string name="singbox_manual_links_error_parse">Не найдено валидных ссылок</string>
     <string name="singbox_manual_links_error_unsupported">Поддерживаемые профили не найдены</string>
     <string name="singbox_group_refresh">Обновить</string>
@@ -70,4 +71,7 @@
     <string name="singbox_insecure_retry_title">Недействительный сертификат</string>
     <string name="singbox_insecure_retry_message">Сертификат сервера не прошёл проверку. Загрузить подписку без проверки сертификата только сейчас?</string>
     <string name="singbox_insecure_retry_confirm">Загрузить всё равно</string>
+    <string name="singbox_file_import_failed">Не удалось импортировать файл. Ваши профили не изменены.</string>
+    <string name="singbox_file_import_too_large">Файл больше 2 МиБ. Выберите файл меньшего размера.</string>
+    <string name="backup_singbox_replace_warning">Группы, серверы и цепочка sing-box будут заменены. Исключения проверки сертификатов не переносятся.</string>
 </resources>

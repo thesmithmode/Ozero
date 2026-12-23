@@ -1,6 +1,9 @@
 package ru.ozero.app.ui.settings.engines.singbox
 
+import android.content.ContentResolver
+import android.database.sqlite.SQLiteException
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.ManagedActivityResultLauncher
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -47,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,11 +62,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import ru.ozero.app.R
+import ru.ozero.app.util.InputTooLargeException
 import ru.ozero.app.util.readTextBounded
 import ru.ozero.singboxroom.entity.ProxyProfile
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 import ru.ozero.singboxsubscription.SubscriptionRefreshErrorCode
+import java.io.FileNotFoundException
+import java.io.IOException
 import java.text.DateFormat
 import java.util.Date
 
@@ -75,18 +88,46 @@ fun SingboxEngineSettingsScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var importJob by remember { mutableStateOf<Job?>(null) }
+    var fileError by remember { mutableStateOf<Int?>(null) }
 
     val filePickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
-        val text = runCatching {
-            context.contentResolver.openInputStream(uri)?.use {
-                it.readTextBounded(MAX_SINGBOX_IMPORT_BYTES)
+        importJob?.cancel()
+        fileError = null
+        importJob = scope.launch {
+            try {
+                val (text, fileName) = runInterruptible(Dispatchers.IO) {
+                    val resolver = context.contentResolver
+                    val contents = resolver.openInputStream(uri)?.use {
+                        it.readTextBounded(MAX_SINGBOX_IMPORT_BYTES)
+                    } ?: throw FileNotFoundException()
+                    contents to resolver.importDisplayName(uri)
+                }
+                viewModel.onImportFromFile(text, fileName)
+            } catch (_: InputTooLargeException) {
+                if (isActive) fileError = R.string.singbox_file_import_too_large
+            } catch (_: IOException) {
+                if (isActive) fileError = R.string.singbox_file_import_failed
+            } catch (_: SecurityException) {
+                if (isActive) fileError = R.string.singbox_file_import_failed
+            } catch (_: SQLiteException) {
+                if (isActive) fileError = R.string.singbox_file_import_failed
             }
-        }.getOrNull() ?: return@rememberLauncherForActivityResult
-        val fileName = uri.lastPathSegment
-        viewModel.onImportFromFile(text, fileName)
+        }
+    }
+
+    fileError?.let { message ->
+        AlertDialog(
+            onDismissRequest = { fileError = null },
+            text = { Text(stringResource(message)) },
+            confirmButton = {
+                TextButton(onClick = { fileError = null }) { Text(stringResource(android.R.string.ok)) }
+            },
+        )
     }
 
     if (state.showAddGroupDialog) {
@@ -106,9 +147,10 @@ fun SingboxEngineSettingsScreen(
             input = state.manualLinksInput,
             groupName = state.manualLinksGroupName,
             error = state.manualLinksError,
+            saving = state.savingManualLinks,
             onInputChanged = { viewModel.onManualLinksFieldChanged(input = it) },
             onGroupNameChanged = { viewModel.onManualLinksFieldChanged(groupName = it) },
-            onConfirm = viewModel::onConfirmManualLinks,
+            onConfirm = { viewModel.onConfirmManualLinks() },
             onDismiss = { viewModel.onShowAddManualLinksDialog(false) },
         )
     }
@@ -499,7 +541,7 @@ private fun SubscriptionGroupItem(
                         style = MaterialTheme.typography.labelSmall,
                     )
                 }
-                if (group.subscriptionUrl.isNotEmpty()) {
+                if (group.hasRefreshSource) {
                     IconButton(onClick = actions.onRefresh, modifier = Modifier.size(36.dp)) {
                         Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.singbox_group_refresh))
                     }
@@ -831,7 +873,7 @@ private fun SingboxTopBarActions(
     } else {
         IconButton(
             onClick = { viewModel.onRefresh() },
-            enabled = state.groups.isNotEmpty(),
+            enabled = state.groups.any(SubscriptionGroup::hasRefreshSource),
             modifier = Modifier.testTag("singbox_refresh_all_button"),
         ) {
             Icon(
@@ -853,6 +895,7 @@ private fun AddManualLinksDialog(
     input: String,
     groupName: String,
     error: String?,
+    saving: Boolean,
     onInputChanged: (String) -> Unit,
     onGroupNameChanged: (String) -> Unit,
     onConfirm: () -> Unit,
@@ -865,6 +908,7 @@ private fun AddManualLinksDialog(
             Column {
                 OutlinedTextField(
                     value = groupName,
+                    enabled = !saving,
                     onValueChange = onGroupNameChanged,
                     label = { Text(stringResource(R.string.singbox_manual_links_name_hint)) },
                     placeholder = { Text(stringResource(R.string.singbox_group_name_auto_hint)) },
@@ -874,6 +918,7 @@ private fun AddManualLinksDialog(
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = input,
+                    enabled = !saving,
                     onValueChange = onInputChanged,
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = { Text("vless://, vmess://, trojan://, ss://") },
@@ -884,6 +929,7 @@ private fun AddManualLinksDialog(
                                 when (error) {
                                     "empty" -> stringResource(R.string.singbox_manual_links_error_empty)
                                     "unsupported" -> stringResource(R.string.singbox_manual_links_error_unsupported)
+                                    "storage" -> stringResource(R.string.singbox_manual_links_error_storage)
                                     else -> stringResource(R.string.singbox_manual_links_error_parse)
                                 },
                             )
@@ -897,7 +943,7 @@ private fun AddManualLinksDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onConfirm) {
+            TextButton(onClick = onConfirm, enabled = !saving) {
                 Text(stringResource(R.string.singbox_save_button))
             }
         },
@@ -944,5 +990,19 @@ private fun lerpColor(start: Color, end: Color, fraction: Float): Color = Color(
     blue = start.blue + (end.blue - start.blue) * fraction,
     alpha = start.alpha + (end.alpha - start.alpha) * fraction,
 )
+
+private fun ContentResolver.importDisplayName(uri: Uri): String? {
+    // Document IDs are opaque. A missing metadata column must not discard a readable file.
+    val label = try {
+        query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: RuntimeException) {
+        null
+    }
+    return label?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment?.substringAfterLast('/')
+}
 
 private const val MAX_SINGBOX_IMPORT_BYTES = 2 * 1024 * 1024

@@ -11,6 +11,7 @@
     <string name="singbox_group_name_auto_hint">Ozero-N (auto)</string>
     <string name="singbox_manual_links_name_hint">Group name (optional)</string>
     <string name="singbox_manual_links_error_empty">Paste at least one link</string>
+    <string name="singbox_manual_links_error_storage">Could not save the profiles. Your links are still here; free up space and try again.</string>
     <string name="singbox_manual_links_error_parse">No valid links found</string>
     <string name="singbox_manual_links_error_unsupported">No supported profiles found</string>
     <string name="singbox_group_refresh">Refresh</string>
@@ -70,4 +71,7 @@
     <string name="singbox_insecure_retry_title">Invalid certificate</string>
     <string name="singbox_insecure_retry_message">The server certificate could not be verified. Download this subscription without certificate verification this time only?</string>
     <string name="singbox_insecure_retry_confirm">Download anyway</string>
+    <string name="singbox_file_import_failed">Could not import this file. Your profiles were not changed.</string>
+    <string name="singbox_file_import_too_large">This file is larger than 2 MiB. Choose a smaller file.</string>
+    <string name="backup_singbox_replace_warning">Restoring replaces your sing-box groups, servers and chain. Certificate verification exceptions are not restored.</string>
 </resources>

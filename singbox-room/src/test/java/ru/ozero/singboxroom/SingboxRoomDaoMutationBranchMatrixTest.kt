@@ -3,7 +3,9 @@ package ru.ozero.singboxroom
 import androidx.room.Room
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,6 +20,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import ru.ozero.singboxroom.entity.ProxyChainStep
 import ru.ozero.singboxroom.entity.ProxyProfile
+import ru.ozero.singboxroom.entity.RestoreCommit
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 
 @RunWith(RobolectricTestRunner::class)
@@ -42,6 +45,48 @@ class SingboxRoomDaoMutationBranchMatrixTest {
         assertSharedDao(database::subscriptionGroupDao)
         assertSharedDao(database::proxyProfileDao)
         assertSharedDao(database::proxyChainDao)
+        assertSharedDao(database::restoreCommitDao)
+    }
+
+    @Test
+    fun `restore marker tracks only the latest committed slot and is cleared with the database`() = runBlocking {
+        val commits = database.restoreCommitDao()
+        assertNull(commits.latest())
+
+        commits.record(RestoreCommit(token = "first"))
+        commits.record(RestoreCommit(token = "other", slot = 2))
+        assertEquals("first", commits.latest())
+
+        commits.record(RestoreCommit(token = "second"))
+        assertEquals("second", commits.latest())
+        withContext(Dispatchers.IO) { database.clearAllTables() }
+        assertNull(commits.latest())
+    }
+
+    @Test
+    fun `group reads preserve both values of every boolean setting`() = runBlocking {
+        val groups = database.subscriptionGroupDao()
+        val enabled = SubscriptionGroup(
+            name = "Enabled",
+            isBuiltin = true,
+            autoUpdate = true,
+            updateWhenConnectedOnly = true,
+            allowInsecureTls = true,
+            lastRefreshErrorCode = "timeout",
+        )
+        val disabled = SubscriptionGroup(
+            name = "Disabled",
+            isBuiltin = false,
+            autoUpdate = false,
+            updateWhenConnectedOnly = false,
+            allowInsecureTls = false,
+        )
+        val enabledId = groups.insert(enabled)
+        val disabledId = groups.insert(disabled)
+
+        assertEquals(enabled.copy(id = enabledId), groups.getById(enabledId))
+        assertEquals(disabled.copy(id = disabledId), groups.getById(disabledId))
+        assertEquals(setOf(enabledId, disabledId), groups.getAll().map { it.id }.toSet())
     }
 
     private fun <T> assertSharedDao(create: () -> T) {

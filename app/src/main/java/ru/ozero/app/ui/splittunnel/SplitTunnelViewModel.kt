@@ -100,7 +100,8 @@ class SplitTunnelViewModel @Inject constructor(
     }
 
     fun onRoutingConfigChange(config: RoutingConfig) {
-        if (config == _routingPolicy.value.config) return
+        val current = _routingPolicy.value
+        if (!current.loaded || config == current.config) return
         val json = try {
             if (config == RoutingConfig()) null else RoutingConfigCodec.toJson(config)
         } catch (_: IllegalArgumentException) {
@@ -114,7 +115,12 @@ class SplitTunnelViewModel @Inject constructor(
     }
 
     /** Explicit recovery for an unreadable saved policy. */
-    fun resetRoutingPolicy() = writeRoutingPolicy(null)
+    fun resetRoutingPolicy() {
+        val current = _routingPolicy.value
+        // An unchanged null setting emits no new value. Waiting for that emission would freeze all later edits.
+        if (!current.loaded || current.config == RoutingConfig()) return
+        writeRoutingPolicy(null)
+    }
 
     private fun writeRoutingPolicy(json: String?) {
         if (pendingRoutingWrite != null) return

@@ -1,6 +1,9 @@
 package ru.ozero.commonvpn
 
+import android.net.VpnService
 import org.junit.jupiter.api.Test
+import ru.ozero.enginescore.settings.SettingsModel
+import ru.ozero.enginescore.settings.TrafficMode
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -52,6 +55,64 @@ class OzeroVpnServiceActionDispatcherTest {
         assertEquals(0, nullAction.foregroundCalls)
         assertEquals(0, nullAction.clearStoppingCalls)
         assertEquals(0, nullAction.startCalls)
+    }
+
+    @Test
+    fun `platform always-on starts an idle service once without clearing an explicit stop`() {
+        var pending = false
+        var stopping = false
+        val calls = Calls(
+            idle = true,
+            startPending = { pending },
+            stopPending = { stopping },
+            startAction = { pending = true },
+        )
+        val dispatcher = calls.dispatcher()
+        dispatcher.dispatch(VpnService.SERVICE_INTERFACE, 1)
+        dispatcher.dispatch(VpnService.SERVICE_INTERFACE, 2)
+        assertEquals(1, calls.startCalls)
+        assertEquals(0, calls.clearStoppingCalls)
+
+        dispatcher.dispatch(OzeroVpnService.ACTION_STOP, 3)
+        stopping = true
+        val foregroundBeforeStop = calls.foregroundCalls
+        dispatcher.dispatch(VpnService.SERVICE_INTERFACE, 4)
+        dispatcher.dispatch(null, 5)
+        assertEquals(1, calls.startCalls)
+        assertEquals(2, calls.stopCalls)
+        assertEquals(listOf(5), calls.stopSelfIds)
+        assertEquals(foregroundBeforeStop, calls.foregroundCalls)
+        assertEquals(listOf(1, 2, 3, 4, 5), calls.latestStartIds)
+    }
+
+    @Test
+    fun `platform always-on leaves established sessions alone and refuses missing injection`() {
+        val active = Calls(idle = false)
+        active.dispatcher().dispatch(VpnService.SERVICE_INTERFACE, 1)
+        assertEquals(0, active.startCalls + active.stopCalls + active.restartCalls)
+        assertTrue(active.stopSelfIds.isEmpty())
+        val missing = Calls(injected = false, idle = true)
+        val result = missing.dispatcher().dispatch(VpnService.SERVICE_INTERFACE, 2)
+        assertEquals(OzeroVpnServiceStartResult.NOT_STICKY, result)
+        assertEquals(listOf(2), missing.stopSelfIds)
+        assertEquals(0, missing.startCalls)
+    }
+
+    @Test
+    fun `platform replaces one active or pending proxy session and manual mode survives STOP`() {
+        val saved = SettingsModel(trafficMode = TrafficMode.PROXY)
+        for (pending in listOf(false, true)) {
+            val calls = Calls(idle = pending, startPending = { pending })
+            val dispatcher = calls.dispatcher()
+            assertEquals(TrafficMode.PROXY, calls.platform.select(saved).trafficMode)
+            dispatcher.dispatch(VpnService.SERVICE_INTERFACE, 1)
+            dispatcher.dispatch(VpnService.SERVICE_INTERFACE, 2)
+            assertEquals(1, calls.restartCalls)
+            assertEquals(0, calls.startCalls)
+            assertEquals(TrafficMode.TUN, calls.platform.select(saved).trafficMode)
+            dispatcher.dispatch(OzeroVpnService.ACTION_STOP, 3)
+            assertEquals(TrafficMode.PROXY, calls.platform.select(saved).trafficMode)
+        }
     }
 
     @Test
@@ -271,6 +332,9 @@ class OzeroVpnServiceActionDispatcherTest {
         private val foreground: Boolean = true,
         private val injected: Boolean = true,
         private val idle: Boolean = false,
+        private val startPending: () -> Boolean = { false },
+        val platform: PlatformVpnRequest = PlatformVpnRequest(),
+        private val stopPending: () -> Boolean = { false },
         private val throwOnStart: Boolean = false,
         private val throwOnStop: Boolean = false,
         private val throwOnRestart: Boolean = false,
@@ -307,6 +371,10 @@ class OzeroVpnServiceActionDispatcherTest {
                 foreground
             },
             isTunnelIdle = { idle },
+            isStartPending = startPending,
+            requirePlatformTunnel = platform::requireTunnel,
+            clearPlatformRequest = platform::clear,
+            isTerminalStopPending = stopPending,
             clearStopping = {
                 clearStoppingCalls++
                 if (throwOnClearStopping) {

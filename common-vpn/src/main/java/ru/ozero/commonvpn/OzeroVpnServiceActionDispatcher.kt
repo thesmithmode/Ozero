@@ -1,5 +1,6 @@
 package ru.ozero.commonvpn
 
+import android.net.VpnService
 import ru.ozero.enginescore.PersistentLoggers
 
 internal class OzeroVpnServiceActionDispatcher(
@@ -7,11 +8,15 @@ internal class OzeroVpnServiceActionDispatcher(
     private val isChainOrchestratorReady: () -> Boolean,
     private val enterForeground: () -> Boolean,
     private val isTunnelIdle: () -> Boolean,
+    private val isStartPending: () -> Boolean,
+    private val isTerminalStopPending: () -> Boolean,
     private val clearStopping: () -> Unit,
     private val stopSelf: (Int) -> Unit,
     private val startVpn: () -> Unit,
     private val stopVpn: () -> Unit,
     private val restartVpn: () -> Unit,
+    private val requirePlatformTunnel: () -> Boolean,
+    private val clearPlatformRequest: () -> Unit,
 ) {
     fun dispatch(action: String?, startId: Int): Int {
         return try {
@@ -28,6 +33,7 @@ internal class OzeroVpnServiceActionDispatcher(
                         stopSelf(startId)
                         return OzeroVpnServiceStartResult.NOT_STICKY
                     }
+                    clearPlatformRequest()
                     stopVpn()
                     return OzeroVpnServiceStartResult.STICKY
                 }
@@ -39,6 +45,12 @@ internal class OzeroVpnServiceActionDispatcher(
                 else -> Unit
             }
 
+            if (action == VpnService.SERVICE_INTERFACE && isTerminalStopPending()) {
+                // Transfer this newer startId to the existing shutdown generation. Otherwise
+                // Android ignores its older stopSelf(startId), leaving an idle service behind.
+                stopVpn()
+                return OzeroVpnServiceStartResult.STICKY
+            }
             val foregroundOk = enterForeground()
             if (!foregroundOk) {
                 stopSelf(startId)
@@ -55,6 +67,15 @@ internal class OzeroVpnServiceActionDispatcher(
                         PersistentLoggers.warn(TAG, "runtime config restart ignored because tunnel is idle")
                         stopSelf(startId)
                     } else {
+                        restartVpn()
+                    }
+                }
+                VpnService.SERVICE_INTERFACE -> {
+                    // Android can redeliver its always-on request before establish() returns.
+                    val replaceProxy = requirePlatformTunnel()
+                    if (!isStartPending() && isTunnelIdle()) {
+                        startVpn()
+                    } else if (replaceProxy) {
                         restartVpn()
                     }
                 }

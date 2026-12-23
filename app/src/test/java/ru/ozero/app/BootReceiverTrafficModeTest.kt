@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.preferencesOf
 import androidx.test.core.app.ApplicationProvider
 import dagger.hilt.internal.GeneratedComponentManager
+import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -28,7 +29,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowVpnService
+import ru.ozero.app.di.BackupModule
+import ru.ozero.app.settings.BootReceiverAutoStartGateway
 import ru.ozero.commonvpn.OzeroVpnService
+import ru.ozero.corebackup.AppBackupSerializer
+import ru.ozero.corebackup.BackupCategory
 import ru.ozero.enginescore.settings.SettingsKeys
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -89,6 +94,52 @@ class BootReceiverTrafficModeTest {
             BootReceiver.prefs(app).edit().clear().commit()
             ShadowVpnService.setPrepareResult(null)
             shadowApplication.clearStartedServices()
+        }
+    }
+
+    @Test
+    fun `restoring selected auto start controls the real boot receiver on a clean install`() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val dataStore = FakePreferencesDataStore(null)
+        val manager = BackupModule.provideAppBackupManager(
+            ozeroSettings = dataStore,
+            warpSlotStore = mockk(),
+            urnetworkStore = mockk(),
+            splitRuleDao = mockk(),
+            fptnStore = mockk(),
+            strategyProvider = mockk(),
+            urnetworkDeviceIdentity = mockk(),
+            masqueStore = mockk(),
+            autoStartGateway = BootReceiverAutoStartGateway(app),
+            singboxProvider = mockk(),
+        )
+        BootReceiver.prefs(app).edit().clear().commit()
+        ShadowVpnService.setPrepareResult(null)
+        val receiver = BootReceiver().apply {
+            settingsDataStore = dataStore
+            coroutineDispatcher = StandardTestDispatcher(testScheduler)
+        }
+        suspend fun restore(settings: String, category: BackupCategory = BackupCategory.GENERAL_SETTINGS) {
+            val backup = AppBackupSerializer.deserialize("""{"version":4,"settings":{$settings}}""")
+            manager.import(backup, setOf(category))
+        }
+        val shadowApplication = shadowOf(app)
+        restore("\"autoStart\":true")
+        restore("\"autoStart\":false", BackupCategory.DNS_HOSTS)
+        restore("\"ipv6Enabled\":false")
+        shadowApplication.clearStartedServices()
+        sendBroadcastTo(receiver, app, Intent(Intent.ACTION_BOOT_COMPLETED))
+        advanceUntilIdle()
+        assertEquals(OzeroVpnService.ACTION_START, shadowApplication.getAllStartedServices().single().action)
+
+        for (settings in listOf("\"autoStart\":false", "\"autoStart\":true,\"manualEngine\":\"MASTERDNS\"")) {
+            restore("\"autoStart\":true")
+            restore(settings)
+            assertFalse(BootReceiver.prefs(app).getBoolean("auto_start_on_boot", true))
+            shadowApplication.clearStartedServices()
+            sendBroadcastTo(receiver, app, Intent(Intent.ACTION_BOOT_COMPLETED))
+            advanceUntilIdle()
+            assertTrue(shadowApplication.getAllStartedServices().isEmpty())
         }
     }
 

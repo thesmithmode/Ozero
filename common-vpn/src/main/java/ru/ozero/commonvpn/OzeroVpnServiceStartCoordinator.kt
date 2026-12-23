@@ -1,8 +1,10 @@
 package ru.ozero.commonvpn
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import ru.ozero.enginescore.PersistentLoggers
@@ -12,40 +14,51 @@ import java.util.concurrent.atomic.AtomicReference
 internal class OzeroVpnServiceStartCoordinator(
     private val deps: Dependencies,
 ) {
-    fun start() {
-        if (!deps.starting.compareAndSet(false, true)) return
-        deps.stopSignal.set(false)
-        deps.runtimeConfigRestartCancelled.set(false)
-        PersistentLoggers.info(TAG, "startVpn entry")
-        val externalVpnActive = deps.logActiveExternalVpn()
-        deps.closeStaleTun()
-        deps.onKillswitchReleased()
-        deps.loadTunnelLibrary()
-        PersistentLoggers.debug(TAG, "loadOnce done libraryLoaded=${deps.isTunnelLibraryLoaded()}")
+    private var latestStart: Job? = null
 
-        val job = deps.scope.launch {
-            try {
-                deps.shutdownJobRef.getAndSet(null)?.let { previousShutdown ->
-                    PersistentLoggers.debug(TAG, "startVpn: waiting previous shutdown")
-                    runCatching {
-                        withTimeoutOrNull(deps.shutdownJoinTimeoutMs) { previousShutdown.join() }
-                    }
-                    PersistentLoggers.debug(TAG, "startVpn: previous shutdown finished")
+    @Synchronized
+    fun start() {
+        if (deps.startJobRef.get()?.isCompleted == false) return
+        if (!deps.starting.compareAndSet(false, true) && deps.shutdownJobRef.get()?.isCompleted != false) return
+        PersistentLoggers.info(TAG, "startVpn entry")
+        val job = deps.scope.launch(start = CoroutineStart.LAZY) {
+            val previousShutdown = deps.shutdownJobRef.get()
+            if (previousShutdown != null) {
+                val finished = withTimeoutOrNull(deps.shutdownJoinTimeoutMs) { previousShutdown.join() }
+                if (finished == null) {
+                    // No timeout can transfer resource ownership. Keep waiting cancellably;
+                    // a later STOP can still cancel this request and onDestroy can join the owner.
+                    PersistentLoggers.warn(TAG, "startVpn: previous shutdown is still running")
+                    previousShutdown.join()
                 }
-                if (deps.stopping.get()) {
-                    PersistentLoggers.warn(TAG, "startVpn: stopping still active after shutdown join")
-                    return@launch
-                }
-                if (externalVpnActive) {
-                    delay(deps.externalVpnReleaseDelayMs)
-                }
-                deps.startSequence()
-            } finally {
-                deps.starting.set(false)
-                deps.runtimeConfigRestartInProgress.set(false)
+                if (!deps.shutdownJobRef.compareAndSet(previousShutdown, null)) return@launch
             }
+            ensureActive()
+            if (deps.stopping.get()) return@launch
+            deps.stopSignal.set(false)
+            deps.runtimeConfigRestartCancelled.set(false)
+            val externalVpnActive = deps.logActiveExternalVpn()
+            deps.closeStaleTun()
+            deps.onKillswitchReleased()
+            deps.loadTunnelLibrary()
+            PersistentLoggers.debug(TAG, "loadOnce done libraryLoaded=${deps.isTunnelLibraryLoaded()}")
+            if (externalVpnActive) delay(deps.externalVpnReleaseDelayMs)
+            ensureActive()
+            if (!deps.stopping.get()) deps.startSequence()
         }
+        // Publish ownership before a direct dispatcher can execute/finish or STOP can cancel.
+        latestStart = job
         deps.startJobRef.set(job)
+        job.invokeOnCompletion { releaseStart(job) }
+        job.start()
+    }
+
+    @Synchronized
+    private fun releaseStart(job: Job) {
+        if (latestStart !== job) return
+        latestStart = null
+        deps.starting.set(false)
+        deps.runtimeConfigRestartInProgress.set(false)
     }
 
     data class Dependencies(

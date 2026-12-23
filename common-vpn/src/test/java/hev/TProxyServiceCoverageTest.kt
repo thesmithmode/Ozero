@@ -2,6 +2,8 @@ package hev
 
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import ru.ozero.enginescore.PersistentLogger
+import ru.ozero.enginescore.PersistentLoggers
 import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -70,6 +72,53 @@ class TProxyServiceCoverageTest {
 
         assertFalse(state.loaded)
         assertEquals("UnsatisfiedLinkError", state.error)
+    }
+
+    @Test
+    fun nativeStartupFailuresAreReportedToTheInstalledLoggerWithAnActionableCause() {
+        val oldLogger = PersistentLoggers.instance
+        val failures = mutableListOf<Pair<String, Throwable?>>()
+        val messages = mutableListOf<String>()
+        val logger = object : PersistentLogger {
+            override fun trace(tag: String, msg: String) = Unit
+            override fun debug(tag: String, msg: String) = Unit
+            override fun warn(tag: String, msg: String, t: Throwable?) = Unit
+            override fun info(tag: String, msg: String) {
+                messages.add(msg)
+            }
+            override fun error(tag: String, msg: String, t: Throwable?) {
+                failures.add(msg to t)
+            }
+        }
+        try {
+            PersistentLoggers.instance = logger
+            val errors = listOf(UnsatisfiedLinkError("missing"), SecurityException(), IllegalStateException("bad ABI"))
+            for (failure in errors) {
+                val state = loadWithLibrary { throw failure }
+                assertFalse(state.loaded)
+                val reason = checkNotNull(state.error)
+                assertTrue(reason.isNotEmpty())
+                assertTrue(failures.last().second === failure)
+                assertTrue(failures.last().first.contains(reason))
+            }
+            assertEquals(3, failures.size)
+            assertEquals(3, messages.count { it.startsWith("loadLibrary begin") })
+        } finally {
+            PersistentLoggers.instance = oldLogger
+        }
+    }
+
+    @Test
+    fun vendorDiagnosticsKeepOnlyBasenamesAndStopReadingAfterThirtyMatches() {
+        val rows = sequence {
+            yield("1000-2000 r-xp 0 00:00 0 /private/user/ordinary.so")
+            for (i in 1..30) yield("1000-2000 r-xp 0 00:00 0 /private/user/libGL$i.so")
+            error("diagnostics read beyond their advertised limit")
+        }
+        val summary = TProxyService.vendorMapSummary(rows)
+        assertEquals((1..30).map { "libGL$it.so" }, summary.lines().drop(1))
+        assertFalse(summary.contains("/private"))
+        assertEquals("proc/maps vendor: none", TProxyService.vendorMapSummary(sequenceOf("anonymous")))
     }
 
     private data class LoadState(val loaded: Boolean, val error: String?)

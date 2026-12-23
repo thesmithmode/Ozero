@@ -2,6 +2,7 @@ package ru.ozero.app.ui.settings.engines
 
 import android.content.Intent
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -51,6 +52,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +67,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import ru.ozero.app.R
 import ru.ozero.app.ui.theme.OzeroPalette
 import ru.ozero.enginewarp.AwgPreset
@@ -98,6 +105,8 @@ fun WarpEngineSettingsScreen(
     }
 
     val context = LocalContext.current
+    val pickerScope = rememberCoroutineScope()
+    var nameLookup by remember { mutableStateOf<Job?>(null) }
     var infoDialogVisible by remember { mutableStateOf(false) }
     var importOverlayVisible by remember { mutableStateOf(false) }
     LaunchedEffect(state.importSuccessCount) {
@@ -116,18 +125,26 @@ fun WarpEngineSettingsScreen(
         contract = ActivityResultContracts.GetContent(),
     ) { uri ->
         uri ?: return@rememberLauncherForActivityResult
-        val displayName = context.contentResolver.query(
-            uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null,
-        )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null } ?: "import"
-        if (displayName.endsWith(".yaml", ignoreCase = true) || displayName.endsWith(".yml", ignoreCase = true)) {
-            viewModel.onClashYamlRejected()
-        } else {
-            runCatching { context.contentResolver.openInputStream(uri) }
-                .onSuccess { stream ->
-                    stream ?: return@onSuccess
-                    viewModel.onImportFile(stream, displayName)
+        nameLookup?.cancel()
+        nameLookup = pickerScope.launch {
+            try {
+                val resolver = context.contentResolver
+                val displayName = runInterruptible(Dispatchers.IO) {
+                    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getString(0) else null
+                    }
+                } ?: "import"
+                val suffix = displayName.substringAfterLast('.', "").lowercase()
+                if (suffix == "yaml" || suffix == "yml") {
+                    viewModel.onClashYamlRejected()
+                } else {
+                    viewModel.onImportFile({ resolver.openInputStream(uri) }, displayName)
                 }
-                .onFailure(viewModel::onImportOpenFailed)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                viewModel.onImportOpenFailed(failure)
+            }
         }
     }
     Scaffold(

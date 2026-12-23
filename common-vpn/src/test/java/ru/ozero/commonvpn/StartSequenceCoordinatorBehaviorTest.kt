@@ -145,6 +145,22 @@ class StartSequenceCoordinatorBehaviorTest {
     }
 
     @Test
+    fun `platform always-on with saved proxy uses the real TUN path not a local-only Connected event`() = runTest {
+        val engine = FakeEnginePlugin(EngineId.MASQUE, 2080, capabilities = standaloneProxyCapabilities())
+        val saved = SettingsModel(trafficMode = TrafficMode.PROXY, manualEngine = EngineId.MASQUE)
+        val fixture = startFixture(engine, settings = saved)
+        val fd = fixture.establishedTunFd()
+        every { fixture.tunnelGateway.start(any()) } returns 0
+        assertFalse(fixture.state.platformRequest.requireTunnel())
+        fixture.coordinator.run()
+        assertEquals(TrafficMode.PROXY, saved.trafficMode)
+        assertEquals(fd, fixture.state.tunFdRef.get())
+        verify(exactly = 1) { fixture.tunnelGateway.start(match { it.tunPfd === fd }) }
+        assertIs<TunnelState.Connected>(fixture.tunnelController.state.value)
+        assertEquals(listOf("MASQUE"), fixture.sessionRecorder.startedEngines)
+    }
+
+    @Test
     fun `manual proxy success starts engine, health monitor, stats logger and session`() = runTest {
         val engine = FakeEnginePlugin(
             id = EngineId.SINGBOX,
@@ -978,6 +994,50 @@ class StartSequenceCoordinatorBehaviorTest {
     }
 
     @Test
+    fun `auto readiness timeout retires HEV before retry and holds the blocking fd until replacement`() = runTest {
+        val events = mutableListOf<String>()
+        val masque = FakeEnginePlugin(
+            EngineId.MASQUE, 2213, tunnelCapabilities(),
+            readyResult = EnginePlugin.ReadyResult.Timeout("not ready"),
+            onStop = { events += "chain stopped" },
+        )
+        val warp = FakeEnginePlugin(
+            EngineId.WARP, 2214, tunnelCapabilities(),
+            onStart = { events += "next engine" },
+        )
+        val fixture = startFixture(
+            masque, warp,
+            settings = SettingsModel(
+                trafficMode = TrafficMode.TUN, killswitchEnabled = true,
+                engineAutoPriority = listOf(EngineId.MASQUE, EngineId.WARP), manualEngine = null,
+            ),
+        )
+        val lockdown = mockk<ParcelFileDescriptor>(relaxed = true)
+        val first = mockk<ParcelFileDescriptor>(relaxed = true)
+        val second = mockk<ParcelFileDescriptor>(relaxed = true)
+        val builder = mockk<VpnService.Builder>()
+        every { fixture.tunBuilderHelper.buildTunBuilder(any(), any(), any(), any()) } returns builder
+        every { fixture.tunBuilderHelper.buildTunBuilder(any(), any(), any()) } returns builder
+        every { builder.establish() } returnsMany listOf(lockdown, first, second)
+        every { first.close() } answers { events += "first fd closed" }
+        every { fixture.tunnelGateway.start(any()) } answers {
+            events += "HEV " + firstArg<HevTunnelConfig>().socksPort
+            0
+        }
+        every { fixture.tunnelGateway.stop() } answers { events += "HEV stopped" }
+
+        fixture.coordinator.run()
+
+        assertEquals(
+            listOf("HEV 2213", "chain stopped", "HEV stopped", "next engine", "first fd closed", "HEV 2214"),
+            events,
+        )
+        assertEquals(second, fixture.state.tunFdRef.get())
+        verify(exactly = 0) { second.close() }
+        assertIs<TunnelState.Connected>(fixture.tunnelController.state.value)
+    }
+
+    @Test
     fun `auto TUN reports runtime failure only for last candidate`() = runTest {
         val first = FakeEnginePlugin(
             id = EngineId.BYEDPI,
@@ -1100,6 +1160,7 @@ class StartSequenceCoordinatorBehaviorTest {
         fixture.coordinator.run()
 
         assertEquals(1, engine.stopCalls)
+        verify(exactly = 1) { fixture.tunnelGateway.stop() }
         verify(exactly = 1) {
             fixture.engineWatchdog.handleEngineFailure(
                 EngineId.BYEDPI,

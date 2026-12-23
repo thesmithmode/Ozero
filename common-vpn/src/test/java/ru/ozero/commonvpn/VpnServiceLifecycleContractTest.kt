@@ -69,7 +69,7 @@ class VpnServiceLifecycleContractTest {
         ).readText()
         val performShutdownBody = coordinator.substringAfter("suspend fun performShutdown")
             .substringBefore("    private fun recordSessionEnd")
-        val cancelIdx = performShutdownBody.indexOf("cancelStartBeforeStopPass()")
+        val cancelIdx = performShutdownBody.indexOf("cancelStartBeforeStopPass(interruptedStartup)")
         val stopIdx = performShutdownBody.indexOf("chainOrchestrator.stop()")
         assertTrue(
             cancelIdx > 0 && stopIdx > 0 && cancelIdx < stopIdx,
@@ -77,8 +77,9 @@ class VpnServiceLifecycleContractTest {
                 "может завершиться после единственного stop pass.",
         )
         assertTrue(
-            coordinator.contains("state.startJobRef.getAndSet(null)") &&
-                coordinator.contains("cancelAndJoin"),
+            coordinator.contains("val interruptedStartup = state.startJobRef.getAndSet(null)") &&
+                coordinator.contains("interruptedStartup = interruptedStartup,") &&
+                coordinator.contains("startJob.cancelAndJoin()"),
             "shutdown path должен забирать startJobRef и ждать отмену старта до stop pass.",
         )
     }

@@ -76,6 +76,16 @@ class OzeroVpnService : android.net.VpnService() {
             engineExtras = ::engineExtras,
         )
     }
+    private val startSequenceState by lazy {
+        StartSequenceState(
+            tunFdRef = tunFdRef,
+            tunIfaceNameRef = tunIfaceNameRef,
+            lockdownStartupFdRef = lockdownStartupFdRef,
+            sessionStartMsRef = sessionStartMsRef,
+            sessionIdRef = sessionIdRef,
+            stopping = stopping,
+        )
+    }
     private val startSequence: StartSequenceCoordinator by lazy {
         StartSequenceCoordinator(
             packageName = packageName,
@@ -92,14 +102,7 @@ class OzeroVpnService : android.net.VpnService() {
                 settingsRepository = settingsRepository,
                 sessionStatsRecorder = sessionStatsRecorder,
             ),
-            state = StartSequenceState(
-                tunFdRef = tunFdRef,
-                tunIfaceNameRef = tunIfaceNameRef,
-                lockdownStartupFdRef = lockdownStartupFdRef,
-                sessionStartMsRef = sessionStartMsRef,
-                sessionIdRef = sessionIdRef,
-                stopping = stopping,
-            ),
+            state = startSequenceState,
             killswitchSetter = { killswitchCached = it },
             stopVpnRequest = { stopVpn() },
         )
@@ -159,11 +162,17 @@ class OzeroVpnService : android.net.VpnService() {
             isChainOrchestratorReady = { ::chainOrchestrator.isInitialized },
             enterForeground = { notificationFactory.enterForeground(this) },
             isTunnelIdle = { tunnelController.state.value is TunnelState.Idle },
-            clearStopping = { stopping.set(false) },
+            isStartPending = { starting.get() || runtimeConfigRestartInProgress.get() },
+            isTerminalStopPending = { stopping.get() && !runtimeConfigRestartInProgress.get() },
+            clearStopping = {
+                if (shutdownJobRef.get()?.isCompleted != false) stopping.set(false)
+            },
             stopSelf = { stopSelf(it) },
             startVpn = { startVpn() },
             stopVpn = { stopVpn() },
             restartVpn = { restartVpn() },
+            requirePlatformTunnel = startSequenceState.platformRequest::requireTunnel,
+            clearPlatformRequest = startSequenceState.platformRequest::clear,
         )
     }
     private val startCoordinator: OzeroVpnServiceStartCoordinator by lazy {

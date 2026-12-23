@@ -315,7 +315,7 @@ class SingboxEngineSettingsViewModelCoverageTest {
         advanceUntilIdle()
 
         harness.viewModel.onManualLinksFieldChanged(input = "   ")
-        harness.viewModel.onConfirmManualLinks()
+        harness.viewModel.onConfirmManualLinks()?.join()
         advanceUntilIdle()
 
         assertEquals("empty", harness.viewModel.state.value.manualLinksError)
@@ -335,7 +335,7 @@ class SingboxEngineSettingsViewModelCoverageTest {
         advanceUntilIdle()
 
         harness.viewModel.onManualLinksFieldChanged(input = "not-a-link")
-        harness.viewModel.onConfirmManualLinks()
+        harness.viewModel.onConfirmManualLinks()?.join()
         advanceUntilIdle()
 
         assertEquals("parse", harness.viewModel.state.value.manualLinksError)
@@ -353,7 +353,7 @@ class SingboxEngineSettingsViewModelCoverageTest {
             input = "vless://12345678-1234-1234-1234-123456789abc@host.example.com:443?type=tcp",
             groupName = "   ",
         )
-        harness.viewModel.onConfirmManualLinks()
+        harness.viewModel.onConfirmManualLinks()?.join()
         advanceUntilIdle()
 
         assertEquals(1, harness.insertedGroups.size)
@@ -378,7 +378,7 @@ class SingboxEngineSettingsViewModelCoverageTest {
             input = "${base}first.example:443?type=tcp#East\n${base}second.example:443?type=tcp",
         )
 
-        harness.viewModel.onConfirmManualLinks()
+        harness.viewModel.onConfirmManualLinks()?.join()
         advanceUntilIdle()
 
         assertEquals("Local", harness.insertedGroups.single().name)
@@ -726,7 +726,7 @@ class SingboxEngineSettingsViewModelCoverageTest {
 
         val link = "vless://12345678-1234-1234-1234-123456789abc@host.example.com:443?type=tcp#East"
         harness.viewModel.onManualLinksFieldChanged(input = link)
-        harness.viewModel.onConfirmManualLinks()
+        harness.viewModel.onConfirmManualLinks()?.join()
         advanceUntilIdle()
         assertEquals("Region", harness.insertedGroups.single().name)
         assertEquals("East", harness.profileDao.insertedProfiles.single().name)
@@ -734,14 +734,14 @@ class SingboxEngineSettingsViewModelCoverageTest {
     }
 
     @Test
-    fun `import from file creates group and profiles from valid links`() = runTest {
+    fun `import from file with no usable display name creates a named group with valid profiles`() = runTest {
         val harness = Harness()
         harness.startStateCollection(backgroundScope)
         advanceUntilIdle()
 
         harness.viewModel.onImportFromFile(
             "vless://12345678-1234-1234-1234-123456789abc@host.example.com:443?type=tcp#Imported",
-            null,
+            ".txt",
         )
         advanceUntilIdle()
 
@@ -942,9 +942,12 @@ class SingboxEngineSettingsViewModelCoverageTest {
     }
 
     @Test
-    fun `onRefresh without group refreshes all groups`() = runTest {
+    fun `bulk refresh updates only remote sources and never marks local imports as failed`() = runTest {
+        val local = group(id = 3L, userOrder = 2).copy(subscriptionUrl = "", autoUpdate = false)
+        val node = profile(id = 10L, groupId = local.id, name = "Imported", userOrder = 0)
         val harness = Harness(
-            initialGroups = listOf(group(id = 1L, userOrder = 0), group(id = 2L, userOrder = 1)),
+            initialGroups = listOf(group(id = 1L, userOrder = 0), group(id = 2L, userOrder = 1), local),
+            initialProfiles = listOf(node),
         )
         harness.startStateCollection(backgroundScope)
         advanceUntilIdle()
@@ -954,6 +957,12 @@ class SingboxEngineSettingsViewModelCoverageTest {
 
         coVerify(exactly = 1) { harness.rawUpdater.refresh(match { it.id == 1L }) }
         coVerify(exactly = 1) { harness.rawUpdater.refresh(match { it.id == 2L }) }
+        harness.viewModel.onRefresh(local.id)
+        advanceUntilIdle()
+        coVerify(exactly = 0) { harness.rawUpdater.refresh(match { it.id == local.id }) }
+        assertEquals(local.lastAttemptAt, harness.groupDao.getById(local.id)?.lastAttemptAt)
+        assertEquals(listOf(node.id), harness.profileDao.getByGroupId(local.id).map { it.id })
+        assertFalse(local.id in harness.viewModel.state.value.groupRefreshErrors)
         assertTrue(harness.viewModel.state.value.isRefreshing.isEmpty())
     }
 
@@ -1131,7 +1140,7 @@ class SingboxEngineSettingsViewModelCoverageTest {
         advanceUntilIdle()
 
         harness.viewModel.onManualLinksFieldChanged(input = "broken")
-        harness.viewModel.onConfirmManualLinks()
+        harness.viewModel.onConfirmManualLinks()?.join()
         harness.viewModel.onManualLinksFieldChanged(groupName = "Manual group")
         advanceUntilIdle()
 
@@ -1264,6 +1273,7 @@ class SingboxEngineSettingsViewModelCoverageTest {
         SubscriptionGroup(
             id = id,
             name = "Group $id",
+            subscriptionUrl = "https://example.test/groups/$id",
             userOrder = userOrder,
         )
 
