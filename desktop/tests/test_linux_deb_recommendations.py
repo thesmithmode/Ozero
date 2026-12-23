@@ -241,6 +241,20 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                         operations.read_text(encoding="utf-8").splitlines(),
                     )
 
+                    # dpkg invokes the *installed* postinst on rollback after an interrupted
+                    # upgrade/removal. Test the control scripts that came out of the actual DEB.
+                    for action in ("upgrade", "remove"):
+                        with self.subTest(rollback=action):
+                            operations.write_text("", encoding="utf-8")
+                            fake_xdg.write_text("#!/bin/sh\n[ \"$1\" != uninstall ]\n", encoding="utf-8")
+                            aborted = subprocess.run(["/bin/sh", str(prerm), action], env=environment)
+                            self.assertNotEqual(0, aborted.returncode)
+                            subprocess.run(["/bin/sh", str(postinst), "abort-" + action], check=True, env=environment)
+                            self.assertEqual(["shutdown", "resume"], operations.read_text().splitlines())
+                    operations.write_text("", encoding="utf-8")
+                    subprocess.run(["/bin/sh", str(postinst), "abort-deconfigure"], check=True, env=environment)
+                    self.assertEqual(["resume"], operations.read_text().splitlines())
+
                 self.assertEqual(
                     {
                         "libasound2t64 | libasound2", "libc6", "libexpat1", "libfontconfig1", "libfreetype6",

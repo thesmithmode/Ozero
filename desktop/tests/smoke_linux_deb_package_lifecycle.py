@@ -121,6 +121,21 @@ def main():
         raise RuntimeError("The Debian package must be installed before its lifecycle smoke")
     old_version = package_version(package_file)
 
+    # Run the exact installed postinst entry point dpkg uses when a removal is
+    # unwound. This is a maintainer-script replay, not an actual interruption of dpkg.
+    if package_name != "ozero":
+        raise RuntimeError("Unexpected package name in installed DEB acceptance")
+    subprocess.run([smoke.HELPER, "shutdown"], check=True, timeout=90)
+    try:
+        if not SHUTDOWN_MARKER.exists():
+            raise RuntimeError("Did not enter package maintenance before rollback")
+        subprocess.run(["/var/lib/dpkg/info/ozero.postinst", "abort-remove"], check=True, timeout=90)
+        if SHUTDOWN_MARKER.exists():
+            raise RuntimeError("Installed postinst left new VPN sessions blocked after abort-remove")
+    finally:
+        # Keep later runner checks independent even when this regression is present.
+        subprocess.run([smoke.HELPER, "resume"], check=True, timeout=90)
+
     namespace = "ozero-deb-lifecycle-" + uuid.uuid4().hex[:12]
     subprocess.run([smoke.IP, "netns", "add", namespace], check=True, timeout=10)
     active_brokers = []

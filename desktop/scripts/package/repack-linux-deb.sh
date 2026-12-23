@@ -299,13 +299,17 @@ if not {"postinst", "prerm"}.issubset(patched_scripts):
     )
 
 hooks = {
+    # dpkg unwinds a failed prerm by invoking the old postinst, not just postrm.
+    # resume is idempotent and retains the maintenance lock if cleanup is unsafe.
     "postinst": (
-        'if [ "${1:-}" = "configure" ]; then\n'
-        '  if ! /usr/bin/env -i PATH=/usr/bin:/bin /usr/libexec/ozero/ozero-net-helper resume; then\n'
-        '    printf "%s\\n" "Ozero could not resume VPN sessions after package setup." >&2\n'
-        '    exit 1\n'
-        '  fi\n'
-        'fi\n'
+        'case "${1:-}" in\n'
+        '  configure|abort-upgrade|abort-remove|abort-deconfigure)\n'
+        '    if ! /usr/bin/env -i PATH=/usr/bin:/bin /usr/libexec/ozero/ozero-net-helper resume; then\n'
+        '      printf "%s\\n" "Ozero could not resume VPN sessions after package setup or recovery." >&2\n'
+        '      exit 1\n'
+        '    fi\n'
+        '    ;;\n'
+        'esac\n'
     ),
     "prerm": (
         'if [ "${1:-}" = "remove" ] || [ "${1:-}" = "upgrade" ]; then\n'

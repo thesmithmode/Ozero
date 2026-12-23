@@ -1872,7 +1872,7 @@ jobs:
           test "${#packages[@]}" -eq 1
           package="$PWD/${packages[0]}"
           install_log="$RUNNER_TEMP/ozero-deb-install.log"
-          if sudo apt-get install -y xvfb xauth xdotool "$package" >"$install_log" 2>&1; then
+          if sudo apt-get install -y xvfb xauth xdotool libglib2.0-bin dbus-daemon "$package" >"$install_log" 2>&1; then
             cat "$install_log"
           else
             install_status=$?
@@ -1986,6 +1986,38 @@ jobs:
             echo "::endgroup::"
             exit 1
           ' bash "$launcher"
+      - name: Start the installed application through its desktop menu entry
+        if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
+        shell: bash
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          command -v gio
+          entry=/usr/share/applications/ozero-Ozero.desktop
+          test -f "$entry"
+          profile="$(mktemp -d "${RUNNER_TEMP:?}/ozero-menu-XXXXXX")"
+          # Keep the fresh menu profile separate from the CLI smokes and their migration paths.
+          export XDG_CONFIG_HOME="$profile/config" XDG_STATE_HOME="$profile/state"
+          export JAVA_TOOL_OPTIONS="-Duser.home=$profile"
+          export XDG_CURRENT_DESKTOP=X-Cinnamon
+          timeout --kill-after=5s 60s dbus-run-session -- xvfb-run -a bash -euo pipefail -c '
+            gio launch "$1"
+            for attempt in $(seq 1 45); do
+              while read -r window; do
+                [[ -n "$window" ]] || continue
+                pid="$(xdotool getwindowpid "$window" 2>/dev/null || true)"
+                [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
+                if [[ "$(readlink -f "/proc/$pid/exe" || true)" == "$(readlink -f "$2")" ]]; then
+                  kill -TERM "$pid"
+                  printf "%s\n" "OZERO_DESKTOP_MENU_WINDOW_OK"
+                  exit 0
+                fi
+              done < <(xdotool search --all --onlyvisible --name "^Ozero VPN$" 2>/dev/null || true)
+              sleep 1
+            done
+            echo "::error::Desktop menu entry did not open a visible window owned by the installed Ozero launcher"
+            exit 1
+          ' bash "$entry" "$OZERO_INSTALLED_LAUNCHER"
       - name: Verify installed Debian app connects, routes traffic, and restores the namespace
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 8
