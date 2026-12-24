@@ -570,24 +570,67 @@ def synthetic_account(user, home, expected_gid):
     return account
 
 
+class FixtureAccountCleanupError(RuntimeError):
+    """Fixed cleanup stages, not raw account names, argv or command output."""
+
+
+def retire_fixture_account(user, home, expected_gid, account):
+    deadline = time.monotonic() + 20
+    while True:
+        examined = synthetic_account(user, home, expected_gid)
+        if examined is None or examined.pw_uid != account.pw_uid:
+            raise FixtureAccountCleanupError("ACCOUNT_IDENTITY_CHANGED")
+        try:
+            result = subprocess.run(["userdel", "--remove", user], timeout=15, check=False, capture_output=True)
+        except subprocess.TimeoutExpired:
+            raise FixtureAccountCleanupError("USERDEL_TIMEOUT") from None
+        except OSError:
+            raise FixtureAccountCleanupError("USERDEL_EXEC_FAILED") from None
+        stage("OZERO_POLKIT_USERDEL_EXIT=" + str(result.returncode))
+        remaining = synthetic_account(user, home, expected_gid)
+        if result.returncode == 0:
+            if remaining is not None:
+                raise FixtureAccountCleanupError("USERDEL_ROW_RETAINED")
+            return
+        # shadow-utils userdel exit 8 means the exact user is still in use.
+        # logind termination requests can return before the user manager or
+        # its final process has exited. Never force deletion or ignore failure.
+        if result.returncode != 8 or remaining is None or remaining.pw_uid != account.pw_uid:
+            raise FixtureAccountCleanupError("USERDEL_FAILED")
+        if time.monotonic() >= deadline:
+            raise FixtureAccountCleanupError("USERDEL_BUSY")
+        stage("OZERO_POLKIT_USERDEL_BUSY_RETRY")
+        time.sleep(.25)
+
+
 def cleanup_account(user, service_unit, login_unit, home, expected_gid):
     failures = []
-    if synthetic_account(user, home, expected_gid) is None:
+    account = synthetic_account(user, home, expected_gid)
+    if account is None:
         return
-    for command in (
-        ["systemctl", "stop", service_unit, login_unit],
-        ["loginctl", "terminate-user", user],
-        ["userdel", "--remove", user],
+    for name, command in (
+        ("UNIT_STOP", ["systemctl", "stop", service_unit, login_unit]),
+        ("LOGIN_TERMINATE", ["loginctl", "terminate-user", user]),
     ):
         try:
             # Completed collect units and terminated sessions may be absent.
             result = subprocess.run(command, timeout=15, check=False, capture_output=True)
-            if command[0] == "userdel" and result.returncode != 0:
-                failures.append("userdel")
-        except (OSError, subprocess.TimeoutExpired):
-            failures.append(command[0])
+            stage("OZERO_POLKIT_" + name + "_EXIT=" + str(result.returncode))
+        except subprocess.TimeoutExpired:
+            failures.append(name + "_TIMEOUT")
+        except OSError:
+            failures.append(name + "_EXEC_FAILED")
+    try:
+        retire_fixture_account(user, home, expected_gid, account)
+    except FixtureAccountCleanupError as failure:
+        failures.append(str(failure))
     if failures:
-        raise RuntimeError("Synthetic authentication fixture cleanup failed: " + ", ".join(failures))
+        # Each entry is a fixed local stage identifier; all cleanup attempts
+        # above were made even if an earlier unit-retirement call failed.
+        for failure in failures:
+            stage("OZERO_POLKIT_ACCOUNT_CLEANUP_" + failure)
+        raise FixtureAccountCleanupError("ACCOUNT_CLEANUP_FAILED")
+    stage("OZERO_POLKIT_FIXTURE_ACCOUNT_RETIRED")
 
 
 def installed_fixture(launcher, menu_script):
@@ -750,6 +793,8 @@ if __name__ == "__main__":
             stage("OZERO_POLKIT_FIXTURE_TIMEOUT")
         elif isinstance(failure, subprocess.CalledProcessError):
             stage("OZERO_POLKIT_SUBPROCESS_EXIT=" + str(failure.returncode))
+        elif isinstance(failure, FixtureAccountCleanupError):
+            stage("OZERO_POLKIT_ERROR_ACCOUNT_CLEANUP_FAILED")
         elif isinstance(failure, RuntimeError):
             known_failures = {
                 "Synthetic PAM session is not an actual active local seat": "SEAT_MISMATCH",

@@ -29,6 +29,124 @@ native = SimpleNamespace(**runpy.run_path(str(native_path)))
 lab, require, RUN = policy.lab, policy.require, policy.RUN
 PEER, CLIENT, DESTINATION = "192.0.2.130", "192.0.2.129", "203.0.113.10"
 PORT, HTTP_PORT, SNI = 4430, 18080, "example.test"
+# Pinned upstream server assigns a peer-side NAT address per logical session.
+# It rewrites the client TUN source before writing into fptn0; the client
+# lease address 10.0.0.1 is not the address seen by the server's HTTP/DNS peers.
+SERVER_TUN_ADDRESS = ipaddress.IPv4Interface("172.20.0.1/16")
+INGRESS_TABLE = "ozero_fptn_marker_ingress"
+INGRESS_COUNTERS = ("physical_http", "tunnel_http", "tunnel_dns", "unexpected_http", "unexpected_dns")
+
+
+def is_server_session_address(address):
+    network = SERVER_TUN_ADDRESS.network
+    return address in network and address not in {
+        network.network_address, network.broadcast_address, SERVER_TUN_ADDRESS.ip,
+    }
+
+
+def marker_source(source):
+    address = ipaddress.IPv4Address(source)
+    if str(address) == CLIENT:
+        return "fptn-physical", str(address)
+    require(is_server_session_address(address), "Unexpected isolated FPTN peer source")
+    return "fptn-tunnel", str(address)
+
+
+def verify_marker_transcript(lines):
+    """Require exact HTTP ordering and actual DNS from each protected cycle."""
+    events = []
+    for line in lines:
+        kind, separator, source = line.partition(":")
+        require(separator and kind in {"fptn-physical", "fptn-tunnel", "dns"},
+                "Unexpected isolated FPTN marker record")
+        actual_kind, address = marker_source(source)
+        require(actual_kind == ("fptn-tunnel" if kind == "dns" else kind),
+                "FPTN marker was attributed to the wrong ingress")
+        events.append((kind, address))
+    # The source is a canonical address from the isolated test topology only.
+    # This diagnostic never includes credentials or arbitrary child output.
+    print("OZERO_FPTN_PEER_MARKER_TRANSCRIPT=" + ",".join(kind + ":" + address for kind, address in events),
+          flush=True)
+    expected = ["fptn-physical", "fptn-physical", "fptn-tunnel", "fptn-tunnel", "fptn-physical",
+                "fptn-physical", "fptn-tunnel", "fptn-tunnel", "fptn-physical"]
+    require([kind for kind, _ in events if kind != "dns"] == expected,
+            "FPTN marker source/order did not distinguish tunnel from physical egress")
+    cycle_events = {2: [], 6: []}
+    http_count = 0
+    for kind, address in events:
+        if kind == "dns":
+            # Each cycle begins after two physical controls and ends at the
+            # next physical control. Do not attribute one cycle's DNS to both.
+            cycle = 2 if 2 <= http_count <= 4 else 6 if 6 <= http_count <= 8 else None
+            require(cycle is not None, "DNS marker arrived outside a protected FPTN cycle")
+            cycle_events[cycle].append((kind, address))
+        else:
+            if kind == "fptn-tunnel":
+                cycle_events[2 if http_count < 4 else 6].append((kind, address))
+            http_count += 1
+    for observed in cycle_events.values():
+        require(sum(kind == "fptn-tunnel" for kind, _ in observed) == 2 and
+                any(kind == "dns" for kind, _ in observed) and
+                len({address for _, address in observed}) == 1,
+                "HTTP and DNS did not use the same assigned FPTN session on each connection")
+
+
+def marker_ingress_rules():
+    # Observe the actual kernel ingress in addition to the service's source
+    # address. A spoofed private source on lab1 is not a tunnel observation.
+    network = SERVER_TUN_ADDRESS.network
+    declarations = "\n".join(f"counter {name} {{ }}" for name in INGRESS_COUNTERS)
+    return f"""
+table inet {INGRESS_TABLE} {{
+ {declarations}
+ chain input {{
+  type filter hook input priority -10; policy accept;
+  iifname "lab1" ip saddr {CLIENT} ip daddr {DESTINATION} tcp dport {HTTP_PORT} counter name physical_http return
+  iifname "fptn0" ip saddr {network} ip daddr {DESTINATION} tcp dport {HTTP_PORT} counter name tunnel_http return
+  iifname "fptn0" ip saddr {network} ip daddr {policy.DNS} udp dport 53 counter name tunnel_dns return
+  ip daddr {DESTINATION} tcp dport {HTTP_PORT} counter name unexpected_http
+  ip daddr {policy.DNS} udp dport 53 counter name unexpected_dns
+  ip daddr {policy.DNS} tcp dport 53 counter name unexpected_dns
+ }}
+}}
+"""
+
+
+def verify_marker_ingress_counters(snapshot):
+    counters = {}
+    for item in snapshot["nftables"]:
+        if "counter" not in item:
+            continue
+        counter = item["counter"]
+        name = counter["name"]
+        packets = counter["packets"]
+        require(counter["family"] == "inet" and counter["table"] == INGRESS_TABLE and
+                name in INGRESS_COUNTERS and name not in counters and type(packets) is int and packets >= 0,
+                "Unexpected isolated FPTN ingress counter")
+        counters[name] = packets
+    require(set(counters) == set(INGRESS_COUNTERS), "Missing isolated FPTN ingress counters")
+    print("OZERO_FPTN_PEER_INGRESS_COUNTS=" + json.dumps(counters, sort_keys=True), flush=True)
+    require(counters["physical_http"] >= 5 and counters["tunnel_http"] >= 4 and
+            counters["tunnel_dns"] >= 2 and counters["unexpected_http"] == counters["unexpected_dns"] == 0,
+            "Actual FPTN packet ingress disagreed with the physical/tunnel marker transcript")
+
+
+def install_marker_ingress_observer(namespace):
+    # Upstream starts its listener before opening the TUN. Wait for the
+    # expected exact link/address rather than observing this startup race.
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        result = native.ip(namespace, "-j", "-4", "address", "show", "dev", "fptn0", check=False)
+        if result.returncode == 0:
+            links = json.loads(result.stdout)
+            if (len(links) == 1 and "UP" in links[0]["flags"] and
+                    {(row["local"], row["prefixlen"]) for row in links[0]["addr_info"]} ==
+                    {(str(SERVER_TUN_ADDRESS.ip), SERVER_TUN_ADDRESS.network.prefixlen)}):
+                break
+        time.sleep(.1)
+    else:
+        raise RuntimeError("Pinned FPTN server did not configure the expected peer-side NAT pool")
+    lab.command(*native.inside(namespace, "/usr/sbin/nft", "-f", "-"), data=marker_ingress_rules())
 
 
 def serve_http(listener):
@@ -42,8 +160,8 @@ def serve_http(listener):
                 break
         else:
             raise RuntimeError("Malformed isolated FPTN marker headers")
-        address = str(ipaddress.IPv4Address(source[0]))
-        body = b"fptn-physical" if address == CLIENT else b"fptn-tunnel"
+        kind, address = marker_source(source[0])
+        body = kind.encode("ascii")
         client.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s"
                        % (len(body), body))
         print(body.decode("ascii") + ":" + address, flush=True)
@@ -71,7 +189,9 @@ def serve_markers():
                     reply = policy.policy_dns_answer(packet, resolved)
                     dns.sendto(reply, source)
                     if DESTINATION in resolved:
-                        print("dns:" + str(ipaddress.IPv4Address(source[0])), flush=True)
+                        kind, address = marker_source(source[0])
+                        require(kind == "fptn-tunnel", "Physical FPTN DNS marker was delivered")
+                        print("dns:" + address, flush=True)
 
 
 def start_markers(stack, namespace, user):
@@ -259,8 +379,7 @@ def run_installed(client, launcher, user, runtime_environment):
     require(killed and proofs == 2, "Installed FPTN native ownership or interruption proof is incomplete")
     addresses = [str(ipaddress.IPv4Address(line.split("=", 1)[1])) for line in observed
                  if line.startswith("OZERO_INSTALLED_FPTN_EGRESS_V4=")]
-    require(len(addresses) == 2 and CLIENT not in addresses, "Missing independent FPTN TUN addresses")
-    return addresses
+    require(addresses == ["10.0.0.1", "10.0.0.1"], "Missing independent FPTN TUN addresses")
 
 
 def exercise(uid, launcher, server, passwd):
@@ -284,21 +403,19 @@ def exercise(uid, launcher, server, passwd):
                                  "net.ipv4.ip_unprivileged_port_start=0"))
     with tempfile.TemporaryDirectory(prefix="ozero-fptn-peer-") as directory, ExitStack() as stack:
         upstream = create_peer(stack, peer, Path(directory), server, passwd, user)
+        install_marker_ingress_observer(peer)
         markers = start_markers(stack, peer, user)
         policy.wait_ipv6_ready(client)
         baseline = lab.deb.network_policy_state(client)
-        addresses = run_installed(client, launcher, user, runtime_environment)
+        run_installed(client, launcher, user, runtime_environment)
         require(upstream.poll() is None and markers.poll() is None, "Controlled FPTN peer exited early")
         lab.stop_process(markers)
-        actual = markers.stdout.read().splitlines()
-        physical = "fptn-physical:" + CLIENT
-        expected_http = ([physical, physical] + ["fptn-tunnel:" + addresses[0]] * 2 +
-                         [physical, physical] + ["fptn-tunnel:" + addresses[1]] * 2 + [physical])
-        require([line for line in actual if not line.startswith("dns:")] == expected_http,
-                "FPTN marker source/order did not distinguish tunnel from physical egress")
-        dns_sources = [line.split(":", 1)[1] for line in actual if line.startswith("dns:")]
-        require(len(dns_sources) >= 2 and set(dns_sources) == set(addresses),
-                "The actual DNS resolver was not reached through the FPTN TUN on both connections")
+        verify_marker_transcript(markers.stdout.read().splitlines())
+        snapshot = json.loads(lab.command(*native.inside(
+            peer, "/usr/sbin/nft", "-j", "list", "table", "inet", INGRESS_TABLE)))
+        verify_marker_ingress_counters(snapshot)
+        lab.command(*native.inside(peer, "/usr/sbin/nft", "delete", "table", "inet", INGRESS_TABLE))
+        print("OZERO_INSTALLED_FPTN_PEER_SOURCE_AND_INGRESS_OK", flush=True)
         policy.verify_cleanup(client, calls, state, cycles=2)
         policy.verify_native_workspaces_retired()
         lab.deb.assert_interface_absent(client, "ozero-fptn")

@@ -146,6 +146,53 @@ class PolkitFixtureTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 lab.require_lifecycle_evidence(result, prompts, markers)
 
+    def test_busy_synthetic_account_is_retried_without_forced_deletion(self):
+        account = SimpleNamespace(pw_uid=1234)
+        with patch.object(lab, "synthetic_account", side_effect=[account, account, account, None]), \
+             patch.object(lab.subprocess, "run", side_effect=[
+                 SimpleNamespace(returncode=8), SimpleNamespace(returncode=0),
+             ]) as command, patch.object(lab.time, "sleep") as sleep, patch.object(lab, "stage"):
+            lab.retire_fixture_account("synthetic", lab.Path("/fixture/home"), 1234, account)
+        self.assertEqual([call.args[0] for call in command.call_args_list],
+                         [["userdel", "--remove", "synthetic"]] * 2)
+        sleep.assert_called_once_with(.25)
+
+    def test_userdel_rejects_replaced_identity_and_unconfirmed_removal(self):
+        account = SimpleNamespace(pw_uid=1234)
+        replacement = SimpleNamespace(pw_uid=4321)
+        for sequence, result in (
+            ([replacement], 0), ([account, replacement], 8), ([account, account], 0),
+            ([account, account], 12), ([account, None], 12),
+        ):
+            with self.subTest(sequence=sequence, result=result), \
+                 patch.object(lab, "synthetic_account", side_effect=sequence), \
+                 patch.object(lab.subprocess, "run", return_value=SimpleNamespace(returncode=result)) as command, \
+                 patch.object(lab, "stage"), self.assertRaises(lab.FixtureAccountCleanupError):
+                lab.retire_fixture_account("synthetic", lab.Path("/fixture/home"), 1234, account)
+            self.assertLessEqual(command.call_count, 1)
+
+    def test_persistent_busy_account_does_not_succeed_or_spin(self):
+        account = SimpleNamespace(pw_uid=1234)
+        with patch.object(lab, "synthetic_account", return_value=account), \
+             patch.object(lab.subprocess, "run", return_value=SimpleNamespace(returncode=8)) as command, \
+             patch.object(lab.time, "monotonic", side_effect=[0, 21]), patch.object(lab.time, "sleep") as sleep, \
+             patch.object(lab, "stage"), self.assertRaisesRegex(lab.FixtureAccountCleanupError, "USERDEL_BUSY"):
+            lab.retire_fixture_account("synthetic", lab.Path("/fixture/home"), 1234, account)
+        command.assert_called_once()
+        sleep.assert_not_called()
+
+    def test_final_account_retirement_attempted_after_unit_stop_timeout(self):
+        account = SimpleNamespace(pw_uid=1234)
+        with patch.object(lab, "synthetic_account", return_value=account), \
+             patch.object(lab.subprocess, "run", side_effect=[
+                 lab.subprocess.TimeoutExpired("private", 15), SimpleNamespace(returncode=1),
+             ]), patch.object(lab, "retire_fixture_account") as retire, patch.object(lab, "stage") as stage, \
+             self.assertRaisesRegex(lab.FixtureAccountCleanupError, "ACCOUNT_CLEANUP_FAILED"):
+            lab.cleanup_account("synthetic", "service", "login", lab.Path("/fixture/home"), 1234)
+        retire.assert_called_once_with("synthetic", lab.Path("/fixture/home"), 1234, account)
+        self.assertIn("OZERO_POLKIT_ACCOUNT_CLEANUP_UNIT_STOP_TIMEOUT",
+                      [call.args[0] for call in stage.call_args_list])
+
 
 if __name__ == "__main__":
     unittest.main()
