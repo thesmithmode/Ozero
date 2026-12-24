@@ -207,11 +207,14 @@ internal fun SingboxProfileSettingsScreen(
             enabled = access.canEditSubscriptions,
             canSelectCached = access::canSelectCached,
             canSelectAutomatic = access.canSelectAutomatic,
+            onEditStarted = { scrollState.requestScrollToItem(SUBSCRIPTION_EDITOR_INDEX) },
         )
     }
     SubscriptionDialogs(editor, subscriptionState.subscriptions, access.canEditSubscriptions, subscriptionActions)
 }
 
+// The profile and subscription information items always precede the editor.
+private const val SUBSCRIPTION_EDITOR_INDEX = 2
 internal const val DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG = "desktop-singbox-settings-scroll"
 internal const val DESKTOP_SUBSCRIPTIONS_HEADER_TEST_TAG = "desktop-subscriptions-header"
 internal const val DESKTOP_SUBSCRIPTION_GROUP_TEST_TAG_PREFIX = "desktop-subscription-group-"
@@ -360,14 +363,12 @@ private fun LazyListScope.subscriptionItems(
     enabled: Boolean,
     canSelectCached: (String) -> Boolean,
     canSelectAutomatic: Boolean,
+    onEditStarted: () -> Unit,
 ) {
     val subscriptions = state.subscriptions
     val busyGroupId = state.refreshingSubscriptionId
-    item("subscriptions") {
-        Column(
-            modifier = Modifier.testTag(DESKTOP_SUBSCRIPTIONS_HEADER_TEST_TAG),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+    item("subscription-info") {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Подписки sing-box", style = MaterialTheme.typography.titleMedium)
             Text(
                 "Добавляйте источники VLESS, VMess, Trojan, Shadowsocks, sing-box JSON или Clash YAML.",
@@ -394,6 +395,13 @@ private fun LazyListScope.subscriptionItems(
             if (state.subscriptionStoreAvailable) {
                 ChainRecoveryControls(subscriptions, selection, enabled)
             }
+        }
+    }
+    item("subscriptions") {
+        Column(
+            modifier = Modifier.testTag(DESKTOP_SUBSCRIPTIONS_HEADER_TEST_TAG),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             SubscriptionEditorFields(editor, enabled, state, actions, selection)
             SingboxRestoreDefaults(
                 subscriptions = subscriptions,
@@ -415,7 +423,7 @@ private fun LazyListScope.subscriptionItems(
             ) {
                 HorizontalDivider()
                 SubscriptionDetails(group, enabled, editor, actions)
-                SubscriptionControls(group, editor, enabled, state, actions)
+                SubscriptionControls(group, editor, enabled, state, actions, onEditStarted)
             }
         }
         val chainProfileIds = selection.chainProfileIds
@@ -659,6 +667,7 @@ private fun SubscriptionControls(
     enabled: Boolean,
     state: SingboxSubscriptionState,
     actions: SingboxSubscriptionActions,
+    onEditStarted: () -> Unit,
 ) {
     val subscriptions = state.subscriptions
     val busyGroupId = state.refreshingSubscriptionId
@@ -668,6 +677,7 @@ private fun SubscriptionControls(
                 editor.editingSource = group
                 editor.name = group.name
                 editor.url = group.url
+                onEditStarted()
             },
             enabled = enabled,
             colors = desktopSurfaceTextButtonColors(),

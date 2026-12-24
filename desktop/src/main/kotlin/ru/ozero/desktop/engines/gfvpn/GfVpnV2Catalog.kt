@@ -48,7 +48,14 @@ data class GfVpnV2Settings(
 }
 
 /** Result of refreshing subscriptions and get_config. Failed sources keep their previous nodes. */
-data class GfVpnRefreshResult(val settings: GfVpnV2Settings, val errors: List<String>)
+data class GfVpnRefreshResult(
+    val settings: GfVpnV2Settings,
+    val errors: List<String>,
+    internal val failedSources: Set<String> = emptySet(),
+) {
+    // Source URLs may embed credentials; never include them in diagnostic stringification.
+    override fun toString(): String = "GfVpnRefreshResult(<redacted>, errors=${errors.size})"
+}
 
 /** Merges manual links with cached source nodes and refreshes the configured sources. */
 class GfVpnV2Catalog(
@@ -118,15 +125,16 @@ class GfVpnV2Catalog(
         checkRefreshCancelled()
         val errors = refreshed.mapNotNull(SourceRefresh::error)
         val retryable = configuredGfVpnSources(settings)
+        val failedSources = refreshed.indices.filter { refreshed[it].error != null && sources[it] in retryable }
+            .mapTo(mutableSetOf(), sources::get)
         return GfVpnRefreshResult(
             settings.copy(
                 cachedLinks = refreshed.flatMap(SourceRefresh::links),
                 lastRefreshMs = nowMs,
-                lastRefreshIncomplete = refreshed.indices.any {
-                    refreshed[it].error != null && sources[it] in retryable
-                },
+                lastRefreshIncomplete = failedSources.isNotEmpty(),
             ),
             errors,
+            failedSources,
         )
     }
 

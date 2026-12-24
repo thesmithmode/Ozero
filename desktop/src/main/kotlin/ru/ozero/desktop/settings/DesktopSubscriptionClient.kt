@@ -17,7 +17,6 @@ import okhttp3.Response
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.singboxfmt.AbstractBean
-import ru.ozero.singboxconfig.BeanSupportDecision
 import ru.ozero.singboxconfig.ConfigBuilder
 import ru.ozero.singboxsubscription.parser.Base64BundleParser
 import ru.ozero.singboxsubscription.parser.RawShareLinksParser
@@ -211,8 +210,8 @@ class DesktopSubscriptionClient(
         val candidates = linkedMapOf<String, DesktopSubscriptionProfile>()
         var truncated = false
         for (bean in beans) {
-            if (ConfigBuilder.supportDecision(bean) !is BeanSupportDecision.Supported) continue
-            val profile = toProfileOrNull(group, bean) ?: continue
+            val canonical = ConfigBuilder.supportedCanonicalBean(bean) ?: continue
+            val profile = toProfileOrNull(group, bean, canonical) ?: continue
             val wasCached = remainingCached.remove(profile.id)
             if (profile.id in candidates) continue
             if (candidates.size < MAX_PROFILES_PER_GROUP) {
@@ -227,8 +226,11 @@ class DesktopSubscriptionClient(
         return CandidatePool(candidates.values.toList(), truncated)
     }
 
-    private fun toProfileOrNull(group: DesktopSubscriptionGroup, bean: AbstractBean): DesktopSubscriptionProfile? {
-        val canonical = ConfigBuilder.canonicalBean(bean)
+    private fun toProfileOrNull(
+        group: DesktopSubscriptionGroup,
+        bean: AbstractBean,
+        canonical: ConfigBuilder.CanonicalBean,
+    ): DesktopSubscriptionProfile? {
         val config = ConfigBuilder.buildProfileChainProxyConfigFromCanonical(
             selected = canonical,
             wrappers = emptyList(),

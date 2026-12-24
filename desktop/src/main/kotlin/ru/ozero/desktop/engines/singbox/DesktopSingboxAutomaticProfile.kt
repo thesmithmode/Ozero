@@ -1,5 +1,6 @@
 package ru.ozero.desktop.engines.singbox
 
+import java.security.cert.CertificateFactory
 import java.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
@@ -7,6 +8,7 @@ import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 import ru.ozero.desktop.settings.DESKTOP_SUBSCRIPTION_SOCKS_PORT
 import ru.ozero.singboxconfig.ConfigBuilder
+import ru.ozero.singboxfmt.normalizeSingboxUtlsFingerprint
 
 internal data class DesktopSingboxAutomaticPlan(
     val profile: SingboxDesktopProfile,
@@ -163,6 +165,43 @@ private fun validateAutomaticTls(tls: JSONObject) {
             else -> require(value is String)
         }
     }
+    if (tls.opt("enabled") == true) validateEnabledAutomaticTls(tls)
+}
+
+private fun validateEnabledAutomaticTls(tls: JSONObject) {
+    val utls = tls.optJSONObject("utls")
+    val utlsEnabled = utls?.opt("enabled") == true
+    if (utlsEnabled) {
+        val fingerprint = checkNotNull(utls).optionalString("fingerprint")
+        // Reuse the shared Android/Desktop vocabulary, but do not normalize raw cached JSON.
+        require(fingerprint.isEmpty() || normalizeSingboxUtlsFingerprint(fingerprint) == fingerprint)
+    }
+    val reality = tls.optJSONObject("reality")
+    if (reality?.opt("enabled") == true) {
+        require(utlsEnabled)
+        val key = reality.optionalString("public_key").replace("\r", "").replace("\n", "")
+        // Native Reality uses RawURLEncoding, not the tolerant share-link canonicalizer.
+        require('=' !in key && Base64.getUrlDecoder().decode(key).size == 32)
+        val shortId = reality.optionalString("short_id")
+        // The pinned native client decodes into an eight-byte buffer.
+        require(
+            shortId.length <= 16 &&
+                shortId.length % 2 == 0 &&
+                shortId.all {
+                    it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F'
+                }
+        )
+    }
+    val certificate = tls.optionalString("certificate")
+    if (certificate.isNotEmpty()) {
+        val factory = CertificateFactory.getInstance("X.509")
+        // The native cert pool also accepts at least one valid PEM block in a bundle.
+        require(
+            PEM_CERTIFICATE.findAll(certificate).any { block ->
+                runCatching { factory.generateCertificate(block.value.byteInputStream()) }.isSuccess
+            }
+        )
+    }
 }
 
 private fun validateAutomaticTlsOption(value: Any, fields: Set<String>) {
@@ -211,3 +250,5 @@ private val SHADOWSOCKS_METHODS = setOf(
     "xchacha20-ietf-poly1305", "aes-128-ctr", "aes-192-ctr", "aes-256-ctr",
     "aes-128-cfb", "aes-192-cfb", "aes-256-cfb", "rc4-md5", "chacha20-ietf", "xchacha20",
 )
+
+private val PEM_CERTIFICATE = Regex("-----BEGIN CERTIFICATE-----[A-Za-z0-9+/= \r\n\t]+-----END CERTIFICATE-----")

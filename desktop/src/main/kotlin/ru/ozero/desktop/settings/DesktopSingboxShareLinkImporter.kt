@@ -1,7 +1,6 @@
 package ru.ozero.desktop.settings
 
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
-import ru.ozero.singboxconfig.BeanSupportDecision
 import ru.ozero.singboxconfig.ConfigBuilder
 import ru.ozero.singboxfmt.StandardV2RayBean
 import ru.ozero.singboxsubscription.parser.Base64BundleParser
@@ -54,13 +53,15 @@ internal object DesktopSingboxShareLinkImporter {
             )
         }
 
-        val supportedBeans = beans.filter { ConfigBuilder.supportDecision(it) is BeanSupportDecision.Supported }
+        val supportedBeans = beans.mapNotNull { bean ->
+            ConfigBuilder.supportedCanonicalBean(bean)?.let { bean to it }
+        }
         val skippedUnsupportedCount = beans.size - supportedBeans.size
         val profiles = try {
             supportedBeans.asSequence()
-                .map { bean ->
+                .map { (bean, canonical) ->
                     val config = ConfigBuilder.buildProfileChainProxyConfigFromCanonical(
-                        selected = ConfigBuilder.canonicalBean(bean),
+                        selected = canonical,
                         wrappers = emptyList(),
                         socksPort = DESKTOP_SOCKS_PORT,
                         ipv6Enabled = false,

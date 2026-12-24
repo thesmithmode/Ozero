@@ -147,7 +147,7 @@ fun DesktopGfVpnSettingsScreen(
                 onAutoEnabled = actions.onAutoEnabled,
             )
         }
-        message?.let { item("message") { Text(it, style = MaterialTheme.typography.bodySmall) } }
+        gfVpnStatusItems(message, error)
         gfVpnServerItems(
             selection = GfVpnNodeSelector.canonicalSelection(nodes, settings.selection),
             nodes = nodes,
@@ -203,7 +203,6 @@ fun DesktopGfVpnSettingsScreen(
                 enabled = editingEnabled,
             )
         }
-        error?.let { item("error") { Text(it, color = MaterialTheme.colorScheme.error) } }
         if (unsaved) {
             item("unsaved") {
                 Text(desktopString("desktop_gfvpn_save_before_connect"), style = MaterialTheme.typography.bodySmall)
@@ -228,6 +227,16 @@ fun DesktopGfVpnSettingsScreen(
                 },
                 onRefresh = { actions.onRefresh?.invoke() },
             )
+        }
+    }
+}
+
+private fun LazyListScope.gfVpnStatusItems(message: String?, error: String?) {
+    if (message == null && error == null) return
+    item("messages") {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
     }
 }

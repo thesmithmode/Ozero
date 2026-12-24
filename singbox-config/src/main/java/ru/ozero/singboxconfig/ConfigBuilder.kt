@@ -101,6 +101,15 @@ object ConfigBuilder {
 
     fun canonicalBean(bean: AbstractBean): CanonicalBean = CanonicalBean(bean.canonicalBeanOrThrow())
 
+    /** Admit and copy a wire-format bean once; callers importing a list can skip rejected items. */
+    fun supportedCanonicalBean(bean: AbstractBean): CanonicalBean? =
+        when (val result = BeanCanonicalizer.canonicalizeOrError(bean)) {
+            is CanonicalizationResult.Canonical -> CanonicalBean(result.bean).takeIf {
+                supportDecisionCanonical(it) is BeanSupportDecision.Supported
+            }
+            is CanonicalizationResult.Rejected -> null
+        }
+
     fun buildSingboxConfigFromCanonical(
         bean: CanonicalBean,
         probeSocksPort: Int? = null,
@@ -370,27 +379,19 @@ object ConfigBuilder {
     private fun profileChainOutbounds(
         selected: AbstractBean,
         wrappers: List<AbstractBean>,
-    ): List<String> {
-        val canonicalSelected = selected.canonicalBeanOrThrow()
-        val supportedWrappers = wrappers.map(AbstractBean::canonicalBeanOrThrow)
-        require(isSupportedBean(canonicalSelected)) { "Unsupported selected transport" }
-        require(supportedWrappers.all(::isSupportedBean)) { "Unsupported wrapper transport" }
-        val wrapperOutbounds = supportedWrappers.mapIndexed { index, bean ->
-            val detour = if (index == 0) null else "chain-${index - 1}"
-            beanOutbound(bean, "chain-$index", detour)
-        }
-        val selectedDetour = supportedWrappers.lastIndex.takeIf { it >= 0 }?.let { "chain-$it" }
-        val selectedOutbound = beanOutbound(canonicalSelected, "proxy", selectedDetour)
-        return wrapperOutbounds + selectedOutbound
-    }
+    ): List<String> = profileChainOutboundsCanonical(selected.canonicalBeanOrThrow(), wrappers)
 
     private fun profileChainOutboundsCanonical(
         canonicalSelected: AbstractBean,
         wrappers: List<AbstractBean>,
     ): List<String> {
         val supportedWrappers = wrappers.map(AbstractBean::canonicalBeanOrThrow)
-        require(supportDecisionCanonicalValue(canonicalSelected) is BeanSupportDecision.Supported)
-        require(supportedWrappers.all(::isSupportedBean))
+        require(supportDecisionCanonicalValue(canonicalSelected) is BeanSupportDecision.Supported) {
+            "Unsupported selected transport"
+        }
+        require(supportedWrappers.all { supportDecisionCanonicalValue(it) is BeanSupportDecision.Supported }) {
+            "Unsupported wrapper transport"
+        }
         val wrapperOutbounds = supportedWrappers.mapIndexed { index, bean ->
             beanOutbound(bean, "chain-$index", if (index == 0) null else "chain-${index - 1}")
         }

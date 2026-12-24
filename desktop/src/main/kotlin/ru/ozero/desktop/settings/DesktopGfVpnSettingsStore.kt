@@ -129,7 +129,11 @@ class DesktopGfVpnSettingsStore(file: Path = DesktopPaths.current.gfVpn()) {
         // The persisted UTF-8 JSON can exceed the store cap even when every individual
         // source body was within its limit. Preserve the exact selected node and
         // distribute the available space among configured sources without changing provider order.
-        internal fun boundRefreshedCache(settings: GfVpnV2Settings, selectedLink: String?): GfVpnV2Settings {
+        internal fun boundRefreshedCache(
+            settings: GfVpnV2Settings,
+            selectedLink: String?,
+            failedSources: Set<String>,
+        ): GfVpnV2Settings {
             val links = settings.cachedLinks
             val baseSize = encodeLocal(settings.copy(cachedLinks = emptyList()))
                 .toString().toByteArray(Charsets.UTF_8).size
@@ -148,11 +152,17 @@ class DesktopGfVpnSettingsStore(file: Path = DesktopPaths.current.gfVpn()) {
             }
             val selected = selectedLink?.let { link -> links.indexOfFirst { it.link == link } } ?: -1
             if (selected >= 0 && !admit(selected)) throw IOException("Выбранный сервер gfVPN не помещается в кэш")
-            val queues = links.indices.groupBy { links[it].source }.values.map { ArrayDeque(it) }
-            // Round-robin admission avoids a single large source filling the whole cache.
-            while (remaining > 0 && queues.any { it.isNotEmpty() }) {
-                queues.forEach { queue -> if (queue.isNotEmpty()) admit(queue.removeFirst()) }
+            fun admitBySource(indices: List<Int>) {
+                val queues = indices.groupBy { links[it].source }.values.map { ArrayDeque(it) }
+                while (remaining > 0 && queues.any { it.isNotEmpty() }) {
+                    queues.forEach { queue -> if (queue.isNotEmpty()) admit(queue.removeFirst()) }
+                }
             }
+            // Preserve offline fallback nodes from failed sources before considering
+            // newly fetched ones. Fair admission distributes unavoidable truncation.
+            val (retained, fresh) = links.indices.partition { links[it].source in failedSources }
+            admitBySource(retained)
+            admitBySource(fresh)
             return settings.copy(cachedLinks = links.filterIndexed { index, _ -> index in kept })
         }
 

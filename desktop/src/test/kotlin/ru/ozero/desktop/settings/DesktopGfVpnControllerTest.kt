@@ -131,6 +131,34 @@ class DesktopGfVpnControllerTest {
     }
 
     @Test
+    fun oversizedRefreshKeepsAllPreviousNodesFromFailedSourcesBeforeNewEntries() {
+        val path = dir.resolve("retained-gfvpn.json")
+        val urls = (1..3).map { "https://source$it.example/list" }
+        var failed = false
+        val payload = "p".repeat(2500)
+        val catalogue = GfVpnV2Catalog(
+            GfVpnSubscriptionSource { uri, _ ->
+                if (failed && uri.host != "source3.example") throw IOException("synthetic offline")
+                (1..600).joinToString("\n") { "trojan://pw@n$it.${uri.host}:443?type=ws&path=/$payload#Node$it" }
+            }
+        )
+        val controller = DesktopGfVpnController(
+            store = DesktopGfVpnSettingsStore(path), catalog = catalogue, clock = { 7L },
+        )
+        val original = controller.refresh(GfVpnV2Settings(subscriptionUrls = urls.take(2))).getOrThrow().first
+        assertEquals(1200, original.cachedLinks.size)
+        failed = true
+        val (bounded, errors) = controller.refresh(original.copy(subscriptionUrls = urls)).getOrThrow()
+        assertEquals(original.cachedLinks, bounded.cachedLinks.filter { it.source != "sub:${urls[2]}" })
+        assertTrue(bounded.cachedLinks.any { it.source == "sub:${urls[2]}" })
+        assertTrue(bounded.cachedLinks.size < 1800)
+        assertTrue(bounded.lastRefreshIncomplete)
+        assertEquals(3, errors.size)
+        assertEquals(bounded, controller.load().getOrThrow())
+        assertTrue(Files.size(path) <= 4L * 1024 * 1024)
+    }
+
+    @Test
     fun initialSourceCanStartBeforeCacheAndExposesRefreshWithoutOverwritingStore() {
         val fetched = mutableListOf<String>()
         val controller = controller(onFetch = { fetched += it })

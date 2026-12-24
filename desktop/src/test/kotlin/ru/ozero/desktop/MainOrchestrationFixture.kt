@@ -1,9 +1,15 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -19,6 +25,11 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.api.parallel.ResourceLock
 import org.junit.jupiter.api.parallel.Resources
+import ru.ozero.desktop.settings.DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG
+import ru.ozero.desktop.settings.DESKTOP_SUBSCRIPTION_GROUP_TEST_TAG_PREFIX
+import ru.ozero.desktop.settings.DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX
+import ru.ozero.desktop.settings.DesktopSubscriptionProfile
+import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 
 @OptIn(ExperimentalTestApi::class)
 @ResourceLock(Resources.SYSTEM_PROPERTIES)
@@ -28,6 +39,7 @@ internal abstract class MainOrchestrationFixture {
     lateinit var home: Path
 
     private var originalHome: String? = null
+    private var activeLazyState: LazyListState? = null
 
     @BeforeEach
     fun isolateHome() {
@@ -51,11 +63,14 @@ internal abstract class MainOrchestrationFixture {
     ) {
         fixture.use {
             destination?.let(fixture.navigationState::openHomeDestination)
-            runComposeUiTest {
-                mainClock.autoAdvance = false
-                setContent { fixture.Content() }
-                settle()
-                scenario(fixture)
+            val lazyState = LazyListState()
+            withLazyState(lazyState) {
+                runComposeUiTest {
+                    mainClock.autoAdvance = false
+                    setContent { fixture.Content(singboxSettingsScrollState = lazyState) }
+                    settle()
+                    scenario(fixture)
+                }
             }
         }
     }
@@ -87,6 +102,70 @@ internal abstract class MainOrchestrationFixture {
     protected fun ComposeUiTest.click(node: SemanticsNodeInteraction) {
         node.assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
         settle()
+    }
+
+    protected fun withLazyState(state: LazyListState, scenario: () -> Unit) {
+        check(activeLazyState == null)
+        activeLazyState = state
+        try {
+            scenario()
+        } finally {
+            activeLazyState = null
+        }
+    }
+
+    protected fun ComposeUiTest.scrollLazy(key: String, viewport: String = DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG) {
+        onNodeWithTag(viewport).assertExists()
+        val state = checkNotNull(activeLazyState)
+        // Request actual list layout under the paused app clock rather than querying offscreen semantics.
+        runOnIdle { state.requestScrollToItem(0) }
+        mainClock.advanceTimeBy(100)
+        val count = state.layoutInfo.totalItemsCount
+        repeat(count) { index ->
+            runOnIdle { state.requestScrollToItem(index) }
+            mainClock.advanceTimeBy(100)
+            if (state.layoutInfo.visibleItemsInfo.any { it.key == key }) {
+                val item = state.layoutInfo.visibleItemsInfo.first { it.key == key }
+                runOnIdle { state.requestScrollToItem(item.index) }
+                settle()
+                return
+            }
+        }
+        error("Lazy settings item not found: $key")
+    }
+
+    protected fun ComposeUiTest.locateSingbox(matcher: SemanticsMatcher): SemanticsNodeInteraction {
+        val node = onNode(matcher)
+        if (runCatching { node.assertIsDisplayed() }.isSuccess) return node
+        val state = checkNotNull(activeLazyState)
+        runOnIdle { state.requestScrollToItem(0) }
+        mainClock.advanceTimeBy(100)
+        repeat(100) {
+            if (runCatching { node.assertIsDisplayed() }.isSuccess) return node
+            if (!state.canScrollForward) return@repeat
+            runOnIdle { state.dispatchRawDelta(200f) }
+            mainClock.advanceTimeBy(16)
+        }
+        return node.assertIsDisplayed()
+    }
+
+    protected fun ComposeUiTest.singboxText(text: String) = locateSingbox(hasText(text))
+
+    protected fun ComposeUiTest.groupAction(group: DesktopSubscriptionGroup, text: String): SemanticsNodeInteraction {
+        scrollLazy("subscription:${group.id}")
+        val scope = hasAnyAncestor(hasTestTag(DESKTOP_SUBSCRIPTION_GROUP_TEST_TAG_PREFIX + group.id))
+        return locateSingbox(hasText(text) and scope)
+    }
+
+    protected fun ComposeUiTest.profileAction(
+        group: DesktopSubscriptionGroup,
+        profile: DesktopSubscriptionProfile,
+        text: String,
+    ): SemanticsNodeInteraction {
+        scrollLazy("profile:${group.id}:${profile.id}")
+        val tag = "$DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX${group.id}:${profile.id}-row"
+        val scope = hasAnyAncestor(hasTestTag(tag))
+        return locateSingbox(hasText(text) and scope)
     }
 
     protected fun blockWrites(path: Path, action: () -> Unit) {

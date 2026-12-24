@@ -76,13 +76,15 @@ class DesktopGfVpnController(
         } else {
             GfVpnNodeSelector.filter(catalog.nodes(result.settings), selection).firstOrNull()?.link
         }
-        val bounded = DesktopGfVpnSettingsStore.boundRefreshedCache(result.settings, selectedLink)
+        val bounded = DesktopGfVpnSettingsStore.boundRefreshedCache(result.settings, selectedLink, result.failedSources)
         val dropped = result.settings.cachedLinks.size - bounded.cachedLinks.size
         return if (dropped == 0) {
             result
         } else {
-            GfVpnRefreshResult(
-                bounded, result.errors + "Кэш gfVPN ограничен размером: пропущено серверов — $dropped.",
+            result.copy(
+                settings = bounded,
+                errors =
+                result.errors + "Кэш gfVPN ограничен размером: пропущено серверов — $dropped.",
             )
         }
     }

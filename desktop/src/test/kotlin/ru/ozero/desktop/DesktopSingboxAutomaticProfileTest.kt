@@ -128,6 +128,66 @@ internal class DesktopSingboxAutomaticProfileTest {
     }
 
     @Test
+    fun `cached TLS rejects native initialization failures and retains allowed profiles`() {
+        val group = autoSubscription("healthy.example", "cached.example")
+        val original = group.profiles[1]
+        fun catalog(tls: JSONObject): List<DesktopSubscriptionGroup> {
+            val root = JSONObject(original.profileJson)
+            root.getJSONArray("outbounds").getJSONObject(0).put("tls", tls)
+            return listOf(
+                group.copy(profiles = listOf(group.profiles[0], original.copy(profileJson = root.toString()))),
+            )
+        }
+        fun tls() = JSONObject().put("enabled", true).put("server_name", "cached.example")
+        fun utls(fingerprint: String = "chrome", enabled: Boolean = true) =
+            JSONObject().put("enabled", enabled).put("fingerprint", fingerprint)
+        fun reality(key: String = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", shortId: String = "abcd") =
+            JSONObject().put("enabled", true).put("public_key", key).put("short_id", shortId)
+        val certificate = """
+            -----BEGIN CERTIFICATE-----
+            MIIBmDCCAT+gAwIBAgIUL8pK8MdOxfHNHs2OuJk/jXTdPV4wCgYIKoZIzj0EAwIw
+            IjEgMB4GA1UEAwwXT3plcm8gU3ludGhldGljIEZpeHR1cmUwHhcNMjYxMjI0MDMy
+            ODIwWhcNMjcxMjI0MDMyODIwWjAiMSAwHgYDVQQDDBdPemVybyBTeW50aGV0aWMg
+            Rml4dHVyZTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABApqUN6ToFwo2qDgxYH6
+            r8ydxp9wQ8k+f3yvo/SWAyAz/wrAKE6Ms1JvtAGln+tbqd7VBj9MMQKUtWUNN0sp
+            oo+jUzBRMB0GA1UdDgQWBBRZSphGqi9g0Zt7CP1WNrjvY9ZcgDAfBgNVHSMEGDAW
+            gBRZSphGqi9g0Zt7CP1WNrjvY9ZcgDAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49
+            BAMCA0cAMEQCICwGoDQgDBjalqpFEUYgviAaeLdebfP3IJw/cDo4zNynAiBOMILg
+            q4wIXFXrxCr8yxDmeixPkflPq9Y/mK/AnQw0iQ==
+            -----END CERTIFICATE-----
+        """.trimIndent()
+        val valid = listOf(
+            tls().put("utls", utls("chrome_psk")),
+            tls().put("utls", utls("bogus", enabled = false)),
+            tls().put("utls", utls()).put("reality", reality(shortId = "")),
+            tls().put("certificate", certificate),
+            tls().put("certificate", ""),
+            JSONObject().put("enabled", false).put("reality", reality(key = "bogus")),
+        )
+        val invalid = listOf(
+            tls().put("utls", utls("bogus")),
+            tls().put("reality", reality()),
+            tls().put("utls", utls()).put("reality", reality(key = "bogus")),
+            tls().put("utls", utls()).put("reality", reality(key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")),
+            tls().put("utls", utls()).put("reality", reality(shortId = "bogus")),
+            tls().put("utls", utls()).put("reality", reality(shortId = "ab".repeat(9))),
+            tls().put("certificate", "not-a-certificate"),
+        )
+        for (option in valid) {
+            assertEquals(2, createDesktopSingboxAutomaticPlan(catalog(option), emptyList(), false).candidateCount)
+        }
+        for (option in invalid) {
+            val groups = catalog(option)
+            val plan = createDesktopSingboxAutomaticPlan(groups, emptyList(), false)
+            assertEquals(listOf("healthy.example"), plan.profile.upstreamHosts)
+            assertEquals(1, plan.candidateCount)
+            assertThrows(IllegalArgumentException::class.java) {
+                createDesktopSingboxAutomaticPlan(groups, listOf(original.id), false)
+            }
+        }
+    }
+
+    @Test
     fun `bounded cache changes when data or IP family changes and rejects unapproved outbounds`() {
         val group = autoSubscription("2001:db8::1", *(1..49).map { "node$it.example" }.toTypedArray())
         val cache = DesktopSingboxAutomaticCatalog()

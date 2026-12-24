@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.settings.DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
 @OptIn(ExperimentalTestApi::class)
@@ -64,12 +65,14 @@ internal class MainSessionScreensTest : MainAppContentFixture() {
             onNodeWithText("Proxy failure").assertDoesNotExist()
             runOnIdle { state.proxyConnectionSnapshot = state.proxyConnectionSnapshot.copy(engineId = "gfvpn") }
             settle()
+            scrollLazy("messages", DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG)
             onNodeWithText("Proxy failure").assertExists()
             runOnIdle {
                 state.gfVpnError = "Settings failure"
                 state.gfVpnMessage = "Local notice"
             }
             settle()
+            scrollLazy("messages", DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG)
             onNodeWithText("Proxy failure").assertDoesNotExist()
             onNodeWithText("Settings failure").assertExists()
             onNodeWithText("Local notice").assertExists()

@@ -126,9 +126,12 @@ class GfVpnV2CatalogTest {
         assertEquals("get_config: не удалось загрузить серверы", result.errors[1])
         assertEquals(previous.cachedLinks, result.settings.cachedLinks)
         assertTrue(result.settings.lastRefreshIncomplete)
+        assertEquals(setOf("sub:https://sub.example/a", GfVpnV2Catalog.BACKEND), result.failedSources)
+        assertFalse(result.toString().contains("https://sub.example/a"))
         val recovered = catalog().refresh(result.settings, 2)
         assertFalse(recovered.settings.lastRefreshIncomplete)
         assertTrue(recovered.errors.isEmpty())
+        assertTrue(recovered.failedSources.isEmpty())
         assertEquals(listOf("Sub", "Backend"), catalog().nodes(result.settings).map { it.name })
         assertEquals("FI", catalog().nodes(result.settings).last().country)
     }
