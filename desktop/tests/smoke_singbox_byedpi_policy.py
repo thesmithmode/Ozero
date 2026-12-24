@@ -10,6 +10,7 @@ from contextlib import ExitStack, contextmanager
 import ipaddress
 import json
 import os
+import re
 from pathlib import Path
 import select
 import signal
@@ -415,13 +416,70 @@ def configure_forward_peer():
     Path("/proc/sys/net/ipv6/conf/all/forwarding").write_text("1\n", encoding="ascii")
 
 
-def packet_gate_snapshot(owner):
+def checked_scope_rhs(value, scope_path, scope_inode, scope_root=Path("/sys/fs/cgroup")):
+    expected = str(scope_inode)
+    if (type(value) is int and value == scope_inode) or value == expected:
+        return expected
+    if value == scope_path:
+        path = scope_root / scope_path
+        if path.is_symlink() or path.stat().st_ino != scope_inode:
+            raise RuntimeError("The displayed cgroup path no longer identifies the exact scope")
+        return expected
+    raise RuntimeError("Unexpected cgroup selector identity in the disposable gate")
+
+
+def canonical_scope_snapshot(entries, text, scope_path, scope_inode, scope_root=Path("/sys/fs/cgroup")):
+    # nft 1.0.2 represents this kernel uint64 as a live relative cgroup
+    # path, then a decimal JSON string after the cgroup disappears. Its JSON
+    # socket expression also omits ancestor level, so compare a full text
+    # snapshot as well and retain that exact level. Never drop a rule/handle.
+    selectors = 0
+    for entry in entries:
+        rule = entry.get("rule", {})
+        for expression in rule.get("expr", []):
+            match = expression.get("match", {})
+            left = match.get("left")
+            socket_selector = left.get("socket", {}) if isinstance(left, dict) else {}
+            if socket_selector.get("key") != "cgroupv2":
+                continue
+            canonical = socket_selector in ({"key": "cgroupv2"}, {"key": "cgroupv2", "level": 2})
+            if rule.get("chain") != "output" or match.get("op") != "==" or not canonical:
+                raise RuntimeError("Unexpected cgroup predicate in the disposable gate")
+            match["right"] = checked_scope_rhs(match.get("right"), scope_path, scope_inode, scope_root)
+            selectors += 1
+    if selectors != 2:
+        raise RuntimeError("Expected exactly two immutable socket-cgroup selectors")
+
+    token = re.compile(r'(?<!\S)(socket cgroupv2 level 2(?: ==)? )("[^"\n]*"|[0-9]+)(?=\s|$)')
+
+    def normalize_selector(match):
+        token_value = match.group(2)
+        if token_value.startswith('"'):
+            # A quoted decimal is a PATH, not the raw kernel numeric ID.
+            # JSON 1.0.2 loses this distinction, so the text check must keep it.
+            if token_value != f'"{scope_path}"':
+                raise RuntimeError("Unexpected cgroup path in the textual gate")
+            checked_scope_rhs(scope_path, scope_path, scope_inode, scope_root)
+        elif token_value != str(scope_inode):
+            raise RuntimeError("Unexpected numeric cgroup ID in the textual gate")
+        return match.group(1) + str(scope_inode)
+
+    normalized, count = token.subn(normalize_selector, text)
+    if count != 2:
+        raise RuntimeError("Expected the same exact socket-cgroup level in both rules")
+    return entries, normalized
+
+
+def packet_gate_snapshot(owner, scope=None):
     result = run(["nft", "-j", "list", "table", "inet", ATTEMPT_TABLE])
     entries = [entry for entry in json.loads(result.stdout)["nftables"] if "metainfo" not in entry]
     table = next(entry["table"] for entry in entries if "table" in entry)
     if not any(entry.get("chain", {}).get("name") == owner for entry in entries):
         raise RuntimeError("The test packet gate has lost its exact owner")
-    return table["handle"], entries
+    if scope is None:
+        return table["handle"], entries
+    text = run(["nft", "-a", "list", "table", "inet", ATTEMPT_TABLE]).stdout
+    return table["handle"], *canonical_scope_snapshot(entries, text, *scope)
 
 
 ATTEMPT_SCOPE_MARK = 0x40000000 | 438
@@ -446,7 +504,7 @@ def scoped_bootstrap_rules(prefix, chain, scope_path):
     return result
 
 
-def install_packet_gate(owner, scope_path=None):
+def install_packet_gate(owner, scope_path=None, scope_inode=None):
     lines = [
         f"create table inet {ATTEMPT_TABLE}",
         f"add chain inet {ATTEMPT_TABLE} {owner}",
@@ -467,12 +525,16 @@ def install_packet_gate(owner, scope_path=None):
         )
     subprocess.run(["nft", "-f", "-"], input="\n".join(lines) + "\n", text=True,
                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5, check=True)
-    return packet_gate_snapshot(owner)
+    scope = (scope_path, scope_inode) if scope_path is not None else None
+    return packet_gate_snapshot(owner, scope)
 
 
-def remove_packet_gate(owner, expected):
-    actual = packet_gate_snapshot(owner)
+def remove_packet_gate(owner, expected, scope=None):
+    actual = packet_gate_snapshot(owner, scope)
     if actual != expected:
+        # These are synthetic test rules/handles, never real machine policy.
+        print("TEST_GATE_EXPECTED=" + repr(expected)[:6000], file=sys.stderr)
+        print("TEST_GATE_OBSERVED=" + repr(actual)[:6000], file=sys.stderr)
         raise RuntimeError("Refusing to remove a changed packet gate")
     run(["nft", "delete", "table", "inet", "handle", str(actual[0])])
 
@@ -634,7 +696,8 @@ def run_owned_scope_gate(byedpi, log):
         receipt = child.stdout.readline(512).decode("ascii").strip()
         pid, scope_path, invocation, scope_inode = require_owned_scope(receipt, child.pid, unit)
         pidfd = os.pidfd_open(pid)
-        gate = install_packet_gate(owner, scope_path)
+        scope = (scope_path, scope_inode)
+        gate = install_packet_gate(owner, *scope)
         # Same UID/root, exact endpoint AND port, correct original mark on a
         # socket OUTSIDE the exclusive cgroup. The final tag alone is also denied.
         plain_probe(False, mark=438, port=PORT)
@@ -654,14 +717,17 @@ def run_owned_scope_gate(byedpi, log):
         for address in PEERS:
             verify_tcp(port, address)
             verify_udp(port, address, direct_ciadpi=True)
+        print("OZERO_ATTEMPT_GATE_SCOPED_IPV4_IPV6_TCP_UDP_OK", flush=True)
         signal.pidfd_send_signal(pidfd, signal.SIGKILL)
         if child.wait(timeout=8) != -signal.SIGKILL:
             raise RuntimeError("Expected exact scoped candidate to die by SIGKILL")
+        print("OZERO_ATTEMPT_GATE_SCOPED_CHILD_EXIT_OK", flush=True)
         time.sleep(.2)
         # Losing the scoped native process leaves the independent default
         # deny in place. An unrelated marked socket cannot inherit its permission.
         plain_probe(False, mark=438, port=PORT)
-        remove_packet_gate(owner, gate)
+        print("OZERO_ATTEMPT_GATE_SCOPED_TRAFFIC_AND_EXIT_BLOCK_OK", flush=True)
+        remove_packet_gate(owner, gate, scope)
         gate = None
         plain_probe(True)
         print("OZERO_ATTEMPT_GATE_EXACT_CGROUP_SOCKET_PROVENANCE_OK", flush=True)
@@ -669,7 +735,7 @@ def run_owned_scope_gate(byedpi, log):
         with ExitStack() as cleanup:
             # Never strand a native child or the test's own filter on failure.
             if gate is not None:
-                cleanup.callback(remove_packet_gate, owner, gate)
+                cleanup.callback(remove_packet_gate, owner, gate, scope)
             if child is not None:
                 cleanup.callback(child.stdout.close)
                 if not child.stdin.closed:

@@ -16,6 +16,9 @@ internal interface ByeDpiManagedProcess : ByeDpiProcessOwner {
     val pid: Long
     val linuxHelperLeaseId: String? get() = null
     val exitSignal: CompletableFuture<Int>
+    fun observeExit(action: (Int?, Throwable?) -> Unit) {
+        exitSignal.whenComplete { code, failure -> action(code, failure) }
+    }
     fun isAlive(): Boolean
     fun drainOutputWithoutLogging()
     override fun terminate(timeoutMillis: Long): Boolean

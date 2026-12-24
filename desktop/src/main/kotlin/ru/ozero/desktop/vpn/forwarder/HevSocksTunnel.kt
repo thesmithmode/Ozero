@@ -109,6 +109,14 @@ class HevSocksTunnel private constructor(
         process.observeExit { releaseProxySession() }
     }
 
+    // The Linux handle dispatches pending helper events away from its
+    // response-reader thread; do not bypass that ownership boundary.
+    internal fun observeProcessExit(action: (Int?, Throwable?) -> Unit) {
+        process.observeExit {
+            processExitSignal.whenComplete { code, failure -> action(code, failure) }
+        }
+    }
+
     fun isProcessAlive(): Boolean = process.isAlive()
 
     fun isEngineAlive(): Boolean = proxySession.isAlive()

@@ -118,7 +118,7 @@ class DesktopVpnController internal constructor(
             )
             activeSession = active
             state = State.ACTIVE_UNVERIFIED
-            startedTunnel.processExit.whenComplete { exitCode, exitFailure ->
+            startedTunnel.observeProcessExit { exitCode, exitFailure ->
                 onUnexpectedExit(sessionGeneration, "HEV", exitCode, exitFailure)
             }
             startedTunnel.engineExit?.whenComplete { exitCode, exitFailure ->

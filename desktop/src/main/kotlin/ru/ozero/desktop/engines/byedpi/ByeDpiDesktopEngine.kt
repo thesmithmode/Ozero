@@ -299,7 +299,7 @@ class ByeDpiDesktopEngine private constructor(
     }
 
     private fun watchExit(process: ByeDpiManagedProcess, exitSignal: CompletableFuture<Int>) {
-        process.exitSignal.whenComplete { exitCode, failure ->
+        process.observeExit { exitCode, failure ->
             val shouldSignal = synchronized(this) {
                 if (activeProcess !== process || activeExitSignal !== exitSignal) {
                     false

@@ -12,6 +12,7 @@ import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
+import ru.ozero.desktop.vpn.linux.observeLinuxHelperExit
 
 /** Launches the root-owned marked CIADPI build through the lease-based Linux helper. */
 internal class LinuxByeDpiProcessLauncher(
@@ -188,6 +189,8 @@ private class LinuxManagedByeDpiProcess(
 ) : ByeDpiManagedProcess {
     override val linuxHelperLeaseId: String get() = lease.leaseId
     override val exitSignal = lease.exitSignal
+
+    override fun observeExit(action: (Int?, Throwable?) -> Unit) = observeLinuxHelperExit(lease.exitSignal, action)
 
     override fun isAlive(): Boolean = !exitSignal.isDone && processAlive(pid)
 

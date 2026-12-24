@@ -10,6 +10,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 class ByeDpiDesktopEngineLifecycleTest {
@@ -253,6 +255,32 @@ class ByeDpiDesktopEngineLifecycleTest {
     }
 
     @Test
+    fun `helper reader can acknowledge ByeDPI Stop after exit event`() = withExecutable { executable ->
+        val response = CountDownLatch(1)
+        val process = FakeManagedProcess(
+            terminateResults = listOf(true),
+            asyncObservation = true,
+            beforeTerminate = { signal ->
+                Thread({
+                    signal.complete(17)
+                    response.countDown()
+                }, "synthetic-byedpi-broker-reader").apply { isDaemon = true }.start()
+                check(response.await(1, TimeUnit.SECONDS)) { "The helper response reader was blocked by Stop" }
+            },
+        )
+        val engine = engine(executable, ByeDpiProcessLauncher { _, _, _ -> process })
+        val session = engine.start("{\"socksPort\":0}")
+        try {
+            session.close()
+            assertEquals(ByeDpiDesktopEngine.State.Stopped, engine.state())
+            assertEquals(1, process.terminateCalls)
+            assertEquals(0L, response.count)
+        } finally {
+            engine.stop()
+        }
+    }
+
+    @Test
     fun `unexpected process exit retains helper lease for explicit stop`() = withExecutable { executable ->
         val process = FakeManagedProcess(terminateResults = listOf(true))
         val engine = engine(executable, ByeDpiProcessLauncher { _, _, _ -> process })
@@ -398,6 +426,8 @@ class ByeDpiDesktopEngineLifecycleTest {
         private val signalOnTerminate: Boolean = true,
         private val drainFailure: Throwable? = null,
         private val firstTerminateFailure: Throwable? = null,
+        private val asyncObservation: Boolean = false,
+        private val beforeTerminate: (CompletableFuture<Int>) -> Unit = {},
     ) : ByeDpiManagedProcess {
         override val pid: Long = 42
         override val exitSignal = CompletableFuture<Int>()
@@ -406,6 +436,15 @@ class ByeDpiDesktopEngineLifecycleTest {
             private set
 
         override fun isAlive(): Boolean = alive
+
+        override fun observeExit(action: (Int?, Throwable?) -> Unit) {
+            if (asyncObservation) {
+                exitSignal.whenCompleteAsync { code, failure -> action(code, failure) }
+            } else {
+                super.observeExit(action)
+            }
+        }
+
         override fun drainOutputWithoutLogging() {
             drainFailure?.let { throw it }
         }
@@ -425,6 +464,7 @@ class ByeDpiDesktopEngineLifecycleTest {
             if (terminateCalls == 1) firstTerminateFailure?.let { throw it }
             val stopped = terminateResults.getOrElse(terminateCalls - 1) { false }
             if (stopped) {
+                beforeTerminate(exitSignal)
                 alive = false
                 if (signalOnTerminate) exitSignal.complete(0)
             }
