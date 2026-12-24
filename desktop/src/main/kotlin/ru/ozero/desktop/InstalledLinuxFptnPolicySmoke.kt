@@ -20,7 +20,7 @@ import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
 
 /** Installed FPTN app and helper with the real pinned upstream peer in a private network lab. */
 internal object InstalledLinuxFptnPolicySmoke {
-    private const val PEER = "192.0.2.2"
+    private const val PEER = InstalledLinuxPolicyTunSmoke.FPTN_PEER
     private const val PORT = 4430
     private const val SNI = "example.test"
     private const val DESTINATION = "203.0.113.10"

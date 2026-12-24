@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
+import ru.ozero.desktop.settings.DesktopExecutableWorkspace
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.linux.linuxHelperInstallHint
@@ -280,30 +281,11 @@ class FptnDesktopConnection private constructor(
         bypassLan: Boolean,
         routingMode: RoutingMode,
         policyGroupId: String?,
-    ): FptnRunnerSession {
-        val automatic = candidates.size > 1
-        var lastFailure: FptnRetryableEndpointFailure? = null
-        var retryDeadlineNs: Long? = null
-        for (server in candidates) {
-            checkConnectCancellation()
-            if (retryDeadlineNs?.let { System.nanoTime() - it >= 0 } == true) break
-            try {
-                return runnerStarter?.invoke(token, server, sni, bypassLan, routingMode)
-                    ?: startRunner(token, server, sni, bypassLan, routingMode, policyGroupId, automatic)
-            } catch (failure: FptnRetryableEndpointFailure) {
-                // A helper/route/ownership failure never retries. Even endpoint failures
-                // can continue only when rollback retired every acquired resource.
-                if (!automatic || hasPendingCleanup()) throw failure
-                lastFailure = failure
-                // Do not charge the user's initial Polkit prompt against fallback.
-                if (retryDeadlineNs == null) {
-                    retryDeadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(AUTO_RETRY_BUDGET_SECONDS)
-                }
-            }
+    ): FptnRunnerSession =
+        startFptnCandidates(candidates, ::checkConnectCancellation, ::hasPendingCleanup) { server, automatic ->
+            runnerStarter?.invoke(token, server, sni, bypassLan, routingMode)
+                ?: startRunner(token, server, sni, bypassLan, routingMode, policyGroupId, automatic)
         }
-        checkConnectCancellation()
-        throw checkNotNull(lastFailure)
-    }
 
     private fun publishStartedRunner(active: FptnRunnerSession): Boolean = synchronized(lock) {
         runner = active
@@ -467,9 +449,9 @@ class FptnDesktopConnection private constructor(
     ): FptnRunnerSession {
         // FPTN's native host API accepts only IPv4. Resolve before creating a TUN or process,
         // then pass a numeric endpoint so native startup cannot invoke system DNS pre-route.
-        val serverIpv4 = resolveCandidateIpv4(server.host, automatic)
+        val serverIpv4 = resolveFptnCandidateIpv4(server.host, automatic, resolveServerIpv4)
         checkConnectCancellation()
-        val workspace = Files.createTempDirectory("ozero-fptn-")
+        val workspace = DesktopExecutableWorkspace.create("ozero-fptn-", linux = !isWindows())
         var process: Process? = null
         var routeLease: AutoCloseable? = null
         var tunLease: AutoCloseable? = null
@@ -488,21 +470,10 @@ class FptnDesktopConnection private constructor(
             val child = launchRunnerProcessForTesting?.invoke(workspace) ?: launchRunnerProcess(workspace)
             process = child
             ru.ozero.desktop.settings.DesktopEngineOutputLogger("FPTN").drain(child.errorStream)
-            val request = JSONObject()
-                .put("version", 1)
-                .put("serverHost", serverIpv4)
-                .put("serverPort", server.port)
-                .put("sni", sni)
-                .put("md5Fingerprint", server.md5Fingerprint)
-                .put("username", token.username)
-                .put("password", token.password)
-                .put("interfaceName", "ozero-fptn")
-                .put("mtu", DEFAULT_MTU)
-            child.outputStream.write((request.toString() + "\n").toByteArray(StandardCharsets.UTF_8))
-            child.outputStream.flush()
+            writeFptnStartupRequest(child, token, server, serverIpv4, sni)
             val output = child.inputStream.bufferedReader(StandardCharsets.UTF_8)
             val ready = if (automatic) readEvent(output, child, true) else readEvent(output, child)
-            requireReadyEvent(ready)
+            requireFptnReadyEvent(ready, ::errorForCode)
             val negotiatedPlan = parseRoutePlan(ready, bypassLan = bypassLan)
             checkConnectCancellation()
             routeLease = if (routingMode == RoutingMode.EGRESS_ONLY) {
@@ -546,24 +517,6 @@ class FptnDesktopConnection private constructor(
         }
     }
 
-    private fun resolveCandidateIpv4(host: String, automatic: Boolean): String = try {
-        resolveServerIpv4(host)
-    } catch (failure: RouteConfigurationException) {
-        if (!automatic || failure.pendingCleanup != null) throw failure
-        throw FptnRetryableEndpointFailure("FPTN server could not be reached", failure)
-    }
-
-    private fun requireReadyEvent(event: JSONObject) {
-        if (event.optString("event") == "READY") return
-        val code = event.optInt("code", ERROR_INTERNAL)
-        val message = errorForCode(code)
-        throw if (code == ERROR_AUTH || code == ERROR_RESOLVE) {
-            FptnRetryableEndpointFailure(message)
-        } else {
-            IllegalStateException(message)
-        }
-    }
-
     /**
      * Releases everything a failed [startRunner] acquired. When cleanup itself fails, the still-owned
      * process and leases stay published as [runner] so a later stop can retry their release.
@@ -576,27 +529,9 @@ class FptnDesktopConnection private constructor(
         tunLease: AutoCloseable?,
         workspace: Path,
     ): Nothing {
-        var cleanupFailure: Throwable? = null
-        var remainingRouteLease = routeLease
-        var remainingTunLease = tunLease
-        try {
-            process?.let { stopFptnHostProcess(it) }
-        } catch (error: Throwable) {
-            cleanupFailure = error
-        }
-        if (cleanupFailure == null) {
-            try {
-                remainingRouteLease?.close()
-                remainingRouteLease = null
-                remainingTunLease?.close()
-                remainingTunLease = null
-                pendingTunLease = null
-                deleteTree(workspace)
-            } catch (error: Throwable) {
-                cleanupFailure = error
-            }
-        }
-        if (cleanupFailure == null) throw failure
+        val remaining = retireFailedFptnStart(process, routeLease, tunLease, workspace) {
+            pendingTunLease = null
+        } ?: throw failure
         if (process == null) {
             pendingWorkspace = workspace
         } else {
@@ -604,14 +539,14 @@ class FptnDesktopConnection private constructor(
                 process,
                 process.inputStream.bufferedReader(StandardCharsets.UTF_8),
                 process.outputStream,
-                remainingRouteLease ?: NO_ROUTE_LEASE,
-                remainingTunLease ?: NO_ROUTE_LEASE,
+                remaining.routeLease ?: NO_ROUTE_LEASE,
+                remaining.tunLease ?: NO_ROUTE_LEASE,
                 workspace,
                 null,
             )
             pendingTunLease = null
         }
-        failure.addSuppressed(cleanupFailure)
+        failure.addSuppressed(remaining.failure)
         throw IllegalStateException(CLEANUP_FAILED, failure)
     }
 
@@ -761,6 +696,116 @@ class FptnDesktopConnection private constructor(
         private val FPTN_TUN_SYSFS_PATH = Path.of("/sys/class/net/ozero-fptn")
         private val NO_ROUTE_LEASE = AutoCloseable {}
     }
+}
+
+private fun writeFptnStartupRequest(
+    child: Process,
+    token: FptnDesktopToken,
+    server: FptnDesktopServer,
+    serverIpv4: String,
+    sni: String,
+) {
+    val request = JSONObject()
+        .put("version", 1)
+        .put("serverHost", serverIpv4)
+        .put("serverPort", server.port)
+        .put("sni", sni)
+        .put("md5Fingerprint", server.md5Fingerprint)
+        .put("username", token.username)
+        .put("password", token.password)
+        .put("interfaceName", "ozero-fptn")
+        .put("mtu", DEFAULT_MTU)
+    child.outputStream.write((request.toString() + "\n").toByteArray(StandardCharsets.UTF_8))
+    child.outputStream.flush()
+}
+
+private fun resolveFptnCandidateIpv4(
+    host: String,
+    automatic: Boolean,
+    resolveServerIpv4: (String) -> String,
+): String = try {
+    resolveServerIpv4(host)
+} catch (failure: RouteConfigurationException) {
+    if (!automatic || failure.pendingCleanup != null) throw failure
+    throw FptnRetryableEndpointFailure("FPTN server could not be reached", failure)
+}
+
+private fun requireFptnReadyEvent(event: JSONObject, errorForCode: (Int) -> String) {
+    if (event.optString("event") == "READY") return
+    val code = event.optInt("code", ERROR_INTERNAL)
+    val message = errorForCode(code)
+    throw if (code == ERROR_AUTH || code == ERROR_RESOLVE) {
+        FptnRetryableEndpointFailure(message)
+    } else {
+        IllegalStateException(message)
+    }
+}
+
+private data class FailedFptnRetirement(
+    val failure: Throwable,
+    val routeLease: AutoCloseable?,
+    val tunLease: AutoCloseable?,
+)
+
+/** Retire the exact child before routes and TUN; report only still-owned resources on failure. */
+private fun retireFailedFptnStart(
+    process: Process?,
+    routeLease: AutoCloseable?,
+    tunLease: AutoCloseable?,
+    workspace: Path,
+    tunReleased: () -> Unit,
+): FailedFptnRetirement? {
+    var cleanupFailure: Throwable? = null
+    var remainingRouteLease = routeLease
+    var remainingTunLease = tunLease
+    try {
+        process?.let { stopFptnHostProcess(it) }
+    } catch (error: Throwable) {
+        cleanupFailure = error
+    }
+    if (cleanupFailure == null) {
+        try {
+            remainingRouteLease?.close()
+            remainingRouteLease = null
+            remainingTunLease?.close()
+            remainingTunLease = null
+            tunReleased()
+            deleteTree(workspace)
+        } catch (error: Throwable) {
+            cleanupFailure = error
+        }
+    }
+    return cleanupFailure?.let { FailedFptnRetirement(it, remainingRouteLease, remainingTunLease) }
+}
+
+/** Sequential fallback owns each candidate until its cleanup is complete. */
+private fun startFptnCandidates(
+    candidates: List<FptnDesktopServer>,
+    checkConnectCancellation: () -> Unit,
+    hasPendingCleanup: () -> Boolean,
+    start: (FptnDesktopServer, Boolean) -> FptnRunnerSession,
+): FptnRunnerSession {
+    val automatic = candidates.size > 1
+    var lastFailure: FptnRetryableEndpointFailure? = null
+    var retryDeadlineNs: Long? = null
+    for (server in candidates) {
+        checkConnectCancellation()
+        if (retryDeadlineNs?.let { System.nanoTime() - it >= 0 } == true) break
+        try {
+            return start(server, automatic)
+        } catch (failure: FptnRetryableEndpointFailure) {
+            // A helper/route/ownership failure never retries. Even endpoint failures
+            // can continue only when rollback retired every acquired resource.
+            if (!automatic || hasPendingCleanup()) throw failure
+            lastFailure = failure
+            // Do not charge the user's initial Polkit prompt against fallback.
+            if (retryDeadlineNs == null) {
+                retryDeadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(AUTO_RETRY_BUDGET_SECONDS)
+            }
+        }
+    }
+    checkConnectCancellation()
+    throw checkNotNull(lastFailure)
 }
 
 private fun DesktopVpnController.State.isActive(): Boolean =

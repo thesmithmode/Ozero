@@ -27,6 +27,7 @@ import ru.ozero.shared.routingui.RoutingPresets
 /** Only for the private two-namespace Debian package lab. Never runs as part of normal connection startup. */
 internal object InstalledLinuxPolicyTunSmoke {
     private const val PEER = "192.0.2.2"
+    internal const val FPTN_PEER = "192.0.2.130"
     private const val PEER_PORT = 1081
     private const val IPV4 = "203.0.113.7"
     private const val IPV6 = "2001:db8::7"
@@ -59,13 +60,15 @@ internal object InstalledLinuxPolicyTunSmoke {
             "The policy smoke is outside its isolated client network namespace"
         }
         requireLabResolver(files.resolverLines)
+        val fptn = System.getenv("OZERO_INSTALLED_POLICY_FPTN") == "1"
         requireLabNetwork(
             dependencies,
             physicalDefault = System.getenv("OZERO_INSTALLED_POLICY_GROUPS") == "1" ||
                 System.getenv("OZERO_INSTALLED_POLICY_GFVPN_SECONDARY") == "1" ||
-                System.getenv("OZERO_INSTALLED_POLICY_FPTN") == "1",
+                fptn,
             groupedTgwss = System.getenv("OZERO_INSTALLED_POLICY_TGWSS_SECONDARY") == "1" &&
                 System.getenv("OZERO_INSTALLED_POLICY_TGWSS_GROUPED") == "1",
+            fptn = fptn,
         )
     }
 
@@ -80,18 +83,25 @@ internal object InstalledLinuxPolicyTunSmoke {
         dependencies: RunDependencies,
         physicalDefault: Boolean = false,
         groupedTgwss: Boolean = false,
+        fptn: Boolean = false,
     ) {
         check(!groupedTgwss || !physicalDefault) { "Grouped TGWSS lab cannot own a physical default route" }
+        check(!fptn || physicalDefault && !groupedTgwss) { "FPTN lab requires its isolated physical peer" }
         validateLinks(dependencies.output("-o", "link", "show"))
-        val expected = if (groupedTgwss) "192.0.2.129/24" else "192.0.2.1/30"
+        val expected = when {
+            fptn -> "192.0.2.129/30"
+            groupedTgwss -> "192.0.2.129/24"
+            else -> "192.0.2.1/30"
+        }
+        val peer = if (fptn) FPTN_PEER else PEER
         val addresses = Regex("\\binet\\s+(\\S+)").findAll(
             dependencies.output("-4", "-o", "addr", "show", "dev", "lab0"),
         ).map { it.groupValues[1] }.toList()
         check(addresses == listOf(expected)) { "Unexpected policy lab client address" }
-        requireRoute(dependencies, PEER, "lab0")
+        requireRoute(dependencies, peer, "lab0")
         val default = dependencies.output("-4", "route", "show", "default")
         if (physicalDefault) {
-            check(default.trim() == "default via 192.0.2.2 dev lab0") { "Unexpected policy lab default route" }
+            check(default.trim() == "default via $peer dev lab0") { "Unexpected policy lab default route" }
             for (destination in listOf(IPV4, DNS)) requireRoute(dependencies, destination, "lab0")
         } else {
             check(default.isBlank()) { "Unexpected policy lab default route" }

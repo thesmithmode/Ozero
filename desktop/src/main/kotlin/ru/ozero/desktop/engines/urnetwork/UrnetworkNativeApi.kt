@@ -12,6 +12,7 @@ import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermission
 import java.util.EnumSet
 import java.util.Locale
+import ru.ozero.desktop.settings.DesktopExecutableWorkspace
 
 // JNA entry points mirror the pinned C symbols; snake_case names are part of that ABI.
 @Suppress("ktlint:standard:function-naming", "FunctionNaming")
@@ -118,8 +119,8 @@ internal object UrnetworkNativeLibrary {
         val libraryPath = workspace.resolve(target.fileName)
         try {
             copyResource(target.resource, libraryPath, openResource = openResource)
-            libraryPath.toFile().deleteOnExit()
             workspace.toFile().deleteOnExit()
+            libraryPath.toFile().deleteOnExit()
             val api = bind(libraryPath)
             check(api.urnet_abi_version() == ABI_VERSION) { "URnetwork SDK ABI is incompatible" }
             Files.createDirectories(java.nio.file.Path.of(storagePath))
@@ -189,21 +190,7 @@ internal object UrnetworkNativeLibrary {
         return bytes
     }
 
-    private fun createPrivateDirectory(): java.nio.file.Path {
-        val permissions = EnumSet.of(
-            PosixFilePermission.OWNER_READ,
-            PosixFilePermission.OWNER_WRITE,
-            PosixFilePermission.OWNER_EXECUTE,
-        )
-        return try {
-            Files.createTempDirectory(
-                "ozero-urnetwork-sdk-",
-                java.nio.file.attribute.PosixFilePermissions.asFileAttribute(permissions),
-            )
-        } catch (_: UnsupportedOperationException) {
-            Files.createTempDirectory("ozero-urnetwork-sdk-")
-        }
-    }
+    private fun createPrivateDirectory(): Path = DesktopExecutableWorkspace.create("ozero-urnetwork-sdk-")
 
     private fun setPrivateDirectoryPermissions(directory: java.nio.file.Path) {
         try {

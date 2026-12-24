@@ -2,17 +2,13 @@ package ru.ozero.desktop.engines.gfvpn
 
 import java.io.IOException
 import java.io.InputStream
-import java.nio.file.FileAlreadyExistsException
-import java.nio.file.FileSystems
 import java.nio.file.Files
-import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.attribute.PosixFileAttributes
-import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.Comparator
 import java.util.Locale
 import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.settings.DesktopExecutableWorkspace
 import ru.ozero.desktop.settings.parentBoundCommand
 import ru.ozero.desktop.settings.startParentBoundProcess
 import ru.ozero.desktop.vpn.core.DesktopLoopbackOnlyProxyEngine
@@ -110,38 +106,26 @@ class GfVpnV2Runtime internal constructor(
             GfVpnRuntimeKind.SINGBOX to ("/native/singbox/linux-x86_64/sing-box" to "sing-box"),
         )
 
-        /** Production runtime over packaged resources and private executable user-cache staging. */
-        fun bundled(): GfVpnV2Runtime = GfVpnV2Runtime(
-            resourceOpener = { GfVpnV2Runtime::class.java.getResourceAsStream(it) },
-            createWorkspace = { createWorkspace(DesktopPaths.current.runtimeCache()) },
-        )
+        private var cachedBundledRuntime: GfVpnV2Runtime? = null
 
-        internal fun createWorkspace(root: Path): Path {
-            val owner = FileSystems.getDefault().userPrincipalLookupService
-                .lookupPrincipalByName(System.getProperty("user.name"))
-            val privatePermissions = PosixFilePermissions.fromString("rwx------")
-            val attributes = PosixFilePermissions.asFileAttribute(privatePermissions)
-            Files.createDirectories(root.parent)
-            val parent = Files.readAttributes(root.parent, PosixFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-            require(
-                parent.isDirectory &&
-                    parent.owner() == owner &&
-                    PosixFilePermission.GROUP_WRITE !in parent.permissions() &&
-                    PosixFilePermission.OTHERS_WRITE !in parent.permissions()
-            ) { "gfVPN runtime directory parent is not trusted" }
-            if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) {
-                try {
-                    Files.createDirectory(root, attributes)
-                } catch (_: FileAlreadyExistsException) {
-                    // A second app process may have just created the directory. Validate it below.
-                }
+        /** Cache packaged resource admission only for the current explicit host identity. */
+        @Synchronized
+        fun bundled(): GfVpnV2Runtime {
+            val osName = System.getProperty("os.name").orEmpty()
+            val architecture = System.getProperty("os.arch").orEmpty()
+            cachedBundledRuntime?.let {
+                if (it.osName == osName && it.architecture == architecture) return it
             }
-            val existing = Files.readAttributes(root, PosixFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-            require(existing.isDirectory && existing.owner() == owner && existing.permissions() == privatePermissions) {
-                "gfVPN runtime directory is not private"
-            }
-            return Files.createTempDirectory(root, "ozero-gfvpn-", attributes)
+            return GfVpnV2Runtime(
+                resourceOpener = { GfVpnV2Runtime::class.java.getResourceAsStream(it) },
+                createWorkspace = { createWorkspace(DesktopPaths.current.runtimeCache()) },
+                osName = osName,
+                architecture = architecture,
+            ).also { cachedBundledRuntime = it }
         }
+
+        internal fun createWorkspace(root: Path): Path =
+            DesktopExecutableWorkspace.createInCache(root, "ozero-gfvpn-")
 
         /** Launches a runtime so it receives SIGTERM if the desktop JVM dies. */
         fun startParentBound(builder: ProcessBuilder): Process =

@@ -7,7 +7,6 @@ import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
-import java.nio.file.attribute.PosixFilePermissions
 import java.util.Collections
 import java.util.EnumSet
 import java.util.IdentityHashMap
@@ -20,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
+import ru.ozero.desktop.settings.DesktopExecutableWorkspace
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
@@ -100,14 +100,7 @@ class BundledSingboxRuntime internal constructor(
             }
         }
 
-        private fun createPrivateDirectory(): Path = try {
-            Files.createTempDirectory(
-                "ozero-singbox-",
-                PosixFilePermissions.asFileAttribute(PRIVATE_DIRECTORY_PERMISSIONS),
-            )
-        } catch (_: UnsupportedOperationException) {
-            Files.createTempDirectory("ozero-singbox-")
-        }
+        private fun createPrivateDirectory(): Path = DesktopExecutableWorkspace.create("ozero-singbox-")
 
         private fun copyResource(resource: String, target: Path, maxBytes: Long) {
             val input = BundledSingboxRuntime::class.java.getResourceAsStream(resource)
@@ -151,11 +144,6 @@ class BundledSingboxRuntime internal constructor(
             val libraryName: String,
         )
 
-        private val PRIVATE_DIRECTORY_PERMISSIONS = EnumSet.of(
-            PosixFilePermission.OWNER_READ,
-            PosixFilePermission.OWNER_WRITE,
-            PosixFilePermission.OWNER_EXECUTE,
-        )
         private val PRIVATE_FILE_PERMISSIONS = EnumSet.of(
             PosixFilePermission.OWNER_READ,
             PosixFilePermission.OWNER_WRITE,

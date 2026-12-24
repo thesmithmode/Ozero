@@ -7,12 +7,16 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.settings.DesktopExecutableWorkspace
 
 class DesktopProxyEngineFactoryRuntimeTest {
-    private fun proxyWorkspaces(): Set<Path> =
-        Files.list(Path.of(System.getProperty("java.io.tmpdir"))).use { paths ->
+    private fun proxyWorkspaces(): Set<Path> {
+        val directory = DesktopExecutableWorkspace.directory()
+        if (!Files.isDirectory(directory)) return emptySet()
+        return Files.list(directory).use { paths ->
             paths.filter { it.fileName.toString().startsWith("ozero-desktop-proxy-") }.toList().toSet()
         }
+    }
 
     @Test
     fun `factory exposes only the packaged proxy engines`() {

@@ -27,7 +27,7 @@ policy = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("smoke_li
 native_path = Path(__file__).parent / "native/fptn/real_peer_smoke.py"
 native = SimpleNamespace(**runpy.run_path(str(native_path)))
 lab, require, RUN = policy.lab, policy.require, policy.RUN
-PEER, CLIENT, DESTINATION = "192.0.2.2", "192.0.2.1", "203.0.113.10"
+PEER, CLIENT, DESTINATION = "192.0.2.130", "192.0.2.129", "203.0.113.10"
 PORT, HTTP_PORT, SNI = 4430, 18080, "example.test"
 
 
@@ -208,10 +208,10 @@ def kill_exact_child(namespace, uid, launcher):
     print("OZERO_FPTN_LAB_EXACT_CHILD_SIGKILL", flush=True)
 
 
-def run_installed(client, launcher, user):
+def run_installed(client, launcher, user, runtime_environment):
     process = subprocess.Popen(
         [*lab.netns(client), "/usr/sbin/runuser", "-u", user.pw_name, "--", "/usr/bin/env",
-         "HOME=" + user.pw_dir, "OZERO_INSTALLED_POLICY_LAB=1", "OZERO_INSTALLED_POLICY_FPTN=1",
+         "HOME=" + user.pw_dir, *runtime_environment, "OZERO_INSTALLED_POLICY_LAB=1", "OZERO_INSTALLED_POLICY_FPTN=1",
          "/usr/bin/xvfb-run", "-a", launcher, "--linux-installed-vpn-smoke"],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
     )
@@ -266,8 +266,15 @@ def run_installed(client, launcher, user):
 def exercise(uid, launcher, server, passwd):
     user = pwd.getpwuid(uid)
     client, peer = lab.create_pair()
+    # 192.0.2.1 through .3 are reserved native Bridge return addresses. Keep
+    # both synthetic endpoints outside that pool instead of weakening the helper.
+    for namespace, device, old, new in ((client, "lab0", "192.0.2.1", CLIENT),
+                                        (peer, "lab1", "192.0.2.2", PEER)):
+        lab.deb.run_ip(namespace, "address", "del", old + "/30", "dev", device)
+        lab.deb.run_ip(namespace, "address", "add", new + "/30", "dev", device)
     policy.LAB.mkdir()
     (policy.LAB / "client-netns").write_text(lab.command(*lab.netns(client), "/usr/bin/readlink", "/proc/self/ns/net"))
+    runtime_environment = policy.isolated_native_workspace_environment(user)
     calls, state = policy.install_private_resolver()
     lab.deb.run_ip(client, "route", "add", "default", "via", PEER, "dev", "lab0")
     for address in (DESTINATION, policy.DNS):
@@ -280,7 +287,7 @@ def exercise(uid, launcher, server, passwd):
         markers = start_markers(stack, peer, user)
         policy.wait_ipv6_ready(client)
         baseline = lab.deb.network_policy_state(client)
-        addresses = run_installed(client, launcher, user)
+        addresses = run_installed(client, launcher, user, runtime_environment)
         require(upstream.poll() is None and markers.poll() is None, "Controlled FPTN peer exited early")
         lab.stop_process(markers)
         actual = markers.stdout.read().splitlines()
@@ -293,6 +300,7 @@ def exercise(uid, launcher, server, passwd):
         require(len(dns_sources) >= 2 and set(dns_sources) == set(addresses),
                 "The actual DNS resolver was not reached through the FPTN TUN on both connections")
         policy.verify_cleanup(client, calls, state, cycles=2)
+        policy.verify_native_workspaces_retired()
         lab.deb.assert_interface_absent(client, "ozero-fptn")
         require(lab.deb.network_policy_state(client) == baseline, "Client routing was not restored")
         upstream.terminate()

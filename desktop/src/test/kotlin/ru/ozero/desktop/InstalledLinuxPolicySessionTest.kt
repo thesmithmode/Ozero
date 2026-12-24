@@ -110,6 +110,33 @@ class InstalledLinuxPolicySessionTest {
     }
 
     @Test
+    fun `FPTN isolated peer avoids reserved Bridge addresses without admitting another gateway`() {
+        val lab = Lab().apply {
+            address = "inet 192.0.2.129/30 "
+            defaultRoute = "default via 192.0.2.130 dev lab0"
+        }
+        InstalledLinuxPolicyTunSmoke.requireLabNetwork(lab, physicalDefault = true, fptn = true)
+        assertEquals(listOf("192.0.2.130", ipv4, dns, ipv6), lab.routes)
+        assertThrows(IllegalStateException::class.java) {
+            InstalledLinuxPolicyTunSmoke.requireLabNetwork(lab, physicalDefault = true)
+        }
+        assertThrows(IllegalStateException::class.java) {
+            InstalledLinuxPolicyTunSmoke.requireLabNetwork(lab, fptn = true)
+        }
+        lab.defaultRoute = "default via 192.0.2.2 dev lab0"
+        assertThrows(IllegalStateException::class.java) {
+            InstalledLinuxPolicyTunSmoke.requireLabNetwork(lab, physicalDefault = true, fptn = true)
+        }
+        lab.defaultRoute = "default via 192.0.2.130 dev lab0"
+        for (address in listOf("inet 192.0.2.1/30 ", "inet 192.0.2.129/30 \ninet 192.0.2.1/30 ")) {
+            lab.address = address
+            assertThrows(IllegalStateException::class.java) {
+                InstalledLinuxPolicyTunSmoke.requireLabNetwork(lab, physicalDefault = true, fptn = true)
+            }
+        }
+    }
+
+    @Test
     fun `peer refusal still requires a routed but unavailable data path`() {
         val lab = Lab()
         lab.verify()

@@ -1,5 +1,6 @@
 package ru.ozero.desktop.engines.byedpi
 
+import ru.ozero.desktop.settings.DesktopExecutableWorkspace
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import java.nio.file.Files
@@ -175,20 +176,8 @@ class BundledByeDpiRuntime(
                 )
             }
 
-            private fun createPrivateDirectory(linux: Boolean): Path {
-                if (!linux) return Files.createTempDirectory(TEMP_DIRECTORY_PREFIX)
-                val directory = Files.createTempDirectory(
-                    TEMP_DIRECTORY_PREFIX,
-                    PosixFilePermissions.asFileAttribute(DIRECTORY_PERMISSIONS),
-                )
-                try {
-                    Files.setPosixFilePermissions(directory, DIRECTORY_PERMISSIONS)
-                    return directory
-                } catch (failure: Throwable) {
-                    runCatching { deleteTree(directory) }.onFailure(failure::addSuppressed)
-                    throw failure
-                }
-            }
+            private fun createPrivateDirectory(linux: Boolean): Path =
+                DesktopExecutableWorkspace.create(TEMP_DIRECTORY_PREFIX, linux)
 
             private fun copyResource(
                 classLoader: ClassLoader,

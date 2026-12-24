@@ -43,8 +43,7 @@ class DesktopGfVpnController(
         GfVpnIpv4Endpoints(ipv6Enabled = true)::resolve,
 ) {
     private val attemptHistory = GfVpnAttemptHistory()
-    private val packagedRuntime by lazy(runtime)
-    val supported: Boolean get() = packagedRuntime.supported
+    val supported: Boolean get() = runtime().supported
 
     fun load(): Result<GfVpnV2Settings> = runCatching { store.load() }
 
@@ -146,7 +145,7 @@ class DesktopGfVpnController(
     }
 
     private fun supportedRuntime(): GfVpnV2Runtime =
-        packagedRuntime.also { check(it.supported) { it.unavailableReason() } }
+        runtime().also { check(it.supported) { it.unavailableReason() } }
 
     private fun resolveStart(settings: GfVpnV2Settings, bundled: GfVpnV2Runtime): StartConfiguration {
         val nodes = catalog.nodes(settings)

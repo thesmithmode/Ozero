@@ -317,6 +317,51 @@ def private_resolver(stack, work, uid, gid):
     stage("ACTUAL_PRIVATE_RESOLVER_READY")
 
 
+# The Linux postrouting reject may report EPERM synchronously to sendto.
+# A successful sendto is also permissible if the packet is dropped later;
+# the independent loopback decoy must never receive the resolver UID payload.
+LOCAL_FORWARDER_PROBE_CODE = """import errno, socket, sys
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+    try:
+        count = sender.sendto(b'probe', ('127.0.0.1', int(sys.argv[1])))
+    except PermissionError as failure:
+        if failure.errno != errno.EPERM:
+            raise
+        print('DROP_EPERM')
+    else:
+        if count != len(b'probe'):
+            raise RuntimeError('LOCAL_FORWARDER_INCOMPLETE_SEND')
+        print('SEND_ACCEPTED')
+"""
+
+
+def send_resolver_forwarder_probe(port):
+    return text("/usr/sbin/runuser", "-u", "systemd-resolve", "--", *PYTHON, "-c",
+                LOCAL_FORWARDER_PROBE_CODE, str(port)).strip()
+
+
+def verify_local_forwarder_blocked(send_probe=send_resolver_forwarder_probe):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as decoy:
+        decoy.bind(("127.0.0.1", 0))
+        decoy.settimeout(1)
+        destination = decoy.getsockname()
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as control:
+            # An unrelated root-owned socket proves the exact decoy is alive
+            # before and after the guarded resolver UID attempt.
+            control.sendto(b"before", destination)
+            require(decoy.recvfrom(32)[0] == b"before", "LOCAL_FORWARDER_CONTROL_FAILED")
+            outcome = send_probe(destination[1])
+            require(outcome in ("DROP_EPERM", "SEND_ACCEPTED"), "LOCAL_FORWARDER_INVALID_SEND_OUTCOME")
+            try:
+                decoy.recvfrom(32)
+            except socket.timeout:
+                pass
+            else:
+                raise RuntimeError("PRODUCTION_LOCAL_FORWARDER_ESCAPE")
+            control.sendto(b"after", destination)
+            require(decoy.recvfrom(32)[0] == b"after", "LOCAL_FORWARDER_CONTROL_FAILED")
+
+
 def production_guard_cycle(helper, servers, resolver_uid, physical_log, protected_log, prefix):
     # Actual installed helper DNS component, not a simulated backend. The
     # fixture retains only a DNS component journal; it does not claim the
@@ -389,19 +434,7 @@ def production_guard_cycle(helper, servers, resolver_uid, physical_log, protecte
                 run("/usr/bin/resolvectl", "dnsovertls", UPLINK, "no")
             # Resolver UID may reply to stub clients on loopback:53, but may
             # not use another local forwarding process to bypass its tunnel.
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as decoy:
-                decoy.bind(("127.0.0.1", 0))
-                decoy.settimeout(1)
-                code = ("import socket,sys; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);"
-                        "s.sendto(b'probe',('127.0.0.1',int(sys.argv[1])));s.close()")
-                run("/usr/sbin/runuser", "-u", "systemd-resolve", "--", *PYTHON, "-c", code,
-                    str(decoy.getsockname()[1]))
-                try:
-                    decoy.recvfrom(32)
-                except socket.timeout:
-                    pass
-                else:
-                    raise RuntimeError("PRODUCTION_LOCAL_FORWARDER_ESCAPE")
+            verify_local_forwarder_blocked()
             stage("PRODUCTION_DOT_AND_LOCAL_FORWARDER_BLOCK_OK")
         helper.require_retained_dns_guard(state)
         stage("PRODUCTION_UID_GUARD_IPV4_TCP_UDP_OK" if servers[0] == PROTECTED else "PRODUCTION_UID_GUARD_IPV6_OK")

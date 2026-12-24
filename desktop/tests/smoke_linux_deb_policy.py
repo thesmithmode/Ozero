@@ -474,12 +474,46 @@ def wait_ipv6_ready(client):
         time.sleep(0.1)
 
 
+def isolated_native_workspace_environment(user):
+    # The enclosing lab has a private /run mount and no external network. Do not remount host /tmp.
+    java_temp = LAB / "java-noexec"
+    cache_home = LAB / "native-cache"
+    java_temp.mkdir()
+    cache_home.mkdir(mode=0o700)
+    os.chown(cache_home, user.pw_uid, user.pw_gid)
+    lab.command("/usr/bin/mount", "-n", "-t", "tmpfs", "-o",
+                f"mode=0700,uid={user.pw_uid},gid={user.pw_gid},nosuid,nodev,noexec,size=512M",
+                "tmpfs", str(java_temp))
+    require(os.statvfs(java_temp).f_flag & os.ST_NOEXEC, "Java temporary mount is not noexec")
+    require(not os.statvfs(cache_home).f_flag & os.ST_NOEXEC, "Native cache mount is not executable")
+    test_binary = java_temp / "exec-refused"
+    shutil.copyfile("/bin/true", test_binary)
+    test_binary.chmod(0o755)
+    try:
+        subprocess.run([str(test_binary)], check=True)
+    except PermissionError:
+        pass
+    else:
+        raise RuntimeError("Temporary mount unexpectedly allowed a native executable")
+    finally:
+        test_binary.unlink()
+    print("OZERO_INSTALLED_JAVA_NOEXEC_CONFIRMED", flush=True)
+    return ["JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=" + str(java_temp), "XDG_CACHE_HOME=" + str(cache_home)]
+
+
+def verify_native_workspaces_retired():
+    runtime = LAB / "native-cache/ozero/runtime"
+    require(runtime.is_dir() and not list(runtime.iterdir()), "A native executable workspace survived cleanup")
+    print("OZERO_INSTALLED_NATIVE_NOEXEC_TRAFFIC_AND_CLEANUP_OK", flush=True)
+
+
 def exercise(uid, launcher, groups=False, gfvpn=False):
     user = pwd.getpwuid(uid)
     client, server = lab.create_pair()
     LAB.mkdir()
     namespace = lab.command(*lab.netns(client), "/usr/bin/readlink", "/proc/self/ns/net")
     (LAB / "client-netns").write_text(namespace)
+    runtime_environment = isolated_native_workspace_environment(user)
     calls, state = install_private_resolver()
     helper = SimpleNamespace(**runpy.run_path(lab.deb.HELPER))
     require(helper.warp_dns_backend() == "resolved", "Isolated resolver fixture is not active")
@@ -498,7 +532,7 @@ def exercise(uid, launcher, groups=False, gfvpn=False):
         wait_ipv6_ready(client)
         result = subprocess.run(
             [*lab.netns(client), "/usr/sbin/runuser", "-u", user.pw_name, "--", "/usr/bin/env",
-             "HOME=" + user.pw_dir, "OZERO_INSTALLED_POLICY_LAB=1",
+             "HOME=" + user.pw_dir, *runtime_environment, "OZERO_INSTALLED_POLICY_LAB=1",
              "OZERO_INSTALLED_POLICY_GROUPS=" + ("1" if groups else "0"),
              "OZERO_INSTALLED_POLICY_GFVPN_SECONDARY=" + ("1" if gfvpn else "0"),
              "/usr/bin/xvfb-run", "-a", launcher, "--linux-installed-vpn-smoke"],
@@ -539,6 +573,8 @@ def exercise(uid, launcher, groups=False, gfvpn=False):
             require(resolver.poll() is None and select.select([resolver.stdout], [], [], 5)[0]
                     and resolver.stdout.readline() == "forwarded\n", "System DNS did not use the test stub")
         verify_cleanup(client, calls, state, cycles=2 if groups else 1)
+        if gfvpn:
+            verify_native_workspaces_retired()
     print("OZERO_INSTALLED_LINUX_POLICY_LAB_OK", flush=True)
 
 

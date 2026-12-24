@@ -56,6 +56,46 @@ class DesktopGfVpnPackagedRuntimeTest {
     }
 
     @Test
+    fun runtimeIsRevalidatedBeforeDeferredSubscriptionOrNativeWorkspaceAdmission() {
+        var externalAccess = 0
+        fun rejectExternalAccess(message: String): Nothing {
+            externalAccess++
+            error(message)
+        }
+        val openResource: (String) -> ByteArrayInputStream? = {
+            if (it.endsWith("/hysteria")) ByteArrayInputStream(byteArrayOf(1)) else null
+        }
+        fun runtime(architecture: String) = GfVpnV2Runtime(
+            openResource,
+            { rejectExternalAccess("Unexpected workspace allocation") },
+            "Linux",
+            architecture,
+        )
+        var current = runtime("amd64")
+        val controller = DesktopGfVpnController(
+            store = DesktopGfVpnSettingsStore(directory.resolve("gfvpn.json")),
+            catalog = GfVpnV2Catalog(
+                GfVpnSubscriptionSource { _, _ -> rejectExternalAccess("Unexpected subscription fetch") },
+                GfVpnBackendSource { _, _ -> rejectExternalAccess("Unexpected provider request") },
+            ),
+            runtime = { current },
+            resolveIpv4 = { rejectExternalAccess("Unexpected endpoint resolution") },
+            resolveDual = { rejectExternalAccess("Unexpected endpoint resolution") },
+        )
+        val settings = GfVpnV2Settings(subscriptionUrls = listOf(source))
+        assertTrue(controller.supported)
+        assertTrue(controller.validateStart(settings).isSuccess)
+        assertEquals(0, externalAccess)
+        current = runtime("aarch64")
+        assertEquals(
+            GfVpnV2Runtime.UNSUPPORTED_MESSAGE,
+            controller.prepareStart(settings).exceptionOrNull()?.message,
+        )
+        assertFalse(controller.supported)
+        assertEquals(0, externalAccess)
+    }
+
+    @Test
     fun automaticAndCountrySelectionExcludeMissingTransportsBeforeResolutionAndRanking() {
         val resolved = mutableListOf<List<String>>()
         val controller = controller(

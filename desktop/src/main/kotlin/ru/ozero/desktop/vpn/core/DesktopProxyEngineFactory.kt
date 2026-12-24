@@ -6,7 +6,6 @@ import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
-import java.nio.file.attribute.PosixFilePermissions
 import java.util.Comparator
 import java.util.EnumSet
 import java.util.Locale
@@ -18,6 +17,7 @@ import ru.ozero.desktop.engines.opera.OperaDesktopEngine
 import ru.ozero.desktop.engines.opera.OperaDesktopRegion
 import ru.ozero.desktop.engines.opera.OperaDesktopServer
 import ru.ozero.desktop.engines.opera.OperaDesktopServerCatalog
+import ru.ozero.desktop.settings.DesktopExecutableWorkspace
 import ru.ozero.desktop.settings.runOwnedNativeInterruptible
 
 /** Public singleton API backed by production runtime and filesystem dependencies. */
@@ -75,20 +75,7 @@ object DesktopProxyEngineFactory {
 
     fun create(engineId: String): DesktopProxyEngine = implementation.create(engineId)
 
-    private val PRIVATE_DIRECTORY_PERMISSIONS = EnumSet.of(
-        PosixFilePermission.OWNER_READ,
-        PosixFilePermission.OWNER_WRITE,
-        PosixFilePermission.OWNER_EXECUTE,
-    )
-
-    private fun createPrivateDirectory(): Path {
-        val permissions = PosixFilePermissions.asFileAttribute(PRIVATE_DIRECTORY_PERMISSIONS)
-        return try {
-            Files.createTempDirectory("ozero-desktop-proxy-", permissions)
-        } catch (_: UnsupportedOperationException) {
-            Files.createTempDirectory("ozero-desktop-proxy-")
-        }
-    }
+    private fun createPrivateDirectory(): Path = DesktopExecutableWorkspace.create("ozero-desktop-proxy-")
 
     private fun setPrivatePermissions(path: Path, permissions: Set<PosixFilePermission>) {
         try {

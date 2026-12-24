@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.parallel.ResourceLock
 import org.junit.jupiter.api.parallel.Resources
+import ru.ozero.desktop.settings.DesktopExecutableWorkspace
 
 class BundledByeDpiRuntimeTest {
     @Test
@@ -178,7 +179,8 @@ class BundledByeDpiRuntimeTest {
         "native/byedpi/${platform.resourceDirectory}/LICENSE"
 
     private fun runtimeWorkspaces(): Set<Path> {
-        val tempDirectory = Path.of(System.getProperty("java.io.tmpdir"))
+        val tempDirectory = DesktopExecutableWorkspace.directory()
+        if (!Files.isDirectory(tempDirectory)) return emptySet()
         Files.list(tempDirectory).use { paths ->
             return paths
                 .filter { it.fileName.toString().startsWith("ozero-byedpi-runtime-") }
