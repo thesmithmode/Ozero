@@ -498,6 +498,35 @@ class MaterializeRuleSetsTest(unittest.TestCase):
         self.assertEqual(signatures[0][0], signatures[1][0])
         self.assertNotEqual(signatures[0][1], signatures[1][1])
 
+    def test_packaged_rule_set_identity_and_effective_dns_backend_are_part_of_restart_fingerprint(self):
+        config = self.config_with(BUNDLED)
+        with mock.patch.object(self.helper, "validate_root_directory") as verify, \
+                mock.patch.object(self.helper, "file_sha256", side_effect=["a" * 64, "b" * 64]):
+            first, second = [], []
+            _, descriptors = self.helper.materialize_singbox_rule_sets(config, os.getuid(), first)
+            self.assertEqual([], descriptors)
+            _, descriptors = self.helper.materialize_singbox_rule_sets(config, os.getuid(), second)
+            self.assertEqual([], descriptors)
+        self.assertEqual(first[0], second[0])
+        self.assertNotEqual(first[1], second[1])
+        self.assertEqual(6, verify.call_count)
+        with mock.patch.object(self.helper, "validate_root_directory", side_effect=self.helper.HelperError("unsafe")), \
+                self.assertRaisesRegex(self.helper.HelperError, "could not be verified"):
+            self.helper.materialize_singbox_rule_sets(config, os.getuid(), [])
+        dns = json.dumps({"dns": {"servers": [
+            {"type": "udp", "tag": "ozero-direct-dns", "server": "77.88.8.8", "server_port": 53},
+        ]}})
+        fingerprints = []
+        for backend in ("resolved", "nftables"):
+            signature = []
+            with mock.patch.object(self.helper, "warp_dns_backend", return_value=backend):
+                rewritten, descriptors = self.helper.materialize_singbox_rule_sets(dns, os.getuid(), signature)
+            self.assertEqual([], descriptors)
+            expected = "https" if backend == "nftables" else "udp"
+            self.assertEqual(expected, json.loads(rewritten)["dns"]["servers"][0]["type"])
+            fingerprints.append(signature)
+        self.assertNotEqual(fingerprints[0], fingerprints[1])
+
     def test_config_without_rule_sets_is_unchanged(self):
         rewritten, descriptors = self.helper.materialize_singbox_rule_sets('{"route":{"rules":[]}}', os.getuid())
         self.assertEqual([], descriptors)

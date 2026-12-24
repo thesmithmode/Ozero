@@ -153,6 +153,33 @@ class NftDnsRedirectLifecycleTest(unittest.TestCase):
         self.assertIn("add chain inet ozero_dns " + marker, script)
         self.assertEqual(["-j", "list", "table", "inet", "ozero_dns"], run.call_args_list[1].args[0])
 
+    def test_recovery_dns_fingerprint_includes_exact_rules_not_tool_metadata(self):
+        marker = "ozero_" + self.owner.replace("-", "")
+        entries = [
+            {"metainfo": {"version": "original"}},
+            {"table": {"family": "inet", "name": "ozero_dns", "handle": 17}},
+            {"chain": {"family": "inet", "table": "ozero_dns", "name": marker}},
+            {"rule": {"family": "inet", "table": "ozero_dns", "handle": 21, "expr": [{"accept": None}]}},
+        ]
+        new_tool = [dict(entries[0], metainfo={"version": "changed"})] + entries[1:]
+        changed_rule = entries[:-1] + [{"rule": dict(entries[-1]["rule"], expr=[{"drop": None}])}]
+        fingerprints = []
+        for snapshot in (entries, new_tool, changed_rule):
+            values = []
+            with mock.patch.object(helper.os.path, "lexists", return_value=True), \
+                    mock.patch.object(helper, "run_nft", return_value=completed(stdout=json.dumps({"nftables": snapshot}).encode())):
+                self.assertEqual(17, helper.nft_dns_redirect_handle(self.owner, values))
+            fingerprints.append(values)
+        self.assertEqual(fingerprints[0], fingerprints[1])
+        self.assertNotEqual(fingerprints[0], fingerprints[2])
+        with mock.patch.object(helper.os.path, "lexists", return_value=False), \
+                self.assertRaises(helper.MissingHelperDependency):
+            helper.nft_dns_redirect_handle(self.owner, [])
+        with mock.patch.object(helper.os.path, "lexists", return_value=True), \
+                mock.patch.object(helper, "run_nft", return_value=completed(stdout=b"not-json")), \
+                self.assertRaises(helper.DnsRedirectError):
+            helper.nft_dns_redirect_handle(self.owner, [])
+
     def test_apply_failure_reports_status_and_nft_diagnostic(self):
         with mock.patch.object(helper, "run_nft", return_value=completed(1, stderr=b"Error: Could not process rule: No such file or directory\n  nat chain\n")):
             with self.assertRaises(helper.DnsRedirectError) as raised:

@@ -755,6 +755,102 @@ class SingboxRunLeaseTest(unittest.TestCase):
                     self.assertRaises(helper.HelperError):
                 helper.require_retained_guard_family(family, operations, None)
 
+    def test_recovery_uses_only_exact_active_route_owner_and_checks_both_families(self):
+        policy = {"uuid": POLICY_ID, "interfaceName": helper.POLICY_TUN_INTERFACE}
+        route = {
+            "uuid": CLASSIFIER_ID, "mode": "routes", "uid": 1000, "phase": "active",
+            "tunnelUuid": POLICY_ID, "linkIndex": 7, "plan": {}, "applied": [],
+        }
+        distractors = {
+            "none": None, "wrong-uid": dict(route, uid=1001), "wrong-mode": dict(route, mode="hev"),
+            "wrong-phase": dict(route, phase="failed"), "wrong-tunnel": dict(route, tunnelUuid=CLASSIFIER_ID),
+        }
+        for entries, link_matches, expected_error in (
+            (dict(distractors, owned=route), True, None),
+            (distractors, True, "route guard is unavailable"),
+            (dict(distractors, owned=route, duplicate=route), True, "route guard is unavailable"),
+            (dict(distractors, owned=route), False, "link identity changed"),
+        ):
+            with self.subTest(entries=entries, link_matches=link_matches), \
+                    mock.patch.object(helper, "lease_files", return_value=list(entries)), \
+                    mock.patch.object(helper, "read_state", side_effect=entries.get), \
+                    mock.patch.object(helper, "tunnel_link_matches", return_value=link_matches), \
+                    mock.patch.object(helper, "ensure_singbox_tun_interface") as verify_link, \
+                    mock.patch.object(helper, "require_retained_dns_guard") as verify_dns, \
+                    mock.patch.object(helper, "find_owned_full_warp_relay", return_value=None), \
+                    mock.patch.object(helper, "require_retained_guard_family") as verify_routes:
+                if expected_error:
+                    with self.assertRaisesRegex(helper.HelperError, expected_error):
+                        helper.require_retained_classifier_guard(policy, 1000)
+                    verify_link.assert_not_called()
+                    verify_dns.assert_not_called()
+                    verify_routes.assert_not_called()
+                else:
+                    helper.require_retained_classifier_guard(policy, 1000)
+                    verify_link.assert_called_once_with(policy, route["plan"])
+                    verify_dns.assert_called_once_with(route)
+                    self.assertEqual([mock.call(4, [], None), mock.call(6, [], None)], verify_routes.call_args_list)
+
+    def test_recovery_rejects_ambiguous_kernel_output_and_accepts_only_exact_inline_mark(self):
+        family = 6
+        operations = [{"kind": "bypass_rule", "family": family, "value": "2001:db8::1/128"},
+                      {"kind": "tunnel_route", "family": family, "value": "::/1"}]
+        routes = [{"type": "unreachable", "dst": "default", "metric": helper.ROUTE_GUARD_METRIC},
+                  {"dst": "::/1", "dev": helper.POLICY_TUN_INTERFACE}]
+        rules = [
+            {"priority": 0, "src": "all", "table": "local"},
+            {"pref": helper.BYPASS_PRIORITY, "src": "all", "dst": "2001:db8:0:0::1", "table": 254},
+            {"pref": helper.MARK_PRIORITY, "fwmark": hex(helper.FWMARK) + "/0xffffffff", "lookup": "main"},
+            {"pref": helper.TUNNEL_PRIORITY, "lookup": helper.ROUTE_TABLE},
+        ]
+        with mock.patch.object(helper, "query_ip_json", side_effect=[routes, rules]):
+            helper.require_retained_guard_family(family, operations, {"ipv6Enabled": False})
+        for bad_routes, bad_rules in (
+            ({"error": "unavailable"}, rules),
+            (routes + ["not-a-route"], rules),
+            (routes + [{"dst": "not-cidr", "dev": helper.POLICY_TUN_INTERFACE}], rules),
+            (routes, {"error": "unavailable"}),
+            (routes, rules + [None]),
+            (routes, rules + [{"table": "main"}]),
+            (routes, rules[:1] + [dict(rules[1], dst="invalid")] + rules[2:]),
+            (routes, rules[:2] + [dict(rules[2], fwmark=hex(helper.FWMARK) + "/0xff", fwmask="0xffffffff")] + rules[3:]),
+        ):
+            with self.subTest(routes=bad_routes, rules=bad_rules), \
+                    mock.patch.object(helper, "query_ip_json", side_effect=[bad_routes, bad_rules]), \
+                    self.assertRaises(helper.HelperError):
+                helper.require_retained_guard_family(family, operations, None)
+
+    def test_recovery_dns_refuses_backend_drift_and_invalid_link_or_ip(self):
+        state = {"uuid": POLICY_ID, "linkIndex": 7, "dnsBackend": "resolved",
+                 "plan": {"interfaceName": helper.POLICY_TUN_INTERFACE, "dnsServers": ["1.1.1.1"]}}
+        with mock.patch.object(helper, "warp_dns_backend") as backend:
+            helper.require_retained_dns_guard(dict(state, plan=dict(state["plan"], dnsServers=[])))
+            backend.assert_not_called()
+        for actual_backend, expected_backend in (("nftables", "resolved"), ("unexpected", "unexpected")):
+            with self.subTest(actual=actual_backend, expected=expected_backend), \
+                    mock.patch.object(helper, "warp_dns_backend", return_value=actual_backend), \
+                    self.assertRaises(helper.HelperError):
+                helper.require_retained_dns_guard(dict(state, dnsBackend=expected_backend))
+        for output in ("Link 8 (wrong): 1.1.1.1", f"Link 7 ({helper.POLICY_TUN_INTERFACE}): invalid"):
+            with self.subTest(output=output), \
+                    mock.patch.object(helper, "warp_dns_backend", return_value="resolved"), \
+                    mock.patch.object(helper, "validate_installed_executable"), \
+                    mock.patch.object(helper, "verify_system_dns"), \
+                    mock.patch.object(helper, "validate_resolved_dns_root_exclusive"), \
+                    mock.patch.object(helper, "resolved_status", return_value=mock.Mock(stdout=output.encode())), \
+                    self.assertRaises(helper.HelperError):
+                helper.require_retained_dns_guard(state)
+
+    def test_classifier_owner_must_not_alias_policy_or_parent_or_marked_process(self):
+        parent = "00000000-0000-4000-8000-000000000001"
+        marked = "00000000-0000-4000-8000-000000000002"
+        state = {"uuid": POLICY_ID, "parentUuid": parent, "byeDpiUuid": marked}
+        with mock.patch.object(helper, "write_state") as write:
+            for alias in (POLICY_ID, parent, marked):
+                with self.subTest(alias=alias), self.assertRaisesRegex(helper.HelperError, "identity is invalid"):
+                    helper.claim_singbox_classifier(state, alias)
+            write.assert_not_called()
+
     def test_retained_dns_guard_rejects_changed_nft_and_resolved_state(self):
         state = {"uuid": POLICY_ID, "linkIndex": 7, "dnsBackend": "nftables",
                  "plan": {"interfaceName": helper.POLICY_TUN_INTERFACE, "dnsServers": ["1.1.1.1"]},
@@ -867,6 +963,51 @@ class SingboxRunLeaseTest(unittest.TestCase):
             cleanup.assert_not_called()
             lease.stop()
             cleanup.assert_called_once_with(POLICY_ID, 1000, CLASSIFIER_ID)
+
+    def test_retained_restart_rejects_changed_owner_cancelled_start_and_unverified_replacement(self):
+        first = mock.Mock(pid=4321)
+        second = mock.Mock(pid=4322)
+        request = helper.validate_singbox_run_request(run_request(socks_config()))
+        first.poll.return_value = 17
+        second.poll.return_value = 19
+        state = {"uuid": POLICY_ID, "parentUuid": None}
+        with mock.patch.object(helper, "validate_installation"), \
+                mock.patch.object(helper, "lease_lock", side_effect=contextlib.nullcontext), \
+                mock.patch.object(helper, "validate_singbox_run_leases", side_effect=lambda *_: dict(state)), \
+                mock.patch.object(helper, "write_state", side_effect=state.update), \
+                mock.patch.object(helper, "start_singbox_process", side_effect=[(first, 77), (second, 78)]) as start, \
+                mock.patch.object(helper, "wait_for_singbox_process_privileges", side_effect=[True, False]), \
+                mock.patch.object(helper, "require_retained_classifier_guard"), \
+                mock.patch.object(helper, "monitor_managed_process", return_value=None), \
+                mock.patch.object(helper, "terminate_started_process") as terminate, \
+                mock.patch.object(helper, "cleanup_singbox_policy_tun") as cleanup:
+            lease = helper.start_singbox_run_lease(CLASSIFIER_ID, 1000, 1000, request, threading.Event())
+            self.assertTrue(lease.cleanup_after_exit())
+            first.poll.return_value = None
+            with self.assertRaisesRegex(helper.HelperError, "has not exited"):
+                lease.restart_after_exit(threading.Event())
+            lease.retain_failed_restart()
+            first.poll.return_value = 17
+            state["classifierUuid"] = "00000000-0000-4000-8000-000000000003"
+            with self.assertRaisesRegex(helper.HelperError, "identity changed"):
+                lease.restart_after_exit(threading.Event())
+            lease.retain_failed_restart()
+            state["classifierUuid"] = CLASSIFIER_ID
+            cancel = threading.Event()
+            with mock.patch.object(helper, "require_retained_classifier_guard", side_effect=lambda *_: cancel.set()), \
+                    self.assertRaisesRegex(helper.HelperError, "cancelled"):
+                lease.restart_after_exit(cancel)
+            lease.retain_failed_restart()
+            self.assertEqual(1, start.call_count)
+            with self.assertRaisesRegex(helper.HelperError, "verified process identity"):
+                lease.restart_after_exit(threading.Event())
+            lease.retain_failed_restart()
+            self.assertTrue(lease.can_restart())
+            self.assertEqual(2, start.call_count)
+            cleanup.assert_not_called()
+            lease.stop()
+            cleanup.assert_called_once_with(POLICY_ID, 1000, CLASSIFIER_ID)
+            terminate.assert_called_with(second)
 
     def test_start_launches_after_lease_checks_and_returns_a_monitored_lease(self):
         process = mock.Mock(pid=4321)

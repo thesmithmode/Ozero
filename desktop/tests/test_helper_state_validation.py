@@ -257,6 +257,15 @@ class HelperStateValidationTest(unittest.TestCase):
         self.assertIsNone(self.helper.validate_route_state(state, self.lease_id)["dnsBackend"])
         journaled = dict(state, dnsBackend="nftables", applied=expected[:])
         self.assertEqual("nftables", self.helper.validate_route_state(journaled, self.lease_id)["dnsBackend"])
+        fingerprint = "a" * 64
+        self.assertEqual(fingerprint, self.helper.validate_route_state(
+            dict(journaled, dnsGuardFingerprint=fingerprint), self.lease_id,
+        )["dnsGuardFingerprint"])
+        for invalid in (dict(journaled, dnsGuardFingerprint="x" * 64),
+                        dict(journaled, dnsGuardFingerprint=True),
+                        dict(journaled, dnsBackend="resolved", dnsGuardFingerprint=fingerprint)):
+            with self.assertRaises(self.helper.HelperError):
+                self.helper.validate_route_state(invalid, self.lease_id)
         active = dict(state, phase="active", dnsBackend="nftables", applied=expected,
                       handoffConnections=[{"uuid": tunnel_uuid, "type": "vpn", "device": "tun0"}])
         self.assertEqual("tun0", self.helper.validate_route_state(active, self.lease_id)["handoffConnections"][0]["device"])
