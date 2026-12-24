@@ -133,16 +133,24 @@ internal object InstalledLinuxFptnPolicySmoke {
             ).get(100, TimeUnit.SECONDS)
             check(result == DesktopProxyConnection.StartOutcome.Started) { "FPTN policy did not start" }
             check(runtime.snapshot().liveEngineIds == listOf("fptn"))
+            val stage = "OZERO_INSTALLED_FPTN_CYCLE_${if (terminating) 2 else 1}"
+            println("${stage}_CLASSIFIER_READY")
             InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, DESTINATION, CLASSIFIER)
             InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, PEER, "lab0")
+            println("${stage}_NUMERIC_HTTP_STARTED")
             check(requestInstalledHttpMarker(DESTINATION, HTTP_PORT) == TUNNEL) {
                 "The FPTN policy did not use the real native peer"
             }
+            println("${stage}_NUMERIC_HTTP_OK")
+            println("${stage}_FAKEIP_DNS_STARTED")
             val fakeIp = InstalledLinuxPolicyTunSmoke.queryFakeIp(InetSocketAddress("1.1.1.1", InstalledDnsProbe.PORT))
+            println("${stage}_FAKEIP_DNS_OK")
             InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, fakeIp, CLASSIFIER)
+            println("${stage}_FAKEIP_HTTP_STARTED")
             check(requestInstalledHttpMarker(fakeIp, HTTP_PORT) == TUNNEL) {
                 "The FPTN policy did not resolve the controlled DNS name through its native peer"
             }
+            println("${stage}_FAKEIP_HTTP_OK")
             println("OZERO_INSTALLED_FPTN_POLICY_TRAFFIC_OK")
             if (terminating) verifyTargetLoss(dependencies, runtime)
         }

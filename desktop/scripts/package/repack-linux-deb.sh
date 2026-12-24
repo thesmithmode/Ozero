@@ -30,6 +30,8 @@ awg_manifest_source="$repo_root/desktop/src/main/resources/native/warp/linux-x86
 byedpi_source="$repo_root/desktop/src/main/resources/native/byedpi/linux-x86_64/ciadpi"
 singbox_source="$repo_root/desktop/src/main/resources/native/singbox/linux-x86_64/sing-box"
 singbox_license_source="$repo_root/desktop/src/main/resources/native/singbox/linux-x86_64/LICENSE"
+fptn_stager="$script_dir/stage-linux-fptn-runtime.py"
+fptn_source="$repo_root/desktop/src/main/resources/native/fptn/linux-x86_64"
 policy_source="$repo_root/desktop/linux/org.ozero.vpn.policy"
 auth_source="$repo_root/desktop/linux/ozero-auth-agent.c"
 tray_source="$repo_root/desktop/linux/ozero-tray.py"
@@ -44,7 +46,7 @@ temporary_root="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 [[ -d "$deb_dir" && ! -L "$deb_dir" ]] || fail "Gradle Debian output directory is missing or is a symlink: $deb_dir"
 for source in "$helper_source" "$helper_assembler" "$hev_source" "$hev_sha256_source" "$awg_go_source" "$awg_tools_source" \
   "$awg_go_license_source" "$awg_tools_license_source" "$go_license_source" \
-  "$awg_manifest_source" "$byedpi_source" "$singbox_source" "$singbox_license_source" "$policy_source" "$auth_source" "$auth_policy" "$tray_source" "$icon_source"; do
+  "$fptn_stager" "$awg_manifest_source" "$byedpi_source" "$singbox_source" "$singbox_license_source" "$policy_source" "$auth_source" "$auth_policy" "$tray_source" "$icon_source"; do
   [[ -f "$source" && ! -L "$source" && -s "$source" ]] || fail "required payload file is missing, empty, or a symlink: $source"
 done
 python3 "$helper_assembler" --check || fail "generated Linux helper is stale"
@@ -423,6 +425,7 @@ install -m 0644 "$awg_manifest_source" "$package_root/usr/libexec/ozero/warp-sou
 install -m 0755 "$byedpi_source" "$package_root/usr/libexec/ozero/ciadpi"
 install -m 0755 "$singbox_source" "$package_root/usr/libexec/ozero/sing-box"
 install -m 0644 "$singbox_license_source" "$package_root/usr/libexec/ozero/SING-BOX-LICENSE.txt"
+python3 "$fptn_stager" --source "$fptn_source" --package-root "$package_root" || fail "could not stage the exact immutable FPTN runtime"
 install -m 0644 "$policy_source" "$package_root/usr/share/polkit-1/actions/org.ozero.vpn.policy"
 for directory in "$package_root/usr/lib" "$package_root/usr/lib/ozero" "$package_root/usr/lib/ozero/rulesets"; do
   [[ ! -L "$directory" ]] || fail "package contains a symlink in a required path: ${directory#"$package_root"}"
@@ -464,6 +467,21 @@ expected = {
     "./usr/libexec/ozero/ciadpi": ("-rwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/sing-box": ("-rwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/SING-BOX-LICENSE.txt": ("-rw-r--r--", "root/root"),
+    "./usr/libexec/ozero/fptn": ("drwxr-xr-x", "root/root"),
+    "./usr/libexec/ozero/fptn/licenses": ("drwxr-xr-x", "root/root"),
+    "./usr/libexec/ozero/fptn/fptn-desktop-host": ("-rwxr-xr-x", "root/root"),
+    "./usr/libexec/ozero/fptn/libfptn_desktop_host.so": ("-rw-r--r--", "root/root"),
+    "./usr/libexec/ozero/fptn/SHA256SUMS": ("-rw-r--r--", "root/root"),
+    "./usr/libexec/ozero/fptn/provenance.json": ("-rw-r--r--", "root/root"),
+    "./usr/libexec/ozero/fptn/FPTN-LICENSE.txt": ("-rw-r--r--", "root/root"),
+    "./usr/libexec/ozero/fptn/licenses/base64-LICENSE": ("-rw-r--r--", "root/root"),
+    "./usr/libexec/ozero/fptn/licenses/boringssl-LICENSE": ("-rw-r--r--", "root/root"),
+    "./usr/libexec/ozero/fptn/licenses/camouflage_tls-LICENSE": ("-rw-r--r--", "root/root"),
+    "./usr/libexec/ozero/fptn/licenses/fptn-LICENSE": ("-rw-r--r--", "root/root"),
+    "./usr/libexec/ozero/fptn/licenses/libtuntap-README.md": ("-rw-r--r--", "root/root"),
+    "./usr/libexec/ozero/fptn/licenses/ntp_client-license.md": ("-rw-r--r--", "root/root"),
+    "./usr/libexec/ozero/fptn/licenses/yaff-2-NOTICES": ("-rw-r--r--", "root/root"),
+    "./usr/libexec/ozero/fptn/licenses/yaff-LICENSE": ("-rw-r--r--", "root/root"),
     "./usr/share/polkit-1/actions/org.ozero.vpn.policy": ("-rw-r--r--", "root/root"),
     "./usr/lib/ozero/rulesets": ("drwxr-xr-x", "root/root"),
     "./usr/lib/ozero/rulesets/manifest.json": ("-rw-r--r--", "root/root"),

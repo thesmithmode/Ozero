@@ -21,7 +21,6 @@ import sys
 import tempfile
 import time
 
-
 SERVER_IP = "10.77.0.1"
 TARGET_IP = "198.18.0.1"
 PORT = 4430
@@ -326,6 +325,8 @@ def verify_refused_tun(namespace, runner, user, username, password, fingerprint,
 
 
 def main(runner, server, passwd):
+    from scoped_startup_smoke import run_scoped_startup
+
     if os.geteuid() != 0 or int(os.environ.get("SUDO_UID", "0")) <= 0:
         raise RuntimeError("The isolated FPTN peer requires root and the real unprivileged CI caller")
     user = pwd.getpwuid(int(os.environ["SUDO_UID"]))
@@ -398,6 +399,8 @@ def main(runner, server, passwd):
             print("OZERO_FPTN_NATIVE_MISSING_AND_WRONG_TUN_REFUSED_OK", flush=True)
             for _ in range(2):
                 run_session(client_ns, runner, user, username, password, fingerprint, expected, processes)
+            run_scoped_startup(sys.modules[__name__], client_ns, server_ns, runner, user,
+                               username, password, fingerprint, expected)
             if server_process.poll() is not None:
                 raise RuntimeError("FPTN peer exited during reconnect")
             server_process.terminate()

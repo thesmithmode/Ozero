@@ -1,5 +1,6 @@
 """Check installed JaCoCo provenance and completeness without changing any thresholds."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import struct
@@ -110,6 +111,56 @@ class InstalledLinuxCoverageTest(unittest.TestCase):
         for payload in (expected[:-1], expected + b"\xff", exec_data("foreign", identifier, name)):
             with self.subTest(payload=payload), self.assertRaises(RuntimeError):
                 cov.executed_classes(payload, "fptn")
+
+    def test_failed_workload_diagnostics_preserve_only_exact_probes_and_never_satisfy_the_gate(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            root, logs, receipt = base / "root", base / "logs", base / "captured"
+            (root / "data").mkdir(parents=True)
+            logs.mkdir()
+            receipt.mkdir()
+            classes = base / "classes"
+            classes.mkdir()
+            origin = {"run_id": "1", "workflow_sha": "a" * 40, "checkout_sha": "b" * 40}
+            manifest = {}
+            for scenario in ("fptn", "tgwss-secondary", "ipv6-block"):
+                log, marker, class_name = cov.SCENARIOS[scenario]
+                name = cov.PREFIX + class_name
+                class_path = classes / (name + ".class")
+                class_path.parent.mkdir(parents=True, exist_ok=True)
+                class_path.write_bytes(bytes.fromhex("cafebabe0000003d") + name.encode())
+                identity = cov.class_receipt(class_path.read_bytes())
+                manifest[name + ".class"] = identity
+                data = exec_data(scenario, identity["jacoco_id"], name, probes=scenario != "ipv6-block")
+                (root / "data" / (scenario + ".exec")).write_bytes(data)
+                if scenario != "fptn":
+                    (logs / log).write_text(marker + "\n")
+            # Unknown files and non-regular expected paths never enter the diagnostic artifact.
+            (root / "data" / "unexpected.exec").write_bytes(b"not coverage")
+            (root / "data" / "policy-ordinary.exec").symlink_to(root / "data" / "fptn.exec")
+            cov.write_json(receipt / "origin.json", {**origin, "package_sha256": "c" * 64})
+            cov.write_json(receipt / "classes.json", manifest)
+            target = base / "diagnostic"
+            with patch.object(cov, "origin", return_value=origin), patch.object(cov, "validated_root", return_value=root):
+                with self.assertRaisesRegex(RuntimeError, "missing or unexpected workload"):
+                    cov.collect(root, logs, receipt)
+                cov.diagnose(root, logs, receipt, target)
+                report = json.loads((target / "diagnostic-only.json").read_text())
+                self.assertFalse(report["eligible_for_gate"])
+                self.assertEqual(report["workloads"]["fptn"]["probe"], "verified")
+                self.assertFalse(report["workloads"]["fptn"]["traffic_marker_present"])
+                self.assertTrue(report["workloads"]["tgwss-secondary"]["traffic_marker_present"])
+                self.assertEqual(report["workloads"]["ipv6-block"]["probe"], "invalid")
+                self.assertEqual(report["workloads"]["policy-ordinary"]["probe"], "invalid")
+                self.assertEqual(report["workloads"]["policy-groups"]["probe"], "missing")
+                self.assertEqual({p.name for p in target.glob("*.exec")}, {"fptn.exec", "tgwss-secondary.exec"})
+                self.assertFalse((target / "completed.json").exists())
+                for scenario in ("fptn", "tgwss-secondary"):
+                    self.assertEqual((target / (scenario + ".exec")).read_bytes(),
+                                     (root / "data" / (scenario + ".exec")).read_bytes())
+                with self.assertRaises(FileNotFoundError):
+                    cov.verify(target, base / "verified", [classes])
+                self.assertFalse((base / "verified").exists())
 
     def test_aggregate_requires_complete_same_origin_same_class_real_receipt(self):
         with tempfile.TemporaryDirectory() as temporary:

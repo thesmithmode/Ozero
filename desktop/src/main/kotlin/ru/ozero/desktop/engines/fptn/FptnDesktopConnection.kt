@@ -430,11 +430,22 @@ class FptnDesktopConnection private constructor(
     }
 
     private fun launchRunnerProcess(workspace: Path): Process {
-        val runnerPath = stageRuntime(workspace)
-        val builder = ProcessBuilder(ru.ozero.desktop.settings.parentBoundCommand(listOf(runnerPath.toString())))
+        val installed = if (isWindows()) null else installedLinuxFptnRunner(javaClass)
+        val runnerPath = installed ?: stageRuntime(workspace)
+        val command = ru.ozero.desktop.settings.parentBoundCommand(
+            listOf(runnerPath.toString()),
+            noNewPrivileges = installed != null,
+        )
+        val builder = ProcessBuilder(command)
             .directory(workspace.toFile())
             .redirectErrorStream(false)
-        prependFptnRuntimePath(builder.environment(), workspace, isWindows())
+        if (installed == null) {
+            prependFptnRuntimePath(builder.environment(), workspace, isWindows())
+        } else {
+            val environment = builder.environment()
+            environment.keys.filter { it.startsWith("LD_") }.forEach(environment::remove)
+            environment["LD_LIBRARY_PATH"] = installed.parent.toString()
+        }
         return ru.ozero.desktop.settings.startParentBoundProcess(builder)
     }
 
@@ -618,9 +629,10 @@ class FptnDesktopConnection private constructor(
             executor.execute {
                 var retainedEgress = false
                 val shouldClean = synchronized(lock) {
+                    val currentOperation = operation
                     if (runner !== active ||
                         !state.isActive() ||
-                        operation != null
+                        currentOperation != null
                     ) {
                         false
                     } else if (active.egressTarget != null) {

@@ -336,67 +336,6 @@ def validate_policy_group_route_plan(tunnel_state, plan):
         raise HelperError("Multiple Bridge tables require a grouped policy lease")
 
 
-def validate_singbox_parent_group(parent_ids, uid, byedpi_id=None):
-    states = policy_native_states(uid, byedpi_id)
-    parents = [state for state in states if state["uuid"] in parent_ids]
-    if (
-        len(parents) != len(parent_ids)
-        or len({state["mode"] for state in parents}) != len(parents)
-        or not parents or not parents[0].get("policyGroupId")
-        or any(
-            state["uid"] != uid or state["phase"] != "active" or not native_policy_egress(state)
-            or not native_parent_identity_current(state) or state.get("policyGroupId") != parents[0]["policyGroupId"]
-            for state in parents
-        )
-    ):
-        raise HelperError("The policy TUN egress group must contain exactly the active same-user native leases")
-    auxiliary = [state for state in states if state["uuid"] not in parent_ids]
-    if len(auxiliary) > 1 or any(
-        not any(matches_full_warp_relay(state, parent, uid) for parent in parents)
-        for state in auxiliary
-    ):
-        raise HelperError("The policy TUN egress group has an unrelated or inactive WARP relay")
-    return parent_ids
-
-
-def validate_singbox_parent_lease(parent_lease_id, uid, byedpi_id=None, startup_guard_id=None):
-    if startup_guard_id is not None and parent_lease_id is not None:
-        raise HelperError("Startup protection requires a separately scoped native target")
-    states = (policy_native_states(uid, byedpi_id, startup_guard_id=startup_guard_id)
-              if startup_guard_id is not None else policy_native_states(uid, byedpi_id))
-    if parent_lease_id is None:
-        if states:
-            raise HelperError("A policy TUN target lease is required when another Ozero session is active")
-        return None
-    matches = [state for state in states if state["uuid"] == parent_lease_id]
-    if len(matches) != 1:
-        raise HelperError("The policy TUN target lease is unavailable")
-    parent = matches[0]
-    if parent["uid"] != uid or parent["phase"] != "active" or parent.get("policyGroupId") is not None:
-        raise HelperError("The policy TUN target lease is not active for this user")
-    if parent["mode"] == "warp":
-        permitted = parent.get("plan", {}).get("egressOnly") is True
-    elif parent["mode"] in {"fptn-tun", "urnetwork-tun"}:
-        permitted = True
-    else:
-        permitted = False
-    if not permitted or not native_parent_identity_current(parent):
-        raise HelperError("The policy TUN target must be an active egress-only WARP, FPTN, or URnetwork lease")
-    for state in states:
-        if state["uuid"] == parent_lease_id:
-            continue
-        if (
-            state["mode"] == "tgwss-warp-egress"
-            and state["uid"] == uid
-            and state.get("parentUuid") == parent_lease_id
-        ):
-            continue
-        if state["mode"] == "routes" and state.get("tunnelUuid", state.get("hevUuid")) == parent_lease_id:
-            raise HelperError("The policy TUN target already owns system routes")
-        raise HelperError("Only the selected egress-only target may coexist with a policy TUN")
-    return parent_lease_id
-
-
 def ensure_no_route_lease():
     for lease_id in lease_files():
         state = read_state(lease_id)

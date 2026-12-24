@@ -338,6 +338,55 @@ class HelperStateValidationTest(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(self.helper.HelperError):
                 self.helper.validate_tgwss_underlay_state(invalid, self.lease_id)
 
+    def test_full_tgwss_recovery_is_bound_to_exact_family_routes_and_link_identity(self):
+        parent = "87654321-4321-4321-4321-cba987654321"
+        for dual in (False, True):
+            operations = self.helper.planned_tgwss_route_operations(self.interface_name, True, dual)
+            self.assertEqual([4, 6] if dual else [4],
+                             [op["family"] for op in operations if op["kind"] == "tgwss_mark_rule"])
+            self.assertEqual(["0.0.0.0/0", "::/0"] if dual else ["0.0.0.0/0"],
+                             [op["value"] for op in operations if op["kind"] == "tgwss_target_route"])
+            state = {"version": self.helper.STATE_VERSION, "uuid": self.lease_id, "uid": 1000,
+                     "mode": "tgwss-warp-egress", "phase": "active", "interfaceName": self.interface_name,
+                     "parentUuid": parent, "pid": 4242, "startTicks": 25, "applied": operations,
+                     "linkIndex": 42, "fullFallback": True, "ipv6Enabled": dual}
+            self.assertEqual(state, self.helper.validate_state(state, self.lease_id))
+            for bad in (dict(state, linkIndex=True), dict(state, linkIndex=0), dict(state, linkIndex=2147483648),
+                        dict(state, fullFallback=False), dict(state, ipv6Enabled=1),
+                        dict(state, ipv6Enabled=not dual), dict(state, applied=operations[:-1])):
+                with self.subTest(dual=dual, bad=bad), self.assertRaises(self.helper.HelperError):
+                    self.helper.validate_state(bad, self.lease_id)
+
+    def test_untracked_managed_child_journal_requires_pid_without_forged_start_ticks(self):
+        common = {"version": self.helper.STATE_VERSION, "uuid": self.lease_id, "uid": 1000,
+                  "phase": "untracked", "pid": 4242, "startTicks": None}
+        hev = dict(common, mode="hev", interfaceName=self.interface_name,
+                   configName="hev-" + self.lease_id + ".yaml")
+        dpi = dict(common, mode="byedpi", listenPort=18080)
+        for state in (hev, dpi):
+            self.assertEqual(state, self.helper.validate_state(state, self.lease_id))
+            for invalid in (dict(state, pid=None), dict(state, startTicks=25)):
+                with self.subTest(mode=state["mode"], invalid=invalid), self.assertRaisesRegex(
+                    self.helper.HelperError, "untracked lease must contain only the child PID"
+                ):
+                    self.helper.validate_state(invalid, self.lease_id)
+
+    def test_warp_group_only_owns_a_matching_egress_lease_with_family_and_link_identity(self):
+        group = "87654321-4321-4321-4321-cba987654321"
+        plan = dict(self.warp_plan(), egressOnly=True, tunnelRoutes=[],
+                    addresses=["10.64.0.2/32", "fd00::2/128"])
+        state = dict(self.warp_state(plan), policyGroupId=group, egressFamilies=[4, 6], linkIndex=42)
+        result = self.helper.validate_state(state, self.lease_id)
+        self.assertEqual(group, result["policyGroupId"])
+        self.assertEqual([4, 6], result["egressFamilies"])
+        self.assertEqual(42, result["linkIndex"])
+        self.assertEqual(result, self.helper.validate_state(result, self.lease_id))
+        for invalid in (dict(state, linkIndex=True), dict(state, linkIndex=0), dict(state, linkIndex="42"),
+                        dict(state, policyGroupId="not-a-group"),
+                        dict(self.warp_state(self.warp_plan()), policyGroupId=group)):
+            with self.subTest(invalid=invalid), self.assertRaises(self.helper.HelperError):
+                self.helper.validate_state(invalid, self.lease_id)
+
     def test_route_lease_state_accepts_legacy_shape_and_rejects_invalid_journal_progress(self):
         plan = self.helper.validate_routes_request(policy_request(False))
         tunnel_uuid = "87654321-4321-4321-4321-cba987654321"
@@ -426,6 +475,18 @@ class HelperStateValidationTest(unittest.TestCase):
         self.assertEqual(host, self.helper.validate_route_state(
             dict(current, bridgeHostState=host), self.lease_id,
         )["bridgeHostState"])
+        unexpected_global_forward = dict(host, sysctls=host["sysctls"] + [
+            {"kind": "ipv6Forward", "name": "default", "original": 1},
+        ])
+        with self.assertRaises(self.helper.HelperError):
+            self.helper.validate_route_state(dict(current, bridgeHostState=unexpected_global_forward), self.lease_id)
+        for invalid_index in (True, 0, 2147483648):
+            with self.assertRaisesRegex(self.helper.HelperError, "route lease link identity"):
+                self.helper.validate_route_state(dict(current, linkIndex=invalid_index), self.lease_id)
+        plain_plan = self.helper.validate_routes_request(policy_request(False))
+        with self.assertRaisesRegex(self.helper.HelperError, "Bridge guard journal"):
+            self.helper.validate_route_state(dict(current, plan=plain_plan,
+                applied=self.helper.planned_route_operations(plain_plan)), self.lease_id)
         for invalid in (dict(host, sysctls=[]), dict(host, sysctls=host["sysctls"] + [
                 {"kind": "ipv6Forward", "name": "../etc", "ifindex": 1, "original": 0}]),
                 dict(host, sysctls=host["sysctls"] + [{"kind": "ipv4Forward", "original": 1}])):
@@ -605,6 +666,10 @@ class HelperStateValidationTest(unittest.TestCase):
         }
         self.assertIsNone(self.helper.validate_singbox_tun_state(state, self.lease_id)["parentUuid"])
         parent_uuid = "87654321-4321-4321-4321-cba987654321"
+        for invalid in (dict(state, parentUuid=self.lease_id),
+                        dict(state, parentUuid=parent_uuid, byeDpiUuid=parent_uuid)):
+            with self.assertRaises(self.helper.HelperError):
+                self.helper.validate_singbox_tun_state(invalid, self.lease_id)
         self.assertEqual(parent_uuid, self.helper.validate_singbox_tun_state(
             dict(state, parentUuid=parent_uuid), self.lease_id,
         )["parentUuid"])

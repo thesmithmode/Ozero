@@ -52,8 +52,8 @@ def marker_source(source):
     return "fptn-tunnel", str(address)
 
 
-def verify_marker_transcript(lines):
-    """Require exact HTTP ordering and actual DNS from each protected cycle."""
+def parse_marker_transcript(lines):
+    """Accept only canonical synthetic marker addresses, never child output."""
     events = []
     for line in lines:
         kind, separator, source = line.partition(":")
@@ -63,6 +63,12 @@ def verify_marker_transcript(lines):
         require(actual_kind == ("fptn-tunnel" if kind == "dns" else kind),
                 "FPTN marker was attributed to the wrong ingress")
         events.append((kind, address))
+    return events
+
+
+def verify_marker_transcript(lines):
+    """Require exact HTTP ordering and actual DNS from each protected cycle."""
+    events = parse_marker_transcript(lines)
     # The source is a canonical address from the isolated test topology only.
     # This diagnostic never includes credentials or arbitrary child output.
     print("OZERO_FPTN_PEER_MARKER_TRANSCRIPT=" + ",".join(kind + ":" + address for kind, address in events),
@@ -112,7 +118,7 @@ table inet {INGRESS_TABLE} {{
 """
 
 
-def verify_marker_ingress_counters(snapshot):
+def parse_marker_ingress_counters(snapshot):
     counters = {}
     for item in snapshot["nftables"]:
         if "counter" not in item:
@@ -125,10 +131,47 @@ def verify_marker_ingress_counters(snapshot):
                 "Unexpected isolated FPTN ingress counter")
         counters[name] = packets
     require(set(counters) == set(INGRESS_COUNTERS), "Missing isolated FPTN ingress counters")
+    return counters
+
+
+def verify_marker_ingress_counters(snapshot):
+    counters = parse_marker_ingress_counters(snapshot)
     print("OZERO_FPTN_PEER_INGRESS_COUNTS=" + json.dumps(counters, sort_keys=True), flush=True)
     require(counters["physical_http"] >= 5 and counters["tunnel_http"] >= 4 and
             counters["tunnel_dns"] >= 2 and counters["unexpected_http"] == counters["unexpected_dns"] == 0,
             "Actual FPTN packet ingress disagreed with the physical/tunnel marker transcript")
+
+
+def failed_peer_evidence(namespace, markers):
+    # Preserve the original app failure; the marker service and nft observer
+    # still belong to the isolated peer. Never emit arbitrary stderr/stdout.
+    try:
+        lab.stop_process(markers)
+        output, _ = markers.communicate(timeout=5)
+        require(isinstance(output, str) and len(output) <= 8192, "Oversized diagnostic transcript")
+        lines = output.splitlines()
+        require(len(lines) <= 64, "Oversized diagnostic transcript")
+        events = parse_marker_transcript(lines)
+        print("OZERO_FPTN_FAILURE_PEER_MARKER_TRANSCRIPT=" +
+              ",".join(kind + ":" + address for kind, address in events), flush=True)
+    except Exception:
+        print("OZERO_FPTN_FAILURE_PEER_MARKER_TRANSCRIPT=UNAVAILABLE", flush=True)
+    try:
+        snapshot = json.loads(lab.command(*native.inside(
+            namespace, "/usr/sbin/nft", "-j", "list", "table", "inet", INGRESS_TABLE)))
+        counters = parse_marker_ingress_counters(snapshot)
+        print("OZERO_FPTN_FAILURE_PEER_INGRESS_COUNTS=" + json.dumps(counters, sort_keys=True), flush=True)
+    except Exception:
+        print("OZERO_FPTN_FAILURE_PEER_INGRESS_COUNTS=UNAVAILABLE", flush=True)
+
+
+def verify_cycle_stages(observed):
+    prefix = "OZERO_INSTALLED_FPTN_CYCLE_"
+    stages = ("CLASSIFIER_READY", "NUMERIC_HTTP_STARTED", "NUMERIC_HTTP_OK",
+              "FAKEIP_DNS_STARTED", "FAKEIP_DNS_OK", "FAKEIP_HTTP_STARTED", "FAKEIP_HTTP_OK")
+    expected = [f"{prefix}{cycle}_{stage}" for cycle in (1, 2) for stage in stages]
+    require([line for line in observed if line.startswith(prefix)] == expected,
+            "Installed FPTN cycle stage evidence is incomplete or out of order")
 
 
 def install_marker_ingress_observer(namespace):
@@ -254,8 +297,10 @@ def exact_native_child(namespace, uid, launcher):
         pid = int(field)
         try:
             executable = Path(os.readlink(f"/proc/{pid}/exe"))
-            if executable.name != "fptn-desktop-host" or not executable.parent.name.startswith("ozero-fptn-"):
+            if executable != Path("/usr/libexec/ozero/fptn/fptn-desktop-host"):
                 continue
+            require(executable.stat().st_uid == 0 and executable.stat().st_mode & 0o6022 == 0,
+                    "The installed FPTN launcher is not the immutable packaged executable")
             status = dict(line.split(":", 1) for line in Path(f"/proc/{pid}/status").read_text().splitlines()
                           if ":" in line)
             if int(status["Uid"].split()[0]) != uid:
@@ -277,8 +322,8 @@ def verify_unprivileged_native_tun(namespace, user, launcher, cycle):
     status = dict(line.split(":", 1) for line in Path(f"/proc/{pid}/status").read_text().splitlines()
                   if ":" in line)
     require(list(map(int, status["Uid"].split())) == [user.pw_uid] * 4 and
-            int(status["CapEff"].strip(), 16) == 0 and int(status["CapPrm"].strip(), 16) == 0,
-            "FPTN runner did not remain unprivileged")
+            int(status["CapEff"].strip(), 16) == 0 and int(status["CapPrm"].strip(), 16) == 0
+            and status["NoNewPrivs"].strip() == "1", "FPTN runner did not remain unprivileged")
     descriptors = []
     for path in Path(f"/proc/{pid}/fd").iterdir():
         try:
@@ -376,6 +421,7 @@ def run_installed(client, launcher, user, runtime_environment):
         "OZERO_INSTALLED_LINUX_POLICY_TUN_OK": 1,
     }.items():
         require(observed.count(marker) == count, "Missing installed FPTN proof: " + marker)
+    verify_cycle_stages(observed)
     require(killed and proofs == 2, "Installed FPTN native ownership or interruption proof is incomplete")
     addresses = [str(ipaddress.IPv4Address(line.split("=", 1)[1])) for line in observed
                  if line.startswith("OZERO_INSTALLED_FPTN_EGRESS_V4=")]
@@ -407,7 +453,11 @@ def exercise(uid, launcher, server, passwd):
         markers = start_markers(stack, peer, user)
         policy.wait_ipv6_ready(client)
         baseline = lab.deb.network_policy_state(client)
-        run_installed(client, launcher, user, runtime_environment)
+        try:
+            run_installed(client, launcher, user, runtime_environment)
+        except Exception:
+            failed_peer_evidence(peer, markers)
+            raise
         require(upstream.poll() is None and markers.poll() is None, "Controlled FPTN peer exited early")
         lab.stop_process(markers)
         verify_marker_transcript(markers.stdout.read().splitlines())

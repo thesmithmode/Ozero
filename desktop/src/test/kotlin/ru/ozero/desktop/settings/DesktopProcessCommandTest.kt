@@ -28,6 +28,15 @@ class DesktopProcessCommandTest {
 
     @Test
     fun `Linux pdeath child survives launch caller and retains process builder settings`() {
+        verifyParentBoundChild(noNewPrivileges = false)
+    }
+
+    @Test
+    fun `Linux immutable runtime child remains parent bound with no new privileges`() {
+        verifyParentBoundChild(noNewPrivileges = true)
+    }
+
+    private fun verifyParentBoundChild(noNewPrivileges: Boolean) {
         assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
         assumeTrue(Files.isExecutable(Path.of("/usr/bin/setpriv")))
 
@@ -37,6 +46,7 @@ class DesktopProcessCommandTest {
         val builder = ProcessBuilder(
             parentBoundCommand(
                 listOf("/bin/sh", "-c", "printf '%s' \"\$OZERO_LAUNCHER_TEST_VALUE\"; exec /bin/sleep 30"),
+                noNewPrivileges = noNewPrivileges,
             ),
         ).redirectOutput(output.toFile()).apply {
             environment()["OZERO_LAUNCHER_TEST_VALUE"] = "environment-and-redirection-preserved"
@@ -62,6 +72,10 @@ class DesktopProcessCommandTest {
                 "pdeathsig killed the child with its short-lived caller",
             )
             assertEquals("environment-and-redirection-preserved", Files.readString(output))
+            if (noNewPrivileges) {
+                val status = Files.readAllLines(Path.of("/proc", process.pid().toString(), "status"))
+                assertTrue(status.any { it.startsWith("NoNewPrivs:") && it.substringAfter(':').trim() == "1" })
+            }
         } finally {
             if (launchCaller.isAlive) {
                 launchCaller.interrupt()
@@ -107,7 +121,8 @@ class DesktopProcessCommandTest {
                 caller.join(TimeUnit.SECONDS.toMillis(5))
                 assertFalse(caller.isAlive, "test child did not report readiness")
                 assertEquals(null, failureRef.get())
-                val child = requireNotNull(processRef.get())
+                val child: Process? = processRef.get()
+                check(child != null) { "The test child did not launch" }
                 if (stableCreator) {
                     assertFalse(child.waitFor(1_200, TimeUnit.MILLISECONDS), "self-bound agent died with its caller")
                 } else {

@@ -334,6 +334,44 @@ def collect(root, logs, output):
     write_json(output / "completed.json", receipt)
 
 
+
+def diagnose(root, logs, captured, diagnostic):
+    """Keep verified probe bytes for investigation only, never a completion receipt."""
+    path = validated_root(root, os.getuid())
+    recorded = json.loads((captured / "origin.json").read_text())
+    current = origin()
+    require(set(recorded) == {*current, "package_sha256"}
+            and {key: recorded[key] for key in current} == current
+            and re.fullmatch(r"[a-f0-9]{64}", recorded["package_sha256"]),
+            "Installed coverage diagnostic origin does not match this run")
+    manifest = json.loads((captured / "classes.json").read_text())
+    diagnostic.mkdir(exist_ok=False)
+    write_json(diagnostic / "origin.json", recorded)
+    write_json(diagnostic / "classes.json", manifest)
+    statuses = {}
+    for scenario, (log, marker, _) in SCENARIOS.items():
+        source = path / "data" / (scenario + ".exec")
+        log_path = logs / log
+        result = {"probe": "missing", "traffic_marker_present": (
+            log_path.is_file() and marker in log_path.read_text(errors="replace").splitlines()
+        )}
+        if os.path.lexists(source):
+            target = diagnostic / (scenario + ".exec")
+            try:
+                require(source.lstat().st_uid == os.getuid(), "Unexpected diagnostic execution owner")
+                digest = check_execution(source, scenario, manifest)
+                shutil.copyfile(source, target)
+                require(check_execution(target, scenario, manifest) == digest,
+                        "Installed diagnostic execution digest mismatch")
+                result.update(probe="verified", sha256=digest)
+            except (OSError, ValueError, RuntimeError):
+                target.unlink(missing_ok=True)
+                result["probe"] = "invalid"
+        statuses[scenario] = result
+    # Deliberately omit completed.json: the aggregate can only accept the
+    # distinct full receipt artifact after every outer traffic/cleanup assertion.
+    write_json(diagnostic / "diagnostic-only.json", {"eligible_for_gate": False, "workloads": statuses})
+
 def verify(receipt_directory, output, compiled_directories):
     recorded = json.loads((receipt_directory / "origin.json").read_text())
     current = origin()
@@ -367,6 +405,9 @@ def main():
     collect_args = sub.add_parser("collect")
     for name in ("root", "logs", "output"):
         collect_args.add_argument("--" + name, type=Path, required=True)
+    diagnostic_args = sub.add_parser("diagnose")
+    for name in ("root", "logs", "captured", "diagnostic"):
+        diagnostic_args.add_argument("--" + name, type=Path, required=True)
     verify_args = sub.add_parser("verify")
     for name in ("receipt-directory", "output"):
         verify_args.add_argument("--" + name, type=Path, required=True)
@@ -378,6 +419,8 @@ def main():
         write_json(args.output, verify_instrumented_jars(args.app_directory, args.instrumented_directory))
     elif args.action == "collect":
         collect(args.root, args.logs, args.output)
+    elif args.action == "diagnose":
+        diagnose(args.root, args.logs, args.captured, args.diagnostic)
     else:
         classes, workloads = verify(args.receipt_directory, args.output, args.classes)
         print(f"OZERO_REAL_INSTALLED_COVERAGE_VERIFIED {classes} exact classes; {workloads} native workloads")

@@ -263,7 +263,7 @@ class LinuxRouteConfiguratorBrokerTest {
             assertThrows(IllegalArgumentException::class.java) {
                 configurator.activateGuarded(safePlan.copy(interfaceName = "ozero-fptn"), guard)
             }
-            for (cycle in 1..2) configurator.activateGuarded(safePlan, guard).close()
+            repeat(2) { configurator.activateGuarded(safePlan, guard).close() }
             guard.close()
             guard.close()
             assertThrows(IllegalStateException::class.java) { configurator.activateGuarded(safePlan, guard) }

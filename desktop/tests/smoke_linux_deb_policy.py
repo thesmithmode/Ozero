@@ -458,11 +458,18 @@ def start_service(stack, namespace, user, action, uid):
     return process
 
 
-def verify_cleanup(client, calls, state, cycles=1):
+def verify_cleanup(client, calls, state, cycles=1, *, guarded=False):
     journal = lab.deb.read_dns_calls(calls)
-    expected = [["dns", TUN, DNS], ["domain", TUN, "~."], ["default-route", TUN, "yes"], ["revert", TUN]]
+    expected = [["dns", TUN, DNS], ["domain", TUN, "~."], ["default-route", TUN, "yes"]]
+    if guarded:
+        # Handoff reads the exact installed settings before removing its packet gate.
+        # Keep the entire ordered transaction, including readbacks, rather than
+        # suppressing resolver calls or admitting an additional mutation.
+        expected.extend([["dns", TUN], ["domain", TUN], ["default-route", TUN]])
+    expected.append(["revert", TUN])
     operations = [op for op in journal if len(op) >= 2 and op[1] == TUN]
-    require(operations == expected * cycles and not state.exists(), "Policy DNS settings were not installed and reverted")
+    require(operations == expected * cycles and not state.exists() and not state.with_suffix(".metadata").exists(),
+            "Policy DNS settings were not installed and reverted")
     lab.deb.assert_interface_absent(client, TUN)
     lab.deb.assert_network_state(client, clean=True)
     require(not list(lab.deb.STATE_DIRECTORY.glob("*.json")), "A helper lease survived policy disconnect")
@@ -584,7 +591,7 @@ def exercise(uid, launcher, groups=False, gfvpn=False):
         else:
             require(resolver.poll() is None and select.select([resolver.stdout], [], [], 5)[0]
                     and resolver.stdout.readline() == "forwarded\n", "System DNS did not use the test stub")
-        verify_cleanup(client, calls, state, cycles=2 if groups else 1)
+        verify_cleanup(client, calls, state, cycles=2 if groups else 1, guarded=not groups and not gfvpn)
         if not groups and not gfvpn:
             guard = subprocess.run([*lab.netns(client), "/usr/sbin/nft", "-j", "list", "table", "inet",
                                     "ozero_startup_guard"], capture_output=True, text=True, timeout=10)

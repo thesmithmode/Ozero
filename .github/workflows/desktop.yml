@@ -2228,8 +2228,23 @@ jobs:
           root="$OZERO_CI_INSTALLED_COVERAGE_ROOT"
           [[ "$root" =~ ^/var/tmp/ozero-installed-coverage\.[a-zA-Z0-9]{6}$ ]]
           trap 'sudo rm -rf -- "$root"' EXIT
-          python3 desktop/tests/installed_linux_coverage.py collect \
-            --root "$root" --logs "$RUNNER_TEMP" --output "$RUNNER_TEMP/desktop-installed-coverage"
+          if python3 desktop/tests/installed_linux_coverage.py collect \
+            --root "$root" --logs "$RUNNER_TEMP" --output "$RUNNER_TEMP/desktop-installed-coverage"; then
+            exit 0
+          else
+            collect_status=$?
+            python3 desktop/tests/installed_linux_coverage.py diagnose \
+              --root "$root" --logs "$RUNNER_TEMP" --captured "$RUNNER_TEMP/desktop-installed-coverage" \
+              --diagnostic "$RUNNER_TEMP/desktop-installed-coverage-diagnostic" || echo "Installed probe diagnostics unavailable"
+            exit "$collect_status"
+          fi
+      - name: Upload incomplete installed probe diagnostics (never a coverage gate input)
+        if: ${{ !cancelled() && steps.installed-coverage-collect.outcome == 'failure' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-installed-probe-diagnostic-only
+          path: ${{ runner.temp }}/desktop-installed-coverage-diagnostic
+          if-no-files-found: ignore
       - name: Upload installed Linux JaCoCo receipt
         if: ${{ !cancelled() && steps.installed-coverage-collect.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

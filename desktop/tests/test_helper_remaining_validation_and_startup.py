@@ -117,6 +117,30 @@ class HelperRemainingValidationTest(unittest.TestCase):
         with self.assertRaisesRegex(self.helper.HelperError, "validated public-unicast"):
             self.helper.validate_routes_request(route_plan(tunnelRoutes=["0.0.0.0/0"], bypassLan=True))
 
+    def test_live_fakeip_host_bypass_is_refused_but_old_exact_cleanup_remains_readable(self):
+        # A normal main-table host exception would take precedence over the
+        # classifier's FakeIP route. Current admission must deny both ranges.
+        plan = route_plan(interfaceName=self.helper.POLICY_TUN_INTERFACE, externalTunnel=True,
+                          addresses=self.helper.POLICY_TUN_ADDRESSES, bypassLan=True,
+                          tunnelRoutes=list(self.helper.LAN_PUBLIC_IPV4) + ["2000::/3"],
+                          policyFakeIpV6=True)
+        valid = self.helper.validate_routes_request(dict(plan, bypassRoutes=["198.20.0.1/32", "fc00:4000::1/128"]))
+        self.assertEqual(["198.20.0.1/32", "fc00:4000::1/128"], valid["bypassRoutes"])
+        for host in ("198.18.0.42/32", "fc00::42/128"):
+            with self.subTest(host=host), self.assertRaisesRegex(self.helper.HelperError, "cannot target FakeIP"):
+                self.helper.validate_routes_request(dict(plan, bypassRoutes=[host]))
+            old = dict(plan, bypassRoutes=[host])
+            old.pop("policyFakeIpV6")
+            # Exactly the old rule can be read for cleanup; never admit it as a new start.
+            self.assertEqual([host], self.helper.validate_routes_request(old, restoring=True)["bypassRoutes"])
+            with self.assertRaisesRegex(self.helper.HelperError, "requires FakeIP protection"):
+                self.helper.validate_routes_request(old)
+        for bad, message in ((dict(plan, policyFakeIpV6=1), "Invalid policy TUN FakeIP protection"),
+                             (dict(plan, addresses=self.helper.POLICY_TUN_IPV4_ADDRESSES),
+                              "addresses and IPv6 routes do not match")):
+            with self.subTest(bad=bad), self.assertRaisesRegex(self.helper.HelperError, message):
+                self.helper.validate_routes_request(bad)
+
     def test_shared_address_and_network_parsers_reject_invalid_values(self):
         for value in (None, "", "10.0.0.1%eth0", "0.0.0.0/0", "224.0.0.1/32", "invalid"):
             with self.subTest(value=value), self.assertRaises(self.helper.HelperError):

@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from smoke_singbox_byedpi_policy import canonical_scope_snapshot
+from scoped_packet_identity import canonical_scope_snapshot
 
 
 class ScopePacketGateSnapshotTest(unittest.TestCase):
@@ -53,6 +53,27 @@ class ScopePacketGateSnapshotTest(unittest.TestCase):
             self.assertNotEqual(
                 retired, canonical_scope_snapshot(changed, self.text(str(inode)), self.path, inode, root),
             )
+
+    def test_ipv4_only_scope_requires_exactly_one_selector_not_the_dual_family_shape(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            scope = root / self.path
+            scope.mkdir(parents=True)
+            inode = scope.stat().st_ino
+            live_entries = self.entries(self.path)[:-1]
+            live_text = "\n".join(self.text(f'"{self.path}"').splitlines()[:2] + ["}"])
+            live = canonical_scope_snapshot(live_entries, live_text, self.path, inode, root, expected_selectors=1)
+            scope.rmdir()
+            retired_entries = self.entries(str(inode))[:-1]
+            retired_text = "\n".join(self.text(str(inode)).splitlines()[:2] + ["}"])
+            self.assertEqual(live, canonical_scope_snapshot(
+                retired_entries, retired_text, self.path, inode, root, expected_selectors=1,
+            ))
+            with self.assertRaises(RuntimeError):
+                canonical_scope_snapshot(retired_entries, retired_text, self.path, inode, root)
+            with self.assertRaises(RuntimeError):
+                canonical_scope_snapshot(self.entries(str(inode)), self.text(str(inode)), self.path, inode,
+                                         root, expected_selectors=1)
 
     def test_different_scope_id_level_or_missing_rule_cannot_match(self):
         with TemporaryDirectory() as temporary:

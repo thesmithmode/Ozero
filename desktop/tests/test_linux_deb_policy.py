@@ -4,7 +4,9 @@ import io
 from pathlib import Path
 import runpy
 import socket
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 from types import SimpleNamespace
@@ -28,6 +30,52 @@ class LinuxPolicyPeerTest(unittest.TestCase):
         self.assertEqual(lab.command.call_args_list[-1],
                          mock.call("/usr/bin/mount", "--bind", str(self.peer.LAB / "resolv.conf"),
                                    "/run/systemd/resolve/stub-resolv.conf"))
+
+    def test_guarded_dns_handoff_records_readback_between_exact_install_and_revert(self):
+        globals_ = self.peer.verify_cleanup.__globals__
+        with tempfile.TemporaryDirectory() as directory:
+            calls, _, _, _, _, state, shim = self.peer.lab.deb.write_resolvectl_shim(Path(directory))
+            index = str(socket.if_nametoindex("lo"))
+            for operation, value in (("dns", "1.1.1.1"), ("domain", "~."), ("default-route", "yes")):
+                subprocess.run([str(shim), operation, index, value], check=True)
+            for operation, value in (("dns", "1.1.1.1"), ("domain", "~."), ("default-route", "yes")):
+                output = subprocess.check_output([str(shim), operation, index], text=True)
+                self.assertEqual(output.strip(), f"Link {index} (lo): {value}")
+            subprocess.run([str(shim), "revert", index], check=True)
+            self.assertFalse(state.exists())
+            self.assertFalse(state.with_suffix(".metadata").exists())
+            lab = mock.Mock()
+            lab.deb.read_dns_calls.side_effect = self.peer.lab.deb.read_dns_calls
+            lab.deb.STATE_DIRECTORY = Path(directory)
+            lab.deb.assert_interface_absent = mock.Mock()
+            lab.deb.assert_network_state = mock.Mock()
+            with mock.patch.dict(globals_, lab=lab, TUN="lo"):
+                self.peer.verify_cleanup("client", calls, state, guarded=True)
+                lab.deb.assert_interface_absent.assert_called_once_with("client", "lo")
+                lab.deb.assert_network_state.assert_called_once_with("client", clean=True)
+                journal = lab.deb.read_dns_calls(calls)
+                self.assertEqual(journal, [
+                    ["dns", "lo", "1.1.1.1"], ["domain", "lo", "~."], ["default-route", "lo", "yes"],
+                    ["dns", "lo"], ["domain", "lo"], ["default-route", "lo"], ["revert", "lo"],
+                ])
+                for invalid in (
+                    journal[:3] + journal[4:],  # omitted handoff proof
+                    journal[:3] + [["dns", "lo", "8.8.8.8"]] + journal[3:],  # extra mutation
+                    journal[:3] + [journal[4], journal[3], journal[5], journal[6]],  # wrong order
+                    journal + [journal[-1]],  # repeated revert
+                ):
+                    with self.subTest(invalid=invalid), mock.patch.object(
+                        lab.deb, "read_dns_calls", return_value=invalid,
+                    ), self.assertRaisesRegex(RuntimeError, "Policy DNS settings"):
+                        self.peer.verify_cleanup("client", calls, state, guarded=True)
+                with self.assertRaisesRegex(RuntimeError, "Policy DNS settings"):
+                    self.peer.verify_cleanup("client", calls, state)
+
+                with mock.patch.object(lab.deb, "read_dns_calls", return_value=(journal[:3] + journal[-1:]) * 2):
+                    self.peer.verify_cleanup("client", calls, state, cycles=2)
+                state.with_suffix(".metadata").write_text("{}")
+                with self.assertRaisesRegex(RuntimeError, "Policy DNS settings"):
+                    self.peer.verify_cleanup("client", calls, state, guarded=True)
 
     def test_only_the_expected_connect_destination_and_port_are_permitted(self):
         for frame in (
