@@ -116,6 +116,10 @@ internal object InstalledLinuxPolicyTunSmoke {
     }
 
     fun exercise(dependencies: RunDependencies) {
+        if (System.getenv("OZERO_INSTALLED_POLICY_TGWSS_SECONDARY") == "1") {
+            InstalledLinuxTelegramMixedSmoke.exercise(dependencies)
+            return
+        }
         if (System.getenv("OZERO_INSTALLED_POLICY_GFVPN_SECONDARY") == "1") {
             InstalledLinuxGfVpnPolicySmoke.exercise(dependencies)
             return

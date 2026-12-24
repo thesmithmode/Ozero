@@ -101,7 +101,7 @@ def create_pair():
     return client, peer
 
 
-def start_peer(stack, peer, helper, private, client_public):
+def start_peer(stack, peer, helper, private, client_public, ipv6_addresses=None):
     process = subprocess.Popen([*netns(peer), helper.AWG_GO_PATH, "-f", PEER],
                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     stack.callback(stop_process, process)
@@ -109,13 +109,20 @@ def start_peer(stack, peer, helper, private, client_public):
     while not Path(helper.AWG_SOCKET_DIRECTORY, PEER + ".sock").exists():
         require(process.poll() is None and time.monotonic() < deadline, "Local AmneziaWG peer did not start")
         time.sleep(0.05)
+    allowed = CLIENT_IP + "/32"
+    if ipv6_addresses is not None:
+        allowed += ", " + ipv6_addresses[0] + "/128"
     config = (f"[Interface]\nPrivateKey = {private}\nListenPort = 2408\n"
-              f"[Peer]\nPublicKey = {client_public}\nAllowedIPs = {CLIENT_IP}/32\n")
+              f"[Peer]\nPublicKey = {client_public}\nAllowedIPs = {allowed}\n")
     command(*netns(peer), helper.AWG_PATH, "setconf", PEER, "/dev/stdin", data=config)
     deb.run_ip(peer, "address", "add", PEER_IP + "/32", "dev", PEER)
     deb.run_ip(peer, "address", "add", SERVICE_IP + "/32", "dev", "lo")
     deb.run_ip(peer, "link", "set", PEER, "mtu", "1280", "up")
     deb.run_ip(peer, "route", "add", CLIENT_IP + "/32", "dev", PEER)
+    if ipv6_addresses is not None:
+        client_v6, peer_v6 = ipv6_addresses
+        deb.run_ip(peer, "-6", "address", "add", peer_v6 + "/128", "dev", PEER, "nodad")
+        deb.run_ip(peer, "-6", "route", "add", client_v6 + "/128", "dev", PEER)
 
 
 def handshake(namespace, awg, interface, expected_key):

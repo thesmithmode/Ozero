@@ -123,6 +123,12 @@ class ClassifierAuxiliaryRouteTest(unittest.TestCase):
             ]), mock.patch.object(helper, "run_ip") as mutate:
                 self.assertEqual(missing, helper.classifier_missing_addresses(state))
             mutate.assert_not_called()
+        # A still-present tentative address must delay READY, not authorize
+        # repair of supposedly kernel-removed routes.
+        with mock.patch.object(helper, "query_ip_json", return_value=[
+            {"ifname": "ozero-sbox", "addr_info": [v4, dict(v6, tentative=True)]},
+        ]):
+            self.assertEqual(set(), helper.classifier_missing_addresses(state, require_ready=False))
         invalid = (
             ([dict(v4, prefixlen=24)], []),
             ([dict(v4, address="10.89.0.2")], []),

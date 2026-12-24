@@ -438,7 +438,7 @@ def ensure_singbox_tun_interface(state, plan, allow_missing_addresses=False):
         # The exact pinned native classifier can recreate its own missing
         # addresses on the persistent TUN. Never accept a changed prefix,
         # foreign address, or another device that acquired a leased address.
-        return classifier_missing_addresses(state)
+        return classifier_missing_addresses(state, require_ready=False)
 
 
 def remove_persistent_tun(interface_name):

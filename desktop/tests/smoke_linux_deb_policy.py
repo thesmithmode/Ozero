@@ -533,7 +533,7 @@ def exercise(uid, launcher, groups=False, gfvpn=False):
     print("OZERO_INSTALLED_LINUX_POLICY_LAB_OK", flush=True)
 
 
-def isolated(uid, launcher, descriptors, groups=False, gfvpn=False):
+def isolated(uid, launcher, descriptors, groups=False, gfvpn=False, scenario=None):
     require(os.getpid() == 1 and len(descriptors) == len(lab.NS_TYPES), "Missing private PID namespace")
     for kind, fd in zip(lab.NS_TYPES, descriptors):
         require(os.fstat(fd).st_ino != os.stat("/proc/self/ns/" + kind).st_ino, "Missing private " + kind)
@@ -545,7 +545,10 @@ def isolated(uid, launcher, descriptors, groups=False, gfvpn=False):
         require(not any(tag.startswith("shared:") for tag in tags), "Mount propagation is not private")
     # Keep namespace handles, helper state and resolver fixtures off the host.
     lab.command("/usr/bin/mount", "-n", "-t", "tmpfs", "-o", "mode=0755,nosuid,nodev", "tmpfs", "/run")
-    exercise(uid, launcher, groups, gfvpn)
+    if scenario is None:
+        exercise(uid, launcher, groups, gfvpn)
+    else:
+        scenario(uid, launcher)
 
 
 def main():

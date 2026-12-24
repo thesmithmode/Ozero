@@ -71,7 +71,7 @@ def start_singbox_process(uid, gid, config_json, fingerprints_out=None, expected
     return process, start_ticks
 
 
-def classifier_missing_addresses(state):
+def classifier_missing_addresses(state, require_ready=True):
     """A native graceful close may delete its exact addresses, never a foreign replacement."""
     expected = {ipaddress.ip_interface(value) for value in state["addresses"]}
     expected_ips = {value.ip for value in expected}
@@ -102,7 +102,7 @@ def classifier_missing_addresses(state):
                         or "dadfailed" in address):
                     raise HelperError("The original classifier TUN addresses changed")
                 seen.add(current)
-                if "tentative" not in address:
+                if not require_ready or "tentative" not in address:
                     observed.add(current)
             elif not (current.version == 6 and current.ip.is_link_local and address.get("scope") == "link"):
                 raise HelperError("The original classifier TUN addresses changed")
