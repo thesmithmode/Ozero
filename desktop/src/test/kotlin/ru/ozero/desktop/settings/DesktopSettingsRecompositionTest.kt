@@ -53,24 +53,25 @@ class DesktopSettingsRecompositionTest {
         val telegram = onNodeWithText("Telegram-канал Ozero")
         disabled.assertExists()
         onNodeWithText("Версия 1.0").assertExists()
-        listOf(project, releases, telegram).forEach { it.assertIsNotEnabled() }
+        project.assertDoesNotExist()
+        releases.assertDoesNotExist()
+        telegram.assertIsNotEnabled()
 
         runOnIdle { allowed = true }
         disabled.assertDoesNotExist()
-        project.assertIsEnabled().performClick()
+        telegram.assertIsEnabled().performClick()
         runOnIdle { opener = { second += it } }
         telegram.assertIsEnabled().performClick()
         runOnIdle { version = "2.0" }
         onNodeWithText("Версия 2.0").assertExists()
-        releases.assertIsEnabled().performClick()
+        telegram.assertIsEnabled().performClick()
         runOnIdle { allowed = false }
         disabled.assertExists()
-        listOf(project, releases, telegram).forEach { it.assertIsNotEnabled() }
-        assertEquals(listOf(URI("https://github.com/thesmithmode/Ozero")), first)
-        assertEquals(
-            listOf(URI("https://t.me/vpn_ozero"), URI("https://github.com/thesmithmode/Ozero/releases")),
-            second,
-        )
+        project.assertDoesNotExist()
+        releases.assertDoesNotExist()
+        telegram.assertIsNotEnabled()
+        assertEquals(listOf(URI("https://t.me/vpn_ozero")), first)
+        assertEquals(List(2) { URI("https://t.me/vpn_ozero") }, second)
     }
 
     @Test

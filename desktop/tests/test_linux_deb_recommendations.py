@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from deb_archive import deb_members
@@ -26,6 +27,35 @@ NATIVE_PAYLOAD = (
     "singbox/linux-x86_64/sing-box",
     "singbox/linux-x86_64/LICENSE",
 )
+
+
+FPTN_PACKAGE_MEMBERS = (
+    "fptn-desktop-host", "libfptn_desktop_host.so", "FPTN-LICENSE.txt",
+    "licenses/base64-LICENSE", "licenses/boringssl-LICENSE", "licenses/camouflage_tls-LICENSE",
+    "licenses/fptn-LICENSE", "licenses/libtuntap-README.md", "licenses/ntp_client-license.md",
+    "licenses/yaff-2-NOTICES", "licenses/yaff-LICENSE",
+)
+
+
+def stage_fptn_fixture(native, package_root):
+    # This metadata-only package contains matching fixture bytes in both
+    # sources. Authentic native runtime bytes are verified by the build lane.
+    source = native / "fptn/linux-x86_64"
+    entries = {}
+    for name in FPTN_PACKAGE_MEMBERS:
+        content = ("FPTN packaging fixture: " + name + "\n").encode()
+        target = source / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+        entries[name] = hashlib.sha256(content).hexdigest()
+    (source / "SHA256SUMS").write_text("".join(f"{digest}  {name}\n" for name, digest in sorted(entries.items())))
+    (source / "provenance.json").write_text('{"fixture":true}\n')
+    directory = package_root / "opt/ozero/lib/app"
+    directory.mkdir(parents=True)
+    with zipfile.ZipFile(directory / "Ozero Desktop-fixture.jar", "w") as archive:
+        for name in (*FPTN_PACKAGE_MEMBERS, "SHA256SUMS", "provenance.json"):
+            archive.write(source / name, "native/fptn/linux-x86_64/" + name)
+    return source
 
 
 def stage_rulesets(source_desktop, desktop):
@@ -103,6 +133,7 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                 generated_entry.parent.mkdir(parents=True)
                 generated_entry.write_text("[Desktop Entry]\nType=Application\nName=Ozero\nIcon=/opt/ozero/lib/Ozero.png\n")
                 shutil.copy2(icon, generated_entry.parent / "Ozero.png")
+                fptn = stage_fptn_fixture(native, files)
                 package = desktop / "build/compose/binaries/main/deb/ozero-fixture.deb"
                 package.parent.mkdir(parents=True)
                 package_environment = os.environ.copy()
@@ -155,6 +186,19 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                     self.assertEqual(wrong_package, package.read_bytes())
                     shutil.copy2(icon, generated_icon)
                     package.write_bytes(original_package)
+                    # A mismatched native byte must fail the full repack
+                    # transaction instead of publishing an inconsistent DEB.
+                    library = fptn / "libfptn_desktop_host.so"
+                    matching = library.read_bytes()
+                    library.write_bytes(matching + b"changed")
+                    mismatch = subprocess.run(
+                        ["bash", str(scripts / "repack-linux-deb.sh")],
+                        env=package_environment, capture_output=True, text=True,
+                    )
+                    self.assertNotEqual(0, mismatch.returncode)
+                    self.assertIn("could not stage the exact immutable FPTN runtime", mismatch.stderr)
+                    self.assertEqual(original_package, package.read_bytes())
+                    library.write_bytes(matching)
                 subprocess.run(
                     ["bash", str(scripts / "repack-linux-deb.sh")],
                     env=package_environment,
@@ -180,6 +224,11 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                 self.assertIn("./usr/libexec/ozero/ozero-tray.py", contents)
                 self.assertIn("./opt/ozero/lib/Ozero.png", contents)
                 self.assertIn("./usr/libexec/ozero/ozero-net-helper", contents)
+                for name in (*FPTN_PACKAGE_MEMBERS, "SHA256SUMS", "provenance.json"):
+                    row = next(line for line in contents.splitlines()
+                               if line.endswith(" ./usr/libexec/ozero/fptn/" + name))
+                    mode = "-rwxr-xr-x" if name == "fptn-desktop-host" else "-rw-r--r--"
+                    self.assertEqual(row.split()[:2], [mode, "root/root"])
                 tampered = staged_rulesets / "geosite-telegram.srs"
                 original = tampered.read_bytes()
                 tampered.write_bytes(original + b"x")
@@ -210,6 +259,9 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                     control_directory = Path(extracted_directory) / "control"
                     subprocess.run(["dpkg-deb", "--control", str(package), str(control_directory)], check=True)
                     self.assertTrue((Path(extracted_directory) / "opt/ozero/lib/ozero-Ozero.desktop").is_file())
+                    for name in (*FPTN_PACKAGE_MEMBERS, "SHA256SUMS", "provenance.json"):
+                        installed = Path(extracted_directory) / "usr/libexec/ozero/fptn" / name
+                        self.assertEqual(installed.read_bytes(), (fptn / name).read_bytes())
                     self.assertTrue(
                         (Path(extracted_directory) / "usr/share/applications/ozero-Ozero.desktop").is_file()
                     )

@@ -2,6 +2,7 @@ package ru.ozero.desktop
 
 import java.io.IOException
 import java.nio.file.Files
+import java.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -26,7 +27,10 @@ import ru.ozero.shared.routingui.RoutingPresets
 import ru.ozero.singboxconfig.ConfigBuilder
 import ru.ozero.singboxfmt.VLESSBean
 
-internal fun autoSubscription(vararg hosts: String, order: Int = 0): DesktopSubscriptionGroup {
+internal fun autoSubscription(vararg hosts: String, order: Int = 0): DesktopSubscriptionGroup =
+    autoSubscription(hosts.asList(), order)
+
+private fun autoSubscription(hosts: List<String>, order: Int = 0): DesktopSubscriptionGroup {
     val id = DesktopSubscriptionStore.newGroupId()
     val profiles = hosts.map { host ->
         val bean = VLESSBean().apply {
@@ -72,6 +76,14 @@ internal class DesktopSingboxAutomaticProfileTest {
         assertEquals("ozero-chain-1", outbounds.getJSONObject(4).getString("detour"))
         assertEquals("direct", outbounds.getJSONObject(5).getString("type"))
         assertEquals("proxy", JSONObject(plan.profile.sourceJson).getJSONObject("route").getString("final"))
+        val repeatedWrapper = listOf(group.profiles[0].id, group.profiles[0].id)
+        assertThrows(IllegalArgumentException::class.java) {
+            createDesktopSingboxAutomaticPlan(listOf(group), repeatedWrapper, false)
+        }
+        val sameNodeDifferentSource = listOf(group.profiles[0].id, duplicate.profiles[0].id)
+        assertThrows(IllegalArgumentException::class.java) {
+            createDesktopSingboxAutomaticPlan(listOf(group, duplicate), sameNodeDifferentSource, false)
+        }
     }
 
     @Test
@@ -89,14 +101,29 @@ internal class DesktopSingboxAutomaticProfileTest {
             return original.copy(profileJson = root.toString())
         }
         val healthy = group.profiles[0]
+        val key256 = Base64.getEncoder().encodeToString(ByteArray(32))
         val valid = listOf(
             altered("vless", mapOf("uuid" to "named-id", "flow" to "xtls-rprx-vision", "packet_encoding" to "xudp")),
             altered("vmess", mapOf("uuid" to "named-id", "security" to "auto", "alter_id" to 0)),
+            altered("vmess", mapOf("uuid" to "named-id", "security" to "auto", "packet_encoding" to "packetaddr")),
+            altered("vmess", mapOf("uuid" to "named-id", "security" to "none", "alter_id" to 65535)),
             altered("trojan", mapOf("password" to "synthetic")),
             altered("shadowsocks", mapOf("method" to "aes-128-gcm", "password" to "synthetic")),
             altered(
                 "shadowsocks",
                 mapOf("method" to "2022-blake3-aes-128-gcm", "password" to "AAAAAAAAAAAAAAAAAAAAAA=="),
+            ),
+            altered(
+                "shadowsocks",
+                mapOf("method" to "2022-blake3-aes-256-gcm", "password" to "$key256:$key256"),
+            ),
+            altered(
+                "shadowsocks",
+                mapOf("method" to "2022-blake3-chacha20-poly1305", "password" to key256),
+            ),
+            altered(
+                "shadowsocks",
+                mapOf("method" to "2022-blake3-aes-256-gcm", "password" to key256.chunked(8).joinToString("\r\n")),
             ),
         )
         val invalid = listOf(
@@ -106,7 +133,28 @@ internal class DesktopSingboxAutomaticProfileTest {
             altered("vmess", mapOf("uuid" to "named-id", "security" to "bogus")),
             altered("vmess", mapOf("uuid" to "named-id", "security" to "aes-128-ctr")),
             altered("vmess", mapOf("uuid" to "named-id", "alter_id" to "0")),
+            altered("vmess", mapOf("uuid" to "named-id", "alter_id" to -1)),
+            altered("vmess", mapOf("uuid" to "named-id", "alter_id" to 65536)),
+            altered("vmess", mapOf("uuid" to "named-id", "alter_id" to 1.5)),
+            altered("vmess", mapOf("uuid" to "named-id", "security" to 1)),
+            altered("vless", mapOf("uuid" to "named-id", "flow" to 1)),
+            altered("vless", mapOf("uuid" to "named-id", "packet_encoding" to JSONObject.NULL)),
             altered("trojan", mapOf("password" to false)),
+            altered("trojan", mapOf("password" to " ")),
+            altered("shadowsocks", mapOf("password" to "synthetic")),
+            altered("shadowsocks", mapOf("method" to 7, "password" to "synthetic")),
+            altered(
+                "shadowsocks",
+                mapOf("method" to "2022-blake3-chacha20-poly1305", "password" to "$key256:$key256"),
+            ),
+            altered(
+                "shadowsocks",
+                mapOf("method" to "2022-blake3-aes-256-gcm", "password" to key256.trimEnd('=')),
+            ),
+            altered(
+                "shadowsocks",
+                mapOf("method" to "2022-blake3-aes-256-gcm", "password" to key256.dropLast(4) + "!!!!"),
+            ),
             altered("shadowsocks", mapOf("method" to "no-such-method", "password" to "synthetic")),
             altered("shadowsocks", mapOf("method" to "2022-blake3-aes-128-gcm", "password" to "synthetic")),
             altered(
@@ -163,7 +211,16 @@ internal class DesktopSingboxAutomaticProfileTest {
             tls().put("disable_sni", true).put("utls", utls()),
             tls().put("utls", utls("bogus", enabled = false)),
             tls().put("utls", utls()).put("reality", reality(shortId = "")),
+            tls().put("utls", utls()).put("reality", reality(shortId = "01aAbBcCdDeEfF")),
+            tls().put("utls", utls()).put(
+                "reality",
+                reality(key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".chunked(8).joinToString("\r\n")),
+            ),
+            tls().put("utls", JSONObject().put("enabled", true)),
+            tls().put("alpn", JSONArray().put("h2").put("http/1.1")).put("insecure", false),
+            tls().put("reality", JSONObject().put("enabled", false).put("public_key", "unused")),
             tls().put("certificate", certificate),
+            tls().put("certificate", "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n" + certificate),
             tls().put("certificate", ""),
             JSONObject().put("enabled", false).put("reality", reality(key = "bogus")),
         )
@@ -174,8 +231,11 @@ internal class DesktopSingboxAutomaticProfileTest {
             tls().put("utls", utls()).put("reality", reality(key = "bogus")),
             tls().put("utls", utls()).put("reality", reality(key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")),
             tls().put("utls", utls()).put("reality", reality(shortId = "bogus")),
+            tls().put("utls", utls()).put("reality", reality(shortId = "00gG")),
             tls().put("utls", utls()).put("reality", reality(shortId = "ab".repeat(9))),
+            tls().put("utls", utls()).put("reality", reality(key = "AAAA")),
             tls().put("certificate", "not-a-certificate"),
+            tls().put("certificate", "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----"),
         )
         for (option in valid) {
             assertEquals(2, createDesktopSingboxAutomaticPlan(catalog(option), emptyList(), false).candidateCount)
@@ -189,6 +249,73 @@ internal class DesktopSingboxAutomaticProfileTest {
                 createDesktopSingboxAutomaticPlan(groups, listOf(original.id), false)
             }
         }
+    }
+
+    @Test
+    fun `cached TLS wire types and nested allowlists cannot poison the healthy pool`() {
+        val group = autoSubscription("healthy.example", "cached.example")
+        val original = group.profiles[1]
+        val invalid = listOf(
+            JSONObject().put("enabled", "true"),
+            JSONObject().put("enabled", false).put("insecure", "false"),
+            JSONObject().put("enabled", true).put("disable_sni", 1),
+            JSONObject().put("enabled", true).put("server_name", 7),
+            JSONObject().put("enabled", true).put("certificate", JSONArray().put("synthetic")),
+            JSONObject().put("enabled", true).put("alpn", "h2"),
+            JSONObject().put("enabled", true).put("alpn", JSONArray().put("h2").put(7)),
+            JSONObject().put("enabled", true).put("utls", true),
+            JSONObject().put("enabled", true).put("utls", JSONObject().put("enabled", "true")),
+            JSONObject().put("enabled", true).put("utls", JSONObject().put("enabled", true).put("fingerprint", 7)),
+            JSONObject().put("enabled", true).put("utls", JSONObject().put("enabled", false).put("unknown", "value")),
+            JSONObject().put("enabled", true).put("reality", "value"),
+            JSONObject().put("enabled", false).put("reality", JSONObject().put("enabled", false).put("public_key", 7)),
+        )
+        for (tls in invalid) {
+            val root = JSONObject(original.profileJson)
+            root.getJSONArray("outbounds").getJSONObject(0).put("tls", tls)
+            assertRejectedCachedCandidate(group, root)
+        }
+    }
+
+    @Test
+    fun `cached imports require one canonical proxy and direct outbound with a native integer port`() {
+        val group = autoSubscription("healthy.example", "cached.example")
+        fun root() = JSONObject(group.profiles[1].profileJson)
+        fun mutateProxy(key: String, value: Any): JSONObject = root().apply {
+            getJSONArray("outbounds").getJSONObject(0).put(key, value)
+        }
+        val invalid = listOf(
+            root().apply { remove("route") },
+            root().apply { getJSONObject("route").put("final", "direct") },
+            root().apply { getJSONArray("outbounds").put(JSONObject().put("type", "direct").put("tag", "extra")) },
+            root().apply { getJSONArray("outbounds").getJSONObject(1).put("tag", "renamed") },
+            root().apply { getJSONArray("outbounds").getJSONObject(1).put("type", "block") },
+            mutateProxy("tag", "renamed"),
+            mutateProxy("type", "socks"),
+            mutateProxy("server_port", "443"),
+            mutateProxy("server_port", 0),
+            mutateProxy("server_port", 65536),
+            mutateProxy("server_port", 1.5),
+        )
+        invalid.forEach { assertRejectedCachedCandidate(group, it) }
+        for (port in listOf(1, 65535)) {
+            val cached = group.profiles[1].copy(profileJson = mutateProxy("server_port", port).toString())
+            val catalog = listOf(group.copy(profiles = listOf(group.profiles[0], cached)))
+            val plan = createDesktopSingboxAutomaticPlan(catalog, emptyList(), false)
+            assertEquals(2, plan.candidateCount)
+            val outbound = JSONObject(plan.profile.sourceJson).getJSONArray("outbounds").getJSONObject(2)
+            assertEquals(port, outbound.getInt("server_port"))
+        }
+    }
+
+    private fun assertRejectedCachedCandidate(group: DesktopSubscriptionGroup, root: JSONObject) {
+        val original = group.profiles[1]
+        val cached = original.copy(profileJson = root.toString())
+        val catalog = listOf(group.copy(profiles = listOf(group.profiles[0], cached)))
+        val plan = createDesktopSingboxAutomaticPlan(catalog, emptyList(), false)
+        assertEquals(listOf("healthy.example"), plan.profile.upstreamHosts)
+        assertEquals(1, plan.candidateCount)
+        assertTrue(runCatching { createDesktopSingboxAutomaticPlan(catalog, listOf(original.id), false) }.isFailure)
     }
 
     @Test
@@ -229,6 +356,7 @@ internal class DesktopSingboxAutomaticProfileTest {
             JSONObject().put("type", "ws").put("path", 7),
             JSONObject().put("type", "ws").put("max_early_data", -1),
             JSONObject().put("type", "ws").put("max_early_data", 1.5),
+            JSONObject().put("type", "ws").put("max_early_data", "2048"),
             JSONObject().put("type", "ws").put("headers", JSONArray().put("edge.example")),
             JSONObject().put("type", "ws").put("headers", JSONObject().put("Authorization", "secret")),
             JSONObject().put("type", "ws").put("headers", JSONObject().put("Host", JSONArray().put("edge.example"))),
@@ -277,7 +405,7 @@ internal class DesktopSingboxAutomaticProfileTest {
 
     @Test
     fun `bounded cache changes when data or IP family changes and rejects unapproved outbounds`() {
-        val group = autoSubscription("2001:db8::1", *(1..49).map { "node$it.example" }.toTypedArray())
+        val group = autoSubscription(listOf("2001:db8::1") + (1..49).map { "node$it.example" })
         val cache = DesktopSingboxAutomaticCatalog()
         val groups = listOf(group, autoSubscription("node50.example", order = 1))
         val first = cache.plan(groups, emptyList(), false).getOrThrow()

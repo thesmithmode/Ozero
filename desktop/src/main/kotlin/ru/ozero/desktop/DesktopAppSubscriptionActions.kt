@@ -191,7 +191,14 @@ internal fun DesktopAppState.changeSingboxChainMember(id: String, add: Boolean, 
     )
 }
 
-internal val DesktopAppState.setSubscriptionProfileSortByName: (Boolean) -> Unit get() = { enabled ->
+internal val DesktopAppState.setSubscriptionProfileSortByName: (Boolean) -> Unit get() = sort@{ enabled ->
+    if (settingsChangeBlocked ||
+        desktopBackupRestoring ||
+        subscriptionCatalogCommitting ||
+        !subscriptionStoreAvailable
+    ) {
+        return@sort
+    }
     val updatedPreferences = userPreferences.copy(singboxSortByName = enabled)
     runCatching { preferencesStore.save(updatedPreferences) }
         .onSuccess {
