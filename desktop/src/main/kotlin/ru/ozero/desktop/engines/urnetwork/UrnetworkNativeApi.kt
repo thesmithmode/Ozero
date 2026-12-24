@@ -51,6 +51,19 @@ internal interface UrnetworkNativeApi : Library {
     fun urnet_device_set_performance_profile(device: Long, profileJson: String)
     fun urnet_device_local_open_connect_view_controller(device: Long): Long
     fun urnet_connect_view_controller_connect_best_available(controller: Long)
+    fun urnet_connect_view_controller_connect(controller: Long, locationJson: String)
+    fun urnet_connect_view_controller_get_selected_location(controller: Long): Pointer?
+    fun urnet_device_local_open_locations_view_controller(device: Long): Long
+    fun urnet_locations_view_controller_filter_locations(controller: Long, query: String)
+    fun urnet_locations_view_controller_get_filtered_location_state(controller: Long): Pointer?
+    fun urnet_locations_view_controller_get_filtered_locations(controller: Long): Pointer?
+    fun urnet_device_local_close_locations_view_controller(device: Long, controller: Long)
+    fun urnet_device_local_open_subscription_balance_view_controller(device: Long): Long
+    fun urnet_subscription_balance_view_controller_start(controller: Long)
+    fun urnet_subscription_balance_view_controller_get_is_loaded(controller: Long): Byte
+    fun urnet_subscription_balance_view_controller_get_last_fetch_error(controller: Long): Pointer?
+    fun urnet_subscription_balance_view_controller_get_subscription_balance_result(controller: Long): Pointer?
+    fun urnet_subscription_balance_view_controller_close(controller: Long)
     fun urnet_connect_view_controller_get_connected(controller: Long): Byte
     fun urnet_connect_view_controller_get_connection_status(controller: Long): Pointer?
     fun urnet_connect_view_controller_disconnect(controller: Long)

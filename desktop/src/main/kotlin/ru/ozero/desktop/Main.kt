@@ -291,6 +291,7 @@ internal fun runDesktopApplication(
                 DesktopPaths.current.urNetwork(),
                 "desktop-1",
                 performanceSettings = { DesktopPreferencesStore().load().urNetworkPerformance },
+                selectedLocation = { DesktopPreferencesStore().load().urNetworkLocation },
             ),
         )
     }

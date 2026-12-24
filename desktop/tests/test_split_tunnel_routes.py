@@ -884,12 +884,22 @@ Link 7 (vpn0)
             helper.validate_bridge_return_ports_available(plan)
         self.assertEqual([
             mock.call(["-4", "route", "show", "table", "main", "exact", guard4["value"]]),
+            mock.call(["-4", "route", "show", "table", "local", "exact", guard4["value"]]),
             mock.call(["-6", "route", "show", "table", "main", "exact", guard6["value"]]),
+            mock.call(["-6", "route", "show", "table", "local", "exact", guard6["value"]]),
         ], query.call_args_list)
         with mock.patch.object(helper, "query_ip_json", return_value=[{"dst": "192.0.2.1", "dev": "foreign0"}]), \
                 mock.patch.object(helper, "run_ip") as run, self.assertRaisesRegex(helper.HelperError, "already routed"):
             helper.validate_bridge_return_ports_available(plan)
         run.assert_not_called()
+        # Priority-0 local lookup beats all main-table guards, including
+        # unicast addresses assigned to a physical interface from a /24 or /64.
+        for responses in ([[], [{"type": "local", "dst": "192.0.2.1", "dev": "foreign0"}]],
+                          [[], [], [], [{"type": "local", "dst": "2001:db8::1", "dev": "foreign0"}]]):
+            with mock.patch.object(helper, "query_ip_json", side_effect=responses), \
+                    mock.patch.object(helper, "run_ip") as run, self.assertRaisesRegex(helper.HelperError, "already routed"):
+                helper.validate_bridge_return_ports_available(plan)
+            run.assert_not_called()
 
         for operation in (guard4, guard6):
             family = operation["family"]

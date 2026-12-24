@@ -14,6 +14,10 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -24,6 +28,11 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopBalance
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopServices
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationChoice
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationItem
+import ru.ozero.desktop.engines.urnetwork.UrnetworkServiceLoad
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopPerformanceSettings
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopWindow
 
@@ -128,6 +137,7 @@ class UrnetworkDesktopSettingsScreenTest {
                     }
                 }
             }
+            onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasTestTag("urnetwork-mode-auto"))
             onNodeWithTag("urnetwork-mode-auto").assertIsSelected()
             onNodeWithTag("urnetwork_toggle_fixed_ip").performClick()
             onNodeWithTag("urnetwork-mode-quality").assertIsSelected()
@@ -167,9 +177,61 @@ class UrnetworkDesktopSettingsScreenTest {
         onNodeWithText("Встроенный runtime доступен на Windows и Linux x64.").assertExists()
         onNodeWithText("Сеанс: подключён, сквозной трафик не подтверждён")
             .assertExists()
-        onNodeWithText(
-            "Выбор региона, проверка IP, баланс и статистика расшаренного трафика " +
-                "пока недоступны в версии для ПК.",
-        ).assertExists()
+        val limitation = "Проверка IP и статистика расшаренного трафика пока недоступны в версии для ПК."
+        onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasText(limitation))
+        onNodeWithText(limitation).assertExists()
     }
+
+    @Test
+    fun `actual balance and geographic locations are selectable without pretending to change the active session`() =
+        runComposeUiTest {
+            val germany =
+                UrnetworkDesktopLocationChoice("11111111-1111-4111-8111-111111111111", "Germany", "country", "DE")
+            var chosen by mutableStateOf<UrnetworkDesktopLocationChoice?>(null)
+            var query by mutableStateOf("")
+            setContent {
+                OzeroDesktopTheme {
+                    Box(Modifier.size(460.dp, 760.dp)) {
+                        UrnetworkDesktopSettingsScreen(
+                            termsAccepted = true,
+                            runtimeSupported = true,
+                            connection = UrnetworkDesktopConnection.Snapshot(
+                                UrnetworkDesktopConnection.State.VERIFIED, null,
+                            ),
+                            onAcceptTerms = { error("Already accepted") },
+                            services = UrnetworkDesktopServices(
+                                selectedLocation = null,
+                                locations = listOf(UrnetworkDesktopLocationItem(germany, 15)),
+                                locationLoad = UrnetworkServiceLoad.READY,
+                                balance = UrnetworkDesktopBalance(0, 20, 5, 25, false),
+                                balanceLoad = UrnetworkServiceLoad.READY,
+                            ),
+                            selectedLocation = chosen,
+                            locationQuery = query,
+                            onLocationQueryChange = { query = it },
+                            onLocationChange = {
+                                chosen = it
+                                true
+                            },
+                        )
+                    }
+                }
+            }
+            val scroll = onNodeWithTag("urnetwork_desktop_settings")
+            scroll.performScrollToNode(hasText("0 B"))
+            onNodeWithText("0 B").assertIsDisplayed()
+            onNodeWithText("20 B").assertIsDisplayed()
+            scroll.performScrollToNode(hasTestTag("urnetwork-location-search"))
+            onNodeWithTag("urnetwork-location-search").performTextInput("Germany")
+            runOnIdle { assertEquals("Germany", query) }
+            val tag = "urnetwork-location-${germany.id}"
+            scroll.performScrollToNode(hasTestTag(tag))
+            onNodeWithTag(tag).performClick().assertIsSelected()
+            runOnIdle { assertEquals(germany, chosen) }
+            scroll.performScrollToNode(hasText("При следующем подключении: Germany"))
+            onNodeWithText("При следующем подключении: Germany").assertIsDisplayed()
+            scroll.performScrollToNode(hasTestTag("urnetwork-location-auto"))
+            onNodeWithTag("urnetwork-location-auto").performClick().assertIsSelected()
+            runOnIdle { assertEquals(null, chosen) }
+        }
 }

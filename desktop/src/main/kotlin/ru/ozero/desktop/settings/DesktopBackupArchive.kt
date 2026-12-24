@@ -233,6 +233,7 @@ internal object DesktopBackupArchive {
             .put("colorMode", preferences.colorMode.name)
         if (preferences.singboxAutoSelect) preferenceJson.put("singboxAutoSelect", true)
         preferences.urNetworkPerformance?.let { preferenceJson.put("urNetworkPerformance", it.encode()) }
+        preferences.urNetworkLocation?.let { preferenceJson.put("urNetworkLocation", it.encode()) }
         preferences.languageTag?.let { preferenceJson.put("languageTag", it) }
         preferences.lastTabId?.let { preferenceJson.put("lastTabId", it) }
         preferences.lastEngineId?.let { preferenceJson.put("lastEngineId", it) }
@@ -431,6 +432,9 @@ internal object DesktopBackupArchive {
                 urNetworkPerformance = preferencesJson.optString("urNetworkPerformance").takeIf {
                     preferencesJson.has("urNetworkPerformance")
                 }?.let(ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopPerformanceSettings::decode),
+                urNetworkLocation = preferencesJson.optString("urNetworkLocation").takeIf {
+                    preferencesJson.has("urNetworkLocation")
+                }?.let(ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationChoice::decode),
                 colorMode = if (preferencesJson.has("colorMode")) {
                     DesktopColorMode.valueOf(preferencesJson.getString("colorMode"))
                 } else {
@@ -922,7 +926,7 @@ internal object DesktopBackupArchive {
         "splitTunnelMode", "manualEngineId", "singboxChainProfileIds", "engineAutoPriority",
         "desktopProxyChainEnabled", "operaRegion", "operaSelection", "operaServerAddress",
         "singboxSortByName", "urNetworkTermsAccepted", "colorMode", "singboxAutoSelect", "singboxProbeTimeoutSeconds",
-        "urNetworkPerformance",
+        "urNetworkPerformance", "urNetworkLocation",
     )
     private val BOOLEAN_PREFERENCE_FIELDS = setOf(
         "autoConnect", "ipv6Enabled", "desktopProxyChainEnabled", "singboxSortByName", "urNetworkTermsAccepted",

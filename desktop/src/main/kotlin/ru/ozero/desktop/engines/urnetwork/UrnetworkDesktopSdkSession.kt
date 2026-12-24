@@ -27,6 +27,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
     private var managerHandle = bootstrap.managerHandle
     private val nativeClosedHandles = mutableSetOf<Long>()
     private var routeLease: AutoCloseable? = routeLease
+    private var serviceReader: UrnetworkDesktopServiceReader? = null
     private val exit = CompletableFuture<Throwable>()
     private val monitor = Thread(::monitorSession, "ozero-urnetwork-session-monitor").apply {
         isDaemon = true
@@ -42,6 +43,15 @@ internal class UrnetworkDesktopSdkSession private constructor(
             hasConnectedProvider(nativeApi, connectController)
 
     @Synchronized
+    override fun serviceSnapshot(query: String): UrnetworkDesktopServices? {
+        if (!running.get() || closed.get()) return null
+        val reader = serviceReader ?: UrnetworkDesktopServiceReader(
+            nativeApi, deviceHandle, connectController,
+        ) { handle, close -> closeNative(handle, close) }.also { serviceReader = it }
+        return reader.read(query)
+    }
+
+    @Synchronized
     override fun close() {
         if (closed.get()) return
         running.set(false)
@@ -54,6 +64,10 @@ internal class UrnetworkDesktopSdkSession private constructor(
             closed.set(false)
             throw IllegalStateException("URnetwork packet bridge cleanup failed", bridgeCloseFailure)
         }
+        // Service controllers reference the device. Keep it owned if either
+        // controller cannot be released so a later Stop can retry safely.
+        serviceReader?.close()
+        serviceReader = null
         var failure: Throwable? = null
         if (connectController != 0L) {
             if (connectController !in nativeClosedHandles) {
@@ -155,11 +169,13 @@ internal class UrnetworkDesktopSdkSession private constructor(
             termsAccepted: Boolean,
             callerOwnsStartupResources: Boolean = false,
             performanceSettings: UrnetworkDesktopPerformanceSettings? = null,
+            selectedLocation: UrnetworkDesktopLocationChoice? = null,
         ): UrnetworkDesktopSdkSession {
             require(termsAccepted) { "URnetwork terms must be accepted before loading the SDK" }
             try {
                 return startSession(
-                    tunnel, routeLease, storageDirectory, appVersion, termsAccepted, performanceSettings,
+                    tunnel, routeLease, storageDirectory, appVersion, termsAccepted,
+                    performanceSettings, selectedLocation,
                 )
             } catch (failure: Throwable) {
                 if (callerOwnsStartupResources) throw failure
@@ -182,6 +198,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
             appVersion: String,
             termsAccepted: Boolean,
             performanceSettings: UrnetworkDesktopPerformanceSettings?,
+            selectedLocation: UrnetworkDesktopLocationChoice?,
         ): UrnetworkDesktopSdkSession {
             require(termsAccepted) { "URnetwork terms must be accepted before loading the SDK" }
             val loaded = UrnetworkNativeLibrary.load(storageDirectory.toAbsolutePath().toString())
@@ -218,11 +235,12 @@ internal class UrnetworkDesktopSdkSession private constructor(
                 // GetConnected means a destination was selected. A provider may still be pending.
                 val providerReady = AtomicBoolean(false)
                 val pumpFailure = activeBridge.start(providerReady::get)
-                api.urnet_connect_view_controller_connect_best_available(controller)
+                connectUrnetworkLocation(api, controller, selectedLocation)
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(START_TIMEOUT_SECONDS)
                 while (System.nanoTime() < deadline) {
                     pumpFailure.getNow(null)?.let { throw IllegalStateException("URnetwork packet path failed", it) }
                     if (hasConnectedProvider(api, controller, starting = true)) {
+                        requireUrnetworkSelectedLocation(api, controller, selectedLocation)
                         check(activeBridge.isHealthy()) { "URnetwork packet bridge is not ready" }
                         providerReady.set(true)
                         val session = UrnetworkDesktopSdkSession(

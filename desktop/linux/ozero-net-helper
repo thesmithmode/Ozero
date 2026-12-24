@@ -5010,8 +5010,9 @@ def cleanup_bridge_host_state(route_state):
     restore_bridge_forwarding(route_state)
 
 
-def bridge_return_routes(operation, *, owned_only=False):
-    arguments = ["-" + str(operation["family"]), "route", "show", "table", "main", "exact", operation["value"]]
+def bridge_return_routes(operation, *, owned_only=False, local=False):
+    table = "local" if local else "main"
+    arguments = ["-" + str(operation["family"]), "route", "show", "table", table, "exact", operation["value"]]
     if owned_only:
         arguments.extend(["proto", str(BRIDGE_RETURN_GUARD_PROTOCOL)])
     routes = query_ip_json(arguments)
@@ -5043,7 +5044,7 @@ def bridge_return_guard_command(operation, verb):
 def validate_bridge_return_ports_available(plan):
     # A Bridge port already routed on the host cannot safely be replaced.
     for operation in planned_bridge_return_guards(plan):
-        if bridge_return_routes(operation):
+        if bridge_return_routes(operation) or bridge_return_routes(operation, local=True):
             raise HelperError("A reserved sing-box Bridge return address is already routed")
 
 
@@ -5329,8 +5330,18 @@ def require_retained_bridge_return_guards(route_state):
     for operation in planned_bridge_return_guards(route_state["plan"]):
         routes = bridge_return_routes(operation)
         owned = bridge_return_routes(operation, owned_only=True)
-        if len(routes) != 1 or owned != routes or not bridge_return_guard_matches(operation, routes[0]):
-            raise HelperError("The original Bridge return guard changed")
+        # iproute2 may omit matched metadata (notably protocol) in a
+        # filtered dump. Verify the exact semantic route in both views
+        # instead of requiring identical observational JSON dictionaries.
+        main_matches = len(routes) == 1 and bridge_return_guard_matches(operation, routes[0])
+        owned_matches = len(owned) == 1 and bridge_return_guard_matches(operation, owned[0])
+        local_routes = bridge_return_routes(operation, local=True)
+        if not main_matches or not owned_matches or local_routes:
+            raise HelperError(
+                f"The original Bridge return guard changed (IPv{operation['family']}: "
+                f"main={len(routes)}/{int(main_matches)}, owned={len(owned)}/{int(owned_matches)}, "
+                f"local={len(local_routes)})"
+            )
 
 
 def prepare_retained_bridge_cleanup(route_state, bridge_interfaces):

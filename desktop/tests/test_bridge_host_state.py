@@ -330,7 +330,14 @@ class BridgeHostStateTest(unittest.TestCase):
             if operation["family"] == 6:
                 route["dev"] = "lo"
             return route
-        with mock.patch.object(helper, "bridge_return_routes", side_effect=lambda operation, **_: [route_for(operation)]):
+        def canonical_route_dump(operation, **kwargs):
+            if kwargs.get("local"):
+                return []
+            route = route_for(operation)
+            if not kwargs.get("owned_only"):
+                route["protocol"] = "242"
+            return [route]
+        with mock.patch.object(helper, "bridge_return_routes", side_effect=canonical_route_dump):
             helper.require_retained_bridge_return_guards(state)
         with self.assertRaisesRegex(helper.HelperError, "journal is unavailable"):
             helper.require_retained_bridge_return_guards(dict(state, bridgeReturnGuards=False))
@@ -339,7 +346,12 @@ class BridgeHostStateTest(unittest.TestCase):
             with mock.patch.object(helper, "bridge_return_routes", return_value=routes), \
                     self.assertRaisesRegex(helper.HelperError, "guard changed"):
                 helper.require_retained_bridge_return_guards(state)
-        with mock.patch.object(helper, "bridge_return_routes", side_effect=[[route_for(operations[0])], []]), \
+        with mock.patch.object(helper, "bridge_return_routes", side_effect=[[route_for(operations[0])], [], []]), \
+                self.assertRaisesRegex(helper.HelperError, "guard changed"):
+            helper.require_retained_bridge_return_guards(state)
+        with mock.patch.object(helper, "bridge_return_routes", side_effect=[
+                [route_for(operations[0])], [route_for(operations[0])],
+                [{"type": "local", "dst": operations[0]["value"], "dev": "foreign0"}]]), \
                 self.assertRaisesRegex(helper.HelperError, "guard changed"):
             helper.require_retained_bridge_return_guards(state)
         with mock.patch.object(helper, "query_ip_json", return_value={}), \

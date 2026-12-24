@@ -31,6 +31,12 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 
 class SingboxHttp204RoutedProbeTest {
+    @Test
+    fun `cancellation socket ownership has a stable JVM method identity across platforms`() {
+        val names = RoutedProbeCancellation::class.java.declaredMethods.map { it.name }
+        assertTrue("withSocket" in names)
+        assertTrue(names.none { it.startsWith("withSocket$") })
+    }
 
     @Test
     fun `TLS setup failures preserve the most specific cause without leaking endpoint or exception text`() {

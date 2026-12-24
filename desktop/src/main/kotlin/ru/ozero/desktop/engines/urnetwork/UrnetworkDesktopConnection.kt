@@ -172,6 +172,17 @@ internal class UrnetworkDesktopConnection(
         }
     }
 
+    fun serviceSnapshot(query: String): UrnetworkDesktopServices? {
+        val active = session
+        if (active != null) {
+            val result = active.serviceSnapshot(query)
+            return result.takeIf { session === active && state.get() == State.CONNECTED }
+        }
+        val target = egressTarget ?: return null
+        val result = target.serviceSnapshot(query)
+        return result.takeIf { egressTarget === target }
+    }
+
     fun snapshot(): Snapshot {
         val egress = egressTarget
         val targetState = when (egress?.currentState) {

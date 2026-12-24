@@ -120,6 +120,9 @@ class DesktopPreferencesStoreTest {
             urNetworkPerformance = ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopPerformanceSettings(
                 ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopWindow.QUALITY, true, false,
             ),
+            urNetworkLocation = ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationChoice(
+                "11111111-1111-4111-8111-111111111111", "Germany", "country", "DE",
+            ),
             urNetworkTermsAccepted = true,
         )
 
@@ -134,7 +137,7 @@ class DesktopPreferencesStoreTest {
                 "singboxChainProfileIds", "operaRegion", "operaSelection", "operaServerAddress",
                 "fptnSniDomain", "fptnServerId",
                 "singboxSortByName", "urNetworkTermsAccepted", "colorMode", "singboxProbeTimeoutSeconds",
-                "urNetworkPerformance",
+                "urNetworkPerformance", "urNetworkLocation",
             ),
             properties.stringPropertyNames(),
         )

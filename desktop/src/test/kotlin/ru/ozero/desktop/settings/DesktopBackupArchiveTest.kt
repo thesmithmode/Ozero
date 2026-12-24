@@ -819,6 +819,9 @@ class DesktopBackupArchiveTest {
                 urNetworkPerformance = ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopPerformanceSettings(
                     ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopWindow.SPEED, true, false,
                 ),
+                urNetworkLocation = ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationChoice(
+                    "11111111-1111-4111-8111-111111111111", "Germany", "country", "DE",
+                ),
             ),
             listOf(warpSlot()),
         )

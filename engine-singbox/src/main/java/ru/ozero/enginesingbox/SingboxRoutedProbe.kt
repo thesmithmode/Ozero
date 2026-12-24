@@ -67,6 +67,9 @@ class RoutedProbeCancellation {
 
     fun isCancelled(): Boolean = cancelled.get()
 
+    // This source is compiled into Android and Desktop under different module names.
+    // Preserve one JVM method/call identity without exposing the Kotlin internal API.
+    @JvmName("withSocket")
     internal fun <S : Socket, T> withSocket(socket: S, block: (S) -> T): T {
         if (cancelled.get()) {
             socket.close()

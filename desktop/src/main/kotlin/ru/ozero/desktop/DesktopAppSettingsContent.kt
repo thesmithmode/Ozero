@@ -8,8 +8,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import javax.swing.SwingUtilities
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopServices
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.enableVerified
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
@@ -597,6 +602,29 @@ private fun DesktopAppState.AppSettingsTrafficStats(modifier: Modifier) {
 
 @Composable
 private fun DesktopAppState.AppSettingsUrnetwork(modifier: Modifier) {
+    var query by remember { mutableStateOf("") }
+    var services by remember { mutableStateOf<UrnetworkDesktopServices?>(null) }
+    val connected = userPreferences.urNetworkTermsAccepted &&
+        urNetworkSnapshot.state in setOf(
+            UrnetworkDesktopConnection.State.CONNECTED, UrnetworkDesktopConnection.State.VERIFIED,
+        )
+    LaunchedEffect(connected, query) {
+        services = if (connected) {
+            services?.copy(
+                locations = emptyList(),
+                locationLoad = ru.ozero.desktop.engines.urnetwork.UrnetworkServiceLoad.LOADING
+            )
+        } else {
+            null
+        }
+        if (connected) {
+            delay(250)
+            while (true) {
+                services = withContext(Dispatchers.IO) { urNetworkConnection.serviceSnapshot(query) }
+                delay(1_000)
+            }
+        }
+    }
     UrnetworkDesktopSettingsScreen(
         modifier = modifier,
         termsAccepted = userPreferences.urNetworkTermsAccepted,
@@ -605,6 +633,20 @@ private fun DesktopAppState.AppSettingsUrnetwork(modifier: Modifier) {
         onAcceptTerms = ::acceptUrnetworkTerms,
         performance = userPreferences.urNetworkPerformance,
         performanceEditable = !desktopBackupRestoring && !desktopBackupBusy && !desktopBackupRecoveryRequired,
+        services = services,
+        selectedLocation = userPreferences.urNetworkLocation,
+        locationQuery = query,
+        onLocationQueryChange = { query = it },
+        onLocationChange = { location ->
+            if (desktopBackupRestoring || desktopBackupBusy || desktopBackupRecoveryRequired) {
+                false
+            } else {
+                savePreferenceChange(
+                    userPreferences.copy(urNetworkLocation = location),
+                    "Не удалось сохранить регион URnetwork."
+                )
+            }
+        },
         onPerformanceChange = { settings ->
             if (desktopBackupRestoring || desktopBackupBusy || desktopBackupRecoveryRequired) {
                 false
