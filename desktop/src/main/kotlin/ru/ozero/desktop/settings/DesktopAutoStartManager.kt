@@ -176,7 +176,7 @@ internal class DesktopAutoStartManager(
         Files.delete(target)
     }
 
-    private fun isManagedXdgEntry(path: Path): Boolean {
+    internal fun isManagedXdgEntry(path: Path): Boolean {
         if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return false
         return Files.newBufferedReader(path).useLines { lines ->
             var inDesktopEntry = false
@@ -188,11 +188,11 @@ internal class DesktopAutoStartManager(
         }
     }
 
-    private fun xdgDesktopEntryPath(): Path = configHomeProvider().resolve("autostart").resolve(DESKTOP_FILE_NAME)
+    internal fun xdgDesktopEntryPath(): Path = configHomeProvider().resolve("autostart").resolve(DESKTOP_FILE_NAME)
 
     private fun isWindows(): Boolean = osName.startsWith("Windows", ignoreCase = true)
 
-    private fun isLinux(): Boolean = osName.startsWith("Linux", ignoreCase = true)
+    internal fun isLinux(): Boolean = osName.startsWith("Linux", ignoreCase = true)
 
     private fun quoteWindows(path: Path): String = "\"${path.toString().replace("\"", "\\\"")}\""
 
@@ -236,6 +236,8 @@ internal class DesktopAutoStartManager(
         const val MANAGED_MARKER = "X-Ozero-Managed=true"
         const val WINDOWS_LAUNCHER = "Ozero.exe"
         const val LINUX_LAUNCHER = "Ozero"
+        const val REGISTRATION_MISMATCH = "Запуск при входе не зарегистрирован для текущего Ozero. " +
+            "Проверьте системные настройки автозапуска."
         const val PACKAGED_APP_REQUIRED = "Для запуска при входе установите пакет Ozero для Windows или Linux."
         const val UNSUPPORTED_PLATFORM = "Запуск при входе поддерживается только в Windows и Linux."
     }

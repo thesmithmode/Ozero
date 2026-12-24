@@ -240,7 +240,9 @@ internal val DesktopAppState.backupImportBlocked: Boolean get() = backupImportBl
 internal val DesktopAppState.settingsChangeBlocked: Boolean get() = backupImportBlocked(includeLive = false)
 
 internal fun DesktopAppState.cachedSingboxSelectionBlocked(includeLive: Boolean): Boolean =
-    desktopBackupRestoring || backupImportBlocked(includeLive, includeSubscriptionRefresh = false)
+    desktopBackupRestoring ||
+        subscriptionCatalogCommitting ||
+        backupImportBlocked(includeLive, includeSubscriptionRefresh = false)
 
 private fun DesktopAppState.observedBackupOperationPending(): Boolean =
     connectionSnapshot.operationPending ||

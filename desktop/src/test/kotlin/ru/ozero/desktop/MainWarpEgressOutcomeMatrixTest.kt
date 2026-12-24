@@ -65,7 +65,9 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
 
     private fun withWarp(
         settings: Boolean = true,
-        probe: DesktopPolicyProbe = DesktopPolicyProbe { LinuxPolicyProbeResult.Unavailable("Проверка недоступна.") },
+        probe: DesktopPolicyProbe = DesktopPolicyProbe {
+            LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.7", null, null, null))
+        },
         scenario: ComposeUiTest.(DesktopAppTestFixture) -> Unit,
     ) {
         val slot = localWarpSlot("Offline")

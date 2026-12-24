@@ -56,6 +56,39 @@ class GfVpnNodeSelectorTest {
     }
 
     @Test
+    fun `bounded rank queue preserves a node it never reached before slow attempts`() {
+        val nodes = (0..32).map { de.copy(name = "node$it", host = "node$it.example") }
+        val firstWave = CountDownLatch(16)
+        val blocked = CountDownLatch(1)
+        val secondWave = CountDownLatch(16)
+        val probe = GfVpnLatencyProbe { node ->
+            val index = nodes.indexOf(node)
+            when {
+                index < 16 -> {
+                    firstWave.countDown()
+                    check(firstWave.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                    null
+                }
+                index < 32 -> {
+                    secondWave.countDown()
+                    blocked.await()
+                    null
+                }
+                else -> 1L
+            }
+        }
+        try {
+            val result = GfVpnNodeSelector.candidatesWithin(nodes, "auto", probe, 1000)
+            assertEquals(0L, firstWave.count)
+            assertEquals(0L, secondWave.count)
+            assertEquals(nodes.last(), result.first())
+            assertEquals(nodes.drop(16).toSet(), result.toSet())
+        } finally {
+            blocked.countDown()
+        }
+    }
+
+    @Test
     fun tcpProbeMeasuresRealConnectsAndMarksUdpNodes() {
         val probe = GfVpnTcpLatencyProbe(timeoutMs = 500)
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->

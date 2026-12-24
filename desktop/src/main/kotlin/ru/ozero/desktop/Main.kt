@@ -44,6 +44,7 @@ import ru.ozero.desktop.engines.tgwss.TelegramWssRuntime
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.settings.checkSavedRegistrationAtLaunch
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopPaths
@@ -89,10 +90,29 @@ fun main(args: Array<String>) {
                     JOptionPane.WARNING_MESSAGE,
                 )
             },
-            launch = ::runDesktopApplication,
+            launch = {
+                if (recoverInterruptedDesktopRestore()) runDesktopApplication()
+            },
         )
     } finally {
         instanceLock.close()
+    }
+}
+
+private fun recoverInterruptedDesktopRestore(): Boolean {
+    return try {
+        DesktopBackupRecoveryJournal().recoverIfPresent()
+        true
+    } catch (failure: Exception) {
+        DesktopApplicationExceptionLogging.recordCaught("Backup", "Recover interrupted backup restore", failure)
+        JOptionPane.showMessageDialog(
+            null,
+            "Не удалось завершить откат прерванного импорта настроек. " +
+                "Ozero не запускает VPN с частично восстановленными данными. Проверьте доступ к каталогу настроек.",
+            "Ozero",
+            JOptionPane.ERROR_MESSAGE,
+        )
+        false
     }
 }
 
@@ -568,10 +588,10 @@ private fun DesktopAppState.MonitorDesktopBackgroundTasks() {
     }
     LaunchedEffect(Unit) {
         if (autoConnectAtLaunch) {
-            runCatching {
-                if (!autoStartManager.isEnabled()) autoStartManager.enable()
-            }.onFailure {
-                autoStartError = it.message ?: "Не удалось включить запуск Ozero при входе."
+            autoStartError = runCatching {
+                autoStartManager.checkSavedRegistrationAtLaunch()
+            }.getOrElse {
+                it.message ?: "Не удалось включить запуск Ozero при входе."
             }
         }
     }

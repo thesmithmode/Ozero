@@ -59,6 +59,7 @@ internal suspend fun finalizeDesktopPolicyStart(
     advance: (PolicySession?, LinuxPolicyProbeResult?) -> Boolean,
     disconnect: suspend (PolicySession?) -> Boolean,
     onActive: suspend (LinuxPolicyProbeResult?) -> Unit,
+    retryEndpointFailures: Boolean = false,
 ): DesktopEngineStartOutcome {
     val session = runtime.currentPolicySession
     if (expectedPolicyEngineId != null && !expectedPolicyEngineId.equals(session?.engineId, ignoreCase = true)) {
@@ -83,8 +84,15 @@ internal suspend fun finalizeDesktopPolicyStart(
         null
     }
     if (runtime.currentPolicySession !== session) return DesktopEngineStartOutcome.Cancelled
-    if (result is LinuxPolicyProbeResult.Failed) {
-        return DesktopEngineStartOutcome.Failed(disconnect(session), result.message, errorCode = "EGRESS_UNREACHABLE")
+    val failureMessage = when (result) {
+        is LinuxPolicyProbeResult.Failed -> result.message
+        is LinuxPolicyProbeResult.Unavailable -> result.message.takeIf {
+            retryEndpointFailures && result.kind == LinuxPolicyProbeResult.UnavailableKind.PROBE_ENDPOINTS_UNREACHABLE
+        }
+        else -> null
+    }
+    if (failureMessage != null) {
+        return DesktopEngineStartOutcome.Failed(disconnect(session), failureMessage, errorCode = "EGRESS_UNREACHABLE")
     }
     return finalizeDesktopEngineStart(
         startedOutcome = DesktopEngineStartOutcome.Started,

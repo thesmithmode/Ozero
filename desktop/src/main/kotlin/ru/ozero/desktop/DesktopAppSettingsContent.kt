@@ -11,6 +11,7 @@ import javax.swing.SwingUtilities
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.settings.enableVerified
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DesktopAboutScreen
 import ru.ozero.desktop.settings.DesktopAutoModeSettingsScreen
@@ -126,7 +127,7 @@ private fun DesktopAppState.updateAutoStartPreference(enabled: Boolean) {
 
 private fun DesktopAppState.changeLoginRegistration(enabled: Boolean, before: ByteArray?) {
     try {
-        if (enabled) autoStartManager.enable() else autoStartManager.disable()
+        if (enabled) autoStartManager.enableVerified() else autoStartManager.disable()
     } catch (failure: Exception) {
         try {
             preferencesStore.restoreSnapshot(before)

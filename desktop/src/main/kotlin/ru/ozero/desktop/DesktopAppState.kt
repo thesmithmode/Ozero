@@ -174,6 +174,7 @@ internal class DesktopAppState(
     // Endpoint-based selection IDs survive edits; Save must reflect the committed config, not just the endpoint.
     var persistedLocalSingboxProfile by mutableStateOf(profile?.takeIf { userPreferences.isLocalSingboxSelection() })
     var refreshingSubscriptionId by run { mutableStateOf<String?>(null) }
+    var subscriptionCatalogCommitting by mutableStateOf(false)
     var subscriptionError by run {
         mutableStateOf(if (loadedSubscriptionGroups.isFailure) "Не удалось загрузить подписки sing-box." else null)
     }

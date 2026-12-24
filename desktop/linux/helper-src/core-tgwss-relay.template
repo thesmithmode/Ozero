@@ -276,8 +276,8 @@ def relay_warp_udp_association(client, requested_port, scope, closing, connectio
                         if not scope.allows(host, port):
                             continue
                         key = (family, host, port)
-                        last_sent = destinations.get(key)
-                        if last_sent is None or time.monotonic() - last_sent >= WARP_UDP_IDLE_SECONDS:
+                        last_active = destinations.get(key)
+                        if last_active is None or time.monotonic() - last_active >= WARP_UDP_IDLE_SECONDS:
                             scope.verify_destination_route(host)
                         if family not in remotes:
                             remotes[family] = tracked_warp_udp_socket(family, scope, closing, connections)
@@ -292,13 +292,15 @@ def relay_warp_udp_association(client, requested_port, scope, closing, connectio
                         host = str(ipaddress.ip_address(address[0]))
                         port = address[1]
                         key = (family, host, port)
-                        last_sent = destinations.get(key)
-                        if last_sent is None or time.monotonic() - last_sent >= WARP_UDP_IDLE_SECONDS:
+                        last_active = destinations.get(key)
+                        if last_active is None or time.monotonic() - last_active >= WARP_UDP_IDLE_SECONDS:
                             destinations.pop(key, None)
                             continue
                         frame = encode_warp_udp_frame(family, host, port, data)
                         if len(frame) <= WARP_UDP_MAX_FRAME:
                             local.sendto(frame, client_endpoint)
+                            destinations.pop(key)
+                            destinations[key] = time.monotonic()
                 except (HelperError, OSError, ValueError):
                     # Route loss, peer failure, invalid frames or queue saturation
                     # drop packets. There is deliberately no unscoped socket fallback.

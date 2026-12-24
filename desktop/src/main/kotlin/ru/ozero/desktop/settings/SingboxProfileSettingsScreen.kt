@@ -556,7 +556,8 @@ private fun SubscriptionDetails(
         color = OzeroDesktopPalette.Text2,
     )
     Text(
-        "Серверов: ${group.profiles.size}" + subscriptionQuotaLabel(group),
+        "Серверов: ${group.profiles.size}" +
+            (if (group.serverCount > group.profiles.size) " (лимит списка)" else "") + subscriptionQuotaLabel(group),
         style = MaterialTheme.typography.labelSmall,
         color = OzeroDesktopPalette.Text2,
     )

@@ -4,6 +4,7 @@ import pathlib
 import runpy
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import unittest
@@ -130,13 +131,40 @@ class LinuxPolicyProbeTest(unittest.TestCase):
             self.probe("unavailable")
         self.lookup.assert_not_called()
 
-    def test_static_dns_does_not_disconnect_a_valid_nft_lease_or_send_an_unverified_probe(self):
-        self.dns = PREFIX  # expected: no resolved link was installed by the nft backend
-        for resolv in ("nameserver 192.0.2.53", "nameserver 127.0.0.1", "nameserver", ""):
+    def static_dns_reply(self, _size):
+        packet = self.raw.send.call_args.args[0]
+        transaction = struct.unpack_from("!H", packet)[0]
+        return (struct.pack("!6H", transaction, 0x8180, 1, 1, 0, 0) + packet[12:]
+                + b"\xc0\x0c" + struct.pack("!HHIH", 1, 1, 30, 4) + socket.inet_aton(FAKE))
+
+    def test_static_dns_proves_bound_transport_without_claiming_system_dns_is_verified(self):
+        self.dns = PREFIX
+        self.resolv = "nameserver 192.0.2.53\n"
+        self.raw.recv.side_effect = self.static_dns_reply
+        self.probe("egress")
+        self.lookup.assert_not_called()
+        self.assertEqual([call((DNS, 53)), call((FAKE, 443))], self.raw.connect.call_args_list)
+        self.assertEqual([call((SOURCE, 0)), call((SOURCE, 0))], self.raw.bind.call_args_list)
+        self.assertEqual([call(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b"ozero-sbox\0")] * 2,
+                         self.raw.setsockopt.call_args_list)
+        self.assertIn(b"\x05ipapi\x02co\x00", self.raw.send.call_args.args[0])
+
+    def test_static_dns_never_uses_unbound_resolution_or_accepts_invalid_reply(self):
+        for resolv in ("nameserver", ""):
             self.resolv = resolv
             self.probe("unavailable")
+        self.resolv = "nameserver 127.0.0.1"
+        self.raw.recv.side_effect = lambda size: self.static_dns_reply(size)[:-1]
+        self.probe("unavailable")
         self.lookup.assert_not_called()
-        self.commands.assert_not_called()
+        self.assertTrue(all(args.args == ((DNS, 53),) for args in self.raw.connect.call_args_list))
+
+    def test_static_invalid_resolver_route_does_not_send_dns(self):
+        self.resolv = "nameserver 192.0.2.53"
+        self.routes[DNS] = "eth0"
+        self.probe("route")
+        self.lookup.assert_not_called()
+        self.raw.send.assert_not_called()
 
     def test_wrong_resolver_or_missing_catchall_fails_before_dns(self):
         self.dns = PREFIX + "192.0.2.1"
@@ -245,6 +273,17 @@ class LinuxPolicyProbeTest(unittest.TestCase):
         self.probe("unavailable")
         self.assertEqual(self.lookup.call_count, len(ALL_HOSTS))
         self.socket.assert_not_called()
+
+    def test_multiple_proven_route_https_connection_failures_are_distinct_from_http_outages(self):
+        self.hosts = HOSTS
+        self.raw.connect.side_effect = ConnectionRefusedError()
+        self.probe("endpoints")
+        self.hosts = HOSTS[:1]
+        self.probe("unavailable")
+        self.hosts = HOSTS
+        self.raw.connect.side_effect = None
+        self.context.wrap_socket.side_effect = ssl.SSLCertVerificationError()
+        self.probe("unavailable")
 
     def test_all_services_unreachable_is_inconclusive_not_a_teardown(self):
         self.hosts = ALL_HOSTS

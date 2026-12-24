@@ -39,10 +39,21 @@ class DesktopSubscriptionClient(
     private val secureClient = secureClient.newBuilder().followRedirects(false).followSslRedirects(false).build()
     private val insecureClient = insecureClient.newBuilder().followRedirects(false).followSslRedirects(false).build()
 
-    fun refresh(group: DesktopSubscriptionGroup, now: Long = System.currentTimeMillis()): DesktopSubscriptionGroup {
+    fun refresh(group: DesktopSubscriptionGroup, now: Long = System.currentTimeMillis()): DesktopSubscriptionGroup =
+        fetchCandidatePool(group, now, retainCached = false).capSubscriptionProfiles(emptySet())
+
+    /** Only the caller about to commit the catalogue may consume the temporary bounded extra candidates. */
+    internal fun refreshCandidatePool(group: DesktopSubscriptionGroup, now: Long): DesktopSubscriptionGroup =
+        fetchCandidatePool(group, now, retainCached = true)
+
+    private fun fetchCandidatePool(
+        group: DesktopSubscriptionGroup,
+        now: Long,
+        retainCached: Boolean,
+    ): DesktopSubscriptionGroup {
         requireSupportedUrl(group.url)
         val (responseBody, userInfo) = fetch(group)
-        val profiles = convertProfiles(group, parseBeans(responseBody))
+        val pool = convertProfiles(group, parseBeans(responseBody), retainCached)
         val info = SubscriptionInfoParser.parseQuota(userInfo)
         val usedBytes = info?.let {
             runCatching { Math.addExact(it.uploadBytes, it.downloadBytes) }.getOrDefault(Long.MAX_VALUE)
@@ -51,12 +62,17 @@ class DesktopSubscriptionClient(
             lastUpdated = now,
             lastAttemptAt = now,
             lastRefreshErrorCode = null,
-            serverCount = profiles.size,
+            // When the source is truncated, this count is a lower bound rather than a guessed total.
+            serverCount = if (pool.truncated) {
+                maxOf(MAX_PROFILES_PER_GROUP + 1, pool.profiles.size)
+            } else {
+                pool.profiles.size
+            },
             bytesUsed = usedBytes ?: group.bytesUsed,
             bytesRemaining = info?.let { maxOf(0L, it.totalBytes - minOf(it.totalBytes, usedBytes ?: 0L)) }
                 ?: group.bytesRemaining,
             expiryDate = info?.expiryTimestamp ?: group.expiryDate,
-            profiles = profiles,
+            profiles = pool.profiles,
         )
     }
 
@@ -159,17 +175,15 @@ class DesktopSubscriptionClient(
         return beans
     }
 
+    private data class CandidatePool(val profiles: List<DesktopSubscriptionProfile>, val truncated: Boolean)
+
     private fun convertProfiles(
         group: DesktopSubscriptionGroup,
         beans: List<AbstractBean>,
-    ): List<DesktopSubscriptionProfile> {
-        val profiles = try {
-            beans.asSequence()
-                .filter { ConfigBuilder.supportDecision(it) is BeanSupportDecision.Supported }
-                .mapNotNull { bean -> toProfileOrNull(group, bean) }
-                .distinctBy(DesktopSubscriptionProfile::id)
-                .take(MAX_PROFILES_PER_GROUP)
-                .toList()
+        retainCached: Boolean,
+    ): CandidatePool {
+        val pool = try {
+            collectCandidatePool(group, beans, retainCached)
         } catch (failure: DesktopSubscriptionRefreshException) {
             throw failure
         } catch (failure: Exception) {
@@ -179,13 +193,38 @@ class DesktopSubscriptionClient(
                 failure,
             )
         }
-        if (profiles.isEmpty()) {
+        if (pool.profiles.isEmpty()) {
             throw DesktopSubscriptionRefreshException(
                 ERROR_NO_PROFILES,
                 "Subscription contains no supported desktop servers.",
             )
         }
-        return profiles
+        return pool
+    }
+
+    private fun collectCandidatePool(
+        group: DesktopSubscriptionGroup,
+        beans: List<AbstractBean>,
+        retainCached: Boolean,
+    ): CandidatePool {
+        val remainingCached = if (retainCached) group.profiles.mapTo(mutableSetOf()) { it.id } else mutableSetOf()
+        val candidates = linkedMapOf<String, DesktopSubscriptionProfile>()
+        var truncated = false
+        for (bean in beans) {
+            if (ConfigBuilder.supportDecision(bean) !is BeanSupportDecision.Supported) continue
+            val profile = toProfileOrNull(group, bean) ?: continue
+            val wasCached = remainingCached.remove(profile.id)
+            if (profile.id in candidates) continue
+            if (candidates.size < MAX_PROFILES_PER_GROUP) {
+                candidates[profile.id] = profile
+            } else {
+                truncated = true
+                // Keep the provider's new representation, not old credentials cached on disk.
+                if (wasCached) candidates[profile.id] = profile
+                if (remainingCached.isEmpty()) break
+            }
+        }
+        return CandidatePool(candidates.values.toList(), truncated)
     }
 
     private fun toProfileOrNull(group: DesktopSubscriptionGroup, bean: AbstractBean): DesktopSubscriptionProfile? {

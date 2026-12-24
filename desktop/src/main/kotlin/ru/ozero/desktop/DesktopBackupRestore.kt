@@ -6,6 +6,11 @@ import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
 import ru.ozero.desktop.engines.masque.MasqueProfile
 import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.settings.canJournalXdgRegistration
+import ru.ozero.desktop.settings.enableVerified
+import ru.ozero.desktop.settings.snapshotXdgRegistration
+import ru.ozero.desktop.settings.syncXdgBackupRegistration
+import ru.ozero.desktop.settings.restoreXdgBackupSnapshot
 import ru.ozero.desktop.settings.checkPlatform
 import ru.ozero.desktop.settings.BackupCategory
 import ru.ozero.desktop.settings.DesktopAutoStartManager
@@ -153,38 +158,40 @@ private fun DesktopAppState.persistDesktopRestore(
     login: DesktopAutoStartManager,
 ) {
     val backup = restored.backup
-    DesktopBackupStoreTransaction.run {
+    DesktopBackupStoreTransaction.runDurable {
         backup.gfVpnSettings?.let { updated ->
-            replace(gfVpnSettingsStore::snapshot, gfVpnSettingsStore::restoreSnapshot) {
+            replace(DesktopBackupStoreKey.GFVPN, gfVpnSettingsStore::snapshot, gfVpnSettingsStore::restoreSnapshot) {
                 gfVpnSettingsStore.save(updated)
             }
         }
         if (BackupCategory.CORE in backup.categories) {
             backup.routingConfig?.let { routing ->
-                replace(routingPolicyStore::snapshot, routingPolicyStore::restoreSnapshot) {
+                replace(
+                    DesktopBackupStoreKey.ROUTING, routingPolicyStore::snapshot, routingPolicyStore::restoreSnapshot,
+                ) {
                     routingPolicyStore.saveConfig(routing)
                 }
             }
-            replace(warpProfileStore::snapshot, warpProfileStore::restore) {
+            replace(DesktopBackupStoreKey.WARP, warpProfileStore::snapshot, warpProfileStore::restore) {
                 warpProfileStore.save(backup.warpProfiles)
             }
             if (backup.containsSubscriptionSection) {
-                replace(subscriptionStore::snapshot, subscriptionStore::restore) {
+                replace(DesktopBackupStoreKey.SUBSCRIPTIONS, subscriptionStore::snapshot, subscriptionStore::restore) {
                     subscriptionStore.save(backup.subscriptionGroups)
                 }
             }
-            replace(singboxProfileStore::snapshot, singboxProfileStore::restore) {
+            replace(DesktopBackupStoreKey.SINGBOX, singboxProfileStore::snapshot, singboxProfileStore::restore) {
                 singboxProfileStore.save(restored.localProfile)
             }
         }
         if (BackupCategory.MASQUE in backup.categories) {
-            replace(masqueProfileStore::snapshot, masqueProfileStore::restore) {
+            replace(DesktopBackupStoreKey.MASQUE, masqueProfileStore::snapshot, masqueProfileStore::restore) {
                 masqueProfileStore.save(restored.masque)
             }
         }
         if (BackupCategory.CORE in backup.categories) {
             if (backup.containsFptnTokenSection) {
-                replace(fptnTokenStore::snapshot, fptnTokenStore::restore) {
+                replace(DesktopBackupStoreKey.FPTN, fptnTokenStore::snapshot, fptnTokenStore::restore) {
                     if (backup.fptnToken == null) {
                         fptnTokenStore.clear()
                     } else {
@@ -192,19 +199,28 @@ private fun DesktopAppState.persistDesktopRestore(
                     }
                 }
             }
-            replace(preferencesStore::snapshot, preferencesStore::restoreSnapshot) {
+            replace(DesktopBackupStoreKey.PREFERENCES, preferencesStore::snapshot, preferencesStore::restoreSnapshot) {
                 preferencesStore.save(restored.preferences, onboardingPending = onboardingImport)
             }
         }
         if (BackupCategory.BYEDPI in backup.categories) {
-            replace(byeDpiSettingsStore::snapshot, byeDpiSettingsStore::restore) {
+            replace(DesktopBackupStoreKey.BYEDPI, byeDpiSettingsStore::snapshot, byeDpiSettingsStore::restore) {
                 byeDpiSettingsStore.save(backup.byeDpiSettings)
             }
         }
         // Finish all archive writes before changing the OS. Native registration is a single registry
         // operation or an atomic XDG file replacement; if it fails, roll the stores back together.
         if (!onboardingImport && BackupCategory.CORE in backup.categories) {
-            restored.loginNotice = login.restoreRegistration(restored.preferences.autoConnect)
+            if (login.canJournalXdgRegistration(restored.preferences.autoConnect)) {
+                replace(
+                    DesktopBackupStoreKey.LOGIN_XDG, login::snapshotXdgRegistration, login::restoreXdgBackupSnapshot,
+                ) {
+                    restored.loginNotice = login.restoreRegistration(restored.preferences.autoConnect)
+                    login.syncXdgBackupRegistration()
+                }
+            } else {
+                restored.loginNotice = login.restoreRegistration(restored.preferences.autoConnect)
+            }
         }
     }
 }
@@ -213,7 +229,7 @@ private fun DesktopAutoStartManager.restoreRegistration(enabled: Boolean): Strin
     // A packaged launcher is needed to create a registration, not to remove an existing one.
     if (enabled) {
         availabilityError()?.let { return it }
-        if (!isRegisteredForCurrentLauncher()) enable()
+        if (!isRegisteredForCurrentLauncher()) enableVerified()
     } else if (isEnabled()) {
         disable()
     }

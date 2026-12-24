@@ -56,6 +56,18 @@ private suspend fun refreshOne(
     )
 }
 
+/** Select in provider order, reserving the existing cap for the current manual choice and its chain. */
+internal fun DesktopSubscriptionGroup.capSubscriptionProfiles(protectedIds: Set<String>): DesktopSubscriptionGroup {
+    val limit = DesktopSubscriptionStore.MAX_PROFILES_PER_GROUP
+    if (profiles.size <= limit) return this
+    val keep = profiles.asSequence().filter { it.id in protectedIds }.take(limit).map { it.id }.toMutableSet()
+    for (profile in profiles) {
+        if (keep.size >= limit) break
+        keep.add(profile.id)
+    }
+    return copy(profiles = profiles.filter { it.id in keep })
+}
+
 internal fun sortDesktopSubscriptionProfiles(
     profiles: List<DesktopSubscriptionProfile>,
     byName: Boolean,

@@ -15,6 +15,7 @@ import ru.ozero.desktop.settings.DesktopSubscriptionRefreshException
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.MAX_SINGBOX_CHAIN_PROFILES
+import ru.ozero.desktop.settings.capSubscriptionProfiles
 import ru.ozero.desktop.settings.dueDesktopSubscriptions
 import ru.ozero.desktop.settings.isSupportedSubscriptionUrl
 import ru.ozero.desktop.settings.refreshDesktopSubscriptionBatch
@@ -180,6 +181,26 @@ private suspend fun DesktopAppState.preferencesAfterSubscriptionRefresh(): Deskt
     return if (userPreferences === beforeRead) persisted else userPreferences
 }
 
+private suspend fun DesktopAppState.commitSubscriptionCandidates(
+    candidates: List<DesktopSubscriptionGroup>,
+): List<DesktopSubscriptionGroup>? {
+    val preferences = preferencesAfterSubscriptionRefresh()
+    val protected = (
+        preferences.singboxChainProfileIds +
+            listOfNotNull(preferences.selectedSingboxSubscriptionId())
+        ).toSet()
+    val capped = candidates.map { it.capSubscriptionProfiles(protected) }
+    // Cached selection stays usable throughout network refresh. Freeze it only while the
+    // bounded on-disk catalogue is published, so a late click cannot select a trimmed row.
+    subscriptionCatalogCommitting = true
+    return try {
+        val persisted = withContext(Dispatchers.IO) { runCatching { subscriptionStore.save(capped) } }
+        if (persisted.isFailure) null else capped.also { subscriptionGroups = it }
+    } finally {
+        subscriptionCatalogCommitting = false
+    }
+}
+
 // Import remains available during a refresh. A removed catalog entry must not discard a newer local draft.
 private fun DesktopAppState.discardPreviewOf(removed: DesktopSubscriptionProfile) {
     if (profile?.sourceJson == removed.profileJson) profile = null
@@ -197,7 +218,7 @@ internal val DesktopAppState.refreshSubscription: (String, Boolean?) -> Unit get
             val attemptedAt = System.currentTimeMillis()
             val result = withContext(Dispatchers.IO) {
                 try {
-                    Result.success(subscriptionClient.refresh(group, attemptedAt))
+                    Result.success(subscriptionClient.refreshCandidatePool(group, attemptedAt))
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
@@ -218,19 +239,18 @@ internal val DesktopAppState.refreshSubscription: (String, Boolean?) -> Unit get
                     current
                 }
             }
-            val persisted = withContext(Dispatchers.IO) { runCatching { subscriptionStore.save(updatedGroups) } }
-            if (persisted.isSuccess) {
+            val committed = commitSubscriptionCandidates(updatedGroups)
+            if (committed != null) {
                 val latestPreferences = preferencesAfterSubscriptionRefresh()
                 val selectedId = latestPreferences.selectedSingboxSubscriptionId()
                 val previous = group.profiles.firstOrNull { it.id == selectedId }
-                if (previous != null && updatedGroup.profiles.none { it.id == selectedId }) {
+                if (previous != null && committed.none { source -> source.profiles.any { it.id == selectedId } }) {
                     discardPreviewOf(previous)
                     val updatedPreferences = latestPreferences.copy(selectedServerId = null)
                     runCatching { preferencesStore.save(updatedPreferences) }
                         .onSuccess { userPreferences = updatedPreferences }
                         .onFailure { profileSaveError = "Обновите выбор sing-box: сервер из подписки изменился." }
                 }
-                subscriptionGroups = updatedGroups
             } else {
                 subscriptionError = "Не удалось безопасно сохранить обновлённую подписку."
             }
@@ -255,7 +275,7 @@ internal val DesktopAppState.refreshSubscriptionBatch:
                 val attemptedAt = System.currentTimeMillis()
                 val refreshedGroups = withContext(Dispatchers.IO) {
                     refreshDesktopSubscriptionBatch(groupsToRefresh, attemptedAt) { group, timestamp ->
-                        subscriptionClient.refresh(group, timestamp)
+                        subscriptionClient.refreshCandidatePool(group, timestamp)
                     }
                 }
                 val refreshedById = refreshedGroups.associateBy(DesktopSubscriptionGroup::id)
@@ -263,8 +283,8 @@ internal val DesktopAppState.refreshSubscriptionBatch:
                 val failedCount = refreshedGroups.count {
                     it.lastAttemptAt == attemptedAt && it.lastRefreshErrorCode != null
                 }
-                val persisted = withContext(Dispatchers.IO) { runCatching { subscriptionStore.save(updatedGroups) } }
-                if (persisted.isSuccess) {
+                val committed = commitSubscriptionCandidates(updatedGroups)
+                if (committed != null) {
                     if (failedCount > 0) {
                         subscriptionError = if (busyId == AUTO_SUBSCRIPTIONS_REFRESH_ID) {
                             "Не удалось автоматически обновить подписок: $failedCount из ${groupsToRefresh.size}."
@@ -277,7 +297,7 @@ internal val DesktopAppState.refreshSubscriptionBatch:
                     val previous = groupsToRefresh.asSequence().flatMap { it.profiles.asSequence() }
                         .firstOrNull { it.id == selectedId }
                     val selectedStillExists = selectedId != null &&
-                        updatedGroups.any { current ->
+                        committed.any { current ->
                             current.profiles.any { it.id == selectedId }
                         }
                     if (previous != null && !selectedStillExists) {
@@ -287,7 +307,6 @@ internal val DesktopAppState.refreshSubscriptionBatch:
                             .onSuccess { userPreferences = updatedPreferences }
                             .onFailure { profileSaveError = "Обновите выбор sing-box: сервер из подписки изменился." }
                     }
-                    subscriptionGroups = updatedGroups
                 } else {
                     subscriptionError = "Не удалось безопасно сохранить обновлённые подписки."
                 }

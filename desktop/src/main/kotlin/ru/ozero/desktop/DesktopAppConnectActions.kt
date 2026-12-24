@@ -131,17 +131,19 @@ private typealias RegisteredDesktopAttempt = (
     String,
     Boolean,
     DesktopVpnRouteOwner?,
+    Boolean,
     (DesktopEngineSwitch.Cancellation) -> Unit,
 ) -> CompletableFuture<DesktopEngineStartOutcome>
 
 internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStarter get() = { id, consent ->
-    startRegisteredDesktopAttempt(id, consent, null) { }
+    startRegisteredDesktopAttempt(id, consent, null, false) { }
 }
 
 private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAttempt get() = attempt@{
         engineId,
         consentHandover,
         confirmedOriginalRoute,
+        retryEndpointFailures,
         onRegistered
     ->
     if (desktopBackupRestoring) {
@@ -371,6 +373,7 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                         runtime = policyRuntime,
                         expectedPolicyEngineId = expectedPolicyEngineId,
                         probe = policyProbe,
+                        retryEndpointFailures = retryEndpointFailures,
                         advance = { session, result ->
                             DesktopEngineSessionVerifier.markVerified(
                                 attemptedEngineId = engineId,
@@ -525,7 +528,7 @@ internal fun DesktopAppState.retryDesktopHandover(
     prompt: DesktopRouteConflictPrompt,
 ): CompletableFuture<DesktopEngineStartOutcome> =
     prompt.observedRoute?.takeIf { it.interfaceName == prompt.interfaceName && it.interfaceIndex != null }
-        ?.let { startRegisteredDesktopAttempt(prompt.engineId, true, it) { } }
+        ?.let { startRegisteredDesktopAttempt(prompt.engineId, true, it, false) { } }
         ?: CompletableFuture.completedFuture(DesktopEngineStartOutcome.Failed(true, HANDOVER_ROUTE_CHANGED))
 
 internal val DesktopAppState.startDesktopEngine: (String) -> CompletableFuture<DesktopEngineStartOutcome> get() = {
@@ -696,7 +699,7 @@ private fun DesktopAppState.desktopConnectAction(
         ),
         start = { engineId ->
             owner.set(null)
-            startRegisteredDesktopAttempt(engineId, handoverConsent.consume(), null, owner::set)
+            startRegisteredDesktopAttempt(engineId, handoverConsent.consume(), null, manualEngineId == null, owner::set)
         },
         cancelEngine = { engineId ->
             owner.get()?.takeIf { it.engineId == engineId }?.let { token ->

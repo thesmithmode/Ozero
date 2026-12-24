@@ -220,7 +220,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                         settle()
                         onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertTextEquals("FPTN")
                         onNodeWithText("Подключено").assertDoesNotExist()
-                        assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
+                        assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
                         click(onNodeWithContentDescription("Отключить VPN"))
                     }
                     "failed" -> {

@@ -8,7 +8,7 @@ internal class WarpUdpMappings(
     private val capacity: Int,
     private val now: () -> Long = System::nanoTime,
 ) {
-    private data class Mapping(val encodedAddress: ByteArray, val sentAt: Long)
+    private data class Mapping(val encodedAddress: ByteArray, val activeAt: Long)
     private val recent = linkedMapOf<InetSocketAddress, Mapping>()
 
     init {
@@ -23,10 +23,12 @@ internal class WarpUdpMappings(
 
     fun replyAddress(target: InetSocketAddress): ByteArray? {
         val mapping = recent[target] ?: return null
-        if (now() - mapping.sentAt >= IDLE_TIMEOUT_NANOS) {
+        if (now() - mapping.activeAt >= IDLE_TIMEOUT_NANOS) {
             recent.remove(target)
             return null
         }
+        // Only an already-admitted peer can refresh its idle expiry.
+        record(target, mapping.encodedAddress)
         return mapping.encodedAddress
     }
 

@@ -133,9 +133,10 @@ internal class MainSettingsSideEffectsTest : MainAppContentFixture() {
                 onNodeWithText(checkNotNull(state.autoStartError)).assertExists()
             }
             click(toggle)
-            toggle.assertIsOn()
-            assertTrue(state.preferencesStore.load().autoConnect)
+            toggle.assertIsOff()
+            assertFalse(state.preferencesStore.load().autoConnect)
             assertEquals(original, registry.commands[DesktopAutoStartManager.APP_VALUE_NAME])
+            assertEquals(DesktopAutoStartManager.REGISTRATION_MISMATCH, state.autoStartError)
         }
     }
 

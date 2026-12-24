@@ -221,7 +221,7 @@ internal class DesktopPolicyRuntime(
                 expected.proof.started = true
                 val current = expected.proof.startupCurrent(revisions) &&
                     expected.networkProof.current(expected.probeNetworkGeneration, PolicyTime.now(), false)
-                verified = current && (!expected.proof.hasReaders() || result is LinuxPolicyProbeResult.Verified)
+                verified = current && isConfirmedPolicyProof(result, expected.proof.hasReaders())
                 val proofResult = if (current && (result != null || !expected.proof.hasReaders())) {
                     result
                 } else {
@@ -629,6 +629,9 @@ private class PolicyRuntimeDiagnostics(private val lock: Any) {
         }
     }
 }
+
+private fun isConfirmedPolicyProof(result: LinuxPolicyProbeResult?, hasReaders: Boolean): Boolean =
+    result is LinuxPolicyProbeResult.Verified || result == null && !hasReaders
 
 private fun preparePolicyTargets(
     factories: List<PolicyTunTargetFactory>,

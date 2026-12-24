@@ -68,8 +68,7 @@ class DesktopGfVpnController(
         val hosts = nodes.map { it.host }
         val addresses = if (ipv6Enabled) resolveDual(hosts) else resolveIpv4(hosts)
         val effectiveProbe = ipv4Probe(addresses, probe)
-        val ranked = GfVpnNodeSelector.rank(nodes, effectiveProbe).toMap()
-        return nodes.associate { node -> node.key to ranked[node] }
+        return GfVpnNodeSelector.measureCompleted(nodes, effectiveProbe).mapKeys { (node, _) -> node.key }
     }
 
     /** A valid unloaded source is configured, even before its first network refresh. */

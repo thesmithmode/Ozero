@@ -117,6 +117,26 @@ class DesktopAutoStartManagerTest {
 
     @Test
     @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.LINUX)
+    fun `saved autostart notice respects external disable but explicit enable repairs registration`() =
+        withLauncher { root, launcher ->
+            val manager = DesktopAutoStartManager("Linux", { launcher }, { root })
+            manager.enableVerified()
+            val entry = root.resolve("autostart/ozero.desktop")
+            val original = Files.readString(entry)
+            val disabled = original + "Hidden=true\n"
+            Files.writeString(entry, disabled)
+            assertEquals(DesktopAutoStartManager.REGISTRATION_MISMATCH, manager.checkSavedRegistrationAtLaunch())
+            assertEquals(disabled, Files.readString(entry))
+            manager.enableVerified()
+            assertEquals(original, Files.readString(entry))
+            val custom = original + "Exec=/other/Ozero --custom\n"
+            Files.writeString(entry, custom)
+            assertThrows(java.io.IOException::class.java) { manager.enableVerified() }
+            assertEquals(custom, Files.readString(entry))
+        }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.LINUX)
     fun `Linux enable repairs moved and disabled managed entries and leaves matching entries untouched`() =
         withLauncher { root, launcher ->
             val oldDirectory = Files.createDirectory(root.resolve("old % \$ \" \\ `"))

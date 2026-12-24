@@ -48,6 +48,7 @@ internal class DesktopPaths(
     fun singboxProfile(): Path = configFile("singbox-profile.json")
     fun fptnToken(): Path = configFile("fptn-token.json")
     fun gfVpn(): Path = configFile("gfvpn-v2.json")
+    fun backupRollbackJournal(): Path = config.resolve("desktop/backup-rollback.bin")
 
     fun byeDpi(): Path = configFile(
         "byedpi-settings.json",

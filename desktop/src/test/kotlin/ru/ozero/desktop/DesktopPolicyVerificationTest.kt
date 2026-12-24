@@ -121,6 +121,61 @@ internal class DesktopPolicyVerificationTest : MainOrchestrationFixture() {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `only Auto releases a route whose independent probe endpoints cannot connect`(
+        automatic: Boolean,
+    ) = runBlocking {
+        runtime().use { runtime ->
+            val session = start(runtime)
+            val unavailable = LinuxPolicyProbeResult.Unavailable(
+                "none of the route-bound HTTPS probes connected",
+                LinuxPolicyProbeResult.UnavailableKind.PROBE_ENDPOINTS_UNREACHABLE,
+            )
+            val outcome = finalizeDesktopPolicyStart(
+                runtime = runtime,
+                expectedPolicyEngineId = "singbox",
+                probe = DesktopPolicyProbe { unavailable },
+                advance = { captured, result -> runtime.markVerified(captured, result) },
+                disconnect = { captured -> runtime.disconnectSession(checkNotNull(captured)).await() },
+                onActive = {},
+                retryEndpointFailures = automatic,
+            )
+            if (automatic) {
+                assertTrue(outcome is DesktopEngineStartOutcome.Failed && outcome.cleanupComplete)
+                assertNull(runtime.currentPolicySession)
+                assertEquals(DesktopVpnController.State.STOPPED, runtime.snapshot().state)
+            } else {
+                assertEquals(DesktopEngineStartOutcome.Started, outcome)
+                assertSame(session, runtime.currentPolicySession)
+                assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+                assertEquals(unavailable, session.probeResult)
+            }
+        }
+    }
+
+    @Test
+    fun `Auto keeps partial bound traffic evidence for static DNS`() = runBlocking {
+        runtime().use { runtime ->
+            val current = start(runtime)
+            val boundTraffic = LinuxPolicyProbeResult.Unavailable(
+                "protected traffic confirmed, system DNS not checked",
+                LinuxPolicyProbeResult.UnavailableKind.TUNNEL_TRAFFIC_CONFIRMED,
+            )
+            val result = finalizeDesktopPolicyStart(
+                runtime = runtime, expectedPolicyEngineId = "singbox", probe = DesktopPolicyProbe { boundTraffic },
+                advance = { captured, proof -> runtime.markVerified(captured, proof) },
+                disconnect = { error("No confirmed failure") },
+                onActive = {},
+                retryEndpointFailures = true,
+            )
+            assertEquals(DesktopEngineStartOutcome.Started, result)
+            assertSame(current, runtime.currentPolicySession)
+            assertEquals(boundTraffic, current.probeResult)
+            assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+        }
+    }
+
     @Test
     fun `cancelled probe reports failed rollback to prevent automatic fallback`() = runBlocking {
         runtime().use { runtime ->

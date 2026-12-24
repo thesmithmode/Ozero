@@ -8,6 +8,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicIntegerArray
 
 /** Measures reachability of one node in milliseconds, or null when it cannot be reached. */
 fun interface GfVpnLatencyProbe {
@@ -66,7 +67,7 @@ object GfVpnNodeSelector {
             ?: selection
     }
 
-    /** Ranks candidates by measured latency; unreachable nodes are dropped. Probes run in parallel. */
+    /** Ranks measured candidates by latency. Missing results remain unmeasured, not unreachable. */
     fun rank(nodes: List<GfVpnNode>, probe: GfVpnLatencyProbe): List<Pair<GfVpnNode, Long>> =
         rankWithin(nodes, probe, RANK_TIMEOUT_MS)
 
@@ -74,30 +75,65 @@ object GfVpnNodeSelector {
         nodes: List<GfVpnNode>,
         probe: GfVpnLatencyProbe,
         timeoutMillis: Long,
-    ): List<Pair<GfVpnNode, Long>> {
-        if (nodes.isEmpty()) return emptyList()
+    ): List<Pair<GfVpnNode, Long>> = rankSnapshot(nodes, probe, timeoutMillis).reachable
+
+    internal fun measureCompleted(nodes: List<GfVpnNode>, probe: GfVpnLatencyProbe): Map<GfVpnNode, Long?> =
+        rankSnapshot(nodes, probe, RANK_TIMEOUT_MS).completed
+
+    private data class RankSnapshot(
+        val reachable: List<Pair<GfVpnNode, Long>>,
+        val completed: Map<GfVpnNode, Long?>,
+        val unknown: List<GfVpnNode>,
+    )
+
+    private fun rankSnapshot(
+        nodes: List<GfVpnNode>,
+        probe: GfVpnLatencyProbe,
+        timeoutMillis: Long,
+    ): RankSnapshot {
+        if (nodes.isEmpty()) return RankSnapshot(emptyList(), emptyMap(), emptyList())
         require(timeoutMillis > 0)
+        val started = AtomicIntegerArray(nodes.size)
         val pool = Executors.newFixedThreadPool(nodes.size.coerceAtMost(MAX_PARALLEL)) { runnable ->
             Thread(runnable, "ozero-gfvpn-urltest").apply { isDaemon = true }
         }
         val completion = ExecutorCompletionService<Pair<Int, Long?>>(pool)
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
-        val futures = nodes.mapIndexed { index, node -> completion.submit(Callable { index to probe.latencyMs(node) }) }
+        val futures = nodes.mapIndexed { index, node ->
+            completion.submit(
+                Callable {
+                    started.set(index, 1)
+                    index to probe.latencyMs(node)
+                }
+            )
+        }
         try {
-            val results = mutableListOf<Pair<Int, Long>>()
+            val completed = linkedMapOf<Int, Long?>()
             repeat(nodes.size) {
                 val remaining = deadline - System.nanoTime()
-                if (remaining <= 0) return@repeat
-                val finished = completion.poll(remaining, TimeUnit.NANOSECONDS) ?: return@repeat
+                val finished = if (remaining >
+                    0
+                ) {
+                    completion.poll(remaining, TimeUnit.NANOSECONDS)
+                } else {
+                    completion.poll()
+                }
+                if (finished == null) return@repeat
                 try {
                     val (index, latency) = finished.get()
-                    if (latency != null) results += index to latency
+                    completed[index] = latency
                 } catch (_: ExecutionException) {
-                    // A failed probe must not discard other reachable nodes.
+                    // An exception does not establish that the endpoint is unreachable.
                 }
             }
-            return results.sortedWith(compareBy<Pair<Int, Long>> { it.second }.thenBy { it.first })
+            val reachable = completed.mapNotNull { (index, latency) -> latency?.let { index to it } }
+                .sortedWith(compareBy<Pair<Int, Long>> { it.second }.thenBy { it.first })
                 .map { (index, latency) -> nodes[index] to latency }
+            // Prefer work the bounded rank queue never reached over timed-out probes.
+            // Even after the deadline such nodes remain candidates for the bounded runtime attempts.
+            val unknown = nodes.indices.filterNot(completed::containsKey)
+                .sortedBy(started::get).map(nodes::get)
+            return RankSnapshot(reachable, completed.mapKeys { (index, _) -> nodes[index] }, unknown)
         } catch (failure: InterruptedException) {
             Thread.currentThread().interrupt()
             throw IllegalStateException("Проверка серверов gfVPN прервана", failure)
@@ -107,10 +143,19 @@ object GfVpnNodeSelector {
         }
     }
 
-    /** Candidates in start order: the filtered selection ranked fastest-first. */
-    fun candidates(nodes: List<GfVpnNode>, selection: String, probe: GfVpnLatencyProbe): List<GfVpnNode> {
+    /** Measured reachable candidates first, followed by nodes the bounded probe could not finish. */
+    fun candidates(nodes: List<GfVpnNode>, selection: String, probe: GfVpnLatencyProbe): List<GfVpnNode> =
+        candidatesWithin(nodes, selection, probe, RANK_TIMEOUT_MS)
+
+    internal fun candidatesWithin(
+        nodes: List<GfVpnNode>,
+        selection: String,
+        probe: GfVpnLatencyProbe,
+        timeoutMillis: Long,
+    ): List<GfVpnNode> {
         val filtered = filter(nodes, selection)
         if (filtered.size == 1) return filtered
-        return rank(filtered, probe).map { it.first }
+        val snapshot = rankSnapshot(filtered, probe, timeoutMillis)
+        return snapshot.reachable.map { it.first } + snapshot.unknown
     }
 }
