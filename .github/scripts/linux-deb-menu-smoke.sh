@@ -71,6 +71,34 @@ timeout --foreground --kill-after=5s "$menu_timeout" "${display_runner[@]}" bash
       # No extra privilege, unverified process name, or fallback to any visible window.
       if [[ -n "$launch_pid" && "$pid" != "$launch_pid" ]]; then continue; fi
       if [[ "$actual" == "$expected" || ( -z "$actual" && "$pid" == "$launch_pid" ) ]]; then
+        if [[ "${OZERO_MINT_PRIVATE_DISPLAY:-}" == 1 ]]; then
+          /usr/bin/python3 -I -B - "$window" <<PYICON
+from Xlib import X, display
+import sys
+d = display.Display()
+window = d.create_resource_object("window", int(sys.argv[1]))
+classes = window.get_wm_class()
+assert classes and "ru-ozero-desktop-MainKt" in classes, classes
+prop = window.get_full_property(d.intern_atom("_NET_WM_ICON"), X.AnyPropertyType)
+assert prop and prop.format == 32
+data = prop.value
+offset = 0
+visible = False
+while offset + 2 <= len(data):
+    w, h = data[offset:offset + 2]
+    assert 0 < w <= 1024 and 0 < h <= 1024
+    end = offset + 2 + w*h
+    assert end <= len(data)
+    rgb = data[offset + 2:end]
+    bright = sum(1 for p in rgb if p >> 24 >= 128 and min((p >> 16)&255, (p >> 8)&255, p&255) > 170)
+    dark = sum(1 for p in rgb if p >> 24 >= 128 and max((p >> 16)&255, (p >> 8)&255, p&255) < 70)
+    visible = visible or (w >= 24 and h >= 24 and bright >= 8 and dark >= 8)
+    offset = end
+assert offset == len(data) and visible, "Window icon missing or black"
+d.close()
+PYICON
+          echo OZERO_MINT_WINDOW_ICON_OK
+        fi
         # A mapped Swing window may still be blank if the installed renderer failed.
         # Capture only this fresh application window, never the desktop or other sessions.
         if ! timeout -k 2s 5s import -silent -window "$window" "PNG:$3"; then continue; fi

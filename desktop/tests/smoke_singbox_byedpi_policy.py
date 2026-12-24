@@ -6,6 +6,7 @@ helper smoke separately verifies that policy TUN admission requires its exact pr
 """
 
 import argparse
+from contextlib import ExitStack
 import ipaddress
 import json
 import os
@@ -20,12 +21,14 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 
 from smoke_byedpi_traffic import read_exact, reserve_loopback_port, stop_process
 from smoke_singbox_bridge_fakeip import namespace_exists, run
 
 NAMESPACE = "ozero-marked-bydpi-test"
 PEER_NAMESPACE = "ozero-marked-bydpi-peer"
+FORWARD_NAMESPACE = "ozero-marked-bydpi-forward"
 PEERS = ("10.253.37.2", "fd42:253:37::2")
 NAMES = ("marked-v4.test", "marked-v6.test")
 OTHER = "unresolved-other.test"
@@ -37,19 +40,21 @@ PAYLOAD = b"ozero-marked-byedpi-policy-traffic"
 PEER_SCRIPT = r'''
 import socket, sys, threading, time
 
-def serve(address):
+def serve(address, port):
     family = socket.AF_INET6 if ':' in address else socket.AF_INET
     tcp = socket.socket(family, socket.SOCK_STREAM)
     udp = socket.socket(family, socket.SOCK_DGRAM)
-    tcp.bind((address, int(sys.argv[1])))
-    udp.bind((address, int(sys.argv[1])))
+    tcp.bind((address, port))
+    udp.bind((address, port))
     tcp.listen(8)
+    def echo(conn):
+        with conn:
+            while data := conn.recv(4096):
+                conn.sendall(data)
     def stream():
         while True:
             conn, _ = tcp.accept()
-            with conn:
-                while data := conn.recv(4096):
-                    conn.sendall(data)
+            threading.Thread(target=echo, args=(conn,), daemon=True).start()
     def datagrams():
         while True:
             data, client = udp.recvfrom(65535)
@@ -57,7 +62,9 @@ def serve(address):
     threading.Thread(target=stream, daemon=True).start()
     threading.Thread(target=datagrams, daemon=True).start()
 
-for address in sys.argv[2:]: serve(address)
+for address in sys.argv[2:]:
+    for port in map(int, sys.argv[1].split(',')):
+        serve(address, port)
 print('ready', flush=True)
 while True: time.sleep(60)
 '''
@@ -114,6 +121,14 @@ def domain_header(name, port):
     return b"\x03" + bytes([len(encoded)]) + encoded + struct.pack("!H", port)
 
 
+def destination_header(name, port):
+    try:
+        address = ipaddress.ip_address(name)
+    except ValueError:
+        return domain_header(name, port)
+    return bytes([1 if address.version == 4 else 4]) + address.packed + struct.pack("!H", port)
+
+
 def bind_address(connection):
     response = read_exact(connection, 4)
     if response[:3] != b"\x05\x00\x00":
@@ -142,7 +157,7 @@ def open_socks(port):
 
 def verify_tcp(port, name):
     with open_socks(port) as connection:
-        connection.sendall(b"\x05\x01\x00" + domain_header(name, PORT))
+        connection.sendall(b"\x05\x01\x00" + destination_header(name, PORT))
         bind_address(connection)
         connection.sendall(PAYLOAD)
         if read_exact(connection, len(PAYLOAD)) != PAYLOAD:
@@ -158,7 +173,7 @@ def verify_udp(port, name):
         if host not in {"0.0.0.0", "127.0.0.1"}:
             raise RuntimeError("Policy SOCKS relay unexpectedly left loopback")
         udp.connect(("127.0.0.1", relay))
-        udp.sendall(b"\x00\x00\x00" + domain_header(name, PORT) + PAYLOAD)
+        udp.sendall(b"\x00\x00\x00" + destination_header(name, PORT) + PAYLOAD)
         result = udp.recv(65_535)
         if result[:3] != b"\x00\x00\x00" or not result.endswith(PAYLOAD):
             raise RuntimeError(f"Unexpected UDP response for {name}")
@@ -278,6 +293,287 @@ def run_policy(byedpi, singbox):
         proxy_log.close()
 
 
+# The gate is an architectural *isolated lab* for ordinary routed IP
+# packets, not an application lease or a claim about every Linux engine.
+# Keep the FIB usable for reverse-path validation. No foreign nft rules,
+# offloaded flows, or L2 bridging are present in these fresh namespaces.
+ATTEMPT_TABLE = "ozero_attempt_gate_lab"
+DECOY_TABLE = "ozero_attempt_decoy_lab"
+DECOY_PORT = PORT + 1
+PLAIN_PROBE = r"""
+import socket, sys
+allowed, mark, port = sys.argv[1] == 'allow', int(sys.argv[2]), int(sys.argv[3])
+payload = b'ozero-attempt-decoy'
+for address in sys.argv[4:]:
+    family = socket.AF_INET6 if ':' in address else socket.AF_INET
+    for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
+        with socket.socket(family, kind) as client:
+            client.settimeout(1)
+            if mark:
+                client.setsockopt(socket.SOL_SOCKET, 36, mark)
+            if client.getsockopt(socket.SOL_SOCKET, 36) != mark:
+                raise RuntimeError('Unexpected decoy socket mark')
+            reached = False
+            try:
+                client.connect((address, port))
+                if not allowed and kind == socket.SOCK_STREAM:
+                    raise RuntimeError('A denied TCP connection reached the peer')
+                client.sendall(payload)
+                if kind == socket.SOCK_STREAM:
+                    response = client.makefile('rb').read(len(payload))
+                else:
+                    response = client.recv(1024)
+                if not allowed and response:
+                    raise RuntimeError('A denied packet reached the peer')
+                reached = response == payload
+            except OSError:
+                pass
+            if reached != allowed:
+                raise RuntimeError('Unexpected direct TCP/UDP outcome: ' + address)
+"""
+
+
+def require_isolated_client():
+    expected = Path("/var/run/netns") / NAMESPACE
+    if os.geteuid() != 0 or os.stat(expected).st_ino != os.stat("/proc/self/ns/net").st_ino:
+        raise RuntimeError("Attempt test requires its own disposable network namespace")
+    if socket.if_nameindex() != [(1, "lo")]:
+        raise RuntimeError("Unexpected interfaces before isolated test setup")
+
+
+def install_decoy_counter():
+    # A different port from all marked candidate traffic. Count arriving
+    # TCP SYNs/data and UDP packets, even if a reverse-path block hides a leak.
+    commands = [
+        f"create table inet {DECOY_TABLE}",
+        f"add chain inet {DECOY_TABLE} input {{ type filter hook input priority filter; policy accept; }}",
+        f"add rule inet {DECOY_TABLE} input tcp dport {DECOY_PORT} counter",
+        f"add rule inet {DECOY_TABLE} input udp dport {DECOY_PORT} counter",
+    ]
+    subprocess.run(["ip", "netns", "exec", PEER_NAMESPACE, "nft", "-f", "-"],
+                   input="\n".join(commands) + "\n", text=True,
+                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5, check=True)
+
+
+def decoy_packets():
+    result = run(["ip", "netns", "exec", PEER_NAMESPACE, "nft", "-j",
+                  "list", "chain", "inet", DECOY_TABLE, "input"])
+    counters = [expr["counter"]["packets"]
+                for entry in json.loads(result.stdout)["nftables"]
+                for expr in entry.get("rule", {}).get("expr", [])
+                if "counter" in expr]
+    if len(counters) != 2:
+        raise RuntimeError("Missing independent TCP/UDP decoy counters")
+    return sum(counters)
+
+
+def plain_probe(allowed, *, namespace=None, mark=0):
+    prefix = ["ip", "netns", "exec", namespace] if namespace else []
+    before = decoy_packets()
+    run([*prefix, sys.executable, "-c", PLAIN_PROBE, "allow" if allowed else "deny",
+         str(mark), str(DECOY_PORT), *PEERS])
+    after = decoy_packets()
+    if (allowed and after <= before) or (not allowed and after != before):
+        raise RuntimeError("Independent decoy packet counters contradict the expected gate outcome")
+
+
+def configure_forward_peer():
+    # A real routed second namespace, not a socket in the guarded namespace.
+    run(["ip", "link", "add", "ozbpfh1", "type", "veth", "peer", "name", "ozbpfc1"])
+    run(["ip", "link", "set", "ozbpfc1", "netns", FORWARD_NAMESPACE])
+    run(["ip", "link", "set", "ozbpfh1", "up"])
+    run(["ip", "-n", FORWARD_NAMESPACE, "link", "set", "ozbpfc1", "up"])
+    run(["ip", "-n", FORWARD_NAMESPACE, "link", "set", "lo", "up"])
+    for family, host, client, network, gateway in (
+        (4, "10.253.38.1", "10.253.38.2", "10.253.38.0/24", "10.253.37.1"),
+        (6, "fd42:253:38::1", "fd42:253:38::2", "fd42:253:38::/64", "fd42:253:37::1"),
+    ):
+        mask = 24 if family == 4 else 64
+        addr = ["nodad"] if family == 6 else []
+        run(["ip", f"-{family}", "addr", "add", f"{host}/{mask}", "dev", "ozbpfh1", *addr])
+        run(["ip", "-n", FORWARD_NAMESPACE, f"-{family}", "addr", "add",
+             f"{client}/{mask}", "dev", "ozbpfc1", *addr])
+        run(["ip", "-n", FORWARD_NAMESPACE, f"-{family}", "route", "add",
+             "default", "via", host, "dev", "ozbpfc1"])
+        run(["ip", "-n", PEER_NAMESPACE, f"-{family}", "route", "add",
+             network, "via", gateway, "dev", "ozbpp1"])
+    # These sysctls are namespace-local and only enable the controlled
+    # forwarded decoy, never disable reverse-path filtering.
+    Path("/proc/sys/net/ipv4/ip_forward").write_text("1\n", encoding="ascii")
+    Path("/proc/sys/net/ipv6/conf/all/forwarding").write_text("1\n", encoding="ascii")
+
+
+def packet_gate_snapshot(owner):
+    result = run(["nft", "-j", "list", "table", "inet", ATTEMPT_TABLE])
+    entries = [entry for entry in json.loads(result.stdout)["nftables"] if "metainfo" not in entry]
+    table = next(entry["table"] for entry in entries if "table" in entry)
+    if not any(entry.get("chain", {}).get("name") == owner for entry in entries):
+        raise RuntimeError("The test packet gate has lost its exact owner")
+    return table["handle"], entries
+
+
+def install_packet_gate(owner):
+    lines = [
+        f"create table inet {ATTEMPT_TABLE}",
+        f"add chain inet {ATTEMPT_TABLE} {owner}",
+        f"add chain inet {ATTEMPT_TABLE} output {{ type filter hook output priority 100; policy drop; }}",
+        f"add chain inet {ATTEMPT_TABLE} forward {{ type filter hook forward priority 100; policy drop; }}",
+        f"add chain inet {ATTEMPT_TABLE} final_egress {{ type filter hook postrouting priority 300; policy drop; }}",
+    ]
+    for chain in ("output", "final_egress"):
+        prefix = f"add rule inet {ATTEMPT_TABLE} {chain}"
+        lines.extend((
+            f'{prefix} oifname "lo" accept',
+            f"{prefix} meta mark 438 accept",
+            f'{prefix} oifname {{ "ozbph1", "ozbpfh1" }} '
+            "ip6 hoplimit 255 icmpv6 type { 133, 135, 136 } icmpv6 code 0 accept",
+        ))
+    subprocess.run(["nft", "-f", "-"], input="\n".join(lines) + "\n", text=True,
+                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5, check=True)
+    return packet_gate_snapshot(owner)
+
+
+def remove_packet_gate(owner, expected):
+    actual = packet_gate_snapshot(owner)
+    if actual != expected:
+        raise RuntimeError("Refusing to remove a changed packet gate")
+    run(["nft", "delete", "table", "inet", "handle", str(actual[0])])
+
+
+def marked_candidate(byedpi, log):
+    port = reserve_loopback_port()
+    process = subprocess.Popen([byedpi, "--ip", "127.0.0.1", "--port", str(port), "-N", "-x", "2"],
+                               stdout=log, stderr=subprocess.STDOUT)
+    try:
+        deadline = time.monotonic() + 10
+        while True:
+            if process.poll() is not None or time.monotonic() >= deadline:
+                raise RuntimeError("Marked bootstrap candidate did not become ready")
+            try:
+                verify_tcp(port, PEERS[0])
+                break
+            except (OSError, RuntimeError):
+                time.sleep(.2)
+        for address in PEERS:
+            verify_tcp(port, address)
+            verify_udp(port, address)
+        return process
+    except BaseException:
+        stop_process(process)
+        raise
+
+
+def run_attempt_packet_gate(byedpi):
+    configure_forward_peer()
+    peer = None
+    candidate = None
+    owner = "owner_" + uuid.uuid4().hex
+    gate = None
+    rpf_paths = [Path("/proc/sys/net/ipv4/conf") / name / "rp_filter"
+                 for name in ("all", "ozbph1", "ozbpfh1")]
+    original_rpf = [path.read_text(encoding="ascii") for path in rpf_paths]
+    # Test strict and loose reverse validation with no changes to src_valid_mark
+    # or a reverse-path exception; the main routes are still available.
+    src_marks = [path.with_name("src_valid_mark") for path in rpf_paths]
+    original_src_marks = [path.read_text(encoding="ascii") for path in src_marks]
+    log = tempfile.TemporaryFile()
+    try:
+        peer = subprocess.Popen(
+            ["ip", "netns", "exec", PEER_NAMESPACE, sys.executable, "-u", "-c", PEER_SCRIPT,
+             f"{PORT},{DECOY_PORT}", *PEERS], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        if not select.select([peer.stdout], [], [], 10)[0] or peer.stdout.readline().strip() != "ready":
+            raise RuntimeError("Isolated attempt peer did not become ready")
+        for family in (4, 6):
+            # Remove the previous smoke's firewall gate so it cannot mask a
+            # failure in this independent nft experiment.
+            output_gate(family, "-D")
+            mark_rule(family, "del")
+            run(["ip", f"-{family}", "rule", "add", "pref", "10001", "fwmark", MARK, "lookup", "main"])
+        for path in rpf_paths:
+            path.write_text("1\n", encoding="ascii")
+        install_decoy_counter()
+        plain_probe(True)
+        plain_probe(True, namespace=FORWARD_NAMESPACE)
+        # The gate also blocks pre-existing unmarked TCP streams.
+        with socket.create_connection((PEERS[0], DECOY_PORT), timeout=2) as existing:
+            existing.settimeout(1)
+            existing.sendall(PAYLOAD)
+            if read_exact(existing, len(PAYLOAD)) != PAYLOAD:
+                raise RuntimeError("Existing decoy stream is not reachable before lockdown")
+            gate = install_packet_gate(owner)
+            # Let the local, pre-gate delayed ACK settle before measuring new
+            # packets; no marked native traffic uses this decoy port.
+            time.sleep(.2)
+            before = decoy_packets()
+            try:
+                existing.sendall(PAYLOAD)
+                if existing.recv(len(PAYLOAD)):
+                    raise RuntimeError("An established unmarked stream crossed the attempt gate")
+            except OSError:
+                pass
+            if decoy_packets() != before:
+                raise RuntimeError("An established unmarked packet reached the independent decoy")
+        plain_probe(False)
+        plain_probe(False, namespace=FORWARD_NAMESPACE)
+        plain_probe(False, mark=439)
+        plain_probe(False, mark=438 | 0x10000)
+        candidate = marked_candidate(byedpi, log)
+        if any(path.read_text(encoding="ascii").strip() != "1" for path in rpf_paths):
+            raise RuntimeError("Marked bootstrap changed strict reverse-path validation")
+        # Candidate-owned endpoint bypass rules must not bypass the packet
+        # gate for ordinary processes. Simulate their cleanup across failure.
+        for family, address in zip((4, 6), PEERS):
+            prefix = str(ipaddress.ip_network(address, strict=True))
+            run(["ip", f"-{family}", "rule", "add", "pref", "10000", "to", prefix, "lookup", "main"])
+        plain_probe(False)
+        # An actual child-process loss, followed by candidate-only cleanup.
+        candidate.kill()
+        if candidate.wait(timeout=3) != -signal.SIGKILL:
+            raise RuntimeError("Expected the first marked candidate to exit by SIGKILL")
+        candidate = None
+        for family, address in zip((4, 6), PEERS):
+            prefix = str(ipaddress.ip_network(address, strict=True))
+            run(["ip", f"-{family}", "rule", "del", "pref", "10000", "to", prefix, "lookup", "main"])
+            # Verify protection also during a partially cleaned candidate.
+            plain_probe(False)
+        plain_probe(False, namespace=FORWARD_NAMESPACE)
+        for path in rpf_paths:
+            path.write_text("2\n", encoding="ascii")
+        # Exercise cold IPv6 neighbor discovery under the new independent gate.
+        run(["ip", "-6", "neigh", "flush", "dev", "ozbph1"])
+        candidate = marked_candidate(byedpi, log)
+        if any(path.read_text(encoding="ascii").strip() != "2" for path in rpf_paths):
+            raise RuntimeError("Marked bootstrap changed loose reverse-path validation")
+        plain_probe(False)
+        stop_process(candidate)
+        candidate = None
+        remove_packet_gate(owner, gate)
+        gate = None
+        plain_probe(True)
+        plain_probe(True, namespace=FORWARD_NAMESPACE)
+        if [path.read_text(encoding="ascii") for path in src_marks] != original_src_marks:
+            raise RuntimeError("Attempt gate modified source-mark reverse validation")
+        print("OZERO_ATTEMPT_PACKET_GATE_MARKED_BOOTSTRAP_AND_ROUTED_FORWARDING_OK", flush=True)
+    except BaseException:
+        log.seek(0)
+        print(log.read().decode(errors="replace")[-4000:], file=sys.stderr)
+        raise
+    finally:
+        # Each owned resource is retired even when gate deletion or an
+        # individual cleanup fails. Never delete a changed foreign table.
+        with ExitStack() as cleanup:
+            cleanup.callback(log.close)
+            if peer is not None:
+                cleanup.callback(stop_process, peer)
+            for path, value in zip(rpf_paths, original_rpf):
+                cleanup.callback(path.write_text, value, encoding="ascii")
+            if gate is not None:
+                cleanup.callback(remove_packet_gate, owner, gate)
+            if candidate is not None:
+                cleanup.callback(stop_process, candidate)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--byedpi", required=True)
@@ -286,14 +582,17 @@ def main():
     args = parser.parse_args()
     byedpi, singbox = (str(Path(path).resolve()) for path in (args.byedpi, args.singbox))
     if args.inside:
+        require_isolated_client()
         create_peer()
         run_policy(byedpi, singbox)
+        run_attempt_packet_gate(byedpi)
         return
-    if os.geteuid() != 0 or any(namespace_exists(name) for name in (NAMESPACE, PEER_NAMESPACE)):
-        raise SystemExit("Marked policy smoke requires two fresh, isolated root CI namespaces")
+    namespaces = (NAMESPACE, PEER_NAMESPACE, FORWARD_NAMESPACE)
+    if os.geteuid() != 0 or any(namespace_exists(name) for name in namespaces):
+        raise SystemExit("Marked policy smoke requires fresh, isolated root CI namespaces")
     created = []
     try:
-        for name in (NAMESPACE, PEER_NAMESPACE):
+        for name in namespaces:
             run(["ip", "netns", "add", name])
             created.append(name)
         command = ["ip", "netns", "exec", NAMESPACE, sys.executable, __file__, "--inside",

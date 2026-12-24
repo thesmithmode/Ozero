@@ -32,6 +32,8 @@ singbox_source="$repo_root/desktop/src/main/resources/native/singbox/linux-x86_6
 singbox_license_source="$repo_root/desktop/src/main/resources/native/singbox/linux-x86_64/LICENSE"
 policy_source="$repo_root/desktop/linux/org.ozero.vpn.policy"
 auth_source="$repo_root/desktop/linux/ozero-auth-agent.c"
+tray_source="$repo_root/desktop/linux/ozero-tray.py"
+icon_source="$repo_root/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"
 auth_policy="$repo_root/desktop/linux/ozero-auth-policy.h"
 rulesets_list="$repo_root/desktop/rulesets/bundled.txt"
 rulesets_fetcher="$repo_root/desktop/scripts/rulesets/fetch_rulesets.py"
@@ -42,7 +44,7 @@ temporary_root="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 [[ -d "$deb_dir" && ! -L "$deb_dir" ]] || fail "Gradle Debian output directory is missing or is a symlink: $deb_dir"
 for source in "$helper_source" "$helper_assembler" "$hev_source" "$hev_sha256_source" "$awg_go_source" "$awg_tools_source" \
   "$awg_go_license_source" "$awg_tools_license_source" "$go_license_source" \
-  "$awg_manifest_source" "$byedpi_source" "$singbox_source" "$singbox_license_source" "$policy_source" "$auth_source" "$auth_policy"; do
+  "$awg_manifest_source" "$byedpi_source" "$singbox_source" "$singbox_license_source" "$policy_source" "$auth_source" "$auth_policy" "$tray_source" "$icon_source"; do
   [[ -f "$source" && ! -L "$source" && -s "$source" ]] || fail "required payload file is missing, empty, or a symlink: $source"
 done
 python3 "$helper_assembler" --check || fail "generated Linux helper is stale"
@@ -119,7 +121,15 @@ package_file="${packages[0]}"
 package_root="$scratch/package-root"
 mkdir -p -- "$package_root"
 dpkg-deb --raw-extract "$package_file" "$package_root"
-python3 "$script_dir/set-linux-startup-wm-class.py" "$package_root"
+entry="$(python3 "$script_dir/set-linux-startup-wm-class.py" "$package_root")"
+# Use the same verified branded PNG as Android, not jpackage's generic Kotlin icon.
+for icon_parent in "$package_root/opt" "$package_root/opt/ozero" "$package_root/opt/ozero/lib"; do
+  [[ -d "$icon_parent" && ! -L "$icon_parent" ]] || fail "unsafe application icon directory"
+done
+package_icon="$package_root/opt/ozero/lib/Ozero.png"
+[[ -f "$package_icon" && ! -L "$package_icon" ]] || fail "application icon is missing"
+cmp -s "$icon_source" "$package_icon" || fail "jpackage did not use the Ozero launcher icon"
+grep -Fxq 'Icon=/opt/ozero/lib/Ozero.png' "$entry" || fail "desktop entry does not use the Ozero launcher icon"
 control_file="$package_root/DEBIAN/control"
 [[ -d "$package_root/DEBIAN" && ! -L "$package_root/DEBIAN" ]] || fail "extracted Debian control directory is missing or is a symlink"
 [[ -f "$control_file" && ! -L "$control_file" ]] || fail "extracted Debian control file is missing"
@@ -381,6 +391,7 @@ chmod 0755 \
 for destination in \
   "$package_root/usr/libexec/ozero/ozero-net-helper" \
   "$package_root/usr/libexec/ozero/ozero-auth-agent" \
+  "$package_root/usr/libexec/ozero/ozero-tray.py" \
   "$package_root/usr/libexec/ozero/hev-socks5-tunnel" \
   "$package_root/usr/libexec/ozero/hev-runtime.sha256" \
   "$package_root/usr/libexec/ozero/amneziawg-go" \
@@ -400,6 +411,7 @@ staged_helper="$package_root/usr/libexec/ozero/ozero-net-helper"
 python3 "$helper_assembler" --output "$staged_helper" || fail "failed to generate staged Linux helper"
 [[ -f "$staged_helper" && ! -L "$staged_helper" ]] || fail "staged Linux helper was not generated as a regular file"
 install -m 0755 "$scratch/ozero-auth-agent" "$package_root/usr/libexec/ozero/ozero-auth-agent"
+install -m 0644 "$tray_source" "$package_root/usr/libexec/ozero/ozero-tray.py"
 install -m 0755 "$hev_source" "$package_root/usr/libexec/ozero/hev-socks5-tunnel"
 install -m 0644 "$hev_sha256_source" "$package_root/usr/libexec/ozero/hev-runtime.sha256"
 install -m 0755 "$awg_go_source" "$package_root/usr/libexec/ozero/amneziawg-go"
@@ -439,6 +451,8 @@ expected = {
     "./usr/share/desktop-directories": ("drwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/ozero-net-helper": ("-rwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/ozero-auth-agent": ("-rwxr-xr-x", "root/root"),
+    "./usr/libexec/ozero/ozero-tray.py": ("-rw-r--r--", "root/root"),
+    "./opt/ozero/lib/Ozero.png": ("-rw-r--r--", "root/root"),
     "./usr/libexec/ozero/hev-socks5-tunnel": ("-rwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/hev-runtime.sha256": ("-rw-r--r--", "root/root"),
     "./usr/libexec/ozero/amneziawg-go": ("-rwxr-xr-x", "root/root"),

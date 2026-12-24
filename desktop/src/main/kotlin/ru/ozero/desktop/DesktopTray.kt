@@ -3,9 +3,12 @@ package ru.ozero.desktop
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import java.awt.Color
 import java.awt.Frame
@@ -14,7 +17,11 @@ import java.awt.PopupMenu
 import java.awt.SystemTray
 import java.awt.TrayIcon
 import java.awt.image.BufferedImage
+import java.io.IOException
 import javax.imageio.ImageIO
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
 import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.LocalDesktopLanguageTag
 
@@ -81,6 +88,65 @@ internal fun desktopLauncherIcon(): BufferedImage {
 
 @Composable
 internal fun DesktopTray(host: DesktopTrayHost, action: DesktopPowerAction, actions: DesktopHomePageActions) {
+    var native by remember(host) { mutableStateOf<LinuxDesktopTraySession?>(null) }
+    var attempted by remember(host) { mutableStateOf(false) }
+    val currentAction by rememberUpdatedState(action)
+    val currentActions by rememberUpdatedState(actions)
+    val language = LocalDesktopLanguageTag.current
+    DisposableEffect(host) {
+        val session = LinuxDesktopTraySession.start()
+        native = session
+        attempted = true
+        onDispose { session?.close() }
+    }
+    val session = native
+    if (session != null) {
+        LaunchedEffect(session) {
+            try {
+                while (true) {
+                    val event = withContext(Dispatchers.IO) { session.readEvent() } ?: break
+                    when (event) {
+                        "SHOW" -> host.show()
+                        "QUIT" -> host.exit()
+                        "POWER\t${currentAction.name}" -> {
+                            if (currentAction.enabled) currentAction.perform(currentActions)
+                        }
+                    }
+                }
+            } catch (_: IOException) {
+                // Optional native tray unavailable: retain the existing desktop fallback.
+            } finally {
+                session.close()
+                if (native === session) native = null
+            }
+        }
+        // One writer per child: status/language updates cannot complete out of order.
+        val presentations = remember(session) { MutableStateFlow(action to language) }
+        SideEffect { presentations.value = action to language }
+        LaunchedEffect(session) {
+            try {
+                presentations.collect { (presented, tag) ->
+                    withContext(Dispatchers.IO) {
+                        session.update(
+                            presented,
+                            DesktopStrings.get("desktop_tray_show", tag),
+                            DesktopStrings.get(presented.labelKey, tag),
+                            DesktopStrings.get("desktop_tray_quit", tag),
+                            "Ozero VPN · ${DesktopStrings.get(presented.statusKey, tag)}",
+                        )
+                    }
+                }
+            } catch (_: IOException) {
+                session.close()
+            }
+        }
+    } else if (attempted) {
+        AwtDesktopTray(host, action, actions)
+    }
+}
+
+@Composable
+private fun AwtDesktopTray(host: DesktopTrayHost, action: DesktopPowerAction, actions: DesktopHomePageActions) {
     if (!remember { SystemTray.isSupported() }) return
     val current by rememberUpdatedState { action.perform(actions) }
     val power = remember { MenuItem().apply { addActionListener { current() } } }

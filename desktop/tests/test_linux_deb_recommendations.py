@@ -70,6 +70,9 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                 source_desktop = PACKAGING.parents[1]
                 staged_rulesets = stage_rulesets(source_desktop, desktop)
                 shutil.copytree(source_desktop / "linux", desktop / "linux")
+                icon = directory / "app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"
+                icon.parent.mkdir(parents=True)
+                shutil.copy2(source_desktop.parent / "app/src/main/res/mipmap-xxxhdpi/ic_launcher.png", icon)
                 shutil.copy2(
                     source_desktop / "scripts/assemble-linux-net-helper.py",
                     desktop / "scripts/assemble-linux-net-helper.py",
@@ -98,7 +101,8 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                     script.chmod(0o755)
                 generated_entry = files / "opt/ozero/lib/ozero-Ozero.desktop"
                 generated_entry.parent.mkdir(parents=True)
-                generated_entry.write_text("[Desktop Entry]\nType=Application\nName=Ozero\n")
+                generated_entry.write_text("[Desktop Entry]\nType=Application\nName=Ozero\nIcon=/opt/ozero/lib/Ozero.png\n")
+                shutil.copy2(icon, generated_entry.parent / "Ozero.png")
                 package = desktop / "build/compose/binaries/main/deb/ozero-fixture.deb"
                 package.parent.mkdir(parents=True)
                 package_environment = os.environ.copy()
@@ -134,6 +138,23 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                     self.assertNotEqual(0, invalid.returncode)
                     self.assertIn("OZERO_DEB_FAST_COMPRESSION must be 0 or 1", invalid.stderr)
                     self.assertEqual(original_package, package.read_bytes())
+                    # A package with the old generic icon must not pass repacking
+                    # or replace the input archive. Then restore the exact asset.
+                    generated_icon = generated_entry.parent / "Ozero.png"
+                    generated_icon.write_bytes(b"not the Ozero launcher")
+                    subprocess.run(
+                        ["dpkg-deb", "--build", "--root-owner-group", str(files), str(package)], check=True,
+                    )
+                    wrong_package = package.read_bytes()
+                    wrong_icon = subprocess.run(
+                        ["bash", str(scripts / "repack-linux-deb.sh")], env=package_environment,
+                        capture_output=True, text=True,
+                    )
+                    self.assertNotEqual(0, wrong_icon.returncode)
+                    self.assertIn("jpackage did not use the Ozero launcher icon", wrong_icon.stderr)
+                    self.assertEqual(wrong_package, package.read_bytes())
+                    shutil.copy2(icon, generated_icon)
+                    package.write_bytes(original_package)
                 subprocess.run(
                     ["bash", str(scripts / "repack-linux-deb.sh")],
                     env=package_environment,
@@ -156,6 +177,8 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                 for name in ("manifest.json", "geosite-ru-blocked.srs", "geoip-telegram.srs"):
                     self.assertIn("./usr/lib/ozero/rulesets/" + name, contents)
                 self.assertIn("./usr/libexec/ozero/ozero-auth-agent", contents)
+                self.assertIn("./usr/libexec/ozero/ozero-tray.py", contents)
+                self.assertIn("./opt/ozero/lib/Ozero.png", contents)
                 self.assertIn("./usr/libexec/ozero/ozero-net-helper", contents)
                 tampered = staged_rulesets / "geosite-telegram.srs"
                 original = tampered.read_bytes()

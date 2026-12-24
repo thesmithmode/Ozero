@@ -48,6 +48,9 @@ test -x "$launcher"
 test -x /usr/libexec/ozero/ozero-net-helper
 test -x /usr/libexec/ozero/ozero-auth-agent
 test "$(stat -c '%U:%G:%a' /usr/libexec/ozero/ozero-auth-agent)" = root:root:755
+test "$(stat -c '%U:%G:%a' /usr/libexec/ozero/ozero-tray.py)" = root:root:644
+cmp -s "$repo_root/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" /opt/ozero/lib/Ozero.png
+grep -Fxq 'Icon=/opt/ozero/lib/Ozero.png' /usr/share/applications/ozero-Ozero.desktop
 test -x /usr/bin/pkexec
 cmp -s "$repo_root/desktop/linux/ozero-net-helper" /usr/libexec/ozero/ozero-net-helper
 

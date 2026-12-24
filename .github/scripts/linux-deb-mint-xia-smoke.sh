@@ -9,6 +9,7 @@ packages=("${1:?verified candidate directory is required}"/*.deb)
 package="$(realpath -e -- "${packages[0]}")"
 menu="$(realpath -e -- "$(dirname -- "$0")/linux-deb-menu-smoke.sh")"
 session="$(realpath -e -- "$(dirname -- "$0")/linux-deb-mint-session.sh")"
+tray_smoke="$(realpath -e -- "$(dirname -- "$0")/linux-deb-mint-tray.py")"
 entry_launcher="$(realpath -e -- "$(dirname -- "$0")/linux-deb-launch-entry.py")"
 work="$(mktemp -d "${RUNNER_TEMP:?}/ozero-xia-XXXXXX")"
 iso=linuxmint-22.1-cinnamon-64bit.iso
@@ -53,6 +54,7 @@ sudo timeout --kill-after=10s 12m podman run --rm --init --hostname=ozero-mint-c
   --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777 --tmpfs /run:rw,mode=755 --shm-size=256m --cap-drop=NET_RAW --security-opt=no-new-privileges \
   --volume "$package:/mnt/ozero-candidate.deb:ro" --volume "$menu:/mnt/ozero-menu-smoke.sh:ro" \
   --volume "$entry_launcher:/mnt/ozero-launch-entry.py:ro" --volume "$session:/mnt/ozero-mint-session.sh:ro" \
+  --volume "$tray_smoke:/mnt/ozero-mint-tray.py:ro" \
   --env DEBIAN_FRONTEND=noninteractive --rootfs "$work/merged" /bin/bash -euo pipefail -c '
     trap "echo OZERO_MINT_STAGE_ERROR:line=\$LINENO" ERR
     [[ "$(stat -c %u /)" == 0 ]]

@@ -210,8 +210,14 @@ private fun readProbeBodySample(input: DataInputStream, length: Long?, chunked: 
         length
     }
     if (declared != null) {
+        // A zero first chunk claims the entire body is finished. It still
+        // requires the trailer section's terminating CRLF (RFC 9112).
+        if (chunked && declared == 0L) {
+            readProbeTrailers(input)
+            return
+        }
         input.readFully(ByteArray(minOf(declared, sampleLimit.toLong()).toInt()))
-        if (chunked && declared in 1..sampleLimit.toLong()) {
+        if (chunked && declared <= sampleLimit.toLong()) {
             if (input.read() != 13 || input.read() != 10) invalidProbeHttp()
         }
         return
@@ -224,6 +230,17 @@ private fun readProbeBodySample(input: DataInputStream, length: Long?, chunked: 
         received += count
     }
     if (received == 0) invalidProbeHttp()
+}
+
+private fun readProbeTrailers(input: DataInputStream) {
+    var remaining = 16_384
+    while (remaining > 0) {
+        val line = readProbeLine(input)
+        remaining -= line.length + 2
+        if (line.isEmpty() && remaining >= 0) return
+        if (':' !in line || !HTTP_HEADER_NAME.matches(line.substringBefore(':'))) invalidProbeHttp()
+    }
+    invalidProbeHttp()
 }
 
 private fun invalidProbeHttp(): Nothing = throw InvalidProbeHttpException()

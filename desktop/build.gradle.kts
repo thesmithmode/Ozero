@@ -442,6 +442,7 @@ compose.desktop {
             packageVersion = desktopPackageVersion.get()
             linux {
                 debPackageVersion = desktopDebPackageVersion.get()
+                iconFile.set(project.file("../app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"))
             }
             description = "Ozero VPN desktop client"
             vendor = "Ozero"

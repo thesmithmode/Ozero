@@ -13,8 +13,10 @@ xauth -f "$XAUTHORITY" add "$DISPLAY" MIT-MAGIC-COOKIE-1 "$(mcookie)"
 Xvfb "$DISPLAY" -screen 0 1024x900x24 -dpi 96 -nolisten tcp -noreset -auth "$XAUTHORITY" >"$XDG_RUNTIME_DIR/xvfb.log" 2>&1 &
 xpid=$!
 buspid=
+traypid=
 cleanup() {
   kill "$xpid" 2>/dev/null || true
+  if [[ -n "$traypid" ]]; then kill "$traypid" 2>/dev/null || true; fi
   if [[ -n "$buspid" ]]; then kill "$buspid" 2>/dev/null || true; fi
 }
 trap cleanup EXIT
@@ -37,6 +39,17 @@ for attempt in {1..20}; do
   sleep 0.15
 done
 echo OZERO_MINT_STAGE=private-bus-ready
+tray_ready="$XDG_RUNTIME_DIR/ozero-tray-ready"
+tray_log="$XDG_RUNTIME_DIR/ozero-tray.log"
+timeout --foreground -k 2s 175s /usr/bin/python3 -I -B /mnt/ozero-mint-tray.py "$tray_ready" >"$tray_log" 2>&1 &
+traypid=$!
+for attempt in {1..100}; do
+  if [[ -s "$tray_ready" ]]; then break; fi
+  if ! kill -0 "$traypid" 2>/dev/null || [[ "$attempt" == 100 ]]; then
+    cat "$tray_log" >&2; echo "::error::Native XApp tray check did not become ready"; exit 1
+  fi
+  sleep 0.15
+done
 # This disposable X server has no DRI device. Use Mesa's real CPU OpenGL backend;
 # do not override Skiko's renderer selection in the normal launch or alter an installed host.
 export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
@@ -47,6 +60,15 @@ if ! bash /mnt/ozero-menu-smoke.sh "$launcher"; then
   SKIKO_RENDER_API=SOFTWARE bash /mnt/ozero-menu-smoke.sh "$launcher" || true
   exit 1
 fi
+if ! wait "$traypid"; then
+  cat "$tray_log" >&2
+  echo "::error::The installed application did not expose and retire the native tray icon"
+  exit 1
+fi
+traypid=
+cat "$tray_log"
+grep -Fxq OZERO_MINT_NATIVE_TRAY_APPLICATION_ICON_OK "$tray_log"
+grep -Fxq OZERO_MINT_NATIVE_TRAY_APPLICATION_CLOSED_OK "$tray_log"
 echo OZERO_MINT_STAGE=menu-passed
 log="$XDG_RUNTIME_DIR/ozero-first-profile.log"
 if ! timeout --foreground -k 5s 90s "$launcher" --linux-first-launch-smoke >"$log" 2>&1; then
