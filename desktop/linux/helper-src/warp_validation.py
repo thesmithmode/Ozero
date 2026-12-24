@@ -62,7 +62,7 @@ def validate_warp_request(value):
     raw_profile = value["profile"]
     if not isinstance(raw_profile, str) or not raw_profile or len(raw_profile.encode("utf-8")) > 65536:
         raise HelperError("WARP profile input is invalid")
-    runtime_config = parse_warp_profile(raw_profile, plan, dns_servers)
+    runtime_config, egress_families = parse_warp_profile(raw_profile, plan, dns_servers)
     return {
         "version": PLAN_VERSION,
         "mode": "warp",
@@ -72,6 +72,7 @@ def validate_warp_request(value):
         "dnsServers": dns_servers,
         "profile": runtime_config,
         "egressOnly": egress_only,
+        **({"egressFamilies": egress_families} if egress_only else {}),
         "consentHandover": plan["consentHandover"],
         **({"policyGroupId": group_id} if group_id is not None else {}),
     }
@@ -144,11 +145,14 @@ def parse_warp_profile(raw_profile, plan, dns_servers):
             expected_routes.update(("::/1", "8000::/1"))
         else:
             expected_routes.add(route)
+    egress_families = []
     if plan["egressOnly"]:
-        ipv4_full = {"0.0.0.0/1", "128.0.0.0/1"}.issubset(expected_routes)
-        ipv6_full = {"::/1", "8000::/1"}.issubset(expected_routes)
-        if not (ipv4_full or ipv6_full):
-            raise HelperError("Egress-only WARP requires full IPv4 or IPv6 peer routes")
+        address_families = {ipaddress.ip_interface(address).version for address in plan["addresses"]}
+        for family, full_routes in ((4, {"0.0.0.0/1", "128.0.0.0/1"}), (6, {"::/1", "8000::/1"})):
+            if family in address_families and full_routes.issubset(expected_routes):
+                egress_families.append(family)
+        if not egress_families:
+            raise HelperError("Egress-only WARP requires full IPv4 or IPv6 peer routes with a matching tunnel address")
     elif set(plan["tunnelRoutes"]) != expected_routes:
         raise HelperError("WARP allowed routes do not match the route request")
 
@@ -185,7 +189,7 @@ def parse_warp_profile(raw_profile, plan, dns_servers):
     output.append("AllowedIPs = " + ", ".join(canonical_allowed))
     output.append("Endpoint = " + endpoint_value)
     output.append("PersistentKeepalive = " + str(keepalive))
-    return "\n".join(output) + "\n"
+    return "\n".join(output) + "\n", egress_families
 
 
 def valid_wg_key(value):

@@ -449,6 +449,18 @@ def validate_hev_state(value, lease_id):
 
 
 def validate_warp_state(value, lease_id):
+    if isinstance(value, dict) and "egressFamilies" in value:
+        state = validate_warp_state({key: item for key, item in value.items() if key != "egressFamilies"}, lease_id)
+        families = value["egressFamilies"]
+        address_families = {ipaddress.ip_interface(address).version for address in state["plan"]["addresses"]}
+        if (
+            not state["plan"]["egressOnly"] or not isinstance(families, list)
+            or len(families) not in (1, 2) or any(type(family) is not int for family in families)
+            or families not in ([4], [6], [4, 6]) or not set(families).issubset(address_families)
+        ):
+            raise HelperError("The WARP egress peer families are invalid")
+        state["egressFamilies"] = families
+        return state
     if isinstance(value, dict) and "policyGroupId" in value:
         group = validate_uuid(value["policyGroupId"])
         state = validate_warp_state({key: item for key, item in value.items() if key != "policyGroupId"}, lease_id)

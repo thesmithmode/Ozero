@@ -87,6 +87,24 @@ class HelperStateValidationTest(unittest.TestCase):
             with self.assertRaises(self.helper.HelperError):
                 self.helper.validate_warp_state(invalid, self.lease_id)
 
+    def test_warp_egress_family_state_roundtrip_and_legacy_cleanup(self):
+        plan = dict(self.warp_plan(), egressOnly=True, tunnelRoutes=[],
+                    addresses=["10.64.0.2/32", "fd00::2/128"])
+        state = self.warp_state(plan)
+        for families in ([4], [6], [4, 6]):
+            expected = self.helper.validate_warp_state(dict(state, egressFamilies=families), self.lease_id)
+            self.assertEqual(families, expected["egressFamilies"])
+            self.assertEqual(expected, self.helper.validate_warp_state(expected, self.lease_id))
+        self.assertNotIn("egressFamilies", self.helper.validate_warp_state(state, self.lease_id))
+        for families in (None, 4, [], [4,4], [6,4], [4.0], [True], [5], [4,6,6]):
+            with self.subTest(families=families), self.assertRaises(self.helper.HelperError):
+                self.helper.validate_warp_state(dict(state, egressFamilies=families), self.lease_id)
+        single = self.warp_state(dict(plan, addresses=["10.64.0.2/32"]))
+        with self.assertRaises(self.helper.HelperError):
+            self.helper.validate_warp_state(dict(single, egressFamilies=[4, 6]), self.lease_id)
+        with self.assertRaises(self.helper.HelperError):
+            self.helper.validate_warp_state(dict(self.warp_state(self.warp_plan()), egressFamilies=[4]), self.lease_id)
+
     def test_rejects_inconsistent_warp_lease_fields_and_route_progress(self):
         state = self.warp_state(self.warp_plan())
         invalid_states = (

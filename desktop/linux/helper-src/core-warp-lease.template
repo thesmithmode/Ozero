@@ -254,6 +254,7 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
         **({"policyGroupId": request["policyGroupId"]} if "policyGroupId" in request else {}),
         "interfaceName": interface_name,
         "socketName": interface_name + ".sock",
+        **({"egressFamilies": request["egressFamilies"]} if plan["egressOnly"] else {}),
         "pid": None,
         "startTicks": None,
         "plan": plan,

@@ -71,7 +71,7 @@ class HelperWarpProfileValidationTest(unittest.TestCase):
             "I5": "33",
         }, {"PersistentKeepalive": "25"})
 
-        normalized = self.helper.parse_warp_profile(raw, PLAN, DNS_SERVERS)
+        normalized, families = self.helper.parse_warp_profile(raw, PLAN, DNS_SERVERS)
 
         self.assertIn("Jc = 4", normalized)
         self.assertIn("H4 = 24", normalized)
@@ -90,15 +90,17 @@ class HelperWarpProfileValidationTest(unittest.TestCase):
                 self.helper.split_csv(value, "WARP routes")
 
     def test_expands_default_routes_when_checking_a_non_egress_plan(self):
-        normalized = self.helper.parse_warp_profile(profile(), PLAN, DNS_SERVERS)
+        normalized, families = self.helper.parse_warp_profile(profile(), PLAN, DNS_SERVERS)
         self.assertIn("AllowedIPs = 0.0.0.0/0, ::/0", normalized)
+        self.assertEqual([], families)
 
     def test_accepts_ipv4_default_for_an_egress_only_plan(self):
         plan = dict(PLAN, egressOnly=True, tunnelRoutes=[])
-        normalized = self.helper.parse_warp_profile(
+        normalized, families = self.helper.parse_warp_profile(
             profile(peer={"AllowedIPs": "0.0.0.0/0"}), plan, DNS_SERVERS,
         )
         self.assertIn("AllowedIPs = 0.0.0.0/0", normalized)
+        self.assertEqual([4], families)
 
     def test_rejects_malformed_profile_sections_and_settings(self):
         cases = {

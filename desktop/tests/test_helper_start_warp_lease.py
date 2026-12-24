@@ -350,6 +350,7 @@ class _PreparedStart:
 def warp_request(egress_only=False, consent_handover=False):
     return {
         "interfaceName": "ozero123456789",
+        **({"egressFamilies": [4]} if egress_only else {}),
         "plan": {
             "mtu": 1280,
             "addresses": ["10.64.0.2/32"],

@@ -190,6 +190,7 @@ class HelperWarpLeaseCoverageTest(unittest.TestCase):
         return {
             "interfaceName": "ozero0",
             "profile": "[Interface]\nPrivateKey = test\n",
+            **({"egressFamilies": [4]} if egress_only else {}),
             "plan": {"mtu": 1380, "addresses": ["10.0.0.1/32"], "egressOnly": egress_only},
             "dnsServers": ["9.9.9.9"],
             "consentHandover": True,
@@ -247,6 +248,7 @@ class HelperWarpLeaseCoverageTest(unittest.TestCase):
                 validate.assert_called_once_with("ozero0", allow_managed_vpn_handover=True, on_handoff=mock.ANY)
                 routes.assert_called_once()
                 self.assertEqual(not egress_only, dns.called)
+                self.assertEqual([4] if egress_only else None, write.call_args.args[0].get("egressFamilies"))
                 handshake.assert_called_once_with("ozero0", process, None)
                 cleanup.assert_not_called()
                 listener.close.assert_called_once_with()

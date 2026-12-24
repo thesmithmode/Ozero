@@ -94,6 +94,30 @@ class WarpEgressModeTest(unittest.TestCase):
         with self.assertRaisesRegex(self.helper.HelperError, "full IPv4 or IPv6 peer routes"):
             self.helper.validate_warp_request(request)
 
+    def test_peer_families_require_both_complete_allowed_routes_and_corresponding_address(self):
+        dual = ["10.64.0.2/32", "fd00::2/128"]
+        for addresses, allowed, families in (
+            (dual, "0.0.0.0/0, ::/0", [4, 6]),
+            (dual, "0.0.0.0/1, 128.0.0.0/1, ::/1, 8000::/1", [4, 6]),
+            (dual, "0.0.0.0/0, ::/1", [4]),
+            (dual, "10.0.0.0/8, ::/0", [6]),
+            (dual[:1], "0.0.0.0/0, ::/0", [4]),
+            (dual[1:], "0.0.0.0/0, ::/0", [6]),
+            (dual[:1], "::/0", None),
+            (dual[1:], "0.0.0.0/0", None),
+        ):
+            with self.subTest(addresses=addresses, allowed=allowed):
+                request = warp_egress_request(addresses, allowed)
+                if families is None:
+                    with self.assertRaisesRegex(self.helper.HelperError, "matching tunnel address"):
+                        self.helper.validate_warp_request(request)
+                else:
+                    validated = self.helper.validate_warp_request(request)
+                    self.assertEqual(families, validated["egressFamilies"])
+                    self.assertEqual([], validated["plan"]["tunnelRoutes"])
+                    with self.assertRaises(self.helper.HelperError):
+                        self.helper.validate_warp_request(dict(request, egressFamilies=[4, 6]))
+
     def test_session_start_uses_broker_validated_warp_request_without_revalidating(self):
         request = warp_egress_request(
             addresses=["10.64.0.2/32"],

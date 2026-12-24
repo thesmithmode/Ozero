@@ -191,6 +191,7 @@ def inside():
         parent = {
             "uuid": str(uuid.uuid4()), "interfaceName": warp_if,
             "uid": 1000, "mode": "warp", "phase": "active", "policyGroupId": group,
+            "egressFamilies": [4, 6], "linkIndex": socket.if_nametoindex(warp_if),
             "plan": {"egressOnly": True, "addresses": [INTERFACES[0][2] + "/24", INTERFACES[0][4] + "/64"]},
         }
         # A second native parent exists in the same isolated group. It is never

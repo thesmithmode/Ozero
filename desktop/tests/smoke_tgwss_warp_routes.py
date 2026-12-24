@@ -133,7 +133,8 @@ def inside_namespace():
             helper.STATE_DIRECTORY = state_directory
             helper.run_ip = diagnostic_run_ip
             helper.query_ip_json = diagnostic_query_ip_json
-            parent = {"uuid": parent_id, "interfaceName": WARP_INTERFACE}
+            parent = {"uuid": parent_id, "interfaceName": WARP_INTERFACE, "egressFamilies": [4],
+                      "linkIndex": socket.if_nametoindex(WARP_INTERFACE)}
             with mock.patch.object(helper, "find_active_warp_egress_lease", return_value=parent):
                 state = helper.start_tgwss_underlay_routes(lease_id, 1000, parent_id, WARP_INTERFACE)
             warp_socket, warp_result = connect_marked(helper.TGWSS_FWMARK, "149.154.175.50")

@@ -7,6 +7,7 @@ import java.net.InetSocketAddress
 import java.net.UnknownHostException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.Dns
@@ -14,6 +15,7 @@ import org.json.JSONObject
 import ru.ozero.desktop.InstalledLinuxVpnLifecycleSmoke.RunDependencies
 import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
+import ru.ozero.desktop.engines.singbox.PolicyTunTargetBridge
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetFactory
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.tgwss.TelegramWssProxy
@@ -32,6 +34,11 @@ import ru.ozero.shared.routingui.RoutingGroupSources
 internal object InstalledLinuxTelegramMixedSmoke {
     private const val SECONDARY_V4 = "93.184.216.34"
     private const val SECONDARY_V6 = "2606:4700:4700::1111"
+
+    // These documentation addresses are deliberately excluded by full scoped
+    // TGWSS admission. They can succeed only through the separate WARP Bridge.
+    private const val BRIDGE_V4 = "198.51.100.69"
+    private const val BRIDGE_V6 = "2001:db8::69"
     private const val PORT = 18080
     private const val WARP_MARKER = "tg-warp"
 
@@ -49,16 +56,33 @@ internal object InstalledLinuxTelegramMixedSmoke {
         check(requestInstalledHttpMarker(SECONDARY_V4, PORT) == "tg-physical") {
             "The isolated physical decoy was not observable"
         }
+        val group = if (System.getenv("OZERO_INSTALLED_POLICY_TGWSS_GROUPED") ==
+            "1"
+        ) {
+            UUID.randomUUID().toString()
+        } else {
+            null
+        }
         BundledSingboxRuntime.extract().use { bundle ->
             val store = DesktopRoutingPolicyStore(bundle.runtimeDirectory.resolve("telegram-policy.json"))
             store.saveConfig(
                 RoutingConfig(
-                    listOf(
-                        RoutingGroup(
-                            "telegram-secondary", "Telegram WSS target", true, RoutingGroupAction.engine("tgwss"),
-                            RoutingGroupSources(ipCidrs = listOf("$SECONDARY_V4/32", "$SECONDARY_V6/128")),
-                        ),
-                    ),
+                    buildList {
+                        add(
+                            RoutingGroup(
+                                "telegram-secondary", "Telegram WSS target", true, RoutingGroupAction.engine("tgwss"),
+                                RoutingGroupSources(ipCidrs = listOf("$SECONDARY_V4/32", "$SECONDARY_V6/128")),
+                            ),
+                        )
+                        if (group != null) {
+                            add(
+                                RoutingGroup(
+                                    "warp-bridge", "WARP Bridge target", true, RoutingGroupAction.engine("warp"),
+                                    RoutingGroupSources(ipCidrs = listOf("$BRIDGE_V4/32", "$BRIDGE_V6/128")),
+                                ),
+                            )
+                        }
+                    },
                     RoutingGroupAction.Auto,
                     privateDirect = false,
                 ),
@@ -68,7 +92,7 @@ internal object InstalledLinuxTelegramMixedSmoke {
                     "outbounds":[{"type":"socks","tag":"peer","server":"192.0.2.2","server_port":1081}],
                     "route":{"final":"peer"}}""",
             )
-            TelegramLabTarget(warpProfile).use { secondary ->
+            TelegramLabTarget(warpProfile, group).use { secondary ->
                 DesktopPolicyRuntime(store).use { runtime ->
                     InstalledLinuxPolicyGroupsSmoke.verifyAndDisconnect(
                         disconnect = { runtime.disconnect().get(60, TimeUnit.SECONDS) },
@@ -76,7 +100,7 @@ internal object InstalledLinuxTelegramMixedSmoke {
                     ) {
                         val outcome = runtime.connectWithOutcome(
                             bundle.createEngine(primary), primary.sourceJson, primary.upstreamHosts,
-                            bypassLan = false, additionalTargetFactories = listOf(secondary.factory),
+                            bypassLan = false, additionalTargetFactories = secondary.factories(),
                             ipv6Enabled = true,
                         ).get(100, TimeUnit.SECONDS)
                         if (outcome is DesktopProxyConnection.StartOutcome.Failed) {
@@ -90,8 +114,13 @@ internal object InstalledLinuxTelegramMixedSmoke {
                         check(outcome == DesktopProxyConnection.StartOutcome.Started) {
                             "Installed secondary Telegram policy failed: $outcome"
                         }
-                        check(runtime.snapshot().liveEngineIds == listOf("singbox", "tgwss"))
+                        val expectedTargets =
+                            listOf("singbox", "tgwss") + if (group == null) emptyList() else listOf("warp")
+                        check(runtime.snapshot().liveEngineIds == expectedTargets)
                         verifySecondary(dependencies)
+                        if (group != null) {
+                            verifyBridge(dependencies, secondary.warpInterface())
+                        }
                         // Existing real primary DNS, IPv4/v6 and domain markers
                         // distinguish the ordinary policy path from the new target.
                         InstalledLinuxPolicyTunSmoke.verifySession(dependencies)
@@ -119,6 +148,26 @@ internal object InstalledLinuxTelegramMixedSmoke {
         println("OZERO_INSTALLED_TGWSS_SECONDARY_IPV4_IPV6_TCP_UDP_OK")
     }
 
+    private fun verifyBridge(dependencies: RunDependencies, warpInterface: String) {
+        // Diagnose the native Bridge's exact egress selection without
+        // changing the isolated FIB or sending any external traffic.
+        for (family in listOf("-4", "-6")) {
+            val destination = if (family == "-4") "1.1.1.1" else "2000::"
+            val lookup = dependencies.ip(family, "route", "get", destination, "oif", warpInterface)
+            val routes = dependencies.ip(family, "route", "show", "table", "20300")
+            println("OZERO_INSTALLED_TGWSS_BRIDGE_LOOKUP=$family exit=${lookup.exitCode} ${lookup.stdout.take(512)}")
+            println("OZERO_INSTALLED_TGWSS_BRIDGE_TABLE=$family exit=${routes.exitCode} ${routes.stdout.take(2048)}")
+        }
+        for (address in listOf(BRIDGE_V4, BRIDGE_V6)) {
+            InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, address, "ozero-sbox")
+            check(requestInstalledHttpMarker(address, PORT) == WARP_MARKER) {
+                "Grouped Bridge TCP traffic did not use the shared encrypted WARP peer"
+            }
+            verifyUdp(address)
+        }
+        println("OZERO_INSTALLED_TGWSS_SHARED_WARP_BRIDGE_IPV4_IPV6_TCP_UDP_OK")
+    }
+
     private fun verifyUdp(address: String) = DatagramSocket().use { socket ->
         socket.soTimeout = 6_000
         socket.connect(InetSocketAddress(address, PORT))
@@ -129,14 +178,18 @@ internal object InstalledLinuxTelegramMixedSmoke {
         check(reply.data.copyOf(reply.length).toString(Charsets.US_ASCII) == "$WARP_MARKER:telegram-udp")
     }
 
-    private class TelegramLabTarget(private val profile: DesktopWarpProfile) : AutoCloseable {
+    private class TelegramLabTarget(
+        private val profile: DesktopWarpProfile,
+        private val group: String?,
+    ) : AutoCloseable {
         private val warp = DesktopWarpConnection()
         private val closed = AtomicBoolean(false)
         private var proxy: TelegramWssProxy? = null
 
         val factory = PolicyTunTargetFactory("tgwss", this) {
-            val startup = warp.connectEgressOnly(profile, "Isolated TGWSS WARP peer", ipv6Enabled = true)
-                .get(60, TimeUnit.SECONDS)
+            val startup = warp.connectEgressOnly(
+                profile, "Isolated TGWSS WARP peer", ipv6Enabled = true, policyGroupId = group,
+            ).get(60, TimeUnit.SECONDS)
             check(startup == DesktopWarpConnection.StartupAttemptResult.Active) {
                 "The isolated WARP egress start returned $startup"
             }
@@ -166,8 +219,27 @@ internal object InstalledLinuxTelegramMixedSmoke {
                 port, target, supportsIpv6 = true, owner = this,
                 isAlive = { !closed.get() && proxy != null && warp.egressTarget()?.ready == true },
                 exit = checkNotNull(relay.exitSignal()),
+                policyGroupId = group,
             )
         }
+
+        fun factories(): List<PolicyTunTargetFactory> {
+            val policyGroup = group ?: return listOf(factory)
+            return orderLinuxTelegramPolicyFactories(
+                factory,
+                PolicyTunTargetFactory("warp") {
+                    PolicyTunTargetBridge.fromWarp(
+                        "warp", checkNotNull(warp.egressTarget()), AutoCloseable {},
+                        isAlive = { !closed.get() && proxy != null && warp.egressTarget()?.ready == true },
+                        exitSignal = checkNotNull(proxy?.exitSignal()),
+                        policyGroupId = policyGroup,
+                    )
+                },
+                emptyList(),
+            )
+        }
+
+        fun warpInterface(): String = checkNotNull(warp.egressTarget()).interfaceName
 
         fun stopProxy() {
             proxy?.close()

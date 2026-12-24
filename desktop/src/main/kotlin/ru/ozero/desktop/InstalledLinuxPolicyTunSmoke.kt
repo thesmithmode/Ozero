@@ -61,8 +61,10 @@ internal object InstalledLinuxPolicyTunSmoke {
         requireLabResolver(files.resolverLines)
         requireLabNetwork(
             dependencies,
-            System.getenv("OZERO_INSTALLED_POLICY_GROUPS") == "1" ||
+            physicalDefault = System.getenv("OZERO_INSTALLED_POLICY_GROUPS") == "1" ||
                 System.getenv("OZERO_INSTALLED_POLICY_GFVPN_SECONDARY") == "1",
+            groupedTgwss = System.getenv("OZERO_INSTALLED_POLICY_TGWSS_SECONDARY") == "1" &&
+                System.getenv("OZERO_INSTALLED_POLICY_TGWSS_GROUPED") == "1",
         )
     }
 
@@ -73,9 +75,18 @@ internal object InstalledLinuxPolicyTunSmoke {
         }
     }
 
-    internal fun requireLabNetwork(dependencies: RunDependencies, physicalDefault: Boolean = false) {
+    internal fun requireLabNetwork(
+        dependencies: RunDependencies,
+        physicalDefault: Boolean = false,
+        groupedTgwss: Boolean = false,
+    ) {
+        check(!groupedTgwss || !physicalDefault) { "Grouped TGWSS lab cannot own a physical default route" }
         validateLinks(dependencies.output("-o", "link", "show"))
-        check(dependencies.output("-4", "-o", "addr", "show", "dev", "lab0").contains("inet 192.0.2.1/30 "))
+        val expected = if (groupedTgwss) "192.0.2.129/24" else "192.0.2.1/30"
+        val addresses = Regex("\\binet\\s+(\\S+)").findAll(
+            dependencies.output("-4", "-o", "addr", "show", "dev", "lab0"),
+        ).map { it.groupValues[1] }.toList()
+        check(addresses == listOf(expected)) { "Unexpected policy lab client address" }
         requireRoute(dependencies, PEER, "lab0")
         val default = dependencies.output("-4", "route", "show", "default")
         if (physicalDefault) {

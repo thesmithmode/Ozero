@@ -210,9 +210,17 @@ def start_tgwss_underlay_routes(lease_id, uid, parent_lease_id, interface_name, 
         existing = read_state(active_id)
         if existing is not None and existing["mode"] == "tgwss-warp-egress" and existing["uid"] == uid:
             raise HelperError("A Telegram WARP underlay route lease is already active")
+    # Egress-only leases use validated full peer families, not empty system routes.
+    # Legacy journals support cleanup but cannot authorize a new Telegram relay.
+    families = parent.get("egressFamilies", [])
+    if 4 not in families:
+        raise HelperError("The WARP lease has no confirmed full IPv4 peer route; reconnect WARP")
+    link_index = tunnel_link_index(parent["interfaceName"])
+    if parent.get("linkIndex") != link_index:
+        raise HelperError("The Telegram WARP parent link identity changed")
     if full_fallback:
-        if ipv6_enabled and not any(ipaddress.ip_interface(address).version == 6 for address in parent["plan"]["addresses"]):
-            raise HelperError("The WARP lease has no IPv6 tunnel address")
+        if ipv6_enabled and 6 not in families:
+            raise HelperError("The WARP lease has no confirmed full IPv6 peer route")
         validate_tgwss_route_network_state(parent["interfaceName"], True, ipv6_enabled)
     else:
         validate_tgwss_route_network_state(parent["interfaceName"])
@@ -228,7 +236,7 @@ def start_tgwss_underlay_routes(lease_id, uid, parent_lease_id, interface_name, 
         "phase": "starting",
         "interfaceName": parent["interfaceName"],
         "parentUuid": parent["uuid"],
-        "linkIndex": tunnel_link_index(parent["interfaceName"]),
+        "linkIndex": link_index,
         "pid": process_id,
         "startTicks": start_ticks,
         "applied": [],
