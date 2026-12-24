@@ -73,7 +73,7 @@ class HelperStartRoutesCoverageTest(unittest.TestCase):
         self.assertEqual(operations[:1], rolled_back)
 
     def start(self, route_plan, network=None, bridge=None, operations=None, interrupted=False,
-              rollback=None, restore_failure=None, cancel_event=None):
+              rollback=None, restore_failure=None, cancel_event=None, add_result=None):
         network = network or mock.Mock()
         bridge = bridge or mock.Mock()
         operations = operations if operations is not None else []
@@ -90,7 +90,7 @@ class HelperStartRoutesCoverageTest(unittest.TestCase):
                 mock.patch.object(helper, "validate_handoff_connections", side_effect=lambda rows: rows), \
                 mock.patch.object(helper, "write_state") as write, \
                 mock.patch.object(helper, "planned_route_operations", return_value=operations), \
-                mock.patch.object(helper, "add_route_operation") as add, \
+                mock.patch.object(helper, "add_route_operation", return_value=add_result) as add, \
                 mock.patch.object(helper, "rollback_routes", side_effect=rollback) as rollback_routes, \
                 mock.patch.object(helper, "restore_managed_vpns", side_effect=restore_failure) as restore, \
                 mock.patch.object(helper, "remove_state") as remove, \
@@ -117,6 +117,20 @@ class HelperStartRoutesCoverageTest(unittest.TestCase):
         add.assert_called_once_with(ops[0], plan(), None, 42, LEASE_ID)
         rollback.assert_not_called()
         self.assertEqual("active", write.call_args.args[0]["phase"])
+
+    def test_owned_nft_dns_snapshot_is_journaled_for_non_policy_tunnels(self):
+        operation = {"kind": "dns", "servers": ["9.9.9.9"]}
+        fingerprint = "a" * 64
+        for interface, external in (("ozero0", False), (helper.POLICY_TUN_INTERFACE, True),
+                                    ("ozero-fptn", True), ("ozero-urnet", True)):
+            with self.subTest(interface=interface), mock.patch.object(helper, "warp_dns_backend", return_value="nftables"):
+                failure, calls = self.start(plan(interfaceName=interface, externalTunnel=external),
+                                            operations=[operation], add_result=fingerprint)
+                self.assertIsNone(failure)
+                state = calls[7].call_args.args[0]
+                self.assertEqual("active", state["phase"])
+                self.assertEqual(fingerprint, state["dnsGuardFingerprint"])
+                self.assertEqual([operation], state["applied"])
 
     def test_preflight_failure_honors_pending_yield_before_restore(self):
         cancelled = threading.Event()

@@ -164,11 +164,17 @@ def verify_tcp(port, name):
             raise RuntimeError(f"Unexpected TCP response for {name}")
 
 
-def verify_udp(port, name):
+def verify_udp(port, name, *, direct_ciadpi=False):
     with open_socks(port) as connection, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
         udp.bind(("127.0.0.1", 0))
         udp.settimeout(4)
-        connection.sendall(b"\x05\x03\x00\x01\x7f\x00\x00\x01" + struct.pack("!H", udp.getsockname()[1]))
+        # Pinned CIADPI proxy.c udp_associate treats a nonzero requested port
+        # as the upstream destination, not a client's local UDP source port.
+        # Its actual sing-box client sends a zero port and the first datagram
+        # supplies the numeric destination. Keep the original classifier
+        # ingress test's standard explicit client endpoint unchanged.
+        associate_port = 0 if direct_ciadpi else udp.getsockname()[1]
+        connection.sendall(b"\x05\x03\x00\x01\x7f\x00\x00\x01" + struct.pack("!H", associate_port))
         host, relay = bind_address(connection)
         if host not in {"0.0.0.0", "127.0.0.1"}:
             raise RuntimeError("Policy SOCKS relay unexpectedly left loopback")
@@ -456,7 +462,7 @@ def marked_candidate(byedpi, log):
                 time.sleep(.2)
         for address in PEERS:
             verify_tcp(port, address)
-            verify_udp(port, address)
+            verify_udp(port, address, direct_ciadpi=True)
         return process
     except BaseException:
         stop_process(process)

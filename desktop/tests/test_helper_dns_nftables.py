@@ -180,6 +180,72 @@ class NftDnsRedirectLifecycleTest(unittest.TestCase):
                 self.assertRaises(helper.DnsRedirectError):
             helper.nft_dns_redirect_handle(self.owner, [])
 
+    def test_changed_owned_dns_table_preserves_the_route_lease_until_exact_cleanup_can_retry(self):
+        marker = "ozero_" + self.owner.replace("-", "")
+        original = json.loads(self.table(marker).stdout)["nftables"]
+        original.append({"rule": {"family": "inet", "table": "ozero_dns", "handle": 21,
+                                  "expr": [{"accept": None}]}})
+        changed = original + [{"rule": {"family": "inet", "table": "ozero_dns", "handle": 55,
+                                        "expr": [{"drop": None}]}}]
+
+        def snapshot(entries):
+            return completed(stdout=json.dumps({"nftables": entries}).encode())
+
+        with mock.patch.object(helper.os.path, "lexists", return_value=True), \
+                mock.patch.object(helper, "run_nft", return_value=snapshot(original)):
+            fingerprint = []
+            self.assertEqual(17, helper.nft_dns_redirect_handle(self.owner, fingerprint))
+        operations = [{"kind": "tunnel_rule", "family": 4}, {"kind": "dns", "servers": ["9.9.9.9"]}]
+        state = {
+            "uuid": self.owner, "phase": "active", "linkIndex": 42, "dnsBackend": "nftables",
+            "dnsGuardFingerprint": fingerprint[0], "plan": {"interfaceName": "ozero-sbox"},
+            "applied": list(operations),
+        }
+        with mock.patch.object(helper.os.path, "lexists", return_value=True), \
+                mock.patch.object(helper, "tunnel_link_matches", return_value=True), \
+                mock.patch.object(helper, "run_nft", return_value=snapshot(changed)) as nft, \
+                mock.patch.object(helper, "write_state"), \
+                mock.patch.object(helper, "run_ip") as ip, \
+                mock.patch.object(helper, "restore_managed_vpns") as restore, \
+                mock.patch.object(helper, "remove_state") as remove:
+            with self.assertRaisesRegex(helper.DnsRedirectError, "owned DNS redirect changed"):
+                helper.rollback_routes(state)
+            self.assertEqual("stopping", state["phase"])
+            self.assertEqual(operations, state["applied"])
+            self.assertEqual([mock.call(["-j", "list", "table", "inet", "ozero_dns"],
+                                       stage="The DNS redirect could not be inspected")], nft.call_args_list)
+            ip.assert_not_called()
+            restore.assert_not_called()
+            remove.assert_not_called()
+            nft.reset_mock()
+            nft.side_effect = [snapshot(original), completed()]
+            helper.rollback_routes(state)
+            self.assertEqual(["delete", "table", "inet", "handle", "17"], nft.call_args.args[0])
+            self.assertEqual([], state["applied"])
+            ip.assert_called_once()
+            restore.assert_called_once()
+            remove.assert_called_once_with(self.owner)
+
+    def test_persisted_dns_snapshot_distinguishes_missing_table_from_removed_owner_marker(self):
+        marker = "ozero_" + self.owner.replace("-", "")
+        with mock.patch.object(helper.os.path, "lexists", return_value=True), \
+                mock.patch.object(helper, "run_nft", return_value=self.table(marker)):
+            fingerprint = []
+            helper.nft_dns_redirect_handle(self.owner, fingerprint)
+        with mock.patch.object(helper.os.path, "lexists", return_value=True):
+            missing = completed(1, stderr=b"No such file or directory")
+            with mock.patch.object(helper, "run_nft", return_value=missing) as run:
+                helper.remove_nft_dns_redirect(self.owner, fingerprint[0])
+                run.assert_called_once()
+            for foreign in (self.table(), self.table("foreign-owner")):
+                with self.subTest(table=foreign.stdout), \
+                        mock.patch.object(helper, "run_nft", return_value=foreign) as run, \
+                        self.assertRaisesRegex(helper.DnsRedirectError, "owned DNS redirect changed"):
+                    # The exact fingerprint is still authoritative with a legacy
+                    # journal missing the current link index.
+                    helper.revert_warp_dns("ozero0", "nftables", None, self.owner, fingerprint[0])
+                run.assert_called_once()
+
     def test_apply_failure_reports_status_and_nft_diagnostic(self):
         with mock.patch.object(helper, "run_nft", return_value=completed(1, stderr=b"Error: Could not process rule: No such file or directory\n  nat chain\n")):
             with self.assertRaises(helper.DnsRedirectError) as raised:

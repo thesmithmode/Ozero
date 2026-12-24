@@ -50,6 +50,8 @@ for attempt in {1..100}; do
   fi
   sleep 0.15
 done
+grep -Fxq OZERO_MINT_NATIVE_TRAY_HELPER_OK "$tray_log"
+echo OZERO_MINT_NATIVE_TRAY_HELPER_OK
 # This disposable X server has no DRI device. Use Mesa's real CPU OpenGL backend;
 # do not override Skiko's renderer selection in the normal launch or alter an installed host.
 export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe

@@ -112,6 +112,7 @@ def main():
     proxy = wait_for(lambda: find_visible(icons), 65)
     verify_icon(proxy)
     print("OZERO_MINT_NATIVE_TRAY_APPLICATION_ICON_OK", flush=True)
+    ready.with_name("ozero-tray-application-ready").write_text("ready\n", encoding="ascii")
     wait_for(lambda: not icons, 75)
     print("OZERO_MINT_NATIVE_TRAY_APPLICATION_CLOSED_OK", flush=True)
 

@@ -71,34 +71,6 @@ timeout --foreground --kill-after=5s "$menu_timeout" "${display_runner[@]}" bash
       # No extra privilege, unverified process name, or fallback to any visible window.
       if [[ -n "$launch_pid" && "$pid" != "$launch_pid" ]]; then continue; fi
       if [[ "$actual" == "$expected" || ( -z "$actual" && "$pid" == "$launch_pid" ) ]]; then
-        if [[ "${OZERO_MINT_PRIVATE_DISPLAY:-}" == 1 ]]; then
-          /usr/bin/python3 -I -B - "$window" <<PYICON
-from Xlib import X, display
-import sys
-d = display.Display()
-window = d.create_resource_object("window", int(sys.argv[1]))
-classes = window.get_wm_class()
-assert classes and "ru-ozero-desktop-MainKt" in classes, classes
-prop = window.get_full_property(d.intern_atom("_NET_WM_ICON"), X.AnyPropertyType)
-assert prop and prop.format == 32
-data = prop.value
-offset = 0
-visible = False
-while offset + 2 <= len(data):
-    w, h = data[offset:offset + 2]
-    assert 0 < w <= 1024 and 0 < h <= 1024
-    end = offset + 2 + w*h
-    assert end <= len(data)
-    rgb = data[offset + 2:end]
-    bright = sum(1 for p in rgb if p >> 24 >= 128 and min((p >> 16)&255, (p >> 8)&255, p&255) > 170)
-    dark = sum(1 for p in rgb if p >> 24 >= 128 and max((p >> 16)&255, (p >> 8)&255, p&255) < 70)
-    visible = visible or (w >= 24 and h >= 24 and bright >= 8 and dark >= 8)
-    offset = end
-assert offset == len(data) and visible, "Window icon missing or black"
-d.close()
-PYICON
-          echo OZERO_MINT_WINDOW_ICON_OK
-        fi
         # A mapped Swing window may still be blank if the installed renderer failed.
         # Capture only this fresh application window, never the desktop or other sessions.
         if ! timeout -k 2s 5s import -silent -window "$window" "PNG:$3"; then continue; fi
@@ -106,6 +78,13 @@ PYICON
           -colorspace Gray -format "%[fx:standard_deviation]" info:)"
         if [[ "$attempt" == 5 || "$attempt" == 30 ]]; then echo "OZERO_MENU_PAINT spread=$spread"; fi
         if ! LC_ALL=C awk -v spread="$spread" "BEGIN { exit !(spread > 0.018) }"; then continue; fi
+        if [[ "${OZERO_MINT_PRIVATE_DISPLAY:-}" == 1 ]]; then
+          # Verify the actual app-owned icon in the protocol supported by this
+          # display: without a WM, OpenJDK publishes an ICCCM pixmap.
+          if ! timeout -k 2s 5s /usr/bin/python3 -I -B /mnt/ozero-launch-entry.py --icon "$window" "$pid"; then
+            continue
+          fi
+        fi
         # The shipped fresh-profile menu opens the same two-column onboarding at 460x800
         # on this fixed-DPI virtual display. Exercise its actual Skip control, not app internals.
         geometry="$(xdotool getwindowgeometry --shell "$window")"
@@ -131,6 +110,16 @@ PYICON
         done
         echo OZERO_ONBOARDING_TO_HOME_OK
         if [[ -n "$launch_pid" ]]; then
+          # Home may paint before the asynchronous native tray advertises
+          # its icon. Do not close the real app until the monitor saw it.
+          for tray_poll in {1..50}; do
+            if [[ -s "$XDG_RUNTIME_DIR/ozero-tray-application-ready" ]]; then break; fi
+            if [[ "$tray_poll" == 50 ]]; then
+              echo "::error::The application did not advertise the native XApp tray icon"
+              exit 1
+            fi
+            sleep 0.2
+          done
           timeout -k 2s 5s /usr/bin/python3 -I -B /mnt/ozero-launch-entry.py --close "$window" "$pid"
           # This is the original GIO direct child, not merely a disappearance of a window.
           # Require an ordinary application close, never force or overlook a failed shutdown.

@@ -59,10 +59,87 @@ def close_window(window_id, expected_pid):
         connection.close()
 
 
+def contrasting_icon(pixels, *, alpha=False):
+    bright = 0
+    dark = 0
+    for pixel in pixels:
+        if alpha and pixel >> 24 < 128:
+            continue
+        rgb = ((pixel >> 16) & 255, (pixel >> 8) & 255, pixel & 255)
+        bright += min(rgb) > 170
+        dark += max(rgb) < 70
+    return bright >= 4 and dark >= 8
+
+
+def check_net_wm_icon(data):
+    offset = 0
+    visible = False
+    while offset + 2 <= len(data):
+        width, height = data[offset:offset + 2]
+        assert 0 < width <= 1024 and 0 < height <= 1024
+        end = offset + 2 + width * height
+        assert end <= len(data)
+        visible |= width >= 24 and height >= 24 and contrasting_icon(data[offset + 2:end], alpha=True)
+        offset = end
+    return offset == len(data) and visible
+
+
+def check_icccm_icon(connection, window):
+    # No real window manager is started in this private Xvfb. OpenJDK uses
+    # XIconWindow + WM_HINTS, and defaults to a 16x16 pixmap in that case.
+    from Xlib import X, Xatom, Xutil
+
+    root = connection.screen().root
+    ewmh_anchor = root.get_full_property(connection.intern_atom("_NET_SUPPORTING_WM_CHECK"), Xatom.WINDOW)
+    assert not ewmh_anchor or not any(ewmh_anchor.value), "EWMH WM present but window has no _NET_WM_ICON"
+    hints = window.get_wm_hints()
+    assert hints and hints["flags"] & Xutil.IconPixmapHint, "Missing actual WM_HINTS icon pixmap"
+    raw_pixmap = hints["icon_pixmap"]
+    pixmap_id = getattr(raw_pixmap, "id", raw_pixmap)
+    assert pixmap_id, "Empty WM_HINTS icon pixmap"
+    pixmap = connection.create_resource_object("pixmap", pixmap_id)
+    geometry = pixmap.get_geometry()
+    assert 16 <= geometry.width <= 1024 and 16 <= geometry.height <= 1024
+    assert geometry.depth == 24, "Unexpected depth on the fixed 24-bit Xvfb"
+    pixmap_format = next(p for p in connection.display.info.pixmap_formats if p.depth == geometry.depth)
+    assert pixmap_format.bits_per_pixel == 32 and pixmap_format.scanline_pad == 32
+    image = pixmap.get_image(0, 0, geometry.width, geometry.height, X.ZPixmap, 0xffffffff)
+    assert image and len(image.data) == geometry.width * geometry.height * 4
+    order = "little" if connection.display.info.image_byte_order == X.LSBFirst else "big"
+    pixels = (int.from_bytes(image.data[i:i + 4], order) for i in range(0, len(image.data), 4))
+    return contrasting_icon(pixels)
+
+
+def verify_window_icon(window_id, expected_pid):
+    from Xlib import Xatom, display
+
+    if not Path("/run/.containerenv").is_file() or os.environ.get("DISPLAY") != ":91":
+        raise ValueError("The icon check requires the isolated Mint display")
+    connection = display.Display()
+    try:
+        window = connection.create_resource_object("window", window_id)
+        identity = window.get_full_property(connection.intern_atom("_NET_WM_PID"), Xatom.CARDINAL)
+        assert identity and list(identity.value) == [expected_pid], "Unexpected window owner"
+        classes = window.get_wm_class()
+        assert classes and "ru-ozero-desktop-MainKt" in classes, classes
+        icon = window.get_full_property(connection.intern_atom("_NET_WM_ICON"), Xatom.CARDINAL)
+        if icon is not None:
+            assert icon.format == 32 and check_net_wm_icon(icon.value), "Window EWMH icon missing or black"
+            backend = "EWMH"
+        else:
+            assert check_icccm_icon(connection, window), "Window ICCCM icon missing or black"
+            backend = "ICCCM"
+        print("OZERO_MINT_WINDOW_ICON_OK backend=" + backend, flush=True)
+    finally:
+        connection.close()
+
+
 if __name__ == "__main__":
-    if len(sys.argv) == 4 and sys.argv[1] == "--close":
+    if len(sys.argv) == 4 and sys.argv[1] == "--icon":
+        verify_window_icon(int(sys.argv[2]), int(sys.argv[3]))
+    elif len(sys.argv) == 4 and sys.argv[1] == "--close":
         close_window(int(sys.argv[2]), int(sys.argv[3]))
     elif len(sys.argv) == 4:
         launch(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]))
     else:
-        raise SystemExit("Expected a desktop entry, executable and PID receipt, or --close WINDOW PID")
+        raise SystemExit("Expected a desktop entry, executable and PID receipt, or --close/--icon WINDOW PID")

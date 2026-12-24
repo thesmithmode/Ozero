@@ -172,7 +172,7 @@ def nft_dns_redirect_present():
     return result.returncode == 0
 
 
-def nft_dns_redirect_handle(owner, fingerprint_out=None):
+def nft_dns_redirect_handle(owner, fingerprint_out=None, present_out=None):
     if owner is None:
         return None
     expected = "ozero_" + validate_uuid(owner).replace("-", "")
@@ -182,10 +182,16 @@ def nft_dns_redirect_handle(owner, fingerprint_out=None):
     if result.returncode != 0:
         detail = nft_failure_detail(result)
         if "No such file or directory" in detail or "does not exist" in detail:
+            if present_out is not None:
+                present_out.append(False)
             return None
         raise DnsRedirectError(f"The DNS redirect could not be inspected: {detail}")
     try:
         entries = json.loads(result.stdout)["nftables"]
+        if not isinstance(entries, list):
+            raise ValueError("Invalid nftables snapshot")
+        if present_out is not None:
+            present_out.append(True)
         handle = None
         marker = False
         for entry in entries:
@@ -228,10 +234,20 @@ def apply_nft_dns_redirect(dns_servers, tunnel_ipv6=False, owner=None, interface
     return fingerprints[0]
 
 
-def remove_nft_dns_redirect(owner=None):
-    handle = nft_dns_redirect_handle(owner)
-    if handle is None:
-        return
+def remove_nft_dns_redirect(owner=None, expected_fingerprint=None):
+    if expected_fingerprint is None:
+        handle = nft_dns_redirect_handle(owner)
+        if handle is None:
+            return
+    else:
+        fingerprints, present = [], []
+        handle = nft_dns_redirect_handle(owner, fingerprints, present)
+        if present == [False]:
+            return  # Exact table is gone; cleanup is idempotent.
+        if handle is None or fingerprints != [expected_fingerprint]:
+            # Same-name unowned/changed tables, including a deleted owner marker,
+            # are not proof that our DNS rules disappeared. Keep the route lease.
+            raise DnsRedirectError("The owned DNS redirect changed; cleanup must be retried")
     result = run_nft(["delete", "table", "inet", "handle", str(handle)], stage="The DNS redirect could not be removed")
     if result.returncode == 0:
         return
@@ -263,8 +279,11 @@ def tunnel_link_matches(interface_name, link_index):
     return current_index == link_index
 
 
-def revert_warp_dns(interface_name, backend=None, link_index=None, owner=None):
+def revert_warp_dns(interface_name, backend=None, link_index=None, owner=None, expected_fingerprint=None):
     if link_index is None:
+        if backend == "nftables" and expected_fingerprint is not None:
+            remove_nft_dns_redirect(owner, expected_fingerprint)
+            return
         # Legacy journals did not record link identity or tag the nft table.
         # Never revert a link by name or delete an untagged table.
         if backend in (None, "resolved") and legacy_link_exists(interface_name):
@@ -277,8 +296,12 @@ def revert_warp_dns(interface_name, backend=None, link_index=None, owner=None):
         return
     matches = tunnel_link_matches(interface_name, link_index)
     if backend == "nftables" and link_index is not None:
-        # A tagged table can outlive its link. Its lease identity proves ownership.
-        remove_nft_dns_redirect(owner)
+        # A tagged table can outlive its link. Verify its persisted snapshot
+        # whenever present, rather than destroying a table with changed rules.
+        if expected_fingerprint is None:
+            remove_nft_dns_redirect(owner)
+        else:
+            remove_nft_dns_redirect(owner, expected_fingerprint)
     elif backend == "resolved" and matches:
         run_resolvectl(["revert", str(link_index)])
 

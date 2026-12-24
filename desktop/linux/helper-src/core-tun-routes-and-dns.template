@@ -1,11 +1,15 @@
-def remove_route_operation(operation, plan, dns_backend=None, link_index=None, owner=None, bridge_state=None):
+def remove_route_operation(operation, plan, dns_backend=None, link_index=None, owner=None, bridge_state=None,
+                           dns_fingerprint=None):
     if operation["kind"] == "bridge_return_guard":
         if operation not in planned_bridge_return_guards(plan):
             raise HelperError("The Bridge return guard is invalid")
         remove_bridge_return_guard(operation)
         return
     if operation["kind"] == "dns":
-        revert_warp_dns(plan["interfaceName"], dns_backend, link_index, owner)
+        if dns_fingerprint is None:
+            revert_warp_dns(plan["interfaceName"], dns_backend, link_index, owner)
+        else:
+            revert_warp_dns(plan["interfaceName"], dns_backend, link_index, owner, dns_fingerprint)
         return
     if operation["kind"] == "bridge_route_table":
         if operation["value"] not in plan["bridgeRouteTables"]:
@@ -260,10 +264,11 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
             write_state(state)
             fingerprint = add_route_operation(operation, plan, state.get("dnsBackend"), state["linkIndex"], state["uuid"])
             if (
-                operation["kind"] == "dns" and plan["interfaceName"] == POLICY_TUN_INTERFACE
-                and state["dnsBackend"] == "nftables" and isinstance(fingerprint, str)
+                operation["kind"] == "dns" and state["dnsBackend"] == "nftables"
+                and isinstance(fingerprint, str)
             ):
                 state["dnsGuardFingerprint"] = fingerprint
+                write_state(state)
         check_cancelled()
         state["phase"] = "active"
         write_state(state)
@@ -434,6 +439,9 @@ def rollback_routes(state):
         if operation["kind"] == "bridge_route_table" and state.get("bridgeReturnGuards") is True:
             remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"),
                                    state["uuid"], bridge_state=state)
+        elif operation["kind"] == "dns" and "dnsGuardFingerprint" in state:
+            remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"),
+                                   state["uuid"], dns_fingerprint=state["dnsGuardFingerprint"])
         else:
             remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
         state["applied"].pop()
