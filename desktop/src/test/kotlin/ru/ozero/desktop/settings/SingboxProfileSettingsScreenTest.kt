@@ -498,8 +498,7 @@ class SingboxSubscriptionSettingsScreenTest {
         assertTrue(events.any { it.startsWith("select:") })
         assertTrue("chain:node-b:false" in events, events.toString())
 
-        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("subscriptions")
-        onNode(isToggleable() and hasAnyAncestor(hasTestTag(DESKTOP_SUBSCRIPTIONS_HEADER_TEST_TAG))).performClick()
+        singboxNode(hasTestTag("singbox-sort-name")).assertIsNotSelected().performClick()
         listOf("first", "second").forEach { toggleSubscriptionFlags(it) }
         assertTrue("sort:true" in events, events.toString())
         assertTrue("secure:first" in events, events.toString())

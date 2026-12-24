@@ -727,8 +727,9 @@ class SingboxRunLeaseTest(unittest.TestCase):
             {"priority": helper.TUNNEL_PRIORITY, "src": "all", "table": str(helper.ROUTE_TABLE)},
             {"priority": 32766, "src": "all", "table": "main"},
         ]
-        with mock.patch.object(helper, "query_ip_json", side_effect=[routes, rules]):
+        with mock.patch.object(helper, "query_ip_json", side_effect=[routes, rules]) as query:
             helper.require_retained_guard_family(family, operations, None)
+        self.assertEqual(mock.call(["-N", "-4", "rule", "show"]), query.call_args_list[-1])
         relay = {"ipv6Enabled": True, "applied": [{"kind": "tgwss_mark_rule", "family": family}]}
         relay_rule = {"priority": helper.TGWSS_MARK_PRIORITY, "src": "all", "fwmark": hex(helper.TGWSS_FWMARK),
                       "table": str(helper.TGWSS_ROUTE_TABLE)}
@@ -740,6 +741,7 @@ class SingboxRunLeaseTest(unittest.TestCase):
         for broken_routes, broken_rules in (
             ([], rules),
             (routes[:1], rules),
+            ([dict(routes[0], dev="lo"), routes[1]], rules),
             (routes + [{"dst": "203.0.113.0/24", "dev": "lab-decoy"}], rules),
             (routes + [{"dst": "203.0.113.0/24", "dev": "lab-decoy", "gateway": "192.0.2.1"}], rules),
             (routes, rules[:1] + rules[2:]),
@@ -754,6 +756,33 @@ class SingboxRunLeaseTest(unittest.TestCase):
                     mock.patch.object(helper, "inert_early_control_flow", return_value=False), \
                     self.assertRaises(helper.HelperError):
                 helper.require_retained_guard_family(family, operations, None)
+
+    def test_recovery_accepts_iprule_json_subnet_prefix_only_when_it_matches_the_owned_bypass(self):
+        for family, destination, prefix in ((4, "192.168.0.0", 16), (6, "fd00::", 8)):
+            operations = [{"kind": "bypass_rule", "family": family, "value": f"{destination}/{prefix}"}]
+            routes = [{"type": "unreachable", "dst": "default", "metric": helper.ROUTE_GUARD_METRIC}]
+            if family == 6:
+                routes[0]["dev"] = "lo"
+            bypass = {"priority": helper.BYPASS_PRIORITY, "src": "all", "dst": destination,
+                      "dstlen": prefix, "table": "main"}
+            required = [
+                {"priority": helper.MARK_PRIORITY, "src": "all", "fwmark": hex(helper.FWMARK), "table": "main"},
+                {"priority": helper.TUNNEL_PRIORITY, "src": "all", "table": str(helper.ROUTE_TABLE)},
+            ]
+            for accepted in (bypass, dict(bypass, dst=f"{destination}/{prefix}")):
+                with mock.patch.object(helper, "query_ip_json", side_effect=[routes, [accepted] + required]):
+                    helper.require_retained_guard_family(family, operations, None)
+            for rejected in (
+                dict(bypass, dstlen=prefix - 1), dict(bypass, dstlen=True),
+                dict(bypass, dstlen=0), dict(bypass, dstlen=129), dict(bypass, dstlen=None),
+                dict(bypass, dst=f"{destination}/{prefix + 1}"), dict(bypass, dst=123),
+                dict(bypass, src="all", srclen=1),
+                dict(bypass, dst="192.168.0.1" if family == 4 else "fd00::1"),
+            ):
+                with self.subTest(family=family, rejected=rejected), \
+                        mock.patch.object(helper, "query_ip_json", side_effect=[routes, [rejected] + required]), \
+                        self.assertRaises(helper.HelperError):
+                    helper.require_retained_guard_family(family, operations, None)
 
     def test_recovery_uses_only_exact_active_route_owner_and_checks_both_families(self):
         policy = {"uuid": POLICY_ID, "interfaceName": helper.POLICY_TUN_INTERFACE}
@@ -795,7 +824,9 @@ class SingboxRunLeaseTest(unittest.TestCase):
         family = 6
         operations = [{"kind": "bypass_rule", "family": family, "value": "2001:db8::1/128"},
                       {"kind": "tunnel_route", "family": family, "value": "::/1"}]
-        routes = [{"type": "unreachable", "dst": "default", "metric": helper.ROUTE_GUARD_METRIC},
+        # Real IPv6 kernels install reject routes with a loopback output device.
+        routes = [{"type": "unreachable", "dst": "default", "metric": helper.ROUTE_GUARD_METRIC,
+                   "dev": "lo", "pref": "medium"},
                   {"dst": "::/1", "dev": helper.POLICY_TUN_INTERFACE}]
         rules = [
             {"priority": 0, "src": "all", "table": "local"},
@@ -805,7 +836,15 @@ class SingboxRunLeaseTest(unittest.TestCase):
         ]
         with mock.patch.object(helper, "query_ip_json", side_effect=[routes, rules]):
             helper.require_retained_guard_family(family, operations, {"ipv6Enabled": False})
+        no_dev = [{key: value for key, value in routes[0].items() if key != "dev"}, routes[1]]
+        with mock.patch.object(helper, "query_ip_json", side_effect=[no_dev, rules]):
+            helper.require_retained_guard_family(family, operations, {"ipv6Enabled": False})
         for bad_routes, bad_rules in (
+            ([dict(routes[0], dev="lab-decoy"), routes[1]], rules),
+            ([dict(routes[0], **{"from": "2001:db8::/64"}), routes[1]], rules),
+            ([dict(routes[0], tos="0x10"), routes[1]], rules),
+            ([routes[0], dict(routes[1], **{"from": "2001:db8::/64"})], rules),
+            ([routes[0], dict(routes[1], src="2001:db8::/64")], rules),
             ({"error": "unavailable"}, rules),
             (routes + ["not-a-route"], rules),
             (routes + [{"dst": "not-cidr", "dev": helper.POLICY_TUN_INTERFACE}], rules),

@@ -9783,6 +9783,23 @@ def require_retained_dns_guard(route_state):
             raise HelperError("The original DNS protection settings changed")
 
 
+def retained_bypass_destination(rule, family):
+    # iprule JSON prints a plain dst and a separate dstlen for non-host rules;
+    # other printers include the prefix in dst. Both must name the exact lease.
+    destination = rule.get("dst")
+    prefix = rule.get("dstlen")
+    if not isinstance(destination, str) or not destination or "%" in destination:
+        raise ValueError("Invalid destination")
+    if "dstlen" in rule and (type(prefix) is not int or not 1 <= prefix <= (32 if family == 4 else 128)):
+        raise ValueError("Invalid prefix length")
+    if "/" not in destination and prefix is not None:
+        destination += "/" + str(prefix)
+    network = ipaddress.ip_network(destination, strict=True)
+    if network.version != family or (prefix is not None and network.prefixlen != prefix):
+        raise ValueError("Destination family or prefix mismatch")
+    return str(network)
+
+
 def require_retained_guard_family(family, operations, relay):
     family_arg = "-" + str(family)
     routes = query_ip_json([family_arg, "route", "show", "table", str(ROUTE_TABLE)], allow_missing=True)
@@ -9792,11 +9809,17 @@ def require_retained_guard_family(family, operations, relay):
     if not isinstance(routes, list):
         raise HelperError("The original policy route table could not be inspected")
     for route in routes:
-        if not isinstance(route, dict) or set(route) & {"gateway", "via", "multipath", "nexthops", "nhid", "encap"}:
+        if not isinstance(route, dict) or set(route) & {
+            "gateway", "via", "multipath", "nexthops", "nhid", "encap", "from", "src", "tos", "dsfield"
+        }:
             raise HelperError("The original policy route table changed")
+        # Linux IPv6 fib6_nh_init binds reject routes to the namespace loopback
+        # device and iproute2 reports that RTA_OIF as "dev": "lo". This is still
+        # the exact unreachable default, not a usable physical egress route.
+        reject_device = "dev" not in route or (family == 6 and route["dev"] == "lo")
         if (
             route.get("type") == "unreachable" and route.get("dst") == "default"
-            and route.get("metric") == ROUTE_GUARD_METRIC and "dev" not in route
+            and route.get("metric") == ROUTE_GUARD_METRIC and reject_device
         ):
             guard_count += 1
             continue
@@ -9812,7 +9835,8 @@ def require_retained_guard_family(family, operations, relay):
         seen_routes.add(destination)
     if guard_count != 1 or seen_routes != expected_routes:
         raise HelperError("The original policy route table is incomplete")
-    rules = query_ip_json([family_arg, "rule", "show"])
+    # Numeric lookup tables avoid dependence on arbitrary local rt_tables aliases.
+    rules = query_ip_json(["-N", family_arg, "rule", "show"])
     if not isinstance(rules, list):
         raise HelperError("Network rules could not be inspected")
     bypass = {obj["value"] for obj in operations if obj["kind"] == "bypass_rule" and obj["family"] == family}
@@ -9827,9 +9851,9 @@ def require_retained_guard_family(family, operations, relay):
         if "table" in rule and "lookup" in rule and rule["table"] != rule["lookup"]:
             raise HelperError("The original policy routing rule table changed")
         main = table == "main" or parse_rule_integer(table) == 254
-        if priority == BYPASS_PRIORITY and not set(rule) - (fields | {"dst"}) and main:
+        if priority == BYPASS_PRIORITY and not set(rule) - (fields | {"dst", "dstlen"}) and main:
             try:
-                destination = str(ipaddress.ip_network(rule.get("dst", ""), strict=False))
+                destination = retained_bypass_destination(rule, family)
             except ValueError:
                 raise HelperError("The original bypass route guard changed") from None
             if rule.get("src", "all") == "all" and destination in bypass and destination not in seen_bypass:

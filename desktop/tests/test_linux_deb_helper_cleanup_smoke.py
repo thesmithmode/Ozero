@@ -66,6 +66,18 @@ class FakeProcess:
 
 
 class LinuxDebHelperCleanupSmokeTest(unittest.TestCase):
+    def test_restart_diagnostic_is_limited_to_the_request_after_unrelated_failures(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            file = Path(temporary) / "broker-diagnostics.jsonl"
+            file.write_text("\n".join((
+                "ignored non-JSON line",
+                json.dumps({"event": "diagnostic", "requestId": "restart", "message": "IPv6 route changed"}),
+                json.dumps({"event": "diagnostic", "requestId": "other", "message": "unrelated"}),
+            )), encoding="ascii")
+            broker = smoke.BrokerProcess(None, file)
+            self.assertEqual("IPv6 route changed", broker.diagnostic_for("restart"))
+            self.assertEqual("No correlated diagnostic", broker.diagnostic_for("missing"))
+
     def test_cancel_barrier_acknowledgement_precedes_dns_release(self):
         with tempfile.TemporaryDirectory() as temporary:
             release = Path(temporary) / "release-dns"

@@ -35,9 +35,28 @@ MISSING_ROUTE_TABLE_STDOUT = {b"", b"[", b"[]\n"}
 
 
 class BrokerProcess:
-    def __init__(self, process):
+    def __init__(self, process, diagnostic_path=None):
         self.process = process
         self.buffer = bytearray()
+        self.diagnostic_path = diagnostic_path
+
+    def diagnostic_for(self, request_id):
+        # The installed helper writes redacted diagnostic frames to stderr,
+        # separately from the protocol replies. Keep only the exact request.
+        if self.diagnostic_path is not None:
+            with self.diagnostic_path.open("rb") as stream:
+                stream.seek(max(0, os.fstat(stream.fileno()).st_size - 65536))
+                for line in reversed(stream.readlines()):
+                    try:
+                        frame = json.loads(line)
+                    except (json.JSONDecodeError, UnicodeDecodeError):
+                        continue
+                    if (
+                        isinstance(frame, dict) and frame.get("event") == "diagnostic"
+                        and frame.get("requestId") == request_id
+                    ):
+                        return str(frame.get("message", "unavailable"))[:512]
+        return "No correlated diagnostic"
 
     def read_frame(self, timeout=15):
         deadline = time.monotonic() + timeout
@@ -458,15 +477,17 @@ def start_broker(namespace, uid, shim):
         HELPER,
         str(shim.with_name("stub-resolv.conf")),
     ]
-    process = subprocess.Popen(
-        command,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        env=dict(os.environ, PKEXEC_UID=str(uid)),
-        bufsize=0,
-    )
-    broker = BrokerProcess(process)
+    diagnostics = shim.with_name("broker-diagnostics.jsonl")
+    with diagnostics.open("wb") as output:
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=output,
+            env=dict(os.environ, PKEXEC_UID=str(uid)),
+            bufsize=0,
+        )
+    broker = BrokerProcess(process, diagnostics)
     try:
         authorization = broker.read_frame()
         ready = broker.read_frame()
@@ -594,10 +615,17 @@ def verify_classifier_exit_retains_protection(namespace, broker, tun_id, port, d
         # Recovery must not recreate route/device leases or accept new config.
         if broker.request("restart-singbox", run_id, classifier_request).get("ok") is not False:
             raise RuntimeError("Classifier recovery unexpectedly accepted replacement configuration")
-        response = broker.request("restart-singbox", run_id, None)
+        restart_id = broker.send_request("restart-singbox", run_id, None)
+        response = broker.response_for(restart_id, BROKER_REQUEST_TIMEOUT_SECONDS)
         replacement_pid = response.get("result", {}).get("pid")
         if response.get("ok") is not True or type(replacement_pid) is not int or replacement_pid <= 1 or replacement_pid == pid:
-            raise RuntimeError("The installed classifier did not restart within its original lease")
+            # All route data here comes from the disposable namespace and the
+            # helper's error is redacted. Retain actionable CI evidence.
+            for family, _ in destinations:
+                print(f"Recovery {family} routes: {route_table_routes(namespace, family, ROUTE_TABLE)}", flush=True)
+                print(f"Recovery {family} rules: {run_ip(namespace, '-j', family, 'rule', 'show')}", flush=True)
+            diagnostic = broker.diagnostic_for(restart_id)
+            raise RuntimeError(f"The installed classifier did not restart within its original lease: {diagnostic}")
         if os.stat(f"/proc/{replacement_pid}/ns/net").st_ino != os.stat(f"/run/netns/{namespace}").st_ino:
             raise RuntimeError("The replacement classifier is not in the isolated namespace")
         if os.path.realpath(f"/proc/{replacement_pid}/exe") != "/usr/libexec/ozero/sing-box":

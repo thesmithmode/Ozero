@@ -306,7 +306,10 @@ class SingboxHttp204RoutedProbe(
         repeat(MAX_HTTP_HEADER_LINES) {
             val line = input.readAsciiLine(MAX_HTTP_LINE_BYTES) ?: return null
             if (line.isEmpty()) {
-                return RawHttpResponse(statusCode, input.readBody(MAX_HTTP_BODY_BYTES))
+                // HTTP 204 has no message body. A proxy may keep the transport
+                // open even after the complete response; EOF is not a requirement.
+                val body = if (statusCode == HTTP_NO_CONTENT) "" else input.readBody(MAX_HTTP_BODY_BYTES)
+                return RawHttpResponse(statusCode, body)
             }
         }
         return null

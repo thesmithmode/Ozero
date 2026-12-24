@@ -72,7 +72,7 @@ class BundledSingboxLinuxLifecycleTest {
         BundledSingboxRuntime.extract().use { peerRuntime ->
             MockWebServer().use { http ->
                 http.start(loopback, 0)
-                repeat(33) { http.enqueue(MockResponse().setResponseCode(204)) }
+                repeat(33) { http.enqueue(MockResponse().setResponseCode(204).setSocketPolicy(SocketPolicy.KEEP_OPEN)) }
                 val port = availablePort()
                 DesktopSingboxProcess(peerRuntime.executable).use { peer ->
                     val state = peer.start(peerConfig(port, http.port, 1053), peerDirectory)
@@ -91,7 +91,10 @@ class BundledSingboxLinuxLifecycleTest {
         val runner = DesktopSingboxServerProbe(probe = ::measureLocalProbe)
         runner.run(profiles, ipv6Enabled = false, timeoutSeconds = 3) { results.putAll(it) }
         assertEquals(profiles.map { it.id }.toSet(), results.keys)
-        assertTrue(profiles.take(33).all { results[it.id]?.isSuccessful == true }, results.toString())
+        assertTrue(
+            profiles.take(33).all { results[it.id]?.isSuccessful == true },
+            "Received ${http.requestCount} routed requests; results=$results",
+        )
         assertFalse(results.getValue("test-34").isSuccessful)
         assertEquals(33, http.requestCount)
         assertFalse(runner.busy)
