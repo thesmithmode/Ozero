@@ -393,7 +393,7 @@ def exercise(uid, launcher, server, passwd):
         lab.deb.run_ip(namespace, "address", "add", new + "/30", "dev", device)
     policy.LAB.mkdir()
     (policy.LAB / "client-netns").write_text(lab.command(*lab.netns(client), "/usr/bin/readlink", "/proc/self/ns/net"))
-    runtime_environment = policy.isolated_native_workspace_environment(user)
+    runtime_environment = policy.isolated_native_workspace_environment(user, "fptn")
     calls, state = policy.install_private_resolver()
     lab.deb.run_ip(client, "route", "add", "default", "via", PEER, "dev", "lab0")
     for address in (DESTINATION, policy.DNS):
@@ -458,7 +458,8 @@ def main():
              str(Path(__file__).resolve()), str(args.owner_uid), str(launcher), str(server), str(passwd),
              *map(str, descriptors)],
             check=True, pass_fds=descriptors, timeout=540,
-            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8", "HOME": "/"},
+            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8", "HOME": "/",
+                 **policy.coverage_child_environment()},
         )
 
 

@@ -59,6 +59,7 @@ class LinuxHelperStartCleanupTest(unittest.TestCase):
              mock.patch.object(helper, "create_hev_lease", side_effect=[(failed_child, 987), (retry_child, 988)]), \
              mock.patch.object(helper, "wait_for_managed_process_ready", side_effect=wait_ready), \
              mock.patch.object(helper, "lease_lock"), \
+             mock.patch.object(helper, "lease_files", return_value=[]), \
              mock.patch.object(helper, "read_state", return_value=None), \
              mock.patch.object(helper, "remove_hev_config"), \
              mock.patch.object(helper, "proc_start_ticks", return_value=987):
@@ -104,6 +105,7 @@ class LinuxHelperStartCleanupTest(unittest.TestCase):
              mock.patch.object(helper, "create_bydpi_lease", return_value=(process, 987)), \
              mock.patch.object(helper, "wait_for_managed_process_ready", side_effect=helper.HelperError("ready failed")), \
              mock.patch.object(helper, "lease_lock"), \
+             mock.patch.object(helper, "lease_files", return_value=[]), \
              mock.patch.object(helper, "read_state", return_value=state), \
              mock.patch.object(helper, "proc_start_ticks", return_value=987), \
              mock.patch.object(helper, "remove_state") as remove_state:

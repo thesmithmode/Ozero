@@ -222,7 +222,10 @@ internal fun CoroutineScope.launchWithPassword(password: CharArray, block: suspe
     }
 
 private fun DesktopAppState.launchDesktopBackup(password: CharArray, restoring: Boolean, block: suspend () -> Unit) {
-    if (restoring) ui.backupRestoration.set(true)
+    // This operation owns the exact shutdown guard it acquired, even if the
+    // composition's overrides are replaced before durable IO completes.
+    val restorationGuard = ui.backupRestoration.takeIf { restoring }
+    restorationGuard?.set(true)
     desktopBackupBusy = true
     desktopBackupRestoring = restoring
     desktopBackupMessage = null
@@ -235,7 +238,7 @@ private fun DesktopAppState.launchDesktopBackup(password: CharArray, restoring: 
             // Keep all mutation guards engaged until startup recovers the journal, but
             // release the window shutdown guard so the application can be restarted.
             desktopBackupRestoring = desktopBackupRecoveryRequired
-            if (restoring) ui.backupRestoration.set(false)
+            restorationGuard?.set(false)
         }
     }
 }

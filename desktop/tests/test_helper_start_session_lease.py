@@ -23,6 +23,14 @@ def relay():
 
 
 class HelperStartSessionLeaseTest(unittest.TestCase):
+    def setUp(self):
+        # The original session-mode dispatch cases run with an idle root
+        # journal; guarded admission has its own ownership regression suite.
+        for patcher in (mock.patch.object(helper, "lease_files", return_value=[]),
+                        mock.patch.object(helper, "lease_lock", return_value=contextlib.nullcontext())):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
     def test_route_cancelled_while_waiting_for_lock_does_not_start_preflight(self):
         cancelled = threading.Event()
 

@@ -132,7 +132,8 @@ def exercise(uid, launcher):
         policy.start_service(stack, client, user.pw_name, "stub", uid)
         result = subprocess.run(
             [*lab.netns(client), "/usr/sbin/runuser", "-u", user.pw_name, "--", "/usr/bin/env",
-             "HOME=" + user.pw_dir, "OZERO_INSTALLED_IPV6_BLOCK_LAB=1", "/usr/bin/xvfb-run", "-a",
+             "HOME=" + user.pw_dir, *policy.coverage_java_environment(user, "ipv6-block"),
+             "OZERO_INSTALLED_IPV6_BLOCK_LAB=1", "/usr/bin/xvfb-run", "-a",
              launcher, "--linux-installed-vpn-smoke"],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300,
         )
@@ -179,7 +180,8 @@ def main():
              'int(sys.argv[2]),sys.argv[3],list(map(int,sys.argv[4:])))',
              str(Path(__file__).resolve()), str(args.owner_uid), args.launcher, *map(str, descriptors)],
             check=True, pass_fds=descriptors, timeout=350,
-            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8", "HOME": "/"},
+            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8", "HOME": "/",
+                 **policy.coverage_child_environment()},
         )
 
 

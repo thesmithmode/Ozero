@@ -1803,7 +1803,10 @@ def recover_orphaned_broker_manifests():
         pid = manifest["pid"]
         if proc_start_ticks(pid) == manifest["startTicks"]:
             continue
-        for lease_id in reversed(manifest["leaseIds"]):
+        def guard_last(lease_id):
+            state = read_state(lease_id)
+            return state is not None and state["mode"] == "startup-guard"
+        for lease_id in sorted(reversed(manifest["leaseIds"]), key=guard_last):
             stop_owned_lease(lease_id, manifest["uid"])
         with contextlib.suppress(FileNotFoundError):
             os.unlink(broker_manifest_path(pid))
@@ -2234,7 +2237,7 @@ def validate_route_state(value, lease_id):
     guard_bridge_returns = value.get("bridgeReturnGuards", False)
     if "bridgeReturnGuards" in value and guard_bridge_returns is not True:
         raise HelperError("The route lease Bridge guard journal is invalid")
-    allowed_fields = set(value) - {"bridgeReturnGuards", "bridgeHostState", "bridgeProbeLookups", "dnsResolvedGuard"}
+    allowed_fields = set(value) - {"bridgeReturnGuards", "bridgeHostState", "bridgeProbeLookups", "dnsResolvedGuard", "startupGuardUuid"}
     if allowed_fields not in (old_fields, fields, handoff_fields, backend_fields, backend_fields | {"handoffConnections"}):
         raise HelperError("The route lease state is invalid")
     tunnel_uuid = value.get("tunnelUuid", value.get("hevUuid"))
@@ -2290,6 +2293,12 @@ def validate_route_state(value, lease_id):
         **({"bridgeHostState": bridge_host} if bridge_host is not None else {}),
         **({"bridgeProbeLookups": bridge_probes} if bridge_probes is not None else {}),
     }
+    if "startupGuardUuid" in value:
+        guard_uuid = validate_uuid(value["startupGuardUuid"])
+        if (guard_uuid in (lease_id, tunnel_uuid) or plan["bridgeRouteTables"] or
+                (plan["externalTunnel"] and plan["interfaceName"] != POLICY_TUN_INTERFACE)):
+            raise HelperError("The route startup guard identity is invalid")
+        result["startupGuardUuid"] = guard_uuid
     if has_dns_backend or not has_applied_dns:
         result["dnsBackend"] = dns_backend
     resolved_guard = validate_resolved_guard_journal(value, dns_backend, has_applied_dns)
@@ -2784,6 +2793,8 @@ def validate_state(value, lease_id):
         type(value.get("linkIndex")) is not int or not 0 < value["linkIndex"] <= 2147483647
     ):
         raise HelperError("The resolver guard link identity is invalid")
+    if value.get("mode") == "startup-guard":
+        return validate_startup_guard_state(value, lease_id)
     if value.get("mode") == "routes":
         return validate_route_state(value, lease_id)
     if value.get("mode") == "fptn-tun":
@@ -4421,7 +4432,11 @@ def validate_route_network_state(
     on_handoff=None,
     owned_warp_relay=None,
     owned_classifier_auxiliary=(),
+    before_tunnel=False,
 ):
+    if before_tunnel and (interface_name is not None or allow_managed_vpn_handover or
+                          on_handoff is not None or owned_warp_relay is not None or owned_classifier_auxiliary):
+        raise HelperError("Startup route preflight must not claim an existing tunnel")
     if owned_classifier_auxiliary and interface_name != POLICY_TUN_INTERFACE:
         raise HelperError("The classifier auxiliary rules do not belong to this interface")
     ownership = {}
@@ -4429,7 +4444,7 @@ def validate_route_network_state(
         ownership["owned_warp_relay"] = owned_warp_relay
     if owned_classifier_auxiliary:
         ownership["owned_classifier_auxiliary"] = owned_classifier_auxiliary
-    if not os.path.exists("/sys/class/net/" + interface_name):
+    if not before_tunnel and not os.path.exists("/sys/class/net/" + interface_name):
         raise HelperError("The tunnel interface is unavailable")
 
     def report_conflict(table, device, owner):
@@ -5025,15 +5040,16 @@ def retained_policy_rule_changed(family, rule, priority):
     )
 
 
-def require_retained_guard_family(family, operations, relay, bridge_rules=(), allow_missing_tunnel_routes=False):
+def require_retained_guard_family(family, operations, relay, bridge_rules=(), allow_missing_tunnel_routes=False,
+                                  interface_name=POLICY_TUN_INTERFACE):
     family_arg = "-" + str(family)
     if allow_missing_tunnel_routes:
         missing = require_retained_route_table(
-            family, ROUTE_TABLE, operations, "tunnel_route", POLICY_TUN_INTERFACE,
+            family, ROUTE_TABLE, operations, "tunnel_route", interface_name,
             allow_missing_tunnel_routes=True,
         )
     else:
-        missing = require_retained_route_table(family, ROUTE_TABLE, operations, "tunnel_route", POLICY_TUN_INTERFACE)
+        missing = require_retained_route_table(family, ROUTE_TABLE, operations, "tunnel_route", interface_name)
     # Numeric lookup tables avoid dependence on arbitrary local rt_tables aliases.
     rules = query_ip_json(["-N", family_arg, "rule", "show"])
     if not isinstance(rules, list):
@@ -6364,7 +6380,7 @@ def remove_route_operation(operation, plan, dns_backend=None, link_index=None, o
     run_ip(arguments, allow_missing=True)
 
 
-def start_routes(lease_id, uid, plan, cancel_event=None):
+def start_routes(lease_id, uid, plan, cancel_event=None, startup_guard_id=None):
     def check_cancelled(include_global=True):
         if (include_global and STOP_REQUESTED) or (cancel_event is not None and cancel_event.is_set()):
             raise HelperError("Route setup was interrupted")
@@ -6373,6 +6389,10 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A route lease with this ID already exists")
     ensure_no_route_lease()
+    if startup_guard_id is not None:
+        if plan["bridgeRouteTables"] or (plan["externalTunnel"] and plan["interfaceName"] != POLICY_TUN_INTERFACE):
+            raise HelperError("Startup protection requires a separately scoped native target")
+        require_startup_guard_blocked(startup_guard_id, uid)
     if plan["externalTunnel"] and plan["interfaceName"] == "ozero-fptn":
         tunnel_state = find_active_fptn_tun_lease(uid, plan["interfaceName"])
     elif plan["externalTunnel"] and plan["interfaceName"] == POLICY_TUN_INTERFACE:
@@ -6382,6 +6402,8 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
         tunnel_state = find_active_urnetwork_tun_lease(uid, plan["interfaceName"])
     else:
         tunnel_state = find_active_hev_lease(uid, plan["interfaceName"])
+    if startup_guard_id is not None and plan["externalTunnel"] and policy_parent_ids(tunnel_state):
+        raise HelperError("Startup protection requires a separately scoped native target")
     validate_policy_group_route_plan(tunnel_state, plan)
     ensure_tun_interface(plan["interfaceName"], plan)
     state = {
@@ -6395,6 +6417,7 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
         "applied": [],
         "dnsBackend": None,
         "handoffConnections": [],
+        **({"startupGuardUuid": startup_guard_id} if startup_guard_id is not None else {}),
     }
     guard_bridge_returns = bool(plan["bridgeRouteTables"])
     if guard_bridge_returns:
@@ -6465,6 +6488,12 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
         check_cancelled()
         state["phase"] = "active"
         write_state(state)
+        if startup_guard_id is not None:
+            # Marked standalone ByeDPI starts its root-protected listener
+            # after routes. Until the actual classifier has attached, retain
+            # the independent packet gate even though the route lease is active.
+            if not plan["externalTunnel"] or tunnel_state.get("classifierUuid") is not None:
+                handoff_startup_guard(state)
     except HelperError as failure:
         try:
             prepare_start_handoff_rollback(state, cancel_event)
@@ -6681,6 +6710,8 @@ def start_singbox_tun(lease_id, uid, gid, request):
 
 
 def rollback_routes(state):
+    if state.get("startupGuardUuid") is not None:
+        rearm_startup_guard(state)
     preserve_on_conflict = state.get("preserveOnConflict", state.get("phase") != "active")
     state["preserveOnConflict"] = preserve_on_conflict
     state["phase"] = "stopping"
@@ -8484,6 +8515,9 @@ def stop_lease(lease_id, uid, started_process=None, started_mode=None, start_tic
     ):
         terminate_started_child(started_process, start_ticks)
         raise HelperError("The route lease identity changed during cleanup")
+    if state["mode"] == "startup-guard":
+        stop_startup_guard(state)
+        return
     if state["mode"] == "routes":
         rollback_routes(state)
         cleanup_failed_hev_for_route(state, uid)
@@ -10177,9 +10211,10 @@ def classify_helper_failure(message):
 
 
 class _PendingBrokerStart:
-    def __init__(self, request_id, lease_id):
+    def __init__(self, request_id, lease_id, mode=None):
         self.request_id = request_id
         self.lease_id = lease_id
+        self.mode = mode
         self.cancel_event = threading.Event()
         self.stop_request_ids = []
         self.yield_to_other_vpn = False
@@ -10603,7 +10638,8 @@ class SessionBroker:
                 self._emit_diagnostic("start", failure, request_id, payload.get("mode"))
                 cleanup_failed = True
                 if lease is None:
-                    lease = SessionBrokerLease({}, lambda: self.stop_handler(lease_id, self.uid, None))
+                    result = {"mode": "startup-guard"} if payload.get("mode") == "startup-guard" else {}
+                    lease = SessionBrokerLease(result, lambda: self.stop_handler(lease_id, self.uid, None))
 
             # Serialize the state transition and its replies with stop/exit frames,
             # without holding the state lock while the peer reads the pipe.
@@ -10792,7 +10828,24 @@ class SessionBroker:
         rejected = False
         with self._lock:
             restart_lease = self._leases.get(lease_id) if restart else None
+            guard_id = payload.get("startupGuardId") if payload.get("mode") == "routes" else None
+            guard_lease = self._leases.get(guard_id) if guard_id is not None else None
+            guard_rejected = guard_id is not None and (
+                guard_lease is None or guard_lease.result.get("mode") != "startup-guard"
+                or guard_id in self._stopping or guard_id in self._pending
+            )
+            guard_live = any(lease.result.get("mode") == "startup-guard" for lease in self._leases.values())
+            gate_transition = (
+                # A guarded route must not race a claimed-but-not-ready
+                # classifier or a candidate whose Stop is still changing routes.
+                (guard_live and bool(self._pending or self._stopping or self._quiescing)) or
+                any(pending.mode == "startup-guard" for pending in self._pending.values())
+                or any(lease.result.get("mode") == "startup-guard" and active_id in self._stopping
+                       for active_id, lease in self._leases.items())
+                or (payload.get("mode") == "startup-guard" and bool(self._leases or self._pending or self._stopping))
+            )
             if (
+                guard_rejected or gate_transition or
                 self._closing or lease_id in self._pending or lease_id in self._stopping
                 or lease_id in self._quiescing
                 or restart and (restart_lease is None or not restart_lease.can_restart())
@@ -10800,7 +10853,7 @@ class SessionBroker:
             ):
                 rejected = True
             else:
-                pending = _PendingBrokerStart(request_id, lease_id)
+                pending = _PendingBrokerStart(request_id, lease_id, payload.get("mode"))
 
                 def begin_rollback():
                     with self._lock:
@@ -10839,7 +10892,15 @@ class SessionBroker:
         rejected = False
         with self._lock:
             pending = self._pending.get(lease_id)
-            if pending is not None:
+            guard = self._leases.get(lease_id)
+            guard_busy = guard is not None and guard.result.get("mode") == "startup-guard" and (
+                any(active_id != lease_id for active_id in self._leases)
+                or any(pending_id != lease_id for pending_id in self._pending)
+                or any(stopping_id != lease_id for stopping_id in self._stopping)
+            )
+            if guard_busy:
+                rejected = True
+            elif pending is not None:
                 if (yield_to_other_vpn and pending.finalizing) or len(pending.stop_request_ids) >= MAX_STOP_WAITERS_PER_START:
                     rejected = True
                 else:
@@ -10935,8 +10996,14 @@ class SessionBroker:
             # instead of running a second cleanup concurrently.
             return
         with self._lock:
-            leases = list(reversed(list(self._leases.items())))
+            leases = sorted(reversed(list(self._leases.items())),
+                            key=lambda item: item[1].result.get("mode") == "startup-guard")
         for lease_id, lease in leases:
+            # A failed candidate cleanup may have retained an in-memory
+            # resource not represented by a per-lease file. Preserve the
+            # independent startup guard and manifest for explicit recovery.
+            if lease.result.get("mode") == "startup-guard" and self._cleanup_failed:
+                continue
             try:
                 self.stop_handler(lease_id, self.uid, lease)
                 self._manifest_stopped(lease_id)
@@ -11006,11 +11073,368 @@ def cleanup_singbox_policy_tun(policy_lease_id, uid, classifier_lease_id=None):
     stop_owned_lease(policy_lease_id, uid)
 
 
+# An independent temporary packet guard covers the interval before a candidate
+# owns its route lease and the interval after a failed candidate is retired.
+# No bootstrap exception is implicit: only loopback is allowed until the exact
+# guarded route lease is active. Scoped engine bootstrap is a separate capability.
+STARTUP_GUARD_TABLE = "ozero_startup_guard"
+
+
+def validate_startup_guard_state(value, lease_id):
+    fields = {"version", "uuid", "uid", "mode", "phase", "guardStatus", "fingerprint", "routeUuid",
+              "brokerPid", "brokerStartTicks", "readyClassifier"}
+    if (
+        not isinstance(value, dict) or set(value) != fields
+        or type(value["version"]) is not int or value["version"] != STATE_VERSION
+        or value["uuid"] != lease_id or value["mode"] != "startup-guard"
+        or type(value["uid"]) is not int or value["uid"] <= 0
+        or type(value["brokerPid"]) is not int or value["brokerPid"] <= 1
+        or type(value["brokerStartTicks"]) is not int or value["brokerStartTicks"] < 0
+        or not isinstance(value["phase"], str)
+        or value["phase"] not in {"starting", "active", "stopping"}
+    ):
+        raise HelperError("The startup guard journal is invalid")
+    status = value["guardStatus"]
+    if not isinstance(status, str) or status not in {"creating", "blocked", "handoff", "handed-off", "rearming"}:
+        raise HelperError("The startup guard transition is invalid")
+    fingerprint, route_id = value["fingerprint"], value["routeUuid"]
+    if status in {"blocked", "handoff"}:
+        if not isinstance(fingerprint, str) or re.fullmatch(r"[0-9a-f]{64}", fingerprint) is None:
+            raise HelperError("The startup guard fingerprint is invalid")
+    elif fingerprint is not None:
+        raise HelperError("The startup guard fingerprint transition is invalid")
+    if status in {"handoff", "handed-off", "rearming"}:
+        if validate_uuid(route_id) == validate_uuid(lease_id):
+            raise HelperError("The startup guard route identity is invalid")
+    elif route_id is not None:
+        raise HelperError("The startup guard route transition is invalid")
+    ready = value["readyClassifier"]
+    if ready is not None:
+        if (status == "creating" or not isinstance(ready, dict)
+                or set(ready) != {"uuid", "tunnelUuid", "pid", "startTicks", "gid"}
+                or validate_uuid(ready["uuid"]) == validate_uuid(ready["tunnelUuid"])
+                or value["uuid"] in {ready["uuid"], ready["tunnelUuid"]}
+                or type(ready["pid"]) is not int or ready["pid"] <= 1
+                or type(ready["gid"]) is not int or not 0 <= ready["gid"] <= 0xFFFFFFFF
+                or type(ready["startTicks"]) is not int or ready["startTicks"] < 0):
+            raise HelperError("The startup classifier readiness identity is invalid")
+    if value["phase"] == "starting" and status != "creating":
+        raise HelperError("The startup guard phase is invalid")
+    if value["phase"] == "active" and status == "creating":
+        raise HelperError("The startup guard phase is invalid")
+    return dict(value)
+
+
+def startup_guard_ruleset(owner):
+    marker = "owner_" + validate_uuid(owner).replace("-", "")
+    table = STARTUP_GUARD_TABLE
+    return "\n".join([
+        f"create table inet {table}",
+        f"add chain inet {table} {marker}",
+        f"add chain inet {table} output {{ type filter hook output priority 100; policy drop; }}",
+        f"add chain inet {table} forward {{ type filter hook forward priority 100; policy drop; }}",
+        f"add chain inet {table} final_egress {{ type filter hook postrouting priority 300; policy drop; }}",
+        f'add rule inet {table} output meta oifname "lo" accept',
+        f'add rule inet {table} final_egress meta oifname "lo" accept',
+    ]) + "\n"
+
+
+def startup_guard_snapshot(owner):
+    marker = "owner_" + validate_uuid(owner).replace("-", "")
+    table = STARTUP_GUARD_TABLE
+    result = run_nft(["-j", "list", "table", "inet", table], stage="The startup guard could not be inspected")
+    if result.returncode != 0:
+        if not result.stdout.strip() and result.returncode == 1 and "No such file or directory" in nft_failure_detail(result):
+            return None
+        raise HelperError("The startup guard could not be inspected")
+    try:
+        objects = json.loads(result.stdout)["nftables"]
+        if not isinstance(objects, list) or any(not isinstance(entry, dict) or len(entry) != 1 for entry in objects):
+            raise ValueError("Unexpected startup guard JSON")
+        entries = [entry for entry in objects if "metainfo" not in entry]
+        if len(entries) != 7:
+            raise ValueError("Unexpected startup guard objects")
+        tables = [entry["table"] for entry in entries if set(entry) == {"table"}]
+        chains = [entry["chain"] for entry in entries if set(entry) == {"chain"}]
+        rules = [entry["rule"] for entry in entries if set(entry) == {"rule"}]
+        if len(tables) != 1 or len(chains) != 4 or len(rules) != 2:
+            raise ValueError("Unexpected startup guard shape")
+        if any(type(row.get("handle")) is not int or row["handle"] <= 0 for row in tables + chains + rules):
+            raise ValueError("Missing startup guard handles")
+        expected_table = {"family": "inet", "name": table}
+        if {k: v for k, v in tables[0].items() if k != "handle"} != expected_table:
+            raise ValueError("Unexpected startup guard table")
+        expected_chains = {
+            marker: {},
+            "output": {"type": "filter", "hook": "output", "prio": 100, "policy": "drop"},
+            "forward": {"type": "filter", "hook": "forward", "prio": 100, "policy": "drop"},
+            "final_egress": {"type": "filter", "hook": "postrouting", "prio": 300, "policy": "drop"},
+        }
+        for chain in chains:
+            expected = expected_chains.pop(chain["name"])
+            identity = {"family": "inet", "table": table, "name": chain["name"], **expected}
+            if {k: v for k, v in chain.items() if k != "handle"} != identity:
+                raise ValueError("Unexpected startup guard chain")
+        expected_rules = {"output", "final_egress"}
+        loopback = [{"match": {"op": "==", "left": {"meta": {"key": "oifname"}}, "right": "lo"}}, {"accept": None}]
+        for rule in rules:
+            expected_rules.remove(rule["chain"])
+            identity = {"family": "inet", "table": table, "chain": rule["chain"], "expr": loopback}
+            if {k: v for k, v in rule.items() if k != "handle"} != identity:
+                raise ValueError("Unexpected startup guard permission")
+        if expected_chains or expected_rules:
+            raise ValueError("Incomplete startup guard")
+        return tables[0]["handle"], hashlib.sha256(serialize_json(entries)).hexdigest()
+    except (AttributeError, KeyError, TypeError, ValueError):
+        raise HelperError("The startup guard ownership or rules changed") from None
+
+
+def install_startup_guard_table(state):
+    if startup_guard_snapshot(state["uuid"]) is not None:
+        raise HelperError("A startup guard already exists")
+    result = run_nft(["-f", "-"], input_text=startup_guard_ruleset(state["uuid"]),
+                     stage="The startup guard could not be installed")
+    if result.returncode != 0:
+        raise HelperError("The startup guard could not be installed")
+    snapshot = startup_guard_snapshot(state["uuid"])
+    if snapshot is None:
+        raise HelperError("The startup guard could not be verified")
+    return snapshot[1]
+
+
+def remove_startup_guard_table(state, allow_absent=False):
+    snapshot = startup_guard_snapshot(state["uuid"])
+    if snapshot is None:
+        if allow_absent:
+            return
+        raise HelperError("The startup guard disappeared unexpectedly")
+    handle, fingerprint = snapshot
+    if state["fingerprint"] is not None and fingerprint != state["fingerprint"]:
+        raise HelperError("The startup guard fingerprint changed")
+    # An interrupted first create/rearm may have no saved digest. The snapshot
+    # still proved the complete, fixed deny-only rules and exact owner marker.
+    result = run_nft(["delete", "table", "inet", "handle", str(handle)],
+                     stage="The startup guard could not be removed")
+    if result.returncode != 0 or startup_guard_snapshot(state["uuid"]) is not None:
+        raise HelperError("The startup guard could not be removed")
+
+
+def start_startup_guard(lease_id, uid):
+    validate_installed_executable(NFT_PATH)
+    if os.path.lexists(state_path(lease_id)):
+        raise HelperError("A startup guard lease with this ID already exists")
+    if lease_files():
+        raise HelperError("Another network session is already active before startup protection")
+    broker_pid = os.getpid()
+    broker_ticks = proc_start_ticks(broker_pid)
+    if broker_ticks is None:
+        raise HelperError("The startup guard broker identity is unavailable")
+    # Each real broker tracks its pending lease before starting the worker.
+    # Under the lease lock this also excludes an in-flight native start that
+    # checked the absence of a guard before allocating its root journal.
+    manifests = read_broker_manifests()
+    own = [manifest for manifest in manifests if manifest["pid"] == broker_pid
+           and manifest["uid"] == uid and manifest["startTicks"] == broker_ticks]
+    if len(own) != 1 or own[0]["leaseIds"] != [lease_id] or any(
+        manifest["leaseIds"] for manifest in manifests if manifest is not own[0]
+    ):
+        raise HelperError("Startup protection requires an idle exact broker session")
+    # Refuse a foreign VPN or unresolved earlier policy before the table can
+    # disrupt its traffic. Handover itself is a separate explicitly consented
+    # operation; the first guarded candidate cannot silently perform it here.
+    validate_route_network_state(None, before_tunnel=True)
+    # Do not claim forwarding protection on a host with pre-existing nft flow
+    # offload, which may bypass the ordinary FORWARD/POSTROUTING hooks.
+    ruleset = run_nft(["-j", "list", "ruleset"], stage="The startup guard preflight failed")
+    try:
+        entries = json.loads(ruleset.stdout)["nftables"]
+        if ruleset.returncode != 0 or not isinstance(entries, list) or any("flowtable" in row for row in entries):
+            raise ValueError("unsupported offload")
+    except (TypeError, ValueError, KeyError):
+        raise HelperError("The startup guard cannot protect the current network rules") from None
+    state = {"version": STATE_VERSION, "uuid": lease_id, "uid": uid, "mode": "startup-guard",
+             "phase": "starting", "guardStatus": "creating", "fingerprint": None, "routeUuid": None,
+             "brokerPid": broker_pid, "brokerStartTicks": broker_ticks, "readyClassifier": None}
+    if startup_guard_snapshot(lease_id) is not None:
+        raise HelperError("A startup guard already exists")
+    write_state(state, create=True)
+    state["fingerprint"] = install_startup_guard_table(state)
+    state["guardStatus"] = "blocked"
+    state["phase"] = "active"
+    write_state(state)
+
+
+def startup_guard_for_broker(uid, mode, guard_id=None, request=None):
+    guards = [state for lease_id in lease_files() if (state := read_state(lease_id)) is not None
+              and state["mode"] == "startup-guard"]
+    if not guards:
+        if guard_id is not None:
+            raise HelperError("The startup guard lease is unavailable")
+        return
+    if len(guards) != 1:
+        raise HelperError("More than one startup guard is active")
+    state = guards[0]
+    if (state["uid"] != uid or state["brokerPid"] != os.getpid()
+            or proc_start_ticks(os.getpid()) != state["brokerStartTicks"] or state["phase"] != "active"):
+        raise HelperError("The startup guard belongs to another broker session")
+    # Local-proxy classifiers need no pre-handoff external transport. A
+    # native Bridge parent or a provider helper still needs its own audited
+    # bootstrap scope; do not make a generic mark or caller UID exception.
+    safe_classifier = request is not None and (
+        (mode == "singbox-tun" and request.get("parentLeaseId") is None and not request.get("parentLeaseIds"))
+        or (mode == "singbox-run" and request.get("bridgeInterface") is None)
+    )
+    if mode not in {"hev", "byedpi", "routes"} and not safe_classifier:
+        raise HelperError("This candidate requires separately scoped startup transport")
+    if state["guardStatus"] != "blocked" or (mode == "routes" and guard_id != state["uuid"]):
+        raise HelperError("The candidate does not own the blocked startup guard")
+    require_startup_guard_blocked(state["uuid"], uid)
+    return state["uuid"]
+
+
+def owned_startup_guard(guard_id, uid):
+    state = read_state(guard_id)
+    if state is None or state["uid"] != uid or state["mode"] != "startup-guard" or state["phase"] != "active":
+        raise HelperError("The startup guard lease is unavailable")
+    return state
+
+
+def require_startup_guard_blocked(guard_id, uid):
+    state = owned_startup_guard(guard_id, uid)
+    snapshot = startup_guard_snapshot(guard_id)
+    if state["guardStatus"] != "blocked" or snapshot is None or snapshot[1] != state["fingerprint"]:
+        raise HelperError("The startup packet guard is no longer intact")
+
+
+def update_startup_classifier_ready(guard_id, uid, ready):
+    state = owned_startup_guard(guard_id, uid)
+    require_startup_guard_blocked(guard_id, uid)
+    if state["readyClassifier"] != ready:
+        state["readyClassifier"] = ready
+        write_state(state)
+
+
+def require_startup_classifier_ready(route_state, parent):
+    guard = owned_startup_guard(route_state["startupGuardUuid"], route_state["uid"])
+    ready = guard["readyClassifier"]
+    if (ready is None or ready["uuid"] != parent.get("classifierUuid") or ready["tunnelUuid"] != parent["uuid"]
+            or proc_start_ticks(ready["pid"]) != ready["startTicks"]
+            or not verify_tunnel_process_privileges(ready["pid"], ready["startTicks"], route_state["uid"],
+                                                   ready["gid"], SINGBOX_PATH, "sing-box")):
+        raise HelperError("Startup handoff requires the actual ready classifier generation")
+
+
+def require_startup_route_guard(route_state):
+    plan = route_state["plan"]
+    if (
+        route_state["phase"] != "active" or plan["bridgeRouteTables"]
+        or route_state["applied"] != planned_route_operations(plan)
+        or not tunnel_link_matches(plan["interfaceName"], route_state.get("linkIndex"))
+    ):
+        raise HelperError("Startup handoff requires the complete original route guard")
+    auxiliary_rules = []
+    if plan["externalTunnel"]:
+        if plan["interfaceName"] != POLICY_TUN_INTERFACE:
+            raise HelperError("Startup handoff does not support this external tunnel")
+        parent = find_active_singbox_tun_lease(route_state["uid"], plan["interfaceName"])
+        if policy_parent_ids(parent) or parent.get("classifierUuid") is None:
+            raise HelperError("Startup handoff must use its own local-proxy classifier")
+        ensure_singbox_tun_interface(parent, plan)
+        require_startup_classifier_ready(route_state, parent)
+        auxiliary_rules, commands = prepare_classifier_auxiliary_cleanup(parent)
+        if "classifierAuxiliary" in parent and (len(auxiliary_rules) != 1 or len(commands) != 2):
+            raise HelperError("Startup handoff requires the complete classifier auxiliary guard")
+    else:
+        parent = find_active_hev_lease(route_state["uid"], plan["interfaceName"])
+        ensure_tun_interface(plan["interfaceName"], plan)
+    if parent["uuid"] != route_state["tunnelUuid"]:
+        raise HelperError("The startup route parent changed")
+    for family in FAMILIES:
+        options = {"bridge_rules": auxiliary_rules} if family == 6 and auxiliary_rules else {}
+        require_retained_guard_family(family, route_state["applied"], None,
+                                      interface_name=plan["interfaceName"], **options)
+    require_retained_dns_guard(route_state)
+
+
+def handoff_startup_guard(route_state):
+    guard_id = route_state["startupGuardUuid"]
+    state = owned_startup_guard(guard_id, route_state["uid"])
+    require_startup_guard_blocked(guard_id, route_state["uid"])
+    require_startup_route_guard(route_state)
+    state["guardStatus"] = "handoff"
+    state["routeUuid"] = route_state["uuid"]
+    write_state(state)
+    remove_startup_guard_table(state)
+    state["guardStatus"] = "handed-off"
+    state["fingerprint"] = None
+    write_state(state)
+
+
+def rearm_startup_guard(route_state):
+    guard_id = route_state.get("startupGuardUuid")
+    if guard_id is None:
+        return
+    state = owned_startup_guard(guard_id, route_state["uid"])
+    if state["guardStatus"] == "blocked":
+        require_startup_guard_blocked(guard_id, route_state["uid"])
+        return
+    if state["routeUuid"] != route_state["uuid"] or state["guardStatus"] not in {"handoff", "handed-off", "rearming"}:
+        raise HelperError("The route does not own this startup guard handoff")
+    snapshot = startup_guard_snapshot(guard_id)
+    if state["guardStatus"] == "handoff" and snapshot is not None and snapshot[1] != state["fingerprint"]:
+        raise HelperError("The startup guard fingerprint changed")
+    if state["guardStatus"] == "handed-off" and snapshot is not None:
+        raise HelperError("A startup guard appeared during route ownership")
+    if snapshot is None:
+        state["guardStatus"] = "rearming"
+        state["fingerprint"] = None
+        write_state(state)
+        fingerprint = install_startup_guard_table(state)
+    else:
+        fingerprint = snapshot[1]
+    state["guardStatus"] = "blocked"
+    state["routeUuid"] = None
+    state["fingerprint"] = fingerprint
+    state["readyClassifier"] = None
+    write_state(state)
+
+
+def stop_startup_guard(state):
+    # A second authorized broker of the same UID cannot remove a live
+    # owner's guard during the interval before its next candidate journals.
+    if (proc_start_ticks(state["brokerPid"]) == state["brokerStartTicks"]
+            and state["brokerPid"] != os.getpid()):
+        raise HelperError("The startup guard belongs to another live broker session")
+    # Generic Stop must never drop protection while a candidate or its
+    # failed-cleanup root lease still exists. EOF/orphan cleanup retires
+    # all other exact leases before this one.
+    for existing_id in lease_files():
+        if existing_id == state["uuid"]:
+            continue
+        existing = read_state(existing_id)
+        if existing is not None and existing["uid"] == state["uid"]:
+            raise HelperError("The startup guard cannot stop before its candidate leases")
+    if state["guardStatus"] in {"handoff", "handed-off", "rearming"}:
+        raise HelperError("The startup guard handoff must be retired before Stop")
+    state["phase"] = "stopping"
+    write_state(state)
+    remove_startup_guard_table(state, allow_absent=True)
+    remove_state(state["uuid"])
+
+
 def validate_session_start_payload(value, uid):
     if not isinstance(value, dict):
         raise HelperError("Start payload must be an object")
     mode = value.get("mode")
+    if mode == "startup-guard":
+        if set(value) != {"version", "mode"} or type(value["version"]) is not int or value["version"] != PLAN_VERSION:
+            raise HelperError("Startup guard request is invalid")
+        return dict(value)
     if mode == "routes":
+        if "startupGuardId" in value:
+            guard_id = validate_uuid(value["startupGuardId"])
+            plan = validate_routes_request({key: item for key, item in value.items() if key != "startupGuardId"})
+            return {**plan, "startupGuardId": guard_id}
         return validate_routes_request(value)
     if mode == "warp":
         return validate_warp_request(value)
@@ -11732,11 +12156,32 @@ def claim_singbox_classifier(policy_tun_state, lease_id):
     return claimed
 
 
-def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
+def startup_bound_policy_route(policy_tun_state, uid, guard_id):
+    if policy_parent_ids(policy_tun_state):
+        raise HelperError("A native Bridge cannot use an unscoped startup guard")
+    route_leases = [state for item in lease_files() if (state := read_state(item)) is not None
+                    and state["mode"] == "routes"]
+    if not route_leases:
+        return None
+    if len(route_leases) != 1:
+        raise HelperError("Startup handoff requires exactly one owned policy route")
+    state = route_leases[0]
+    if (state["uid"] != uid or state["phase"] != "active" or state.get("tunnelUuid") != policy_tun_state["uuid"]
+            or state.get("startupGuardUuid") != guard_id):
+        raise HelperError("The classifier does not own this startup route")
+    return state
+
+
+def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event, startup_guard_id=None):
     validate_installation(require_singbox=True)
     expected_addresses = json.loads(request["config"])["inbounds"][0]["address"]
     with lease_lock():
         policy_tun_state = validate_singbox_run_leases(uid, request["bridgeInterface"], expected_addresses)
+        deferred_startup_route = None
+        if startup_guard_id is not None:
+            require_startup_guard_blocked(startup_guard_id, uid)
+            deferred_startup_route = startup_bound_policy_route(policy_tun_state, uid, startup_guard_id)
+            update_startup_classifier_ready(startup_guard_id, uid, None)
         if "numericSocksPort" in request:
             byedpi_id = policy_tun_state.get("byeDpiUuid")
             if byedpi_id is None or verify_policy_bydpi_lease(byedpi_id, uid)["listenPort"] != request["numericSocksPort"]:
@@ -11764,6 +12209,24 @@ def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
                 if detail:
                     failure_message += ": " + detail
             raise HelperError(failure_message)
+        if startup_guard_id is not None:
+            with lease_lock():
+                if (cancel_event.is_set() or STOP_REQUESTED or process.poll() is not None
+                        or proc_start_ticks(process.pid) != start_ticks):
+                    raise HelperError("The startup classifier handoff was cancelled")
+                current_policy = validate_singbox_run_leases(uid, None, expected_addresses)
+                current_route = startup_bound_policy_route(current_policy, uid, startup_guard_id)
+                expected_route = deferred_startup_route["uuid"] if deferred_startup_route is not None else None
+                actual_route = current_route["uuid"] if current_route is not None else None
+                if (current_policy.get("classifierUuid") != lease_id or current_policy["uuid"] != policy_tun_state["uuid"]
+                        or actual_route != expected_route):
+                    raise HelperError("The startup classifier or route owner changed")
+                update_startup_classifier_ready(startup_guard_id, uid, {
+                    "uuid": lease_id, "tunnelUuid": current_policy["uuid"],
+                    "pid": process.pid, "startTicks": start_ticks, "gid": gid,
+                })
+                if current_route is not None:
+                    handoff_startup_guard(current_route)
     except BaseException as start_failure:
         process_stopped = process.poll() is not None
         try:
@@ -11865,9 +12328,23 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
     if cancel_event.is_set() or STOP_REQUESTED:
         raise HelperError("Start cancelled")
     cleanup = lambda: stop_owned_lease(lease_id, uid)
+    startup_guard_id = None
+    if mode != "startup-guard":
+        with lease_lock():
+            if cancel_event.is_set() or STOP_REQUESTED:
+                raise HelperError("Start was interrupted while waiting for the route lease lock")
+            startup_guard_id = startup_guard_for_broker(uid, mode, request.get("startupGuardId"), request)
+    if mode == "startup-guard":
+        with lease_lock():
+            start_startup_guard(lease_id, uid)
+        return SessionBrokerLease({"mode": "startup-guard"}, cleanup)
     if mode == "routes":
         with lease_lock():
-            start_routes(lease_id, uid, request, cancel_event)
+            if "startupGuardId" in request:
+                plan = {key: value for key, value in request.items() if key != "startupGuardId"}
+                start_routes(lease_id, uid, plan, cancel_event, startup_guard_id=request["startupGuardId"])
+            else:
+                start_routes(lease_id, uid, request, cancel_event)
         return SessionBrokerLease({}, cleanup)
     if mode == "fptn-tun":
         with lease_lock():
@@ -11882,6 +12359,9 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
             start_singbox_tun(lease_id, uid, gid, request)
         return SessionBrokerLease({}, cleanup)
     if mode == "singbox-run":
+        if startup_guard_id is not None:
+            return start_singbox_run_lease(lease_id, uid, gid, request, cancel_event,
+                                           startup_guard_id=startup_guard_id)
         return start_singbox_run_lease(lease_id, uid, gid, request, cancel_event)
     if mode == "tgwss-underlay":
         relay = TgwssRelaySession(request["socketMark"])

@@ -145,9 +145,10 @@ def classify_helper_failure(message):
 
 
 class _PendingBrokerStart:
-    def __init__(self, request_id, lease_id):
+    def __init__(self, request_id, lease_id, mode=None):
         self.request_id = request_id
         self.lease_id = lease_id
+        self.mode = mode
         self.cancel_event = threading.Event()
         self.stop_request_ids = []
         self.yield_to_other_vpn = False

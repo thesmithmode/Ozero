@@ -4,6 +4,8 @@ import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.util.Base64
+import java.util.Locale
 import java.util.UUID
 import org.json.JSONObject
 import ru.ozero.corebackup.AppBackupData
@@ -119,7 +121,8 @@ internal object AndroidConnectionBackup {
         val warp = slots?.takeIf { it.length() > 0 }?.let { slots ->
             require(slots.length() <= 50)
             val rows = (0 until slots.length()).map { BackupWarpSerializer.fromJson(slots.getJSONObject(it)) }
-            require(rows.count { it.isActive } <= 1 && rows.map { it.id }.distinct().size == rows.size)
+            require(rows.count { it.isActive } <= 1)
+            require(rows.map { it.id.lowercase(Locale.ROOT) }.distinct().size == rows.size)
             rows.sortedByDescending { it.isActive }.map(::restoreWarpSlot)
         }
         val fptn = settings.optionalText("fptnToken")?.also {
@@ -178,9 +181,13 @@ internal object AndroidConnectionBackup {
     }
 
     private fun restoreWarpSlot(slot: BackupWarpSlot): DesktopWarpProfileSlot {
-        require(UUID.fromString(slot.id).toString() == slot.id.lowercase(java.util.Locale.ROOT))
+        val canonicalId = UUID.fromString(slot.id).toString()
+        require(canonicalId == slot.id.lowercase(Locale.ROOT))
         require(isSafeDesktopWarpProfileName(slot.name))
         val config = slot.toConnectionWarpConfig()
+        require(validWireGuardKey(config.privateKey) && validWireGuardKey(config.peerPublicKey)) {
+            "Invalid Android WARP key material"
+        }
         val tokens = listOf(
             config.privateKey, config.peerPublicKey, config.peerEndpoint,
             config.interfaceAddressV4, config.interfaceAddressV6,
@@ -189,7 +196,22 @@ internal object AndroidConnectionBackup {
         require(tokens.none { text -> text.any(Char::isISOControl) || '#' in text }) { "Invalid Android WARP field" }
         val profile = (DesktopWarpProfile.parse(WarpIniBuilder.build(config)) as? DesktopWarpProfileResult.Parsed)
             ?.profile ?: throw IllegalArgumentException("Invalid Android WARP profile")
-        return DesktopWarpProfileSlot(slot.id, slot.name, profile)
+        return DesktopWarpProfileSlot(canonicalId, slot.name, profile)
+    }
+
+    private fun validWireGuardKey(value: String): Boolean {
+        // A native WireGuard key is exactly 32 bytes in padded standard Base64.
+        if (value.length != 44 || !value.endsWith("=")) return false
+        val decoded = try {
+            Base64.getDecoder().decode(value)
+        } catch (_: IllegalArgumentException) {
+            return false
+        }
+        return try {
+            decoded.size == 32
+        } finally {
+            decoded.fill(0)
+        }
     }
 
     private fun JSONObject.optionalText(key: String): String? =

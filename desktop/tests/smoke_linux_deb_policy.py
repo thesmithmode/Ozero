@@ -55,6 +55,15 @@ POLICY_DOMAIN_IPS = {
 }
 POLICY_IP_DOMAINS = {address: name.decode("ascii") for name, address in POLICY_DOMAIN_IPS.items()}
 RUN = ("/usr/bin/python3", "-I", "-B")
+installed_coverage = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("installed_linux_coverage.py"))))
+
+
+def coverage_child_environment():
+    return installed_coverage.coverage_child_environment()
+
+
+def coverage_java_environment(user, scenario, base_options=""):
+    return installed_coverage.java_environment(user.pw_uid, scenario, base_options)
 
 
 def read_exact(stream, size):
@@ -474,7 +483,7 @@ def wait_ipv6_ready(client):
         time.sleep(0.1)
 
 
-def isolated_native_workspace_environment(user):
+def isolated_native_workspace_environment(user, scenario="policy-ordinary"):
     # The enclosing lab has a private /run mount and no external network. Do not remount host /tmp.
     java_temp = LAB / "java-noexec"
     cache_home = LAB / "native-cache"
@@ -498,7 +507,8 @@ def isolated_native_workspace_environment(user):
     finally:
         test_binary.unlink()
     print("OZERO_INSTALLED_JAVA_NOEXEC_CONFIRMED", flush=True)
-    return ["JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=" + str(java_temp), "XDG_CACHE_HOME=" + str(cache_home)]
+    return [*coverage_java_environment(user, scenario, "-Djava.io.tmpdir=" + str(java_temp)),
+            "XDG_CACHE_HOME=" + str(cache_home)]
 
 
 def verify_native_workspaces_retired():
@@ -513,7 +523,8 @@ def exercise(uid, launcher, groups=False, gfvpn=False):
     LAB.mkdir()
     namespace = lab.command(*lab.netns(client), "/usr/bin/readlink", "/proc/self/ns/net")
     (LAB / "client-netns").write_text(namespace)
-    runtime_environment = isolated_native_workspace_environment(user)
+    scenario = "policy-groups" if groups else "policy-gfvpn" if gfvpn else "policy-ordinary"
+    runtime_environment = isolated_native_workspace_environment(user, scenario)
     calls, state = install_private_resolver()
     helper = SimpleNamespace(**runpy.run_path(lab.deb.HELPER))
     require(helper.warp_dns_backend() == "resolved", "Isolated resolver fixture is not active")
@@ -617,7 +628,8 @@ def main():
                  'int(sys.argv[2]),sys.argv[3],list(map(int,sys.argv[5:])),sys.argv[4]=="1",sys.argv[4]=="2")',
                  str(Path(__file__).resolve()), str(args.owner_uid), args.launcher, str(mode), *map(str, descriptors)],
                 check=True, pass_fds=descriptors, timeout=350,
-                env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8", "HOME": "/"},
+                env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8", "HOME": "/",
+                     **coverage_child_environment()},
             )
 
 

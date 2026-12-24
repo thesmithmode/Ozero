@@ -130,6 +130,7 @@ class WarpEgressModeTest(unittest.TestCase):
             mock.patch.object(helper, "validate_installation"),
             mock.patch.object(helper, "validate_warp_runtime"),
             mock.patch.object(helper, "lease_lock", return_value=contextlib.nullcontext()),
+            mock.patch.object(helper, "lease_files", return_value=[]),
             mock.patch.object(
                 helper,
                 "start_warp_lease",

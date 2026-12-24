@@ -1113,6 +1113,7 @@ class SingboxRunLeaseTest(unittest.TestCase):
         launch_config = helper.bridge_config_with_owned_names(request["config"], route_state)
         with mock.patch.object(helper, "validate_installation", side_effect=lambda **kw: events.append(("install", kw))), \
                 mock.patch.object(helper, "lease_lock", side_effect=lambda: contextlib.nullcontext()), \
+                mock.patch.object(helper, "lease_files", return_value=[]), \
                 mock.patch.object(helper, "validate_singbox_run_leases",
                                   side_effect=lambda uid, iface, addresses: events.append(("leases", uid, iface, addresses)) or {"uuid": POLICY_ID}), \
                 mock.patch.object(helper, "find_policy_route_guard", return_value=route_state), \

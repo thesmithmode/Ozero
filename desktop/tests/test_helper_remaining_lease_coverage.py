@@ -58,6 +58,7 @@ class HelperStartRoutesCoverageTest(unittest.TestCase):
 
         with mock.patch.object(helper, "STOP_REQUESTED", False), \
                 mock.patch.object(helper, "lease_lock", return_value=contextlib.nullcontext()), \
+                mock.patch.object(helper, "lease_files", return_value=[]), \
                 mock.patch.object(helper.os.path, "lexists", return_value=False), \
                 mock.patch.object(helper, "ensure_no_route_lease"), \
                 mock.patch.object(helper, "find_active_hev_lease", return_value={"uuid": "tunnel"}), \

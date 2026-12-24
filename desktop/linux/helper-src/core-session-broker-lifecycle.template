@@ -118,7 +118,8 @@
                 self._emit_diagnostic("start", failure, request_id, payload.get("mode"))
                 cleanup_failed = True
                 if lease is None:
-                    lease = SessionBrokerLease({}, lambda: self.stop_handler(lease_id, self.uid, None))
+                    result = {"mode": "startup-guard"} if payload.get("mode") == "startup-guard" else {}
+                    lease = SessionBrokerLease(result, lambda: self.stop_handler(lease_id, self.uid, None))
 
             # Serialize the state transition and its replies with stop/exit frames,
             # without holding the state lock while the peer reads the pipe.
@@ -307,7 +308,24 @@
         rejected = False
         with self._lock:
             restart_lease = self._leases.get(lease_id) if restart else None
+            guard_id = payload.get("startupGuardId") if payload.get("mode") == "routes" else None
+            guard_lease = self._leases.get(guard_id) if guard_id is not None else None
+            guard_rejected = guard_id is not None and (
+                guard_lease is None or guard_lease.result.get("mode") != "startup-guard"
+                or guard_id in self._stopping or guard_id in self._pending
+            )
+            guard_live = any(lease.result.get("mode") == "startup-guard" for lease in self._leases.values())
+            gate_transition = (
+                # A guarded route must not race a claimed-but-not-ready
+                # classifier or a candidate whose Stop is still changing routes.
+                (guard_live and bool(self._pending or self._stopping or self._quiescing)) or
+                any(pending.mode == "startup-guard" for pending in self._pending.values())
+                or any(lease.result.get("mode") == "startup-guard" and active_id in self._stopping
+                       for active_id, lease in self._leases.items())
+                or (payload.get("mode") == "startup-guard" and bool(self._leases or self._pending or self._stopping))
+            )
             if (
+                guard_rejected or gate_transition or
                 self._closing or lease_id in self._pending or lease_id in self._stopping
                 or lease_id in self._quiescing
                 or restart and (restart_lease is None or not restart_lease.can_restart())
@@ -315,7 +333,7 @@
             ):
                 rejected = True
             else:
-                pending = _PendingBrokerStart(request_id, lease_id)
+                pending = _PendingBrokerStart(request_id, lease_id, payload.get("mode"))
 
                 def begin_rollback():
                     with self._lock:
@@ -354,7 +372,15 @@
         rejected = False
         with self._lock:
             pending = self._pending.get(lease_id)
-            if pending is not None:
+            guard = self._leases.get(lease_id)
+            guard_busy = guard is not None and guard.result.get("mode") == "startup-guard" and (
+                any(active_id != lease_id for active_id in self._leases)
+                or any(pending_id != lease_id for pending_id in self._pending)
+                or any(stopping_id != lease_id for stopping_id in self._stopping)
+            )
+            if guard_busy:
+                rejected = True
+            elif pending is not None:
                 if (yield_to_other_vpn and pending.finalizing) or len(pending.stop_request_ids) >= MAX_STOP_WAITERS_PER_START:
                     rejected = True
                 else:
@@ -450,8 +476,14 @@
             # instead of running a second cleanup concurrently.
             return
         with self._lock:
-            leases = list(reversed(list(self._leases.items())))
+            leases = sorted(reversed(list(self._leases.items())),
+                            key=lambda item: item[1].result.get("mode") == "startup-guard")
         for lease_id, lease in leases:
+            # A failed candidate cleanup may have retained an in-memory
+            # resource not represented by a per-lease file. Preserve the
+            # independent startup guard and manifest for explicit recovery.
+            if lease.result.get("mode") == "startup-guard" and self._cleanup_failed:
+                continue
             try:
                 self.stop_handler(lease_id, self.uid, lease)
                 self._manifest_stopped(lease_id)

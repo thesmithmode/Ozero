@@ -276,7 +276,10 @@ def recover_orphaned_broker_manifests():
         pid = manifest["pid"]
         if proc_start_ticks(pid) == manifest["startTicks"]:
             continue
-        for lease_id in reversed(manifest["leaseIds"]):
+        def guard_last(lease_id):
+            state = read_state(lease_id)
+            return state is not None and state["mode"] == "startup-guard"
+        for lease_id in sorted(reversed(manifest["leaseIds"]), key=guard_last):
             stop_owned_lease(lease_id, manifest["uid"])
         with contextlib.suppress(FileNotFoundError):
             os.unlink(broker_manifest_path(pid))

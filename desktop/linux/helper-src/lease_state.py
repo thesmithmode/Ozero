@@ -223,7 +223,7 @@ def validate_route_state(value, lease_id):
     guard_bridge_returns = value.get("bridgeReturnGuards", False)
     if "bridgeReturnGuards" in value and guard_bridge_returns is not True:
         raise HelperError("The route lease Bridge guard journal is invalid")
-    allowed_fields = set(value) - {"bridgeReturnGuards", "bridgeHostState", "bridgeProbeLookups", "dnsResolvedGuard"}
+    allowed_fields = set(value) - {"bridgeReturnGuards", "bridgeHostState", "bridgeProbeLookups", "dnsResolvedGuard", "startupGuardUuid"}
     if allowed_fields not in (old_fields, fields, handoff_fields, backend_fields, backend_fields | {"handoffConnections"}):
         raise HelperError("The route lease state is invalid")
     tunnel_uuid = value.get("tunnelUuid", value.get("hevUuid"))
@@ -279,6 +279,12 @@ def validate_route_state(value, lease_id):
         **({"bridgeHostState": bridge_host} if bridge_host is not None else {}),
         **({"bridgeProbeLookups": bridge_probes} if bridge_probes is not None else {}),
     }
+    if "startupGuardUuid" in value:
+        guard_uuid = validate_uuid(value["startupGuardUuid"])
+        if (guard_uuid in (lease_id, tunnel_uuid) or plan["bridgeRouteTables"] or
+                (plan["externalTunnel"] and plan["interfaceName"] != POLICY_TUN_INTERFACE)):
+            raise HelperError("The route startup guard identity is invalid")
+        result["startupGuardUuid"] = guard_uuid
     if has_dns_backend or not has_applied_dns:
         result["dnsBackend"] = dns_backend
     resolved_guard = validate_resolved_guard_journal(value, dns_backend, has_applied_dns)
@@ -773,6 +779,8 @@ def validate_state(value, lease_id):
         type(value.get("linkIndex")) is not int or not 0 < value["linkIndex"] <= 2147483647
     ):
         raise HelperError("The resolver guard link identity is invalid")
+    if value.get("mode") == "startup-guard":
+        return validate_startup_guard_state(value, lease_id)
     if value.get("mode") == "routes":
         return validate_route_state(value, lease_id)
     if value.get("mode") == "fptn-tun":

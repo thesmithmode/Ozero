@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import java.io.File
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.Locale
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
@@ -91,6 +92,7 @@ internal class DesktopAppTestFixture(
     private val telegramWssRuntime = TelegramWssRuntime(warpConnection)
     val autoConnectCoordinator = DesktopAutoConnectCoordinator()
     val navigationState = DesktopAppNavigationState()
+    val backupRestoration = AtomicBoolean(false)
     var singboxProfileFile: File? = null
     var warpProfileFile: File? = null
 
@@ -112,6 +114,7 @@ internal class DesktopAppTestFixture(
         takeoverRouteSnapshot = { emptySet() }
         karingHandover = offlineKaringHandover()
         ui = DesktopAppUiOverrides(
+            backupRestoration = backupRestoration,
             chooseWarpProfileFile = { warpProfileFile },
             chooseSingboxProfileFile = { singboxProfileFile },
         )
@@ -147,6 +150,7 @@ internal class DesktopAppTestFixture(
         viewport: Modifier = Modifier.size(460.dp, 800.dp),
     ) {
         val ui = DesktopAppUiOverrides(
+            backupRestoration = backupRestoration,
             settingsScrollState = settingsScrollState,
             homeScrollState = homeScrollState,
             singboxSettingsScrollState = singboxSettingsScrollState,

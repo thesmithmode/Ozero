@@ -402,11 +402,32 @@ def claim_singbox_classifier(policy_tun_state, lease_id):
     return claimed
 
 
-def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
+def startup_bound_policy_route(policy_tun_state, uid, guard_id):
+    if policy_parent_ids(policy_tun_state):
+        raise HelperError("A native Bridge cannot use an unscoped startup guard")
+    route_leases = [state for item in lease_files() if (state := read_state(item)) is not None
+                    and state["mode"] == "routes"]
+    if not route_leases:
+        return None
+    if len(route_leases) != 1:
+        raise HelperError("Startup handoff requires exactly one owned policy route")
+    state = route_leases[0]
+    if (state["uid"] != uid or state["phase"] != "active" or state.get("tunnelUuid") != policy_tun_state["uuid"]
+            or state.get("startupGuardUuid") != guard_id):
+        raise HelperError("The classifier does not own this startup route")
+    return state
+
+
+def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event, startup_guard_id=None):
     validate_installation(require_singbox=True)
     expected_addresses = json.loads(request["config"])["inbounds"][0]["address"]
     with lease_lock():
         policy_tun_state = validate_singbox_run_leases(uid, request["bridgeInterface"], expected_addresses)
+        deferred_startup_route = None
+        if startup_guard_id is not None:
+            require_startup_guard_blocked(startup_guard_id, uid)
+            deferred_startup_route = startup_bound_policy_route(policy_tun_state, uid, startup_guard_id)
+            update_startup_classifier_ready(startup_guard_id, uid, None)
         if "numericSocksPort" in request:
             byedpi_id = policy_tun_state.get("byeDpiUuid")
             if byedpi_id is None or verify_policy_bydpi_lease(byedpi_id, uid)["listenPort"] != request["numericSocksPort"]:
@@ -434,6 +455,24 @@ def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
                 if detail:
                     failure_message += ": " + detail
             raise HelperError(failure_message)
+        if startup_guard_id is not None:
+            with lease_lock():
+                if (cancel_event.is_set() or STOP_REQUESTED or process.poll() is not None
+                        or proc_start_ticks(process.pid) != start_ticks):
+                    raise HelperError("The startup classifier handoff was cancelled")
+                current_policy = validate_singbox_run_leases(uid, None, expected_addresses)
+                current_route = startup_bound_policy_route(current_policy, uid, startup_guard_id)
+                expected_route = deferred_startup_route["uuid"] if deferred_startup_route is not None else None
+                actual_route = current_route["uuid"] if current_route is not None else None
+                if (current_policy.get("classifierUuid") != lease_id or current_policy["uuid"] != policy_tun_state["uuid"]
+                        or actual_route != expected_route):
+                    raise HelperError("The startup classifier or route owner changed")
+                update_startup_classifier_ready(startup_guard_id, uid, {
+                    "uuid": lease_id, "tunnelUuid": current_policy["uuid"],
+                    "pid": process.pid, "startTicks": start_ticks, "gid": gid,
+                })
+                if current_route is not None:
+                    handoff_startup_guard(current_route)
     except BaseException as start_failure:
         process_stopped = process.poll() is not None
         try:
@@ -535,9 +574,23 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
     if cancel_event.is_set() or STOP_REQUESTED:
         raise HelperError("Start cancelled")
     cleanup = lambda: stop_owned_lease(lease_id, uid)
+    startup_guard_id = None
+    if mode != "startup-guard":
+        with lease_lock():
+            if cancel_event.is_set() or STOP_REQUESTED:
+                raise HelperError("Start was interrupted while waiting for the route lease lock")
+            startup_guard_id = startup_guard_for_broker(uid, mode, request.get("startupGuardId"), request)
+    if mode == "startup-guard":
+        with lease_lock():
+            start_startup_guard(lease_id, uid)
+        return SessionBrokerLease({"mode": "startup-guard"}, cleanup)
     if mode == "routes":
         with lease_lock():
-            start_routes(lease_id, uid, request, cancel_event)
+            if "startupGuardId" in request:
+                plan = {key: value for key, value in request.items() if key != "startupGuardId"}
+                start_routes(lease_id, uid, plan, cancel_event, startup_guard_id=request["startupGuardId"])
+            else:
+                start_routes(lease_id, uid, request, cancel_event)
         return SessionBrokerLease({}, cleanup)
     if mode == "fptn-tun":
         with lease_lock():
@@ -552,6 +605,9 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
             start_singbox_tun(lease_id, uid, gid, request)
         return SessionBrokerLease({}, cleanup)
     if mode == "singbox-run":
+        if startup_guard_id is not None:
+            return start_singbox_run_lease(lease_id, uid, gid, request, cancel_event,
+                                           startup_guard_id=startup_guard_id)
         return start_singbox_run_lease(lease_id, uid, gid, request, cancel_event)
     if mode == "tgwss-underlay":
         relay = TgwssRelaySession(request["socketMark"])

@@ -257,6 +257,9 @@ def stop_lease(lease_id, uid, started_process=None, started_mode=None, start_tic
     ):
         terminate_started_child(started_process, start_ticks)
         raise HelperError("The route lease identity changed during cleanup")
+    if state["mode"] == "startup-guard":
+        stop_startup_guard(state)
+        return
     if state["mode"] == "routes":
         rollback_routes(state)
         cleanup_failed_hev_for_route(state, uid)

@@ -160,7 +160,8 @@ def exercise(uid, launcher, grouped=False):
         baseline_bridge = bridge_host_state() if grouped else None
         result = subprocess.run(
             [*lab.netns(client), "/usr/sbin/runuser", "-u", user.pw_name, "--", "/usr/bin/env",
-             "HOME=" + user.pw_dir, "OZERO_INSTALLED_POLICY_LAB=1",
+             "HOME=" + user.pw_dir, *policy.coverage_java_environment(user, "tgwss-grouped" if grouped else "tgwss-secondary"),
+             "OZERO_INSTALLED_POLICY_LAB=1",
              "OZERO_INSTALLED_POLICY_TGWSS_SECONDARY=1",
              "OZERO_INSTALLED_POLICY_TGWSS_GROUPED=" + str(int(grouped)),
              "/usr/bin/xvfb-run", "-a", launcher, "--linux-installed-vpn-smoke"],
@@ -233,7 +234,8 @@ def main():
              str(Path(__file__).resolve()), str(args.owner_uid), args.launcher, str(int(args.grouped)),
              *map(str, descriptors)],
             check=True, pass_fds=descriptors, timeout=300,
-            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8", "HOME": "/"},
+            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8", "HOME": "/",
+                 **policy.coverage_child_environment()},
         )
 
 

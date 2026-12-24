@@ -373,7 +373,7 @@ jobs:
 
   desktop-kotlin-coverage:
     name: Desktop Kotlin tests, lint, and coverage report
-    needs: [desktop-coverage-scope, desktop-kotlin-tests, windows-tests]
+    needs: [desktop-coverage-scope, desktop-kotlin-tests, windows-tests, linux-deb]
     if: >-
       always() &&
       needs.desktop-coverage-scope.outputs.required == 'true'
@@ -419,6 +419,23 @@ jobs:
         with:
           pattern: desktop-jacoco-windows-*
           path: ${{ runner.temp }}/windows-jacoco
+      - name: Download genuine installed Linux JaCoCo execution data
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: always() && !cancelled()
+        continue-on-error: true
+        with:
+          name: desktop-jacoco-installed-linux
+          path: ${{ runner.temp }}/installed-linux-jacoco
+      - name: Verify exact installed workload probes and packaged class identity
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 desktop/tests/installed_linux_coverage.py verify \
+            --receipt-directory "$RUNNER_TEMP/installed-linux-jacoco" \
+            --output desktop/build/jacoco/installed-linux \
+            --classes desktop/build/classes/kotlin/main desktop/build/classes/java/main \
+              shared-routing-ui/build/classes/kotlin/jvm/main shared-routing-ui/build/classes/java/jvm/main
       - name: Require Linux and Windows JaCoCo inputs
         if: always()
         env:
@@ -482,9 +499,14 @@ jobs:
         env:
           LINUX_TESTS_RESULT: ${{ needs.desktop-kotlin-tests.result }}
           WINDOWS_TESTS_RESULT: ${{ needs.windows-tests.result }}
+          INSTALLED_LINUX_RESULT: ${{ needs.linux-deb.result }}
         run: |
           if [[ "$LINUX_TESTS_RESULT" != success || "$WINDOWS_TESTS_RESULT" != success ]]; then
             echo "::error::Kotlin test jobs did not pass (Linux: $LINUX_TESTS_RESULT, Windows: $WINDOWS_TESTS_RESULT)."
+            exit 1
+          fi
+          if [[ "$INSTALLED_LINUX_RESULT" != success ]]; then
+            echo "::error::Installed Linux workload job did not pass ($INSTALLED_LINUX_RESULT)."
             exit 1
           fi
       - name: Determine whether a diagnostic JaCoCo report is possible
@@ -636,6 +658,7 @@ jobs:
             desktop/build/reports/jacoco/test/jacocoTestReport.xml
             desktop/build/jacoco/test.exec
             desktop/build/jacoco/windows/**/*.exec
+            desktop/build/jacoco/installed-linux/**/*.exec
             shared-routing-ui/build/jacoco/jvmTest.exec
             desktop/build/reports/tests/test/**
             shared-routing-ui/build/reports/tests/jvmTest/**
@@ -2019,6 +2042,30 @@ jobs:
             echo "::endgroup::"
             exit 1
           ' bash "$launcher"
+      - name: Prepare same-package installed JVM coverage instrumentation
+        if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          agent="$RUNNER_TEMP/ozero-jacoco-agent-0.8.14.jar"
+          curl --fail --location --retry 2 --max-time 45 --output "$agent" \
+            https://repo.maven.apache.org/maven2/org/jacoco/org.jacoco.agent/0.8.14/org.jacoco.agent-0.8.14-runtime.jar
+          printf '%s  %s\n' 3fb76eea65f81bd9415202bab34b6571728841dff1ab8e6bbe81adc2e299face "$agent" | sha256sum -c --strict
+          root="$(sudo mktemp -d /var/tmp/ozero-installed-coverage.XXXXXX)"
+          trap 'sudo rm -rf -- "$root"' ERR
+          sudo chmod 0755 "$root"
+          sudo install -m 0444 -o root -g root "$agent" "$root/agent.jar"
+          sudo install -d -m 0700 -o "$(id -u)" -g "$(id -g)" "$root/data"
+          shopt -s nullglob
+          packages=(desktop/build/compose/binaries/main/deb/*.deb)
+          test "${#packages[@]}" -eq 1
+          python3 desktop/tests/installed_linux_coverage.py capture \
+            --app-directory /opt/ozero/lib/app --package "${packages[0]}" \
+            --build-info desktop/build/compose/binaries/main/deb/OZERO-BUILD.txt \
+            --output "$RUNNER_TEMP/desktop-installed-coverage"
+          printf 'OZERO_CI_INSTALLED_COVERAGE_ROOT=%s\n' "$root" >> "$GITHUB_ENV"
+          trap - ERR
       - name: Exercise packaged split DNS with a loopback HTTPS peer
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 2
@@ -2092,7 +2139,8 @@ jobs:
           : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
           test -x "$OZERO_INSTALLED_LAUNCHER"
           smoke_log="$RUNNER_TEMP/installed-linux-policy-tun-smoke.log"
-          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_policy.py \
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_policy.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee -a "$smoke_log"
           grep -Fqx 'OZERO_INSTALLED_LINUX_POLICY_LAB_OK' "$smoke_log"
       - name: Verify installed FPTN policy against pinned upstream peer and physical decoy
@@ -2111,7 +2159,8 @@ jobs:
           echo "e01e2784f3ba7789e3d9462c71ef48dbaa8e9d944bd333dcb59d494e14281fa5  $package" | sha256sum --check --strict
           dpkg-deb --extract "$package" "$fixture/peer"
           smoke_log="$RUNNER_TEMP/installed-linux-fptn-policy-smoke.log"
-          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_fptn_policy.py \
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_fptn_policy.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" \
             --server "$fixture/peer/usr/bin/fptn-server" --passwd "$fixture/peer/usr/bin/fptn-passwd" \
             2>&1 | tee "$smoke_log"
@@ -2124,7 +2173,8 @@ jobs:
           set -Eeuo pipefail
           : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
           smoke_log="$RUNNER_TEMP/installed-linux-tgwss-secondary-smoke.log"
-          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_tgwss_policy.py \
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_tgwss_policy.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee -a "$smoke_log"
           grep -Fqx 'OZERO_INSTALLED_LINUX_TGWSS_SECONDARY_LAB_OK' "$smoke_log"
       - name: Verify installed TGWSS and WARP Bridge sharing one native group
@@ -2135,7 +2185,8 @@ jobs:
           set -Eeuo pipefail
           : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
           smoke_log="$RUNNER_TEMP/installed-linux-tgwss-grouped-smoke.log"
-          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_tgwss_policy.py \
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_tgwss_policy.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --grouped 2>&1 | tee -a "$smoke_log"
           grep -Fqx 'OZERO_INSTALLED_LINUX_TGWSS_GROUPED_LAB_OK' "$smoke_log"
       - name: Verify installed Debian IPv6 blocking in isolated namespaces
@@ -2147,13 +2198,44 @@ jobs:
           : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
           test -x "$OZERO_INSTALLED_LAUNCHER"
           smoke_log="$RUNNER_TEMP/installed-linux-ipv6-block-smoke.log"
-          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_ipv6_block.py \
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_ipv6_block.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee -a "$smoke_log"
           grep -Fqx 'OZERO_INSTALLED_LINUX_IPV6_BLOCK_LAB_OK' "$smoke_log"
+      - name: Collect genuine installed workload coverage only after successful traffic markers
+        if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_CI_INSTALLED_COVERAGE_ROOT:?verified installed coverage workspace is required}"
+          root="$OZERO_CI_INSTALLED_COVERAGE_ROOT"
+          [[ "$root" =~ ^/var/tmp/ozero-installed-coverage\.[a-zA-Z0-9]{6}$ ]]
+          trap 'sudo rm -rf -- "$root"' EXIT
+          python3 desktop/tests/installed_linux_coverage.py collect \
+            --root "$root" --logs "$RUNNER_TEMP" --output "$RUNNER_TEMP/desktop-installed-coverage"
+      - name: Upload installed Linux JaCoCo receipt
+        if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-jacoco-installed-linux
+          path: ${{ runner.temp }}/desktop-installed-coverage
+          if-no-files-found: error
       - name: Verify installed Debian helper rollback in an isolated network namespace
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 8
         run: sudo python desktop/tests/smoke_linux_deb_helper_cleanup.py --owner-uid "$(id -u)"
+      - name: Verify installed startup packet guard across local-proxy candidate failure and retry
+        if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
+        timeout-minutes: 7
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/installed-linux-startup-guard-smoke.log"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_startup_guard.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_STARTUP_GUARD_LOCAL_PROXY_LAB_OK' "$log"
       - name: Verify installed Opera CONNECT and cleanup with loopback peers
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 3
@@ -2336,6 +2418,7 @@ jobs:
             ${{ runner.temp }}/installed-linux-fptn-policy-smoke.log
             ${{ runner.temp }}/installed-linux-tgwss-secondary-smoke.log
             ${{ runner.temp }}/installed-linux-tgwss-grouped-smoke.log
+            ${{ runner.temp }}/installed-linux-startup-guard-smoke.log
           if-no-files-found: ignore
           retention-days: 7
       - name: Verify the downloadable Debian files still match the tested candidate

@@ -221,6 +221,92 @@ class DesktopPolicyRuntimeClassifierRecoveryTest {
         }
     }
 
+    @Test
+    fun `exhausted target quiescence remains failed and retains every protected resource`() {
+        val fixture = Fixture(beforeQuiesce = { false })
+        val targetExit = CompletableFuture<Int>()
+        val target = object : PolicyTunTarget by fixture.target {
+            override fun exitSignal() = targetExit
+            override fun isExited() = targetExit.isDone
+        }
+        fixture.runtime.use { runtime ->
+            val session = fixture.start(target)
+            targetExit.complete(2)
+            assertTrue(
+                await {
+                    val failure = fixture.runner.state() as? SingboxPolicyTunRunner.State.Failed
+                    failure?.message.orEmpty().contains("quiescence failed")
+                },
+            )
+            assertEquals(3, fixture.process.quiesces.get())
+            assertEquals(DesktopVpnController.State.FAILED, runtime.snapshot().state)
+            assertTrue(fixture.events.isEmpty())
+            assertEquals(listOf("masque"), runtime.snapshot().reservedEngineIds)
+            assertFalse(runtime.recheck(session))
+            assertEquals(0, fixture.process.restarts.get())
+            assertTrue(runtime.disconnect().get(3, TimeUnit.SECONDS))
+            assertEquals(listOf("process", "routes", "device", "target:masque"), fixture.events)
+        }
+    }
+
+    @Test
+    fun `probe claim does not initiate classifier recovery or promote stale evidence`() {
+        val fixture = Fixture()
+        fixture.runtime.use { runtime ->
+            val session = fixture.start()
+            fixture.process.crash()
+            val probe = Job()
+            try {
+                assertFalse(runtime.recheck(session, probe))
+                runtime.completeRecheck(
+                    session, probe, LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.1", null, null, null)),
+                )
+                assertEquals(0, fixture.process.restarts.get())
+                assertEquals(DesktopVpnController.State.FAILED, runtime.snapshot().state)
+            } finally {
+                probe.cancel()
+            }
+            assertFalse(runtime.recheck(session))
+            assertTrue(await { runtime.snapshot().state == DesktopVpnController.State.ACTIVE_UNVERIFIED })
+            assertEquals(1, fixture.process.restarts.get())
+            assertTrue(fixture.events.isEmpty())
+            assertTrue(runtime.disconnect().get(3, TimeUnit.SECONDS))
+            assertEquals(listOf("process", "routes", "device", "target:masque"), fixture.events)
+        }
+    }
+
+    @Test
+    fun `target loss following failed classifier restart cannot authorize another restart`() {
+        val fixture = Fixture(beforeRestart = { false })
+        val targetExit = CompletableFuture<Int>()
+        val target = object : PolicyTunTarget by fixture.target {
+            override fun exitSignal() = targetExit
+            override fun isExited() = targetExit.isDone
+        }
+        fixture.runtime.use { runtime ->
+            val session = fixture.start(target)
+            fixture.process.crash()
+            assertFalse(runtime.recheck(session))
+            assertTrue(
+                await {
+                    val failure = fixture.runner.state() as? SingboxPolicyTunRunner.State.Failed
+                    failure?.message.orEmpty().contains("Classifier recovery failed")
+                },
+            )
+            assertEquals(1, fixture.process.restarts.get())
+            assertTrue(fixture.events.isEmpty())
+
+            targetExit.complete(2)
+            assertTrue(await { fixture.events == listOf("quiesce") })
+            assertFalse(runtime.recheck(session))
+            assertEquals(1, fixture.process.restarts.get())
+            assertEquals(DesktopVpnController.State.FAILED, runtime.snapshot().state)
+            assertEquals(listOf("masque"), runtime.snapshot().reservedEngineIds)
+            assertTrue(runtime.disconnect().get(3, TimeUnit.SECONDS))
+            assertEquals(listOf("quiesce", "process", "routes", "device", "target:masque"), fixture.events)
+        }
+    }
+
     private inner class Fixture(
         beforeRestart: () -> Boolean = { true },
         onCancel: (Set<String>) -> Unit = {},
@@ -230,6 +316,7 @@ class DesktopPolicyRuntimeClassifierRecoveryTest {
         val events = CopyOnWriteArrayList<String>()
         val target = DesktopPolicyRuntimeTestTarget("masque", 24001, events)
         val process = RecoverableProcess(events, beforeRestart, beforeStop, beforeQuiesce)
+        lateinit var runner: SingboxPolicyTunRunner
         val runtime = DesktopPolicyRuntime(
             policyStore = desktopPolicyTestStore(directory.resolve("policy.json")),
             cancelPendingStarts = onCancel,
@@ -240,7 +327,7 @@ class DesktopPolicyRuntimeClassifierRecoveryTest {
                     PolicyTunRouteLeaseFactory { _, _ -> AutoCloseable { events += "routes" } },
                     directory,
                     interfaceProbe = PolicyTunInterfaceProbe { true },
-                )
+                ).also { runner = it }
             },
         )
 

@@ -177,7 +177,7 @@ def remove_route_operation(operation, plan, dns_backend=None, link_index=None, o
     run_ip(arguments, allow_missing=True)
 
 
-def start_routes(lease_id, uid, plan, cancel_event=None):
+def start_routes(lease_id, uid, plan, cancel_event=None, startup_guard_id=None):
     def check_cancelled(include_global=True):
         if (include_global and STOP_REQUESTED) or (cancel_event is not None and cancel_event.is_set()):
             raise HelperError("Route setup was interrupted")
@@ -186,6 +186,10 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A route lease with this ID already exists")
     ensure_no_route_lease()
+    if startup_guard_id is not None:
+        if plan["bridgeRouteTables"] or (plan["externalTunnel"] and plan["interfaceName"] != POLICY_TUN_INTERFACE):
+            raise HelperError("Startup protection requires a separately scoped native target")
+        require_startup_guard_blocked(startup_guard_id, uid)
     if plan["externalTunnel"] and plan["interfaceName"] == "ozero-fptn":
         tunnel_state = find_active_fptn_tun_lease(uid, plan["interfaceName"])
     elif plan["externalTunnel"] and plan["interfaceName"] == POLICY_TUN_INTERFACE:
@@ -195,6 +199,8 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
         tunnel_state = find_active_urnetwork_tun_lease(uid, plan["interfaceName"])
     else:
         tunnel_state = find_active_hev_lease(uid, plan["interfaceName"])
+    if startup_guard_id is not None and plan["externalTunnel"] and policy_parent_ids(tunnel_state):
+        raise HelperError("Startup protection requires a separately scoped native target")
     validate_policy_group_route_plan(tunnel_state, plan)
     ensure_tun_interface(plan["interfaceName"], plan)
     state = {
@@ -208,6 +214,7 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
         "applied": [],
         "dnsBackend": None,
         "handoffConnections": [],
+        **({"startupGuardUuid": startup_guard_id} if startup_guard_id is not None else {}),
     }
     guard_bridge_returns = bool(plan["bridgeRouteTables"])
     if guard_bridge_returns:
@@ -278,6 +285,12 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
         check_cancelled()
         state["phase"] = "active"
         write_state(state)
+        if startup_guard_id is not None:
+            # Marked standalone ByeDPI starts its root-protected listener
+            # after routes. Until the actual classifier has attached, retain
+            # the independent packet gate even though the route lease is active.
+            if not plan["externalTunnel"] or tunnel_state.get("classifierUuid") is not None:
+                handoff_startup_guard(state)
     except HelperError as failure:
         try:
             prepare_start_handoff_rollback(state, cancel_event)
@@ -494,6 +507,8 @@ def start_singbox_tun(lease_id, uid, gid, request):
 
 
 def rollback_routes(state):
+    if state.get("startupGuardUuid") is not None:
+        rearm_startup_guard(state)
     preserve_on_conflict = state.get("preserveOnConflict", state.get("phase") != "active")
     state["preserveOnConflict"] = preserve_on_conflict
     state["phase"] = "stopping"

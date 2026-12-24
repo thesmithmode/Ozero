@@ -137,6 +137,9 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileTestKotlin"
             "../engine-singbox/src/test/java/ru/ozero/enginesingbox/SingboxHttp204RoutedProbeTest.kt",
             "../engine-singbox/src/test/java/ru/ozero/enginesingbox/SingboxHttp204RoutedProbeBoundaryTest.kt",
             "../engine-singbox/src/test/java/ru/ozero/enginesingbox/RoutedProbeResultMatrixTest.kt",
+            // The exact Android builder ships in the desktop backup/settings path.
+            "../engine-byedpi/src/test/java/ru/ozero/enginebyedpi/ByeDpiUiArgsBuilderTest.kt",
+            "../engine-byedpi/src/test/java/ru/ozero/enginebyedpi/ByeDpiUiArgsBuilderBoundaryTest.kt",
         ),
     )
 }
@@ -219,6 +222,11 @@ val desktopCoverageData = files(
     sharedRoutingUi.layout.buildDirectory.file("jacoco/jvmTest.exec"),
     // Windows test shards contribute branches that cannot execute on the Linux coverage runner.
     fileTree(layout.buildDirectory.dir("jacoco/windows")) {
+        include("**/*.exec")
+    },
+    // Genuine same-build installed Linux traffic/cleanup workloads, admitted
+    // only after the workflow verifies their exact production class bytes.
+    fileTree(layout.buildDirectory.dir("jacoco/installed-linux")) {
         include("**/*.exec")
     },
 )

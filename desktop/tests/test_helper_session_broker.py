@@ -500,6 +500,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
             ),
             mock.patch.object(helper, "wait_for_managed_process_ready", side_effect=wait_ready),
             mock.patch.object(helper, "lease_lock", return_value=contextlib.nullcontext()),
+            mock.patch.object(helper, "lease_files", return_value=[]),
             mock.patch.object(helper, "read_state", return_value=None),
             mock.patch.object(helper, "proc_start_ticks", return_value=111),
             mock.patch.object(helper, "remove_hev_config") as remove_config,
@@ -547,6 +548,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
                 side_effect=helper.HelperError("ready check failed"),
             ),
             mock.patch.object(helper, "lease_lock", return_value=contextlib.nullcontext()),
+            mock.patch.object(helper, "lease_files", return_value=[]),
             mock.patch.object(helper, "read_state", return_value=foreign_state),
             mock.patch.object(helper, "proc_start_ticks", return_value=113),
             mock.patch.object(helper, "write_state") as write_state,
@@ -605,6 +607,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
             ),
             mock.patch.object(helper, "wait_for_managed_process_ready", side_effect=wait_ready),
             mock.patch.object(helper, "lease_lock", return_value=contextlib.nullcontext()),
+            mock.patch.object(helper, "lease_files", return_value=[]),
             mock.patch.object(helper, "read_state", return_value=None),
             mock.patch.object(helper, "proc_start_ticks", return_value=113),
             mock.patch.object(helper, "write_state") as write_state,
@@ -1387,6 +1390,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
                               {"interfaceName": "ozero-warp0", "linkIndex": 42}),
             mock.patch.object(helper, "stop_owned_lease", side_effect=lambda *args: events.append(("route-stop", *args))),
             mock.patch.object(helper, "lease_lock", return_value=contextlib.nullcontext()),
+            mock.patch.object(helper, "lease_files", return_value=[]),
             mock.patch.object(helper, "TgwssRelaySession", FakeRelay),
         ):
             lease = helper.start_session_lease(

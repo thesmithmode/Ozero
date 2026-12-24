@@ -39,6 +39,7 @@ class HelperStateValidationTest(unittest.TestCase):
             "warp": "validate_warp_state",
             "byedpi": "validate_bydpi_state",
             "tgwss-warp-egress": "validate_tgwss_underlay_state",
+            "startup-guard": "validate_startup_guard_state",
         }
         for mode, validator in validators.items():
             with self.subTest(mode=mode), mock.patch.object(self.helper, validator, return_value=mode) as validate:
@@ -47,6 +48,19 @@ class HelperStateValidationTest(unittest.TestCase):
         for value in (None, [], {"mode": "unknown"}):
             with self.subTest(value=value), self.assertRaisesRegex(self.helper.HelperError, "state is invalid"):
                 self.helper.validate_state(value, self.lease_id)
+
+    def test_startup_guard_route_journal_owns_exact_local_policy_only(self):
+        guard = "87654321-4321-4321-4321-cba987654321"
+        parent = "fedcba98-7654-3210-1234-567890abcdef"
+        plan = self.helper.validate_routes_request(policy_request(False))
+        route = {"version": self.helper.STATE_VERSION, "uuid": self.lease_id, "uid": 1000,
+                 "tunnelUuid": parent, "mode": "routes", "phase": "active", "plan": plan,
+                 "applied": self.helper.planned_route_operations(plan), "dnsBackend": "resolved",
+                 "linkIndex": 42, "startupGuardUuid": guard}
+        self.assertEqual(self.helper.validate_state(route, self.lease_id)["startupGuardUuid"], guard)
+        for foreign in (self.lease_id, parent, None, True, "not-a-lease"):
+            with self.subTest(foreign=foreign), self.assertRaises(self.helper.HelperError):
+                self.helper.validate_state({**route, "startupGuardUuid": foreign}, self.lease_id)
 
     def test_guarded_resolved_dns_journal_round_trip_routes_and_warp(self):
         guard = {"uid": 992, "fingerprint": "a" * 64}

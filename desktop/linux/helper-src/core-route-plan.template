@@ -31,7 +31,11 @@ def validate_route_network_state(
     on_handoff=None,
     owned_warp_relay=None,
     owned_classifier_auxiliary=(),
+    before_tunnel=False,
 ):
+    if before_tunnel and (interface_name is not None or allow_managed_vpn_handover or
+                          on_handoff is not None or owned_warp_relay is not None or owned_classifier_auxiliary):
+        raise HelperError("Startup route preflight must not claim an existing tunnel")
     if owned_classifier_auxiliary and interface_name != POLICY_TUN_INTERFACE:
         raise HelperError("The classifier auxiliary rules do not belong to this interface")
     ownership = {}
@@ -39,7 +43,7 @@ def validate_route_network_state(
         ownership["owned_warp_relay"] = owned_warp_relay
     if owned_classifier_auxiliary:
         ownership["owned_classifier_auxiliary"] = owned_classifier_auxiliary
-    if not os.path.exists("/sys/class/net/" + interface_name):
+    if not before_tunnel and not os.path.exists("/sys/class/net/" + interface_name):
         raise HelperError("The tunnel interface is unavailable")
 
     def report_conflict(table, device, owner):
@@ -635,15 +639,16 @@ def retained_policy_rule_changed(family, rule, priority):
     )
 
 
-def require_retained_guard_family(family, operations, relay, bridge_rules=(), allow_missing_tunnel_routes=False):
+def require_retained_guard_family(family, operations, relay, bridge_rules=(), allow_missing_tunnel_routes=False,
+                                  interface_name=POLICY_TUN_INTERFACE):
     family_arg = "-" + str(family)
     if allow_missing_tunnel_routes:
         missing = require_retained_route_table(
-            family, ROUTE_TABLE, operations, "tunnel_route", POLICY_TUN_INTERFACE,
+            family, ROUTE_TABLE, operations, "tunnel_route", interface_name,
             allow_missing_tunnel_routes=True,
         )
     else:
-        missing = require_retained_route_table(family, ROUTE_TABLE, operations, "tunnel_route", POLICY_TUN_INTERFACE)
+        missing = require_retained_route_table(family, ROUTE_TABLE, operations, "tunnel_route", interface_name)
     # Numeric lookup tables avoid dependence on arbitrary local rt_tables aliases.
     rules = query_ip_json(["-N", family_arg, "rule", "show"])
     if not isinstance(rules, list):
