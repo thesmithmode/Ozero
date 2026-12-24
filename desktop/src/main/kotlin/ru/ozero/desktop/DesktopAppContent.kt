@@ -374,6 +374,10 @@ internal fun DesktopAppState.homeModel(
 
 @Composable
 internal fun DesktopAppState.DesktopAppContent() {
+    if (desktopBackupRecoveryRequired) {
+        DesktopBackupRecoveryRequiredScreen(desktopBackupBusy)
+        return
+    }
     DesktopVpnTakeoverEffect()
     OzeroDesktopTheme(languageTag = DesktopStrings.resolveTag(userPreferences.languageTag)) {
         Surface(

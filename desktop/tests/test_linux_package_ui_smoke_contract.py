@@ -51,9 +51,11 @@ class LinuxPackageUiSmokeContractTest(unittest.TestCase):
         main_entry = main[main.index("fun main(args: Array<String>)"):]
         smoke_dispatch = main_entry.index("DesktopCommandRunner().run(command)")
         smoke_return = main_entry.index("return", smoke_dispatch)
-        normal_ui_launch = main_entry.index("launch = ::runDesktopApplication", smoke_dispatch)
+        instance_lock = main_entry.index("DesktopSingleInstanceLock.acquire(", smoke_dispatch)
+        normal_ui_launch = main_entry.index("if (recoverInterruptedDesktopRestore()) runDesktopApplication()", smoke_dispatch)
         self.assertLess(smoke_dispatch, smoke_return)
-        self.assertLess(smoke_return, normal_ui_launch)
+        self.assertLess(smoke_return, instance_lock)
+        self.assertLess(instance_lock, normal_ui_launch)
         package_smoke_dispatch = main_entry[
             main_entry.index("DesktopCliCommand.LINUX_PACKAGE_SMOKE ->"):
             main_entry.index("DesktopCliCommand.LINUX_INSTALLED_VPN_SMOKE ->")

@@ -177,12 +177,18 @@ internal fun DesktopAppState.disconnectPolicyForTakeover(session: PolicySession,
 
 internal val DesktopAppState.disconnectByeDpi: () -> Unit get() = {
     cancelDesktopIpMetadataLookup()
-    val disconnect = policyRuntime.disconnectIfOwnedBy("byedpi-singbox")
+    val owner = policyRuntime.snapshot().engineId
+    val disconnect = owner?.takeIf(DesktopEngineSessionVerifier::isPolicyByeDpiEngine)
+        ?.let(policyRuntime::disconnectIfOwnedBy)
     if (disconnect != null) {
         disconnect.whenComplete { stopped, failure ->
             SwingUtilities.invokeLater {
                 val snapshot = policyRuntime.snapshot()
-                byeDpiState = if (snapshot.engineId == "byedpi-singbox") snapshot.state else byeDpiRuntime.state
+                byeDpiState = if (DesktopEngineSessionVerifier.isPolicyByeDpiEngine(snapshot.engineId)) {
+                    snapshot.state
+                } else {
+                    byeDpiRuntime.state
+                }
                 if (stopped != true || failure != null) {
                     byeDpiFailure = "Не удалось остановить ByeDPI. Повторите отключение."
                 }
@@ -493,6 +499,8 @@ internal fun DesktopAppState.configuredProxyEngineIds(
         DesktopProxyTargetAvailability(
             singbox = singboxConfiguredForStart,
             byeDpiSingbox = singboxConfiguredForStart && byeDpiCapabilities.availableForFullTunnel,
+            byeDpi = byeDpiCapabilities.availableForFullTunnel &&
+                System.getProperty("os.name").startsWith("Linux", ignoreCase = true),
             opera = userPreferences.operaServerAddress != null,
             masque = masqueSettings.profile != null,
             gfVpn = gfVpnController.supported && gfVpnController.hasStartInput(gfVpnSettings, gfVpnNodes),

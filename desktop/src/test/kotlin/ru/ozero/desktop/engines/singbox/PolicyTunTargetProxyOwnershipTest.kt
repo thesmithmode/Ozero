@@ -3,12 +3,15 @@ package ru.ozero.desktop.engines.singbox
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
+import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.vpn.core.DesktopProxyChainEngine
@@ -161,6 +164,85 @@ class PolicyTunTargetProxyOwnershipTest {
     }
 
     @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `marked standalone ByeDPI policy uses numeric DNS and no arbitrary endpoint bypass`() {
+        val lease = "11111111-1111-4111-8111-111111111111"
+        for (invalidLease in listOf(null, "wrong")) {
+            val missing = Engine("byedpi").apply { byeDpiLease = invalidLease }
+            assertThrows(IllegalArgumentException::class.java) { missing.open(hosts = emptyList()) }
+            assertEquals(listOf("start", "session", "owner"), missing.events)
+        }
+        val wrongAlias = Engine("byedpi").apply { byeDpiLease = lease }
+        assertThrows(IllegalArgumentException::class.java) { wrongAlias.open(identifier = "singbox") }
+        assertTrue(wrongAlias.events.isEmpty())
+        val fakeUpstream = Engine("byedpi").apply { byeDpiLease = lease }
+        assertThrows(IllegalArgumentException::class.java) { fakeUpstream.open() }
+        assertEquals(listOf("start", "session", "owner"), fakeUpstream.events)
+        val engine = Engine("byedpi").apply { byeDpiLease = lease }
+        val policy = ru.ozero.shared.routingui.RoutingConfig(privateDirect = false)
+        engine.open(hosts = emptyList()).use { target ->
+            assertTrue(target.supportsIpv6)
+            val config = SingboxPolicyTunConfig.build(policy, target)
+            val route = JSONObject(config).getJSONObject("route")
+            val rules = route.getJSONArray("rules")
+            val actual = (0 until rules.length()).map(rules::getJSONObject)
+            val resolve = actual.single { it.optString("action") == "resolve" }
+            assertEquals(SingboxPolicyTunConfig.ENGINE_DNS_TAG, resolve.getString("server"))
+            assertTrue(actual.indexOf(resolve) < actual.indexOfFirst { it.optString("outbound") == "engine" })
+            val parsed = SingboxPolicyTunConfig.parse(config, target)
+            assertEquals(lease, parsed.linuxByeDpiLeaseId)
+            assertTrue(parsed.upstreamHosts.isEmpty())
+            assertTrue(parsed.ipv6Enabled)
+        }
+        assertEquals(listOf("start", "session", "owner"), engine.events)
+        val v4 = Engine("byedpi").apply { byeDpiLease = lease }
+        PolicyTunTargetProxy.start(v4, """{"args":"-X"}""", emptyList()).use { target ->
+            assertFalse(target.supportsIpv6)
+            assertFalse(SingboxPolicyTunConfig.parse(SingboxPolicyTunConfig.build(policy, target), target).ipv6Enabled)
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `marked ByeDPI group uses its own target while the default proxy keeps its precise upstream`() {
+        val marked = Engine("byedpi").apply {
+            byeDpiLease = "11111111-1111-4111-8111-111111111111"
+            port = 24001
+        }
+        val config = ru.ozero.shared.routingui.RoutingConfig(
+            privateDirect = false,
+            groups = listOf(
+                ru.ozero.shared.routingui.RoutingGroup(
+                    "marked", "Marked", true, ru.ozero.shared.routingui.RoutingGroupAction.engine("byedpi"),
+                    ru.ozero.shared.routingui.RoutingGroupSources(domains = listOf("marked.example")),
+                )
+            ),
+        )
+        Engine("singbox").open().use { primary ->
+            marked.open(hosts = emptyList()).use { target ->
+                val targets = listOf(primary, target)
+                val generated = SingboxPolicyTunConfig.build(config, primary, targets)
+                val parsed = SingboxPolicyTunConfig.parse(generated, primary, targets)
+                assertEquals(listOf("192.0.2.1"), parsed.upstreamHosts)
+                assertEquals(marked.byeDpiLease, parsed.linuxByeDpiLeaseId)
+                val root = JSONObject(generated)
+                val rules = root.getJSONObject("route").getJSONArray("rules")
+                val compiled = (0 until rules.length()).map(rules::getJSONObject)
+                val group = compiled.single { it.optJSONArray("domain")?.optString(0) == "marked.example" }
+                assertTrue(group.getString("outbound") != "engine")
+                val destination = root.getJSONArray("outbounds").let { outbounds ->
+                    (0 until outbounds.length()).map(outbounds::getJSONObject).single {
+                        it.optString("tag") == group.getString("outbound")
+                    }
+                }
+                assertEquals(marked.port, destination.getInt("server_port"))
+                assertEquals("engine", compiled.last().getString("outbound"))
+                assertTrue(compiled.any { it.optString("action") == "resolve" })
+            }
+        }
+    }
+
+    @Test
     fun `chained engine is admitted under its routing alias and both sessions follow target ownership`() {
         val lease = "11111111-1111-4111-8111-111111111111"
         val head = Engine("byedpi").apply { byeDpiLease = lease }
@@ -188,6 +270,7 @@ class PolicyTunTargetProxyOwnershipTest {
         val events = mutableListOf<String>()
         val exit = CompletableFuture<Int>()
         var host = "127.0.0.1"
+        var port = 24000
         var byeDpiLease: String? = null
         var startError: Exception? = null
         var sessionError: Exception? = null
@@ -199,7 +282,7 @@ class PolicyTunTargetProxyOwnershipTest {
         override fun start(configJson: String): ProxyEngineSession {
             events += "start"
             startError?.let { throw it }
-            return ProxyEngineSession(host, 24000, exit, linuxByeDpiLeaseId = byeDpiLease) {
+            return ProxyEngineSession(host, port, exit, linuxByeDpiLeaseId = byeDpiLease) {
                 events += "session"
                 sessionError?.let { throw it }
             }

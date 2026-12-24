@@ -7,6 +7,7 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
+import ru.ozero.desktop.vpn.linux.validateLinuxHelperLeaseId
 
 class DesktopRoutingProxyTarget private constructor(
     private val session: ProxyEngineSession,
@@ -16,6 +17,8 @@ class DesktopRoutingProxyTarget private constructor(
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
     private val singboxOutbound = DesktopRoutingEngineOutbound(OUTBOUND_TAG)
+
+    internal val linuxByeDpiLeaseId: String? get() = session.linuxByeDpiLeaseId
 
     val outbound: DesktopRoutingEngineOutbound
         get() {
@@ -80,7 +83,15 @@ class DesktopRoutingProxyTarget private constructor(
                 "Desktop routing engine identifier is invalid"
             }
             val host = normalizeLoopbackHost(session.host)
-            return DesktopRoutingProxyTarget(session, host, engineId, normalizeUpstreamHosts(upstreamHosts))
+            val protected = if (engineId == "byedpi") {
+                require(upstreamHosts.isEmpty() && isMarkedStandaloneByeDpi(engineId, session.linuxByeDpiLeaseId)) {
+                    "Standalone ByeDPI policy target requires its exact marked Linux process lease."
+                }
+                emptyList()
+            } else {
+                normalizeUpstreamHosts(upstreamHosts)
+            }
+            return DesktopRoutingProxyTarget(session, host, engineId, protected)
         }
 
         private fun normalizeUpstreamHosts(hosts: List<String>): List<String> {
@@ -172,3 +183,10 @@ class DesktopRoutingProxyTarget private constructor(
         private const val MAX_UPSTREAM_HOSTS = 128
     }
 }
+
+/** Only a canonical marked Linux ByeDPI lease can own arbitrary numeric egress without host bypass routes. */
+internal fun isMarkedStandaloneByeDpi(engineId: String, leaseId: String?): Boolean =
+    engineId == "byedpi" &&
+        System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
+        leaseId != null &&
+        runCatching { validateLinuxHelperLeaseId(leaseId) }.isSuccess

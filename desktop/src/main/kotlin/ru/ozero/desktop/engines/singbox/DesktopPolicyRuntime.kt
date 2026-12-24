@@ -642,7 +642,19 @@ private fun preparePolicyTargets(
 ) {
     // The marked ByeDPI helper must not precede native egress group admission.
     val linux = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
-    val ordered = if (linux) factories.sortedBy { if (it.engineId == "byedpi-singbox") 1 else 0 } else factories
+    val ordered = if (linux) {
+        factories.sortedBy {
+            if (it.engineId in
+                setOf("byedpi", "byedpi-singbox")
+            ) {
+                1
+            } else {
+                0
+            }
+        }
+    } else {
+        factories
+    }
     createTargets(ordered, liveTargets, startupResources, isCancelled)
     if (ordered != factories) liveTargets.sortBy { if (it.engineId == activeEngineId) 0 else 1 }
 }

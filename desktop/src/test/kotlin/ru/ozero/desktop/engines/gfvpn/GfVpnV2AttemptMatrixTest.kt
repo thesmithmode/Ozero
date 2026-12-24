@@ -44,6 +44,37 @@ class GfVpnV2AttemptMatrixTest {
 
     @Test
     @EnabledOnOs(OS.LINUX)
+    fun `new runtime after failed attempts visits later candidates with the same budget`(@TempDir temp: Path) {
+        val id = "b831381d-6324-4d53-ad4f-8cda48b30811"
+        val hosts = (1..13).map { "node$it.example" }
+        val links = hosts.map { "vless://$id@$it:443?type=tcp&security=none#$it" }
+        val addresses = hosts.mapIndexed { index, host -> host to listOf("192.0.2.${index + 1}") }.toMap()
+        val observed = mutableListOf<String>()
+        val history = GfVpnAttemptHistory()
+        repeat(4) {
+            val engine = GfVpnV2Engine(
+                binaries = { Path.of("/bin/true") },
+                workingRoot = temp,
+                latencyProbe = GfVpnLatencyProbe { 1L },
+                ipv4Hosts = addresses,
+                processStarter = { builder ->
+                    val config = JSONObject(Files.readString(builder.directory().toPath().resolve("config.json")))
+                    observed += config.getJSONArray("outbounds").getJSONObject(0).getJSONObject("settings")
+                        .getJSONArray("vnext").getJSONObject(0).getString("address")
+                    throw IOException("Synthetic transport failed")
+                },
+            ).also { it.attemptHistory = history }
+            val before = observed.size
+            assertThrows(IllegalStateException::class.java) { engine.start(GfVpnV2Engine.configJson(links)) }
+            assertEquals(GfVpnV2Engine.DEFAULT_MAX_ATTEMPTS, observed.size - before)
+            assertTrue(Files.list(temp).use { it.findAny().isEmpty })
+        }
+        assertEquals((1..13).map { "192.0.2.$it" }, observed.take(13))
+        assertEquals((1..5).map { "192.0.2.$it" }, observed.takeLast(5))
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
     fun `failed attempts alternate selected hosts and clean each private config before retry`(@TempDir temp: Path) {
         val id = "b831381d-6324-4d53-ad4f-8cda48b30811"
         val links = listOf(

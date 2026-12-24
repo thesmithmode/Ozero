@@ -52,6 +52,20 @@ class DesktopPolicyEnginePlanTest {
     }
 
     @Test
+    fun `standalone marked ByeDPI can share native and SOCKS targets but not another marked chain`() {
+        val configured = DesktopPolicyEnginePlan.configuredProxyTargetIds(
+            DesktopProxyTargetAvailability(byeDpi = true, singbox = true, byeDpiSingbox = true),
+        ) + "warp"
+        assertEquals(
+            listOf("singbox", "byedpi", "warp"),
+            DesktopPolicyEnginePlan.additionalTargetIds(setOf("singbox", "byedpi", "warp"), emptySet(), configured),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopPolicyEnginePlan.additionalTargetIds(setOf("byedpi"), setOf("byedpi-singbox"), configured)
+        }
+    }
+
+    @Test
     fun `empty target plan needs no factories`() {
         assertEquals(
             emptyList<String>(),

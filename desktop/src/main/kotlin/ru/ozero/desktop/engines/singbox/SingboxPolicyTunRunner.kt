@@ -16,6 +16,7 @@ import ru.ozero.desktop.vpn.core.TunnelOptions
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.DesktopProxyChainEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
+import ru.ozero.desktop.vpn.routing.isMarkedStandaloneByeDpi
 import ru.ozero.desktop.vpn.routing.LinuxRouteConfigurator
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.routing.RouteInputs
@@ -483,7 +484,14 @@ internal class SingboxPolicyTunRunner(
                     }
                 }
                 val routeFactory = PolicyTunRouteLeaseFactory { config, consentHandover ->
-                    val hosts = UpstreamBypassResolver().resolve(config.upstreamHosts, config.upstreamIpv6Enabled)
+                    val hosts = if (linux &&
+                        config.upstreamHosts.isEmpty() &&
+                        isMarkedStandaloneByeDpi("byedpi", config.linuxByeDpiLeaseId)
+                    ) {
+                        emptyList()
+                    } else {
+                        UpstreamBypassResolver().resolve(config.upstreamHosts, config.upstreamIpv6Enabled)
+                    }
                     val plan = policyRoutePlan(config, hosts, linux, consentHandover)
                     val lease = (if (linux) LinuxRouteConfigurator() else WindowsRouteConfigurator()).activate(plan)
                     ResolvedPolicyTunRouteLease(lease, hosts)
@@ -720,11 +728,12 @@ internal class PolicyTunTargetProxy private constructor(
     private val session: ProxyEngineSession,
     private val engineOwner: AutoCloseable?,
     private val routingTarget: ru.ozero.desktop.vpn.routing.DesktopRoutingProxyTarget,
+    private val markedByeDpiSupportsIpv6: Boolean,
 ) : PolicyTunTarget {
     private var closed = false
 
     override val isBridge: Boolean = false
-    override val supportsIpv6: Boolean = engineId.lowercase() in IPV6_PROXY_ENGINES
+    override val supportsIpv6: Boolean = engineId.lowercase() in IPV6_PROXY_ENGINES || markedByeDpiSupportsIpv6
     override val interfaceName: String? = null
     override val parentHelperLeaseId: String? = null
     override val linuxByeDpiLeaseId: String? get() = session.linuxByeDpiLeaseId
@@ -767,6 +776,8 @@ internal class PolicyTunTargetProxy private constructor(
         internal fun supportsEngine(engine: DesktopProxyEngine): Boolean =
             engine.id in ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory.supportedEngineIds() ||
                 engine.id == "singbox" ||
+                engine.id == "byedpi" &&
+                System.getProperty("os.name").startsWith("Linux", ignoreCase = true) ||
                 engine is ru.ozero.desktop.engines.gfvpn.StagedGfVpnV2Engine ||
                 engine is DesktopProxyChainEngine
 
@@ -784,7 +795,12 @@ internal class PolicyTunTargetProxy private constructor(
             require(ru.ozero.desktop.vpn.routing.DesktopRoutingPolicyJson.isRoutingIdentifier(routingEngineId)) {
                 "Desktop routing engine identifier is invalid."
             }
-            require(upstreamHosts.isNotEmpty()) { "A proxy target must declare upstream bypass endpoints." }
+            require((engine.id == "byedpi") == (routingEngineId == "byedpi")) {
+                "Standalone ByeDPI cannot masquerade as another policy target."
+            }
+            require(upstreamHosts.isNotEmpty() || engine.id == "byedpi" && routingEngineId == "byedpi") {
+                "A proxy target must declare upstream bypass endpoints."
+            }
             val owner = engine as? AutoCloseable
             val session = try {
                 engine.start(configJson)
@@ -816,6 +832,8 @@ internal class PolicyTunTargetProxy private constructor(
                 session = session,
                 engineOwner = owner,
                 routingTarget = routingTarget,
+                markedByeDpiSupportsIpv6 = isMarkedStandaloneByeDpi(routingEngineId, session.linuxByeDpiLeaseId) &&
+                    supportsByeDpiPolicyIpv6(configJson),
             )
         }
     }
@@ -926,3 +944,10 @@ internal class PolicyTunTargetBridge(
         )
     }
 }
+
+/** The user may explicitly disable IPv6 in the native arguments. */
+private fun supportsByeDpiPolicyIpv6(config: String): Boolean = runCatching {
+    val args = JSONObject(config).optString("args", ru.ozero.desktop.settings.DesktopByeDpiSettings.DEFAULT_ARGS)
+    val options = checkNotNull(ru.ozero.desktop.engines.byedpi.ByeDpiDesktopArguments.parse(args))
+    "-X" !in options && "--no-ipv6" !in options
+}.getOrDefault(false)

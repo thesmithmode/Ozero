@@ -72,7 +72,9 @@ internal fun DesktopVpnController.State.verifiedTrafficHistoryPhase(): DesktopTr
 internal fun standaloneByeDpiTrafficHistoryPhase(
     activePolicyEngineId: String?,
     standalonePhase: DesktopTrafficSessionPhase,
-): DesktopTrafficSessionPhase = if (activePolicyEngineId.equals("byedpi-singbox", ignoreCase = true)) {
+): DesktopTrafficSessionPhase = if (
+    DesktopEngineSessionVerifier.isPolicyByeDpiEngine(activePolicyEngineId?.lowercase(Locale.ROOT))
+) {
     DesktopTrafficSessionPhase.STOPPED
 } else {
     standalonePhase

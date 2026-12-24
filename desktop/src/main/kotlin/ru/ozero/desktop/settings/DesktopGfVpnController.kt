@@ -1,6 +1,7 @@
 package ru.ozero.desktop.settings
 
 import java.util.concurrent.CancellationException
+import ru.ozero.desktop.engines.gfvpn.GfVpnAttemptHistory
 import ru.ozero.desktop.engines.gfvpn.GfVpnRefreshResult
 import ru.ozero.desktop.engines.gfvpn.GfVpnIpv4Endpoints
 import ru.ozero.desktop.engines.gfvpn.GfVpnLatencyProbe
@@ -41,6 +42,7 @@ class DesktopGfVpnController(
     private val resolveDual: (List<String>) -> Map<String, List<String>> =
         GfVpnIpv4Endpoints(ipv6Enabled = true)::resolve,
 ) {
+    private val attemptHistory = GfVpnAttemptHistory()
     val supported: Boolean get() = runtime().supported
 
     fun load(): Result<GfVpnV2Settings> = runCatching { store.load() }
@@ -103,7 +105,10 @@ class DesktopGfVpnController(
             val addresses = if (ipv6Enabled) resolveDual(selectedHosts) else resolveIpv4(selectedHosts)
             val hosts = addresses.values.flatten().distinct()
             check(hosts.isNotEmpty()) { "Нет доступных адресов серверов gfVPN." }
-            DesktopGfVpnStartPlan({ bundled.createEngine(addresses, ipv6Enabled) }, start.config, hosts, initialRefresh)
+            DesktopGfVpnStartPlan(
+                { bundled.createEngine(addresses, ipv6Enabled).also { it.engine.attemptHistory = attemptHistory } },
+                start.config, hosts, initialRefresh,
+            )
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (interrupted: InterruptedException) {

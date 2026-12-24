@@ -2,6 +2,8 @@ package ru.ozero.desktop
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithTag
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
@@ -184,6 +186,29 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
         assertEquals(imported.id, DesktopWarpProfileStore().load().single().id)
         assertEquals(backup.subscriptionGroups, DesktopSubscriptionStore().load())
         assertEquals(backup.byeDpiSettings, DesktopByeDpiSettingsStore().load())
+    }
+
+    @Test
+    fun `interrupted restore replaces the entire interactive workspace with recovery notice`() {
+        val target = home.resolve("restore.ozbk")
+        val original = DesktopUserPreferences(manualEngineId = "FPTN")
+        DesktopPreferencesStore().save(original)
+        DesktopBackupArchive.write(
+            target, DesktopBackupData(DesktopUserPreferences(manualEngineId = "WARP"), emptyList()),
+            PASSWORD.toCharArray(),
+        )
+        app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = Dialogs(target))) {
+            DesktopBackupRecoveryJournal().record(
+                listOf(DesktopBackupRecoveryJournal.Snapshot(DesktopBackupStoreKey.PREFERENCES, null)),
+            )
+            confirmBackupImport()
+            awaitMessage("Требуется восстановление настроек")
+            onNodeWithTag("backup_recovery_required").assertIsDisplayed()
+            assertTrue(onAllNodesWithText("Импортировать настройки").fetchSemanticsNodes().isEmpty())
+            assertTrue(onAllNodesWithText("Экспортировать настройки").fetchSemanticsNodes().isEmpty())
+            assertEquals(original, DesktopPreferencesStore().load())
+            assertTrue(Files.isRegularFile(DesktopPaths.current.backupRollbackJournal()))
+        }
     }
 
     @Test

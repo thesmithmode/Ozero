@@ -6,8 +6,13 @@ internal object DesktopEngineSessionVerifier {
         singboxUsesByeDpiChain: Boolean = false,
         byeDpiUsesSingboxChain: Boolean = false,
         telegramWssPolicySupported: Boolean = false,
+        standaloneByeDpiPolicySupported: Boolean = false,
     ): String? = when (attemptedEngineId.uppercase()) {
-        "BYEDPI" -> if (byeDpiUsesSingboxChain) "byedpi-singbox" else null
+        "BYEDPI" -> when {
+            byeDpiUsesSingboxChain -> "byedpi-singbox"
+            standaloneByeDpiPolicySupported -> "byedpi"
+            else -> null
+        }
         "TGWSS" -> "tgwss".takeIf { telegramWssPolicySupported }
         "WARP" -> "warp"
         "FPTN" -> "fptn"
@@ -18,6 +23,9 @@ internal object DesktopEngineSessionVerifier {
         "GFVPN" -> GFVPN_ENGINE_ID
         else -> null
     }
+
+    fun isPolicyByeDpiEngine(engineId: String?): Boolean =
+        engineId == "byedpi" || engineId == "byedpi-singbox"
 
     fun ownsCurrentSession(
         attemptedEngineId: String,

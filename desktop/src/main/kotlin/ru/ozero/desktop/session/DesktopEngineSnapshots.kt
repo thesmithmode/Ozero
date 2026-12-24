@@ -1,5 +1,6 @@
 package ru.ozero.desktop.session
 
+import ru.ozero.desktop.DesktopEngineSessionVerifier
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
@@ -17,7 +18,7 @@ internal data class DesktopEngineSnapshots(
     val fptn: FptnDesktopConnection.Snapshot,
     val urNetwork: UrnetworkDesktopConnection.Snapshot,
 ) {
-    val policyByeDpiActive: Boolean get() = proxy.engineId == POLICY_BYEDPI_ID
+    val policyByeDpiActive: Boolean get() = DesktopEngineSessionVerifier.isPolicyByeDpiEngine(proxy.engineId)
 
     companion object {
         const val POLICY_BYEDPI_ID = "byedpi-singbox"
@@ -32,7 +33,7 @@ internal data class DesktopEngineSnapshots(
             urNetwork: () -> UrnetworkDesktopConnection.Snapshot,
         ): DesktopEngineSnapshots {
             val proxySnapshot = proxy()
-            val policyByeDpi = proxySnapshot.engineId == POLICY_BYEDPI_ID
+            val policyByeDpi = DesktopEngineSessionVerifier.isPolicyByeDpiEngine(proxySnapshot.engineId)
             val standaloneFailure = if (policyByeDpi) null else byeDpiFailure()
             return DesktopEngineSnapshots(
                 singbox = singbox(),

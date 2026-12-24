@@ -44,6 +44,7 @@ class GfVpnV2Engine(
 ) : DesktopLoopbackOnlyProxyEngine {
     override val id: String = ID
     private val ipv4Hosts = ipv4Hosts?.mapValues { (_, addresses) -> addresses.toList() }
+    internal var attemptHistory = GfVpnAttemptHistory()
 
     @Volatile
     var activeNode: GfVpnNode? = null
@@ -90,7 +91,9 @@ class GfVpnV2Engine(
         } else {
             ipv4Probe(ipv4Hosts, latencyProbe) { node, address -> reachableAddresses[node.key] = address }
         }
-        val candidates = GfVpnNodeSelector.candidates(eligible, selectedKey, probe)
+        val selected = GfVpnNodeSelector.filter(eligible, selectedKey)
+        val round = attemptHistory.begin(selected, selectedKey, ipv6Enabled)
+        val candidates = round.prioritize(GfVpnNodeSelector.candidates(round.prioritize(selected), selectedKey, probe))
         check(candidates.isNotEmpty()) { "Нет доступных серверов gfVPN для выбранного режима" }
         val attempts = ArrayDeque(candidateAttempts(candidates, reachableAddresses))
         var lastFailure: Exception? = null
@@ -99,12 +102,14 @@ class GfVpnV2Engine(
             val (node, runtimeNode) = attempts.removeFirst()
             checkStartupNotInterrupted()
             try {
-                return startNode(node, runtimeNode)
+                return startNode(node, runtimeNode).also { round.succeeded(node) }
             } catch (exit: GfVpnRuntimeExit) {
                 checkStartupNotInterrupted()
                 if (!retriedLocalBind && exit.kind == GfVpnExitCause.LOCAL_BIND) {
                     retriedLocalBind = true
                     attempts.addFirst(node to runtimeNode)
+                } else if (exit.kind != GfVpnExitCause.LOCAL_BIND && exit.kind != GfVpnExitCause.PERMISSION) {
+                    round.failed(node)
                 }
                 lastFailure = exit
             } catch (_: InterruptedException) {
@@ -114,6 +119,7 @@ class GfVpnV2Engine(
                 throw failure
             } catch (failure: Exception) {
                 checkStartupNotInterrupted()
+                round.failed(node)
                 lastFailure = failure
             }
         }

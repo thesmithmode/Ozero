@@ -103,6 +103,7 @@ internal fun desktopEngineLabel(id: String): String = when (id) {
     "warp" -> "WARP"
     "fptn" -> "FPTN"
     "urnetwork" -> "URnetwork"
+    "byedpi" -> "ByeDPI"
     "byedpi-singbox" -> "ByeDPI → Sing-box"
     else -> id
 }

@@ -63,6 +63,50 @@ private fun DesktopAppState.configuredGfVpnFactory(ipv6Enabled: Boolean): Policy
     )
 }
 
+private fun byeDpiChainPolicyFactory(
+    selected: SingboxDesktopProfile,
+    byeDpiConfig: String,
+    ipv6Enabled: Boolean,
+): PolicyTunTargetFactory = PolicyTunTargetFactory("byedpi-singbox") {
+    var head: BundledByeDpiRuntime? = null
+    var tailRuntime: BundledSingboxRuntime? = null
+    var chain: DesktopProxyChainEngine? = null
+    try {
+        val tailConfig = selected.runtimeJson(ipv6Enabled)
+        val headRuntime = BundledByeDpiRuntime().also { head = it }
+        check(headRuntime.availability().availableForFullTunnel) {
+            headRuntime.availability().reason
+        }
+        val singboxRuntime = BundledSingboxRuntime.extract().also { tailRuntime = it }
+        val tail = singboxRuntime.createEngine(selected)
+        chain = DesktopProxyChainEngine(
+            head = headRuntime,
+            tail = tail,
+            headConfigJson = byeDpiConfig,
+            tailConfigJson = tailConfig,
+            ownedResources = listOf(singboxRuntime),
+        )
+        head = null
+        tailRuntime = null
+        PolicyTunTargetProxy.start(
+            checkNotNull(chain),
+            "",
+            selected.upstreamHosts,
+            "byedpi-singbox",
+        )
+    } catch (failure: Throwable) {
+        runCatching {
+            if (chain != null) {
+                chain?.close()
+            } else {
+                head?.close()
+                tailRuntime?.close()
+            }
+        }.onFailure(failure::addSuppressed)
+        throw failure
+    }
+}
+
 internal fun DesktopAppState.configuredProxyTargetFactories(
     requiredEngineIds: Set<String>,
     alreadyPreparedEngineIds: Set<String>,
@@ -95,49 +139,16 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
                 }
             )
         }
-        if (selected != null && "byedpi-singbox" in needed && byeDpiCapabilities.availableForFullTunnel) {
-            val byeDpiConfig = byeDpiSettings.runtimeConfig()
+        if ("byedpi" in needed) {
+            val config = byeDpiSettings.runtimeConfig()
             add(
-                PolicyTunTargetFactory("byedpi-singbox") {
-                    var head: BundledByeDpiRuntime? = null
-                    var tailRuntime: BundledSingboxRuntime? = null
-                    var chain: DesktopProxyChainEngine? = null
-                    try {
-                        val tailConfig = selected.runtimeJson(ipv6Enabled)
-                        val headRuntime = BundledByeDpiRuntime().also { head = it }
-                        check(headRuntime.availability().availableForFullTunnel) {
-                            headRuntime.availability().reason
-                        }
-                        val singboxRuntime = BundledSingboxRuntime.extract().also { tailRuntime = it }
-                        val tail = singboxRuntime.createEngine(selected)
-                        chain = DesktopProxyChainEngine(
-                            head = headRuntime,
-                            tail = tail,
-                            headConfigJson = byeDpiConfig,
-                            tailConfigJson = tailConfig,
-                            ownedResources = listOf(singboxRuntime),
-                        )
-                        head = null
-                        tailRuntime = null
-                        PolicyTunTargetProxy.start(
-                            checkNotNull(chain),
-                            "",
-                            selected.upstreamHosts,
-                            "byedpi-singbox",
-                        )
-                    } catch (failure: Throwable) {
-                        runCatching {
-                            if (chain != null) {
-                                chain?.close()
-                            } else {
-                                head?.close()
-                                tailRuntime?.close()
-                            }
-                        }.onFailure(failure::addSuppressed)
-                        throw failure
-                    }
+                PolicyTunTargetFactory("byedpi") {
+                    PolicyTunTargetProxy.start(BundledByeDpiRuntime(), config, emptyList(), "byedpi")
                 }
             )
+        }
+        if (selected != null && "byedpi-singbox" in needed && byeDpiCapabilities.availableForFullTunnel) {
+            add(byeDpiChainPolicyFactory(selected, byeDpiSettings.runtimeConfig(), ipv6Enabled))
         }
         val operaAddress = userPreferences.operaServerAddress
         if (operaAddress != null && "opera" in needed) {

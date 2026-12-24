@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.security.MessageDigest
+import ru.ozero.desktop.vpn.routing.isMarkedStandaloneByeDpi
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingEngineOutbound
@@ -90,11 +91,7 @@ internal class SingboxPolicyTunConfig private constructor(
                 "The active bridge must provide its protected DNS interface."
             }
             val targets = normalizeTargets(activeTarget, availableTargets)
-            targets.forEach { target ->
-                require(target.upstreamHosts.isNotEmpty()) {
-                    "Each live desktop engine must declare upstream bypass endpoints."
-                }
-            }
+            targets.forEach(::requirePolicyTargetUpstreams)
             require(!isWindowsHost() || !usesDirect(policy)) {
                 "Direct routing is unavailable on Windows while the full-tunnel kill switch is active. Remove Direct rules or use a tunnel action."
             }
@@ -124,11 +121,14 @@ internal class SingboxPolicyTunConfig private constructor(
                 }
                 outbounds.put(outbound)
             }
-            val routeRules = DesktopRoutingPolicySingboxCompiler.compile(
-                policy = policy,
-                activeEngine = engineOutbounds.getValue(activeTarget.engineId),
-                engineOutbounds = engineOutbounds,
-                resolveServerTag = realDnsTag,
+            val routeRules = withNumericByeDpiResolution(
+                DesktopRoutingPolicySingboxCompiler.compile(
+                    policy = policy,
+                    activeEngine = engineOutbounds.getValue(activeTarget.engineId),
+                    engineOutbounds = engineOutbounds,
+                    resolveServerTag = realDnsTag,
+                ),
+                targets, realDnsTag,
             )
             val finalTag = when (policy.defaultAction) {
                 DesktopRoutingAction.ENGINE -> policy.defaultEngineId?.let(tagsByEngineId::get) ?: "engine"
@@ -579,11 +579,7 @@ private fun buildRoutingConfig(
         "The policy DNS resolver must be an IPv4 address."
     }
     val targets = normalizeTargets(activeTarget, availableTargets)
-    targets.forEach { target ->
-        require(target.upstreamHosts.isNotEmpty()) {
-            "Each live desktop engine must declare upstream bypass endpoints."
-        }
-    }
+    targets.forEach(::requirePolicyTargetUpstreams)
     val tagsByEngineId = targets.associate { target ->
         target.engineId to
             if (target.engineId == activeTarget.engineId) "engine" else targetTag(target.engineId)
@@ -608,7 +604,7 @@ private fun buildRoutingConfig(
         probeHosts = probeHosts,
         directAllowed = !isWindowsHost(),
     )
-    val routeRules = compiled.routeRules
+    val routeRules = withNumericByeDpiResolution(compiled.routeRules, targets, realDnsTag)
     val usedTags = compiledOutboundTags(routeRules) + compiled.finalTag
     val usedBridge = activeTarget.isBridge ||
         targets.any { it.isBridge && tagsByEngineId.getValue(it.engineId) in usedTags }
@@ -685,6 +681,38 @@ private fun buildRoutingConfig(
         .toString()
 }
 
+private fun requirePolicyTargetUpstreams(target: DesktopPolicyTunOutboundTarget) {
+    if (target.engineId == "byedpi") {
+        require(
+            !target.isBridge &&
+                target.upstreamHosts.isEmpty() &&
+                isMarkedStandaloneByeDpi(target.engineId, target.linuxByeDpiLeaseId)
+        ) {
+            "Standalone ByeDPI policy target requires its exact marked Linux process lease."
+        }
+    } else {
+        require(target.upstreamHosts.isNotEmpty()) {
+            "Each live desktop engine must declare upstream bypass endpoints."
+        }
+    }
+}
+
+/** CIADPI intentionally has -N; sing-box must resolve the destination inside the policy DNS path. */
+private fun withNumericByeDpiResolution(
+    rules: JSONArray,
+    targets: List<DesktopPolicyTunOutboundTarget>,
+    dnsTag: String,
+): JSONArray {
+    if (targets.none { it.engineId == "byedpi" } ||
+        (0 until rules.length()).any { rules.getJSONObject(it).optString("action") == "resolve" }
+    ) {
+        return rules
+    }
+    return JSONArray().put(JSONObject().put("action", "resolve").put("server", dnsTag)).apply {
+        for (index in 0 until rules.length()) put(rules.getJSONObject(index))
+    }
+}
+
 private fun policyTunInbounds(ipv6Enabled: Boolean): JSONArray = JSONArray().put(
     JSONObject()
         .put("type", "tun")
@@ -737,6 +765,7 @@ internal class DesktopPolicyTunProxyTarget(
 ) : DesktopPolicyTunOutboundTarget {
     override val engineId: String get() = proxy.engineId
     override val upstreamHosts: List<String> get() = proxy.upstreamHosts
+    override val linuxByeDpiLeaseId: String? get() = proxy.linuxByeDpiLeaseId
     override val isBridge: Boolean = false
     override val interfaceName: String? = null
     override val host: String get() = proxy.endpointHost

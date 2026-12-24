@@ -2,6 +2,8 @@ package ru.ozero.desktop
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RoutingConfig
@@ -11,7 +13,7 @@ import ru.ozero.shared.routingui.RoutingGroupSources
 
 internal class StandaloneByeDpiPolicyAdmissionTest {
     @Test
-    fun `standalone policy rejects classifier and DNS requirements`() {
+    fun `legacy HEV rejects classifier and DNS requirements while marked policy identifies them`() {
         val default = RoutingConfig()
         val group = RoutingGroup(
             id = "test",
@@ -26,8 +28,27 @@ internal class StandaloneByeDpiPolicyAdmissionTest {
             default.copy(groups = listOf(group)),
             default.copy(finalAction = RoutingGroupAction.Direct),
             default.copy(dnsProvider = DnsProvider.CLOUDFLARE),
-        ).forEach { config -> assertEquals(message, standaloneByeDpiPolicyFailure(config, false)) }
+        ).forEach { config ->
+            assertEquals(message, standaloneByeDpiPolicyFailure(config, false))
+            assertTrue(requiresStandaloneByeDpiPolicy(config))
+        }
+        assertFalse(requiresStandaloneByeDpiPolicy(default))
+        assertEquals(
+            "byedpi",
+            DesktopEngineSessionVerifier.policyEngineIdForAttempt(
+                "BYEDPI", standaloneByeDpiPolicySupported = true,
+            )
+        )
         assertNull(standaloneByeDpiPolicyFailure(default.copy(groups = listOf(group.copy(enabled = false))), false))
+    }
+
+    @Test
+    fun `marked policy rejects a disabled UDP resolver rather than reporting a working VPN`() {
+        val settings = RoutingConfig(privateDirect = false)
+        assertTrue(checkNotNull(markedByeDpiPolicySetupFailure(settings, false, "-U")).contains("UDP"))
+        assertNull(markedByeDpiPolicySetupFailure(settings.copy(dnsProvider = DnsProvider.CLOUDFLARE), false, "-U"))
+        assertTrue(checkNotNull(markedByeDpiPolicySetupFailure(settings, true, "-Kt,h")).contains("локальной"))
+        assertNull(markedByeDpiPolicySetupFailure(settings, false, "-Kt,h"))
     }
 
     @Test

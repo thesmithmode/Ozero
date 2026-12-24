@@ -286,7 +286,7 @@ private fun DesktopAppState.AppSettingsFptn(modifier: Modifier) {
 
 @Composable
 private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
-    val policyByeDpiSession = proxyConnectionSnapshot.engineId == "byedpi-singbox"
+    val policyByeDpiSession = DesktopEngineSessionVerifier.isPolicyByeDpiEngine(proxyConnectionSnapshot.engineId)
     val byeDpiScreenState =
         if (policyByeDpiSession) proxyConnectionSnapshot.state else byeDpiState
     ByeDpiDesktopSettingsScreen(
@@ -300,6 +300,7 @@ private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
         settings = byeDpiSettings,
         settingsError = byeDpiSettingsError,
         settingsEditable = byeDpiScreenState == DesktopVpnController.State.STOPPED &&
+            proxyConnectionSnapshot.liveEngineIds.none(DesktopEngineSessionVerifier::isPolicyByeDpiEngine) &&
             !byeDpiOperationPending &&
             !proxyConnectionSnapshot.operationPending,
         onSaveSettings = { candidate ->

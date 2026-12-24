@@ -1,11 +1,13 @@
 package ru.ozero.desktop.settings
 
 import java.io.IOException
+import java.nio.channels.FileChannel
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermissions
 import org.json.JSONArray
 import org.json.JSONObject
@@ -89,6 +91,7 @@ class DesktopGfVpnSettingsStore(file: Path = DesktopPaths.current.gfVpn()) {
         try {
             if (!posix) setOwnerOnlyAcl(temporary)
             Files.write(temporary, content)
+            FileChannel.open(temporary, StandardOpenOption.WRITE).use { it.force(true) }
             try {
                 Files.move(temporary, settingsFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             } catch (unsupported: AtomicMoveNotSupportedException) {

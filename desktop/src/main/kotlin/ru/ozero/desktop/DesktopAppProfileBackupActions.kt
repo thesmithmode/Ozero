@@ -20,6 +20,7 @@ import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopBackupArchive
+import ru.ozero.desktop.settings.DesktopBackupRollbackException
 import ru.ozero.desktop.settings.BackupCategory
 import ru.ozero.desktop.settings.DesktopBackupData
 import ru.ozero.desktop.settings.DesktopUserPreferences
@@ -229,15 +230,19 @@ private fun DesktopAppState.launchDesktopBackup(password: CharArray, restoring: 
                 desktopBackupMessage = "Операция резервного копирования прервана."
             }
             desktopBackupBusy = false
-            desktopBackupRestoring = false
+            // Keep all mutation guards engaged until startup recovers the journal, but
+            // release the window shutdown guard so the application can be restarted.
+            desktopBackupRestoring = desktopBackupRecoveryRequired
             if (restoring) ui.backupRestoration.set(false)
         }
     }
 }
 
-internal val DesktopAppState.backupImportBlocked: Boolean get() = backupImportBlocked(includeLive = true)
+internal val DesktopAppState.backupImportBlocked: Boolean get() =
+    desktopBackupRecoveryRequired || backupImportBlocked(includeLive = true)
 
-internal val DesktopAppState.settingsChangeBlocked: Boolean get() = backupImportBlocked(includeLive = false)
+internal val DesktopAppState.settingsChangeBlocked: Boolean get() =
+    desktopBackupRecoveryRequired || backupImportBlocked(includeLive = false)
 
 internal fun DesktopAppState.cachedSingboxSelectionBlocked(includeLive: Boolean): Boolean =
     desktopBackupRestoring ||
@@ -359,7 +364,7 @@ private fun DesktopAppState.readSelectedBackupSources(categories: Set<BackupCate
 }
 
 internal val DesktopAppState.exportDesktopBackup get() = export@{ categories: Set<BackupCategory> ->
-    if (desktopBackupBusy) return@export
+    if (desktopBackupBusy || desktopBackupRecoveryRequired) return@export
     if (BackupCategory.CORE in categories && !subscriptionStoreAvailable) {
         desktopBackupMessage = "Не удалось прочитать подписки, поэтому резервная копия не создана."
     } else {
@@ -373,7 +378,7 @@ internal val DesktopAppState.exportDesktopBackup get() = export@{ categories: Se
         if (target != null) {
             val password = backupDialogLauncher.requestPassword(confirm = true)
             if (password != null) {
-                if (desktopBackupBusy) {
+                if (desktopBackupBusy || desktopBackupRecoveryRequired) {
                     Arrays.fill(password, '\u0000')
                     return@export
                 }
@@ -401,6 +406,7 @@ internal val DesktopAppState.importDesktopBackup get() = {
 }
 
 private fun DesktopAppState.canStartBackupImport(): Boolean {
+    if (desktopBackupRecoveryRequired) return false
     if (warpProfileImportJob?.isActive == true) {
         desktopBackupMessage = "Дождитесь завершения импорта WARP перед восстановлением."
         return false
@@ -440,7 +446,10 @@ internal fun DesktopAppState.importDesktopBackupCategories(requested: Set<Backup
                 result.onSuccess { restored ->
                     applyDesktopRestore(restored)
                     desktopBackupMessage = restored.message(requested)
-                }.onFailure { desktopBackupMessage = desktopRestoreError(it) }
+                }.onFailure { failure ->
+                    if (failure is DesktopBackupRollbackException) desktopBackupRecoveryRequired = true
+                    desktopBackupMessage = desktopRestoreError(failure)
+                }
             }
         }
     }

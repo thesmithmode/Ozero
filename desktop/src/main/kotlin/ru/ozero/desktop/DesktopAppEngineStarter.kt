@@ -2,6 +2,8 @@ package ru.ozero.desktop
 
 import java.util.concurrent.CompletableFuture
 import javax.swing.SwingUtilities
+import ru.ozero.desktop.engines.byedpi.BundledByeDpiRuntime
+import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopArguments
 import ru.ozero.desktop.engines.byedpi.shouldUseByeDpiSingboxChain
 import ru.ozero.desktop.engines.byedpi.startStandaloneByeDpi
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
@@ -34,16 +36,34 @@ private const val SINGBOX_SETUP = "Импортируйте профиль sing-
 private const val BYEDPI_CONFIG = "Параметры ByeDPI некорректны."
 private const val URNETWORK_TERMS = "Подтвердите условия URnetwork перед Auto-подключением."
 
-/** Standalone ByeDPI has no policy classifier or configurable tunnel DNS. */
-internal fun standaloneByeDpiPolicyFailure(config: RoutingConfig, bypassLan: Boolean): String? = when {
+/** The legacy HEV fast path cannot apply custom routing or DNS. */
+internal fun requiresStandaloneByeDpiPolicy(config: RoutingConfig): Boolean =
     config.enabledGroups.isNotEmpty() ||
         config.finalAction != RoutingGroupAction.Auto ||
-        config.dnsProvider != DnsProvider.ENGINE ->
+        config.dnsProvider != DnsProvider.ENGINE
+
+internal fun DesktopAppState.usesLinuxStandaloneByeDpiPolicy(): Boolean =
+    System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
+        byeDpiCapabilities.availableForFullTunnel &&
+        !userPreferences.desktopProxyChainEnabled &&
+        requiresStandaloneByeDpiPolicy(routingEditor.config)
+
+internal fun standaloneByeDpiPolicyFailure(config: RoutingConfig, bypassLan: Boolean): String? = when {
+    requiresStandaloneByeDpiPolicy(config) ->
         "Полный туннель ByeDPI требует DNS движка и изменения правил. " +
             "Чтобы сохранить правила, включите цепочку с профилем sing-box."
     bypassLan && !config.privateDirect ->
         "Обход локальной сети несовместим с запретом прямого доступа к ней."
     else -> null
+}
+
+internal fun markedByeDpiPolicySetupFailure(config: RoutingConfig, bypassLan: Boolean, args: String): String? {
+    if (bypassLan && !config.privateDirect) return "Обход локальной сети несовместим с запретом прямого доступа к ней."
+    val options = ByeDpiDesktopArguments.parse(args) ?: return BYEDPI_CONFIG
+    if (config.dnsProvider == DnsProvider.ENGINE && ("-U" in options || "--no-udp" in options)) {
+        return "ByeDPI отключает UDP. Выберите защищённый DNS-over-HTTPS или разрешите UDP в параметрах ByeDPI."
+    }
+    return null
 }
 
 internal fun DesktopAppState.desktopRoutingSetupFailure(engineId: String): String? {
@@ -56,6 +76,13 @@ internal fun DesktopAppState.desktopRoutingSetupFailure(engineId: String): Strin
     val chained = linux &&
         shouldUseByeDpiSingboxChain(singboxConfiguredForStart, userPreferences.desktopProxyChainEnabled)
     if (engineId != DesktopEngineOption.BYEDPI.name || chained) return null
+    if (usesLinuxStandaloneByeDpiPolicy()) {
+        return markedByeDpiPolicySetupFailure(
+            routingEditor.config,
+            userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+            byeDpiSettings.args,
+        )
+    }
     return standaloneByeDpiPolicyFailure(
         routingEditor.config,
         userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
@@ -200,6 +227,8 @@ private fun DesktopAppState.startSingleDesktopEngine(
                 onSuccess = { startConfiguredByeDpiChain(it, consentHandover) },
                 onFailure = { failedBeforeStart(it.message ?: SINGBOX_SETUP) },
             )
+        } else if (usesLinuxStandaloneByeDpiPolicy()) {
+            startMarkedByeDpiPolicy(consentHandover)
         } else {
             startStandaloneByeDpi(
                 capabilities = byeDpiCapabilities,
@@ -470,6 +499,20 @@ private fun DesktopAppState.startFptnEngine(
             }
         }
     }
+}
+
+private fun DesktopAppState.startMarkedByeDpiPolicy(
+    consentHandover: Boolean,
+): CompletableFuture<DesktopEngineStartOutcome> {
+    val config = runCatching { byeDpiSettings.runtimeConfig() }.getOrElse { return failedBeforeStart(BYEDPI_CONFIG) }
+    val runtime = runCatching { BundledByeDpiRuntime() }.getOrElse {
+        return failedBeforeStart(it.message ?: "Не удалось подготовить ByeDPI runtime.")
+    }
+    // The exact Linux marked process lease, not an arbitrary bypass host, owns this egress.
+    return connectPolicyProxyEngine(
+        runtime, config, emptyList(), userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+        "byedpi", consentHandover, userPreferences.ipv6Enabled,
+    )
 }
 
 private fun DesktopAppState.startConfiguredByeDpiChain(

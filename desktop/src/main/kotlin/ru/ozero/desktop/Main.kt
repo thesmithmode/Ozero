@@ -504,6 +504,12 @@ internal fun OzeroDesktopApp(
 @Composable
 private fun DesktopAppState.DesktopSession() {
     coroutineScope = rememberCoroutineScope { coroutineExceptionHandler }
+    // A pending rollback is never a usable workspace. Stop background mutators and
+    // retain only the recovery notice and normal window shutdown.
+    if (desktopBackupRecoveryRequired) {
+        DesktopAppContent()
+        return
+    }
     MonitorDesktopConnections()
 
     LaunchedEffect(engineUnavailableReason) {

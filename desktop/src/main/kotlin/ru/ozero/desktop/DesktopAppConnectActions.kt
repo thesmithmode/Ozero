@@ -272,6 +272,8 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                         shouldUseByeDpiSingboxChain(
                             singboxConfiguredForStart, userPreferences.desktopProxyChainEnabled,
                         ),
+                    standaloneByeDpiPolicySupported = engineId == DesktopEngineOption.BYEDPI.name &&
+                        usesLinuxStandaloneByeDpiPolicy(),
                     telegramWssPolicySupported = engineId == DesktopEngineOption.TGWSS.name &&
                         desktopEngineReadiness.isSupported(engineId),
                 )
@@ -580,7 +582,7 @@ internal val DesktopAppState.connectByeDpi: () -> Unit get() = {
     start.whenComplete { result, failure ->
         SwingUtilities.invokeLater {
             byeDpiOperationPending = false
-            byeDpiState = if (proxyConnectionSnapshot.engineId == "byedpi-singbox") {
+            byeDpiState = if (DesktopEngineSessionVerifier.isPolicyByeDpiEngine(proxyConnectionSnapshot.engineId)) {
                 proxyConnectionSnapshot.state
             } else {
                 byeDpiRuntime.state

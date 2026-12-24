@@ -1571,6 +1571,9 @@ jobs:
       - name: Verify Telegram WARP target route isolation and cleanup
         timeout-minutes: 5
         run: sudo python desktop/tests/smoke_tgwss_warp_routes.py
+      - name: Verify marked standalone ByeDPI numeric IPv4 and IPv6 policy egress
+        timeout-minutes: 5
+        run: sudo python desktop/tests/smoke_singbox_byedpi_policy.py --byedpi desktop/src/main/resources/native/byedpi/linux-x86_64/ciadpi --singbox desktop/src/main/resources/native/singbox/linux-x86_64/sing-box
       - name: Verify scoped WARP TCP and UDP traffic and no physical fallback
         timeout-minutes: 5
         run: sudo python desktop/tests/smoke_tgwss_full_warp.py
