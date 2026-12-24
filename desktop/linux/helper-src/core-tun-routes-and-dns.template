@@ -226,7 +226,12 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
             # kernel change but before the next state write, stop can still undo it.
             state["applied"].append(operation)
             write_state(state)
-            add_route_operation(operation, plan, state.get("dnsBackend"), state["linkIndex"], state["uuid"])
+            fingerprint = add_route_operation(operation, plan, state.get("dnsBackend"), state["linkIndex"], state["uuid"])
+            if (
+                operation["kind"] == "dns" and plan["interfaceName"] == POLICY_TUN_INTERFACE
+                and state["dnsBackend"] == "nftables" and isinstance(fingerprint, str)
+            ):
+                state["dnsGuardFingerprint"] = fingerprint
         check_cancelled()
         state["phase"] = "active"
         write_state(state)
@@ -643,7 +648,7 @@ def nft_dns_redirect_present():
     return result.returncode == 0
 
 
-def nft_dns_redirect_handle(owner):
+def nft_dns_redirect_handle(owner, fingerprint_out=None):
     if owner is None:
         return None
     expected = "ozero_" + validate_uuid(owner).replace("-", "")
@@ -669,6 +674,11 @@ def nft_dns_redirect_handle(owner):
             if (chain.get("family") == "inet" and chain.get("table") == NFT_DNS_TABLE
                     and chain.get("name") == expected):
                 marker = True
+        if handle is not None and marker and fingerprint_out is not None:
+            # Generated rules have no counters. Ignore only nft's tool-version metadata;
+            # include all table/chain/rule handles and expressions in the exact snapshot.
+            rules = [entry for entry in entries if "metainfo" not in entry]
+            fingerprint_out.append(hashlib.sha256(serialize_json(rules)).hexdigest())
         return handle if marker else None
     except (ValueError, KeyError, TypeError, AttributeError):
         raise DnsRedirectError("The DNS redirect ownership could not be inspected") from None
@@ -688,8 +698,10 @@ def apply_nft_dns_redirect(dns_servers, tunnel_ipv6=False, owner=None, interface
             f"The DNS redirect could not be applied: nft exited with status {result.returncode} "
             f"({nft_failure_detail(result)})"
         )
-    if nft_dns_redirect_handle(owner) is None:
+    fingerprints = []
+    if nft_dns_redirect_handle(owner, fingerprints) is None:
         raise DnsRedirectError("The DNS redirect could not be verified after nft applied it")
+    return fingerprints[0]
 
 
 def remove_nft_dns_redirect(owner=None):
@@ -788,9 +800,8 @@ def apply_warp_dns(interface_name, dns_servers, backend=None, link_index=None, o
     if link_index is not None and tunnel_link_index(interface_name) != link_index:
         raise HelperError("The tunnel link identity changed")
     if (backend or warp_dns_backend()) != "resolved":
-        apply_nft_dns_redirect(dns_servers, tunnel_ipv6=interface_has_ipv6(interface_name), owner=owner,
-                               interface_name=interface_name)
-        return
+        return apply_nft_dns_redirect(dns_servers, tunnel_ipv6=interface_has_ipv6(interface_name), owner=owner,
+                                      interface_name=interface_name)
     validate_resolved_dns_root_exclusive(interface_name)
     link = str(link_index) if link_index is not None else interface_name
     run_resolvectl(["dns", link, *dns_servers])

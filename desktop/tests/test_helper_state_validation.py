@@ -358,10 +358,17 @@ class HelperStateValidationTest(unittest.TestCase):
         self.assertEqual(parent_uuid, self.helper.validate_singbox_tun_state(
             dict(state, parentUuid=parent_uuid), self.lease_id,
         )["parentUuid"])
+        classifier_uuid = "12345678-1234-4234-8234-123456789abc"
+        self.assertEqual(classifier_uuid, self.helper.validate_singbox_tun_state(
+            dict(state, classifierUuid=classifier_uuid), self.lease_id,
+        )["classifierUuid"])
         for invalid in (
             dict(state, extra=True), dict(state, version=True), dict(state, uuid="bad"),
             dict(state, uid=True), dict(state, uid=0), dict(state, mode="warp"),
             dict(state, phase="failed"), dict(state, parentUuid="bad"),
+            dict(state, classifierUuid="bad"), dict(state, classifierUuid=self.lease_id),
+            dict(state, parentUuid=parent_uuid, classifierUuid=parent_uuid),
+            dict(state, byeDpiUuid=parent_uuid, classifierUuid=parent_uuid),
         ):
             with self.subTest(invalid=invalid), self.assertRaises(self.helper.HelperError):
                 self.helper.validate_singbox_tun_state(invalid, self.lease_id)

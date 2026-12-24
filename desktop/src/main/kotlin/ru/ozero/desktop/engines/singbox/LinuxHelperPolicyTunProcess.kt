@@ -16,6 +16,7 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
  */
 internal class LinuxHelperPolicyTunProcess(
     private val stopLease: (String, Long) -> Unit = LinuxHelperSessionBroker::stop,
+    private val restartLease: (String, Long) -> LinuxHelperSessionLease = LinuxHelperSessionBroker.restartClassifier,
     private val startLease: (String, JSONObject) -> LinuxHelperSessionLease = { leaseId, payload ->
         LinuxHelperSessionBroker.start(leaseId, payload, START_TIMEOUT_MILLIS)
     },
@@ -42,6 +43,22 @@ internal class LinuxHelperPolicyTunProcess(
         } catch (error: Exception) {
             failure = error
             null
+        }
+        stateLocked()
+    }
+
+    override val supportsRetainedRestart: Boolean get() = true
+
+    override fun restartRetained(): PolicyTunProcess.State = synchronized(lock) {
+        val previous = lease ?: return@synchronized stateLocked()
+        if (!previous.exitSignal.isDone || pendingLeaseId != null) return@synchronized stateLocked()
+        failure = null
+        try {
+            lease = restartLease(previous.leaseId, START_TIMEOUT_MILLIS)
+        } catch (error: Exception) {
+            // Even a lost response does not establish that the old guard is gone.
+            // Keep the same lease ID available for an explicit Stop.
+            failure = error
         }
         stateLocked()
     }

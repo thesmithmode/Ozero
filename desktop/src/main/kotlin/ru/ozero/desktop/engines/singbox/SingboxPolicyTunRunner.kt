@@ -7,9 +7,12 @@ import java.security.MessageDigest
 import java.net.NetworkInterface
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import org.json.JSONObject
 import ru.ozero.desktop.engines.urnetwork.WindowsUrnetworkInterfaceConfigurator
 import ru.ozero.desktop.vpn.core.TunnelOptions
@@ -43,13 +46,15 @@ internal class SingboxPolicyTunRunner(
     private val pollIntervalMillis: Long = 50,
     private val runtimeOwner: AutoCloseable? = null,
 ) : AutoCloseable {
-    private val lock = Any()
+    private val lock = ReentrantLock()
     private var deviceLease: AutoCloseable? = null
     private var routeLease: AutoCloseable? = null
 
     @Volatile private var targets: List<PolicyTunTarget> = emptyList()
     private var closed = false
     private var observedSession = 0L
+
+    @Volatile private var classifierFailure = false
 
     @Volatile private var currentState: State = State.Stopped
 
@@ -58,7 +63,36 @@ internal class SingboxPolicyTunRunner(
 
     fun state(): State = currentState
 
-    fun retainedTargetIds(): List<String> = targets.map(PolicyTunTarget::engineId)
+    val retainedTargetIds: List<String> get() = targets.map(PolicyTunTarget::engineId)
+
+    val canRecoverClassifier: Boolean get() = classifierFailure &&
+        currentState is State.Failed &&
+        process.supportsRetainedRestart
+
+    /** Recover only the classifier, preserving every active engine target and route lease. */
+    fun recoverClassifier(): State = lock.withLock {
+        val resourcesHeld = deviceLease != null && routeLease != null
+        val targetsHealthy = targets.none(PolicyTunTarget::isExited)
+        val eligible = canRecoverClassifier && !closed && resourcesHeld
+        if (!eligible || !targetsHealthy) {
+            classifierFailure = false
+            return@withLock currentState
+        }
+        val replacement = process.restartRetained()
+        val ready = replacement is PolicyTunProcess.State.Running && awaitInterface(RoutePlan.SINGBOX_LINUX_INTERFACE)
+        if (ready && process.state() is PolicyTunProcess.State.Running && targets.none(PolicyTunTarget::isExited)) {
+            classifierFailure = false
+            currentState = State.Active
+            observeExit()
+        } else {
+            // A process that may still be alive cannot be replaced a second time.
+            classifierFailure = replacement is PolicyTunProcess.State.Failed && targets.none(PolicyTunTarget::isExited)
+            val cause = (replacement as? PolicyTunProcess.State.Failed)?.cause
+                ?: IllegalStateException("The classifier could not recover.")
+            failedState("Classifier recovery failed; protected routes remain leased.", cause)
+        }
+        currentState
+    }
 
     private fun hasOwnedResources(): Boolean = deviceLease != null || routeLease != null || targets.isNotEmpty()
 
@@ -94,11 +128,11 @@ internal class SingboxPolicyTunRunner(
         bypassLan: Boolean = false,
         consentHandover: Boolean = false,
         ipv6Enabled: Boolean = true,
-    ): State = synchronized(lock) {
+    ): State = lock.withLock {
         check(!closed) { "The sing-box policy TUN runner is closed." }
         when (val state = currentState) {
-            State.Starting, State.Active, State.Stopping -> return@synchronized state
-            is State.Failed -> if (hasOwnedResources()) return@synchronized state
+            State.Starting, State.Active, State.Stopping -> return@withLock state
+            is State.Failed -> if (hasOwnedResources()) return@withLock state
             State.Stopped -> Unit
         }
         require(targets.isNotEmpty()) { "At least one live desktop engine target is required." }
@@ -113,6 +147,7 @@ internal class SingboxPolicyTunRunner(
         ipv6Enabled: Boolean,
     ): State {
         effectiveIpv6Enabled = null
+        classifierFailure = false
         this.targets = targets.toList()
         val config = try {
             val active = targets.first()
@@ -215,42 +250,42 @@ internal class SingboxPolicyTunRunner(
     }
 
     /** On process failure, leave routes/guard active. Explicit stop removes process → routes → device. */
-    fun stop(): State = synchronized(lock) {
+    fun stop(): State = lock.withLock {
         currentState = State.Stopping
         val stopped = try {
             process.stop()
         } catch (failure: Exception) {
-            return@synchronized failedState("sing-box did not stop; route protection remains active.", failure)
+            return@withLock failedState("sing-box did not stop; route protection remains active.", failure)
         }
         if (stopped !is PolicyTunProcess.State.Stopped) {
             val failure = IllegalStateException(
                 (stopped as? PolicyTunProcess.State.Failed)?.failure ?: "sing-box did not stop.",
             )
-            return@synchronized failedState("sing-box did not stop; route protection remains active.", failure)
+            return@withLock failedState("sing-box did not stop; route protection remains active.", failure)
         }
         try {
             routeLease?.close()
             routeLease = null
         } catch (failure: Exception) {
-            return@synchronized failedState("Protected routes could not be released; retry cleanup.", failure)
+            return@withLock failedState("Protected routes could not be released; retry cleanup.", failure)
         }
         try {
             deviceLease?.close()
             deviceLease = null
         } catch (failure: Exception) {
-            return@synchronized failedState("The TUN device lease could not be released; retry cleanup.", failure)
+            return@withLock failedState("The TUN device lease could not be released; retry cleanup.", failure)
         }
         try {
             closeTargetsInReverse()
         } catch (failure: Exception) {
-            return@synchronized failedState("One or more engine targets could not be stopped; retry cleanup.", failure)
+            return@withLock failedState("One or more engine targets could not be stopped; retry cleanup.", failure)
         }
         effectiveIpv6Enabled = null
         currentState = State.Stopped
         currentState
     }
 
-    override fun close() = synchronized(lock) {
+    override fun close() = lock.withLock {
         if (stop() == State.Stopped) {
             closed = true
             try {
@@ -279,7 +314,9 @@ internal class SingboxPolicyTunRunner(
     private fun observeExit() {
         val session = ++observedSession
         process.exitSignal()?.whenComplete { _, _ ->
-            markRuntimeFailed(session, "sing-box exited unexpectedly; protected routes remain leased.")
+            markRuntimeFailed(
+                session, "sing-box exited unexpectedly; protected routes remain leased.", classifier = true,
+            )
         }
         targets.forEach { target ->
             target.exitSignal()?.whenComplete { _, _ ->
@@ -291,9 +328,27 @@ internal class SingboxPolicyTunRunner(
         }
     }
 
-    private fun markRuntimeFailed(session: Long, reason: String) = synchronized(lock) {
-        if (session == observedSession && !closed && currentState == State.Active) {
-            currentState = State.Failed(reason)
+    private fun markRuntimeFailed(session: Long, reason: String, classifier: Boolean = false) {
+        val report = report@{
+            if (session != observedSession || closed) return@report
+            if (currentState == State.Active) {
+                classifierFailure = classifier
+                currentState = State.Failed(reason)
+            } else if (!classifier) {
+                // A retained native target loss cannot be repaired by restarting the classifier.
+                classifierFailure = false
+            }
+        }
+        if (lock.tryLock()) {
+            try {
+                report()
+            } finally {
+                lock.unlock()
+            }
+        } else {
+            // A helper reader may also deliver the READY response the runner is
+            // waiting for. Never block that reader on this lifecycle lock.
+            CompletableFuture.runAsync { lock.withLock(report) }
         }
     }
 
@@ -611,6 +666,8 @@ internal interface PolicyTunProcess {
     ): State = start(configJson, privateDataDirectory)
     fun state(): State
     fun exitSignal(): CompletionStage<Int>?
+    val supportsRetainedRestart: Boolean get() = false
+    fun restartRetained(): State = State.Failed("Classifier recovery is unavailable on this platform.")
     fun stop(): State
 
     sealed interface State {
@@ -899,7 +956,7 @@ internal class PolicyTunTargetBridge(
             target: ru.ozero.desktop.engines.warp.DesktopWarpEgressTarget,
             owner: AutoCloseable,
             isAlive: () -> Boolean,
-            exitSignal: CompletionStage<*>? = null,
+            exitSignal: CompletionStage<*>? = target.exitSignal,
             policyGroupId: String? = null,
         ) = PolicyTunTargetBridge(
             DesktopPolicyTunBridgeTarget(
@@ -911,7 +968,7 @@ internal class PolicyTunTargetBridge(
                 policyGroupId = policyGroupId,
             ),
             owner,
-            exited = { !target.ready || !isAlive() },
+            exited = { exitSignal?.toCompletableFuture()?.isDone == true || !target.ready || !isAlive() },
             exit = exitSignal,
         )
 

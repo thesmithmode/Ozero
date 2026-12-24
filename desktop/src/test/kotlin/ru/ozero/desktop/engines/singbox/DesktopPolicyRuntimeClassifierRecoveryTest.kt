@@ -1,0 +1,216 @@
+package ru.ozero.desktop.engines.singbox
+
+import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.Job
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.DesktopIpInfo
+import ru.ozero.desktop.desktopPolicyTestStore
+import ru.ozero.desktop.vpn.core.DesktopProxyConnection
+import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
+
+class DesktopPolicyRuntimeClassifierRecoveryTest {
+    @TempDir
+    lateinit var directory: Path
+
+    @Test
+    fun `recovered classifier retains routes and targets and requires fresh traffic evidence`() {
+        val fixture = Fixture()
+        fixture.runtime.use { runtime ->
+            val session = fixture.start()
+            val oldExit = fixture.process.exit
+            assertTrue(runtime.markVerified(session))
+            fixture.process.crash()
+            assertEquals(DesktopVpnController.State.FAILED, runtime.snapshot().state)
+            assertFalse(runtime.recheck(session))
+            check(await { runtime.snapshot().state == DesktopVpnController.State.ACTIVE_UNVERIFIED })
+            assertEquals(1, fixture.process.restarts.get())
+            assertTrue(fixture.events.isEmpty())
+            assertEquals(0, fixture.target.closeCount.get())
+            assertTrue(oldExit.isDone)
+            assertFalse(fixture.process.exit.isDone)
+            assertEquals(listOf("masque"), runtime.snapshot().reservedEngineIds)
+
+            check(await { runtime.recheck(session) })
+            val probe = Job()
+            assertTrue(runtime.recheck(session, probe))
+            runtime.completeRecheck(
+                session, probe, LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.1", null, null, null)),
+            )
+            probe.complete()
+            assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
+            assertTrue(runtime.disconnect().get(3, TimeUnit.SECONDS))
+            assertEquals(listOf("process", "routes", "device", "target:masque"), fixture.events)
+        }
+    }
+
+    @Test
+    fun `explicit stop cancels an ongoing classifier retry before its only cleanup`() {
+        val entered = CountDownLatch(1)
+        val cancelled = CountDownLatch(1)
+        val fixture = Fixture(
+            beforeRestart = {
+                entered.countDown()
+                check(cancelled.await(3, TimeUnit.SECONDS))
+                false
+            },
+            onCancel = { ids ->
+                assertEquals(setOf("singbox-run"), ids)
+                cancelled.countDown()
+            },
+        )
+        fixture.runtime.use { runtime ->
+            val session = fixture.start()
+            fixture.process.crash()
+            assertFalse(runtime.recheck(session))
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            assertTrue(fixture.events.isEmpty())
+            assertTrue(runtime.disconnect().get(4, TimeUnit.SECONDS))
+            assertFalse(runtime.recheck(session))
+            assertEquals(DesktopVpnController.State.STOPPED, runtime.snapshot().state)
+            assertEquals(listOf("process", "routes", "device", "target:masque"), fixture.events)
+            assertEquals(1, fixture.process.restarts.get())
+        }
+    }
+
+    @Test
+    fun `sibling exit on the broker reader cannot block a pending restart response`() {
+        val entered = CountDownLatch(1)
+        val reply = CountDownLatch(1)
+        val fixture = Fixture(beforeRestart = {
+            entered.countDown()
+            check(reply.await(3, TimeUnit.SECONDS))
+            true
+        })
+        val targetExit = CompletableFuture<Int>()
+        val target = object : PolicyTunTarget by fixture.target {
+            override fun exitSignal() = targetExit
+            override fun isExited() = targetExit.isDone
+        }
+        fixture.runtime.use { runtime ->
+            val session = fixture.start(target)
+            fixture.process.crash()
+            assertFalse(runtime.recheck(session))
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            val reader = Thread {
+                targetExit.complete(2)
+                // The same helper reader can only deliver READY once the
+                // previous exit notification has returned.
+                reply.countDown()
+            }.apply { start() }
+            try {
+                reader.join(1_000)
+                assertFalse(reader.isAlive)
+                assertTrue(reply.await(1, TimeUnit.SECONDS))
+                assertTrue(await { fixture.process.state() is PolicyTunProcess.State.Running })
+                assertEquals(DesktopVpnController.State.FAILED, runtime.snapshot().state)
+                assertTrue(fixture.events.isEmpty())
+                assertTrue(runtime.disconnect().get(3, TimeUnit.SECONDS))
+                assertEquals(listOf("process", "routes", "device", "target:masque"), fixture.events)
+            } finally {
+                reply.countDown()
+                reader.join(1_000)
+            }
+        }
+    }
+
+    @Test
+    fun `a failed engine target cannot be repaired by replacing only the classifier`() {
+        val fixture = Fixture()
+        val targetExit = CompletableFuture<Int>()
+        val target = object : PolicyTunTarget by fixture.target {
+            override fun exitSignal() = targetExit
+            override fun isExited() = targetExit.isDone
+        }
+        fixture.runtime.use { runtime ->
+            val session = fixture.start(target)
+            targetExit.complete(2)
+            assertEquals(DesktopVpnController.State.FAILED, runtime.snapshot().state)
+            assertFalse(runtime.recheck(session))
+            assertEquals(0, fixture.process.restarts.get())
+            assertTrue(fixture.events.isEmpty())
+            assertTrue(runtime.disconnect().get(3, TimeUnit.SECONDS))
+        }
+    }
+
+    private inner class Fixture(
+        beforeRestart: () -> Boolean = { true },
+        onCancel: (Set<String>) -> Unit = {},
+    ) {
+        val events = mutableListOf<String>()
+        val target = DesktopPolicyRuntimeTestTarget("masque", 24001, events)
+        val process = RecoverableProcess(events, beforeRestart)
+        val runtime = DesktopPolicyRuntime(
+            policyStore = desktopPolicyTestStore(directory.resolve("policy.json")),
+            cancelPendingStarts = onCancel,
+            runnerFactory = {
+                SingboxPolicyTunRunner(
+                    process,
+                    PolicyTunDeviceLeaseFactory { AutoCloseable { events += "device" } },
+                    PolicyTunRouteLeaseFactory { _, _ -> AutoCloseable { events += "routes" } },
+                    directory,
+                    interfaceProbe = PolicyTunInterfaceProbe { true },
+                )
+            },
+        )
+
+        fun start(actualTarget: PolicyTunTarget = target): DesktopPolicyRuntime.PolicySession {
+            assertEquals(
+                DesktopProxyConnection.StartOutcome.Started,
+                runtime.startTargets(listOf(actualTarget), false).get(3, TimeUnit.SECONDS),
+            )
+            return checkNotNull(runtime.currentPolicySession)
+        }
+    }
+
+    private class RecoverableProcess(
+        private val events: MutableList<String>,
+        private val beforeRestart: () -> Boolean,
+    ) : PolicyTunProcess {
+        @Volatile private var current: PolicyTunProcess.State = PolicyTunProcess.State.Stopped
+
+        @Volatile var exit = CompletableFuture<Int>()
+        val restarts = AtomicInteger()
+
+        override fun start(configJson: String, privateDataDirectory: Path): PolicyTunProcess.State =
+            PolicyTunProcess.State.Running(77).also { current = it }
+
+        override fun state() = current
+        override fun exitSignal() = exit
+        override val supportsRetainedRestart = true
+
+        override fun restartRetained(): PolicyTunProcess.State {
+            restarts.incrementAndGet()
+            if (!beforeRestart()) return PolicyTunProcess.State.Failed("cancelled").also { current = it }
+            exit = CompletableFuture()
+            return PolicyTunProcess.State.Running(78).also { current = it }
+        }
+
+        fun crash() {
+            current = PolicyTunProcess.State.Failed("exited")
+            exit.complete(17)
+        }
+
+        override fun stop(): PolicyTunProcess.State {
+            events += "process"
+            return PolicyTunProcess.State.Stopped.also { current = it }
+        }
+    }
+
+    private fun await(condition: () -> Boolean): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        while (System.nanoTime() < deadline) {
+            if (condition()) return true
+            Thread.sleep(5)
+        }
+        return condition()
+    }
+}

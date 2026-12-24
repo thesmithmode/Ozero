@@ -992,6 +992,84 @@ class HelperSessionBrokerTest(unittest.TestCase):
         self.assertEqual("Start cancelled", by_id[REQUEST_A]["error"])
         self.assertEqual({"requestId": REQUEST_B, "ok": True, "result": {}}, by_id[REQUEST_B])
 
+    def test_classifier_restart_preserves_lease_and_rejects_stale_exit(self):
+        output = ResponseOutput()
+        cleanup = mock.Mock()
+        restart = mock.Mock(return_value=({"ready": "READY", "pid": 44}, None))
+        lease = helper.SessionBrokerLease(
+            {"ready": "READY", "pid": 42}, cleanup, retain_on_exit=True,
+            restart=restart, abort_restart=mock.Mock(),
+        )
+        broker = helper.SessionBroker(1000, 1000, 0, output, persistent_recovery=False)
+        broker._leases[LEASE_A] = lease
+        old_identity = lease._stop_requested
+        broker._on_exit(LEASE_A, 17, lease, old_identity)
+        broker._handle_request(json.loads(frame(REQUEST_A, "restart-singbox", LEASE_A, None)))
+        self.assertTrue(output.wait_for(REQUEST_A))
+        response = next(value for value in read_frames(output) if value.get("requestId") == REQUEST_A)
+        self.assertTrue(response["ok"])
+        self.assertEqual(44, response["result"]["pid"])
+        broker._on_exit(LEASE_A, 17, lease, old_identity)
+        self.assertEqual(1, len([value for value in read_frames(output) if value.get("event") == "exit"]))
+        cleanup.assert_not_called()
+        broker._handle_request(json.loads(frame(REQUEST_B, "stop", LEASE_A, None)))
+        self.assertTrue(output.wait_for(REQUEST_B))
+        cleanup.assert_called_once()
+
+    def test_explicit_stop_failure_cannot_resurrect_classifier(self):
+        cleanup = mock.Mock(side_effect=helper.HelperError("cleanup incomplete"))
+        restart = mock.Mock()
+        lease = helper.SessionBrokerLease(
+            {"ready": "READY", "pid": 42}, cleanup, retain_on_exit=True, restart=restart,
+        )
+        self.assertTrue(lease.cleanup_after_exit())
+        self.assertTrue(lease.can_restart())
+        with self.assertRaises(helper.HelperError):
+            lease.stop()
+        self.assertFalse(lease.can_restart())
+        with self.assertRaises(helper.HelperError):
+            lease.restart_after_exit(threading.Event())
+        restart.assert_not_called()
+
+    def test_failed_classifier_restart_retains_guard_and_explicit_stop_cancels_pending(self):
+        output = ResponseOutput()
+        cleanup = mock.Mock()
+        abort = mock.Mock()
+        entered = threading.Event()
+
+        def restart(cancel):
+            entered.set()
+            if not cancel.wait(2):
+                raise helper.HelperError("replacement failed")
+            raise helper.HelperError("cancelled replacement")
+
+        lease = helper.SessionBrokerLease(
+            {"ready": "READY", "pid": 42}, cleanup, retain_on_exit=True,
+            restart=restart, abort_restart=abort,
+        )
+        broker = helper.SessionBroker(1000, 1000, 0, output, persistent_recovery=False)
+        broker._leases[LEASE_A] = lease
+        broker._on_exit(LEASE_A, 17, lease, lease._stop_requested)
+        # First failure is immediate and does not free the original protection.
+        lease._restart = mock.Mock(side_effect=helper.HelperError("replacement failed"))
+        broker._handle_request(json.loads(frame(REQUEST_A, "restart-singbox", LEASE_A, None)))
+        self.assertTrue(output.wait_for(REQUEST_A))
+        response = next(value for value in read_frames(output) if value.get("requestId") == REQUEST_A)
+        self.assertFalse(response["ok"])
+        cleanup.assert_not_called()
+        self.assertIs(lease, broker._leases[LEASE_A])
+        lease._restart = restart
+        broker._handle_request(json.loads(frame(REQUEST_B, "restart-singbox", LEASE_A, None)))
+        self.assertTrue(entered.wait(1))
+        self.assertTrue(broker._handle_request(json.loads(frame(REQUEST_C, "stop", LEASE_A, None))))
+        self.assertTrue(output.wait_for(REQUEST_B, 3))
+        self.assertTrue(output.wait_for(REQUEST_C, 3))
+        response = next(value for value in read_frames(output) if value.get("requestId") == REQUEST_C)
+        self.assertTrue(response["ok"])
+        self.assertNotIn(LEASE_A, broker._leases)
+        cleanup.assert_called_once()
+        self.assertEqual(2, abort.call_count)
+
     def test_monitor_start_failure_cleans_lease_before_reporting_start_failure(self):
         cleanup_calls = []
 

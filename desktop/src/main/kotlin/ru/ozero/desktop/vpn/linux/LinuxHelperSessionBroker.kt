@@ -781,6 +781,38 @@ internal class LinuxHelperSessionBrokerClient(
         }
     }
 
+    /** Re-arm the same owned classifier lease without releasing its protection on a failed attempt. */
+    fun restartClassifier(leaseId: String, timeoutMillis: Long): LinuxHelperSessionLease {
+        validateLinuxHelperLeaseId(leaseId)
+        require(timeoutMillis > 0)
+        val replacement = synchronized(stateLock) {
+            checkAvailable()
+            val previous = checkNotNull(leases[leaseId])
+            require(
+                previous.mode == "singbox-run" &&
+                    previous.exitSignal.isDone &&
+                    !previous.stopped &&
+                    !previous.startPending &&
+                    previous.stopFuture == null
+            ) {
+                "Only an exited owned Linux classifier can be restarted"
+            }
+            LeaseState(previous.mode).also { leases[leaseId] = it }
+        }
+        try {
+            val metadata = parseReady(request("restart-singbox", leaseId, null, timeoutMillis, replacement))
+            synchronized(stateLock) { replacement.startPending = false }
+            check(!replacement.exitSignal.isDone) { "The recovered classifier exited during startup" }
+            return LinuxHelperSessionLease(leaseId, metadata, replacement.exitSignal) { stop(leaseId, it) }
+        } catch (restartFailure: Throwable) {
+            synchronized(stateLock) { replacement.startPending = false }
+            // Never call Stop to roll back a failed restart. The exact same helper
+            // still owns the classifier slot and protected route/device leases.
+            replacement.exitSignal.completeExceptionally(restartFailure)
+            throw restartFailure
+        }
+    }
+
     fun stop(leaseId: String, timeoutMillis: Long = defaultRequestTimeoutMillis) {
         validateLinuxHelperLeaseId(leaseId)
         require(timeoutMillis > 0)
@@ -967,7 +999,7 @@ internal class LinuxHelperSessionBrokerClient(
         timeoutMillis: Long,
         leaseState: LeaseState? = null,
     ): JSONObject {
-        require(operation in setOf("start", "stop", "karing-preflight"))
+        require(operation in setOf("start", "stop", "karing-preflight", "restart-singbox"))
         require(timeoutMillis > 0)
         ensureReady(leaseState)
         checkAvailable()
@@ -990,7 +1022,8 @@ internal class LinuxHelperSessionBrokerClient(
                             checkAvailable()
                             val cancellationBeforeWrite = synchronized(stateLock) {
                                 leaseState?.cancellationFailure.also { cancellation ->
-                                    if (cancellation == null && operation == "start" && leaseState != null) {
+                                    val startsLease = operation == "start" || operation == "restart-singbox"
+                                    if (cancellation == null && leaseState != null && startsLease) {
                                         leaseState.startRequestSent = true
                                     }
                                 }
@@ -1732,6 +1765,12 @@ internal object LinuxHelperSessionBroker {
             }
             throw failure
         }
+    }
+
+    val restartClassifier: (String, Long) -> LinuxHelperSessionLease = { leaseId, timeoutMillis ->
+        // Recovery belongs to the existing privileged broker, never a fresh helper.
+        val active = checkNotNull(client) { "The owned Linux helper is unavailable" }
+        active.restartClassifier(leaseId, timeoutMillis)
     }
 
     fun markYieldForActiveLeases() {

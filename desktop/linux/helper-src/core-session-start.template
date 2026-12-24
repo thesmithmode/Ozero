@@ -6,7 +6,7 @@ def append_cleanup_note(failure, message):
         notes.append(message)
 
 
-def cleanup_singbox_policy_tun(policy_lease_id, uid):
+def cleanup_singbox_policy_tun(policy_lease_id, uid, classifier_lease_id=None):
     """Remove only the policy TUN and route leases owned by its recorded lease."""
     with lease_lock():
         policy_state = read_state(policy_lease_id)
@@ -16,6 +16,7 @@ def cleanup_singbox_policy_tun(policy_lease_id, uid):
             policy_state.get("uid") != uid
             or policy_state.get("mode") != "singbox-tun"
             or policy_state.get("interfaceName") != POLICY_TUN_INTERFACE
+            or policy_state.get("classifierUuid") != classifier_lease_id
         ):
             raise HelperError("The sing-box policy TUN lease identity changed")
         route_lease_ids = []
@@ -356,15 +357,25 @@ def engine_log_detail(process):
     return capture.diagnostic()
 
 
-def start_singbox_process(uid, gid, config_json):
+def start_singbox_process(uid, gid, config_json, fingerprints_out=None, expected_fingerprints=None):
     """Run the packaged sing-box as the caller with only CAP_NET_ADMIN.
 
     The validated config reaches sing-box through an inherited sealed memfd, so no
     caller-writable path is read with network-admin rights.
     """
-    config_json, rule_set_descriptors = materialize_singbox_rule_sets(config_json, uid)
-    descriptor = os.memfd_create("ozero-singbox-policy", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+    fingerprints = [] if fingerprints_out is not None or expected_fingerprints is not None else None
+    if fingerprints is None:
+        config_json, rule_set_descriptors = materialize_singbox_rule_sets(config_json, uid)
+    else:
+        config_json, rule_set_descriptors = materialize_singbox_rule_sets(config_json, uid, fingerprints)
+    descriptor = None
     try:
+        if fingerprints is not None:
+            runtime = os.stat(SINGBOX_PATH, follow_symlinks=False)
+            fingerprints.append(str((runtime.st_dev, runtime.st_ino, runtime.st_size, runtime.st_mtime_ns, runtime.st_ctime_ns)))
+            if expected_fingerprints is not None and tuple(fingerprints) != expected_fingerprints:
+                raise HelperError("The original classifier configuration, rule-set content or runtime changed")
+        descriptor = os.memfd_create("ozero-singbox-policy", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
         os.write(descriptor, config_json.encode("utf-8"))
         fcntl.fcntl(
             descriptor,
@@ -406,9 +417,12 @@ def start_singbox_process(uid, gid, config_json):
         except (OSError, subprocess.SubprocessError):
             raise HelperError("The packaged sing-box runtime could not be started") from None
     finally:
-        os.close(descriptor)
+        if descriptor is not None:
+            os.close(descriptor)
         for rule_set_descriptor in rule_set_descriptors:
             os.close(rule_set_descriptor)
+    if fingerprints_out is not None:
+        fingerprints_out.extend(fingerprints)
     start_ticks = proc_start_ticks(process.pid)
     if start_ticks is None:
         terminate_started_process(process)
@@ -430,6 +444,168 @@ def wait_for_singbox_process_privileges(process, start_ticks, uid, gid, cancel_e
         time.sleep(0.05)
 
 
+def require_retained_classifier_guard(policy_tun_state, uid):
+    """Recovery is narrower than startup: the original protection must still exist."""
+    route_leases = [
+        state for lease_id in lease_files()
+        if (state := read_state(lease_id)) is not None and state["mode"] == "routes"
+        and state["uid"] == uid and state["phase"] == "active"
+        and state.get("tunnelUuid") == policy_tun_state["uuid"]
+    ]
+    if len(route_leases) != 1:
+        raise HelperError("The original policy route guard is unavailable")
+    route_state = route_leases[0]
+    plan = route_state["plan"]
+    if not tunnel_link_matches(policy_tun_state["interfaceName"], route_state.get("linkIndex")):
+        raise HelperError("The original policy route link identity changed")
+    ensure_singbox_tun_interface(policy_tun_state, plan)
+    require_retained_dns_guard(route_state)
+    relay = find_owned_full_warp_relay(policy_tun_state, uid)
+    for family in FAMILIES:
+        require_retained_guard_family(family, route_state["applied"], relay)
+
+
+def require_retained_dns_guard(route_state):
+    plan = route_state["plan"]
+    servers = plan["dnsServers"]
+    if not servers:
+        return
+    backend = route_state.get("dnsBackend")
+    if warp_dns_backend() != backend:
+        raise HelperError("The original DNS protection backend changed")
+    if backend == "nftables":
+        validate_installed_executable(NFT_PATH)
+        fingerprints = []
+        expected = route_state.get("dnsGuardFingerprint")
+        if (
+            not expected or nft_dns_redirect_handle(route_state["uuid"], fingerprints) is None
+            or fingerprints != [expected]
+        ):
+            raise HelperError("The original DNS redirect rules changed")
+        return
+    if backend != "resolved":
+        raise HelperError("The original DNS protection is unavailable")
+    validate_installed_executable(RESOLVECTL_PATH)
+    verify_system_dns(servers)
+    interface_name = plan["interfaceName"]
+    validate_resolved_dns_root_exclusive(interface_name)
+    link = str(route_state["linkIndex"])
+    prefix = f"Link {link} ({interface_name}):"
+    for command, expected in (("dns", servers), ("domain", ["~."]), ("default-route", ["yes"])):
+        output = resolved_status([command, link]).stdout.decode("utf-8", "replace").strip()
+        if not output.startswith(prefix):
+            raise HelperError("The original DNS protection link changed")
+        values = output[len(prefix):].split()
+        if command == "dns":
+            try:
+                values = [ipaddress.ip_address(value).compressed for value in values]
+            except ValueError:
+                raise HelperError("The original DNS resolver list changed") from None
+        if values != expected:
+            raise HelperError("The original DNS protection settings changed")
+
+
+def require_retained_guard_family(family, operations, relay):
+    family_arg = "-" + str(family)
+    routes = query_ip_json([family_arg, "route", "show", "table", str(ROUTE_TABLE)], allow_missing=True)
+    expected_routes = {op["value"] for op in operations if op["kind"] == "tunnel_route" and op["family"] == family}
+    seen_routes = set()
+    guard_count = 0
+    if not isinstance(routes, list):
+        raise HelperError("The original policy route table could not be inspected")
+    for route in routes:
+        if not isinstance(route, dict) or set(route) & {"gateway", "via", "multipath", "nexthops", "nhid", "encap"}:
+            raise HelperError("The original policy route table changed")
+        if (
+            route.get("type") == "unreachable" and route.get("dst") == "default"
+            and route.get("metric") == ROUTE_GUARD_METRIC and "dev" not in route
+        ):
+            guard_count += 1
+            continue
+        try:
+            destination = str(ipaddress.ip_network(route.get("dst", ""), strict=False))
+        except ValueError:
+            raise HelperError("The original policy route table changed") from None
+        if (
+            route.get("type", "unicast") != "unicast" or route.get("dev") != POLICY_TUN_INTERFACE
+            or destination not in expected_routes or destination in seen_routes
+        ):
+            raise HelperError("The original policy route table changed")
+        seen_routes.add(destination)
+    if guard_count != 1 or seen_routes != expected_routes:
+        raise HelperError("The original policy route table is incomplete")
+    rules = query_ip_json([family_arg, "rule", "show"])
+    if not isinstance(rules, list):
+        raise HelperError("Network rules could not be inspected")
+    bypass = {obj["value"] for obj in operations if obj["kind"] == "bypass_rule" and obj["family"] == family}
+    seen_bypass = set()
+    mark_count, tunnel_count, relay_count = 0, 0, 0
+    relay_required = relay is not None and (family == 4 or relay.get("ipv6Enabled") is True)
+    fields = {"priority", "pref", "src", "table", "lookup"}
+    for rule in rules:
+        if not isinstance(rule, dict) or (priority := route_rule_priority(rule)) is None:
+            raise HelperError("Network rules could not be inspected")
+        table = rule.get("table", rule.get("lookup"))
+        if "table" in rule and "lookup" in rule and rule["table"] != rule["lookup"]:
+            raise HelperError("The original policy routing rule table changed")
+        main = table == "main" or parse_rule_integer(table) == 254
+        if priority == BYPASS_PRIORITY and not set(rule) - (fields | {"dst"}) and main:
+            try:
+                destination = str(ipaddress.ip_network(rule.get("dst", ""), strict=False))
+            except ValueError:
+                raise HelperError("The original bypass route guard changed") from None
+            if rule.get("src", "all") == "all" and destination in bypass and destination not in seen_bypass:
+                seen_bypass.add(destination)
+                continue
+        if priority == MARK_PRIORITY and main and not set(rule) - (fields | {"fwmark", "fwmask"}):
+            mark = rule.get("fwmark")
+            inline_mask = None
+            if isinstance(mark, str) and "/" in mark:
+                mark, inline_mask = mark.split("/", 1)
+            mask = rule.get("fwmask", inline_mask if inline_mask is not None else "0xffffffff")
+            if (
+                rule.get("src", "all") == "all" and parse_rule_integer(mark) == FWMARK
+                and parse_rule_integer(mask) == 0xffffffff
+                and (inline_mask is None or parse_rule_integer(inline_mask) == parse_rule_integer(mask))
+            ):
+                mark_count += 1
+                continue
+        if (
+            priority == TUNNEL_PRIORITY and not set(rule) - fields and rule.get("src", "all") == "all"
+            and parse_rule_integer(table) == ROUTE_TABLE
+        ):
+            tunnel_count += 1
+            continue
+        if priority in {BYPASS_PRIORITY, MARK_PRIORITY, TUNNEL_PRIORITY}:
+            raise HelperError("The original policy routing rules changed")
+        if priority == TGWSS_MARK_PRIORITY and relay_required and owned_tgwss_mark_rule(rule, family, relay):
+            relay_count += 1
+            continue
+        if priority < TUNNEL_PRIORITY and (
+            is_standard_local_rule(rule, priority)
+            or inactive_early_lookup(rule, family) or inert_early_control_flow(rule, priority)
+        ):
+            continue
+        if priority <= TUNNEL_PRIORITY:
+            raise HelperError("The original policy routing rules changed")
+    if seen_bypass != bypass or mark_count != 1 or tunnel_count != 1 or relay_count != int(relay_required):
+        raise HelperError("The original policy routing rules are incomplete")
+
+
+def claim_singbox_classifier(policy_tun_state, lease_id):
+    """Under lease_lock, reserve one classifier identity before starting its process."""
+    if policy_tun_state.get("classifierUuid") is not None:
+        raise HelperError("The sing-box policy already owns a classifier lease")
+    classifier = validate_uuid(lease_id)
+    if classifier in {
+        policy_tun_state["uuid"], policy_tun_state.get("byeDpiUuid"), *policy_parent_ids(policy_tun_state)
+    }:
+        raise HelperError("The sing-box classifier lease identity is invalid")
+    claimed = dict(policy_tun_state, classifierUuid=classifier)
+    write_state(claimed)
+    return claimed
+
+
 def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
     validate_installation(require_singbox=True)
     with lease_lock():
@@ -438,7 +614,9 @@ def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
             byedpi_id = policy_tun_state.get("byeDpiUuid")
             if byedpi_id is None or verify_policy_bydpi_lease(byedpi_id, uid)["listenPort"] != request["numericSocksPort"]:
                 raise HelperError("The scoped numeric SOCKS route must match the exact marked ByeDPI process lease")
-        process, start_ticks = start_singbox_process(uid, gid, request["config"])
+        policy_tun_state = claim_singbox_classifier(policy_tun_state, lease_id)
+        original_fingerprints = []
+        process, start_ticks = start_singbox_process(uid, gid, request["config"], fingerprints_out=original_fingerprints)
     try:
         if not wait_for_singbox_process_privileges(process, start_ticks, uid, gid, cancel_event):
             failure_message = "sing-box exited before its identity could be verified"
@@ -460,7 +638,7 @@ def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
             process_stopped = process.poll() is not None
         if process_stopped:
             try:
-                cleanup_singbox_policy_tun(policy_tun_state["uuid"], uid)
+                cleanup_singbox_policy_tun(policy_tun_state["uuid"], uid, lease_id)
             except BaseException as cleanup_failure:
                 append_cleanup_note(start_failure, "Policy TUN cleanup also failed")
                 start_failure.__context__ = cleanup_failure
@@ -474,7 +652,7 @@ def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
             process_failure = failure
         if process.poll() is not None:
             try:
-                cleanup_singbox_policy_tun(policy_tun_state["uuid"], uid)
+                cleanup_singbox_policy_tun(policy_tun_state["uuid"], uid, lease_id)
             except BaseException as failure:
                 if process_failure is None:
                     process_failure = failure
@@ -484,11 +662,49 @@ def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
         if process_failure is not None:
             raise process_failure
 
+    # Keep the immutable validated configuration and exact owner in this
+    # broker lease. Restart never accepts replacement configuration from the UI.
+    original_config = request["config"]
+    expected_fingerprints = tuple(original_fingerprints)
+    bridge_interface = request["bridgeInterface"]
+    numeric_socks_port = request.get("numericSocksPort")
+
+    def restart_classifier(restart_cancel_event):
+        nonlocal process, start_ticks
+        if process.poll() is None:
+            raise HelperError("The previous sing-box classifier has not exited")
+        validate_installation(require_singbox=True)
+        with lease_lock():
+            current_policy = validate_singbox_run_leases(uid, bridge_interface)
+            if (
+                current_policy["uuid"] != policy_tun_state["uuid"]
+                or current_policy.get("classifierUuid") != lease_id
+            ):
+                raise HelperError("The original policy classifier lease identity changed")
+            if numeric_socks_port is not None:
+                byedpi_id = current_policy.get("byeDpiUuid")
+                if byedpi_id is None or verify_policy_bydpi_lease(byedpi_id, uid)["listenPort"] != numeric_socks_port:
+                    raise HelperError("The scoped numeric SOCKS route must match the exact marked ByeDPI process lease")
+            require_retained_classifier_guard(current_policy, uid)
+            if restart_cancel_event.is_set():
+                raise HelperError("Classifier restart was cancelled")
+            process, start_ticks = start_singbox_process(
+                uid, gid, original_config, expected_fingerprints=expected_fingerprints,
+            )
+        if not wait_for_singbox_process_privileges(process, start_ticks, uid, gid, restart_cancel_event):
+            raise HelperError("sing-box could not be restarted with verified process identity")
+        return (
+            {"ready": "READY", "pid": process.pid},
+            monitor_managed_process(lease_id, uid, process, "singbox-run"),
+        )
+
     return SessionBrokerLease(
         {"ready": "READY", "pid": process.pid},
         cleanup_singbox_run,
         monitor_managed_process(lease_id, uid, process, "singbox-run"),
         retain_on_exit=True,
+        restart=restart_classifier,
+        abort_restart=lambda: terminate_started_process(process),
     )
 
 

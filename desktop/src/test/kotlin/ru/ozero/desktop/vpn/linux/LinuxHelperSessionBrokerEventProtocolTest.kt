@@ -36,6 +36,47 @@ class LinuxHelperSessionBrokerEventProtocolTest {
     }
 
     @Test
+    fun `classifier restart has no replacement payload or implicit stop on failure`() {
+        val requests = mutableListOf<JSONObject>()
+        var attempts = 0
+        val process = FakeBrokerProcess(responseOverride = { request ->
+            requests += request
+            val response = JSONObject().put("requestId", request.getString("requestId"))
+            when (request.getString("operation")) {
+                "restart-singbox" -> if (++attempts == 1) {
+                    response.put("ok", false).put("error", "retry failed")
+                        .put("error_code", "HELPER_FAILED").put("error_params", JSONObject())
+                } else {
+                    response.put("ok", true).put("result", JSONObject().put("ready", "READY").put("pid", 44))
+                }
+                "start" -> response.put("ok", true).put("result", JSONObject().put("ready", "READY").put("pid", 42))
+                else -> response.put("ok", true).put("result", JSONObject())
+            }
+        })
+        newClient(process).use { client ->
+            val id = uuid()
+            val lease = client.start(id, JSONObject().put("mode", "singbox-run"))
+            assertThrows(IllegalArgumentException::class.java) { client.restartClassifier(id, 2_000) }
+            process.send(exitEvent(id, 17))
+            assertEquals(17, lease.exitSignal.get(2, TimeUnit.SECONDS))
+            assertThrows(LinuxHelperBrokerException::class.java) { client.restartClassifier(id, 2_000) }
+            assertEquals(listOf("start", "restart-singbox"), requests.map { it.getString("operation") })
+            val replacement = client.restartClassifier(id, 2_000)
+            assertEquals(44L, replacement.ready.pid)
+            assertFalse(replacement.exitSignal.isDone)
+            assertTrue(requests.drop(1).all { it.isNull("payload") })
+            process.send(exitEvent(id, 18))
+            assertEquals(18, replacement.exitSignal.get(2, TimeUnit.SECONDS))
+            replacement.stop()
+            assertEquals(
+                listOf("start", "restart-singbox", "restart-singbox", "stop"),
+                requests.map { it.getString("operation") }
+            )
+            assertTrue(requests.all { it.getString("leaseId") == id })
+        }
+    }
+
+    @Test
     fun `malformed lease exit events fail the broker and active lease`() {
         val invalidEvents = listOf(
             JSONObject().put("event", "unknown"),

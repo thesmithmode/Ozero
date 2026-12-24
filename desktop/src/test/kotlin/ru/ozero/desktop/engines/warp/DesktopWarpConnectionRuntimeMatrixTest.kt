@@ -8,12 +8,14 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.singbox.PolicyTunTargetBridge
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import ru.ozero.desktop.vpn.linux.LinuxHelperReady
@@ -149,6 +151,42 @@ class DesktopWarpConnectionRuntimeMatrixTest {
                 assertTrue(target.peerHandshakeConfirmed)
                 assertTrue(it.snapshot().peerHandshakeConfirmed)
             }
+            assertEquals(1, session.closeCalls.get())
+        }
+    }
+
+    @Test
+    fun `ordinary WARP bridge receives exact native exit and remains owned until policy stops`() {
+        val exit = CompletableFuture<Int>()
+        val session = RecordingSession()
+        val connection = DesktopWarpConnection(
+            egressStartupOutcomeProvider = { _, _ ->
+                DesktopWarpConnection.StartupOutcome.Started(
+                    session = session,
+                    interfaceName = "ozero-warp0",
+                    upstreamHosts = listOf("198.51.100.1"),
+                    onExit = exit,
+                )
+            },
+        )
+        connection.use {
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                it.connectEgressOnly(profile(), "Egress").get(3, TimeUnit.SECONDS),
+            )
+            val target = checkNotNull(it.egressTarget())
+            assertSame(exit, target.exitSignal)
+            val bridge = PolicyTunTargetBridge.fromWarp("warp", target, AutoCloseable { it.closeEgressSession() }, {
+                it.snapshot().state in
+                    setOf(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, DesktopWarpConnection.State.VERIFIED)
+            })
+            assertFalse(bridge.isExited())
+            assertSame(exit, bridge.exitSignal())
+            exit.complete(17)
+            assertTrue(bridge.isExited())
+            assertEquals(17, bridge.exitSignal()?.toCompletableFuture()?.get(2, TimeUnit.SECONDS))
+            assertEquals(0, session.closeCalls.get())
+            bridge.close()
             assertEquals(1, session.closeCalls.get())
         }
     }

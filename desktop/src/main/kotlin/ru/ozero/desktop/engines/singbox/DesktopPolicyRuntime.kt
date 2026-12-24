@@ -1,9 +1,11 @@
 package ru.ozero.desktop.engines.singbox
 
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.runBlocking
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
@@ -69,6 +71,25 @@ internal class DesktopPolicyRuntime(
         internal val networkProof = PolicyNetworkProof()
         internal var probeNetworkGeneration = 0L
         internal var probeNetworkClaimed = false
+
+        /** Session-local proof state; callers serialize decisions with the runtime lock. */
+        internal fun claimRecheck(revisions: List<String?>, job: Job?): Boolean {
+            if (probe?.isCompleted == false) return false
+            val now = System.nanoTime()
+            val networkNow = PolicyTime.now()
+            val revisionClaimable = proof.claimable(now, revisions)
+            val networkClaimable = (proof.startupCurrent(revisions) || revisionClaimable) &&
+                networkProof.claimable(networkNow)
+            if (!revisionClaimable && !networkClaimable) return false
+            if (job == null) return true
+            if (revisionClaimable) proof.claim(now)
+            if (networkClaimable) networkProof.claim(networkNow)
+            proof.capture(revisions)
+            probe = job
+            probeNetworkGeneration = networkProof.generation
+            probeNetworkClaimed = networkClaimable
+            return true
+        }
     }
 
     private var operationPending = false
@@ -78,6 +99,7 @@ internal class DesktopPolicyRuntime(
     private val operations = PolicyRuntimeOperations(lock)
     private var errorMessage: String? = null
     private val diagnostics = PolicyRuntimeDiagnostics(lock)
+    private val classifierRecovery = PolicyClassifierRecovery(lock, executor, diagnostics::record)
 
     @Volatile private var cancelStartRequested = false
 
@@ -115,7 +137,7 @@ internal class DesktopPolicyRuntime(
             },
             policyProofGeneration = proofGeneration,
             reservedEngineIds = (
-                startingTargetIds + runner?.retainedTargetIds().orEmpty() +
+                startingTargetIds + runner?.retainedTargetIds.orEmpty() +
                     pendingTargets.map(PolicyTargetCleanup::engineId)
                 ).distinct(),
         )
@@ -157,6 +179,36 @@ internal class DesktopPolicyRuntime(
         val revisions = session.proof.revisions()
         return synchronized(lock) {
             if (policySession !== session) return@synchronized false
+            val currentRunner = runner
+            val recoveryAllowed = !operationPending && !disconnecting && !closed
+            if (classifierRecovery.scheduleIfFailed(
+                    session, currentRunner, recoveryAllowed, job == null,
+                    stillCurrent = {
+                        val sameOwner = policySession === session && runner === currentRunner
+                        sameOwner && !disconnecting && !closed
+                    },
+                    onPending = {
+                        verified = false
+                        session.evidence = PolicySession.Evidence(
+                            ++proofGeneration,
+                            LinuxPolicyProbeResult.Unavailable(
+                                "Восстанавливаем соединение; защита маршрутов сохранена.",
+                            ),
+                        )
+                    },
+                    onRecovered = {
+                        verified = false
+                        errorMessage = null
+                        session.networkProof.changed(PolicyTime.now())
+                        session.evidence = PolicySession.Evidence(
+                            ++proofGeneration,
+                            LinuxPolicyProbeResult.Unavailable("Соединение требует повторной проверки."),
+                        )
+                    },
+                )
+            ) {
+                return@synchronized false
+            }
             if (verified && !session.proof.matches(revisions)) {
                 verified = false
                 session.evidence = PolicySession.Evidence(
@@ -167,21 +219,7 @@ internal class DesktopPolicyRuntime(
             if (verified || operationPending) return@synchronized false
             if (disconnecting || closed) return@synchronized false
             if (runner?.state() != SingboxPolicyTunRunner.State.Active) return@synchronized false
-            if (session.probe?.isCompleted == false) return@synchronized false
-            val now = System.nanoTime()
-            val networkNow = PolicyTime.now()
-            val revisionClaimable = session.proof.claimable(now, revisions)
-            val networkClaimable = (session.proof.startupCurrent(revisions) || revisionClaimable) &&
-                session.networkProof.claimable(networkNow)
-            if (!revisionClaimable && !networkClaimable) return@synchronized false
-            if (job == null) return@synchronized true
-            if (revisionClaimable) session.proof.claim(now)
-            if (networkClaimable) session.networkProof.claim(networkNow)
-            session.proof.capture(revisions)
-            session.probe = job
-            session.probeNetworkGeneration = session.networkProof.generation
-            session.probeNetworkClaimed = networkClaimable
-            true
+            session.claimRecheck(revisions, job)
         }
     }
 
@@ -396,6 +434,7 @@ internal class DesktopPolicyRuntime(
         disconnecting = false
         engineId = owner
         startingTargetIds = targetIds
+        classifierRecovery.reset()
         liveEngineIds = emptyList()
         activeProxyEndpoint = null
         verified = false
@@ -477,6 +516,7 @@ internal class DesktopPolicyRuntime(
     ): CompletableFuture<Boolean>? {
         val result = CompletableFuture<Boolean>()
         val pendingProbe: Job?
+        val cancelRecovery: Boolean
         synchronized(lock) {
             if (owner != null && engineId != owner) return null
             if (operationPending || (expected != null && expected !== policySession)) {
@@ -498,6 +538,7 @@ internal class DesktopPolicyRuntime(
             if (prepareTakeover != null && runner?.state() != SingboxPolicyTunRunner.State.Active) return null
             if (prepareTakeover != null && !runCatching(prepareTakeover).getOrDefault(false)) return null
             pendingProbe = policySession?.probe
+            cancelRecovery = classifierRecovery.inFlight
             policySession = null
             operationPending = true
             operations.track(result)
@@ -505,6 +546,9 @@ internal class DesktopPolicyRuntime(
             verified = false
             errorMessage = null
         }
+        // Stop is explicit authorization to cancel the retained classifier retry.
+        // The executor still serializes final cleanup behind the retry worker.
+        if (cancelRecovery) runCatching { cancelPendingStarts(setOf("singbox-run")) }.onFailure(diagnostics::record)
         // Keep the protected routes in place until the bound probe has stopped using them.
         if (pendingProbe != null && !pendingProbe.isCompleted) {
             pendingProbe.cancel()
@@ -601,6 +645,78 @@ internal class DesktopPolicyRuntime(
 
     override fun close() {
         stopAndClose()
+    }
+}
+
+/** A bounded retry budget for one owned connection, not a second Auto connection. */
+private class PolicyClassifierRecovery(
+    private val lock: Any,
+    private val executor: Executor,
+    private val onFailure: (Throwable) -> Unit,
+) {
+    var inFlight = false
+        private set
+    private var attempts = 0
+    private var lastAttempt: PolicyTime? = null
+
+    /** Admitted by the runtime lock. Previous proof must stop before replacement. */
+    fun scheduleIfFailed(
+        session: DesktopPolicyRuntime.PolicySession,
+        runner: SingboxPolicyTunRunner?,
+        recoveryAllowed: Boolean,
+        initiate: Boolean,
+        stillCurrent: () -> Boolean,
+        onPending: () -> Unit,
+        onRecovered: () -> Unit,
+    ): Boolean {
+        if (!recoveryAllowed || runner?.canRecoverClassifier != true) return false
+        if (!initiate || !claim(PolicyTime.now())) return true
+        val previousProbe = session.probe
+        previousProbe?.cancel()
+        onPending()
+        executor.execute {
+            runBlocking { previousProbe?.join() }
+            val allowed = synchronized(lock, stillCurrent)
+            val recovered = allowed &&
+                runCatching {
+                    runner.recoverClassifier() == SingboxPolicyTunRunner.State.Active
+                }.onFailure(onFailure).getOrDefault(false)
+            synchronized(lock) {
+                finish(PolicyTime.now())
+                if (stillCurrent()) {
+                    if (session.probe === previousProbe) session.probe = null
+                    // Process readiness never restores verified traffic evidence.
+                    if (recovered) onRecovered()
+                }
+            }
+        }
+        return true
+    }
+
+    private fun claim(now: PolicyTime): Boolean {
+        if (inFlight || attempts >= MAX_ATTEMPTS) return false
+        val delay = if (attempts == 1) FIRST_DELAY else SECOND_DELAY
+        if (lastAttempt?.let { now.elapsedSince(it) < delay } == true) return false
+        attempts++
+        inFlight = true
+        return true
+    }
+
+    private fun finish(now: PolicyTime) {
+        inFlight = false
+        lastAttempt = now
+    }
+
+    fun reset() {
+        attempts = 0
+        inFlight = false
+        lastAttempt = null
+    }
+
+    private companion object {
+        const val MAX_ATTEMPTS = 3
+        const val FIRST_DELAY = 2_000_000_000L
+        const val SECOND_DELAY = 5_000_000_000L
     }
 }
 

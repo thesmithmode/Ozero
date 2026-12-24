@@ -497,6 +497,7 @@ class DesktopWarpConnection internal constructor(
                 parentHelperLeaseId = (outcome.session as? LinuxWarpSessionProvider.LinuxWarpSession)?.helperLeaseId,
                 ready = true,
                 peerHandshakeConfirmed = outcome.peerHandshakeConfirmed,
+                exitSignal = outcome.onExit ?: (outcome.session as? LinuxWarpSessionProvider.LinuxWarpSession)?.onExit,
             )
         }
         state = State.ACTIVE_UNVERIFIED

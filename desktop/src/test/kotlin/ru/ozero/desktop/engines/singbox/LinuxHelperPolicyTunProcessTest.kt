@@ -105,6 +105,37 @@ class LinuxHelperPolicyTunProcessTest {
     }
 
     @Test
+    fun `retained recovery reuses the original helper lease and a failed attempt never stops it`() {
+        val starts = mutableListOf<String>()
+        val retries = mutableListOf<String>()
+        val stops = mutableListOf<String>()
+        val firstExit = CompletableFuture<Int>()
+        val secondExit = CompletableFuture<Int>()
+        val process = LinuxHelperPolicyTunProcess(
+            restartLease = { id, _ ->
+                retries += id
+                if (retries.size == 1) error("recovery failed")
+                LinuxHelperSessionLease(id, LinuxHelperReady("READY", pid = 8), secondExit) { stops += id }
+            },
+            startLease = { id, _ ->
+                starts += id
+                LinuxHelperSessionLease(id, LinuxHelperReady("READY", pid = 7), firstExit) { stops += id }
+            },
+        )
+        assertEquals(PolicyTunProcess.State.Running(7), process.start("{}", directory))
+        assertEquals(PolicyTunProcess.State.Running(7), process.restartRetained())
+        assertTrue(retries.isEmpty())
+        firstExit.complete(17)
+        assertTrue(process.restartRetained() is PolicyTunProcess.State.Failed)
+        assertTrue(stops.isEmpty())
+        assertEquals(PolicyTunProcess.State.Running(8), process.restartRetained())
+        assertEquals(listOf(starts.single(), starts.single()), retries)
+        assertSame(secondExit, process.exitSignal())
+        assertEquals(PolicyTunProcess.State.Stopped, process.stop())
+        assertEquals(starts, stops)
+    }
+
+    @Test
     fun `failed start retries cleanup for the same lease before another start`() {
         val starts = mutableListOf<String>()
         val stops = mutableListOf<String>()

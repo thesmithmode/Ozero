@@ -27,6 +27,8 @@ source_loader.exec_module(source_helper)
 singbox_validation_source = SINGBOX_VALIDATION_PATH.read_text(encoding="utf-8")
 exec(compile(singbox_validation_source, str(SINGBOX_VALIDATION_PATH), "exec"), vars(source_helper))
 BRIDGE_INTERFACE = "ozero5ac374258"
+CLASSIFIER_ID = "12345678-1234-4234-8234-123456789abc"
+POLICY_ID = "01234567-89ab-cdef-0123-456789abcdef"
 
 
 def tun_inbound():
@@ -671,6 +673,201 @@ class SingboxRunLeaseTest(unittest.TestCase):
 
         stop_owned.assert_not_called()
 
+    def test_duplicate_classifier_start_is_rejected_before_any_second_process_launch(self):
+        request = helper.validate_singbox_run_request(run_request(socks_config()))
+        state = {"uuid": POLICY_ID, "parentUuid": None}
+        writes = []
+
+        def persist(value):
+            writes.append(dict(value))
+            state.update(value)
+
+        process = mock.Mock(pid=4321)
+        with mock.patch.object(helper, "validate_installation"), \
+                mock.patch.object(helper, "lease_lock", side_effect=contextlib.nullcontext), \
+                mock.patch.object(helper, "validate_singbox_run_leases", side_effect=lambda *_: dict(state)), \
+                mock.patch.object(helper, "write_state", side_effect=persist), \
+                mock.patch.object(helper, "start_singbox_process", return_value=(process, 77)) as start, \
+                mock.patch.object(helper, "wait_for_singbox_process_privileges", return_value=True), \
+                mock.patch.object(helper, "monitor_managed_process", return_value=None):
+            helper.start_singbox_run_lease(CLASSIFIER_ID, 1000, 1000, request, threading.Event())
+            for duplicate_id in (CLASSIFIER_ID, "87654321-4321-4321-8321-cba987654321"):
+                with self.assertRaisesRegex(helper.HelperError, "already owns a classifier"):
+                    helper.start_singbox_run_lease(duplicate_id, 1000, 1000, request, threading.Event())
+            self.assertEqual(CLASSIFIER_ID, state["classifierUuid"])
+            self.assertEqual([state], writes)
+            start.assert_called_once_with(1000, 1000, request["config"], fingerprints_out=[])
+
+    def test_classifier_cleanup_rejects_stale_owner(self):
+        active = {
+            "uuid": POLICY_ID, "uid": 1000, "mode": "singbox-tun",
+            "interfaceName": helper.POLICY_TUN_INTERFACE, "classifierUuid": CLASSIFIER_ID,
+        }
+        with mock.patch.object(helper, "lease_lock", side_effect=contextlib.nullcontext), \
+                mock.patch.object(helper, "read_state", return_value=active), \
+                mock.patch.object(helper, "stop_owned_lease") as stop:
+            with self.assertRaisesRegex(helper.HelperError, "identity changed"):
+                helper.cleanup_singbox_policy_tun(POLICY_ID, 1000, "87654321-4321-4321-8321-cba987654321")
+            stop.assert_not_called()
+
+    def test_retained_guard_checks_both_route_ownership_and_exact_early_rules(self):
+        family = 4
+        operations = [
+            {"kind": "bypass_rule", "family": family, "value": "192.0.2.1/32"},
+            {"kind": "tunnel_route", "family": family, "value": "0.0.0.0/1"},
+        ]
+        routes = [
+            {"type": "unreachable", "dst": "default", "metric": helper.ROUTE_GUARD_METRIC},
+            {"dst": "0.0.0.0/1", "dev": helper.POLICY_TUN_INTERFACE},
+        ]
+        rules = [
+            {"priority": 0, "src": "all", "table": "local"},
+            {"priority": helper.BYPASS_PRIORITY, "src": "all", "dst": "192.0.2.1", "table": "main"},
+            {"priority": helper.MARK_PRIORITY, "src": "all", "fwmark": hex(helper.FWMARK), "table": "main"},
+            {"priority": helper.TUNNEL_PRIORITY, "src": "all", "table": str(helper.ROUTE_TABLE)},
+            {"priority": 32766, "src": "all", "table": "main"},
+        ]
+        with mock.patch.object(helper, "query_ip_json", side_effect=[routes, rules]):
+            helper.require_retained_guard_family(family, operations, None)
+        relay = {"ipv6Enabled": True, "applied": [{"kind": "tgwss_mark_rule", "family": family}]}
+        relay_rule = {"priority": helper.TGWSS_MARK_PRIORITY, "src": "all", "fwmark": hex(helper.TGWSS_FWMARK),
+                      "table": str(helper.TGWSS_ROUTE_TABLE)}
+        with mock.patch.object(helper, "query_ip_json", side_effect=[routes, rules + [relay_rule]]):
+            helper.require_retained_guard_family(family, operations, relay)
+        with mock.patch.object(helper, "query_ip_json", side_effect=[routes, rules]), \
+                self.assertRaisesRegex(helper.HelperError, "incomplete"):
+            helper.require_retained_guard_family(family, operations, relay)
+        for broken_routes, broken_rules in (
+            ([], rules),
+            (routes[:1], rules),
+            (routes + [{"dst": "203.0.113.0/24", "dev": "lab-decoy"}], rules),
+            (routes + [{"dst": "203.0.113.0/24", "dev": "lab-decoy", "gateway": "192.0.2.1"}], rules),
+            (routes, rules[:1] + rules[2:]),
+            (routes, rules[:2] + [dict(rules[2], fwmask="0xff")] + rules[3:]),
+            (routes, rules[:3] + [dict(rules[3], lookup="main")] + rules[4:]),
+            (routes, rules + [rules[3]]),
+            (routes, rules + [{"priority": 100, "src": "all", "table": "main"}]),
+        ):
+            with self.subTest(routes=broken_routes, rules=broken_rules), \
+                    mock.patch.object(helper, "query_ip_json", side_effect=[broken_routes, broken_rules]), \
+                    mock.patch.object(helper, "inactive_early_lookup", return_value=False), \
+                    mock.patch.object(helper, "inert_early_control_flow", return_value=False), \
+                    self.assertRaises(helper.HelperError):
+                helper.require_retained_guard_family(family, operations, None)
+
+    def test_retained_dns_guard_rejects_changed_nft_and_resolved_state(self):
+        state = {"uuid": POLICY_ID, "linkIndex": 7, "dnsBackend": "nftables",
+                 "plan": {"interfaceName": helper.POLICY_TUN_INTERFACE, "dnsServers": ["1.1.1.1"]},
+                 "dnsGuardFingerprint": "a" * 64}
+
+        def owned_nft(_owner, hashes):
+            hashes.append("a" * 64)
+            return 7
+
+        with mock.patch.object(helper, "warp_dns_backend", return_value="nftables"), \
+                mock.patch.object(helper, "validate_installed_executable"), \
+                mock.patch.object(helper, "nft_dns_redirect_handle", side_effect=owned_nft):
+            helper.require_retained_dns_guard(state)
+            with self.assertRaises(helper.HelperError):
+                helper.require_retained_dns_guard(dict(state, dnsGuardFingerprint="b" * 64))
+
+        resolved = dict(state, dnsBackend="resolved")
+        prefix = f"Link 7 ({helper.POLICY_TUN_INTERFACE}): "
+        def response(value):
+            return mock.Mock(stdout=(prefix + value).encode())
+        with mock.patch.object(helper, "warp_dns_backend", return_value="resolved"), \
+                mock.patch.object(helper, "validate_installed_executable"), \
+                mock.patch.object(helper, "verify_system_dns") as verify, \
+                mock.patch.object(helper, "validate_resolved_dns_root_exclusive") as exclusive, \
+                mock.patch.object(helper, "resolved_status", side_effect=[response("1.1.1.1"), response("~."), response("yes")]):
+            helper.require_retained_dns_guard(resolved)
+            verify.assert_called_once_with(["1.1.1.1"])
+            exclusive.assert_called_once_with(helper.POLICY_TUN_INTERFACE)
+        with mock.patch.object(helper, "warp_dns_backend", return_value="resolved"), \
+                mock.patch.object(helper, "validate_installed_executable"), \
+                mock.patch.object(helper, "verify_system_dns"), \
+                mock.patch.object(helper, "validate_resolved_dns_root_exclusive"), \
+                mock.patch.object(helper, "resolved_status", side_effect=[response("1.1.1.1"), response("~."), response("no")]), \
+                self.assertRaisesRegex(helper.HelperError, "settings changed"):
+            helper.require_retained_dns_guard(resolved)
+
+    def test_changed_fingerprint_rejects_before_process_launch_and_closes_prepared_descriptors(self):
+        descriptor = os.memfd_create("synthetic-rules", os.MFD_CLOEXEC)
+        def materialize(_config, _uid, fingerprints):
+            fingerprints.append("actual-rule-bytes")
+            return "{}", [descriptor]
+        with mock.patch.object(helper, "materialize_singbox_rule_sets", side_effect=materialize), \
+                mock.patch.object(helper.os, "stat", return_value=mock.Mock(
+                    st_dev=1, st_ino=2, st_size=3, st_mtime_ns=4, st_ctime_ns=5,
+                )), \
+                mock.patch.object(helper, "launch_parent_bound_process") as launch, \
+                self.assertRaisesRegex(helper.HelperError, "rule-set content or runtime changed"):
+            helper.start_singbox_process(1000, 1000, "{}", expected_fingerprints=("different-rule-bytes",))
+        launch.assert_not_called()
+        with self.assertRaises(OSError):
+            os.fstat(descriptor)
+
+    def test_classifier_restart_uses_immutable_request_and_keeps_cleanup_owner(self):
+        first = mock.Mock(pid=4321)
+        first.poll.return_value = 17
+        second = mock.Mock(pid=4322)
+        second.poll.return_value = 0
+        request = helper.validate_singbox_run_request(run_request(socks_config()))
+        original = request["config"]
+        state = {"uuid": POLICY_ID, "parentUuid": None}
+        with mock.patch.object(helper, "validate_installation"), \
+                mock.patch.object(helper, "lease_lock", side_effect=contextlib.nullcontext), \
+                mock.patch.object(helper, "validate_singbox_run_leases", side_effect=lambda *_: dict(state)), \
+                mock.patch.object(helper, "write_state", side_effect=state.update), \
+                mock.patch.object(helper, "start_singbox_process", side_effect=[(first, 77), (second, 78)]) as start, \
+                mock.patch.object(helper, "wait_for_singbox_process_privileges", return_value=True), \
+                mock.patch.object(helper, "require_retained_classifier_guard") as guard, \
+                mock.patch.object(helper, "monitor_managed_process", return_value=None), \
+                mock.patch.object(helper, "terminate_started_process") as terminate, \
+                mock.patch.object(helper, "cleanup_singbox_policy_tun") as cleanup:
+            lease = helper.start_singbox_run_lease(CLASSIFIER_ID, 1000, 1000, request, threading.Event())
+            old_monitor = lease._stop_requested
+            self.assertTrue(lease.cleanup_after_exit(old_monitor))
+            request["config"] = "{}"
+            lease.restart_after_exit(threading.Event())
+            self.assertEqual({"ready": "READY", "pid": 4322}, lease.result)
+            self.assertFalse(lease.cleanup_after_exit(old_monitor))
+            self.assertEqual([
+                mock.call(1000, 1000, original, fingerprints_out=[]),
+                mock.call(1000, 1000, original, expected_fingerprints=()),
+            ], start.call_args_list)
+            guard.assert_called_once_with(state, 1000)
+            cleanup.assert_not_called()
+            lease.stop()
+            terminate.assert_called_once_with(second)
+            cleanup.assert_called_once_with(POLICY_ID, 1000, CLASSIFIER_ID)
+
+    def test_classifier_restart_refuses_missing_guard_and_does_not_remove_policy(self):
+        first = mock.Mock(pid=4321)
+        first.poll.return_value = 17
+        request = helper.validate_singbox_run_request(run_request(socks_config()))
+        state = {"uuid": POLICY_ID, "parentUuid": None}
+        with mock.patch.object(helper, "validate_installation"), \
+                mock.patch.object(helper, "lease_lock", side_effect=contextlib.nullcontext), \
+                mock.patch.object(helper, "validate_singbox_run_leases", side_effect=lambda *_: dict(state)), \
+                mock.patch.object(helper, "write_state", side_effect=state.update), \
+                mock.patch.object(helper, "start_singbox_process", return_value=(first, 77)) as start, \
+                mock.patch.object(helper, "wait_for_singbox_process_privileges", return_value=True), \
+                mock.patch.object(helper, "require_retained_classifier_guard", side_effect=helper.HelperError("guard missing")), \
+                mock.patch.object(helper, "monitor_managed_process", return_value=None), \
+                mock.patch.object(helper, "terminate_started_process") as terminate, \
+                mock.patch.object(helper, "cleanup_singbox_policy_tun") as cleanup:
+            lease = helper.start_singbox_run_lease(CLASSIFIER_ID, 1000, 1000, request, threading.Event())
+            self.assertTrue(lease.cleanup_after_exit())
+            with self.assertRaisesRegex(helper.HelperError, "guard missing"):
+                lease.restart_after_exit(threading.Event())
+            lease.retain_failed_restart()
+            self.assertTrue(lease.can_restart())
+            start.assert_called_once()
+            cleanup.assert_not_called()
+            lease.stop()
+            cleanup.assert_called_once_with(POLICY_ID, 1000, CLASSIFIER_ID)
+
     def test_start_launches_after_lease_checks_and_returns_a_monitored_lease(self):
         process = mock.Mock(pid=4321)
         events = []
@@ -678,21 +875,22 @@ class SingboxRunLeaseTest(unittest.TestCase):
         with mock.patch.object(helper, "validate_installation", side_effect=lambda **kw: events.append(("install", kw))), \
                 mock.patch.object(helper, "lease_lock", side_effect=lambda: contextlib.nullcontext()), \
                 mock.patch.object(helper, "validate_singbox_run_leases",
-                                  side_effect=lambda uid, iface: events.append(("leases", uid, iface)) or {"uuid": "policy"}), \
+                                  side_effect=lambda uid, iface: events.append(("leases", uid, iface)) or {"uuid": POLICY_ID}), \
+                mock.patch.object(helper, "write_state"), \
                 mock.patch.object(helper, "start_singbox_process", return_value=(process, 77)) as start, \
                 mock.patch.object(helper, "wait_for_singbox_process_privileges", return_value=True), \
                 mock.patch.object(helper, "monitor_managed_process", return_value="monitor") as monitor, \
                 mock.patch.object(helper, "terminate_started_process") as terminate, \
                 mock.patch.object(helper, "cleanup_singbox_policy_tun") as cleanup_policy:
-            lease = helper.start_session_lease("lease", 1000, 1000, request, threading.Event(), None)
+            lease = helper.start_session_lease(CLASSIFIER_ID, 1000, 1000, request, threading.Event(), None)
             lease.stop()
 
         self.assertEqual({"ready": "READY", "pid": 4321}, lease.result)
         self.assertEqual([("install", {"require_singbox": True}), ("leases", 1000, BRIDGE_INTERFACE)], events)
-        start.assert_called_once_with(1000, 1000, request["config"])
-        monitor.assert_called_once_with("lease", 1000, process, "singbox-run")
+        start.assert_called_once_with(1000, 1000, request["config"], fingerprints_out=[])
+        monitor.assert_called_once_with(CLASSIFIER_ID, 1000, process, "singbox-run")
         terminate.assert_called_once_with(process)
-        cleanup_policy.assert_called_once_with("policy", 1000)
+        cleanup_policy.assert_called_once_with(POLICY_ID, 1000, CLASSIFIER_ID)
 
     def test_classifier_exit_reports_failure_without_removing_routes_until_explicit_stop(self):
         process = mock.Mock(pid=4321)
@@ -702,44 +900,46 @@ class SingboxRunLeaseTest(unittest.TestCase):
         broker = helper.SessionBroker(1000, 1000, 0, output)
         with mock.patch.object(helper, "validate_installation"), \
                 mock.patch.object(helper, "lease_lock", side_effect=lambda: contextlib.nullcontext()), \
-                mock.patch.object(helper, "validate_singbox_run_leases", return_value={"uuid": "policy"}), \
+                mock.patch.object(helper, "validate_singbox_run_leases", return_value={"uuid": POLICY_ID}), \
+                mock.patch.object(helper, "write_state"), \
                 mock.patch.object(helper, "start_singbox_process", return_value=(process, 77)), \
                 mock.patch.object(helper, "wait_for_singbox_process_privileges", return_value=True), \
                 mock.patch.object(helper, "terminate_started_process") as terminate, \
                 mock.patch.object(helper, "cleanup_singbox_policy_tun") as cleanup:
-            lease = helper.start_singbox_run_lease("lease", 1000, 1000, request, threading.Event())
-            broker._leases["lease"] = lease
-            broker._on_exit("lease", 17, lease)
-            broker._on_exit("lease", 17, lease)
+            lease = helper.start_singbox_run_lease(CLASSIFIER_ID, 1000, 1000, request, threading.Event())
+            broker._leases[CLASSIFIER_ID] = lease
+            broker._on_exit(CLASSIFIER_ID, 17, lease)
+            broker._on_exit(CLASSIFIER_ID, 17, lease)
             terminate.assert_not_called()
             cleanup.assert_not_called()
-            self.assertIs(lease, broker._leases["lease"])
-            self.assertEqual([{"event": "exit", "leaseId": "lease", "exitCode": 17}],
+            self.assertIs(lease, broker._leases[CLASSIFIER_ID])
+            self.assertEqual([{"event": "exit", "leaseId": CLASSIFIER_ID, "exitCode": 17}],
                              [json.loads(line) for line in output.getvalue().splitlines()])
             lease.stop()
             lease.stop()
             terminate.assert_called_once_with(process)
-            cleanup.assert_called_once_with("policy", 1000)
+            cleanup.assert_called_once_with(POLICY_ID, 1000, CLASSIFIER_ID)
 
     def test_scoped_numeric_socks_launch_requires_the_exact_active_marked_listener(self):
         request = helper.validate_singbox_run_request(run_request(socks_config()))
         request["numericSocksPort"] = 24001
-        for policy, listener in (({"uuid": "policy"}, None),
-                                 ({"uuid": "policy", "byeDpiUuid": "marked"}, {"listenPort": 24002}),
-                                 ({"uuid": "policy", "byeDpiUuid": "marked"}, {"listenPort": 24001})):
+        for policy, listener in (({"uuid": POLICY_ID}, None),
+                                 ({"uuid": POLICY_ID, "byeDpiUuid": "marked"}, {"listenPort": 24002}),
+                                 ({"uuid": POLICY_ID, "byeDpiUuid": "marked"}, {"listenPort": 24001})):
             with self.subTest(policy=policy, listener=listener), \
                     mock.patch.object(helper, "validate_installation"), \
                     mock.patch.object(helper, "lease_lock", side_effect=lambda: contextlib.nullcontext()), \
                     mock.patch.object(helper, "validate_singbox_run_leases", return_value=policy), \
                     mock.patch.object(helper, "verify_policy_bydpi_lease", return_value=listener) as verify, \
+                    mock.patch.object(helper, "write_state"), \
                     mock.patch.object(helper, "start_singbox_process", side_effect=RuntimeError("launch chosen")) as start:
                 if listener is not None and listener["listenPort"] == 24001:
                     with self.assertRaisesRegex(RuntimeError, "launch chosen"):
-                        helper.start_singbox_run_lease("lease", 1000, 1000, request, threading.Event())
-                    start.assert_called_once_with(1000, 1000, request["config"])
+                        helper.start_singbox_run_lease(CLASSIFIER_ID, 1000, 1000, request, threading.Event())
+                    start.assert_called_once_with(1000, 1000, request["config"], fingerprints_out=[])
                 else:
                     with self.assertRaisesRegex(helper.HelperError, "exact marked ByeDPI"):
-                        helper.start_singbox_run_lease("lease", 1000, 1000, request, threading.Event())
+                        helper.start_singbox_run_lease(CLASSIFIER_ID, 1000, 1000, request, threading.Event())
                     start.assert_not_called()
                 if listener is not None:
                     verify.assert_called_once_with("marked", 1000)
@@ -751,16 +951,17 @@ class SingboxRunLeaseTest(unittest.TestCase):
         request = helper.validate_singbox_run_request(run_request(socks_config()))
         with mock.patch.object(helper, "validate_installation"), \
                 mock.patch.object(helper, "lease_lock", side_effect=lambda: contextlib.nullcontext()), \
-                mock.patch.object(helper, "validate_singbox_run_leases", return_value={"uuid": "policy"}), \
+                mock.patch.object(helper, "validate_singbox_run_leases", return_value={"uuid": POLICY_ID}), \
+                mock.patch.object(helper, "write_state"), \
                 mock.patch.object(helper, "start_singbox_process", return_value=(process, 77)), \
                 mock.patch.object(helper, "wait_for_singbox_process_privileges", return_value=False), \
                 mock.patch.object(helper, "terminate_started_process") as terminate, \
                 mock.patch.object(helper, "cleanup_singbox_policy_tun") as cleanup_policy:
             with self.assertRaises(helper.HelperError):
-                helper.start_singbox_run_lease("lease", 1000, 1000, request, threading.Event())
+                helper.start_singbox_run_lease(CLASSIFIER_ID, 1000, 1000, request, threading.Event())
 
         terminate.assert_called_once_with(process)
-        cleanup_policy.assert_called_once_with("policy", 1000)
+        cleanup_policy.assert_called_once_with(POLICY_ID, 1000, CLASSIFIER_ID)
 
     def test_start_keeps_policy_tun_when_owned_process_cannot_be_stopped(self):
         process = mock.Mock(pid=4321)
@@ -768,13 +969,14 @@ class SingboxRunLeaseTest(unittest.TestCase):
         request = helper.validate_singbox_run_request(run_request(socks_config()))
         with mock.patch.object(helper, "validate_installation"), \
                 mock.patch.object(helper, "lease_lock", side_effect=lambda: contextlib.nullcontext()), \
-                mock.patch.object(helper, "validate_singbox_run_leases", return_value={"uuid": "policy"}), \
+                mock.patch.object(helper, "validate_singbox_run_leases", return_value={"uuid": POLICY_ID}), \
+                mock.patch.object(helper, "write_state"), \
                 mock.patch.object(helper, "start_singbox_process", return_value=(process, 77)), \
                 mock.patch.object(helper, "wait_for_singbox_process_privileges", return_value=False), \
                 mock.patch.object(helper, "terminate_started_process", side_effect=RuntimeError("stop failed")), \
                 mock.patch.object(helper, "cleanup_singbox_policy_tun") as cleanup_policy:
             with self.assertRaises(helper.HelperError):
-                helper.start_singbox_run_lease("lease", 1000, 1000, request, threading.Event())
+                helper.start_singbox_run_lease(CLASSIFIER_ID, 1000, 1000, request, threading.Event())
 
         cleanup_policy.assert_not_called()
 

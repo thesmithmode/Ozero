@@ -479,6 +479,25 @@ class MaterializeRuleSetsTest(unittest.TestCase):
             for descriptor in descriptors:
                 os.close(descriptor)
 
+    def test_fingerprint_matches_exact_sealed_cache_bytes_not_stable_file_name(self):
+        cached = self.cache / "geosite-telegram.srs"
+        config = self.config_with(cached)
+        signatures = []
+        for data in (b"SRS\x01first", b"SRS\x01replacement"):
+            cached.write_bytes(data)
+            fingerprints = []
+            _, descriptors = self.helper.materialize_singbox_rule_sets(config, os.getuid(), fingerprints)
+            try:
+                self.assertEqual(data, os.pread(descriptors[0], 64, 0))
+                import hashlib
+                self.assertEqual(hashlib.sha256(data).hexdigest(), fingerprints[1])
+                signatures.append(fingerprints)
+            finally:
+                for descriptor in descriptors:
+                    os.close(descriptor)
+        self.assertEqual(signatures[0][0], signatures[1][0])
+        self.assertNotEqual(signatures[0][1], signatures[1][1])
+
     def test_config_without_rule_sets_is_unchanged(self):
         rewritten, descriptors = self.helper.materialize_singbox_rule_sets('{"route":{"rules":[]}}', os.getuid())
         self.assertEqual([], descriptors)

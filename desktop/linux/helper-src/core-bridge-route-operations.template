@@ -243,8 +243,7 @@ def add_route_operation(operation, plan, dns_backend=None, link_index=None, owne
         if not tunnel_link_matches(plan["interfaceName"], link_index):
             raise HelperError("The tunnel link identity changed")
     if operation["kind"] == "dns":
-        apply_warp_dns(plan["interfaceName"], operation["servers"], dns_backend, link_index, owner)
-        return
+        return apply_warp_dns(plan["interfaceName"], operation["servers"], dns_backend, link_index, owner)
     if operation["kind"] == "bridge_route_table":
         if operation["value"] not in plan["bridgeRouteTables"]:
             raise HelperError("The Bridge route table lease is invalid")

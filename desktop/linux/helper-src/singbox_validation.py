@@ -184,7 +184,7 @@ def materialize_policy_direct_dns(config):
     }
 
 
-def materialize_singbox_rule_sets(config_json, uid):
+def materialize_singbox_rule_sets(config_json, uid, fingerprints=None):
     """Copy caller-owned rule-sets into sealed memfds and point the config at /dev/fd/N.
 
     Returns (config_json, descriptors). Only regular files owned by the caller, at most
@@ -193,6 +193,9 @@ def materialize_singbox_rule_sets(config_json, uid):
     """
     config = json.loads(config_json)
     materialize_policy_direct_dns(config)
+    if fingerprints is not None:
+        # Include the effective DNS configuration, without generated memfd numbers.
+        fingerprints.append(hashlib.sha256(serialize_json(config)).hexdigest())
     rule_sets = config.get("route", {}).get("rule_set", [])
     descriptors = []
     total_bytes = 0
@@ -200,6 +203,13 @@ def materialize_singbox_rule_sets(config_json, uid):
         for rule_set in rule_sets:
             path = rule_set["path"]
             if os.path.dirname(path) == SINGBOX_BUNDLED_RULE_SET_DIRECTORY:
+                if fingerprints is not None:
+                    try:
+                        for directory in ("/usr/lib", "/usr/lib/ozero", SINGBOX_BUNDLED_RULE_SET_DIRECTORY):
+                            validate_root_directory(directory)
+                        fingerprints.append(file_sha256(path))
+                    except HelperError:
+                        raise HelperError("A packaged sing-box rule-set could not be verified") from None
                 continue
             try:
                 source = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
@@ -223,6 +233,9 @@ def materialize_singbox_rule_sets(config_json, uid):
             if len(data) > limit or not data.startswith(b"SRS"):
                 raise HelperError("A cached sing-box rule-set is invalid")
             total_bytes += len(data)
+            if fingerprints is not None:
+                # This is the exact byte buffer copied to the sealed descriptor.
+                fingerprints.append(hashlib.sha256(data).hexdigest())
             descriptor = os.memfd_create("ozero-singbox-rule-set", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
             descriptors.append(descriptor)
             view = memoryview(data)

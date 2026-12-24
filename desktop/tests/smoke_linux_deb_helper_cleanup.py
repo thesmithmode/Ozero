@@ -393,6 +393,11 @@ def write_resolvectl_shim(directory, *, expire_removed_links=False):
         "details = json.loads(metadata.read_text()) if metadata.exists() else {}\n"
         "if state and (state[0] != name or details.get('index') != index):\n"
         "    sys.exit(1)\n"
+        "if len(operation) == 2 and operation[0] in ('dns', 'domain', 'default-route'):\n"
+        "    values = state[1:] if operation[0] == 'dns' else details.get(\n"
+        "        'domains' if operation[0] == 'domain' else 'default_route', [])\n"
+        "    print(f'Link {index} ({name}): ' + ' '.join(values))\n"
+        "    sys.exit(0)\n"
         "if operation[0] == 'dns':\n"
         "    details = {'index': index}\n"
         "    metadata.write_text(json.dumps(details), encoding='ascii')\n"
@@ -494,7 +499,7 @@ def stop_lease_twice(broker, lease_id):
 def verify_classifier_exit_retains_protection(namespace, broker, tun_id, port, dns_state):
     """Kill only the exact installed classifier in this disposable namespace."""
     physical = "lab-decoy"
-    route_id, run_id = (str(uuid.uuid4()) for _ in range(2))
+    route_id, run_id, duplicate_live, duplicate_exited = (str(uuid.uuid4()) for _ in range(4))
     run_ip(namespace, "link", "add", physical, "type", "dummy")
     run_ip(namespace, "address", "add", "192.0.2.10/24", "dev", physical)
     run_ip(namespace, "-6", "address", "add", "fd42:1234::10/64", "dev", physical, "nodad")
@@ -529,7 +534,8 @@ def verify_classifier_exit_retains_protection(namespace, broker, tun_id, port, d
         for family, address in destinations:
             if f"dev {physical}" not in run_ip(namespace, family, "route", "get", address):
                 raise RuntimeError("The isolated physical decoy route is not observable")
-        response = start_lease(broker, run_id, {"version": 1, "mode": "singbox-run", "config": json.dumps(config)})
+        classifier_request = {"version": 1, "mode": "singbox-run", "config": json.dumps(config)}
+        response = start_lease(broker, run_id, classifier_request)
         pid = response.get("result", {}).get("pid")
         if response.get("ok") is not True or type(pid) is not int or pid <= 1:
             raise RuntimeError("Installed policy classifier did not start")
@@ -541,6 +547,13 @@ def verify_classifier_exit_retains_protection(namespace, broker, tun_id, port, d
         assert_network_state(namespace, clean=False)
         if not dns_state.exists():
             raise RuntimeError("Classifier guard did not own DNS before failure")
+        state = json.loads((STATE_DIRECTORY / (tun_id + ".json")).read_text(encoding="utf-8"))
+        if state.get("classifierUuid") != run_id:
+            raise RuntimeError("The installed helper did not journal its exact classifier lease")
+        if start_lease(broker, duplicate_live, classifier_request).get("ok") is not False:
+            raise RuntimeError("A second classifier was admitted while the first was active")
+        assert_state_absent(duplicate_live)
+        assert_network_state(namespace, clean=False)
         identity = os.pidfd_open(pid)
         try:
             if os.stat(f"/proc/{pid}/ns/net").st_ino != os.stat(f"/run/netns/{namespace}").st_ino:
@@ -569,13 +582,40 @@ def verify_classifier_exit_retains_protection(namespace, broker, tun_id, port, d
                                     capture_output=True, text=True, timeout=10)
             if result.returncode == 0 and "dev ozero-sbox" not in result.stdout:
                 raise RuntimeError("Unexpected classifier exit permitted physical egress")
+        if start_lease(broker, duplicate_exited, classifier_request).get("ok") is not False:
+            raise RuntimeError("A second classifier was admitted after failure while the first still owned the guard")
+        assert_state_absent(duplicate_exited)
+        assert_network_state(namespace, clean=False)
+        state = json.loads((STATE_DIRECTORY / (tun_id + ".json")).read_text(encoding="utf-8"))
+        if state.get("classifierUuid") != run_id or not dns_state.exists():
+            raise RuntimeError("Rejected classifier admission changed the existing guarded owner")
+        print("OZERO_INSTALLED_CLASSIFIER_SINGLE_OWNER_OK", flush=True)
         print("OZERO_INSTALLED_CLASSIFIER_EXIT_GUARD_RETAINED", flush=True)
+        # Recovery must not recreate route/device leases or accept new config.
+        if broker.request("restart-singbox", run_id, classifier_request).get("ok") is not False:
+            raise RuntimeError("Classifier recovery unexpectedly accepted replacement configuration")
+        response = broker.request("restart-singbox", run_id, None)
+        replacement_pid = response.get("result", {}).get("pid")
+        if response.get("ok") is not True or type(replacement_pid) is not int or replacement_pid <= 1 or replacement_pid == pid:
+            raise RuntimeError("The installed classifier did not restart within its original lease")
+        if os.stat(f"/proc/{replacement_pid}/ns/net").st_ino != os.stat(f"/run/netns/{namespace}").st_ino:
+            raise RuntimeError("The replacement classifier is not in the isolated namespace")
+        if os.path.realpath(f"/proc/{replacement_pid}/exe") != "/usr/libexec/ozero/sing-box":
+            raise RuntimeError("The replacement classifier has an unexpected executable")
+        state = json.loads((STATE_DIRECTORY / (tun_id + ".json")).read_text(encoding="utf-8"))
+        if state.get("classifierUuid") != run_id or not dns_state.exists():
+            raise RuntimeError("Classifier restart replaced its original protection")
+        assert_network_state(namespace, clean=False)
+        for family, address in destinations:
+            if "dev ozero-sbox" not in run_ip(namespace, family, "route", "get", address):
+                raise RuntimeError("Recovered classifier did not retain its protected route")
+        print("OZERO_INSTALLED_CLASSIFIER_RESTART_SAME_GUARD_OK", flush=True)
     finally:
-        for lease_id in (run_id, route_id, tun_id):
+        for lease_id in (duplicate_exited, duplicate_live, run_id, route_id, tun_id):
             stop_lease_twice(broker, lease_id)
         run_ip(namespace, "link", "del", physical)
     assert_network_state(namespace, clean=True)
-    assert_state_absent(run_id, route_id, tun_id)
+    assert_state_absent(duplicate_live, duplicate_exited, run_id, route_id, tun_id)
     assert_interface_absent(namespace, "ozero-sbox")
     if dns_state.exists():
         raise RuntimeError("Explicit Stop did not restore DNS after classifier exit")

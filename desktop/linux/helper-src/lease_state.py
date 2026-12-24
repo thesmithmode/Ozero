@@ -58,6 +58,15 @@ def planned_tgwss_route_operations(interface_name, full_fallback=False, ipv6_ena
 
 
 def validate_route_state(value, lease_id):
+    if isinstance(value, dict) and "dnsGuardFingerprint" in value:
+        fingerprint = value["dnsGuardFingerprint"]
+        if not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
+            raise HelperError("The DNS guard fingerprint is invalid")
+        if value.get("dnsBackend") != "nftables":
+            raise HelperError("The DNS guard fingerprint requires its nftables lease")
+        state = validate_route_state({key: item for key, item in value.items() if key != "dnsGuardFingerprint"}, lease_id)
+        state["dnsGuardFingerprint"] = fingerprint
+        return state
     if isinstance(value, dict) and "preserveOnConflict" in value:
         preserve = value["preserveOnConflict"]
         if type(preserve) is not bool or value.get("phase") != "stopping":
@@ -236,12 +245,16 @@ def policy_parent_ids(state):
 
 def validate_singbox_tun_state(value, lease_id):
     fields = {"version", "uuid", "uid", "mode", "phase", "interfaceName", "addresses", "mtu"}
-    if not isinstance(value, dict) or set(value) - {"byeDpiUuid"} not in (fields | {"parentUuid"}, fields | {"parentUuids"}):
+    optional = {"byeDpiUuid", "classifierUuid"}
+    if not isinstance(value, dict) or set(value) - optional not in (fields | {"parentUuid"}, fields | {"parentUuids"}):
         raise HelperError("The sing-box TUN lease state is invalid")
     parents = policy_parent_journal(value, lease_id)
     byedpi = validate_uuid(value["byeDpiUuid"]) if "byeDpiUuid" in value else None
     if byedpi is not None and (byedpi == lease_id or byedpi in policy_parent_ids(parents)):
         raise HelperError("The sing-box TUN ByeDPI lease identity is invalid")
+    classifier = validate_uuid(value["classifierUuid"]) if "classifierUuid" in value else None
+    if classifier is not None and classifier in {lease_id, byedpi, *policy_parent_ids(parents)}:
+        raise HelperError("The sing-box classifier lease identity is invalid")
     request = validate_singbox_tun_request({
         "version": PLAN_VERSION,
         "mode": "singbox-tun",
@@ -270,6 +283,7 @@ def validate_singbox_tun_state(value, lease_id):
         "mtu": request["mtu"],
         **parents,
         **({"byeDpiUuid": byedpi} if byedpi is not None else {}),
+        **({"classifierUuid": classifier} if classifier is not None else {}),
     }
 
 
