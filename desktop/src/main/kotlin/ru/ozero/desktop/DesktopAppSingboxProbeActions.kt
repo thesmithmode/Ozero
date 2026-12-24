@@ -77,8 +77,8 @@ private fun DesktopAppState.finishSingboxProbe(generation: Long, reservation: Au
 
 internal fun DesktopAppState.stopSingboxServerProbe() {
     if (singboxProbeRunning) {
-        singboxServerProbe.cancel()
-        singboxProbeJob?.cancel()
+        // Only interrupt the coroutine directly before the scanner has claimed ownership.
+        if (!singboxServerProbe.cancel()) singboxProbeJob?.cancel()
     } else if (singboxProbeCleanupPending) {
         val reservation = checkNotNull(singboxProbeReservation)
         val generation = singboxProbeGeneration

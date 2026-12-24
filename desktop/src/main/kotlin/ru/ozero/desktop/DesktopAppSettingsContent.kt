@@ -306,6 +306,19 @@ private fun DesktopAppState.AppSettingsFptn(modifier: Modifier) {
 
 @Composable
 private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
+    var strategyOpen by remember { mutableStateOf(false) }
+    if (strategyOpen) {
+        DesktopByeDpiStrategyScreen(
+            modifier, byeDpiStrategyState,
+            canStart = !settingsChangeBlocked && byeDpiCapabilities.availableForFullTunnel,
+            canApply = !settingsChangeBlocked,
+            onBack = { strategyOpen = false },
+            onStart = ::startByeDpiStrategyProbe,
+            onStop = ::stopByeDpiStrategyProbe,
+            onApply = ::applyByeDpiStrategyResult,
+        )
+        return
+    }
     val policyByeDpiSession = DesktopEngineSessionVerifier.isPolicyByeDpiEngine(proxyConnectionSnapshot.engineId)
     val shared = !policyByeDpiSession &&
         (
@@ -319,16 +332,28 @@ private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
         available = byeDpiCapabilities.availableForFullTunnel,
         unavailableReason = byeDpiCapabilities.reason,
         state = byeDpiScreenState,
-        failure =
-        if (policyByeDpiSession || shared) proxyConnectionSnapshot.errorMessage else byeDpiFailure,
-        operationPending = byeDpiOperationPending || proxyConnectionSnapshot.operationPending,
+        failure = if (byeDpiStrategyBlocksConnection) {
+            desktopProbeBusyMessage
+        } else if (policyByeDpiSession || shared) {
+            proxyConnectionSnapshot.errorMessage
+        } else {
+            byeDpiFailure
+        },
+        operationPending =
+        byeDpiOperationPending || proxyConnectionSnapshot.operationPending || byeDpiStrategyBlocksConnection,
         settings = byeDpiSettings,
         settingsError = byeDpiSettingsError,
         sharedPolicy = shared,
+        onOpenStrategy = if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+            { strategyOpen = true }
+        } else {
+            null
+        },
         settingsEditable = byeDpiScreenState == DesktopVpnController.State.STOPPED &&
             !shared &&
             !byeDpiOperationPending &&
-            !proxyConnectionSnapshot.operationPending,
+            !proxyConnectionSnapshot.operationPending &&
+            !byeDpiStrategyBlocksConnection,
         onSaveSettings = { candidate ->
             runCatching { byeDpiSettingsStore.save(candidate) }
                 .onSuccess {

@@ -206,6 +206,9 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
     fun `disconnect immediately after verification removes policy routes before the WARP bridge`(fromHome: Boolean) {
         val slot = localWarpSlot("Offline")
         DesktopWarpProfileStore().save(listOf(slot))
+        if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+            policy.saveConfig(policy.loadConfig().copy(privateDirect = true))
+        }
         DesktopAppTestFixture(home, policy, warpConnection = connection, policyRuntime = runtime).use { fixture ->
             fixture.navigationState.openHomeDestination(SettingsDestination.Warp)
             // Render before the next connection monitor tick publishes the policy owner.

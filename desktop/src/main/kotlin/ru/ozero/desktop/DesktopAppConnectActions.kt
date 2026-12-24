@@ -145,7 +145,7 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
         retryEndpointFailures,
         onRegistered
     ->
-    if (singboxProbeBlocksConnection) return@attempt failedBeforeStart(SINGBOX_PROBE_BUSY_MESSAGE)
+    if (desktopProbeBlocksConnection) return@attempt failedBeforeStart(desktopProbeBusyMessage)
     if (desktopBackupRestoring) {
         return@attempt CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
     }
@@ -653,8 +653,8 @@ private fun DesktopAppState.desktopConnectAction(
     userInitiated: Boolean,
 ): () -> Unit = connectDesktopEngine@{
     if (desktopBackupRestoring || autoConnectPending || autoConnectCoordinator.isClosing) return@connectDesktopEngine
-    if (singboxProbeBlocksConnection) {
-        profileError = SINGBOX_PROBE_BUSY_MESSAGE
+    if (desktopProbeBlocksConnection) {
+        profileError = desktopProbeBusyMessage
         return@connectDesktopEngine
     }
     homeFailureCleanupComplete = false

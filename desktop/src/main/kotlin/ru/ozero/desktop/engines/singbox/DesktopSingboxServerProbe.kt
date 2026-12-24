@@ -1,5 +1,7 @@
 package ru.ozero.desktop.engines.singbox
 
+import ru.ozero.desktop.vpn.core.DesktopProbeWorker
+
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -102,8 +104,11 @@ internal class DesktopSingboxServerProbe(
     private val active = AtomicReference<Scan?>()
     val busy: Boolean get() = active.get() != null
 
-    fun cancel() {
-        active.get()?.requestCancel()
+    /** True when the owned scan received cancellation. Do not interrupt its cleanup again. */
+    fun cancel(): Boolean {
+        val scan = active.get() ?: return false
+        scan.requestCancel()
+        return true
     }
 
     fun run(
@@ -130,7 +135,7 @@ internal class DesktopSingboxServerProbe(
                 batchRunner.run(batch, onResults)
             }
         } finally {
-            scan.detachWorker()
+            scan.worker.detach()
             scan.cancelSockets()
             // runInterruptible may have interrupted this thread. Always attempt owned cleanup.
             val interrupted = Thread.interrupted()
@@ -173,8 +178,7 @@ internal class DesktopSingboxServerProbe(
     private class Scan(worker: Thread) {
         val cancellation = RoutedProbeCancellation()
         val finished = CountDownLatch(1)
-        private val workerLock = Any()
-        private var worker: Thread? = worker
+        val worker = DesktopProbeWorker(worker)
         var runtime: BundledSingboxRuntime? = null
         var process: DesktopSingboxProcess? = null
         private val probeSockets = ConcurrentHashMap.newKeySet<RoutedProbeCancellation>()
@@ -186,7 +190,7 @@ internal class DesktopSingboxServerProbe(
 
         fun requestCancel() {
             cancelSockets()
-            synchronized(workerLock) { worker?.interrupt() }
+            worker.requestCancellation()
         }
 
         fun registerProbe(): RoutedProbeCancellation {
@@ -200,8 +204,6 @@ internal class DesktopSingboxServerProbe(
             token.cancel()
             probeSockets.remove(token)
         }
-
-        fun detachWorker() = synchronized(workerLock) { worker = null }
     }
 
     private inner class BatchRunner(
@@ -226,7 +228,7 @@ internal class DesktopSingboxServerProbe(
             }
             val state = process.start(config, runtime.runtimeDirectory, { ports.all(::isProbePortReady) })
             if (state !is DesktopSingboxProcess.State.ProcessRunning) {
-                check(process.stop() is DesktopSingboxProcess.State.Stopped)
+                scan.worker.cleanup { check(process.stop() is DesktopSingboxProcess.State.Stopped) }
                 if (scan.cancellation.isCancelled()) return
                 if (state is DesktopSingboxProcess.State.Failed &&
                     state.message.startsWith("sing-box config rejected")
@@ -249,12 +251,9 @@ internal class DesktopSingboxServerProbe(
             } finally {
                 if (!completed) scan.cancelSockets()
                 deadlines.shutdownNow()
-                val interrupted = Thread.interrupted()
-                try {
+                scan.worker.cleanup {
                     shutdownProbeWorkers(workers)
                     check(process.stop() is DesktopSingboxProcess.State.Stopped)
-                } finally {
-                    if (interrupted) Thread.currentThread().interrupt()
                 }
             }
         }

@@ -250,7 +250,7 @@ internal fun DesktopAppState.cachedSingboxSelectionBlocked(includeLive: Boolean)
         backupImportBlocked(includeLive, includeSubscriptionRefresh = false)
 
 private fun DesktopAppState.observedBackupOperationPending(): Boolean =
-    singboxProbeBlocksConnection ||
+    desktopProbeBlocksConnection ||
         connectionSnapshot.operationPending ||
         connectionSnapshot.disconnecting ||
         proxyConnectionSnapshot.operationPending ||

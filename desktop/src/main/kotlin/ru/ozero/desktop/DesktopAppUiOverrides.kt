@@ -30,6 +30,8 @@ internal data class DesktopAppUiOverrides(
     val initialOnboarding: Boolean = false,
     val singboxServerProbe: ru.ozero.desktop.engines.singbox.DesktopSingboxServerProbe =
         ru.ozero.desktop.engines.singbox.DesktopSingboxServerProbe(),
+    val byeDpiStrategyScan: ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyScan =
+        ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyScan(),
     val warpRuntimeSupport: DesktopWarpRuntimeSupport? = null,
     val chooseFptnTokenFile: () -> File? = ::chooseFptnTokenFile,
     val chooseLogExportFile: () -> File? = ::chooseDesktopLogExportFile,

@@ -170,7 +170,7 @@ class DesktopPolicyRuntimeEngineLifecycleTest {
     }
 
     @Test
-    fun `policy load failure closes started but untransferred engine target`() {
+    fun `invalid stored routing closes unstarted owner before allocating a session`() {
         val directory = Files.createTempDirectory("ozero-policy-runtime-policy-read-failure-")
         val events = mutableListOf<String>()
         val policyFile = directory.resolve("routing.json")
@@ -193,11 +193,12 @@ class DesktopPolicyRuntimeEngineLifecycleTest {
             assertTrue(failed != null)
             assertTrue(failed?.cleanupComplete == true)
             assertTrue(failed?.failure is java.io.IOException)
-            assertEquals(1, engine.sessionCloseCount)
+            assertEquals(0, engine.sessionCloseCount)
+            assertEquals(null, engine.configJson)
             assertEquals(1, engine.engineCloseCount)
             assertFalse(runtime.snapshot().operationPending)
             assertEquals(emptyList<String>(), runtime.snapshot().liveEngineIds)
-            assertTrue(events.indexOf("engine:session-close:MASQUE") < events.indexOf("engine:close:MASQUE"))
+            assertEquals(listOf("engine:close:MASQUE"), events)
             assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
         } finally {
             runtime.close()

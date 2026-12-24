@@ -98,10 +98,18 @@ internal class DesktopAppState(
     private val uiState = mutableStateOf<DesktopAppUiOverrides?>(null)
     var singboxServerProbe = ru.ozero.desktop.engines.singbox.DesktopSingboxServerProbe()
         private set
+    var byeDpiStrategyScan = ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyScan()
+        private set
+    var byeDpiStrategyState by mutableStateOf(DesktopByeDpiStrategyState())
+    var byeDpiStrategyJob: Job? = null
+    var byeDpiStrategyReservation: AutoCloseable? = null
     var ui: DesktopAppUiOverrides
         get() = checkNotNull(uiState.value)
         set(value) {
-            if (uiState.value == null) singboxServerProbe = value.singboxServerProbe
+            if (uiState.value == null) {
+                singboxServerProbe = value.singboxServerProbe
+                byeDpiStrategyScan = value.byeDpiStrategyScan
+            }
             uiState.value = value
         }
     lateinit var settingsScrollState: ScrollState

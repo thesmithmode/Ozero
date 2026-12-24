@@ -32,6 +32,7 @@ internal fun ByeDpiDesktopSettingsScreen(
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
     sharedPolicy: Boolean = false,
+    onOpenStrategy: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier
@@ -42,6 +43,14 @@ internal fun ByeDpiDesktopSettingsScreen(
     ) {
         if (!available) InfoCard(unavailableReason)
         failure?.takeIf(String::isNotBlank)?.let { InfoCard(it) }
+        if (onOpenStrategy != null) {
+            OutlinedButton(
+                onClick = onOpenStrategy,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(ru.ozero.desktop.settings.desktopString("strategy_test_open"))
+            }
+        }
         DesktopByeDpiSettingsEditor(
             settings = settings,
             error = settingsError,

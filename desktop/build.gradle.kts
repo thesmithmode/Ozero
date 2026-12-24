@@ -80,6 +80,10 @@ val syncAndroidStrings = tasks.register<Sync>("syncAndroidStrings") {
         include("preset_groups.json")
         into("ozero-android-assets/singbox")
     }
+    from(layout.projectDirectory.dir("../app/src/main/assets")) {
+        include("proxytest_strategies.list", "proxytest_*.sites")
+        into("ozero-android-assets/byedpi")
+    }
     into(androidStringsOutput)
     val indexRoot = androidStringsOutput.get().asFile.resolve("ozero-android-strings")
     doLast {
@@ -103,6 +107,7 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileKotlin") {
         files(
             "../common-net/src/main/java/ru/ozero/commonnet/CountryFlag.kt",
             "../engine-singbox/src/main/java/ru/ozero/enginesingbox/SingboxRoutedProbe.kt",
+            "../engine-byedpi/src/main/java/ru/ozero/enginebyedpi/strategy/ByeDpiStrategy.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/EngineConfig.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/EngineId.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/WireGuardOutboundConfig.kt",

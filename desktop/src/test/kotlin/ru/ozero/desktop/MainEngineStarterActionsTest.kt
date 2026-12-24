@@ -123,6 +123,11 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
     @EnumSource(DesktopSplitTunnelMode::class)
     fun `missing policy target stops prepared engines before launch`(mode: DesktopSplitTunnelMode) {
         with(desktop) {
+            if (mode == DesktopSplitTunnelMode.BYPASS_LAN &&
+                System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
+            ) {
+                assertTrue(routingEditor.setPrivateDirect(true))
+            }
             assertTrue(routingEditor.setFinal(RoutingGroupAction.engine("warp")))
             userPreferences = userPreferences.copy(splitTunnelMode = mode)
             assertEquals(
