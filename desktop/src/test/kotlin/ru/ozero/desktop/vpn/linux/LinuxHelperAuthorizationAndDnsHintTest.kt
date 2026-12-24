@@ -67,8 +67,32 @@ class LinuxHelperAuthorizationAndDnsHintTest {
     }
 
     @Test
+    fun `actual agent failures identify envelope prompt and authentication without replaying commands`() {
+        val cases = mapOf(
+            84 to "AUTH_AGENT_REQUEST_REJECTED",
+            85 to "AUTH_AGENT_NO_PROMPT",
+            86 to "AUTH_AGENT_AUTHENTICATION_FAILED",
+        )
+        for ((status, code) in cases) {
+            for (eofFirst in listOf(true, false)) {
+                val process = AuthorizationExit(status, eofFirst)
+                client(process).use { broker ->
+                    val id = UUID.randomUUID().toString()
+                    val failure = assertThrows(LinuxHelperBrokerException::class.java) { broker.start(id, payload) }
+                    assertTrue(failure.helperDidNotRun)
+                    assertEquals(code, failure.errorCode)
+                    assertEquals(linuxHelperFailureText(code, JSONObject()), linuxHelperInstallHint(failure))
+                    assertFalse(failure.message.orEmpty().contains("sensitive"))
+                    broker.stop(id)
+                    assertEquals(0, process.commands.size())
+                }
+            }
+        }
+    }
+
+    @Test
     fun `status after readiness is a helper exit and must not be attributed to Polkit`() {
-        for (code in listOf(126, 127)) {
+        for (code in listOf(84, 85, 86, 126, 127)) {
             val process = FakeBrokerProcess(shutdownExitCode = code)
             val broker = client(process)
             try {
@@ -137,7 +161,7 @@ class LinuxHelperAuthorizationAndDnsHintTest {
 
     @Test
     fun `a response cannot claim a local Polkit authorization failure`() {
-        for (code in listOf("POLKIT_CANCELLED", "POLKIT_FAILED")) {
+        for (code in linuxLocalAuthorizationErrorCodes) {
             val process = FakeBrokerProcess(startError = "refused", startErrorCode = code)
             client(process).use { broker ->
                 val failure = assertThrows(LinuxHelperBrokerException::class.java) {
@@ -169,6 +193,9 @@ class LinuxHelperAuthorizationAndDnsHintTest {
             "AUTH_AGENT_REGISTRATION_FAILED",
             "AUTH_AGENT_SECURITY_FAILED",
             "AUTH_AGENT_LAUNCH_FAILED",
+            "AUTH_AGENT_REQUEST_REJECTED",
+            "AUTH_AGENT_NO_PROMPT",
+            "AUTH_AGENT_AUTHENTICATION_FAILED",
             "RESOLVER_UNAVAILABLE",
             "RESOLVER_ACCESS_DENIED",
         )

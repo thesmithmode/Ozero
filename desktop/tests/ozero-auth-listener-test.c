@@ -97,7 +97,14 @@ static void assert_error(Result *r, PolkitError code) {
 static void begin(OzeroListener *listener, GCancellable *cancel, Result *r,
                   const char *action) {
     PolkitDetails *details = polkit_details_new();
-    polkit_details_insert(details, "program", OZERO_AUTH_HELPER);
+    listener->child_pid = getpid() == 4321 ? 4322 : 4321;
+    gchar *caller = g_strdup_printf("%ld", (long)listener->child_pid);
+    gchar *subject = g_strdup_printf("%ld", (long)getpid());
+    /* The actual localized Polkit challenge contains PID fields, not program. */
+    polkit_details_insert(details, "polkit.caller-pid", caller);
+    polkit_details_insert(details, "polkit.subject-pid", subject);
+    g_free(caller);
+    g_free(subject);
     PolkitIdentity *identity = polkit_unix_user_new(getuid());
     GList *identities = g_list_append(NULL, identity);
     initiate(POLKIT_AGENT_LISTENER(listener), action, "", "", details,
@@ -167,12 +174,35 @@ int main(int argc, char **argv) {
     check_protocol_streams(executable);
     g_free(executable);
     check_identity_matching();
+    g_assert_cmpint(reported_child_status(127, AUTH_REQUEST_REJECTED), ==, AUTH_REQUEST_REJECTED);
+    g_assert_cmpint(reported_child_status(127, AUTH_NO_PROMPT), ==, AUTH_NO_PROMPT);
+    g_assert_cmpint(reported_child_status(127, AUTH_REJECTED_AFTER_PROMPT), ==, AUTH_REJECTED_AFTER_PROMPT);
+    g_assert_cmpint(reported_child_status(127, 0), ==, 127);
+    g_assert_cmpint(reported_child_status(126, AUTH_REQUEST_REJECTED), ==, 126);
+    g_assert_cmpint(reported_child_status(0, AUTH_REQUEST_REJECTED), ==, 0);
     if (argc == 2 && strcmp(argv[1], "--gtk") == 0) {
         g_assert_true(gtk_init_check(NULL, NULL));
         check_gtk_form();
         return 0;
     }
     OzeroListener *listener = g_object_new(ozero_listener_get_type(), NULL);
+    Result wrong_caller = {0};
+    listener->child_pid = 4321;
+    PolkitDetails *wrong = polkit_details_new();
+    polkit_details_insert(wrong, "polkit.caller-pid", "4322");
+    gchar *own_pid = g_strdup_printf("%ld", (long)getpid());
+    polkit_details_insert(wrong, "polkit.subject-pid", own_pid);
+    g_free(own_pid);
+    PolkitIdentity *own_identity = polkit_unix_user_new(getuid());
+    GList *own_identities = g_list_append(NULL, own_identity);
+    initiate(POLKIT_AGENT_LISTENER(listener), OZERO_AUTH_ACTION, "", "", wrong,
+        "secret-sentinel", own_identities, NULL, result_ready, &wrong_caller);
+    g_list_free(own_identities);
+    g_object_unref(own_identity);
+    g_object_unref(wrong);
+    assert_error(&wrong_caller, POLKIT_ERROR_FAILED);
+    g_assert_cmpint(listener->auth_failure_code, ==, AUTH_REQUEST_REJECTED);
+    g_assert_cmpuint(starts, ==, 0);
     Result rejected = {0}, active = {0}, repeated = {0};
     begin(listener, NULL, &rejected, "org.other.action");
     assert_error(&rejected, POLKIT_ERROR_FAILED);
@@ -191,6 +221,7 @@ int main(int argc, char **argv) {
     listener->attempts = 3;
     completed(listener->session, FALSE, listener);
     assert_error(&active, POLKIT_ERROR_FAILED);
+    g_assert_cmpint(listener->auth_failure_code, ==, AUTH_NO_PROMPT);
     g_object_unref(listener);
 
     listener = g_object_new(ozero_listener_get_type(), NULL);

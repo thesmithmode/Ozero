@@ -180,14 +180,18 @@ private const val AUTH_AGENT_DISPLAY_UNAVAILABLE = "AUTH_AGENT_DISPLAY_UNAVAILAB
 private const val AUTH_AGENT_REGISTRATION_FAILED = "AUTH_AGENT_REGISTRATION_FAILED"
 private const val AUTH_AGENT_SECURITY_FAILED = "AUTH_AGENT_SECURITY_FAILED"
 private const val AUTH_AGENT_LAUNCH_FAILED = "AUTH_AGENT_LAUNCH_FAILED"
+private const val AUTH_AGENT_REQUEST_REJECTED = "AUTH_AGENT_REQUEST_REJECTED"
+private const val AUTH_AGENT_NO_PROMPT = "AUTH_AGENT_NO_PROMPT"
+private const val AUTH_AGENT_AUTHENTICATION_FAILED = "AUTH_AGENT_AUTHENTICATION_FAILED"
 
 // Local launcher results only. These must never be accepted in helper response frames.
 internal val linuxLocalAuthorizationErrorCodes = setOf(
     POLKIT_CANCELLED, POLKIT_FAILED, AUTH_AGENT_DISPLAY_UNAVAILABLE, AUTH_AGENT_REGISTRATION_FAILED,
-    AUTH_AGENT_SECURITY_FAILED, AUTH_AGENT_LAUNCH_FAILED,
+    AUTH_AGENT_SECURITY_FAILED, AUTH_AGENT_LAUNCH_FAILED, AUTH_AGENT_REQUEST_REJECTED,
+    AUTH_AGENT_NO_PROMPT, AUTH_AGENT_AUTHENTICATION_FAILED,
 )
 
-internal fun linuxHelperFailureText(code: String, params: JSONObject): String = when (code) {
+private fun localAuthorizationFailureText(code: String): String = when (code) {
     AUTH_AGENT_DISPLAY_UNAVAILABLE ->
         "Не удалось открыть окно авторизации Ozero. Проверьте графический сеанс и установку Ozero."
     AUTH_AGENT_REGISTRATION_FAILED ->
@@ -197,10 +201,24 @@ internal fun linuxHelperFailureText(code: String, params: JSONObject): String = 
         "Не удалось безопасно запустить окно авторизации Ozero. Проверьте установку приложения."
     AUTH_AGENT_LAUNCH_FAILED ->
         "Не удалось запустить системный запрос авторизации Ozero. Проверьте установку pkexec."
+    AUTH_AGENT_REQUEST_REJECTED ->
+        "Ozero не смог подтвердить принадлежность запроса Polkit своему системному помощнику. " +
+            "Проверьте версию приложения и службы Polkit."
+    AUTH_AGENT_NO_PROMPT ->
+        "Polkit не смог открыть запрос пароля администратора. Запустите Ozero из меню " +
+            "в активном графическом сеансе и проверьте журнал Polkit."
+    AUTH_AGENT_AUTHENTICATION_FAILED ->
+        "Polkit не подтвердил авторизацию администратора. Проверьте пароль и выбранную учётную запись, " +
+            "затем повторите подключение."
     POLKIT_CANCELLED -> "Запрос Polkit отменён. Для подключения повторите попытку и подтвердите запрос администратора."
     POLKIT_FAILED ->
         "Не удалось получить разрешение Polkit. Проверьте, установлен ли pkexec и запущен ли агент " +
             "аутентификации Polkit, затем повторите подключение."
+    else -> error("Unsupported local authorization error")
+}
+
+internal fun linuxHelperFailureText(code: String, params: JSONObject): String = when (code) {
+    in linuxLocalAuthorizationErrorCodes -> localAuthorizationFailureText(code)
     "START_CANCELLED" -> "Подключение отменено."
     "ROUTE_CONFLICT" -> routeConflictFailureText(params)
     "RESOLVER_UNAVAILABLE" ->
@@ -389,7 +407,8 @@ internal fun linuxHelperInstallHint(failure: Throwable): String? {
             cause.missingDependency?.let { return it.installHint }
             when (val code = cause.errorCode) {
                 POLKIT_CANCELLED, POLKIT_FAILED, AUTH_AGENT_DISPLAY_UNAVAILABLE, AUTH_AGENT_REGISTRATION_FAILED,
-                AUTH_AGENT_SECURITY_FAILED, AUTH_AGENT_LAUNCH_FAILED,
+                AUTH_AGENT_SECURITY_FAILED, AUTH_AGENT_LAUNCH_FAILED, AUTH_AGENT_REQUEST_REJECTED,
+                AUTH_AGENT_NO_PROMPT, AUTH_AGENT_AUTHENTICATION_FAILED,
                 "RESOLVER_UNAVAILABLE", "RESOLVER_ACCESS_DENIED" ->
                     return linuxHelperFailureText(code, JSONObject())
             }
@@ -1598,6 +1617,9 @@ internal class LinuxHelperSessionBrokerClient(
             exitCode == 81 -> AUTH_AGENT_REGISTRATION_FAILED
             exitCode == 82 -> AUTH_AGENT_SECURITY_FAILED
             exitCode == 83 -> AUTH_AGENT_LAUNCH_FAILED
+            exitCode == 84 -> AUTH_AGENT_REQUEST_REJECTED
+            exitCode == 85 -> AUTH_AGENT_NO_PROMPT
+            exitCode == 86 -> AUTH_AGENT_AUTHENTICATION_FAILED
             exitCode == PKEXEC_AUTHORIZATION_DENIED -> POLKIT_CANCELLED
             exitCode == PKEXEC_ERROR -> POLKIT_FAILED
             else -> null
@@ -1641,7 +1663,7 @@ internal class LinuxHelperSessionBrokerClient(
         const val MAX_FRAME_BYTES = 1_048_576
         const val MAX_ERROR_CHARS = 512
         const val MAX_PORT = 65_535
-        val AUTH_AGENT_EXIT_CODES = 80..83
+        val AUTH_AGENT_EXIT_CODES = 80..86
         const val PKEXEC_AUTHORIZATION_DENIED = 126
         const val PKEXEC_ERROR = 127
         const val EXIT_STATUS_WAIT_MILLIS = 250L

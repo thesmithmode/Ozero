@@ -42,6 +42,9 @@ typedef struct {
     GCancellable *cancel;
     gulong cancel_handler;
     gboolean used;
+    GPid child_pid;
+    gboolean prompted;
+    int auth_failure_code;
     gboolean submitted;
     gboolean echo;
     guint attempts;
@@ -59,6 +62,13 @@ static const char *tr(const char *en, const char *ru) {
 }
 
 typedef enum { AUTH_OK, AUTH_CANCELLED, AUTH_FAILED } AuthResult;
+
+/* Only emitted when pkexec itself reports failed authorization (127). */
+enum {
+    AUTH_REQUEST_REJECTED = 84,
+    AUTH_NO_PROMPT = 85,
+    AUTH_REJECTED_AFTER_PROMPT = 86
+};
 
 static void clear_secret(gchar *text) {
     if (!text) return;
@@ -103,6 +113,8 @@ static gchar *identity_caption(PolkitIdentity *identity) {
 
 static void finish_request(OzeroListener *self, AuthResult result) {
     if (!self->task) return;
+    self->auth_failure_code = result == AUTH_FAILED
+        ? (self->prompted ? AUTH_REJECTED_AFTER_PROMPT : AUTH_NO_PROMPT) : 0;
     if (self->cancel_handler) {
         g_cancellable_disconnect(self->cancel, self->cancel_handler);
         self->cancel_handler = 0;
@@ -243,6 +255,7 @@ static void request(PolkitAgentSession *session, const gchar *prompt, gboolean e
     OzeroListener *self = data;
     if (!self->task || session != self->session) return;
     self->echo = echo;
+    self->prompted = TRUE;
     if (self->dialog) {
         GtkWidget *old = self->dialog;
         clear_entry(self);
@@ -285,6 +298,7 @@ static void request(PolkitAgentSession *session, const gchar *prompt, gboolean e
     g_signal_connect(self->dialog, "response", G_CALLBACK(dialog_response), self);
     attach_to_broker_window(self->dialog);
     gtk_widget_show_all(self->dialog);
+    gtk_window_present(GTK_WINDOW(self->dialog));
     gtk_widget_grab_focus(self->entry);
 }
 
@@ -319,8 +333,16 @@ static void initiate(PolkitAgentListener *listener, const gchar *action_id,
     GTask *task = g_task_new(G_OBJECT(listener), cancellable, callback, user_data);
     g_task_set_check_cancellable(task, FALSE);
     const gchar *program = details ? polkit_details_lookup(details, "program") : NULL;
-    if (!cookie || !*cookie || !ozero_auth_request_allowed(action_id, program, self->used, identities != NULL) ||
+    const gchar *caller = details ? polkit_details_lookup(details, "polkit.caller-pid") : NULL;
+    const gchar *subject = details ? polkit_details_lookup(details, "polkit.subject-pid") : NULL;
+    if (!cookie || !*cookie ||
+        !ozero_auth_request_allowed(action_id, program, caller, subject,
+            (long)self->child_pid, (long)getpid(), self->used, identities != NULL) ||
         (cancellable && g_cancellable_is_cancelled(cancellable))) {
+        if (!self->used && action_id && strcmp(action_id, OZERO_AUTH_ACTION) == 0 &&
+            !(cancellable && g_cancellable_is_cancelled(cancellable))) {
+            self->auth_failure_code = AUTH_REQUEST_REJECTED;
+        }
         g_task_return_new_error(task, POLKIT_ERROR,
             cancellable && g_cancellable_is_cancelled(cancellable) ? POLKIT_ERROR_CANCELLED : POLKIT_ERROR_FAILED,
             "%s", "Authentication request unavailable");
@@ -328,6 +350,7 @@ static void initiate(PolkitAgentListener *listener, const gchar *action_id,
         return;
     }
     self->used = TRUE;
+    self->auth_failure_code = 0;
     self->task = task;
     /* Prefer the current user when offered. Polkit decides the allowed identities. */
     PolkitIdentity *identity = identities->data;
@@ -362,11 +385,23 @@ static void ozero_listener_class_init(OzeroListenerClass *klass) {
 }
 static void ozero_listener_init(OzeroListener *self) { (void)self; }
 
+typedef struct {
+    OzeroListener *listener;
+    int result;
+} ChildResult;
+
+static int reported_child_status(int exit_status, int auth_failure_code) {
+    if (exit_status == 127 && auth_failure_code >= AUTH_REQUEST_REJECTED &&
+        auth_failure_code <= AUTH_REJECTED_AFTER_PROMPT) return auth_failure_code;
+    return exit_status;
+}
+
 static void child_done(GPid pid, gint status, gpointer data) {
-    (void)pid;
-    int *result = data;
-    *result = WIFEXITED(status) ? WEXITSTATUS(status) :
+    ChildResult *child = data;
+    int exit_status = WIFEXITED(status) ? WEXITSTATUS(status) :
         WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 1;
+    child->listener->child_pid = 0;
+    child->result = reported_child_status(exit_status, child->listener->auth_failure_code);
     g_spawn_close_pid(pid);
     gtk_main_quit();
 }
@@ -415,6 +450,7 @@ int main(int argc, char **argv) {
         g_object_unref(listener);
         return 83;
     }
+    listener->child_pid = child;
     /* Only pkexec/the helper owns the protocol streams after launch. */
     if (dup2(null_fd, STDIN_FILENO) < 0 || dup2(null_fd, STDOUT_FILENO) < 0 ||
         dup2(null_fd, STDERR_FILENO) < 0) {
@@ -428,12 +464,12 @@ int main(int argc, char **argv) {
         return 83;
     }
     if (null_fd > STDERR_FILENO) close(null_fd);
-    int result = 1;
-    g_child_watch_add(child, child_done, &result);
+    ChildResult child_result = {listener, 1};
+    g_child_watch_add(child, child_done, &child_result);
     gtk_main();
     polkit_agent_listener_unregister(registration);
     g_object_unref(subject);
     g_object_unref(listener);
-    return result;
+    return child_result.result;
 }
 #endif
