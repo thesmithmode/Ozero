@@ -814,7 +814,12 @@ class DesktopBackupArchiveTest {
         val target = directory.resolve("backup.ozbk")
         val password = "correct horse battery staple".toCharArray()
         val data = DesktopBackupData(
-            DesktopUserPreferences(languageTag = "en", singboxSortByName = true, singboxProbeTimeoutSeconds = 8),
+            DesktopUserPreferences(
+                languageTag = "en", singboxSortByName = true, singboxProbeTimeoutSeconds = 8,
+                urNetworkPerformance = ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopPerformanceSettings(
+                    ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopWindow.SPEED, true, false,
+                ),
+            ),
             listOf(warpSlot()),
         )
 

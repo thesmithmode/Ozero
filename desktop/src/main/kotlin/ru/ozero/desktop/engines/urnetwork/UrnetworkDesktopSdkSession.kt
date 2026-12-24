@@ -154,10 +154,13 @@ internal class UrnetworkDesktopSdkSession private constructor(
             appVersion: String,
             termsAccepted: Boolean,
             callerOwnsStartupResources: Boolean = false,
+            performanceSettings: UrnetworkDesktopPerformanceSettings? = null,
         ): UrnetworkDesktopSdkSession {
             require(termsAccepted) { "URnetwork terms must be accepted before loading the SDK" }
             try {
-                return startSession(tunnel, routeLease, storageDirectory, appVersion, termsAccepted)
+                return startSession(
+                    tunnel, routeLease, storageDirectory, appVersion, termsAccepted, performanceSettings,
+                )
             } catch (failure: Throwable) {
                 if (callerOwnsStartupResources) throw failure
                 val prior = (failure as? UrnetworkStartupCleanupException)?.pendingCleanup
@@ -178,6 +181,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
             storageDirectory: Path,
             appVersion: String,
             termsAccepted: Boolean,
+            performanceSettings: UrnetworkDesktopPerformanceSettings?,
         ): UrnetworkDesktopSdkSession {
             require(termsAccepted) { "URnetwork terms must be accepted before loading the SDK" }
             val loaded = UrnetworkNativeLibrary.load(storageDirectory.toAbsolutePath().toString())
@@ -204,6 +208,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
                     UrnetworkNativeLibrary.takeString(api, error.value)
                     "URnetwork device could not be created"
                 }
+                performanceSettings?.let { applyUrnetworkDesktopPerformance(api, device, it) }
                 controller = api.urnet_device_local_open_connect_view_controller(device)
                 check(controller != 0L) { "URnetwork connection controller could not be opened" }
                 val port = NativePacketBatchPort(api, device)

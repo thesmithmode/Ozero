@@ -17,6 +17,7 @@ import org.json.JSONObject
 import ru.ozero.desktop.engines.fptn.isValidDesktopFptnSniDomain
 import ru.ozero.desktop.engines.opera.OperaDesktopConfig
 import ru.ozero.desktop.engines.opera.OperaServerAddress
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopPerformanceSettings
 import ru.ozero.enginescore.settings.LegacyEngineMigration
 import ru.ozero.enginewarp.DnsPresets
 
@@ -64,6 +65,7 @@ data class DesktopUserPreferences(
     val colorMode: DesktopColorMode = DesktopColorMode.DARK,
     val singboxAutoSelect: Boolean = false,
     val singboxProbeTimeoutSeconds: Int = 3,
+    val urNetworkPerformance: UrnetworkDesktopPerformanceSettings? = null,
 ) {
     init {
         require(singboxProbeTimeoutSeconds in 1..10) { "sing-box probe timeout must be 1–10 seconds" }
@@ -262,6 +264,9 @@ class DesktopPreferencesStore(
                 ?.toIntOrNull()?.takeIf { it in 1..10 } ?: 3,
             singboxAutoSelect = properties.getProperty(KEY_SINGBOX_AUTO_SELECT) == "true",
             urNetworkTermsAccepted = properties.getProperty(KEY_URNETWORK_TERMS_ACCEPTED) == "true",
+            urNetworkPerformance = properties.getProperty(KEY_URNETWORK_PERFORMANCE)?.let {
+                runCatching { UrnetworkDesktopPerformanceSettings.decode(it) }.getOrNull()
+            },
             colorMode = properties.getProperty(KEY_COLOR_MODE)
                 ?.let { runCatching { DesktopColorMode.valueOf(it) }.getOrNull() }
                 ?: DesktopColorMode.DARK,
@@ -299,6 +304,7 @@ class DesktopPreferencesStore(
             setProperty(KEY_SINGBOX_PROBE_TIMEOUT_SECONDS, preferences.singboxProbeTimeoutSeconds.toString())
             if (preferences.singboxAutoSelect) setProperty(KEY_SINGBOX_AUTO_SELECT, "true")
             setProperty(KEY_URNETWORK_TERMS_ACCEPTED, preferences.urNetworkTermsAccepted.toString())
+            preferences.urNetworkPerformance?.let { setProperty(KEY_URNETWORK_PERFORMANCE, it.encode()) }
             setProperty(KEY_COLOR_MODE, preferences.colorMode.name)
             if (onboardingPending) setProperty(KEY_ONBOARDING_PENDING, "true")
         }
@@ -581,6 +587,7 @@ class DesktopPreferencesStore(
         private const val KEY_SINGBOX_PROBE_TIMEOUT_SECONDS = "singboxProbeTimeoutSeconds"
         private const val KEY_SINGBOX_AUTO_SELECT = "singboxAutoSelect"
         private const val KEY_URNETWORK_TERMS_ACCEPTED = "urNetworkTermsAccepted"
+        private const val KEY_URNETWORK_PERFORMANCE = "urNetworkPerformance"
         private const val KEY_COLOR_MODE = "colorMode"
         private const val KEY_APP_MODE = "appMode"
         private const val LEGACY_PREFERENCES_NODE = "ru/ozero/desktop"

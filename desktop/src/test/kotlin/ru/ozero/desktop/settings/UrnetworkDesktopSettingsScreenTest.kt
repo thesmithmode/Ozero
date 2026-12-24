@@ -2,11 +2,17 @@ package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -18,6 +24,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopPerformanceSettings
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopWindow
 
 @OptIn(ExperimentalTestApi::class)
 class UrnetworkDesktopSettingsScreenTest {
@@ -98,6 +106,48 @@ class UrnetworkDesktopSettingsScreenTest {
     }
 
     @Test
+    fun `fixed mode and privacy changes are real preferences and direct IP requires explicit confirmation`() =
+        runComposeUiTest {
+            var settings by mutableStateOf(UrnetworkDesktopPerformanceSettings())
+            setContent {
+                OzeroDesktopTheme {
+                    Box(Modifier.size(460.dp, 900.dp)) {
+                        UrnetworkDesktopSettingsScreen(
+                            termsAccepted = true,
+                            connection = UrnetworkDesktopConnection.Snapshot(
+                                UrnetworkDesktopConnection.State.STOPPED, null,
+                            ),
+                            runtimeSupported = true,
+                            onAcceptTerms = { error("Terms already confirmed") },
+                            performance = settings,
+                            onPerformanceChange = {
+                                settings = it
+                                true
+                            },
+                        )
+                    }
+                }
+            }
+            onNodeWithTag("urnetwork-mode-auto").assertIsSelected()
+            onNodeWithTag("urnetwork_toggle_fixed_ip").performClick()
+            onNodeWithTag("urnetwork-mode-quality").assertIsSelected()
+            onNodeWithTag("urnetwork_toggle_fixed_ip").assertIsOn()
+            onNodeWithTag("urnetwork-mode-auto").performClick()
+            onNodeWithTag("urnetwork_toggle_fixed_ip").assertIsOff()
+            onNodeWithTag("urnetwork_toggle_enhanced_anonymization").assertIsOn().performClick()
+            onNodeWithText("Разрешить прямой IP?").assertExists()
+            runOnIdle { assertEquals(false, settings.allowDirect) }
+            onNodeWithText("Отмена").performClick()
+            onNodeWithTag("urnetwork_toggle_enhanced_anonymization").assertIsOn().performClick()
+            onNodeWithTag("urnetwork_allow_direct_confirm").performClick()
+            onNodeWithTag("urnetwork_toggle_enhanced_anonymization").assertIsOff()
+            runOnIdle {
+                assertEquals(UrnetworkDesktopWindow.AUTO, settings.window)
+                assertEquals(true, settings.allowDirect)
+            }
+        }
+
+    @Test
     fun `runtime and connection state are explicit and unsupported settings are disclosed`() = runComposeUiTest {
         setContent {
             OzeroDesktopTheme {
@@ -118,10 +168,8 @@ class UrnetworkDesktopSettingsScreenTest {
         onNodeWithText("Сеанс: подключён, сквозной трафик не подтверждён")
             .assertExists()
         onNodeWithText(
-            "Выбор региона, режима, фиксированного IP, " +
-                "анонимизации, проверка IP, баланс и статистика " +
-                "расшаренного трафика пока недоступны " +
-                "в версии для ПК.",
+            "Выбор региона, проверка IP, баланс и статистика расшаренного трафика " +
+                "пока недоступны в версии для ПК.",
         ).assertExists()
     }
 }

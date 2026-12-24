@@ -117,6 +117,9 @@ class DesktopPreferencesStoreTest {
             fptnServerId = FPTN_SERVER_ID,
             singboxSortByName = true,
             singboxProbeTimeoutSeconds = 7,
+            urNetworkPerformance = ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopPerformanceSettings(
+                ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopWindow.QUALITY, true, false,
+            ),
             urNetworkTermsAccepted = true,
         )
 
@@ -131,6 +134,7 @@ class DesktopPreferencesStoreTest {
                 "singboxChainProfileIds", "operaRegion", "operaSelection", "operaServerAddress",
                 "fptnSniDomain", "fptnServerId",
                 "singboxSortByName", "urNetworkTermsAccepted", "colorMode", "singboxProbeTimeoutSeconds",
+                "urNetworkPerformance",
             ),
             properties.stringPropertyNames(),
         )

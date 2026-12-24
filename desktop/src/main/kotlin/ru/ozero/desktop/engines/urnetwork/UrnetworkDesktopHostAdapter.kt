@@ -36,9 +36,11 @@ internal class UrnetworkDesktopHostAdapter(
     private val tunnelFactory: UrnetworkTunnelFactory = UrnetworkTunnelFactory(::openPlatformTunnel),
     private val routePlanFactory: (String, Boolean) -> RoutePlan = ::createRoutePlan,
     private val endpointResolver: ((String) -> List<String>)? = null,
+    private val performanceSettings: () -> UrnetworkDesktopPerformanceSettings? = { null },
 ) {
     fun start(termsAccepted: Boolean): UrnetworkDesktopSdkSession {
         require(termsAccepted) { "URnetwork terms must be accepted before connecting" }
+        val performance = performanceSettings()
         val linux = isLinux()
         var tunLease: AutoCloseable? = null
         var tunnel: ManagedUrnetworkTunnel? = null
@@ -58,6 +60,7 @@ internal class UrnetworkDesktopHostAdapter(
                 appVersion = appVersion,
                 termsAccepted = termsAccepted,
                 callerOwnsStartupResources = true,
+                performanceSettings = performance,
             )
         } catch (failure: Throwable) {
             val pendingRoutes = routeLease ?: (failure as? RouteConfigurationException)?.pendingCleanup
@@ -87,6 +90,7 @@ internal class UrnetworkDesktopHostAdapter(
         policyGroupId: String? = null,
     ): UrnetworkDesktopEgressTarget {
         require(termsAccepted) { "URnetwork terms must be accepted before connecting" }
+        val performance = performanceSettings()
         val linux = isLinux()
         var tunLease: AutoCloseable? = null
         var tunnel: ManagedUrnetworkTunnel? = null
@@ -116,6 +120,7 @@ internal class UrnetworkDesktopHostAdapter(
                     appVersion = appVersion,
                     termsAccepted = termsAccepted,
                     callerOwnsStartupResources = true,
+                    performanceSettings = performance,
                 )
             }
         } catch (failure: Throwable) {

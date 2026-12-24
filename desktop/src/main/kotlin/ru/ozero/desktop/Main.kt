@@ -48,6 +48,7 @@ import ru.ozero.desktop.settings.checkSavedRegistrationAtLaunch
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopRuleSetAutoUpdate
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
@@ -285,7 +286,13 @@ internal fun runDesktopApplication(
     val byeDpiRuntime = remember { LinuxDesktopVpnRuntime() }
     val fptnConnection = remember { FptnDesktopConnection() }
     val urNetworkConnection = remember {
-        UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(DesktopPaths.current.urNetwork(), "desktop-1"))
+        UrnetworkDesktopConnection(
+            UrnetworkDesktopHostAdapter(
+                DesktopPaths.current.urNetwork(),
+                "desktop-1",
+                performanceSettings = { DesktopPreferencesStore().load().urNetworkPerformance },
+            ),
+        )
     }
     val trafficStatsStore = remember { DesktopTrafficStatsStore() }
     val autoConnectCoordinator = remember { DesktopAutoConnectCoordinator() }

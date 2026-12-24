@@ -46,6 +46,9 @@ internal interface UrnetworkNativeApi : Library {
         enableRpc: Byte,
         error: PointerByReference,
     ): Long
+    fun urnet_default_performance_profile(): Pointer?
+    fun urnet_device_get_performance_profile(device: Long): Pointer?
+    fun urnet_device_set_performance_profile(device: Long, profileJson: String)
     fun urnet_device_local_open_connect_view_controller(device: Long): Long
     fun urnet_connect_view_controller_connect_best_available(controller: Long)
     fun urnet_connect_view_controller_get_connected(controller: Long): Byte

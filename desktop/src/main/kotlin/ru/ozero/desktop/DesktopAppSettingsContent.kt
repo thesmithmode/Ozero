@@ -603,6 +603,18 @@ private fun DesktopAppState.AppSettingsUrnetwork(modifier: Modifier) {
         connection = urNetworkSnapshot,
         runtimeSupported = UrnetworkDesktopHostAdapter.isSupportedPlatform(),
         onAcceptTerms = ::acceptUrnetworkTerms,
+        performance = userPreferences.urNetworkPerformance,
+        performanceEditable = !desktopBackupRestoring && !desktopBackupBusy && !desktopBackupRecoveryRequired,
+        onPerformanceChange = { settings ->
+            if (desktopBackupRestoring || desktopBackupBusy || desktopBackupRecoveryRequired) {
+                false
+            } else {
+                savePreferenceChange(
+                    userPreferences.copy(urNetworkPerformance = settings),
+                    "Не удалось сохранить настройки режима URnetwork.",
+                )
+            }
+        },
     )
 }
 
