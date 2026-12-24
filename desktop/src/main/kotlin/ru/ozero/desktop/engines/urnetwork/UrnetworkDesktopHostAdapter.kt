@@ -81,7 +81,11 @@ internal class UrnetworkDesktopHostAdapter(
         }
     }
 
-    fun prepareEgressTarget(termsAccepted: Boolean, ipv6Enabled: Boolean = true): UrnetworkDesktopEgressTarget {
+    fun prepareEgressTarget(
+        termsAccepted: Boolean,
+        ipv6Enabled: Boolean = true,
+        policyGroupId: String? = null,
+    ): UrnetworkDesktopEgressTarget {
         require(termsAccepted) { "URnetwork terms must be accepted before connecting" }
         val linux = isLinux()
         var tunLease: AutoCloseable? = null
@@ -90,7 +94,7 @@ internal class UrnetworkDesktopHostAdapter(
             if (linux) {
                 val linuxRoutes = routeConfigurator as? LinuxRouteConfigurator
                     ?: throw RouteConfigurationException("Linux URnetwork requires the privileged TUN lease helper")
-                tunLease = linuxRoutes.createUrnetworkTunLease(URNETWORK_TUN_ADDRESSES, URNETWORK_MTU)
+                tunLease = linuxRoutes.createUrnetworkTunLease(URNETWORK_TUN_ADDRESSES, URNETWORK_MTU, policyGroupId)
             }
             val activeTunnel = tunnelFactory.open()
             tunnel = activeTunnel

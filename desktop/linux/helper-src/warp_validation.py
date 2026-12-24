@@ -12,7 +12,7 @@ def validate_warp_request(value):
         "dnsServers",
         "profile",
     }
-    optional_fields = {"egressOnly", "consentHandover"}
+    optional_fields = {"egressOnly", "consentHandover", "policyGroupId"}
     if not isinstance(value, dict) or not fields.issubset(value) or not set(value).issubset(fields | optional_fields):
         raise HelperError("WARP request schema is invalid")
     egress_only = value.get("egressOnly", False)
@@ -26,6 +26,9 @@ def validate_warp_request(value):
         or type(consent_handover) is not bool
     ):
         raise HelperError("WARP runtime identity is unsupported")
+    group_id = validate_uuid(value["policyGroupId"]) if "policyGroupId" in value else None
+    if group_id is not None and not egress_only:
+        raise HelperError("A policy group requires an egress-only WARP lease")
     route_value = {
         "version": value["version"],
         "mode": "routes",
@@ -70,6 +73,7 @@ def validate_warp_request(value):
         "profile": runtime_config,
         "egressOnly": egress_only,
         "consentHandover": plan["consentHandover"],
+        **({"policyGroupId": group_id} if group_id is not None else {}),
     }
 
 

@@ -32,6 +32,7 @@ internal class SingboxPolicyTunConfig private constructor(
     val mtu: Int,
     val upstreamHosts: List<String>,
     val parentHelperLeaseId: String?,
+    val groupedParentHelperLeaseIds: List<String>,
     val permittedEgressInterfaces: List<String>,
     val bridgeRouteTables: List<Int>,
     val warpTelegramRoutes: List<WarpTelegramRoute>,
@@ -525,7 +526,7 @@ internal class SingboxPolicyTunConfig private constructor(
                     } else {
                         targetTag(engineTarget.engineId)
                     }
-                    targetOutboundTag in effectiveTags
+                    targetOutboundTag in effectiveTags || engineTarget.policyGroupId != null
                 }.flatMap(DesktopPolicyTunOutboundTarget::upstreamHosts).distinct(),
                 parentHelperLeaseId = targets.filter { engineTarget ->
                     val targetOutboundTag = if (engineTarget.engineId ==
@@ -536,7 +537,11 @@ internal class SingboxPolicyTunConfig private constructor(
                         targetTag(engineTarget.engineId)
                     }
                     targetOutboundTag in effectiveTags
+                }.filter {
+                    it.policyGroupId == null
                 }.mapNotNull(DesktopPolicyTunOutboundTarget::parentHelperLeaseId).singleOrNull(),
+                groupedParentHelperLeaseIds = targets.filter { it.policyGroupId != null }
+                    .map { checkNotNull(it.parentHelperLeaseId) },
                 permittedEgressInterfaces = expectedTargets.filter { (tag, engineTarget) ->
                     engineTarget.isBridge && tag in effectiveTags
                 }.values.mapNotNull(DesktopPolicyTunOutboundTarget::interfaceName),
@@ -694,6 +699,7 @@ internal interface DesktopPolicyTunOutboundTarget {
     val host: String?
     val port: Int?
     val parentHelperLeaseId: String?
+    val policyGroupId: String? get() = null
     val supportsIpv6: Boolean get() = false
     fun outboundJson(): JSONObject
 }
@@ -704,6 +710,7 @@ internal data class DesktopPolicyTunBridgeTarget(
     override val upstreamHosts: List<String>,
     override val parentHelperLeaseId: String? = null,
     override val supportsIpv6: Boolean = engineId.lowercase() in setOf("warp", "fptn", "urnetwork"),
+    override val policyGroupId: String? = null,
 ) : DesktopPolicyTunOutboundTarget {
     init {
         require(engineId.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")))
@@ -833,11 +840,27 @@ private fun normalizeTargets(
         "Live policy engine identifiers must be unique."
     }
     val targets = listOf(activeTarget) + availableTargets.filterNot { it.engineId == activeTarget.engineId }
-    require(targets.count { it.isBridge && it.parentHelperLeaseId != null } <= 1) {
-        "Linux policy TUN supports one helper-owned egress target at a time."
-    }
-    require(!isLinuxHost() || targets.count(DesktopPolicyTunOutboundTarget::isBridge) <= 1) {
-        "Linux supports one helper-owned bridge egress target at a time."
+    val bridges = targets.filter(DesktopPolicyTunOutboundTarget::isBridge)
+    val grouped = bridges.filter { it.policyGroupId != null }
+    if (grouped.isEmpty()) {
+        require(bridges.count { it.parentHelperLeaseId != null } <= 1) {
+            "Linux policy TUN supports one helper-owned egress target at a time."
+        }
+        require(!isLinuxHost() || bridges.size <= 1) {
+            "Linux supports one helper-owned bridge egress target at a time."
+        }
+    } else {
+        require(
+            isLinuxHost() &&
+                grouped.size == bridges.size &&
+                grouped.size <= RoutePlan.SINGBOX_BRIDGE_TABLE_INDEX_COUNT &&
+                grouped.map { it.policyGroupId }.distinct().size == 1 &&
+                grouped.all { it.parentHelperLeaseId != null } &&
+                grouped.map { it.parentHelperLeaseId }.distinct().size == grouped.size &&
+                grouped.map { it.interfaceName }.distinct().size == grouped.size
+        ) {
+            "Linux native egress targets must belong to the same bounded policy group."
+        }
     }
     return targets
 }

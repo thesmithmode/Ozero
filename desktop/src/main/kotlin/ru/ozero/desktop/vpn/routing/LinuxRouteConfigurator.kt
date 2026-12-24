@@ -20,7 +20,12 @@ class LinuxRouteConfigurator : RouteConfigurator {
         )
     }.getOrDefault(false)
 
-    fun createSingboxPolicyTunLease(addresses: List<String>, mtu: Int, parentLeaseId: String? = null): AutoCloseable {
+    fun createSingboxPolicyTunLease(
+        addresses: List<String>,
+        mtu: Int,
+        parentLeaseId: String? = null,
+        groupedParentLeaseIds: List<String> = emptyList(),
+    ): AutoCloseable {
         require(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             "Linux sing-box TUN provisioning can only run on Linux"
         }
@@ -32,6 +37,12 @@ class LinuxRouteConfigurator : RouteConfigurator {
         }
         val leaseId = UUID.randomUUID().toString()
         val helper = NetHelperRunner()
+        require(parentLeaseId == null || groupedParentLeaseIds.isEmpty())
+        require(
+            groupedParentLeaseIds.size <= RoutePlan.SINGBOX_BRIDGE_TABLE_INDEX_COUNT &&
+                groupedParentLeaseIds.distinct().size == groupedParentLeaseIds.size
+        )
+        groupedParentLeaseIds.forEach(::validateLinuxHelperLeaseId)
         val request = buildString {
             append("{\"version\":1,\"mode\":\"singbox-tun\",\"interfaceName\":\"ozero-sbox\",\"addresses\":")
             append(jsonArray(addresses))
@@ -39,6 +50,9 @@ class LinuxRouteConfigurator : RouteConfigurator {
             parentLeaseId?.let {
                 validateLinuxHelperLeaseId(it)
                 append(",\"parentLeaseId\":").append(jsonString(it))
+            }
+            if (groupedParentLeaseIds.isNotEmpty()) {
+                append(",\"parentLeaseIds\":").append(jsonArray(groupedParentLeaseIds))
             }
             append('}')
         }
@@ -48,7 +62,7 @@ class LinuxRouteConfigurator : RouteConfigurator {
         )
     }
 
-    fun createUrnetworkTunLease(addresses: List<String>, mtu: Int): LinuxHelperLease {
+    fun createUrnetworkTunLease(addresses: List<String>, mtu: Int, policyGroupId: String? = null): LinuxHelperLease {
         require(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             "Linux URnetwork TUN provisioning can only run on Linux"
         }
@@ -59,7 +73,9 @@ class LinuxRouteConfigurator : RouteConfigurator {
         val request = buildString {
             append("{\"version\":1,\"mode\":\"urnetwork-tun\",\"interfaceName\":\"ozero-urnet\",\"addresses\":")
             append(jsonArray(addresses))
-            append(",\"mtu\":").append(mtu).append('}')
+            append(",\"mtu\":").append(mtu)
+            appendPolicyGroup(policyGroupId)
+            append('}')
         }
         val lease = activateLinuxRouteLease(
             start = { helper.startUrnetworkTun(leaseId, request) },
@@ -68,7 +84,7 @@ class LinuxRouteConfigurator : RouteConfigurator {
         return LinuxHelperLease(leaseId, lease)
     }
 
-    fun createFptnTunLease(): LinuxHelperLease {
+    fun createFptnTunLease(policyGroupId: String? = null): LinuxHelperLease {
         require(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             "Linux FPTN TUN provisioning can only run on Linux"
         }
@@ -78,7 +94,11 @@ class LinuxRouteConfigurator : RouteConfigurator {
             start = {
                 helper.startFptnTun(
                     leaseId,
-                    "{\"version\":1,\"mode\":\"fptn-tun\",\"interfaceName\":\"$FPTN_INTERFACE_NAME\"}",
+                    buildString {
+                        append("{\"version\":1,\"mode\":\"fptn-tun\",\"interfaceName\":\"$FPTN_INTERFACE_NAME\"")
+                        appendPolicyGroup(policyGroupId)
+                        append('}')
+                    },
                 )
             },
             stop = { helper.stop(leaseId) },
@@ -86,7 +106,15 @@ class LinuxRouteConfigurator : RouteConfigurator {
         return LinuxHelperLease(leaseId, routeLease)
     }
 
+    private fun StringBuilder.appendPolicyGroup(policyGroupId: String?) {
+        policyGroupId?.let {
+            validateLinuxHelperLeaseId(it)
+            append(",\"policyGroupId\":").append(jsonString(it))
+        }
+    }
+
     override fun activate(plan: RoutePlan): AutoCloseable {
+        require(plan.policyGroupId == null) { "An egress group cannot own system routes." }
         require(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             "Linux route configurator can only run on Linux"
         }

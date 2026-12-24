@@ -143,7 +143,7 @@ class HelperBridgeCleanupTest(unittest.TestCase):
         self.assertEqual(4, run_ip.call_count)
 
         with self.assertRaisesRegex(helper.HelperError, "outside its reserved range"):
-            helper.cleanup_bridge_route_table(helper.BRIDGE_TABLE_INDEX_BASE + 1)
+            helper.cleanup_bridge_route_table(helper.BRIDGE_TABLE_INDEX_BASE + helper.BRIDGE_TABLE_INDEX_COUNT)
 
     def test_cleanup_refuses_unsafe_routes_and_surfaces_delete_or_inspection_failures(self):
         unsafe = [{"dst": "default", "dev": "eth0"}]

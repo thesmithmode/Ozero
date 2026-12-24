@@ -146,6 +146,7 @@ class FptnDesktopConnection private constructor(
         token: FptnDesktopToken,
         server: FptnDesktopServer,
         sni: String,
+        policyGroupId: String? = null,
     ): CompletableFuture<StartAttemptResult> {
         val completion = FptnStartAttemptCompletion()
         scheduleConnect(
@@ -155,6 +156,7 @@ class FptnDesktopConnection private constructor(
             bypassLan = false,
             routingMode = RoutingMode.EGRESS_ONLY,
             completion = completion,
+            policyGroupId = policyGroupId,
         )
         return completion.future
     }
@@ -184,6 +186,7 @@ class FptnDesktopConnection private constructor(
         bypassLan: Boolean,
         routingMode: RoutingMode,
         completion: FptnStartAttemptCompletion?,
+        policyGroupId: String? = null,
     ) {
         if (!isValidDesktopFptnSniDomain(sni)) {
             require(completion != null) { "Invalid FPTN SNI domain" }
@@ -208,7 +211,7 @@ class FptnDesktopConnection private constructor(
                     var attemptResult = StartAttemptResult.FAILED_CLEANED_UP
                     try {
                         val active = runnerStarter?.invoke(token, server, sni, bypassLan, routingMode)
-                            ?: startRunner(token, server, sni, bypassLan, routingMode)
+                            ?: startRunner(token, server, sni, bypassLan, routingMode, policyGroupId)
                         val cancelled = publishStartedRunner(active)
                         if (cancelled) {
                             try {
@@ -418,6 +421,7 @@ class FptnDesktopConnection private constructor(
         sni: String,
         bypassLan: Boolean,
         routingMode: RoutingMode,
+        policyGroupId: String?,
     ): FptnRunnerSession {
         // FPTN's native host API accepts only IPv4. Resolve before creating a TUN or process,
         // then pass a numeric endpoint so native startup cannot invoke system DNS pre-route.
@@ -430,7 +434,7 @@ class FptnDesktopConnection private constructor(
         try {
             if (!isWindows()) {
                 tunLease = try {
-                    LinuxRouteConfigurator().createFptnTunLease()
+                    LinuxRouteConfigurator().createFptnTunLease(policyGroupId)
                 } catch (failure: RouteConfigurationException) {
                     tunLease = failure.pendingCleanup
                     pendingTunLease = tunLease

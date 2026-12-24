@@ -1565,6 +1565,9 @@ jobs:
       - name: Verify FakeIP Bridge routing and domain priority through isolated Linux peer
         timeout-minutes: 10
         run: sudo python desktop/tests/smoke_singbox_bridge_fakeip.py --singbox desktop/src/main/resources/native/singbox/linux-x86_64/sing-box
+      - name: Verify independent simultaneous native Bridge routing, recovery and cleanup
+        timeout-minutes: 5
+        run: sudo python desktop/tests/smoke_singbox_multi_bridge.py --singbox desktop/src/main/resources/native/singbox/linux-x86_64/sing-box
       - name: Verify Telegram WARP target route isolation and cleanup
         timeout-minutes: 5
         run: sudo python desktop/tests/smoke_tgwss_warp_routes.py

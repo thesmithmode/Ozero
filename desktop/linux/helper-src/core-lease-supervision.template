@@ -249,7 +249,7 @@ def stop_lease(lease_id, uid, started_process=None, started_mode=None, start_tic
     if state["mode"] == "warp":
         for dependent_id in lease_files():
             dependent = read_state(dependent_id)
-            if dependent is not None and dependent["mode"] == "singbox-tun" and dependent.get("parentUuid") == lease_id:
+            if dependent is not None and dependent["mode"] == "singbox-tun" and lease_id in policy_parent_ids(dependent):
                 raise HelperError("The policy TUN must be stopped before its WARP target")
             if dependent is not None and dependent["mode"] == "tgwss-warp-egress" and dependent.get("parentUuid") == lease_id:
                 raise HelperError("Telegram WSS must stop before its WARP target")
@@ -273,7 +273,7 @@ def stop_lease(lease_id, uid, started_process=None, started_mode=None, start_tic
                 dependent is not None
                 and dependent["mode"] == "singbox-tun"
                 and dependent["uid"] == uid
-                and dependent.get("parentUuid") == lease_id
+                and lease_id in policy_parent_ids(dependent)
             ):
                 raise HelperError("The policy TUN must be stopped before its egress target")
         state["phase"] = "stopping"

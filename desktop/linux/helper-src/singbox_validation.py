@@ -262,7 +262,7 @@ def validate_singbox_policy_config(config):
     sing-box runs with CAP_NET_ADMIN, so the config must not be able to touch any
     interface, route table, rule priority, file, or listener outside Ozero's lease:
     one TUN inbound on the helper-owned device without auto_route, loopback SOCKS
-    engines, at most one Bridge on a leased Ozero interface with the reserved table
+    engines, bounded Bridges on leased Ozero interfaces with distinct reserved table
     and rule indexes, and the generated FakeIP/real-DNS/route-rule vocabulary.
     """
     require_exact_keys(config, {"dns", "inbounds", "log", "outbounds", "route"}, "sing-box policy schema is invalid")
@@ -293,7 +293,7 @@ def validate_singbox_policy_config(config):
     if not isinstance(outbounds, list) or not outbounds or len(outbounds) > SINGBOX_MAX_OUTBOUNDS:
         raise HelperError("sing-box policy outbounds are invalid")
     outbound_types = {}
-    bridge_interface = None
+    bridge_interfaces = []
     for outbound in outbounds:
         if not isinstance(outbound, dict):
             raise HelperError("sing-box policy outbound is invalid")
@@ -331,17 +331,18 @@ def validate_singbox_policy_config(config):
                 {"type", "tag", "interface", "iproute2_table_index", "iproute2_rule_index"},
                 "sing-box Bridge outbound is invalid",
             )
-            if bridge_interface is not None:
-                raise HelperError("sing-box policy allows one Bridge outbound")
             bridge_interface = validate_interface_name(outbound["interface"])
+            index = len(bridge_interfaces)
             if (
-                bridge_interface == POLICY_TUN_INTERFACE
+                bridge_interface == POLICY_TUN_INTERFACE or bridge_interface in bridge_interfaces
+                or index >= BRIDGE_TABLE_INDEX_COUNT
                 or type(outbound["iproute2_table_index"]) is not int
-                or outbound["iproute2_table_index"] != BRIDGE_TABLE_INDEX_BASE
+                or outbound["iproute2_table_index"] != BRIDGE_TABLE_INDEX_BASE + index
                 or type(outbound["iproute2_rule_index"]) is not int
-                or outbound["iproute2_rule_index"] != BRIDGE_RULE_INDEX_BASE
+                or outbound["iproute2_rule_index"] != BRIDGE_RULE_INDEX_BASE + index * 2
             ):
                 raise HelperError("sing-box Bridge outbound must use the reserved interface table and rules")
+            bridge_interfaces.append(bridge_interface)
         elif kind in {"direct", "block"}:
             # Dial-side resolution must use the protected route default. Direct DNS
             # is selected only by ordered DNS rules, never by an outbound override.
@@ -391,7 +392,7 @@ def validate_singbox_policy_config(config):
         raise HelperError("sing-box real DNS is invalid")
     if "bind_interface" in real_dns:
         real_dns_provider = validate_singbox_dns_server(real_dns, {"bind_interface"})
-        if bridge_interface is None or real_dns["bind_interface"] != bridge_interface:
+        if real_dns["bind_interface"] not in bridge_interfaces:
             raise HelperError("sing-box real DNS may bind only to the leased Bridge interface")
     else:
         real_dns_provider = validate_singbox_dns_server(real_dns, {"detour"})
@@ -464,7 +465,7 @@ def validate_singbox_policy_config(config):
             validate_singbox_match_values(field, rule[field])
         if "rule_set" in rule:
             validate_singbox_rule_set_references(rule["rule_set"], rule_set_tags)
-    return bridge_interface
+    return bridge_interfaces if len(bridge_interfaces) > 1 else next(iter(bridge_interfaces), None)
 
 
 def singbox_route_needs_ip_resolution(rule):
@@ -501,6 +502,41 @@ def validate_singbox_run_request(value):
 
 def validate_singbox_run_leases(uid, bridge_interface):
     policy_tun_state = find_active_singbox_tun_lease(uid, POLICY_TUN_INTERFACE)
+    if "parentUuids" in policy_tun_state:
+        parents = policy_parent_ids(policy_tun_state)
+        requested = bridge_interface if isinstance(bridge_interface, list) else [bridge_interface]
+        if len(requested) != len(parents) or len(set(requested)) != len(requested) or None in requested:
+            raise HelperError("The sing-box Bridge interfaces must match the entire egress group")
+        states = [state for lease_id in parents if (state := read_state(lease_id)) is not None]
+        if (
+            len(states) != len(parents)
+            or set(requested) != {state["interfaceName"] for state in states}
+            or any(
+                state["uid"] != uid or state["phase"] != "active" or not native_policy_egress(state)
+                or not state.get("policyGroupId") or state["policyGroupId"] != states[0]["policyGroupId"]
+                for state in states
+            )
+        ):
+            raise HelperError("The sing-box Bridge interfaces must match the entire active egress group")
+        if any(
+            not active_interface(state["interfaceName"])
+            or state.get("linkIndex") is not None
+            and not tunnel_link_matches(state["interfaceName"], state["linkIndex"])
+            for state in states
+        ):
+            raise HelperError("A grouped Bridge interface is no longer the active leased egress")
+        route_leases = [
+            state for lease_id in lease_files()
+            if (state := read_state(lease_id)) is not None and state["mode"] == "routes"
+            and state["uid"] == uid and state["phase"] == "active"
+            and state.get("tunnelUuid") == policy_tun_state["uuid"]
+        ]
+        expected = list(range(BRIDGE_TABLE_INDEX_BASE, BRIDGE_TABLE_INDEX_BASE + len(requested)))
+        if len(route_leases) != 1 or route_leases[0]["plan"]["bridgeRouteTables"] != expected:
+            raise HelperError("The sing-box Bridge route tables must already be reserved by the policy lease")
+        return policy_tun_state
+    if isinstance(bridge_interface, list):
+        raise HelperError("Multiple sing-box Bridge interfaces require a grouped policy lease")
     if bridge_interface is None:
         return policy_tun_state
     for lease_id in lease_files():

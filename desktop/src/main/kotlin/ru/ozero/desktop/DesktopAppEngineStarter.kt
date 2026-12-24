@@ -165,101 +165,110 @@ internal fun DesktopAppState.startIdleDesktopEngineAttempt(
     cancellation: DesktopEngineSwitch.Cancellation?,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val routingFailure = desktopRoutingSetupFailure(engineId)
-    return if (routingFailure != null) {
-        failedBeforeStart(routingFailure)
-    } else {
-        when (engineId) {
-            DesktopEngineOption.URNETWORK.name -> startUrnetworkEngine(consentHandover, cancellation)
-            DesktopEngineOption.WARP.name -> startWarpEngine(consentHandover, warpProfileForAttempt, cancellation)
-            DesktopEngineOption.TGWSS.name -> {
-                val slot = warpProfileForAttempt
-                if (!DesktopEngineReadiness().isSupported(engineId)) {
-                    val language = DesktopStrings.resolveTag(userPreferences.languageTag)
-                    failedBeforeStart(DesktopStrings.get("desktop_tg_unavailable", language))
-                } else if (slot == null) {
-                    failedBeforeStart("Импортируйте профиль WARP перед подключением.")
-                } else {
-                    telegramWssRuntime.start(
-                        slot.profile, slot.name, consentHandover, userPreferences.ipv6Enabled,
-                    ).thenApply { result ->
-                        when (result) {
-                            TelegramWssRuntime.Result.Active -> DesktopEngineStartOutcome.Started
-                            TelegramWssRuntime.Result.Cancelled -> DesktopEngineStartOutcome.Cancelled
-                            TelegramWssRuntime.Result.Rejected -> DesktopEngineStartOutcome.Rejected
-                            is TelegramWssRuntime.Result.Failed -> DesktopEngineStartOutcome.Failed(
-                                result.cleanupComplete, "Не удалось запустить Telegram WSS.",
-                            )
-                        }
-                    }
-                }
-            }
-            DesktopEngineOption.BYEDPI.name -> {
-                if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
-                    userPreferences.desktopProxyChainEnabled
-                ) {
-                    resolveConfiguredSingbox().fold(
-                        onSuccess = { startConfiguredByeDpiChain(it, consentHandover) },
-                        onFailure = { failedBeforeStart(it.message ?: SINGBOX_SETUP) },
-                    )
-                } else {
-                    startStandaloneByeDpi(
-                        capabilities = byeDpiCapabilities,
-                        settings = byeDpiSettings,
-                        bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-                        connectRuntime = { id, config, bypassLan, ipv6Enabled ->
-                            byeDpiRuntime.connect(id, config, bypassLan, ipv6Enabled)
-                        },
-                        startupCleanupComplete = { byeDpiRuntime.startupCleanupComplete },
-                        failure = { byeDpiRuntime.failure },
-                        ipv6Enabled = userPreferences.ipv6Enabled,
+    if (routingFailure != null) return failedBeforeStart(routingFailure)
+    if (isLinuxNativePolicyEngine(engineId) &&
+        requiredPolicyEngineIds(engineId.lowercase()).count { it in LINUX_NATIVE_POLICY_ENGINES } > 1
+    ) {
+        return startLinuxNativePolicy(engineId, consentHandover, warpProfileForAttempt, cancellation)
+    }
+    return startSingleDesktopEngine(engineId, consentHandover, warpProfileForAttempt, cancellation)
+}
+
+private fun DesktopAppState.startSingleDesktopEngine(
+    engineId: String,
+    consentHandover: Boolean,
+    warpProfileForAttempt: DesktopWarpProfileSlot?,
+    cancellation: DesktopEngineSwitch.Cancellation?,
+): CompletableFuture<DesktopEngineStartOutcome> = when (engineId) {
+    DesktopEngineOption.URNETWORK.name -> startUrnetworkEngine(consentHandover, cancellation)
+    DesktopEngineOption.WARP.name -> startWarpEngine(consentHandover, warpProfileForAttempt, cancellation)
+    DesktopEngineOption.TGWSS.name -> {
+        val slot = warpProfileForAttempt
+        if (!DesktopEngineReadiness().isSupported(engineId)) {
+            val language = DesktopStrings.resolveTag(userPreferences.languageTag)
+            failedBeforeStart(DesktopStrings.get("desktop_tg_unavailable", language))
+        } else if (slot == null) {
+            failedBeforeStart("Импортируйте профиль WARP перед подключением.")
+        } else {
+            telegramWssRuntime.start(
+                slot.profile, slot.name, consentHandover, userPreferences.ipv6Enabled,
+            ).thenApply { result ->
+                when (result) {
+                    TelegramWssRuntime.Result.Active -> DesktopEngineStartOutcome.Started
+                    TelegramWssRuntime.Result.Cancelled -> DesktopEngineStartOutcome.Cancelled
+                    TelegramWssRuntime.Result.Rejected -> DesktopEngineStartOutcome.Rejected
+                    is TelegramWssRuntime.Result.Failed -> DesktopEngineStartOutcome.Failed(
+                        result.cleanupComplete, "Не удалось запустить Telegram WSS.",
                     )
                 }
             }
-            DesktopEngineOption.SINGBOX.name -> startConfiguredSingbox(consentHandover)
-            DesktopEngineOption.FPTN.name -> startFptnEngine(consentHandover, cancellation)
-            DesktopEngineOption.OPERA.name -> {
-                userPreferences.operaServerAddress?.let { serverAddress ->
-                    val config = org.json.JSONObject()
-                        .put("region", userPreferences.operaRegion)
-                        .put("selection", userPreferences.operaSelection)
-                        .put("serverAddress", serverAddress)
-                        .toString()
-                    val upstreamHost = serverAddress.substringAfter(',').substringBefore(':')
-                    connectProxyEngine(
-                        DesktopProxyEngineFactory.OPERA_ID,
-                        config,
-                        listOf(upstreamHost),
-                        userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-                        consentHandover,
-                        userPreferences.ipv6Enabled,
-                    )
-                } ?: failedBeforeStart(OPERA_SETUP)
-            }
-            DesktopEngineOption.MASQUE.name -> {
-                val masqueProfile = masqueSettings.profile
-                if (masqueProfile == null) {
-                    failedBeforeStart(MASQUE_SETUP)
-                } else {
-                    val profileJson = masqueProfile.exportJson()
-                    val profileFields = org.json.JSONObject(profileJson)
-                    val upstreamHosts = masqueUpstreamHosts(
-                        profileFields, masqueSettings.transport, userPreferences.ipv6Enabled,
-                    )
-                    val config = masqueSettings.engineConfigJson(userPreferences.ipv6Enabled)
-                    connectProxyEngine(
-                        DesktopProxyEngineFactory.MASQUE_ID,
-                        config,
-                        upstreamHosts,
-                        userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-                        consentHandover,
-                        userPreferences.ipv6Enabled,
-                    )
-                }
-            }
-            DesktopEngineOption.GFVPN.name -> startGfVpnEngine(consentHandover)
-            else -> failedBeforeStart("Для этого движка на ПК ещё не подключён runtime.")
         }
     }
+    DesktopEngineOption.BYEDPI.name -> {
+        if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
+            userPreferences.desktopProxyChainEnabled
+        ) {
+            resolveConfiguredSingbox().fold(
+                onSuccess = { startConfiguredByeDpiChain(it, consentHandover) },
+                onFailure = { failedBeforeStart(it.message ?: SINGBOX_SETUP) },
+            )
+        } else {
+            startStandaloneByeDpi(
+                capabilities = byeDpiCapabilities,
+                settings = byeDpiSettings,
+                bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                connectRuntime = { id, config, bypassLan, ipv6Enabled ->
+                    byeDpiRuntime.connect(id, config, bypassLan, ipv6Enabled)
+                },
+                startupCleanupComplete = { byeDpiRuntime.startupCleanupComplete },
+                failure = { byeDpiRuntime.failure },
+                ipv6Enabled = userPreferences.ipv6Enabled,
+            )
+        }
+    }
+    DesktopEngineOption.SINGBOX.name -> startConfiguredSingbox(consentHandover)
+    DesktopEngineOption.FPTN.name -> startFptnEngine(consentHandover, cancellation)
+    DesktopEngineOption.OPERA.name -> {
+        userPreferences.operaServerAddress?.let { serverAddress ->
+            val config = org.json.JSONObject()
+                .put("region", userPreferences.operaRegion)
+                .put("selection", userPreferences.operaSelection)
+                .put("serverAddress", serverAddress)
+                .toString()
+            val upstreamHost = serverAddress.substringAfter(',').substringBefore(':')
+            connectProxyEngine(
+                DesktopProxyEngineFactory.OPERA_ID,
+                config,
+                listOf(upstreamHost),
+                userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                consentHandover,
+                userPreferences.ipv6Enabled,
+            )
+        } ?: failedBeforeStart(OPERA_SETUP)
+    }
+    DesktopEngineOption.MASQUE.name -> {
+        val masqueProfile = masqueSettings.profile
+        if (masqueProfile == null) {
+            failedBeforeStart(MASQUE_SETUP)
+        } else {
+            val profileJson = masqueProfile.exportJson()
+            val profileFields = org.json.JSONObject(profileJson)
+            val upstreamHosts = masqueUpstreamHosts(
+                profileFields, masqueSettings.transport, userPreferences.ipv6Enabled,
+            )
+            val config = masqueSettings.engineConfigJson(userPreferences.ipv6Enabled)
+            connectProxyEngine(
+                DesktopProxyEngineFactory.MASQUE_ID,
+                config,
+                upstreamHosts,
+                userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                consentHandover,
+                userPreferences.ipv6Enabled,
+            )
+        }
+    }
+    DesktopEngineOption.GFVPN.name -> startGfVpnEngine(consentHandover)
+    else -> failedBeforeStart("Для этого движка на ПК ещё не подключён runtime.")
 }
 
 private fun DesktopAppState.startUrnetworkEngine(
@@ -487,6 +496,7 @@ private fun DesktopAppState.startConfiguredByeDpiChain(
             requiredPolicyEngineIds("byedpi-singbox"),
             setOf("byedpi-singbox"),
             userPreferences.ipv6Enabled,
+            consentHandover = consentHandover,
         )
     }.getOrElse {
         return failedBeforeStart(it.message ?: "Правила требуют недоступный target.")

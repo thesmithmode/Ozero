@@ -953,7 +953,7 @@ Link 7 (vpn0)
         run_ip.assert_not_called()
         with mock.patch.object(helper, "run_ip") as run_ip:
             with self.assertRaises(helper.HelperError):
-                helper.cleanup_bridge_route_table(helper.BRIDGE_TABLE_INDEX_BASE + 1)
+                helper.cleanup_bridge_route_table(helper.BRIDGE_TABLE_INDEX_BASE + helper.BRIDGE_TABLE_INDEX_COUNT)
         run_ip.assert_not_called()
 
     def test_bridge_cleanup_removes_exact_routes_on_reserved_egress_and_blackhole_defaults(self):

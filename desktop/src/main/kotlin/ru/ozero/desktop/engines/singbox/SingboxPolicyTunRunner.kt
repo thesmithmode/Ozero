@@ -466,6 +466,7 @@ internal class SingboxPolicyTunRunner(
                             config.addresses,
                             config.mtu,
                             config.parentHelperLeaseId,
+                            config.groupedParentHelperLeaseIds,
                         )
                     }
                 } else {
@@ -706,6 +707,7 @@ internal interface PolicyTunTarget : DesktopPolicyTunOutboundTarget, AutoCloseab
 
 internal data class PolicyTunTargetFactory(
     val engineId: String,
+    val cleanupAfterFailedStart: AutoCloseable? = null,
     val create: () -> PolicyTunTarget,
 )
 
@@ -833,6 +835,7 @@ internal class PolicyTunTargetBridge(
     override val host: String? = null
     override val port: Int? = null
     override val parentHelperLeaseId: String? get() = outboundTarget.parentHelperLeaseId
+    override val policyGroupId: String? get() = outboundTarget.policyGroupId
     override val startsAfterProtectedRoutes: Boolean get() = startAfterRoutes != null
     override fun outboundJson(): JSONObject = outboundTarget.outboundJson()
     override fun startAfterProtectedRoutes(bypassRoutes: Collection<String>) {
@@ -847,6 +850,13 @@ internal class PolicyTunTargetBridge(
             engineId: String,
             target: ru.ozero.desktop.engines.fptn.DesktopFptnEgressTarget,
             owner: AutoCloseable,
+        ) = fromFptn(engineId, target, owner, null)
+
+        fun fromFptn(
+            engineId: String,
+            target: ru.ozero.desktop.engines.fptn.DesktopFptnEgressTarget,
+            owner: AutoCloseable,
+            policyGroupId: String?,
         ) = PolicyTunTargetBridge(
             DesktopPolicyTunBridgeTarget(
                 engineId,
@@ -854,6 +864,7 @@ internal class PolicyTunTargetBridge(
                 target.upstreamHosts,
                 target.parentHelperLeaseId,
                 supportsIpv6 = target.addresses.any { it.substringBefore('/').contains(':') },
+                policyGroupId = policyGroupId,
             ),
             owner,
             exited = { target.exit.isDone || !target.isReady() },
@@ -866,6 +877,7 @@ internal class PolicyTunTargetBridge(
             owner: AutoCloseable,
             isAlive: () -> Boolean,
             exitSignal: CompletionStage<*>? = null,
+            policyGroupId: String? = null,
         ) = PolicyTunTargetBridge(
             DesktopPolicyTunBridgeTarget(
                 engineId,
@@ -873,6 +885,7 @@ internal class PolicyTunTargetBridge(
                 target.upstreamHosts,
                 target.parentHelperLeaseId,
                 supportsIpv6 = target.addresses.any { it.substringBefore('/').contains(':') },
+                policyGroupId = policyGroupId,
             ),
             owner,
             exited = { !target.ready || !isAlive() },
@@ -883,6 +896,13 @@ internal class PolicyTunTargetBridge(
             engineId: String,
             target: ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopEgressTarget,
             owner: AutoCloseable,
+        ) = fromUrnetwork(engineId, target, owner, null)
+
+        fun fromUrnetwork(
+            engineId: String,
+            target: ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopEgressTarget,
+            owner: AutoCloseable,
+            policyGroupId: String?,
         ) = PolicyTunTargetBridge(
             DesktopPolicyTunBridgeTarget(
                 engineId,
@@ -890,6 +910,7 @@ internal class PolicyTunTargetBridge(
                 target.metadata.controlPlaneEndpoints.map { it.address }.distinct(),
                 target.metadata.parentHelperLeaseId,
                 supportsIpv6 = target.metadata.addresses.any { it.substringBefore('/').contains(':') },
+                policyGroupId = policyGroupId,
             ),
             owner,
             exited = {

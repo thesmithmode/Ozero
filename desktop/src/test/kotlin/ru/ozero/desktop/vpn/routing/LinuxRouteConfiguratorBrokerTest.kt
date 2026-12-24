@@ -118,6 +118,39 @@ class LinuxRouteConfiguratorBrokerTest {
     }
 
     @Test
+    fun `grouped native and policy leases serialize explicit owner metadata without a legacy parent`() {
+        assumeLinux()
+        val process = FakeBrokerProcess()
+        val broker = InstalledBroker(process)
+        try {
+            val configurator = LinuxRouteConfigurator()
+            val group = "09c7ef09-5515-4d22-91cf-5fce81df09b4"
+            val fptn = configurator.createFptnTunLease(group)
+            val ur = configurator.createUrnetworkTunLease(listOf("10.88.0.2/32"), 1500, group)
+            val parentIds = listOf(fptn.leaseId, ur.leaseId)
+            val policy = configurator.createSingboxPolicyTunLease(
+                listOf(RoutePlan.SINGBOX_TUN_ADDRESSES.first()),
+                RoutePlan.SINGBOX_TUN_MTU,
+                groupedParentLeaseIds = parentIds,
+            )
+            val payloads = requests(process).map { it.getJSONObject("payload") }
+            assertEquals(listOf(group, group), payloads.take(2).map { it.getString("policyGroupId") })
+            assertEquals(parentIds, jsonValues(payloads[2], "parentLeaseIds"))
+            assertFalse(payloads[2].has("parentLeaseId"))
+            policy.close()
+            ur.close()
+            fptn.close()
+            val all = requests(process)
+            assertEquals(
+                all.take(3).map { it.getString("leaseId") }.reversed(),
+                all.drop(3).map { it.getString("leaseId") }
+            )
+        } finally {
+            broker.close()
+        }
+    }
+
+    @Test
     fun `helper tunnel leases serialize mode specific metadata and release idempotently`() {
         assumeLinux()
         val process = FakeBrokerProcess()

@@ -249,6 +249,57 @@ def rollback_tgwss_underlay_routes(state):
     remove_state(state["uuid"])
 
 
+def native_policy_egress(state):
+    return (
+        state["mode"] in {"fptn-tun", "urnetwork-tun"}
+        or state["mode"] == "warp" and state.get("plan", {}).get("egressOnly") is True
+    )
+
+
+def validate_native_policy_group_start(uid, mode, group_id):
+    # The caller must explicitly request the same group before obtaining
+    # additional native egress devices. Full-tunnel and legacy requests remain
+    # exclusive; never join another user's or an already-running policy.
+    for existing_id in lease_files():
+        state = read_state(existing_id)
+        if state is None:
+            continue
+        if (
+            group_id is None or state.get("policyGroupId") != group_id
+            or state["uid"] != uid or state["phase"] != "active"
+            or state["mode"] == mode or not native_policy_egress(state)
+        ):
+            raise HelperError("Another Ozero tunnel session is already active")
+
+
+def validate_policy_group_route_plan(tunnel_state, plan):
+    if tunnel_state.get("policyGroupId") is not None:
+        raise HelperError("A grouped egress target cannot own system routes")
+    if "parentUuids" in tunnel_state:
+        expected_tables = list(range(BRIDGE_TABLE_INDEX_BASE, BRIDGE_TABLE_INDEX_BASE + len(policy_parent_ids(tunnel_state))))
+        if plan["bridgeRouteTables"] != expected_tables:
+            raise HelperError("Policy TUN Bridge route tables must match the entire egress group")
+    elif len(plan.get("bridgeRouteTables", [])) > 1:
+        raise HelperError("Multiple Bridge tables require a grouped policy lease")
+
+
+def validate_singbox_parent_group(parent_ids, uid):
+    states = [state for existing_id in lease_files() if (state := read_state(existing_id)) is not None]
+    parents = [state for state in states if state["uuid"] in parent_ids]
+    if (
+        len(parents) != len(parent_ids) or len(states) != len(parents)
+        or len({state["mode"] for state in parents}) != len(parents)
+        or not parents or not parents[0].get("policyGroupId")
+        or any(
+            state["uid"] != uid or state["phase"] != "active" or not native_policy_egress(state)
+            or state.get("policyGroupId") != parents[0]["policyGroupId"]
+            for state in parents
+        )
+    ):
+        raise HelperError("The policy TUN egress group must contain exactly the active same-user native leases")
+    return parent_ids
+
+
 def validate_singbox_parent_lease(parent_lease_id, uid):
     states = []
     for existing_id in lease_files():
@@ -263,7 +314,7 @@ def validate_singbox_parent_lease(parent_lease_id, uid):
     if len(matches) != 1:
         raise HelperError("The policy TUN target lease is unavailable")
     parent = matches[0]
-    if parent["uid"] != uid or parent["phase"] != "active":
+    if parent["uid"] != uid or parent["phase"] != "active" or parent.get("policyGroupId") is not None:
         raise HelperError("The policy TUN target lease is not active for this user")
     if parent["mode"] == "warp":
         permitted = parent.get("plan", {}).get("egressOnly") is True

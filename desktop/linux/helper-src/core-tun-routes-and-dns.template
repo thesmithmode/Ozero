@@ -167,6 +167,7 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
         tunnel_state = find_active_urnetwork_tun_lease(uid, plan["interfaceName"])
     else:
         tunnel_state = find_active_hev_lease(uid, plan["interfaceName"])
+    validate_policy_group_route_plan(tunnel_state, plan)
     ensure_tun_interface(plan["interfaceName"], plan)
     state = {
         "version": STATE_VERSION,
@@ -241,9 +242,7 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
 def start_fptn_tun(lease_id, uid, gid, request):
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("An FPTN TUN lease with this ID already exists")
-    for active_id in lease_files():
-        if read_state(active_id) is not None:
-            raise HelperError("Another Ozero tunnel session is already active")
+    validate_native_policy_group_start(uid, "fptn-tun", request.get("policyGroupId"))
     if os.path.lexists("/sys/class/net/ozero-fptn"):
         raise HelperError("The FPTN TUN interface is already in use")
     state = {
@@ -252,6 +251,7 @@ def start_fptn_tun(lease_id, uid, gid, request):
         "uid": uid,
         "mode": "fptn-tun",
         "phase": "starting",
+        **({"policyGroupId": request["policyGroupId"]} if "policyGroupId" in request else {}),
         "interfaceName": request["interfaceName"],
     }
     write_state(state, create=True)
@@ -276,9 +276,7 @@ def start_fptn_tun(lease_id, uid, gid, request):
 def start_urnetwork_tun(lease_id, uid, gid, request):
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A URnetwork TUN lease with this ID already exists")
-    for active_id in lease_files():
-        if read_state(active_id) is not None:
-            raise HelperError("Another Ozero tunnel session is already active")
+    validate_native_policy_group_start(uid, "urnetwork-tun", request.get("policyGroupId"))
     if os.path.lexists("/sys/class/net/ozero-urnet"):
         raise HelperError("The URnetwork TUN interface is already in use")
     state = {
@@ -287,6 +285,7 @@ def start_urnetwork_tun(lease_id, uid, gid, request):
         "uid": uid,
         "mode": "urnetwork-tun",
         "phase": "starting",
+        **({"policyGroupId": request["policyGroupId"]} if "policyGroupId" in request else {}),
         "interfaceName": request["interfaceName"],
         "addresses": request["addresses"],
         "mtu": request["mtu"],
@@ -317,7 +316,11 @@ def start_urnetwork_tun(lease_id, uid, gid, request):
 def start_singbox_tun(lease_id, uid, gid, request):
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A sing-box TUN lease with this ID already exists")
-    parent_uuid = validate_singbox_parent_lease(request.get("parentLeaseId"), uid)
+    parents = (
+        {"parentUuids": validate_singbox_parent_group(request["parentLeaseIds"], uid)}
+        if "parentLeaseIds" in request
+        else {"parentUuid": validate_singbox_parent_lease(request.get("parentLeaseId"), uid)}
+    )
     if os.path.lexists("/sys/class/net/" + POLICY_TUN_INTERFACE):
         raise HelperError("The sing-box TUN interface is already in use")
     state = {
@@ -329,7 +332,7 @@ def start_singbox_tun(lease_id, uid, gid, request):
         "interfaceName": request["interfaceName"],
         "addresses": request["addresses"],
         "mtu": request["mtu"],
-        "parentUuid": parent_uuid,
+        **parents,
     }
     write_state(state, create=True)
     try:

@@ -47,7 +47,7 @@ internal object DesktopPolicyEnginePlan {
         val missing = needed - configured.toSet()
         require(missing.isEmpty()) {
             "Routing policy references unavailable live targets: ${missing.sorted().joinToString()}. " +
-                "Only configured SOCKS engines can be started alongside the selected Bridge target."
+                "Configure the referenced engine before connecting."
         }
         return configured.filter { it in needed }
     }

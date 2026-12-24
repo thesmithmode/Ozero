@@ -41,7 +41,7 @@ internal class DesktopPolicyRuntime(
         Thread(task, "ozero-desktop-policy-runtime").apply { isDaemon = true }
     }
     private var runner: SingboxPolicyTunRunner? = null
-    private var pendingTargets: List<PolicyTunTarget> = emptyList()
+    private var pendingTargets: List<AutoCloseable> = emptyList()
     private var engineId: String? = null
     private var liveEngineIds: List<String> = emptyList()
     private var activeProxyEndpoint: SocksEndpoint? = null
@@ -297,9 +297,10 @@ internal class DesktopPolicyRuntime(
             startupThread = currentThread
             var activeRunner: SingboxPolicyTunRunner? = null
             val liveTargets = targets.toMutableList()
+            val startupResources = targets.toMutableList<AutoCloseable>()
             var targetOwnershipTransferred = false
             val startupOutcome = try {
-                createTargets(targetFactories, liveTargets) { cancelStartRequested }
+                createTargets(targetFactories, liveTargets, startupResources) { cancelStartRequested }
                 require(liveTargets.first().engineId == engineId) {
                     "The active routing engine does not match the first policy target."
                 }
@@ -372,7 +373,7 @@ internal class DesktopPolicyRuntime(
                 handleStartupFailure(
                     failure,
                     activeRunner,
-                    if (targetOwnershipTransferred) emptyList() else liveTargets,
+                    if (targetOwnershipTransferred) emptyList() else startupResources,
                 )
             } finally {
                 synchronized(lock) {
@@ -399,7 +400,7 @@ internal class DesktopPolicyRuntime(
     private fun handleStartupFailure(
         failure: Throwable,
         activeRunner: SingboxPolicyTunRunner?,
-        unownedTargets: List<PolicyTunTarget>,
+        unownedTargets: List<AutoCloseable>,
     ): DesktopProxyConnection.StartOutcome {
         val retainedRunner = activeRunner?.takeUnless { runner ->
             releaseRunner(runner) { addSuppressedFailure(failure, it) }
@@ -632,6 +633,7 @@ private class PolicyRuntimeDiagnostics(private val lock: Any) {
 private fun createTargets(
     targetFactories: List<PolicyTunTargetFactory>,
     liveTargets: MutableList<PolicyTunTarget>,
+    startupResources: MutableList<AutoCloseable>,
     isCancelled: () -> Boolean,
 ) {
     targetFactories.forEach { factory ->
@@ -639,7 +641,10 @@ private fun createTargets(
         require(factory.engineId !in liveTargets.map(PolicyTunTarget::engineId)) {
             "A routing engine target was requested more than once."
         }
+        factory.cleanupAfterFailedStart?.let(startupResources::add)
         val target = factory.create()
+        factory.cleanupAfterFailedStart?.let(startupResources::remove)
+        startupResources += target
         liveTargets += target
         require(target.engineId == factory.engineId) {
             "A routing target factory returned a different engine identifier."
@@ -661,9 +666,9 @@ private fun releaseRunner(runner: SingboxPolicyTunRunner, onFailure: (Throwable)
 }
 
 private fun closeUnownedTargets(
-    targets: List<PolicyTunTarget>,
+    targets: List<AutoCloseable>,
     onFailure: (Throwable) -> Unit,
-): List<PolicyTunTarget> = targets.asReversed().filter { target ->
+): List<AutoCloseable> = targets.asReversed().filter { target ->
     runCatching { target.close() }.onFailure(onFailure).isFailure
 }.asReversed()
 

@@ -142,7 +142,7 @@ def validate_handoff_connections(value):
 
 def validate_fptn_tun_state(value, lease_id):
     fields = {"version", "uuid", "uid", "mode", "phase", "interfaceName"}
-    if not isinstance(value, dict) or set(value) != fields:
+    if not isinstance(value, dict) or set(value) not in (fields, fields | {'policyGroupId'}):
         raise HelperError("The FPTN TUN lease state is invalid")
     if (
         type(value["version"]) is not int
@@ -162,12 +162,13 @@ def validate_fptn_tun_state(value, lease_id):
         "mode": "fptn-tun",
         "phase": value["phase"],
         "interfaceName": "ozero-fptn",
+        **({"policyGroupId": validate_uuid(value["policyGroupId"])} if "policyGroupId" in value else {}),
     }
 
 
 def validate_urnetwork_tun_state(value, lease_id):
     fields = {"version", "uuid", "uid", "mode", "phase", "interfaceName", "addresses", "mtu"}
-    if not isinstance(value, dict) or set(value) != fields:
+    if not isinstance(value, dict) or set(value) not in (fields, fields | {'policyGroupId'}):
         raise HelperError("The URnetwork TUN lease state is invalid")
     request = validate_urnetwork_tun_request({
         "version": PLAN_VERSION,
@@ -195,12 +196,35 @@ def validate_urnetwork_tun_state(value, lease_id):
         "interfaceName": request["interfaceName"],
         "addresses": request["addresses"],
         "mtu": request["mtu"],
+        **({"policyGroupId": validate_uuid(value["policyGroupId"])} if "policyGroupId" in value else {}),
     }
 
 
+def policy_parent_journal(value, lease_id):
+    if "parentUuids" in value:
+        parents = [validate_uuid(item) for item in require_list(
+            value["parentUuids"], 1, BRIDGE_TABLE_INDEX_COUNT, "Policy TUN parent leases are invalid",
+        )]
+        if len(set(parents)) != len(parents) or lease_id in parents:
+            raise HelperError("Policy TUN parent leases are invalid")
+        return {"parentUuids": parents}
+    parent = value["parentUuid"]
+    if parent is not None:
+        parent = validate_uuid(parent)
+        if parent == lease_id:
+            raise HelperError("Policy TUN parent leases are invalid")
+    return {"parentUuid": parent}
+
+
+def policy_parent_ids(state):
+    # Older installed helpers journaled one parent. Never invalidate their
+    # active records during package upgrade or crash recovery.
+    return state.get("parentUuids", [state["parentUuid"]] if state.get("parentUuid") is not None else [])
+
+
 def validate_singbox_tun_state(value, lease_id):
-    fields = {"version", "uuid", "uid", "mode", "phase", "interfaceName", "addresses", "mtu", "parentUuid"}
-    if not isinstance(value, dict) or set(value) != fields:
+    fields = {"version", "uuid", "uid", "mode", "phase", "interfaceName", "addresses", "mtu"}
+    if not isinstance(value, dict) or set(value) not in (fields | {"parentUuid"}, fields | {"parentUuids"}):
         raise HelperError("The sing-box TUN lease state is invalid")
     request = validate_singbox_tun_request({
         "version": PLAN_VERSION,
@@ -228,7 +252,7 @@ def validate_singbox_tun_state(value, lease_id):
         "interfaceName": request["interfaceName"],
         "addresses": request["addresses"],
         "mtu": request["mtu"],
-        "parentUuid": validate_uuid(value["parentUuid"]) if value["parentUuid"] is not None else None,
+        **policy_parent_journal(value, lease_id),
     }
 
 
@@ -286,6 +310,13 @@ def validate_hev_state(value, lease_id):
 
 
 def validate_warp_state(value, lease_id):
+    if isinstance(value, dict) and "policyGroupId" in value:
+        group = validate_uuid(value["policyGroupId"])
+        state = validate_warp_state({key: item for key, item in value.items() if key != "policyGroupId"}, lease_id)
+        if not state["plan"]["egressOnly"]:
+            raise HelperError("A policy group requires an egress-only WARP lease")
+        state["policyGroupId"] = group
+        return state
     if isinstance(value, dict) and "preserveOnConflict" in value:
         preserve = value["preserveOnConflict"]
         if type(preserve) is not bool or value.get("phase") != "stopping":

@@ -142,7 +142,7 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
             if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
                 assertEquals(
                     "Routing policy references unavailable live targets: warp. " +
-                        "Only configured SOCKS engines can be started alongside the selected Bridge target.",
+                        "Configure the referenced engine before connecting.",
                     failure("BYEDPI"),
                 )
                 byeDpiSettings = DesktopByeDpiSettings(hostsMode = DesktopByeDpiHostsMode.WHITELIST)

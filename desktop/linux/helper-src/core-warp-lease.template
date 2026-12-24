@@ -235,10 +235,7 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
 
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A WARP lease with this ID already exists")
-    for active_id in lease_files():
-        existing = read_state(active_id)
-        if existing is not None:
-            raise HelperError("Another Ozero tunnel session is already active")
+    validate_native_policy_group_start(uid, "warp", request.get("policyGroupId"))
     interface_name = request["interfaceName"]
     if os.path.lexists("/sys/class/net/" + interface_name):
         raise HelperError("The requested WARP interface already exists")
@@ -254,6 +251,7 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
         "uid": uid,
         "mode": "warp",
         "phase": "starting",
+        **({"policyGroupId": request["policyGroupId"]} if "policyGroupId" in request else {}),
         "interfaceName": interface_name,
         "socketName": interface_name + ".sock",
         "pid": None,

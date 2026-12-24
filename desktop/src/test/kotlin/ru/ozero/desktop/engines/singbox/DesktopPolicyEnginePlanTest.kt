@@ -84,7 +84,7 @@ class DesktopPolicyEnginePlanTest {
         }
         assertEquals(
             "Routing policy references unavailable live targets: unconfigured. " +
-                "Only configured SOCKS engines can be started alongside the selected Bridge target.",
+                "Configure the referenced engine before connecting.",
             missing.message,
         )
 
@@ -167,7 +167,7 @@ class DesktopPolicyEnginePlanTest {
 
         assertEquals(
             "Routing policy references unavailable live targets: alpha, zeta. " +
-                "Only configured SOCKS engines can be started alongside the selected Bridge target.",
+                "Configure the referenced engine before connecting.",
             failure.message,
         )
     }

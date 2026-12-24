@@ -193,7 +193,7 @@ def bridge_route_delete_arguments(route, table_index, family):
 
 
 def cleanup_bridge_route_table(table_index):
-    if type(table_index) is not int or table_index != BRIDGE_TABLE_INDEX_BASE:
+    if type(table_index) is not int or not BRIDGE_TABLE_INDEX_BASE <= table_index < BRIDGE_TABLE_INDEX_BASE + BRIDGE_TABLE_INDEX_COUNT:
         raise HelperError("The Ozero Bridge route table is outside its reserved range")
     failures = []
     route_deletions = {}

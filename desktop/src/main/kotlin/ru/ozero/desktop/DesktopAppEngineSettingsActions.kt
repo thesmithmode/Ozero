@@ -486,7 +486,9 @@ internal fun DesktopAppState.requiredPolicyEngineIds(activeEngineId: String): Se
     return RoutingConfigInspector.requiredEngineIds(routingEditor.config, activeEngineId)
 }
 
-internal fun DesktopAppState.configuredProxyEngineIds(): List<String> =
+internal fun DesktopAppState.configuredProxyEngineIds(
+    warpSlot: ru.ozero.desktop.settings.DesktopWarpProfileSlot? = selectedWarpProfile,
+): List<String> =
     DesktopPolicyEnginePlan.configuredProxyTargetIds(
         DesktopProxyTargetAvailability(
             singbox = singboxConfiguredForStart,
@@ -495,4 +497,4 @@ internal fun DesktopAppState.configuredProxyEngineIds(): List<String> =
             masque = masqueSettings.profile != null,
             gfVpn = gfVpnController.supported && gfVpnController.hasStartInput(gfVpnSettings, gfVpnNodes),
         ),
-    )
+    ) + linuxConfiguredNativeTargetIds(warpSlot)

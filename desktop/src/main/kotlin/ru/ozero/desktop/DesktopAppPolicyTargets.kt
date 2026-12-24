@@ -67,13 +67,17 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
     requiredEngineIds: Set<String>,
     alreadyPreparedEngineIds: Set<String>,
     ipv6Enabled: Boolean,
+    consentHandover: Boolean = false,
+    warpSlot: ru.ozero.desktop.settings.DesktopWarpProfileSlot? = selectedWarpProfile,
 ): List<PolicyTunTargetFactory> {
+    val configured = configuredProxyEngineIds(warpSlot)
     val needed = DesktopPolicyEnginePlan.additionalTargetIds(
         required = requiredEngineIds,
         alreadyPrepared = alreadyPreparedEngineIds,
-        configured = configuredProxyEngineIds(),
+        configured = configured,
     ).toSet()
     val factories = buildList {
+        addAll(configuredLinuxNativeFactories(needed, ipv6Enabled, consentHandover, warpSlot))
         // Resolve the same subscription wrappers as the primary target before any native runtime
         // is allocated. Never substitute the unwrapped profile for a missing configured hop.
         val selected = if ("singbox" in needed || "byedpi-singbox" in needed) {
@@ -181,7 +185,7 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
     val missing = needed - available
     require(missing.isEmpty()) {
         "Routing policy references unavailable live targets: ${missing.sorted().joinToString()}. " +
-            "Only configured SOCKS engines can be started alongside the selected Bridge target."
+            "Configure the referenced engine before connecting."
     }
     return factories
 }
@@ -218,6 +222,7 @@ internal fun DesktopAppState.connectPolicyProxyEngine(
             requiredPolicyEngineIds(routingEngineId),
             setOf(routingEngineId),
             ipv6Enabled,
+            consentHandover = consentHandover,
         )
     } catch (failure: Throwable) {
         val closed = closeUnusedResources(resources)

@@ -94,7 +94,7 @@ MARK_PRIORITY = 10001
 TUNNEL_PRIORITY = 19000
 TGWSS_MARK_PRIORITY = 9999
 BRIDGE_TABLE_INDEX_BASE = 20300
-BRIDGE_TABLE_INDEX_COUNT = 1
+BRIDGE_TABLE_INDEX_COUNT = 3
 BRIDGE_RULE_INDEX_BASE = 18000
 MIN_MTU = 576
 MAX_MTU = 9000
@@ -712,7 +712,7 @@ def validate_routes_request(value, allow_egress_only=False, *, restoring=False):
     )
     bridge_tables = []
     for raw_table in raw_bridge_tables:
-        if type(raw_table) is not int or raw_table != BRIDGE_TABLE_INDEX_BASE or raw_table in bridge_tables:
+        if type(raw_table) is not int or raw_table != BRIDGE_TABLE_INDEX_BASE + len(bridge_tables):
             raise HelperError("Route plan Bridge tables are invalid")
         bridge_tables.append(raw_table)
     if bridge_tables and (not external_tunnel or interface_name != POLICY_TUN_INTERFACE):
@@ -842,18 +842,22 @@ def validate_routes_request(value, allow_egress_only=False, *, restoring=False):
 
 
 def validate_fptn_tun_request(value):
-    if not isinstance(value, dict) or set(value) != {"version", "mode", "interfaceName"}:
+    fields = {"version", "mode", "interfaceName"}
+    if not isinstance(value, dict) or set(value) not in (fields, fields | {"policyGroupId"}):
         raise HelperError("FPTN TUN request schema is invalid")
     if type(value["version"]) is not int or value["version"] != PLAN_VERSION or value["mode"] != "fptn-tun":
         raise HelperError("FPTN TUN request version or mode is unsupported")
     if value["interfaceName"] != "ozero-fptn":
         raise HelperError("The FPTN TUN interface name is invalid")
-    return {"version": PLAN_VERSION, "mode": "fptn-tun", "interfaceName": "ozero-fptn"}
+    return {
+        "version": PLAN_VERSION, "mode": "fptn-tun", "interfaceName": "ozero-fptn",
+        **({"policyGroupId": validate_uuid(value["policyGroupId"])} if "policyGroupId" in value else {}),
+    }
 
 
 def validate_urnetwork_tun_request(value):
     fields = {"version", "mode", "interfaceName", "addresses", "mtu"}
-    if not isinstance(value, dict) or set(value) != fields:
+    if not isinstance(value, dict) or set(value) not in (fields, fields | {"policyGroupId"}):
         raise HelperError("URnetwork TUN request schema is invalid")
     if type(value["version"]) is not int or value["version"] != PLAN_VERSION or value["mode"] != "urnetwork-tun":
         raise HelperError("URnetwork TUN request version or mode is unsupported")
@@ -875,12 +879,13 @@ def validate_urnetwork_tun_request(value):
         "interfaceName": "ozero-urnet",
         "addresses": canonical,
         "mtu": mtu,
+        **({"policyGroupId": validate_uuid(value["policyGroupId"])} if "policyGroupId" in value else {}),
     }
 
 
 def validate_singbox_tun_request(value):
     fields = {"version", "mode", "interfaceName", "addresses", "mtu"}
-    optional_fields = {"parentLeaseId"}
+    optional_fields = {"parentLeaseId", "parentLeaseIds"}
     if not isinstance(value, dict) or not fields.issubset(value) or not set(value).issubset(fields | optional_fields):
         raise HelperError("sing-box TUN request schema is invalid")
     if type(value["version"]) is not int or value["version"] != PLAN_VERSION or value["mode"] != "singbox-tun":
@@ -901,6 +906,15 @@ def validate_singbox_tun_request(value):
         canonical.append(address)
     if canonical not in (POLICY_TUN_IPV4_ADDRESSES, POLICY_TUN_ADDRESSES):
         raise HelperError("The sing-box TUN addresses are unsupported")
+    if "parentLeaseId" in value and "parentLeaseIds" in value:
+        raise HelperError("The policy TUN parent lease list is ambiguous")
+    parents = None
+    if "parentLeaseIds" in value:
+        parents = [validate_uuid(item) for item in require_list(
+            value["parentLeaseIds"], 1, BRIDGE_TABLE_INDEX_COUNT, "Policy TUN parent leases are invalid",
+        )]
+        if len(set(parents)) != len(parents):
+            raise HelperError("Policy TUN parent leases must be unique")
     parent_lease_id = value.get("parentLeaseId")
     if parent_lease_id is not None:
         parent_lease_id = validate_uuid(parent_lease_id)
@@ -910,7 +924,7 @@ def validate_singbox_tun_request(value):
         "interfaceName": POLICY_TUN_INTERFACE,
         "addresses": canonical,
         "mtu": POLICY_TUN_MTU,
-        "parentLeaseId": parent_lease_id,
+        **({"parentLeaseIds": parents} if parents is not None else {"parentLeaseId": parent_lease_id}),
     }
 
 
@@ -1223,7 +1237,7 @@ def validate_warp_request(value):
         "dnsServers",
         "profile",
     }
-    optional_fields = {"egressOnly", "consentHandover"}
+    optional_fields = {"egressOnly", "consentHandover", "policyGroupId"}
     if not isinstance(value, dict) or not fields.issubset(value) or not set(value).issubset(fields | optional_fields):
         raise HelperError("WARP request schema is invalid")
     egress_only = value.get("egressOnly", False)
@@ -1237,6 +1251,9 @@ def validate_warp_request(value):
         or type(consent_handover) is not bool
     ):
         raise HelperError("WARP runtime identity is unsupported")
+    group_id = validate_uuid(value["policyGroupId"]) if "policyGroupId" in value else None
+    if group_id is not None and not egress_only:
+        raise HelperError("A policy group requires an egress-only WARP lease")
     route_value = {
         "version": value["version"],
         "mode": "routes",
@@ -1281,6 +1298,7 @@ def validate_warp_request(value):
         "profile": runtime_config,
         "egressOnly": egress_only,
         "consentHandover": plan["consentHandover"],
+        **({"policyGroupId": group_id} if group_id is not None else {}),
     }
 
 
@@ -1997,7 +2015,7 @@ def validate_handoff_connections(value):
 
 def validate_fptn_tun_state(value, lease_id):
     fields = {"version", "uuid", "uid", "mode", "phase", "interfaceName"}
-    if not isinstance(value, dict) or set(value) != fields:
+    if not isinstance(value, dict) or set(value) not in (fields, fields | {'policyGroupId'}):
         raise HelperError("The FPTN TUN lease state is invalid")
     if (
         type(value["version"]) is not int
@@ -2017,12 +2035,13 @@ def validate_fptn_tun_state(value, lease_id):
         "mode": "fptn-tun",
         "phase": value["phase"],
         "interfaceName": "ozero-fptn",
+        **({"policyGroupId": validate_uuid(value["policyGroupId"])} if "policyGroupId" in value else {}),
     }
 
 
 def validate_urnetwork_tun_state(value, lease_id):
     fields = {"version", "uuid", "uid", "mode", "phase", "interfaceName", "addresses", "mtu"}
-    if not isinstance(value, dict) or set(value) != fields:
+    if not isinstance(value, dict) or set(value) not in (fields, fields | {'policyGroupId'}):
         raise HelperError("The URnetwork TUN lease state is invalid")
     request = validate_urnetwork_tun_request({
         "version": PLAN_VERSION,
@@ -2050,12 +2069,35 @@ def validate_urnetwork_tun_state(value, lease_id):
         "interfaceName": request["interfaceName"],
         "addresses": request["addresses"],
         "mtu": request["mtu"],
+        **({"policyGroupId": validate_uuid(value["policyGroupId"])} if "policyGroupId" in value else {}),
     }
 
 
+def policy_parent_journal(value, lease_id):
+    if "parentUuids" in value:
+        parents = [validate_uuid(item) for item in require_list(
+            value["parentUuids"], 1, BRIDGE_TABLE_INDEX_COUNT, "Policy TUN parent leases are invalid",
+        )]
+        if len(set(parents)) != len(parents) or lease_id in parents:
+            raise HelperError("Policy TUN parent leases are invalid")
+        return {"parentUuids": parents}
+    parent = value["parentUuid"]
+    if parent is not None:
+        parent = validate_uuid(parent)
+        if parent == lease_id:
+            raise HelperError("Policy TUN parent leases are invalid")
+    return {"parentUuid": parent}
+
+
+def policy_parent_ids(state):
+    # Older installed helpers journaled one parent. Never invalidate their
+    # active records during package upgrade or crash recovery.
+    return state.get("parentUuids", [state["parentUuid"]] if state.get("parentUuid") is not None else [])
+
+
 def validate_singbox_tun_state(value, lease_id):
-    fields = {"version", "uuid", "uid", "mode", "phase", "interfaceName", "addresses", "mtu", "parentUuid"}
-    if not isinstance(value, dict) or set(value) != fields:
+    fields = {"version", "uuid", "uid", "mode", "phase", "interfaceName", "addresses", "mtu"}
+    if not isinstance(value, dict) or set(value) not in (fields | {"parentUuid"}, fields | {"parentUuids"}):
         raise HelperError("The sing-box TUN lease state is invalid")
     request = validate_singbox_tun_request({
         "version": PLAN_VERSION,
@@ -2083,7 +2125,7 @@ def validate_singbox_tun_state(value, lease_id):
         "interfaceName": request["interfaceName"],
         "addresses": request["addresses"],
         "mtu": request["mtu"],
-        "parentUuid": validate_uuid(value["parentUuid"]) if value["parentUuid"] is not None else None,
+        **policy_parent_journal(value, lease_id),
     }
 
 
@@ -2141,6 +2183,13 @@ def validate_hev_state(value, lease_id):
 
 
 def validate_warp_state(value, lease_id):
+    if isinstance(value, dict) and "policyGroupId" in value:
+        group = validate_uuid(value["policyGroupId"])
+        state = validate_warp_state({key: item for key, item in value.items() if key != "policyGroupId"}, lease_id)
+        if not state["plan"]["egressOnly"]:
+            raise HelperError("A policy group requires an egress-only WARP lease")
+        state["policyGroupId"] = group
+        return state
     if isinstance(value, dict) and "preserveOnConflict" in value:
         preserve = value["preserveOnConflict"]
         if type(preserve) is not bool or value.get("phase") != "stopping":
@@ -2610,6 +2659,57 @@ def rollback_tgwss_underlay_routes(state):
     remove_state(state["uuid"])
 
 
+def native_policy_egress(state):
+    return (
+        state["mode"] in {"fptn-tun", "urnetwork-tun"}
+        or state["mode"] == "warp" and state.get("plan", {}).get("egressOnly") is True
+    )
+
+
+def validate_native_policy_group_start(uid, mode, group_id):
+    # The caller must explicitly request the same group before obtaining
+    # additional native egress devices. Full-tunnel and legacy requests remain
+    # exclusive; never join another user's or an already-running policy.
+    for existing_id in lease_files():
+        state = read_state(existing_id)
+        if state is None:
+            continue
+        if (
+            group_id is None or state.get("policyGroupId") != group_id
+            or state["uid"] != uid or state["phase"] != "active"
+            or state["mode"] == mode or not native_policy_egress(state)
+        ):
+            raise HelperError("Another Ozero tunnel session is already active")
+
+
+def validate_policy_group_route_plan(tunnel_state, plan):
+    if tunnel_state.get("policyGroupId") is not None:
+        raise HelperError("A grouped egress target cannot own system routes")
+    if "parentUuids" in tunnel_state:
+        expected_tables = list(range(BRIDGE_TABLE_INDEX_BASE, BRIDGE_TABLE_INDEX_BASE + len(policy_parent_ids(tunnel_state))))
+        if plan["bridgeRouteTables"] != expected_tables:
+            raise HelperError("Policy TUN Bridge route tables must match the entire egress group")
+    elif len(plan.get("bridgeRouteTables", [])) > 1:
+        raise HelperError("Multiple Bridge tables require a grouped policy lease")
+
+
+def validate_singbox_parent_group(parent_ids, uid):
+    states = [state for existing_id in lease_files() if (state := read_state(existing_id)) is not None]
+    parents = [state for state in states if state["uuid"] in parent_ids]
+    if (
+        len(parents) != len(parent_ids) or len(states) != len(parents)
+        or len({state["mode"] for state in parents}) != len(parents)
+        or not parents or not parents[0].get("policyGroupId")
+        or any(
+            state["uid"] != uid or state["phase"] != "active" or not native_policy_egress(state)
+            or state.get("policyGroupId") != parents[0]["policyGroupId"]
+            for state in parents
+        )
+    ):
+        raise HelperError("The policy TUN egress group must contain exactly the active same-user native leases")
+    return parent_ids
+
+
 def validate_singbox_parent_lease(parent_lease_id, uid):
     states = []
     for existing_id in lease_files():
@@ -2624,7 +2724,7 @@ def validate_singbox_parent_lease(parent_lease_id, uid):
     if len(matches) != 1:
         raise HelperError("The policy TUN target lease is unavailable")
     parent = matches[0]
-    if parent["uid"] != uid or parent["phase"] != "active":
+    if parent["uid"] != uid or parent["phase"] != "active" or parent.get("policyGroupId") is not None:
         raise HelperError("The policy TUN target lease is not active for this user")
     if parent["mode"] == "warp":
         permitted = parent.get("plan", {}).get("egressOnly") is True
@@ -4539,7 +4639,7 @@ def bridge_route_delete_arguments(route, table_index, family):
 
 
 def cleanup_bridge_route_table(table_index):
-    if type(table_index) is not int or table_index != BRIDGE_TABLE_INDEX_BASE:
+    if type(table_index) is not int or not BRIDGE_TABLE_INDEX_BASE <= table_index < BRIDGE_TABLE_INDEX_BASE + BRIDGE_TABLE_INDEX_COUNT:
         raise HelperError("The Ozero Bridge route table is outside its reserved range")
     failures = []
     route_deletions = {}
@@ -4863,6 +4963,7 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
         tunnel_state = find_active_urnetwork_tun_lease(uid, plan["interfaceName"])
     else:
         tunnel_state = find_active_hev_lease(uid, plan["interfaceName"])
+    validate_policy_group_route_plan(tunnel_state, plan)
     ensure_tun_interface(plan["interfaceName"], plan)
     state = {
         "version": STATE_VERSION,
@@ -4937,9 +5038,7 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
 def start_fptn_tun(lease_id, uid, gid, request):
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("An FPTN TUN lease with this ID already exists")
-    for active_id in lease_files():
-        if read_state(active_id) is not None:
-            raise HelperError("Another Ozero tunnel session is already active")
+    validate_native_policy_group_start(uid, "fptn-tun", request.get("policyGroupId"))
     if os.path.lexists("/sys/class/net/ozero-fptn"):
         raise HelperError("The FPTN TUN interface is already in use")
     state = {
@@ -4948,6 +5047,7 @@ def start_fptn_tun(lease_id, uid, gid, request):
         "uid": uid,
         "mode": "fptn-tun",
         "phase": "starting",
+        **({"policyGroupId": request["policyGroupId"]} if "policyGroupId" in request else {}),
         "interfaceName": request["interfaceName"],
     }
     write_state(state, create=True)
@@ -4972,9 +5072,7 @@ def start_fptn_tun(lease_id, uid, gid, request):
 def start_urnetwork_tun(lease_id, uid, gid, request):
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A URnetwork TUN lease with this ID already exists")
-    for active_id in lease_files():
-        if read_state(active_id) is not None:
-            raise HelperError("Another Ozero tunnel session is already active")
+    validate_native_policy_group_start(uid, "urnetwork-tun", request.get("policyGroupId"))
     if os.path.lexists("/sys/class/net/ozero-urnet"):
         raise HelperError("The URnetwork TUN interface is already in use")
     state = {
@@ -4983,6 +5081,7 @@ def start_urnetwork_tun(lease_id, uid, gid, request):
         "uid": uid,
         "mode": "urnetwork-tun",
         "phase": "starting",
+        **({"policyGroupId": request["policyGroupId"]} if "policyGroupId" in request else {}),
         "interfaceName": request["interfaceName"],
         "addresses": request["addresses"],
         "mtu": request["mtu"],
@@ -5013,7 +5112,11 @@ def start_urnetwork_tun(lease_id, uid, gid, request):
 def start_singbox_tun(lease_id, uid, gid, request):
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A sing-box TUN lease with this ID already exists")
-    parent_uuid = validate_singbox_parent_lease(request.get("parentLeaseId"), uid)
+    parents = (
+        {"parentUuids": validate_singbox_parent_group(request["parentLeaseIds"], uid)}
+        if "parentLeaseIds" in request
+        else {"parentUuid": validate_singbox_parent_lease(request.get("parentLeaseId"), uid)}
+    )
     if os.path.lexists("/sys/class/net/" + POLICY_TUN_INTERFACE):
         raise HelperError("The sing-box TUN interface is already in use")
     state = {
@@ -5025,7 +5128,7 @@ def start_singbox_tun(lease_id, uid, gid, request):
         "interfaceName": request["interfaceName"],
         "addresses": request["addresses"],
         "mtu": request["mtu"],
-        "parentUuid": parent_uuid,
+        **parents,
     }
     write_state(state, create=True)
     try:
@@ -5726,10 +5829,7 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
 
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A WARP lease with this ID already exists")
-    for active_id in lease_files():
-        existing = read_state(active_id)
-        if existing is not None:
-            raise HelperError("Another Ozero tunnel session is already active")
+    validate_native_policy_group_start(uid, "warp", request.get("policyGroupId"))
     interface_name = request["interfaceName"]
     if os.path.lexists("/sys/class/net/" + interface_name):
         raise HelperError("The requested WARP interface already exists")
@@ -5745,6 +5845,7 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
         "uid": uid,
         "mode": "warp",
         "phase": "starting",
+        **({"policyGroupId": request["policyGroupId"]} if "policyGroupId" in request else {}),
         "interfaceName": interface_name,
         "socketName": interface_name + ".sock",
         "pid": None,
@@ -6603,7 +6704,7 @@ def stop_lease(lease_id, uid, started_process=None, started_mode=None, start_tic
     if state["mode"] == "warp":
         for dependent_id in lease_files():
             dependent = read_state(dependent_id)
-            if dependent is not None and dependent["mode"] == "singbox-tun" and dependent.get("parentUuid") == lease_id:
+            if dependent is not None and dependent["mode"] == "singbox-tun" and lease_id in policy_parent_ids(dependent):
                 raise HelperError("The policy TUN must be stopped before its WARP target")
             if dependent is not None and dependent["mode"] == "tgwss-warp-egress" and dependent.get("parentUuid") == lease_id:
                 raise HelperError("Telegram WSS must stop before its WARP target")
@@ -6627,7 +6728,7 @@ def stop_lease(lease_id, uid, started_process=None, started_mode=None, start_tic
                 dependent is not None
                 and dependent["mode"] == "singbox-tun"
                 and dependent["uid"] == uid
-                and dependent.get("parentUuid") == lease_id
+                and lease_id in policy_parent_ids(dependent)
             ):
                 raise HelperError("The policy TUN must be stopped before its egress target")
         state["phase"] = "stopping"
@@ -7579,7 +7680,7 @@ def validate_singbox_policy_config(config):
     sing-box runs with CAP_NET_ADMIN, so the config must not be able to touch any
     interface, route table, rule priority, file, or listener outside Ozero's lease:
     one TUN inbound on the helper-owned device without auto_route, loopback SOCKS
-    engines, at most one Bridge on a leased Ozero interface with the reserved table
+    engines, bounded Bridges on leased Ozero interfaces with distinct reserved table
     and rule indexes, and the generated FakeIP/real-DNS/route-rule vocabulary.
     """
     require_exact_keys(config, {"dns", "inbounds", "log", "outbounds", "route"}, "sing-box policy schema is invalid")
@@ -7610,7 +7711,7 @@ def validate_singbox_policy_config(config):
     if not isinstance(outbounds, list) or not outbounds or len(outbounds) > SINGBOX_MAX_OUTBOUNDS:
         raise HelperError("sing-box policy outbounds are invalid")
     outbound_types = {}
-    bridge_interface = None
+    bridge_interfaces = []
     for outbound in outbounds:
         if not isinstance(outbound, dict):
             raise HelperError("sing-box policy outbound is invalid")
@@ -7648,17 +7749,18 @@ def validate_singbox_policy_config(config):
                 {"type", "tag", "interface", "iproute2_table_index", "iproute2_rule_index"},
                 "sing-box Bridge outbound is invalid",
             )
-            if bridge_interface is not None:
-                raise HelperError("sing-box policy allows one Bridge outbound")
             bridge_interface = validate_interface_name(outbound["interface"])
+            index = len(bridge_interfaces)
             if (
-                bridge_interface == POLICY_TUN_INTERFACE
+                bridge_interface == POLICY_TUN_INTERFACE or bridge_interface in bridge_interfaces
+                or index >= BRIDGE_TABLE_INDEX_COUNT
                 or type(outbound["iproute2_table_index"]) is not int
-                or outbound["iproute2_table_index"] != BRIDGE_TABLE_INDEX_BASE
+                or outbound["iproute2_table_index"] != BRIDGE_TABLE_INDEX_BASE + index
                 or type(outbound["iproute2_rule_index"]) is not int
-                or outbound["iproute2_rule_index"] != BRIDGE_RULE_INDEX_BASE
+                or outbound["iproute2_rule_index"] != BRIDGE_RULE_INDEX_BASE + index * 2
             ):
                 raise HelperError("sing-box Bridge outbound must use the reserved interface table and rules")
+            bridge_interfaces.append(bridge_interface)
         elif kind in {"direct", "block"}:
             # Dial-side resolution must use the protected route default. Direct DNS
             # is selected only by ordered DNS rules, never by an outbound override.
@@ -7708,7 +7810,7 @@ def validate_singbox_policy_config(config):
         raise HelperError("sing-box real DNS is invalid")
     if "bind_interface" in real_dns:
         real_dns_provider = validate_singbox_dns_server(real_dns, {"bind_interface"})
-        if bridge_interface is None or real_dns["bind_interface"] != bridge_interface:
+        if real_dns["bind_interface"] not in bridge_interfaces:
             raise HelperError("sing-box real DNS may bind only to the leased Bridge interface")
     else:
         real_dns_provider = validate_singbox_dns_server(real_dns, {"detour"})
@@ -7781,7 +7883,7 @@ def validate_singbox_policy_config(config):
             validate_singbox_match_values(field, rule[field])
         if "rule_set" in rule:
             validate_singbox_rule_set_references(rule["rule_set"], rule_set_tags)
-    return bridge_interface
+    return bridge_interfaces if len(bridge_interfaces) > 1 else next(iter(bridge_interfaces), None)
 
 
 def singbox_route_needs_ip_resolution(rule):
@@ -7818,6 +7920,41 @@ def validate_singbox_run_request(value):
 
 def validate_singbox_run_leases(uid, bridge_interface):
     policy_tun_state = find_active_singbox_tun_lease(uid, POLICY_TUN_INTERFACE)
+    if "parentUuids" in policy_tun_state:
+        parents = policy_parent_ids(policy_tun_state)
+        requested = bridge_interface if isinstance(bridge_interface, list) else [bridge_interface]
+        if len(requested) != len(parents) or len(set(requested)) != len(requested) or None in requested:
+            raise HelperError("The sing-box Bridge interfaces must match the entire egress group")
+        states = [state for lease_id in parents if (state := read_state(lease_id)) is not None]
+        if (
+            len(states) != len(parents)
+            or set(requested) != {state["interfaceName"] for state in states}
+            or any(
+                state["uid"] != uid or state["phase"] != "active" or not native_policy_egress(state)
+                or not state.get("policyGroupId") or state["policyGroupId"] != states[0]["policyGroupId"]
+                for state in states
+            )
+        ):
+            raise HelperError("The sing-box Bridge interfaces must match the entire active egress group")
+        if any(
+            not active_interface(state["interfaceName"])
+            or state.get("linkIndex") is not None
+            and not tunnel_link_matches(state["interfaceName"], state["linkIndex"])
+            for state in states
+        ):
+            raise HelperError("A grouped Bridge interface is no longer the active leased egress")
+        route_leases = [
+            state for lease_id in lease_files()
+            if (state := read_state(lease_id)) is not None and state["mode"] == "routes"
+            and state["uid"] == uid and state["phase"] == "active"
+            and state.get("tunnelUuid") == policy_tun_state["uuid"]
+        ]
+        expected = list(range(BRIDGE_TABLE_INDEX_BASE, BRIDGE_TABLE_INDEX_BASE + len(requested)))
+        if len(route_leases) != 1 or route_leases[0]["plan"]["bridgeRouteTables"] != expected:
+            raise HelperError("The sing-box Bridge route tables must already be reserved by the policy lease")
+        return policy_tun_state
+    if isinstance(bridge_interface, list):
+        raise HelperError("Multiple sing-box Bridge interfaces require a grouped policy lease")
     if bridge_interface is None:
         return policy_tun_state
     for lease_id in lease_files():

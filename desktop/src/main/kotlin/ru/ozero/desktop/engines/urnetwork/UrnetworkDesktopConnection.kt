@@ -7,7 +7,9 @@ import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 
 internal class UrnetworkDesktopConnection(
     private val hostAdapter: UrnetworkDesktopHostAdapter,
-    private val prepareTarget: (Boolean, Boolean) -> UrnetworkDesktopEgressTarget = hostAdapter::prepareEgressTarget,
+    private val prepareTarget: (Boolean, Boolean) -> UrnetworkDesktopEgressTarget = { terms, ipv6 ->
+        hostAdapter.prepareEgressTarget(terms, ipv6)
+    },
     private val startSession: (Boolean) -> UrnetworkDesktopRuntimeSession = hostAdapter::start,
 ) {
     enum class State { STOPPED, STARTING, CONNECTED, VERIFIED, STOPPING, FAILED }
@@ -198,7 +200,12 @@ internal class UrnetworkDesktopConnection(
         return true
     }
 
-    fun prepareEgressTarget(termsAccepted: Boolean, ipv6Enabled: Boolean = true): UrnetworkDesktopEgressTarget {
+    fun prepareEgressTarget(
+        termsAccepted: Boolean,
+        ipv6Enabled: Boolean = true,
+        policyGroupId: String? = null,
+        onAdmission: () -> Unit = {},
+    ): UrnetworkDesktopEgressTarget {
         val completion = CompletableFuture<Unit>()
         synchronized(this) {
             check(session == null && egressTarget == null && pendingStartupCleanup == null) {
@@ -210,7 +217,8 @@ internal class UrnetworkDesktopConnection(
             diagnosticFailure = null
         }
         return try {
-            prepareTargetAfterAdmission(termsAccepted, ipv6Enabled)
+            onAdmission()
+            prepareTargetAfterAdmission(termsAccepted, ipv6Enabled, policyGroupId)
         } finally {
             synchronized(startupLock) {
                 if (startupThread === Thread.currentThread()) startupThread = null
@@ -241,9 +249,14 @@ internal class UrnetworkDesktopConnection(
     private fun prepareTargetAfterAdmission(
         termsAccepted: Boolean,
         ipv6Enabled: Boolean,
+        policyGroupId: String?,
     ): UrnetworkDesktopEgressTarget {
         val target = try {
-            prepareTarget(termsAccepted, ipv6Enabled)
+            if (policyGroupId == null) {
+                prepareTarget(termsAccepted, ipv6Enabled)
+            } else {
+                hostAdapter.prepareEgressTarget(termsAccepted, ipv6Enabled, policyGroupId)
+            }
         } catch (failure: Throwable) {
             synchronized(this) {
                 pendingStartupCleanup = (failure as? UrnetworkStartupCleanupException)?.pendingCleanup
