@@ -23,11 +23,13 @@ OID = re.compile(r"[0-9a-f]{40}")
 LOGIN = rb"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?"
 # GitHub documents ID+USERNAME and legacy USERNAME noreply addresses:
 # https://docs.github.com/en/account-and-profile/reference/email-addresses-reference#your-noreply-email-address
-IDENTITY = re.compile(
+CONTACT_PATTERN = (
     rb"(" + LOGIN + rb") <(?:[1-9][0-9]{0,19}\+)?(" + LOGIN
-    + rb")@users\.noreply\.github\.com> [0-9]+ [+-][0-9]{4}",
-    re.IGNORECASE,
+    + rb")@users\.noreply\.github\.com>"
 )
+IDENTITY = re.compile(CONTACT_PATTERN + rb" [0-9]+ [+-][0-9]{4}", re.IGNORECASE)
+ATTRIBUTION_CONTACT = re.compile(CONTACT_PATTERN, re.IGNORECASE)
+ATTRIBUTION_TRAILER = re.compile(rb"^[ \t]*(?:Co-authored-by|Signed-off-by)[ \t]*:[ \t]*(.*)$", re.IGNORECASE)
 
 
 class IdentityCheckError(Exception):
@@ -63,9 +65,22 @@ def git(*args):
     return result.stdout
 
 
-def check_identity(value):
-    match = IDENTITY.fullmatch(value)
+def matches_pseudonym(match):
     return match is not None and match.group(1).lower() == match.group(2).lower()
+
+
+def check_identity(value):
+    return matches_pseudonym(IDENTITY.fullmatch(value))
+
+
+def check_attribution_trailers(message):
+    # Standard author/sign-off trailers also persist public identities even
+    # when both Git metadata fields are pseudonymous.
+    for line in message.splitlines():
+        trailer = ATTRIBUTION_TRAILER.fullmatch(line)
+        if trailer is not None:
+            identity = ATTRIBUTION_CONTACT.fullmatch(trailer.group(1).strip())
+            require(matches_pseudonym(identity), "ATTRIBUTION_NOT_PSEUDONYMOUS")
 
 
 def raw_parent_and_identity(oid):
@@ -77,7 +92,7 @@ def raw_parent_and_identity(oid):
         raise IdentityCheckError("INVALID_COMMIT_OBJECT") from None
     require(0 < size <= MAX_COMMIT_BYTES, "INVALID_COMMIT_OBJECT")
     raw = git("cat-file", "commit", oid)
-    headers, separator, _ = raw.partition(b"\n\n")
+    headers, separator, message = raw.partition(b"\n\n")
     require(len(raw) == size and bool(separator), "INVALID_COMMIT_OBJECT")
 
     def fields(prefix):
@@ -92,6 +107,7 @@ def raw_parent_and_identity(oid):
     require(len(authors) == 1 and len(committers) == 1, "INVALID_COMMIT_OBJECT")
     require(check_identity(authors[0]), "AUTHOR_IDENTITY_NOT_PSEUDONYMOUS")
     require(check_identity(committers[0]), "COMMITTER_IDENTITY_NOT_PSEUDONYMOUS")
+    check_attribution_trailers(message)
     try:
         checked_oid(trees[0].decode("ascii"))
         return checked_oid(parents[0].decode("ascii"))

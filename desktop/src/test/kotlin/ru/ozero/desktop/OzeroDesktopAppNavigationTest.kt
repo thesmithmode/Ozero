@@ -58,7 +58,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
     @Test
     fun `header back returns settings links to settings then home`() {
         withApp {
-            for (link in listOf("Серверы / Double-hop", "Раздельное туннелирование")) {
+            for (link in listOf("gfVPN", "Цепочка sing-box", "Раздельное туннелирование")) {
                 clickDock("Настройки")
                 clickText(link)
                 onNodeWithContentDescription("Назад").assertIsDisplayed()

@@ -24,9 +24,9 @@ import ru.ozero.desktop.settings.DesktopUserPreferences
 @OptIn(ExperimentalTestApi::class)
 internal class MainSetupNavigationContentTest : MainAppContentFixture() {
     @Test
-    fun `settings server entry opens the live gfVPN v2 catalogue and returns to settings`() {
+    fun `gfVPN settings entry opens the live gfVPN v2 catalogue and returns to settings`() {
         content(configure = { navigationState.openTab(DesktopTab.Settings) }) { state ->
-            click("Серверы / Double-hop")
+            click(onNodeWithTag("settings_gfvpn_row"))
             assertEquals(SettingsDestination.GfVpn, state.navigationState.settingsDestinationState.value)
             assertEquals(DesktopTab.Settings, state.navigationState.selectedTabState.value)
             onNodeWithText(ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupport.USER_NOTICE).assertDoesNotExist()

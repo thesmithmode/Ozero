@@ -68,6 +68,13 @@ internal abstract class MainOrchestrationFixture {
         destination: SettingsDestination? = null,
         fixture: DesktopAppTestFixture = DesktopAppTestFixture(home),
         scenario: ComposeUiTest.(DesktopAppTestFixture) -> Unit,
+    ) = app(destination, fixture, afterDisposal = {}, scenario = scenario)
+
+    protected fun app(
+        destination: SettingsDestination? = null,
+        fixture: DesktopAppTestFixture = DesktopAppTestFixture(home),
+        afterDisposal: () -> Unit,
+        scenario: ComposeUiTest.(DesktopAppTestFixture) -> Unit,
     ) {
         fixture.use {
             destination?.let(fixture.navigationState::openHomeDestination)
@@ -88,8 +95,14 @@ internal abstract class MainOrchestrationFixture {
                     }
                 }
             } finally {
-                // Composition disposal requests cancellation but blocking file operations can still be running.
-                sessionJob?.let(::retireDesktopAppTestScope)
+                // Request cancellation before releasing any deliberately held fixture work.
+                sessionJob?.cancel()
+                try {
+                    afterDisposal()
+                } finally {
+                    // Blocking operations must finish before this fixture's temporary home is removed.
+                    sessionJob?.let(::retireDesktopAppTestScope)
+                }
             }
         }
     }

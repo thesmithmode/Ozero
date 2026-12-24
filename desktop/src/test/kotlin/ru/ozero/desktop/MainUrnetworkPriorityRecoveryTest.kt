@@ -25,7 +25,7 @@ internal class MainUrnetworkPriorityRecoveryTest : MainOrchestrationFixture() {
             languageTag = "fr-CA",
         )
         store.save(before)
-        val add = "Добавить URnetwork после WARP"
+        val add = "Ajouter URnetwork après WARP"
         val after = before.copy(
             manualEngineId = null,
             engineAutoPriority = listOf("FPTN", "WARP", "URNETWORK", "SINGBOX", "OPERA"),
@@ -44,7 +44,7 @@ internal class MainUrnetworkPriorityRecoveryTest : MainOrchestrationFixture() {
             blockWrites(DesktopPaths.current.preferences()) {
                 click(confirm)
                 if (accepted) {
-                    onNodeWithText("Не удалось сохранить режим Авто.").assertExists()
+                    onNodeWithText("Impossible d’enregistrer le mode Auto.").assertExists()
                     onNodeWithText("Условия URnetwork").assertDoesNotExist()
                 } else {
                     onNodeWithText("Не удалось сохранить подтверждение условий.").assertExists()
@@ -59,7 +59,7 @@ internal class MainUrnetworkPriorityRecoveryTest : MainOrchestrationFixture() {
         }
         app(SettingsDestination.AutoMode) {
             onNodeWithText(add).assertDoesNotExist()
-            onNodeWithText("Если WARP не запустится", substring = true).assertExists()
+            onNodeWithText("Si WARP ne démarre pas", substring = true).assertExists()
             assertEquals(after, store.load())
         }
     }
@@ -67,11 +67,14 @@ internal class MainUrnetworkPriorityRecoveryTest : MainOrchestrationFixture() {
     @Test
     fun `a custom priority without WARP is left alone`() {
         val store = DesktopPreferencesStore()
-        val before = DesktopUserPreferences(engineAutoPriority = listOf("FPTN", "SINGBOX"))
+        val before = DesktopUserPreferences(
+            engineAutoPriority = listOf("FPTN", "SINGBOX"),
+            languageTag = "fr-CA",
+        )
         store.save(before)
         app(SettingsDestination.AutoMode) {
-            onNodeWithText("Добавить URnetwork после WARP").assertDoesNotExist()
-            onNodeWithText("URnetwork как резерв для WARP").assertDoesNotExist()
+            onNodeWithText("Ajouter URnetwork après WARP").assertDoesNotExist()
+            onNodeWithText("URnetwork en secours de WARP").assertDoesNotExist()
         }
         assertEquals(before, store.load())
     }

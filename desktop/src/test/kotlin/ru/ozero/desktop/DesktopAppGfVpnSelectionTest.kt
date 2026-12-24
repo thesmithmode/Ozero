@@ -130,7 +130,7 @@ class DesktopAppGfVpnSelectionTest {
                     mainClock.autoAdvance = false
                     setContent { fixture.Content() }
                     settle()
-                    openServersSettings()
+                    openGfVpnSettings()
                     val choice = onNodeWithTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + node.key)
                     if (pass == 0) {
                         onNodeWithTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + "auto").assertIsSelected()
@@ -145,11 +145,11 @@ class DesktopAppGfVpnSelectionTest {
         }
     }
 
-    private fun ComposeUiTest.openServersSettings() {
+    private fun ComposeUiTest.openGfVpnSettings() {
         onAllNodesWithText("Настройки").filterToOne(hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
-        onAllNodesWithText("Серверы / Double-hop").filterToOne(hasClickAction())
+        onNodeWithTag("settings_gfvpn_row")
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
         onNodeWithText("Серверы").assertIsDisplayed()

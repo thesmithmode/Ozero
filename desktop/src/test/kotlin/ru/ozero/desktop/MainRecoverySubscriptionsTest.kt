@@ -233,7 +233,7 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
         store.save(listOf(group))
         val before = select(group)
         try {
-            app(SettingsDestination.Singbox) {
+            app(SettingsDestination.Singbox, afterDisposal = { release.countDown() }) {
                 click(groupAction(group, "Обновить"))
                 assertTrue(entered.await(5, TimeUnit.SECONDS))
                 assertEquals(1L, served.count)

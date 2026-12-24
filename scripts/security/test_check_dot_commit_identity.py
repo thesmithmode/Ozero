@@ -49,7 +49,7 @@ class DotIdentityHygieneTest(unittest.TestCase):
         )
         return result.stdout.strip()
 
-    def commit(self, author=(GOOD_NAME, GOOD_EMAIL), committer=(GOOD_NAME, GOOD_EMAIL)):
+    def commit(self, author=(GOOD_NAME, GOOD_EMAIL), committer=(GOOD_NAME, GOOD_EMAIL), message="synthetic fixture"):
         env = {
             **self.env,
             "GIT_AUTHOR_NAME": author[0],
@@ -57,7 +57,7 @@ class DotIdentityHygieneTest(unittest.TestCase):
             "GIT_COMMITTER_NAME": committer[0],
             "GIT_COMMITTER_EMAIL": committer[1],
         }
-        self.git("commit", "--quiet", "--allow-empty", "--message", "synthetic fixture", env=env)
+        self.git("commit", "--quiet", "--allow-empty", "--message", message, env=env)
         return self.git("rev-parse", "HEAD")
 
     def clone_shallow(self):
@@ -166,6 +166,24 @@ class DotIdentityHygieneTest(unittest.TestCase):
     def test_matching_author_does_not_hide_personal_committer(self):
         after = self.commit(committer=(BAD_NAME, BAD_EMAIL))
         self.assert_failure(self.run_push(self.event(after, [after])), "COMMITTER_IDENTITY_NOT_PSEUDONYMOUS")
+
+    def test_clean_commit_metadata_cannot_hide_personal_attribution_trailers(self):
+        for trailer in ("Co-authored-by", "Signed-off-by"):
+            with self.subTest(trailer=trailer):
+                self.git("reset", "--hard", self.before)
+                after = self.commit(message=f"fixture\n\n{trailer}: {BAD_NAME} <{BAD_EMAIL}>")
+                self.assert_failure(
+                    self.run_push(self.event(after, [after])),
+                    "ATTRIBUTION_NOT_PSEUDONYMOUS",
+                )
+
+    def test_pseudonymous_attribution_trailers_are_allowed(self):
+        after = self.commit(message=(
+            f"fixture\n\nCo-authored-by: {GOOD_NAME} <{LEGACY_EMAIL}>\n"
+            f"Signed-off-by: {GOOD_NAME} <{GOOD_EMAIL}>"
+        ))
+        result = self.run_push(self.event(after, [after]))
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_local_before_publication_check_reuses_exact_raw_range(self):
         first = self.commit()
