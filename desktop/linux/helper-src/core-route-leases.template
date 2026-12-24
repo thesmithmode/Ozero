@@ -37,7 +37,7 @@ def find_active_fptn_tun_lease(uid, interface_name):
             and state["interfaceName"] == interface_name
         ):
             matches.append(state)
-    if len(matches) != 1:
+    if len(matches) != 1 or not native_parent_identity_current(matches[0]):
         raise HelperError("A provisioned Ozero FPTN TUN device is required before routes can be installed")
     return matches[0]
 
@@ -54,7 +54,7 @@ def find_active_urnetwork_tun_lease(uid, interface_name):
             and state["interfaceName"] == interface_name
         ):
             matches.append(state)
-    if len(matches) != 1:
+    if len(matches) != 1 or not native_parent_identity_current(matches[0]):
         raise HelperError("An active Ozero URnetwork TUN lease is required before routes can be installed")
     return matches[0]
 
@@ -289,7 +289,7 @@ def validate_native_policy_group_start(uid, mode, group_id):
         if (
             group_id is None or state.get("policyGroupId") != group_id
             or state["uid"] != uid or state["phase"] != "active"
-            or state["mode"] == mode or not native_policy_egress(state)
+            or state["mode"] == mode or not native_policy_egress(state) or not native_parent_identity_current(state)
         ):
             raise HelperError("Another Ozero tunnel session is already active")
 
@@ -345,7 +345,7 @@ def validate_singbox_parent_group(parent_ids, uid, byedpi_id=None):
         or not parents or not parents[0].get("policyGroupId")
         or any(
             state["uid"] != uid or state["phase"] != "active" or not native_policy_egress(state)
-            or state.get("policyGroupId") != parents[0]["policyGroupId"]
+            or not native_parent_identity_current(state) or state.get("policyGroupId") != parents[0]["policyGroupId"]
             for state in parents
         )
     ):
@@ -377,7 +377,7 @@ def validate_singbox_parent_lease(parent_lease_id, uid, byedpi_id=None):
         permitted = True
     else:
         permitted = False
-    if not permitted:
+    if not permitted or not native_parent_identity_current(parent):
         raise HelperError("The policy TUN target must be an active egress-only WARP, FPTN, or URnetwork lease")
     for state in states:
         if state["uuid"] == parent_lease_id:

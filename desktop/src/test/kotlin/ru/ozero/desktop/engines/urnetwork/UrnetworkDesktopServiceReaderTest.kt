@@ -141,6 +141,35 @@ internal class UrnetworkDesktopServiceReaderTest {
         reader.close()
     }
 
+    @Test
+    fun `a stalled location request ends loading and retries the same query after cooldown`() {
+        val fake = FakeServiceApi().apply { locationState = "LOCATIONS_LOADING" }
+        var now = 0L
+        fun seconds(seconds: Long) = java.util.concurrent.TimeUnit.SECONDS.toNanos(seconds)
+        val reader = UrnetworkDesktopServiceReader(fake.api, 3, 4, clockNanos = { now }) { _, _ ->
+            Result.success(Unit)
+        }
+        reader.use {
+            assertEquals(UrnetworkServiceLoad.LOADING, reader.read("Germany").locationLoad)
+            now = seconds(29)
+            assertEquals(UrnetworkServiceLoad.LOADING, reader.read("Germany").locationLoad)
+            now = seconds(30)
+            assertEquals(UrnetworkServiceLoad.ERROR, reader.read("Germany").locationLoad)
+            now = seconds(44)
+            assertEquals(UrnetworkServiceLoad.ERROR, reader.read("Germany").locationLoad)
+            assertEquals(listOf("Germany"), fake.queries)
+            now = seconds(45)
+            assertEquals(UrnetworkServiceLoad.LOADING, reader.read("Germany").locationLoad)
+            fake.catalog = JSONObject().put("Countries", JSONArray().put(JSONObject(germany.nativeJson()))).toString()
+            fake.locationState = "LOCATIONS_LOADED"
+            val recovered = reader.read("Germany")
+            assertEquals(UrnetworkServiceLoad.READY, recovered.locationLoad)
+            assertEquals(listOf(UrnetworkDesktopLocationItem(germany, null)), recovered.locations)
+            assertEquals(listOf("Germany", "Germany"), fake.queries)
+            assertEquals(1, fake.openLocationsCalls)
+        }
+    }
+
     private class FakeServiceApi {
         var selected = "{}"
         var requested: String? = null

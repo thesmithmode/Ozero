@@ -736,6 +736,9 @@ class HelperSessionBrokerTest(unittest.TestCase):
                      mock.patch.object(helper, "read_state", side_effect=journal.get), \
                      mock.patch.object(helper, "remove_state", side_effect=journal.pop), \
                      mock.patch.object(helper.os.path, "lexists", side_effect=path_exists), \
+                     mock.patch.object(helper, "tunnel_link_index", return_value=42), \
+                     mock.patch.object(helper, "tunnel_link_matches",
+                                       side_effect=lambda name, index: name in interfaces and index == 42), \
                      mock.patch.object(helper, "run_ip", side_effect=run_ip):
                     for lease_id in (LEASE_A, LEASE_B):
                         self.assert_tun_broker_disconnects_on_application_death(
@@ -764,6 +767,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
                 self.assertTrue(output.wait_for(REQUEST_A, timeout=3), broker.error_output.getvalue())
                 self.assertIn({"requestId": REQUEST_A, "ok": True, "result": {}}, read_frames(output))
                 self.assertEqual("active", journal[lease_id]["phase"])
+                self.assertEqual(42, journal[lease_id]["linkIndex"])
                 self.assertEqual({request["interfaceName"]}, interfaces)
             finally:
                 application.kill()

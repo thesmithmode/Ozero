@@ -88,7 +88,15 @@ internal class UrnetworkDesktopServiceReader(
                 api.urnet_locations_view_controller_get_filtered_location_state(locations)
             )
         ) {
-            "LOCATIONS_LOADING" -> UrnetworkServiceLoad.LOADING
+            "LOCATIONS_LOADING" -> if (elapsed < LOCATION_TIMEOUT_NANOS) {
+                UrnetworkServiceLoad.LOADING
+            } else {
+                // A provider call may never complete. Leave the visible loading
+                // state and give the SDK a bounded cooldown before retrying the
+                // same query (FilterLocations cancels its preceding request).
+                lastLocationRequest = now
+                UrnetworkServiceLoad.ERROR
+            }
             "LOCATIONS_LOADED" -> {
                 val raw = requireNotNull(
                     UrnetworkNativeLibrary.takeString(
@@ -146,6 +154,10 @@ internal class UrnetworkDesktopServiceReader(
         }
         runCatching { traffic.close() }.onFailure { failure = failure.withCleanupFailure(it) }
         failure?.let { throw IllegalStateException("URnetwork service controllers cleanup failed", it) }
+    }
+
+    private companion object {
+        val LOCATION_TIMEOUT_NANOS: Long = TimeUnit.SECONDS.toNanos(30)
     }
 }
 

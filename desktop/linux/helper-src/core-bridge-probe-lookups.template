@@ -303,6 +303,8 @@ def bridge_probe_descriptors(policy_state, bridge_interface):
             raise HelperError("The original native Bridge IPv6 address is not ready")
         if not ready:
             continue
+        if parent.get("linkIndex") != link_index:
+            raise HelperError("The original native Bridge probe link identity is unavailable; reconnect its target")
         result.append({"slot": slot, "parentUuid": parent["uuid"], "interfaceName": interface_name,
                        "linkIndex": link_index, "applied": 0})
     return result

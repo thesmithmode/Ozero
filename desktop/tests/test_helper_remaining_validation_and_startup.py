@@ -277,6 +277,7 @@ class HelperRemainingStartupTest(unittest.TestCase):
                     mock.patch.object(helper.os.path, "lexists", return_value=False), \
                     mock.patch.object(helper, "lease_files", return_value=[]), \
                     mock.patch.object(helper, "write_state") as write, \
+                    mock.patch.object(helper, "tunnel_link_index", return_value=42), \
                     mock.patch.object(helper, "run_ip") as run_ip:
                 start(LEASE_ID, 1000, 1000, request)
             self.assertEqual(expected_commands, run_ip.call_count)
@@ -288,9 +289,11 @@ class HelperRemainingStartupTest(unittest.TestCase):
                     mock.patch.object(helper, "lease_files", return_value=[]), \
                     mock.patch.object(helper, "write_state") as write, \
                     mock.patch.object(helper, "run_ip", side_effect=helper.HelperError("ip failed")), \
-                    mock.patch.object(helper, "remove_persistent_tun", side_effect=helper.HelperError("busy")), \
+                    mock.patch.object(helper, "legacy_link_exists", return_value=True), \
+                    mock.patch.object(helper, "remove_persistent_tun") as remove_tun, \
                     self.assertRaisesRegex(helper.HelperError, "cleanup must be retried"):
                 start(LEASE_ID, 1000, 1000, request)
+            remove_tun.assert_not_called()
             self.assertEqual("stopping", write.call_args.args[0]["phase"])
 
 

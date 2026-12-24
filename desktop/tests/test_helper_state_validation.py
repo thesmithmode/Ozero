@@ -352,6 +352,38 @@ class HelperStateValidationTest(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(self.helper.HelperError):
                 self.helper.validate_route_state(invalid, self.lease_id)
 
+    def test_bridge_probe_journal_roundtrips_only_exact_ordered_owned_startup_prefix(self):
+        plan = self.helper.validate_routes_request(dict(policy_request(False), bridgeRouteTables=[20300, 20301, 20302]))
+        tunnel = "87654321-4321-4321-8321-cba987654321"
+        state = {"version": self.helper.STATE_VERSION, "uuid": self.lease_id, "uid": 1000,
+                 "tunnelUuid": tunnel, "mode": "routes", "phase": "active", "plan": plan,
+                 "dnsBackend": "nftables", "bridgeReturnGuards": True,
+                 "applied": self.helper.planned_route_operations(plan, True)}
+        entries = [
+            {"slot": 0, "parentUuid": "11111111-1111-4111-8111-111111111111",
+             "interfaceName": "ozero-warp1", "linkIndex": 41, "applied": 3},
+            {"slot": 1, "parentUuid": "22222222-2222-4222-8222-222222222222",
+             "interfaceName": "ozero-fptn", "linkIndex": 42, "applied": 1},
+            {"slot": 2, "parentUuid": "33333333-3333-4333-8333-333333333333",
+             "interfaceName": "ozero-urnet", "linkIndex": 43, "applied": 0},
+        ]
+        self.assertEqual(entries, self.helper.validate_route_state(
+            dict(state, bridgeProbeLookups=entries), self.lease_id)["bridgeProbeLookups"])
+        for records in ([], [None], [dict(entries[0], extra=1)], [dict(entries[0], slot=True)],
+                        [dict(entries[0], slot=3)], [dict(entries[0], linkIndex=True)],
+                        [dict(entries[0], applied=4)], [dict(entries[0], interfaceName="ozero-sbox")],
+                        [dict(entries[0], parentUuid=self.lease_id)], [dict(entries[0], parentUuid=tunnel)],
+                        [entries[0], dict(entries[1], parentUuid=entries[0]["parentUuid"])],
+                        [entries[0], dict(entries[1], interfaceName=entries[0]["interfaceName"])],
+                        [entries[0], dict(entries[1], linkIndex=entries[0]["linkIndex"])],
+                        [entries[1], entries[0]], [*entries[:2], dict(entries[2], applied=1)]):
+            with self.subTest(records=records), self.assertRaises(self.helper.HelperError):
+                self.helper.validate_route_state(dict(state, bridgeProbeLookups=records), self.lease_id)
+        old = {key: value for key, value in state.items() if key != "bridgeReturnGuards"}
+        old["applied"] = self.helper.planned_route_operations(plan)
+        with self.assertRaisesRegex(self.helper.HelperError, "guarded route lease"):
+            self.helper.validate_route_state(dict(old, bridgeProbeLookups=entries), self.lease_id)
+
     def test_bridge_host_restore_journal_rejects_ambiguous_or_unowned_sysctl_records(self):
         base = [{"kind": "ipv4Forward", "original": 1},
                 {"kind": "ipv6Forward", "name": "all", "original": 0},
@@ -428,6 +460,26 @@ class HelperStateValidationTest(unittest.TestCase):
         for invalid in (None, [{}], [dict(connection), dict(connection)], [{"unit": "a"}, {"unit": "b"}]):
             with self.subTest(invalid=invalid), self.assertRaises(self.helper.HelperError):
                 self.helper.validate_handoff_connections(invalid)
+
+    def test_native_parent_identity_is_durable_and_legacy_journals_remain_readable(self):
+        for mode, name, fields in (
+            ("fptn-tun", "ozero-fptn", {}),
+            ("urnetwork-tun", "ozero-urnet", {"addresses": ["10.88.0.2/32"], "mtu": 1400}),
+        ):
+            old = {"version": self.helper.STATE_VERSION, "uuid": self.lease_id, "uid": 1000,
+                   "mode": mode, "phase": "active", "interfaceName": name, **fields}
+            self.assertEqual(old, self.helper.validate_state(old, self.lease_id))
+            new = dict(old, nativeIdentityRequired=True, linkIndex=42)
+            self.assertEqual(new, self.helper.validate_state(new, self.lease_id))
+            for phase in ("starting", "stopping"):
+                pending = dict(old, phase=phase, nativeIdentityRequired=True)
+                self.assertEqual(pending, self.helper.validate_state(pending, self.lease_id))
+            for invalid in (dict(old, nativeIdentityRequired=True), dict(new, nativeIdentityRequired=False),
+                            dict(new, nativeIdentityRequired=1), dict(new, linkIndex=True),
+                            dict(new, linkIndex=0), dict(new, linkIndex=2147483648),
+                            dict(new, linkIndex=None), dict(new, linkIndex="42")):
+                with self.subTest(mode=mode, invalid=invalid), self.assertRaises(self.helper.HelperError):
+                    self.helper.validate_state(invalid, self.lease_id)
 
     def test_fptn_tun_state_validation_accepts_owned_shape_and_rejects_bad_fields(self):
         state = {

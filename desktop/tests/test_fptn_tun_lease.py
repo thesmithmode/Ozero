@@ -86,10 +86,12 @@ class FptnTunLeaseTest(unittest.TestCase):
             "mode": "fptn-tun",
             "interfaceName": "ozero-fptn",
         })
+        states = []
         with mock.patch.object(self.helper.os.path, "lexists", side_effect=[False, False]), \
              mock.patch.object(helper, "state_path", return_value="/run/ozero-vpn/fptn.json"), \
              mock.patch.object(helper, "lease_files", return_value=[]), \
-             mock.patch.object(helper, "write_state") as write_state, \
+             mock.patch.object(helper, "write_state", side_effect=lambda state, **_: states.append(dict(state))) as write_state, \
+             mock.patch.object(helper, "tunnel_link_index", return_value=42), \
              mock.patch.object(helper, "run_ip") as run_ip:
             self.helper.start_fptn_tun("12345678-1234-4234-8234-123456789abc", 1000, 1000, request)
 
@@ -98,7 +100,9 @@ class FptnTunLeaseTest(unittest.TestCase):
         ])
         self.assertEqual(write_state.call_count, 2)
         self.assertTrue(write_state.call_args_list[0].kwargs["create"])
-        self.assertEqual(write_state.call_args_list[1].args[0]["phase"], "active")
+        self.assertEqual([("starting", None), ("active", 42)],
+                         [(state["phase"], state.get("linkIndex")) for state in states])
+        self.assertTrue(all(state["nativeIdentityRequired"] for state in states))
 
 
 

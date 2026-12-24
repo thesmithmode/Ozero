@@ -245,7 +245,10 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
     if not state_created:
         write_state(state, create=True)
     try:
-        state["linkIndex"] = tunnel_link_index(plan["interfaceName"])
+        link_index = tunnel_link_index(plan["interfaceName"])
+        if tunnel_state.get("linkIndex") is not None and tunnel_state["linkIndex"] != link_index:
+            raise HelperError("The original tunnel link identity changed during route preflight")
+        state["linkIndex"] = link_index
         write_state(state)
         for operation in planned_route_operations(plan, guard_bridge_returns):
             check_cancelled()
@@ -273,6 +276,24 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
         raise failure
 
 
+def native_parent_identity_current(state):
+    index = state.get("linkIndex")
+    if index is not None:
+        return tunnel_link_matches(state["interfaceName"], index)
+    # Historical journals remain readable, but new active leases must have
+    # their originally created interface identity.
+    return state.get("nativeIdentityRequired") is not True
+
+
+def remove_owned_native_tun(state):
+    interface_name = state["interfaceName"]
+    if not native_parent_identity_current(state):
+        if legacy_link_exists(interface_name):
+            raise HelperError("The original native TUN link identity changed; cleanup must be retried")
+        return
+    remove_persistent_tun(interface_name)
+
+
 def start_fptn_tun(lease_id, uid, gid, request):
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("An FPTN TUN lease with this ID already exists")
@@ -285,6 +306,7 @@ def start_fptn_tun(lease_id, uid, gid, request):
         "uid": uid,
         "mode": "fptn-tun",
         "phase": "starting",
+        "nativeIdentityRequired": True,
         **({"policyGroupId": request["policyGroupId"]} if "policyGroupId" in request else {}),
         "interfaceName": request["interfaceName"],
     }
@@ -294,11 +316,12 @@ def start_fptn_tun(lease_id, uid, gid, request):
             "tuntap", "add", "dev", request["interfaceName"], "mode", "tun",
             "user", str(uid), "group", str(gid),
         ])
+        state["linkIndex"] = tunnel_link_index(request["interfaceName"])
         state["phase"] = "active"
         write_state(state)
     except HelperError as failure:
         try:
-            remove_persistent_tun(request["interfaceName"])
+            remove_owned_native_tun(state)
             remove_state(lease_id)
         except HelperError:
             state["phase"] = "stopping"
@@ -319,6 +342,7 @@ def start_urnetwork_tun(lease_id, uid, gid, request):
         "uid": uid,
         "mode": "urnetwork-tun",
         "phase": "starting",
+        "nativeIdentityRequired": True,
         **({"policyGroupId": request["policyGroupId"]} if "policyGroupId" in request else {}),
         "interfaceName": request["interfaceName"],
         "addresses": request["addresses"],
@@ -330,6 +354,8 @@ def start_urnetwork_tun(lease_id, uid, gid, request):
             "tuntap", "add", "dev", request["interfaceName"], "mode", "tun",
             "user", str(uid), "group", str(gid),
         ])
+        state["linkIndex"] = tunnel_link_index(request["interfaceName"])
+        write_state(state)
         run_ip(["link", "set", "dev", request["interfaceName"], "mtu", str(request["mtu"])])
         for address in request["addresses"]:
             run_ip(["address", "add", address, "dev", request["interfaceName"]])
@@ -338,7 +364,7 @@ def start_urnetwork_tun(lease_id, uid, gid, request):
         write_state(state)
     except HelperError as failure:
         try:
-            remove_persistent_tun(request["interfaceName"])
+            remove_owned_native_tun(state)
             remove_state(lease_id)
         except HelperError:
             state["phase"] = "stopping"

@@ -14,7 +14,8 @@ LEASE_ID = "01234567-89ab-cdef-0123-456789abcdef"
 
 
 class HelperExternalTunStartTest(unittest.TestCase):
-    def run_start(self, mode, lexists, ip_failure=None, cleanup_failure=None, occupied=False):
+    def run_start(self, mode, lexists, ip_failure=None, cleanup_failure=None, occupied=False,
+                  link_exists=False, identity_matches=True):
         function = helper.start_fptn_tun if mode == "fptn" else helper.start_urnetwork_tun
         request = {"interfaceName": "ozero-fptn"} if mode == "fptn" else {
             "interfaceName": "ozero-urnet", "addresses": ["100.64.0.2/32"], "mtu": 1400,
@@ -24,14 +25,43 @@ class HelperExternalTunStartTest(unittest.TestCase):
                 mock.patch.object(helper, "read_state", return_value={"uid": 1000} if occupied else None), \
                 mock.patch.object(helper, "write_state") as write, \
                 mock.patch.object(helper, "run_ip", side_effect=ip_failure), \
-                mock.patch.object(helper, "remove_persistent_tun", side_effect=cleanup_failure), \
+                mock.patch.object(helper, "tunnel_link_index", return_value=42), \
+                mock.patch.object(helper, "tunnel_link_matches", return_value=identity_matches), \
+                mock.patch.object(helper, "legacy_link_exists", return_value=link_exists), \
+                mock.patch.object(helper, "remove_persistent_tun", side_effect=cleanup_failure) as remove_tun, \
                 mock.patch.object(helper, "remove_state") as remove:
             try:
                 function(LEASE_ID, 1000, 1001, request)
                 failure = None
             except helper.HelperError as error:
                 failure = error
+        if link_exists and ip_failure and isinstance(ip_failure, Exception):
+            remove_tun.assert_not_called()
         return failure, write, remove
+
+    def test_native_cleanup_requires_original_link_and_keeps_replacement_untouched(self):
+        for mode, name in (("fptn-tun", "ozero-fptn"), ("urnetwork-tun", "ozero-urnet")):
+            for known, current in ((None, None), (None, 99), (42, None), (42, 99), (42, 42)):
+                state = {"mode": mode, "interfaceName": name, "nativeIdentityRequired": True}
+                if known is not None:
+                    state["linkIndex"] = known
+                with self.subTest(mode=mode, known=known, current=current), \
+                        mock.patch.object(helper, "tunnel_link_matches",
+                                          side_effect=lambda _, index: index == current), \
+                        mock.patch.object(helper, "legacy_link_exists", return_value=current is not None), \
+                        mock.patch.object(helper, "remove_persistent_tun") as remove:
+                    if current is not None and known != current:
+                        with self.assertRaisesRegex(helper.HelperError, "identity changed"):
+                            helper.remove_owned_native_tun(state)
+                    else:
+                        helper.remove_owned_native_tun(state)
+                    if known == current == 42:
+                        remove.assert_called_once_with(name)
+                    else:
+                        remove.assert_not_called()
+            with mock.patch.object(helper, "remove_persistent_tun") as remove:
+                helper.remove_owned_native_tun({"mode": mode, "interfaceName": name})
+            remove.assert_called_once_with(name)
 
     def test_fptn_start_conflicts_success_and_cleanup_retry(self):
         failure, _, _ = self.run_start("fptn", [True])
@@ -48,7 +78,7 @@ class HelperExternalTunStartTest(unittest.TestCase):
 
         failure, write, _ = self.run_start(
             "fptn", [False, False], ip_failure=helper.HelperError("ip failed"),
-            cleanup_failure=helper.HelperError("cleanup failed"),
+            cleanup_failure=helper.HelperError("cleanup failed"), link_exists=True,
         )
         self.assertIn("cleanup must be retried", str(failure))
         self.assertEqual("stopping", write.call_args.args[0]["phase"])
@@ -66,14 +96,14 @@ class HelperExternalTunStartTest(unittest.TestCase):
         self.assertEqual("active", write.call_args.args[0]["phase"])
 
         failure, _, remove = self.run_start(
-            "urnet", [False, False], ip_failure=helper.HelperError("address failed"),
+            "urnet", [False, False], ip_failure=[None, helper.HelperError("address failed")],
         )
         self.assertIn("address failed", str(failure))
         remove.assert_called_once_with(LEASE_ID)
 
         failure, write, _ = self.run_start(
             "urnet", [False, False], ip_failure=helper.HelperError("ip failed"),
-            cleanup_failure=helper.HelperError("cleanup failed"),
+            cleanup_failure=helper.HelperError("cleanup failed"), link_exists=True,
         )
         self.assertIn("cleanup must be retried", str(failure))
         self.assertEqual("stopping", write.call_args.args[0]["phase"])

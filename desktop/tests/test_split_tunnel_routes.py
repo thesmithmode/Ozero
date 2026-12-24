@@ -1290,6 +1290,48 @@ Link 7 (vpn0)
         validate_bridge.assert_called_once_with(request)
         write_state.assert_not_called()
 
+    def test_route_preflight_cannot_adopt_replacement_native_tun_after_handover(self):
+        from copy import deepcopy
+
+        lease = "12345678-1234-4234-8234-123456789abc"
+        parent = "87654321-4321-4321-8321-cba987654321"
+        connection = {"uuid": "00000000-0000-4000-8000-000000000001", "type": "wireguard", "device": "wg0"}
+        for interface_name, find in (("ozero-fptn", "find_active_fptn_tun_lease"),
+                                     ("ozero-urnet", "find_active_urnetwork_tun_lease")):
+            plan = helper.validate_routes_request(dict(self.bridge_route_plan(), interfaceName=interface_name,
+                bridgeRouteTables=[], addresses=[], consentHandover=True))
+            native = {"uuid": parent, "linkIndex": 42, "nativeIdentityRequired": True}
+            observed = 42
+            writes = []
+
+            def preflight(_interface, *, on_handoff, **_kwargs):
+                nonlocal observed
+                on_handoff(connection)
+                observed = 99
+
+            with self.subTest(interface=interface_name), \
+                    mock.patch.object(helper.os.path, "lexists", return_value=False), \
+                    mock.patch.object(helper, "ensure_no_route_lease"), \
+                    mock.patch.object(helper, find, return_value=native), \
+                    mock.patch.object(helper, "ensure_tun_interface"), \
+                    mock.patch.object(helper, "validate_bridge_route_tables_available"), \
+                    mock.patch.object(helper, "validate_route_network_state", side_effect=preflight), \
+                    mock.patch.object(helper, "tunnel_link_index", side_effect=lambda _: observed), \
+                    mock.patch.object(helper, "write_state", side_effect=lambda state, **_: writes.append(deepcopy(state))), \
+                    mock.patch.object(helper, "add_route_operation") as add, \
+                    mock.patch.object(helper, "remove_route_operation") as remove_routes, \
+                    mock.patch.object(helper, "restore_managed_vpns") as restore, \
+                    mock.patch.object(helper, "remove_state") as remove:
+                with self.assertRaisesRegex(helper.HelperError, "identity changed during route preflight"):
+                    helper.start_routes(lease, 1000, plan)
+            add.assert_not_called()
+            remove_routes.assert_not_called()
+            self.assertFalse(any("linkIndex" in state or state["applied"] for state in writes))
+            self.assertEqual("stopping", writes[-1]["phase"])
+            self.assertEqual([connection], writes[-1]["handoffConnections"])
+            restore.assert_called_once_with(writes[-1], preserve_on_conflict=True)
+            remove.assert_called_once_with(lease)
+
     def test_mid_start_routing_failure_rolls_back_bridge_and_tunnel_operations_in_reverse(self):
         request = helper.validate_routes_request(self.bridge_route_plan())
         lease_id = "12345678-1234-4234-8234-123456789abc"

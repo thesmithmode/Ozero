@@ -5,6 +5,12 @@ import unittest
 from unittest import mock
 
 from test_singbox_run_mode import helper, bridge_config, run_request
+from desktop.tests.helper_source_module import load_helper_with_sources
+
+source_helper = load_helper_with_sources(
+    "lease_state.py", "request_validation.py", "singbox_validation.py",
+    module_name="ozero_native_group_source_contract",
+)
 
 GROUP = "09c7ef09-5515-4d22-91cf-5fce81df09b4"
 WARP = "11111111-1111-4111-8111-111111111111"
@@ -31,10 +37,10 @@ class NativePolicyGroupTest(unittest.TestCase):
         self.ur = native(UR, "urnetwork-tun", "ozero-urnet")
         self.states = {WARP: self.warp, FPTN: self.fptn, UR: self.ur}
 
-    def journal(self, states):
+    def journal(self, states, implementation=helper):
         return (
-            mock.patch.object(helper, "lease_files", return_value=list(states)),
-            mock.patch.object(helper, "read_state", side_effect=states.get),
+            mock.patch.object(implementation, "lease_files", return_value=list(states)),
+            mock.patch.object(implementation, "read_state", side_effect=states.get),
         )
 
     def test_only_explicit_same_group_distinct_active_egress_can_be_added(self):
@@ -110,35 +116,36 @@ class NativePolicyGroupTest(unittest.TestCase):
                 helper.find_owned_full_warp_relay(policy, 1000)
 
     def test_group_request_and_journal_preserve_old_shape_and_reject_duplicates(self):
-        request = {
-            "version": helper.PLAN_VERSION, "mode": "singbox-tun", "interfaceName": helper.POLICY_TUN_INTERFACE,
-            "addresses": helper.POLICY_TUN_IPV4_ADDRESSES, "mtu": helper.POLICY_TUN_MTU,
-            "parentLeaseIds": [WARP, FPTN, UR],
-        }
-        self.assertEqual(request, helper.validate_singbox_tun_request(request))
-        for invalid in [
-            dict(request, parentLeaseId=WARP),
-            dict(request, parentLeaseIds=[]),
-            dict(request, parentLeaseIds=[WARP, WARP]),
-            dict(request, parentLeaseIds=[WARP, FPTN, UR, ROUTES]),
-            dict(request, parentLeaseIds=["invalid"]),
-        ]:
-            with self.subTest(invalid=invalid), self.assertRaises(helper.HelperError):
-                helper.validate_singbox_tun_request(invalid)
-        state = {
-            "version": helper.STATE_VERSION, "uuid": TUN, "uid": 1000, "mode": "singbox-tun",
-            "phase": "active", "interfaceName": helper.POLICY_TUN_INTERFACE,
-            "addresses": helper.POLICY_TUN_IPV4_ADDRESSES, "mtu": helper.POLICY_TUN_MTU,
-            "parentUuids": [WARP, FPTN, UR],
-        }
-        self.assertEqual(state, helper.validate_singbox_tun_state(state, TUN))
-        legacy = {key: value for key, value in state.items() if key != "parentUuids"}
-        legacy["parentUuid"] = WARP
-        self.assertEqual(legacy, helper.validate_singbox_tun_state(legacy, TUN))
-        self.assertEqual([WARP], helper.policy_parent_ids(legacy))
-        for parents in [[WARP, WARP], [WARP, TUN], []]:
-            with self.assertRaises(helper.HelperError):
-                helper.validate_singbox_tun_state(dict(state, parentUuids=parents), TUN)
+        for implementation in (helper, source_helper):
+            request = {
+                "version": implementation.PLAN_VERSION, "mode": "singbox-tun", "interfaceName": implementation.POLICY_TUN_INTERFACE,
+                "addresses": implementation.POLICY_TUN_IPV4_ADDRESSES, "mtu": implementation.POLICY_TUN_MTU,
+                "parentLeaseIds": [WARP, FPTN, UR],
+            }
+            self.assertEqual(request, implementation.validate_singbox_tun_request(request))
+            for invalid in [
+                dict(request, parentLeaseId=WARP),
+                dict(request, parentLeaseIds=[]),
+                dict(request, parentLeaseIds=[WARP, WARP]),
+                dict(request, parentLeaseIds=[WARP, FPTN, UR, ROUTES]),
+                dict(request, parentLeaseIds=["invalid"]),
+            ]:
+                with self.subTest(invalid=invalid), self.assertRaises(implementation.HelperError):
+                    implementation.validate_singbox_tun_request(invalid)
+            state = {
+                "version": implementation.STATE_VERSION, "uuid": TUN, "uid": 1000, "mode": "singbox-tun",
+                "phase": "active", "interfaceName": implementation.POLICY_TUN_INTERFACE,
+                "addresses": implementation.POLICY_TUN_IPV4_ADDRESSES, "mtu": implementation.POLICY_TUN_MTU,
+                "parentUuids": [WARP, FPTN, UR],
+            }
+            self.assertEqual(state, implementation.validate_singbox_tun_state(state, TUN))
+            legacy = {key: value for key, value in state.items() if key != "parentUuids"}
+            legacy["parentUuid"] = WARP
+            self.assertEqual(legacy, implementation.validate_singbox_tun_state(legacy, TUN))
+            self.assertEqual([WARP], implementation.policy_parent_ids(legacy))
+            for parents in [[WARP, WARP], [WARP, TUN], []]:
+                with self.assertRaises(implementation.HelperError):
+                    implementation.validate_singbox_tun_state(dict(state, parentUuids=parents), TUN)
 
     def test_grouped_routes_require_complete_policy_table_reservation(self):
         for state in self.states.values():
@@ -161,51 +168,111 @@ class NativePolicyGroupTest(unittest.TestCase):
                 helper.stop_lease(parent_id, 1000)
 
     def test_only_reserved_contiguous_unique_bridge_interfaces_and_tables_pass(self):
-        config = bridge_config()
-        base = config["outbounds"][0]
-        config["outbounds"].insert(1, dict(base, tag="fptn", interface="ozero-fptn",
-                                           iproute2_table_index=20301, iproute2_rule_index=18002))
-        config["outbounds"].insert(2, dict(base, tag="urnet", interface="ozero-urnet",
-                                           iproute2_table_index=20302, iproute2_rule_index=18004))
-        validated = helper.validate_singbox_run_request(run_request(config))
-        self.assertEqual([base["interface"], "ozero-fptn", "ozero-urnet"], validated["bridgeInterface"])
-        for key, invalid in [
-            ("iproute2_table_index", 20300), ("iproute2_table_index", 20302),
-            ("iproute2_rule_index", 18000), ("interface", base["interface"]),
-        ]:
-            altered = copy.deepcopy(config)
-            altered["outbounds"][1][key] = invalid
-            with self.subTest(key=key, invalid=invalid), self.assertRaises(helper.HelperError):
-                helper.validate_singbox_run_request(run_request(altered))
+        for implementation in (helper, source_helper):
+            config = bridge_config()
+            base = config["outbounds"][0]
+            config["outbounds"].insert(1, dict(base, tag="fptn", interface="ozero-fptn",
+                                               iproute2_table_index=20301, iproute2_rule_index=18002))
+            config["outbounds"].insert(2, dict(base, tag="urnet", interface="ozero-urnet",
+                                               iproute2_table_index=20302, iproute2_rule_index=18004))
+            validated = implementation.validate_singbox_run_request(run_request(config))
+            self.assertEqual([base["interface"], "ozero-fptn", "ozero-urnet"], validated["bridgeInterface"])
+            for key, invalid in [
+                ("iproute2_table_index", 20300), ("iproute2_table_index", 20302),
+                ("iproute2_rule_index", 18000), ("interface", base["interface"]),
+            ]:
+                altered = copy.deepcopy(config)
+                altered["outbounds"][1][key] = invalid
+                with self.subTest(key=key, invalid=invalid), self.assertRaises(implementation.HelperError):
+                    implementation.validate_singbox_run_request(run_request(altered))
 
     def test_grouped_run_needs_all_active_named_interfaces_and_reserved_route_lease(self):
-        tun = {"mode": "singbox-tun", "uid": 1000, "uuid": TUN, "phase": "active",
-               "parentUuids": [WARP, FPTN, UR]}
-        routes = {"mode": "routes", "uid": 1000, "uuid": ROUTES, "phase": "active", "tunnelUuid": TUN,
-                  "plan": {"bridgeRouteTables": [20300, 20301, 20302]}}
-        states = {**self.states, TUN: tun, ROUTES: routes}
-        interfaces = [self.warp["interfaceName"], self.fptn["interfaceName"], self.ur["interfaceName"]]
-        read_files, read_state = self.journal(states)
-        with read_files, read_state, mock.patch.object(helper, "find_active_singbox_tun_lease", return_value=tun), \
-                mock.patch.object(helper, "active_interface", return_value=True) as active:
-            self.assertIs(tun, helper.validate_singbox_run_leases(1000, interfaces))
-            active.side_effect = lambda name: name != self.fptn["interfaceName"]
-            with self.assertRaisesRegex(helper.HelperError, "no longer"):
-                helper.validate_singbox_run_leases(1000, interfaces)
-            active.side_effect = None
-            for invalid in [interfaces[:2], interfaces[:2] + [interfaces[0]], None, "ozero-fptn"]:
-                with self.assertRaises(helper.HelperError):
-                    helper.validate_singbox_run_leases(1000, invalid)
-        for changed in [
-            {**states, ROUTES: dict(routes, phase="starting")},
-            {**states, ROUTES: dict(routes, plan={"bridgeRouteTables": [20300]})},
-            {**states, UR: dict(self.ur, phase="stopping")},
-        ]:
-            read_files, read_state = self.journal(changed)
-            with read_files, read_state, mock.patch.object(helper, "find_active_singbox_tun_lease", return_value=tun), \
-                    mock.patch.object(helper, "active_interface", return_value=True):
-                with self.assertRaises(helper.HelperError):
-                    helper.validate_singbox_run_leases(1000, interfaces)
+        for implementation in (helper, source_helper):
+            tun = {"mode": "singbox-tun", "uid": 1000, "uuid": TUN, "phase": "active",
+                   "parentUuids": [WARP, FPTN, UR]}
+            routes = {"mode": "routes", "uid": 1000, "uuid": ROUTES, "phase": "active", "tunnelUuid": TUN,
+                      "plan": {"bridgeRouteTables": [20300, 20301, 20302]}}
+            states = {**self.states, TUN: tun, ROUTES: routes}
+            interfaces = [self.warp["interfaceName"], self.fptn["interfaceName"], self.ur["interfaceName"]]
+            read_files, read_state = self.journal(states, implementation=implementation)
+            with read_files, read_state, mock.patch.object(implementation, "find_active_singbox_tun_lease", return_value=tun), \
+                    mock.patch.object(implementation, "active_interface", return_value=True) as active:
+                self.assertIs(tun, implementation.validate_singbox_run_leases(1000, interfaces))
+                active.side_effect = lambda name: name != self.fptn["interfaceName"]
+                with self.assertRaisesRegex(implementation.HelperError, "no longer"):
+                    implementation.validate_singbox_run_leases(1000, interfaces)
+                active.side_effect = None
+                for invalid in [interfaces[:2], interfaces[:2] + [interfaces[0]], None, "ozero-fptn"]:
+                    with self.assertRaises(implementation.HelperError):
+                        implementation.validate_singbox_run_leases(1000, invalid)
+            for changed in [
+                {**states, ROUTES: dict(routes, phase="starting")},
+                {**states, ROUTES: dict(routes, plan={"bridgeRouteTables": [20300]})},
+                {**states, UR: dict(self.ur, phase="stopping")},
+            ]:
+                read_files, read_state = self.journal(changed, implementation=implementation)
+                with read_files, read_state, mock.patch.object(implementation, "find_active_singbox_tun_lease", return_value=tun), \
+                        mock.patch.object(implementation, "active_interface", return_value=True):
+                    with self.assertRaises(implementation.HelperError):
+                        implementation.validate_singbox_run_leases(1000, interfaces)
+
+    def test_grouped_start_and_recovery_verify_owned_parent_identities_and_addresses(self):
+        for implementation in (helper, source_helper):
+            tun = {"mode": "singbox-tun", "uid": 1000, "uuid": TUN, "phase": "active",
+                   "parentUuids": [WARP, FPTN, UR], "addresses": implementation.POLICY_TUN_ADDRESSES}
+            routes = {"mode": "routes", "uid": 1000, "uuid": ROUTES, "phase": "active", "tunnelUuid": TUN,
+                      "plan": {"bridgeRouteTables": [20300, 20301, 20302]}}
+            native_states = {
+                WARP: dict(self.warp, linkIndex=40),
+                FPTN: dict(self.fptn, linkIndex=41, nativeIdentityRequired=True),
+                UR: dict(self.ur, linkIndex=42, nativeIdentityRequired=True),
+            }
+            states = {**native_states, TUN: tun, ROUTES: routes}
+            interfaces = [native_states[key]["interfaceName"] for key in (WARP, FPTN, UR)]
+            kernel = dict(zip(interfaces, (40, 41, 42)))
+            read_files, read_state = self.journal(states, implementation=implementation)
+            with read_files, read_state, \
+                    mock.patch.object(implementation, "find_active_singbox_tun_lease", return_value=tun), \
+                    mock.patch.object(implementation, "active_interface", return_value=True), \
+                    mock.patch.object(implementation, "ensure_singbox_tun_interface") as ensure, \
+                    mock.patch.object(implementation, "tunnel_link_matches",
+                                      side_effect=lambda name, index: kernel.get(name) == index):
+                with self.assertRaisesRegex(implementation.HelperError, "addresses do not match"):
+                    implementation.validate_singbox_run_leases(1000, interfaces, implementation.POLICY_TUN_IPV4_ADDRESSES)
+                ensure.assert_not_called()
+                self.assertIs(tun, implementation.validate_singbox_run_leases(1000, interfaces, tun["addresses"]))
+                ensure.assert_called_once_with(tun, tun)
+                ensure.reset_mock()
+                self.assertIs(tun, implementation.validate_singbox_run_leases(
+                    1000, interfaces, tun["addresses"], allow_missing_addresses=True))
+                ensure.assert_called_once_with(tun, tun, allow_missing_addresses=True)
+                for name in interfaces:
+                    original = kernel[name]
+                    kernel[name] = 99
+                    with self.assertRaisesRegex(implementation.HelperError, "no longer"):
+                        implementation.validate_singbox_run_leases(1000, interfaces, tun["addresses"])
+                    kernel[name] = original
+            for altered in (
+                {key: value for key, value in states.items() if key != UR},
+                {**states, FPTN: dict(native_states[FPTN], uid=1001)},
+                {**states, FPTN: dict(native_states[FPTN], policyGroupId=UR)},
+                {**states, WARP: dict(native_states[WARP], plan={"egressOnly": False})},
+                {**states, FPTN: dict(native_states[FPTN], interfaceName="ozero-other")},
+                {**states, "second-route": dict(routes, uuid="second-route")},
+            ):
+                read_files, read_state = self.journal(altered, implementation=implementation)
+                with read_files, read_state, \
+                        mock.patch.object(implementation, "find_active_singbox_tun_lease", return_value=tun), \
+                        mock.patch.object(implementation, "active_interface", return_value=True), \
+                        mock.patch.object(implementation, "tunnel_link_matches",
+                                          side_effect=lambda name, index: kernel.get(name) == index), \
+                        self.assertRaises(implementation.HelperError):
+                    implementation.validate_singbox_run_leases(1000, interfaces)
+            legacy = dict(tun, parentUuid=WARP)
+            legacy.pop("parentUuids")
+            with mock.patch.object(implementation, "find_active_singbox_tun_lease", return_value=legacy), \
+                    self.assertRaisesRegex(implementation.HelperError, "grouped policy lease"):
+                implementation.validate_singbox_run_leases(1000, interfaces)
 
     def test_cleanup_is_scoped_to_the_reserved_second_and_third_route_tables(self):
         for table in (20301, 20302):

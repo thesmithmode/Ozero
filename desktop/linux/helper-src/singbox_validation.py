@@ -573,9 +573,7 @@ def validate_singbox_run_leases(uid, bridge_interface, expected_addresses=None, 
         ):
             raise HelperError("The sing-box Bridge interfaces must match the entire active egress group")
         if any(
-            not active_interface(state["interfaceName"])
-            or state.get("linkIndex") is not None
-            and not tunnel_link_matches(state["interfaceName"], state["linkIndex"])
+            not active_interface(state["interfaceName"]) or not native_parent_identity_current(state)
             for state in states
         ):
             raise HelperError("A grouped Bridge interface is no longer the active leased egress")
@@ -601,6 +599,7 @@ def validate_singbox_run_leases(uid, bridge_interface, expected_addresses=None, 
             and state["mode"] in SINGBOX_BRIDGE_ENGINE_MODES
             and state["phase"] == "active"
             and state.get("interfaceName") == bridge_interface
+            and native_parent_identity_current(state)
         ):
             return policy_tun_state
     raise HelperError("The sing-box Bridge interface is not an active Ozero engine lease of this user")

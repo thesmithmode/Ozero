@@ -295,7 +295,10 @@ def stop_lease(lease_id, uid, started_process=None, started_mode=None, start_tic
             retire_classifier_auxiliary_routes(state)
         state["phase"] = "stopping"
         write_state(state)
-        remove_persistent_tun(state["interfaceName"])
+        if state["mode"] == "singbox-tun":
+            remove_persistent_tun(state["interfaceName"])
+        else:
+            remove_owned_native_tun(state)
         remove_state(lease_id)
         return
     if state["mode"] == "byedpi":

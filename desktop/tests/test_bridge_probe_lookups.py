@@ -268,13 +268,56 @@ class BridgeProbeLookupTest(unittest.TestCase):
             with self.subTest(records=records), self.assertRaises(helper.HelperError):
                 helper.validate_route_state(dict(state, bridgeProbeLookups=records), ROUTE)
 
+    def test_probe_never_installs_unowned_or_unready_parent_and_holds_journal_on_replacement(self):
+        policy = {"uid": 1000, "addresses": ["10.89.0.1/30", "fd89::1/126"],
+                  "parentUuids": [PARENT, OTHER]}
+        ur = {"uuid": PARENT, "uid": 1000, "phase": "active", "mode": "urnetwork-tun",
+              "interfaceName": "ozero-urnet", "linkIndex": 44, "addresses": ["100.64.0.2/32"]}
+        fptn = {"uuid": OTHER, "uid": 1000, "phase": "active", "mode": "fptn-tun",
+                "interfaceName": "ozero-fptn", "linkIndex": 43}
+        states = {PARENT: ur, OTHER: fptn}
+        addresses = {"ozero-urnet": set(), "ozero-fptn": set()}
+        request = ["ozero-urnet", "ozero-fptn"]
+        with mock.patch.object(helper, "read_state", side_effect=states.get), \
+                mock.patch.object(helper, "active_interface", return_value=True), \
+                mock.patch.object(helper, "tunnel_link_index",
+                                  side_effect={"ozero-urnet": 44, "ozero-fptn": 43}.get), \
+                mock.patch.object(helper, "bridge_ipv6_link_addresses", side_effect=lambda name, _: addresses[name]):
+            self.assertEqual([], helper.bridge_probe_descriptors(policy, request))
+            ur["addresses"].append("fd64::2/128")
+            with self.assertRaisesRegex(helper.HelperError, "IPv6 address"):
+                helper.bridge_probe_descriptors(policy, request)
+            addresses["ozero-urnet"] = {ipaddress.ip_interface("fd64::2/128")}
+            self.assertEqual([record(0, "ozero-urnet", 44)], helper.bridge_probe_descriptors(policy, request))
+            ur["uid"] = 1001
+            with self.assertRaisesRegex(helper.HelperError, "not active"):
+                helper.bridge_probe_descriptors(policy, request)
+            ur["uid"] = 1000
+            with self.assertRaisesRegex(helper.HelperError, "ambiguous"):
+                helper.bridge_probe_descriptors(policy, ["ozero-unowned"])
+            del states[OTHER]
+            with self.assertRaisesRegex(helper.HelperError, "unavailable"):
+                helper.bridge_probe_descriptors(policy, request)
+
+        kernel = FakeKernel()
+        state = route_state()
+        with kernel.patches(), mock.patch.object(helper, "tunnel_link_matches", side_effect=[True, False]):
+            with self.assertRaisesRegex(helper.HelperError, "changed during setup"):
+                helper.prepare_bridge_probe_lookups(state, {}, INTERFACE)
+        self.assertEqual(1, state["bridgeProbeLookups"][0]["applied"])
+        self.assertEqual([helper.bridge_probe_route_command(record(), "guard", "add")], kernel.commands)
+        self.assertEqual(state, kernel.journal)
+        with kernel.patches():
+            helper.cleanup_bridge_probe_lookups(state)
+        self.assertFalse(any(kernel.routes.values()))
+
     def test_descriptors_require_the_original_full_family_and_a_ready_owned_ipv6_address(self):
         policy = {"uid": 1000, "addresses": ["10.89.0.1/30", "fd89::1/126"], "parentUuids": [PARENT, OTHER]}
         warp = {"uuid": PARENT, "uid": 1000, "phase": "active", "mode": "warp", "interfaceName": INTERFACE,
                 "linkIndex": 42, "egressFamilies": [4, 6], "plan": {"egressOnly": True,
                                                                  "addresses": ["10.64.0.2/32", "fd64::2/128"]}}
         fptn = {"uuid": OTHER, "uid": 1000, "phase": "active", "mode": "fptn-tun",
-                "interfaceName": "ozero-fptn"}
+                "interfaceName": "ozero-fptn", "linkIndex": 43}
         addresses = {INTERFACE: {ipaddress.ip_interface("fd64::2/128")},
                      "ozero-fptn": {ipaddress.ip_interface("fd77::2/126")}}
         with mock.patch.object(helper, "read_state", side_effect={PARENT: warp, OTHER: fptn}.get), \
@@ -284,6 +327,11 @@ class BridgeProbeLookupTest(unittest.TestCase):
             requested = [INTERFACE, "ozero-fptn"]
             self.assertEqual([record(), record(1, "ozero-fptn", 43, OTHER)],
                              helper.bridge_probe_descriptors(policy, requested))
+            for index in (None, 999):
+                fptn["linkIndex"] = index
+                with self.assertRaisesRegex(helper.HelperError, "original.*identity|identity.*changed"):
+                    helper.bridge_probe_descriptors(policy, requested)
+            fptn["linkIndex"] = 43
             warp["egressFamilies"] = [4]
             self.assertEqual([record(1, "ozero-fptn", 43, OTHER)],
                              helper.bridge_probe_descriptors(policy, requested))

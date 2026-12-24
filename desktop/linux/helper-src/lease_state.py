@@ -294,9 +294,26 @@ def validate_handoff_connections(value):
     return connections
 
 
+def validate_native_tun_identity(value):
+    required = value.get("nativeIdentityRequired", False)
+    if "nativeIdentityRequired" in value and required is not True:
+        raise HelperError("The native TUN identity journal is invalid")
+    index = value.get("linkIndex")
+    if "linkIndex" in value and (type(index) is not int or not 0 < index <= 2147483647):
+        raise HelperError("The native TUN link identity is invalid")
+    if required and value["phase"] == "active" and index is None:
+        raise HelperError("The active native TUN link identity is missing")
+    return {
+        **({"nativeIdentityRequired": True} if required else {}),
+        **({"linkIndex": index} if index is not None else {}),
+    }
+
+
 def validate_fptn_tun_state(value, lease_id):
     fields = {"version", "uuid", "uid", "mode", "phase", "interfaceName"}
-    if not isinstance(value, dict) or set(value) not in (fields, fields | {'policyGroupId'}):
+    if not isinstance(value, dict) or set(value) - {"nativeIdentityRequired", "linkIndex"} not in (
+        fields, fields | {"policyGroupId"}
+    ):
         raise HelperError("The FPTN TUN lease state is invalid")
     if (
         type(value["version"]) is not int
@@ -317,12 +334,15 @@ def validate_fptn_tun_state(value, lease_id):
         "phase": value["phase"],
         "interfaceName": "ozero-fptn",
         **({"policyGroupId": validate_uuid(value["policyGroupId"])} if "policyGroupId" in value else {}),
+        **validate_native_tun_identity(value),
     }
 
 
 def validate_urnetwork_tun_state(value, lease_id):
     fields = {"version", "uuid", "uid", "mode", "phase", "interfaceName", "addresses", "mtu"}
-    if not isinstance(value, dict) or set(value) not in (fields, fields | {'policyGroupId'}):
+    if not isinstance(value, dict) or set(value) - {"nativeIdentityRequired", "linkIndex"} not in (
+        fields, fields | {"policyGroupId"}
+    ):
         raise HelperError("The URnetwork TUN lease state is invalid")
     request = validate_urnetwork_tun_request({
         "version": PLAN_VERSION,
@@ -351,6 +371,7 @@ def validate_urnetwork_tun_state(value, lease_id):
         "addresses": request["addresses"],
         "mtu": request["mtu"],
         **({"policyGroupId": validate_uuid(value["policyGroupId"])} if "policyGroupId" in value else {}),
+        **validate_native_tun_identity(value),
     }
 
 

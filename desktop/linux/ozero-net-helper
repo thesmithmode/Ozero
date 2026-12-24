@@ -2254,9 +2254,26 @@ def validate_handoff_connections(value):
     return connections
 
 
+def validate_native_tun_identity(value):
+    required = value.get("nativeIdentityRequired", False)
+    if "nativeIdentityRequired" in value and required is not True:
+        raise HelperError("The native TUN identity journal is invalid")
+    index = value.get("linkIndex")
+    if "linkIndex" in value and (type(index) is not int or not 0 < index <= 2147483647):
+        raise HelperError("The native TUN link identity is invalid")
+    if required and value["phase"] == "active" and index is None:
+        raise HelperError("The active native TUN link identity is missing")
+    return {
+        **({"nativeIdentityRequired": True} if required else {}),
+        **({"linkIndex": index} if index is not None else {}),
+    }
+
+
 def validate_fptn_tun_state(value, lease_id):
     fields = {"version", "uuid", "uid", "mode", "phase", "interfaceName"}
-    if not isinstance(value, dict) or set(value) not in (fields, fields | {'policyGroupId'}):
+    if not isinstance(value, dict) or set(value) - {"nativeIdentityRequired", "linkIndex"} not in (
+        fields, fields | {"policyGroupId"}
+    ):
         raise HelperError("The FPTN TUN lease state is invalid")
     if (
         type(value["version"]) is not int
@@ -2277,12 +2294,15 @@ def validate_fptn_tun_state(value, lease_id):
         "phase": value["phase"],
         "interfaceName": "ozero-fptn",
         **({"policyGroupId": validate_uuid(value["policyGroupId"])} if "policyGroupId" in value else {}),
+        **validate_native_tun_identity(value),
     }
 
 
 def validate_urnetwork_tun_state(value, lease_id):
     fields = {"version", "uuid", "uid", "mode", "phase", "interfaceName", "addresses", "mtu"}
-    if not isinstance(value, dict) or set(value) not in (fields, fields | {'policyGroupId'}):
+    if not isinstance(value, dict) or set(value) - {"nativeIdentityRequired", "linkIndex"} not in (
+        fields, fields | {"policyGroupId"}
+    ):
         raise HelperError("The URnetwork TUN lease state is invalid")
     request = validate_urnetwork_tun_request({
         "version": PLAN_VERSION,
@@ -2311,6 +2331,7 @@ def validate_urnetwork_tun_state(value, lease_id):
         "addresses": request["addresses"],
         "mtu": request["mtu"],
         **({"policyGroupId": validate_uuid(value["policyGroupId"])} if "policyGroupId" in value else {}),
+        **validate_native_tun_identity(value),
     }
 
 
@@ -2724,7 +2745,7 @@ def find_active_fptn_tun_lease(uid, interface_name):
             and state["interfaceName"] == interface_name
         ):
             matches.append(state)
-    if len(matches) != 1:
+    if len(matches) != 1 or not native_parent_identity_current(matches[0]):
         raise HelperError("A provisioned Ozero FPTN TUN device is required before routes can be installed")
     return matches[0]
 
@@ -2741,7 +2762,7 @@ def find_active_urnetwork_tun_lease(uid, interface_name):
             and state["interfaceName"] == interface_name
         ):
             matches.append(state)
-    if len(matches) != 1:
+    if len(matches) != 1 or not native_parent_identity_current(matches[0]):
         raise HelperError("An active Ozero URnetwork TUN lease is required before routes can be installed")
     return matches[0]
 
@@ -2976,7 +2997,7 @@ def validate_native_policy_group_start(uid, mode, group_id):
         if (
             group_id is None or state.get("policyGroupId") != group_id
             or state["uid"] != uid or state["phase"] != "active"
-            or state["mode"] == mode or not native_policy_egress(state)
+            or state["mode"] == mode or not native_policy_egress(state) or not native_parent_identity_current(state)
         ):
             raise HelperError("Another Ozero tunnel session is already active")
 
@@ -3032,7 +3053,7 @@ def validate_singbox_parent_group(parent_ids, uid, byedpi_id=None):
         or not parents or not parents[0].get("policyGroupId")
         or any(
             state["uid"] != uid or state["phase"] != "active" or not native_policy_egress(state)
-            or state.get("policyGroupId") != parents[0]["policyGroupId"]
+            or not native_parent_identity_current(state) or state.get("policyGroupId") != parents[0]["policyGroupId"]
             for state in parents
         )
     ):
@@ -3064,7 +3085,7 @@ def validate_singbox_parent_lease(parent_lease_id, uid, byedpi_id=None):
         permitted = True
     else:
         permitted = False
-    if not permitted:
+    if not permitted or not native_parent_identity_current(parent):
         raise HelperError("The policy TUN target must be an active egress-only WARP, FPTN, or URnetwork lease")
     for state in states:
         if state["uuid"] == parent_lease_id:
@@ -5285,6 +5306,8 @@ def bridge_probe_descriptors(policy_state, bridge_interface):
             raise HelperError("The original native Bridge IPv6 address is not ready")
         if not ready:
             continue
+        if parent.get("linkIndex") != link_index:
+            raise HelperError("The original native Bridge probe link identity is unavailable; reconnect its target")
         result.append({"slot": slot, "parentUuid": parent["uuid"], "interfaceName": interface_name,
                        "linkIndex": link_index, "applied": 0})
     return result
@@ -6254,7 +6277,10 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
     if not state_created:
         write_state(state, create=True)
     try:
-        state["linkIndex"] = tunnel_link_index(plan["interfaceName"])
+        link_index = tunnel_link_index(plan["interfaceName"])
+        if tunnel_state.get("linkIndex") is not None and tunnel_state["linkIndex"] != link_index:
+            raise HelperError("The original tunnel link identity changed during route preflight")
+        state["linkIndex"] = link_index
         write_state(state)
         for operation in planned_route_operations(plan, guard_bridge_returns):
             check_cancelled()
@@ -6282,6 +6308,24 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
         raise failure
 
 
+def native_parent_identity_current(state):
+    index = state.get("linkIndex")
+    if index is not None:
+        return tunnel_link_matches(state["interfaceName"], index)
+    # Historical journals remain readable, but new active leases must have
+    # their originally created interface identity.
+    return state.get("nativeIdentityRequired") is not True
+
+
+def remove_owned_native_tun(state):
+    interface_name = state["interfaceName"]
+    if not native_parent_identity_current(state):
+        if legacy_link_exists(interface_name):
+            raise HelperError("The original native TUN link identity changed; cleanup must be retried")
+        return
+    remove_persistent_tun(interface_name)
+
+
 def start_fptn_tun(lease_id, uid, gid, request):
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("An FPTN TUN lease with this ID already exists")
@@ -6294,6 +6338,7 @@ def start_fptn_tun(lease_id, uid, gid, request):
         "uid": uid,
         "mode": "fptn-tun",
         "phase": "starting",
+        "nativeIdentityRequired": True,
         **({"policyGroupId": request["policyGroupId"]} if "policyGroupId" in request else {}),
         "interfaceName": request["interfaceName"],
     }
@@ -6303,11 +6348,12 @@ def start_fptn_tun(lease_id, uid, gid, request):
             "tuntap", "add", "dev", request["interfaceName"], "mode", "tun",
             "user", str(uid), "group", str(gid),
         ])
+        state["linkIndex"] = tunnel_link_index(request["interfaceName"])
         state["phase"] = "active"
         write_state(state)
     except HelperError as failure:
         try:
-            remove_persistent_tun(request["interfaceName"])
+            remove_owned_native_tun(state)
             remove_state(lease_id)
         except HelperError:
             state["phase"] = "stopping"
@@ -6328,6 +6374,7 @@ def start_urnetwork_tun(lease_id, uid, gid, request):
         "uid": uid,
         "mode": "urnetwork-tun",
         "phase": "starting",
+        "nativeIdentityRequired": True,
         **({"policyGroupId": request["policyGroupId"]} if "policyGroupId" in request else {}),
         "interfaceName": request["interfaceName"],
         "addresses": request["addresses"],
@@ -6339,6 +6386,8 @@ def start_urnetwork_tun(lease_id, uid, gid, request):
             "tuntap", "add", "dev", request["interfaceName"], "mode", "tun",
             "user", str(uid), "group", str(gid),
         ])
+        state["linkIndex"] = tunnel_link_index(request["interfaceName"])
+        write_state(state)
         run_ip(["link", "set", "dev", request["interfaceName"], "mtu", str(request["mtu"])])
         for address in request["addresses"]:
             run_ip(["address", "add", address, "dev", request["interfaceName"]])
@@ -6347,7 +6396,7 @@ def start_urnetwork_tun(lease_id, uid, gid, request):
         write_state(state)
     except HelperError as failure:
         try:
-            remove_persistent_tun(request["interfaceName"])
+            remove_owned_native_tun(state)
             remove_state(lease_id)
         except HelperError:
             state["phase"] = "stopping"
@@ -8013,7 +8062,10 @@ def stop_lease(lease_id, uid, started_process=None, started_mode=None, start_tic
             retire_classifier_auxiliary_routes(state)
         state["phase"] = "stopping"
         write_state(state)
-        remove_persistent_tun(state["interfaceName"])
+        if state["mode"] == "singbox-tun":
+            remove_persistent_tun(state["interfaceName"])
+        else:
+            remove_owned_native_tun(state)
         remove_state(lease_id)
         return
     if state["mode"] == "byedpi":
@@ -9483,9 +9535,7 @@ def validate_singbox_run_leases(uid, bridge_interface, expected_addresses=None, 
         ):
             raise HelperError("The sing-box Bridge interfaces must match the entire active egress group")
         if any(
-            not active_interface(state["interfaceName"])
-            or state.get("linkIndex") is not None
-            and not tunnel_link_matches(state["interfaceName"], state["linkIndex"])
+            not active_interface(state["interfaceName"]) or not native_parent_identity_current(state)
             for state in states
         ):
             raise HelperError("A grouped Bridge interface is no longer the active leased egress")
@@ -9511,6 +9561,7 @@ def validate_singbox_run_leases(uid, bridge_interface, expected_addresses=None, 
             and state["mode"] in SINGBOX_BRIDGE_ENGINE_MODES
             and state["phase"] == "active"
             and state.get("interfaceName") == bridge_interface
+            and native_parent_identity_current(state)
         ):
             return policy_tun_state
     raise HelperError("The sing-box Bridge interface is not an active Ozero engine lease of this user")
