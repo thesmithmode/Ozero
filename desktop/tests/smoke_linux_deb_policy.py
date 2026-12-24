@@ -516,7 +516,11 @@ def exercise(uid, launcher, groups=False, gfvpn=False):
                            "OZERO_SINGBOX_AUTOMATIC_EGRESS_OK", "OZERO_POLICY_PROCESS_ENGINE_PRECEDENCE_OK"):
                 require(marker in result.stdout.splitlines(), "Missing gfVPN policy marker: " + marker)
         else:
-            for marker in ("OZERO_POLICY_DNS_UDP_AND_SYSTEM_OK", "OZERO_POLICY_UPSTREAM_LOSS_CONFIRMED"):
+            for marker in (
+                "OZERO_INSTALLED_URNETWORK_TUN_FAILED_PREPARATION_CLEANUP_OK",
+                "OZERO_INSTALLED_URNETWORK_TUN_PREPARATION_RECONNECT_OK",
+                "OZERO_POLICY_DNS_UDP_AND_SYSTEM_OK", "OZERO_POLICY_UPSTREAM_LOSS_CONFIRMED",
+            ):
                 require(marker in result.stdout.splitlines(), "Missing policy assertion marker: " + marker)
         require(upstream.wait(timeout=5) == 0, "The policy peer did not serve all markers")
         if groups:

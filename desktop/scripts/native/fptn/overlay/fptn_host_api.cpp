@@ -18,6 +18,10 @@
 
 #include "common/network/ip_address.h"
 #include "common/network/net_interface.h"
+
+#if defined(OZERO_FPTN_REQUIRE_OWNED_TUN) && !defined(OZERO_FPTN_OWNED_TUN_DEVICE)
+#error "The Linux desktop host must use the Ozero owned TUN device"
+#endif
 #include "fptn-protocol-lib/https/connection_config.h"
 #include "http/client.h"
 #include "vpn/vpn_manager.h"

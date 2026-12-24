@@ -30,14 +30,30 @@ class GfVpnV2Runtime internal constructor(
     private val architecture: String = System.getProperty("os.arch").orEmpty(),
     private val maxRuntimeBytes: Long = MAX_RUNTIME_BYTES,
 ) {
-    val supported: Boolean
-        get() = osName.lowercase(Locale.ROOT).startsWith("linux") &&
-            architecture.lowercase(Locale.ROOT) in X64_ARCHITECTURES
+    private val platformSupported = osName.lowercase(Locale.ROOT).startsWith("linux") &&
+        architecture.lowercase(Locale.ROOT) in X64_ARCHITECTURES
+
+    private val availableKinds: Set<GfVpnRuntimeKind> by lazy {
+        if (!platformSupported) emptySet() else GfVpnRuntimeKind.entries.filterTo(mutableSetOf(), ::readRuntimePresence)
+    }
+
+    /** At least one usable packaged transport, not only a matching OS and architecture. */
+    val supported: Boolean get() = availableKinds.isNotEmpty()
+
+    internal fun unavailableReason(): String = if (platformSupported) MISSING_RUNTIME_MESSAGE else UNSUPPORTED_MESSAGE
 
     /** Checks packaged resources without extracting files or starting processes. */
-    internal fun hasRuntime(kind: GfVpnRuntimeKind): Boolean {
+    internal fun hasRuntime(kind: GfVpnRuntimeKind): Boolean = kind in availableKinds
+
+    private fun readRuntimePresence(kind: GfVpnRuntimeKind): Boolean {
         val resource = RESOURCES.getValue(kind).first
-        return resourceOpener(resource)?.use { it.read() != -1 } ?: false
+        return try {
+            resourceOpener(resource)?.use { it.read() != -1 } == true
+        } catch (_: IOException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
     }
 
     fun createEngine(
@@ -46,7 +62,8 @@ class GfVpnV2Runtime internal constructor(
         processStarter: (ProcessBuilder) -> Process = ::startParentBound,
         trafficProbe: (Int, SocksCredentials) -> Boolean = GfVpnTrafficProbe::verify,
     ): StagedGfVpnV2Engine {
-        if (!supported) throw UnsupportedOperationException(UNSUPPORTED_MESSAGE)
+        if (!platformSupported) throw UnsupportedOperationException(UNSUPPORTED_MESSAGE)
+        check(supported) { MISSING_RUNTIME_MESSAGE }
         val workspace = createWorkspace()
         val staged = mutableMapOf<GfVpnRuntimeKind, Path?>()
         val binaries: (GfVpnRuntimeKind) -> Path? = { kind ->
@@ -85,6 +102,7 @@ class GfVpnV2Runtime internal constructor(
     companion object {
         const val MAX_RUNTIME_BYTES: Long = 256L * 1024 * 1024
         const val UNSUPPORTED_MESSAGE: String = "gfVPN v2 на ПК пока доступен только в Linux x64 (.deb)"
+        const val MISSING_RUNTIME_MESSAGE: String = "Runtime gfVPN отсутствует в пакете или недоступен."
         private val X64_ARCHITECTURES = setOf("amd64", "x86_64", "x64")
         private val RESOURCES = mapOf(
             GfVpnRuntimeKind.XRAY to ("/native/gfvpn/linux-x86_64/xray" to "xray"),

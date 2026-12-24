@@ -255,6 +255,22 @@ def exercise(uid, helper):
             assert_clean(client, lease, helper, baseline, shim, dns_state)
             print("WARP wrong-key timeout and rollback passed", flush=True)
 
+            # Before any correct peer or application traffic exists, verify the full-tunnel
+            # path can prime an idle peer without changing the user's saved zero interval.
+            idle = request(helper, private, peer_public)
+            idle["profile"] = idle["profile"].replace("PersistentKeepalive = 1\n", "PersistentKeepalive = 0\n")
+            idle_lease = str(uuid.uuid4())
+            require_ready(broker.request("start", idle_lease, idle, timeout=100))
+            require(handshake(client, helper.AWG_PATH, CLIENT, peer_public) > 0,
+                    "Idle full-tunnel peer had no handshake")
+            require(handshake(peer, helper.AWG_PATH, PEER, public) > 0, "No full-tunnel peer handshake")
+            keepalive = command(*netns(client), helper.AWG_PATH, "show", CLIENT, "persistent-keepalive").split()
+            require(len(keepalive) == 2 and keepalive[0] == peer_public and keepalive[1] in {"off", "0"},
+                    "Full-tunnel startup changed the saved zero keepalive interval")
+            deb.stop_lease_twice(broker, idle_lease)
+            assert_clean(client, idle_lease, helper, baseline, shim, dns_state)
+            print("OZERO_INSTALLED_WARP_IDLE_FULL_HANDSHAKE_RESTORED_OK", flush=True)
+
             # Use a new lease and a real peer. With no external client traffic and no explicit
             # keepalive the bridge must establish a handshake, yet leave the saved interval off.
             bridge = request(helper, private, peer_public)

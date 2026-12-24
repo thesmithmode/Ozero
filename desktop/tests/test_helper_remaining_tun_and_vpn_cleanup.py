@@ -25,6 +25,7 @@ class HelperExternalTunStartTest(unittest.TestCase):
                 mock.patch.object(helper, "read_state", return_value={"uid": 1000} if occupied else None), \
                 mock.patch.object(helper, "write_state") as write, \
                 mock.patch.object(helper, "run_ip", side_effect=ip_failure), \
+                mock.patch.object(helper, "query_ip_json", return_value=[]), \
                 mock.patch.object(helper, "tunnel_link_index", return_value=42), \
                 mock.patch.object(helper, "tunnel_link_matches", return_value=identity_matches), \
                 mock.patch.object(helper, "legacy_link_exists", return_value=link_exists), \
@@ -62,6 +63,93 @@ class HelperExternalTunStartTest(unittest.TestCase):
             with mock.patch.object(helper, "remove_persistent_tun") as remove:
                 helper.remove_owned_native_tun({"mode": mode, "interfaceName": name})
             remove.assert_called_once_with(name)
+
+    def test_fptn_start_configures_fixed_owned_link_before_active(self):
+        events = []
+        with mock.patch.object(helper.os.path, "lexists", return_value=False), \
+                mock.patch.object(helper, "lease_files", return_value=[]), \
+                mock.patch.object(helper, "query_ip_json", return_value=[]), \
+                mock.patch.object(helper, "tunnel_link_index", return_value=42), \
+                mock.patch.object(helper, "tunnel_link_matches", return_value=True), \
+                mock.patch.object(helper, "write_state", side_effect=lambda state, **_: events.append(
+                    ("journal", state["phase"], state.get("linkIndex")))), \
+                mock.patch.object(helper, "run_ip", side_effect=lambda args: events.append(("ip", args))):
+            helper.start_fptn_tun(LEASE_ID, 1000, 1001, {"interfaceName": "ozero-fptn"})
+        self.assertEqual([
+            ("journal", "starting", None),
+            ("ip", ["tuntap", "add", "dev", "ozero-fptn", "mode", "tun", "user", "1000", "group", "1001"]),
+            ("journal", "starting", 42),
+            ("ip", ["link", "set", "dev", "ozero-fptn", "mtu", "1420"]),
+            ("ip", ["address", "add", "10.0.0.1/32", "dev", "ozero-fptn"]),
+            ("ip", ["-6", "address", "add", "fd00::1/126", "dev", "ozero-fptn", "nodad"]),
+            ("ip", ["link", "set", "dev", "ozero-fptn", "up"]),
+            ("journal", "active", 42),
+        ], events)
+
+    def test_fptn_fixed_addresses_must_not_overlap_existing_network_before_mutation(self):
+        cases = (
+            [[{"addr_info": [{"local": "10.0.0.50", "prefixlen": 24}]}]],
+            [[{"addr_info": [{"local": "fd00::2", "prefixlen": 128}]}]],
+            [[], [{"dst": "default", "gateway": "10.0.0.1"}]],
+            [[], [], [{"dst": "default", "gateway": "fd00::1"}]],
+        )
+        for observations in cases:
+            with self.subTest(observations=observations), \
+                    mock.patch.object(helper.os.path, "lexists", return_value=False), \
+                    mock.patch.object(helper, "lease_files", return_value=[]), \
+                    mock.patch.object(helper, "query_ip_json", side_effect=observations), \
+                    mock.patch.object(helper, "write_state") as write, \
+                    mock.patch.object(helper, "run_ip") as run:
+                with self.assertRaisesRegex(helper.HelperError, "fixed FPTN TUN addresses conflict") as failure:
+                    helper.start_fptn_tun(LEASE_ID, 1000, 1001, {"interfaceName": "ozero-fptn"})
+                self.assertEqual(
+                    ("FPTN_TUN_ADDRESS_CONFLICT", {}),
+                    helper.SessionBroker._safe_error_payload("generic", failure.exception),
+                )
+                write.assert_not_called()
+                run.assert_not_called()
+        with mock.patch.object(helper, "query_ip_json", side_effect=[
+            [{"addr_info": [{"local": "192.0.2.4", "prefixlen": 24},
+                            {"local": "2001:db8::1", "prefixlen": 64}]}],
+            [{"dst": "default", "gateway": "192.0.2.1"}],
+            [{"dst": "default", "gateway": "fe80::1"}],
+        ]):
+            helper.validate_fptn_addresses_available()
+
+    def test_fptn_failed_configuration_rolls_back_only_original_tun(self):
+        with mock.patch.object(helper.os.path, "lexists", return_value=False), \
+                mock.patch.object(helper, "lease_files", return_value=[]), \
+                mock.patch.object(helper, "query_ip_json", return_value=[]), \
+                mock.patch.object(helper, "tunnel_link_index", return_value=42), \
+                mock.patch.object(helper, "tunnel_link_matches", return_value=True), \
+                mock.patch.object(helper, "write_state"), \
+                mock.patch.object(helper, "run_ip", side_effect=[None, None, helper.HelperError("address failed")]), \
+                mock.patch.object(helper, "remove_persistent_tun") as remove_tun, \
+                mock.patch.object(helper, "remove_state") as remove:
+            with self.assertRaisesRegex(helper.HelperError, "address failed"):
+                helper.start_fptn_tun(LEASE_ID, 1000, 1001, {"interfaceName": "ozero-fptn"})
+            remove_tun.assert_called_once_with("ozero-fptn")
+            remove.assert_called_once_with(LEASE_ID)
+
+    def test_fptn_replaced_link_remains_untouched_and_cleanup_is_retained(self):
+        with mock.patch.object(helper.os.path, "lexists", return_value=False), \
+                mock.patch.object(helper, "lease_files", return_value=[]), \
+                mock.patch.object(helper, "query_ip_json", return_value=[]), \
+                mock.patch.object(helper, "tunnel_link_index", return_value=42), \
+                mock.patch.object(helper, "tunnel_link_matches", return_value=False), \
+                mock.patch.object(helper, "legacy_link_exists", return_value=True), \
+                mock.patch.object(helper, "run_ip") as run, \
+                mock.patch.object(helper, "write_state") as write, \
+                mock.patch.object(helper, "remove_persistent_tun") as remove_tun, \
+                mock.patch.object(helper, "remove_state") as remove:
+            with self.assertRaisesRegex(helper.HelperError, "cleanup must be retried"):
+                helper.start_fptn_tun(LEASE_ID, 1000, 1001, {"interfaceName": "ozero-fptn"})
+            run.assert_called_once_with(
+                ["tuntap", "add", "dev", "ozero-fptn", "mode", "tun", "user", "1000", "group", "1001"],
+            )
+            self.assertEqual("stopping", write.call_args.args[0]["phase"])
+            remove_tun.assert_not_called()
+            remove.assert_not_called()
 
     def test_fptn_start_conflicts_success_and_cleanup_retry(self):
         failure, _, _ = self.run_start("fptn", [True])

@@ -106,6 +106,28 @@ internal class MainEngineRetryContentTest : MainAppContentFixture() {
     }
 
     @Test
+    fun `manual-only route conflict offers a retry without disconnect consent`() {
+        val prompt = DesktopRouteConflictPrompt(
+            "FPTN", "tun0", null, DesktopVpnHandoverManager.NETWORK_MANAGER, observedRoute = null,
+        )
+        content(configure = {
+            handoverPrompt = prompt
+            cancelSwitchDuringCleanup()
+        }) { state ->
+            onNodeWithText("Отключить и продолжить").assertDoesNotExist()
+            onNodeWithText("Повторить").assertIsEnabled()
+            click("Повторить")
+            awaitMessage("Подключение отменено.")
+            assertFalse(state.handoverRetryInProgress)
+            assertSame(prompt, state.handoverPrompt)
+            onNodeWithText("Повторить").assertIsEnabled()
+            click("Оставить как есть")
+            assertNull(state.handoverPrompt)
+            assertNull(state.policyRuntime.currentPolicySession)
+        }
+    }
+
+    @Test
     fun `WARP settings keep the selected profile on rejection and clear the error on cancellation`() {
         val slot = localWarpSlot("Selected")
         content(SettingsDestination.Warp, configure = {

@@ -66,6 +66,11 @@ class BrokerRecoveryTest(unittest.TestCase):
         for error, code, params in (
             (helper.ResolverInspectionError("private"), "RESOLVER_UNAVAILABLE", {}),
             (helper.ResidualRoutingPolicyError("private"), "ROUTING_POLICY_UNVERIFIED", {}),
+            (helper.ResidualRoutingPolicyError("private", 6, 9000),
+             "ROUTING_POLICY_UNVERIFIED", {"family": 6, "priority": 9000}),
+            (helper.ResidualRoutingPolicyError("private", 4, True), "ROUTING_POLICY_UNVERIFIED", {}),
+            (helper.ResidualRoutingPolicyError("private", 5, 9000), "ROUTING_POLICY_UNVERIFIED", {}),
+            (helper.ResidualRoutingPolicyError("private", 4, 0x100000000), "ROUTING_POLICY_UNVERIFIED", {}),
             (helper.TunUnavailableError("private"), "TUN_UNAVAILABLE", {}),
             (helper.UnsupportedHelperToolError("private"), "TOOL_UNSUPPORTED", {"tool": "iproute2"}),
             (helper.ByeDpiPortUnavailable("private"), "PORT_IN_USE", {"engine": "byedpi"}),

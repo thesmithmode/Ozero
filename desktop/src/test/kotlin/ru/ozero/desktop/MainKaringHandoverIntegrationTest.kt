@@ -30,6 +30,8 @@ import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.DesktopRouteConflictPrompt
+import ru.ozero.desktop.vpn.core.DesktopVpnHandoverManager
 import ru.ozero.desktop.vpn.core.KaringHandover
 import ru.ozero.desktop.vpn.core.cancelKaringHandover
 import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
@@ -88,6 +90,33 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
             assertEquals(
                 DesktopEngineStartOutcome.Failed(true, OFFLINE_FPTN_MESSAGE),
                 state.startDesktopEngine("FPTN").get(5, TimeUnit.SECONDS),
+            )
+            assertEquals(listOf("start"), events.toList())
+            assertNull(state.policyRuntime.currentPolicySession)
+        } finally {
+            state.closeState()
+        }
+    }
+
+    @Test
+    fun `manual-only conflict retry reaches authoritative startup without granting handover consent`() {
+        saveLocalFptnToken()
+        val state = state()
+        val prompt = DesktopRouteConflictPrompt(
+            "FPTN", "tun0", null, DesktopVpnHandoverManager.NETWORK_MANAGER, observedRoute = null,
+        )
+        assertFalse(prompt.canAutomaticallyHandover)
+        state.takeoverRouteSnapshot = { setOf(route) }
+        state.karingHandover = KaringHandover(
+            linuxPreflight = { error("Unexpected privileged query") },
+            snapshot = { error("Unexpected Karing observation") },
+            send = { error("Unexpected disconnect") },
+            windows = { false },
+        )
+        try {
+            assertEquals(
+                DesktopEngineStartOutcome.Failed(true, OFFLINE_FPTN_MESSAGE),
+                state.retryDesktopManualHandover(prompt).get(5, TimeUnit.SECONDS),
             )
             assertEquals(listOf("start"), events.toList())
             assertNull(state.policyRuntime.currentPolicySession)

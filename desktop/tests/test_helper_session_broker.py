@@ -739,6 +739,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
                      mock.patch.object(helper, "tunnel_link_index", return_value=42), \
                      mock.patch.object(helper, "tunnel_link_matches",
                                        side_effect=lambda name, index: name in interfaces and index == 42), \
+                     mock.patch.object(helper, "query_ip_json", return_value=[]), \
                      mock.patch.object(helper, "run_ip", side_effect=run_ip):
                     for lease_id in (LEASE_A, LEASE_B):
                         self.assert_tun_broker_disconnects_on_application_death(

@@ -179,7 +179,7 @@ class PolicyTunTargetProxyOwnershipTest {
             PolicyTunTargetProxy.start(engine, "{}", listOf("192.0.2.7"), "gfvpn")
         }
         val runtime = GfVpnV2Runtime(
-            resourceOpener = { null },
+            resourceOpener = { java.io.ByteArrayInputStream(byteArrayOf(1)) },
             createWorkspace = { Files.createTempDirectory(temp, "workspace") },
             osName = "Linux",
             architecture = "amd64",

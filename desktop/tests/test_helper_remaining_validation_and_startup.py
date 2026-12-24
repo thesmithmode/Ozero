@@ -270,7 +270,7 @@ class HelperRemainingStartupTest(unittest.TestCase):
             "interfaceName": "ozero-urnet", "addresses": ["100.64.0.1/32"], "mtu": 1400,
         }
         for start, request, expected_commands in (
-            (helper.start_fptn_tun, fptn_request, 1),
+            (helper.start_fptn_tun, fptn_request, 5),
             (helper.start_urnetwork_tun, urnet_request, 4),
         ):
             with self.subTest(start=start.__name__), \
@@ -278,6 +278,8 @@ class HelperRemainingStartupTest(unittest.TestCase):
                     mock.patch.object(helper, "lease_files", return_value=[]), \
                     mock.patch.object(helper, "write_state") as write, \
                     mock.patch.object(helper, "tunnel_link_index", return_value=42), \
+                    mock.patch.object(helper, "tunnel_link_matches", return_value=True), \
+                    mock.patch.object(helper, "query_ip_json", return_value=[]), \
                     mock.patch.object(helper, "run_ip") as run_ip:
                 start(LEASE_ID, 1000, 1000, request)
             self.assertEqual(expected_commands, run_ip.call_count)
@@ -289,6 +291,7 @@ class HelperRemainingStartupTest(unittest.TestCase):
                     mock.patch.object(helper, "lease_files", return_value=[]), \
                     mock.patch.object(helper, "write_state") as write, \
                     mock.patch.object(helper, "run_ip", side_effect=helper.HelperError("ip failed")), \
+                    mock.patch.object(helper, "query_ip_json", return_value=[]), \
                     mock.patch.object(helper, "legacy_link_exists", return_value=True), \
                     mock.patch.object(helper, "remove_persistent_tun") as remove_tun, \
                     self.assertRaisesRegex(helper.HelperError, "cleanup must be retried"):

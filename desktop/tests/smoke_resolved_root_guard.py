@@ -354,8 +354,13 @@ def production_guard_cycle(helper, servers, resolver_uid, physical_log, protecte
             # Root-owned test-only observer counts the attempted physical DoT
             # before the actual fingerprinted (counterless) production guard.
             observer = "ozero_resolver_observer"
-            script = (f"table inet {observer} {{ chain watch {{ type filter hook postrouting priority -1; policy accept;"
-                      f' meta skuid {resolver_uid} meta oifname "{UPLINK}" tcp dport 853 counter; }} }}\n')
+            script = (
+                f"table inet {observer} {{\n"
+                "  chain watch {\n"
+                "    type filter hook postrouting priority -1; policy accept;\n"
+                f'    meta skuid {resolver_uid} meta oifname "{UPLINK}" tcp dport 853 counter\n'
+                "  }\n}\n"
+            )
             run("/usr/sbin/nft", "-f", "-", input=script.encode())
             try:
                 def attempts():

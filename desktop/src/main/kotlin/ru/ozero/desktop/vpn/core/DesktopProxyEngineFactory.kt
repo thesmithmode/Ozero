@@ -10,8 +10,6 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.util.Comparator
 import java.util.EnumSet
 import java.util.Locale
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import ru.ozero.desktop.engines.masque.DesktopMasqueAdapter
@@ -20,6 +18,7 @@ import ru.ozero.desktop.engines.opera.OperaDesktopEngine
 import ru.ozero.desktop.engines.opera.OperaDesktopRegion
 import ru.ozero.desktop.engines.opera.OperaDesktopServer
 import ru.ozero.desktop.engines.opera.OperaDesktopServerCatalog
+import ru.ozero.desktop.settings.runOwnedNativeInterruptible
 
 /** Public singleton API backed by production runtime and filesystem dependencies. */
 object DesktopProxyEngineFactory {
@@ -128,7 +127,7 @@ internal class DesktopProxyEngineFactoryImplementation(
     suspend fun listOperaServers(region: OperaDesktopRegion): List<OperaDesktopServer> = catalogRequests.withLock {
         // Region changes cancel the previous listing. Do not stage the next
         // native runtime until its actual retirement (not just UI cancellation).
-        runInterruptible(Dispatchers.IO) {
+        runOwnedNativeInterruptible {
             val target = target(DesktopProxyEngineFactory.OPERA_ID)
             catalogOwner.run(createWorkspace) { workspace ->
                 val binary = workspace.resolve(target.fileName)

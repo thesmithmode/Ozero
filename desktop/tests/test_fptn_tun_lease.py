@@ -32,6 +32,8 @@ class FptnTunLeaseTest(unittest.TestCase):
             {"version": 1},
             dict(request, version=True),
             dict(request, mode="routes"),
+            dict(request, addresses=["192.0.2.2/32"]),
+            dict(request, mtu=1400),
         ):
             with self.subTest(invalid=invalid), self.assertRaises(self.helper.HelperError):
                 self.helper.validate_fptn_tun_request(invalid)
@@ -92,15 +94,21 @@ class FptnTunLeaseTest(unittest.TestCase):
              mock.patch.object(helper, "lease_files", return_value=[]), \
              mock.patch.object(helper, "write_state", side_effect=lambda state, **_: states.append(dict(state))) as write_state, \
              mock.patch.object(helper, "tunnel_link_index", return_value=42), \
+             mock.patch.object(helper, "tunnel_link_matches", return_value=True), \
+             mock.patch.object(helper, "query_ip_json", return_value=[]), \
              mock.patch.object(helper, "run_ip") as run_ip:
             self.helper.start_fptn_tun("12345678-1234-4234-8234-123456789abc", 1000, 1000, request)
 
-        run_ip.assert_called_once_with([
-            "tuntap", "add", "dev", "ozero-fptn", "mode", "tun", "user", "1000", "group", "1000",
+        self.assertEqual(run_ip.call_args_list, [
+            mock.call(["tuntap", "add", "dev", "ozero-fptn", "mode", "tun", "user", "1000", "group", "1000"]),
+            mock.call(["link", "set", "dev", "ozero-fptn", "mtu", "1420"]),
+            mock.call(["address", "add", "10.0.0.1/32", "dev", "ozero-fptn"]),
+            mock.call(["-6", "address", "add", "fd00::1/126", "dev", "ozero-fptn", "nodad"]),
+            mock.call(["link", "set", "dev", "ozero-fptn", "up"]),
         ])
-        self.assertEqual(write_state.call_count, 2)
+        self.assertEqual(write_state.call_count, 3)
         self.assertTrue(write_state.call_args_list[0].kwargs["create"])
-        self.assertEqual([("starting", None), ("active", 42)],
+        self.assertEqual([("starting", None), ("starting", 42), ("active", 42)],
                          [(state["phase"], state.get("linkIndex")) for state in states])
         self.assertTrue(all(state["nativeIdentityRequired"] for state in states))
 

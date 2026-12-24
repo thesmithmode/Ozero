@@ -144,6 +144,7 @@ internal object InstalledLinuxPolicyTunSmoke {
             InstalledLinuxPolicyGroupsSmoke.exercise(dependencies)
             return
         }
+        InstalledLinuxUrnetworkPreparationSmoke.exercise(dependencies)
         BundledSingboxRuntime.extract().use { bundle ->
             val store = createLabPolicyStore(bundle.runtimeDirectory.resolve("lab-policy.json"))
             DesktopPolicyRuntime(store).use { runtime ->

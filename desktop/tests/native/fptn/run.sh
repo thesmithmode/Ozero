@@ -19,5 +19,9 @@ g++ "${flags[@]}" -c "$tests/api.cpp"
 g++ "${flags[@]}" --coverage fptn_host_api.o api.o -lcrypto -o api
 timeout 15 ./api
 python3 "$tests/runner.py" ./runner
-gcov --json-format --branch-probabilities fptn_host_api.gcno fptn_host_runner.gcno > gcov.log
-cp fptn_host_{api,runner}.gcov.json.gz "$1/"
+# Test the actual Linux desktop TUN adapter, including all forbidden mutating ioctls.
+g++ "${flags[@]}" --coverage -fprofile-abs-path -fprofile-update=atomic -c "$tests/owned_tun.cpp"
+g++ --coverage owned_tun.o -o owned_tun
+timeout 15 ./owned_tun
+gcov --json-format --branch-probabilities fptn_host_api.gcno fptn_host_runner.gcno owned_tun.gcno > gcov.log
+cp fptn_host_{api,runner}.gcov.json.gz owned_tun.gcov.json.gz "$1/"

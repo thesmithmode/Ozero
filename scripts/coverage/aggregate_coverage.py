@@ -93,6 +93,7 @@ FPTN_ROOTS = {
 FPTN_INLINE_HEADERS = {
     "censorship_strategy.h", "jni_boundary.h", "wrapper_websocket_client.h",
 }
+FPTN_DESKTOP_INLINE_HEADERS = {"ozero_linux_owned_tun_device.h"}
 WINDOWS_SHARDS = json.loads(Path(__file__).with_name("windows_shards.json").read_text(encoding="utf-8"))
 NATIVE_TARGETS = (
     "engine-byedpi/src/main/cpp/native-lib.c",
@@ -1053,7 +1054,8 @@ def add_native_reports(group: str, reports: list[Path], lines: dict, branches: d
     else:
         root = FPTN_ROOTS[group]
         targets = {str(path) for path in root.rglob("*") if path.suffix in {".cpp", ".h"}}
-        required = {path for path in targets if path.endswith(".cpp") or Path(path).name in FPTN_INLINE_HEADERS}
+        headers = FPTN_INLINE_HEADERS if group == "fptn-android" else FPTN_DESKTOP_INLINE_HEADERS
+        required = {path for path in targets if path.endswith(".cpp") or Path(path).name in headers}
     measured = add_gcov_lines(reports, lines, branches, targets)
     if not required or required - measured:
         raise ValueError("missing gcov lines for " + ", ".join(sorted(required - measured)))

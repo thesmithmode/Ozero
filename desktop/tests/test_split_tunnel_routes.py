@@ -360,10 +360,15 @@ class SplitTunnelRouteTest(unittest.TestCase):
             mock.patch.object(helper, "query_ip_json", side_effect=[[], rules]),
         ):
             with self.assertRaisesRegex(
-                helper.HelperError,
+                helper.ResidualRoutingPolicyError,
                 "An earlier routing policy rule can bypass the Ozero tunnel",
-            ):
+            ) as failure:
                 helper.validate_route_network_state("ozero-sbox")
+            message = helper.SessionBroker._safe_failure_message(failure.exception)
+            self.assertEqual(
+                ("ROUTING_POLICY_UNVERIFIED", {"family": 4, "priority": 1000}),
+                helper.SessionBroker._safe_error_payload(message, failure.exception),
+            )
 
     def test_route_preflight_identifies_karing_tunnel_without_mutating_it(self):
         karing_rules = [

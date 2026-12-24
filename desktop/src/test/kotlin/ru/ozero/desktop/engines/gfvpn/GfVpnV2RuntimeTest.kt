@@ -34,15 +34,43 @@ class GfVpnV2RuntimeTest {
 
     @Test
     fun onlyLinuxX64IsSupported() {
-        assertTrue(runtime({ null }).supported)
-        assertTrue(runtime({ null }, arch = "x86_64").supported)
+        val present = { _: String -> ByteArrayInputStream(byteArrayOf(1)) }
+        assertTrue(runtime(present).supported)
+        assertTrue(runtime(present, arch = "x86_64").supported)
         assertFalse(runtime({ null }, os = "Windows 11").supported)
         assertFalse(runtime({ null }, arch = "aarch64").supported)
         val failure = assertThrows(UnsupportedOperationException::class.java) {
             runtime({ null }, os = "Mac OS X").createEngine()
         }
         assertEquals(GfVpnV2Runtime.UNSUPPORTED_MESSAGE, failure.message)
-        assertTrue(GfVpnV2Runtime.bundled().supported == System.getProperty("os.name").startsWith("Linux"))
+        val bundled = GfVpnV2Runtime.bundled()
+        assertEquals(GfVpnRuntimeKind.entries.any(bundled::hasRuntime), bundled.supported)
+    }
+
+    @Test
+    fun missingOrEmptyPackagedRuntimesAreNotAdvertisedOrStaged() {
+        for (opener in listOf<(String) -> java.io.InputStream?>(
+            { null }, { ByteArrayInputStream(ByteArray(0)) }, { throw java.io.IOException("Unreadable resource") },
+        )) {
+            val runtime = GfVpnV2Runtime(
+                opener, { error("No available transport must not allocate a workspace") }, "Linux", "amd64",
+            )
+            assertFalse(runtime.supported)
+            GfVpnRuntimeKind.entries.forEach { assertFalse(runtime.hasRuntime(it)) }
+            val error = assertThrows(IllegalStateException::class.java) { runtime.createEngine() }
+            assertEquals(GfVpnV2Runtime.MISSING_RUNTIME_MESSAGE, error.message)
+        }
+        val checked = mutableListOf<String>()
+        val partial = runtime({ resource ->
+            checked += resource
+            if (resource.endsWith("xray")) ByteArrayInputStream(byteArrayOf(1)) else null
+        })
+        assertTrue(partial.supported)
+        assertTrue(partial.hasRuntime(GfVpnRuntimeKind.XRAY))
+        assertFalse(partial.hasRuntime(GfVpnRuntimeKind.HYSTERIA))
+        assertFalse(partial.hasRuntime(GfVpnRuntimeKind.SINGBOX))
+        assertEquals(3, checked.size)
+        assertEquals(3, checked.distinct().size)
     }
 
     @Test
@@ -72,13 +100,17 @@ class GfVpnV2RuntimeTest {
     @Test
     fun missingEmptyAndOversizedRuntimesFailCleanly() {
         val link = "vless://" + UUID.randomUUID() + "@127.0.0.1:9?type=tcp#x"
-        val missing = runtime({ null }).createEngine()
+        val missing = runtime({ resource ->
+            if (resource.endsWith("hysteria")) ByteArrayInputStream(byteArrayOf(1)) else null
+        }).createEngine()
         val noRuntime = assertThrows(IllegalStateException::class.java) {
             missing.start(GfVpnV2Engine.configJson(listOf(link)))
         }
         assertTrue(noRuntime.message!!.contains("отсутствует"), noRuntime.message)
         missing.close()
-        val empty = runtime({ ByteArrayInputStream(ByteArray(0)) }).createEngine()
+        val empty = runtime({ resource ->
+            ByteArrayInputStream(if (resource.endsWith("hysteria")) byteArrayOf(1) else ByteArray(0))
+        }).createEngine()
         val emptyFailure = assertThrows(IllegalStateException::class.java) {
             empty.start(GfVpnV2Engine.configJson(listOf(link)))
         }

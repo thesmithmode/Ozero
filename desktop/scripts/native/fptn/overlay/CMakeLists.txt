@@ -30,6 +30,18 @@ target_include_directories(
   PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
           ${CMAKE_CURRENT_SOURCE_DIR}/..
           ${CMAKE_CURRENT_SOURCE_DIR}/../vpn)
+# Only the Linux desktop host attaches to the helper-owned persistent TUN.
+# The upstream server/peer and the Windows device implementation stay unchanged.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  set(OZERO_FPTN_TUN_INCLUDE "${CMAKE_CURRENT_BINARY_DIR}/ozero-owned-tun-overlay")
+  file(MAKE_DIRECTORY "${OZERO_FPTN_TUN_INCLUDE}/common/network/tun")
+  configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/ozero_linux_owned_tun_device.h"
+    "${OZERO_FPTN_TUN_INCLUDE}/common/network/tun/linux_tun_device.h"
+    COPYONLY)
+  target_include_directories(fptn-desktop-host BEFORE PRIVATE "${OZERO_FPTN_TUN_INCLUDE}")
+  target_compile_definitions(fptn-desktop-host PRIVATE OZERO_FPTN_REQUIRE_OWNED_TUN=1)
+endif()
 set_target_properties(
   fptn-desktop-host
   PROPERTIES

@@ -211,7 +211,7 @@ def verify_route_conflict_is_non_destructive(namespace, broker):
             run_ip(namespace, "-4", "rule", "add", "priority", str(priority), "table", str(FOREIGN_ROUTE_TABLE))
             priorities.append(priority)
         for device, expected_code, expected_params in (
-            ("lo", "ROUTING_POLICY_UNVERIFIED", {}),
+            ("lo", "ROUTING_POLICY_UNVERIFIED", {"family": 4, "priority": 9000}),
             (foreign_tun, "ROUTE_CONFLICT", {"interface": foreign_tun}),
         ):
             route = ("198.51.100.0/24", "dev", device, "table", str(FOREIGN_ROUTE_TABLE))

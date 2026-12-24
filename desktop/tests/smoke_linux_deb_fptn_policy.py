@@ -152,6 +152,51 @@ def exact_native_child(namespace, uid, launcher):
     return candidates[0]
 
 
+def verify_unprivileged_native_tun(namespace, user, launcher, cycle):
+    pid = exact_native_child(namespace, user.pw_uid, launcher)
+    status = dict(line.split(":", 1) for line in Path(f"/proc/{pid}/status").read_text().splitlines()
+                  if ":" in line)
+    require(list(map(int, status["Uid"].split())) == [user.pw_uid] * 4 and
+            int(status["CapEff"].strip(), 16) == 0 and int(status["CapPrm"].strip(), 16) == 0,
+            "FPTN runner did not remain unprivileged")
+    descriptors = []
+    for path in Path(f"/proc/{pid}/fd").iterdir():
+        try:
+            if os.readlink(path) == "/dev/net/tun":
+                descriptors.append(path.name)
+        except FileNotFoundError:
+            continue
+    require(len(descriptors) == 1, "FPTN runner did not own exactly one actual TUN descriptor")
+    fdinfo = Path(f"/proc/{pid}/fdinfo/{descriptors[0]}").read_text().splitlines()
+    require(any(line.startswith("iff:") and line.split(":", 1)[1].strip() == "ozero-fptn" for line in fdinfo),
+            "FPTN runner did not attach its precreated named TUN")
+    links = json.loads(native.ip(namespace, "-j", "address", "show", "dev", "ozero-fptn").stdout)
+    require(len(links) == 1 and links[0]["ifname"] == "ozero-fptn" and links[0]["mtu"] == 1420
+            and "UP" in links[0]["flags"], "FPTN root-configured TUN state is incomplete")
+    addresses = {(str(ipaddress.ip_address(row["local"])), row["prefixlen"])
+                 for row in links[0]["addr_info"] if row["scope"] == "global"}
+    require(addresses == {("10.0.0.1", 32), ("fd00::1", 126)},
+            "FPTN root-configured TUN addresses changed")
+    states = []
+    for path in lab.deb.STATE_DIRECTORY.glob("*.json"):
+        value = json.loads(path.read_text())
+        if value.get("mode") == "fptn-tun":
+            states.append(value)
+    require(len(states) == 1 and states[0]["phase"] == "active" and states[0]["uid"] == user.pw_uid
+            and states[0]["interfaceName"] == "ozero-fptn" and states[0]["linkIndex"] == links[0]["ifindex"],
+            "FPTN native TUN did not match its root-owned active helper lease")
+    require(exact_native_child(namespace, user.pw_uid, launcher) == pid,
+            "FPTN native runner changed during TUN proof")
+    receipt = policy.LAB / f"fptn-tun-proof-{cycle}"
+    temporary = receipt.with_suffix(".tmp")
+    with temporary.open("x") as stream:
+        stream.write("verified\n")
+    temporary.chmod(0o644)
+    os.link(temporary, receipt, follow_symlinks=False)
+    temporary.unlink()
+    print("OZERO_INSTALLED_FPTN_NATIVE_UNPRIVILEGED_TUN_OK", flush=True)
+
+
 def kill_exact_child(namespace, uid, launcher):
     pid = exact_native_child(namespace, uid, launcher)
     fd = os.pidfd_open(pid)
@@ -179,6 +224,7 @@ def run_installed(client, launcher, user):
     deadline = time.monotonic() + 420
     observed = []
     killed = False
+    proofs = 0
     try:
         while time.monotonic() < deadline:
             line = lines.get(timeout=max(0.1, deadline - time.monotonic()))
@@ -187,6 +233,10 @@ def run_installed(client, launcher, user):
             if line.startswith("OZERO_"):
                 print(line, flush=True)
                 observed.append(line)
+            if line.startswith("OZERO_INSTALLED_FPTN_EGRESS_V4="):
+                proofs += 1
+                require(proofs <= 2, "Unexpected extra installed FPTN TUN proof")
+                verify_unprivileged_native_tun(client, user, launcher, proofs)
             if line == "OZERO_INSTALLED_FPTN_KILL_READY":
                 require(not killed, "Duplicate FPTN native loss stage")
                 kill_exact_child(client, user.pw_uid, launcher)
@@ -206,7 +256,7 @@ def run_installed(client, launcher, user):
         "OZERO_INSTALLED_LINUX_POLICY_TUN_OK": 1,
     }.items():
         require(observed.count(marker) == count, "Missing installed FPTN proof: " + marker)
-    require(killed, "Synthetic FPTN child was not terminated")
+    require(killed and proofs == 2, "Installed FPTN native ownership or interruption proof is incomplete")
     addresses = [str(ipaddress.IPv4Address(line.split("=", 1)[1])) for line in observed
                  if line.startswith("OZERO_INSTALLED_FPTN_EGRESS_V4=")]
     require(len(addresses) == 2 and CLIENT not in addresses, "Missing independent FPTN TUN addresses")

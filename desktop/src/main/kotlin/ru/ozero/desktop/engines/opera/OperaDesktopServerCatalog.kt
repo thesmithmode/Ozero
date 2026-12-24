@@ -5,9 +5,8 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runInterruptible
 import ru.ozero.desktop.settings.parentBoundCommand
+import ru.ozero.desktop.settings.runOwnedNativeInterruptible
 import ru.ozero.desktop.settings.startParentBoundProcess
 
 data class OperaDesktopServer(
@@ -51,7 +50,7 @@ class OperaDesktopServerCatalog(
         @Synchronized get() = active != null
 
     suspend fun list(region: OperaDesktopRegion): List<OperaDesktopServer> =
-        runInterruptible(Dispatchers.IO) { listBlocking(region) }
+        runOwnedNativeInterruptible { listBlocking(region) }
 
     @Synchronized
     internal fun listBlocking(region: OperaDesktopRegion): List<OperaDesktopServer> {

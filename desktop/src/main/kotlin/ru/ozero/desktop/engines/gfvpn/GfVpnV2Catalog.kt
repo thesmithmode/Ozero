@@ -212,11 +212,13 @@ class GfVpnV2Catalog(
     }
 
     /** Config for [GfVpnV2Engine]; null when no usable node is configured. */
-    fun engineConfig(settings: GfVpnV2Settings): String? {
-        val nodes = nodes(settings).filter { it.link.isNotEmpty() }
+    fun engineConfig(settings: GfVpnV2Settings): String? = engineConfig(nodes(settings), settings.selection)
+
+    internal fun engineConfig(candidates: List<GfVpnNode>, selection: String): String? {
+        val nodes = candidates.filter { it.link.isNotEmpty() }
         val countries = nodes.mapNotNull { node -> node.countryCode?.let { node.key to it } }.toMap()
         if (nodes.isEmpty()) return null
-        return GfVpnV2Engine.configJson(nodes.map(GfVpnNode::link), settings.selection, countries)
+        return GfVpnV2Engine.configJson(nodes.map(GfVpnNode::link), selection, countries)
     }
 
     /** Servers whose traffic must bypass the policy TUN so the runtime can reach them directly. */

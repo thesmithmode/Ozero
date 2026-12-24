@@ -43,7 +43,8 @@ class DesktopGfVpnController(
         GfVpnIpv4Endpoints(ipv6Enabled = true)::resolve,
 ) {
     private val attemptHistory = GfVpnAttemptHistory()
-    val supported: Boolean get() = runtime().supported
+    private val packagedRuntime by lazy(runtime)
+    val supported: Boolean get() = packagedRuntime.supported
 
     fun load(): Result<GfVpnV2Settings> = runCatching { store.load() }
 
@@ -145,16 +146,20 @@ class DesktopGfVpnController(
     }
 
     private fun supportedRuntime(): GfVpnV2Runtime =
-        runtime().also { check(it.supported) { GfVpnV2Runtime.UNSUPPORTED_MESSAGE } }
+        packagedRuntime.also { check(it.supported) { it.unavailableReason() } }
 
     private fun resolveStart(settings: GfVpnV2Settings, bundled: GfVpnV2Runtime): StartConfiguration {
-        val config = checkNotNull(catalog.engineConfig(settings)) { MISSING_NODES_MESSAGE }
-        val selected = GfVpnNodeSelector.filter(catalog.nodes(settings), settings.selection)
+        val nodes = catalog.nodes(settings)
+        check(nodes.isNotEmpty()) { MISSING_NODES_MESSAGE }
+        // Resolve old explicit IDs before removing unavailable transports; never change a manual selection.
+        val selection = GfVpnNodeSelector.canonicalSelection(nodes, settings.selection)
+        val selected = GfVpnNodeSelector.filter(nodes, selection)
         check(selected.isNotEmpty()) { "Нет серверов gfVPN для выбранного режима." }
-        check(selected.map { it.protocol.runtime }.distinct().any(bundled::hasRuntime)) {
-            "Runtime gfVPN для выбранных серверов отсутствует в пакете."
-        }
-        return StartConfiguration(config, selected)
+        val available = nodes.filter { bundled.hasRuntime(it.protocol.runtime) }
+        val admissible = GfVpnNodeSelector.filter(available, selection)
+        check(admissible.isNotEmpty()) { "Runtime gfVPN для выбранных серверов отсутствует в пакете." }
+        val config = checkNotNull(catalog.engineConfig(available, selection)) { MISSING_NODES_MESSAGE }
+        return StartConfiguration(config, admissible)
     }
 
     private data class StartConfiguration(val config: String, val nodes: List<GfVpnNode>)

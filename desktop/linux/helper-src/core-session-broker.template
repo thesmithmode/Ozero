@@ -281,7 +281,12 @@ class SessionBroker:
         if isinstance(root_cause, ResolverInspectionError):
             return "RESOLVER_UNAVAILABLE", {}
         if isinstance(root_cause, ResidualRoutingPolicyError):
-            return "ROUTING_POLICY_UNVERIFIED", {}
+            family, priority = root_cause.family, root_cause.priority
+            params = {}
+            if (type(family) is int and family in (4, 6)
+                    and type(priority) is int and 0 <= priority <= 0xFFFFFFFF):
+                params = {"family": family, "priority": priority}
+            return "ROUTING_POLICY_UNVERIFIED", params
         if isinstance(root_cause, TunUnavailableError):
             return "TUN_UNAVAILABLE", {}
         if isinstance(root_cause, UnsupportedHelperToolError):
@@ -302,6 +307,7 @@ class SessionBroker:
                 "The route lease state could not be removed": "STATE_UNAVAILABLE",
                 "The local route table could not be inspected": "ROUTES_UNAVAILABLE",
                 "The Ozero route table is already in use": "ROUTE_TABLE_IN_USE",
+                FPTN_ADDRESS_CONFLICT: "FPTN_TUN_ADDRESS_CONFLICT",
             }
             code = diagnostic_codes.get(str(root_cause))
             if code:

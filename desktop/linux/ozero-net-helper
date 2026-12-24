@@ -266,7 +266,10 @@ class DnsRedirectError(HelperError):
 
 
 class ResidualRoutingPolicyError(HelperError):
-    pass
+    def __init__(self, message, family=None, priority=None):
+        super().__init__(message)
+        self.family = family
+        self.priority = priority
 
 
 class WireGuardObservationError(HelperError):
@@ -4573,7 +4576,9 @@ def validate_route_network_state(
             raise ResidualRoutingPolicyError(
                 "An earlier routing policy rule can bypass the Ozero tunnel. "
                 f"No active tunnel was identified for IPv{family} priority {unresolved_priority}; "
-                "existing rules were not changed."
+                "existing rules were not changed.",
+                family=family,
+                priority=unresolved_priority,
             )
 
         main_routes = query_ip_json(
@@ -6487,12 +6492,70 @@ def remove_owned_native_tun(state):
     remove_persistent_tun(interface_name)
 
 
+# The pinned FPTN host ABI uses these exact client addresses and MTU.
+FPTN_TUN_ADDRESSES = ("10.0.0.1/32", "fd00::1/126")
+FPTN_TUN_MTU = 1420
+FPTN_ADDRESS_CONFLICT = "The fixed FPTN TUN addresses conflict with an existing network"
+
+
+def validate_fptn_addresses_available():
+    expected = [ipaddress.ip_interface(address).network for address in FPTN_TUN_ADDRESSES]
+    interfaces = query_ip_json(["address", "show"])
+    if not isinstance(interfaces, list):
+        raise HelperError("Interface addresses could not be inspected")
+    for interface in interfaces:
+        if not isinstance(interface, dict) or not isinstance(interface.get("addr_info"), list):
+            raise HelperError("Interface addresses could not be inspected")
+        for address in interface["addr_info"]:
+            try:
+                observed = ipaddress.ip_network(f'{address["local"]}/{address["prefixlen"]}', strict=False)
+            except (KeyError, TypeError, ValueError):
+                raise HelperError("Interface addresses could not be inspected") from None
+            if any(observed.version == network.version and observed.overlaps(network) for network in expected):
+                raise HelperError(FPTN_ADDRESS_CONFLICT)
+
+    # A static on-link gateway can exist even outside an assigned /32 or /128.
+    for family, network in zip(FAMILIES, expected):
+        routes = query_ip_json(["-" + str(family), "route", "show", "table", "254"], allow_missing=True)
+        if not isinstance(routes, list):
+            raise HelperError("The main route table could not be inspected")
+        for route in routes:
+            if not isinstance(route, dict):
+                raise HelperError("The main route table could not be inspected")
+            if "gateway" in route:
+                try:
+                    gateway = ipaddress.ip_address(route["gateway"])
+                except (TypeError, ValueError):
+                    raise HelperError("The main route table could not be inspected") from None
+                if gateway in network:
+                    raise HelperError(FPTN_ADDRESS_CONFLICT)
+
+
+def configure_owned_fptn_tun(state):
+    name = state["interfaceName"]
+    # The identity is persisted before the first interface mutation so rollback
+    # can remove only this persistent link after a partial setup failure.
+    commands = (
+        ["link", "set", "dev", name, "mtu", str(FPTN_TUN_MTU)],
+        ["address", "add", FPTN_TUN_ADDRESSES[0], "dev", name],
+        ["-6", "address", "add", FPTN_TUN_ADDRESSES[1], "dev", name, "nodad"],
+        ["link", "set", "dev", name, "up"],
+    )
+    for command in commands:
+        if not native_parent_identity_current(state):
+            raise HelperError("The original FPTN TUN link identity changed")
+        run_ip(command)
+    if not native_parent_identity_current(state):
+        raise HelperError("The original FPTN TUN link identity changed")
+
+
 def start_fptn_tun(lease_id, uid, gid, request):
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("An FPTN TUN lease with this ID already exists")
     validate_native_policy_group_start(uid, "fptn-tun", request.get("policyGroupId"))
     if os.path.lexists("/sys/class/net/ozero-fptn"):
         raise HelperError("The FPTN TUN interface is already in use")
+    validate_fptn_addresses_available()
     state = {
         "version": STATE_VERSION,
         "uuid": lease_id,
@@ -6510,6 +6573,8 @@ def start_fptn_tun(lease_id, uid, gid, request):
             "user", str(uid), "group", str(gid),
         ])
         state["linkIndex"] = tunnel_link_index(request["interfaceName"])
+        write_state(state)
+        configure_owned_fptn_tun(state)
         state["phase"] = "active"
         write_state(state)
     except HelperError as failure:
@@ -10248,7 +10313,12 @@ class SessionBroker:
         if isinstance(root_cause, ResolverInspectionError):
             return "RESOLVER_UNAVAILABLE", {}
         if isinstance(root_cause, ResidualRoutingPolicyError):
-            return "ROUTING_POLICY_UNVERIFIED", {}
+            family, priority = root_cause.family, root_cause.priority
+            params = {}
+            if (type(family) is int and family in (4, 6)
+                    and type(priority) is int and 0 <= priority <= 0xFFFFFFFF):
+                params = {"family": family, "priority": priority}
+            return "ROUTING_POLICY_UNVERIFIED", params
         if isinstance(root_cause, TunUnavailableError):
             return "TUN_UNAVAILABLE", {}
         if isinstance(root_cause, UnsupportedHelperToolError):
@@ -10269,6 +10339,7 @@ class SessionBroker:
                 "The route lease state could not be removed": "STATE_UNAVAILABLE",
                 "The local route table could not be inspected": "ROUTES_UNAVAILABLE",
                 "The Ozero route table is already in use": "ROUTE_TABLE_IN_USE",
+                FPTN_ADDRESS_CONFLICT: "FPTN_TUN_ADDRESS_CONFLICT",
             }
             code = diagnostic_codes.get(str(root_cause))
             if code:

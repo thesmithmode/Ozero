@@ -381,6 +381,11 @@ class AggregateTest(unittest.TestCase):
                     coverage.add_native_reports(group, reports, defaultdict(list), defaultdict(list))
                 for name in coverage.FPTN_INLINE_HEADERS:
                     reports.append(self.gcov(name, str(next(root.rglob(name))), [0, 1]))
+            else:
+                with self.assertRaisesRegex(ValueError, "ozero_linux_owned_tun_device.h"):
+                    coverage.add_native_reports(group, reports, defaultdict(list), defaultdict(list))
+                for name in coverage.FPTN_DESKTOP_INLINE_HEADERS:
+                    reports.append(self.gcov(name, str(next(root.rglob(name))), [0, 1]))
             coverage.add_native_reports(group, reports, self.lines, self.branches)
             self.gcov(sources[0].stem, str(sources[0]), [])
             with self.assertRaisesRegex(ValueError, "missing gcov branch"):

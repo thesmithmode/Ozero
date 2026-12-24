@@ -103,13 +103,17 @@ internal class LinuxHelperBrokerException(
     val conflictInterface: String? = null,
     val conflictOwner: String? = null,
     val handoverManager: String? = null,
+    val residualRule: LinuxResidualRoutingRule? = null,
 ) : IOException(message, cause)
+
+internal data class LinuxResidualRoutingRule(val family: Int, val priority: Long)
 
 internal data class LinuxHelperFailureDetails(
     val errorCode: String,
     val conflictInterface: String?,
     val conflictOwner: String? = null,
     val handoverManager: String? = null,
+    val residualRule: LinuxResidualRoutingRule? = null,
 )
 
 internal fun linuxHelperFailureDetails(failure: Throwable?): LinuxHelperFailureDetails? {
@@ -123,6 +127,7 @@ internal fun linuxHelperFailureDetails(failure: Throwable?): LinuxHelperFailureD
                 helperFailure.conflictInterface,
                 helperFailure.conflictOwner,
                 helperFailure.handoverManager,
+                helperFailure.residualRule,
             )
         }
         current = current.cause
@@ -228,11 +233,12 @@ internal fun linuxHelperFailureText(code: String, params: JSONObject): String = 
             "Ozero не переключал системный резолвер."
     "RESOLVER_ACCESS_DENIED" ->
         "systemd-resolved отказал в доступе к DNS через D-Bus. Проверьте права службы и журнал."
-    "ROUTING_POLICY_UNVERIFIED" ->
-        "Обнаружено раннее правило маршрутизации без подтверждённого активного VPN. " +
-            "Проверьте правила, оставленные предыдущим VPN, и повторите. Ozero их не менял."
+    "ROUTING_POLICY_UNVERIFIED" -> residualRoutingFailureText(params)
     "TUN_UNAVAILABLE" ->
         "Устройство Linux TUN недоступно или не разрешает чтение и запись. Проверьте поддержку TUN в системе и повторите подключение."
+    "FPTN_TUN_ADDRESS_CONFLICT" ->
+        "Фиксированные адреса FPTN пересекаются с другой локальной сетью. " +
+            "Подключение отменено, существующая сеть не изменена."
     "TOOL_UNSUPPORTED" ->
         "Установленная версия iproute2 не поддерживает нужную сетевую операцию. " +
             "Обновите пакет iproute2 и повторите подключение."
@@ -410,7 +416,7 @@ internal fun linuxHelperInstallHint(failure: Throwable): String? {
                 POLKIT_CANCELLED, POLKIT_FAILED, AUTH_AGENT_DISPLAY_UNAVAILABLE, AUTH_AGENT_REGISTRATION_FAILED,
                 AUTH_AGENT_SECURITY_FAILED, AUTH_AGENT_LAUNCH_FAILED, AUTH_AGENT_REQUEST_REJECTED,
                 AUTH_AGENT_NO_PROMPT, AUTH_AGENT_AUTHENTICATION_FAILED,
-                "RESOLVER_UNAVAILABLE", "RESOLVER_ACCESS_DENIED" ->
+                "RESOLVER_UNAVAILABLE", "RESOLVER_ACCESS_DENIED", "FPTN_TUN_ADDRESS_CONFLICT" ->
                     return linuxHelperFailureText(code, JSONObject())
             }
         }
@@ -589,6 +595,7 @@ private fun readLinuxHelperDiagnosticLine(input: InputStream): String? {
 private val HELPER_ERROR_CODES = setOf(
     "START_CANCELLED", "ROUTE_CONFLICT", "PORT_IN_USE", "DEPENDENCY_MISSING", "HELPER_FAILED",
     "RESOLVER_UNAVAILABLE", "RESOLVER_ACCESS_DENIED", "ROUTING_POLICY_UNVERIFIED", "TUN_UNAVAILABLE",
+    "FPTN_TUN_ADDRESS_CONFLICT",
     "TOOL_UNSUPPORTED", "WORKER_START_FAILED", "SYSTEM_DIRECTORY_UNAVAILABLE", "SYSTEM_COMPONENT_UNAVAILABLE",
     "SYSTEM_COMPONENT_UNTRUSTED", "STATE_UNAVAILABLE", "ROUTES_UNAVAILABLE", "ROUTE_TABLE_IN_USE",
     "SESSION_ACTIVE", "STALE_SESSION", "INSTALLATION_INVALID", "WARP_HANDSHAKE_TIMEOUT", "ENGINE_START_FAILED",
@@ -604,7 +611,31 @@ private val HELPER_ENGINE_NAMES = mapOf(
     "tunnel" to "туннель",
 )
 
+private fun residualRoutingRule(params: JSONObject): LinuxResidualRoutingRule? {
+    if (params.keys().asSequence().toSet() != setOf("family", "priority")) return null
+    val family = when (val value = params.opt("family")) {
+        is Int -> value.toLong()
+        is Long -> value
+        else -> return null
+    }
+    val priority = when (val value = params.opt("priority")) {
+        is Int -> value.toLong()
+        is Long -> value
+        else -> return null
+    }
+    if (family !in listOf(4L, 6L) || priority !in 0..0xFFFFFFFFL) return null
+    return LinuxResidualRoutingRule(family.toInt(), priority)
+}
+
+private fun residualRoutingFailureText(params: JSONObject): String {
+    val rule = residualRoutingRule(params)
+    val detail = rule?.let { "IPv${it.family}, приоритет ${it.priority}. " }.orEmpty()
+    return "Обнаружено раннее правило маршрутизации без подтверждённого активного VPN. " +
+        detail + "Проверьте правила, оставленные предыдущим VPN, и повторите. Ozero их не менял."
+}
+
 private fun hasSafeErrorParams(code: String, params: JSONObject): Boolean = when (code) {
+    "ROUTING_POLICY_UNVERIFIED" -> params.length() == 0 || residualRoutingRule(params) != null
     "ROUTE_CONFLICT" -> params.length() == 0 ||
         run {
             val keys = params.keys().asSequence().toSet()
@@ -1450,6 +1481,7 @@ internal class LinuxHelperSessionBrokerClient(
                     conflictInterface = params.opt("interface") as? String,
                     conflictOwner = params.opt("owner") as? String,
                     handoverManager = params.opt("handoverManager") as? String,
+                    residualRule = if (code == "ROUTING_POLICY_UNVERIFIED") residualRoutingRule(params) else null,
                 ),
             )
             return

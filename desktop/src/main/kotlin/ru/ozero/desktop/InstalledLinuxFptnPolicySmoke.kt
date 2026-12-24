@@ -16,6 +16,7 @@ import ru.ozero.desktop.engines.singbox.PolicyTunTargetBridge
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
 
 /** Installed FPTN app and helper with the real pinned upstream peer in a private network lab. */
 internal object InstalledLinuxFptnPolicySmoke {
@@ -103,14 +104,21 @@ internal object InstalledLinuxFptnPolicySmoke {
         val candidates = if (terminating) listOf(working) else listOf(working.copy(port = PORT + 1), working)
         val started = connection.connectEgressAsync(token.copy(servers = candidates), candidates, SNI)
             .get(100, TimeUnit.SECONDS)
-        check(started == FptnDesktopConnection.StartAttemptResult.ACTIVE) {
-            "Native FPTN egress did not start: $started"
+        if (started != FptnDesktopConnection.StartAttemptResult.ACTIVE) {
+            val category = fptnSmokeFailureCategory(connection.snapshot().diagnosticFailure)
+            println("OZERO_INSTALLED_FPTN_START_FAILURE category=$category")
+            error("Native FPTN egress did not start: $started ($category)")
         }
         if (!terminating) println("OZERO_INSTALLED_FPTN_AUTO_FALLBACK_READY")
         val egress = checkNotNull(connection.activeEgressTarget())
         val address = egress.addresses.single { ':' !in it }.substringBefore('/')
         check(address.matches(Regex("[0-9.]{7,15}")))
         println("OZERO_INSTALLED_FPTN_EGRESS_V4=$address")
+        System.out.flush()
+        // The root-owned private harness checks the actual unprivileged
+        // process, attached kernel TUN and original helper lease before
+        // allowing classifier startup. Do not race the observation with Stop.
+        awaitNativeTunProof(if (terminating) 2 else 1)
         val target = PolicyTunTargetBridge.fromFptn(
             "fptn",
             egress,
@@ -141,6 +149,38 @@ internal object InstalledLinuxFptnPolicySmoke {
         check(connection.snapshot().state == DesktopVpnController.State.STOPPED)
         requirePhysical(dependencies)
         println("OZERO_INSTALLED_FPTN_POLICY_STOP_OK")
+    }
+
+    private fun awaitNativeTunProof(cycle: Int) {
+        val receipt = Path.of("/run/ozero-policy-lab/fptn-tun-proof-$cycle")
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+        while (!Files.exists(receipt, LinkOption.NOFOLLOW_LINKS) && System.nanoTime() < deadline) {
+            Thread.sleep(20)
+        }
+        check(
+            Files.isRegularFile(receipt, LinkOption.NOFOLLOW_LINKS) &&
+                Files.getOwner(receipt, LinkOption.NOFOLLOW_LINKS).name == "root" &&
+                !Files.isWritable(receipt) &&
+                Files.size(receipt) == 9L &&
+                Files.readString(receipt) == "verified\n",
+        ) { "The installed FPTN native TUN ownership proof was unavailable" }
+    }
+
+    internal fun fptnSmokeFailureCategory(failure: Throwable?): String {
+        val helperCode = linuxHelperFailureDetails(failure)?.errorCode
+        if (helperCode != null && helperCode.matches(Regex("[A-Z_]{1,64}"))) return "helper_$helperCode"
+        return when (failure?.message) {
+            "FPTN authentication failed" -> "native_auth"
+            "FPTN server could not be reached" -> "native_resolve"
+            "FPTN tunnel could not start" -> "native_tun"
+            "FPTN connection failed" -> "native_generic"
+            "FPTN host runner readiness timed out" -> "native_timeout"
+            "FPTN host runner exited before readiness" -> "native_early_exit"
+            "FPTN host runner closed its event stream" -> "native_event_eof"
+            "FPTN host runner returned an unexpected event" -> "native_event_mismatch"
+            "FPTN host runner exited during route activation" -> "native_exit_before_publication"
+            else -> "unclassified"
+        }
     }
 
     private fun verifyTargetLoss(dependencies: RunDependencies, runtime: DesktopPolicyRuntime) {

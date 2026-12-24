@@ -186,7 +186,9 @@ def validate_route_network_state(
             raise ResidualRoutingPolicyError(
                 "An earlier routing policy rule can bypass the Ozero tunnel. "
                 f"No active tunnel was identified for IPv{family} priority {unresolved_priority}; "
-                "existing rules were not changed."
+                "existing rules were not changed.",
+                family=family,
+                priority=unresolved_priority,
             )
 
         main_routes = query_ip_json(

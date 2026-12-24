@@ -266,7 +266,10 @@ class DnsRedirectError(HelperError):
 
 
 class ResidualRoutingPolicyError(HelperError):
-    pass
+    def __init__(self, message, family=None, priority=None):
+        super().__init__(message)
+        self.family = family
+        self.priority = priority
 
 
 class WireGuardObservationError(HelperError):

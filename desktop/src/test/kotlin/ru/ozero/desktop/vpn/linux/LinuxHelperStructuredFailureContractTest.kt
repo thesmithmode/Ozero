@@ -19,6 +19,7 @@ class LinuxHelperStructuredFailureContractTest {
             "POLKIT_FAILED" to "pkexec",
             "RESOLVER_UNAVAILABLE" to "systemd-resolved",
             "RESOLVER_ACCESS_DENIED" to "D-Bus",
+            "FPTN_TUN_ADDRESS_CONFLICT" to "локальной сетью",
         )
         expected.forEach { (code, guidance) ->
             val failure = LinuxHelperBrokerException("raw failure", errorCode = code)
@@ -81,6 +82,7 @@ class LinuxHelperStructuredFailureContractTest {
             Triple("RESOLVER_UNAVAILABLE", JSONObject(), "systemd-resolved"),
             Triple("RESOLVER_ACCESS_DENIED", JSONObject(), "D-Bus"),
             Triple("TUN_UNAVAILABLE", JSONObject(), "TUN"),
+            Triple("FPTN_TUN_ADDRESS_CONFLICT", JSONObject(), "локальной сетью"),
             Triple("SYSTEM_DIRECTORY_UNAVAILABLE", JSONObject(), "права доступа"),
             Triple("SYSTEM_COMPONENT_UNAVAILABLE", JSONObject(), "права доступа"),
             Triple("SYSTEM_COMPONENT_UNTRUSTED", JSONObject(), "владельца"),
@@ -95,6 +97,26 @@ class LinuxHelperStructuredFailureContractTest {
             assertEquals(code, failure.errorCode)
             assertTrue(failure.message.orEmpty().contains(expected), code)
             assertFalse(failure.message.orEmpty().contains("private helper details"))
+        }
+    }
+
+    @Test
+    fun `early routing refusal preserves safe family and priority through the UI sanitizer`() {
+        for (family in listOf(4, 6)) {
+            val failure = rejectedStart(
+                "ROUTING_POLICY_UNVERIFIED",
+                JSONObject().put("family", family).put("priority", 9000),
+            )
+            val wrapped = IOException("private outer error", failure)
+            assertEquals(
+                LinuxResidualRoutingRule(family, 9000),
+                linuxHelperFailureDetails(wrapped)?.residualRule,
+            )
+            val expected = "IPv$family, приоритет 9000"
+            assertTrue(failure.message.orEmpty().contains(expected))
+            val displayed = ru.ozero.desktop.settings.DesktopConnectionDiagnostics.sanitizeFailure(wrapped, "fallback")
+            assertTrue(displayed.contains(expected))
+            assertFalse(displayed.contains("private"))
         }
     }
 
@@ -122,6 +144,14 @@ class LinuxHelperStructuredFailureContractTest {
             "DEPENDENCY_MISSING" to JSONObject().put("dependency", "unknown"),
             "TOOL_UNSUPPORTED" to JSONObject(),
             "TOOL_UNSUPPORTED" to JSONObject().put("tool", "unknown"),
+            "ROUTING_POLICY_UNVERIFIED" to JSONObject().put("family", 4),
+            "ROUTING_POLICY_UNVERIFIED" to JSONObject().put("family", 5).put("priority", 9000),
+            "ROUTING_POLICY_UNVERIFIED" to JSONObject().put("family", "4").put("priority", 9000),
+            "ROUTING_POLICY_UNVERIFIED" to JSONObject().put("family", 4).put("priority", true),
+            "ROUTING_POLICY_UNVERIFIED" to JSONObject().put("family", 4).put("priority", 1.5),
+            "ROUTING_POLICY_UNVERIFIED" to JSONObject().put("family", 4).put("priority", -1),
+            "ROUTING_POLICY_UNVERIFIED" to JSONObject().put("family", 4).put("priority", 0x100000000L),
+            "ROUTING_POLICY_UNVERIFIED" to JSONObject().put("family", 4).put("priority", 9).put("path", "secret"),
             "HELPER_FAILED" to JSONObject().put("message", "untrusted"),
         )
         for ((code, params) in invalid) {
