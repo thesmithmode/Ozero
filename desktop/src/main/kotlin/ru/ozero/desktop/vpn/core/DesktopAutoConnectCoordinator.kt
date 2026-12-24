@@ -5,6 +5,7 @@ import java.util.concurrent.CompletionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
+import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
 import ru.ozero.desktop.vpn.linux.linuxLocalAuthorizationErrorCodes
 
 internal sealed interface DesktopEngineStartOutcome {
@@ -19,6 +20,27 @@ internal sealed interface DesktopEngineStartOutcome {
         val conflictOwner: String? = null,
         val handoverManager: String? = null,
     ) : DesktopEngineStartOutcome
+}
+
+internal fun nativeStartupFailureOutcome(
+    engine: String,
+    cleanupComplete: Boolean,
+    safeError: String?,
+    failure: Throwable?,
+): DesktopEngineStartOutcome.Failed {
+    val details = linuxHelperFailureDetails(failure)
+    return DesktopEngineStartOutcome.Failed(
+        errorCode = details?.errorCode,
+        conflictInterface = details?.conflictInterface,
+        conflictOwner = details?.conflictOwner,
+        handoverManager = details?.handoverManager,
+        cleanupComplete = cleanupComplete,
+        message = safeError?.takeIf(String::isNotBlank) ?: if (cleanupComplete) {
+            "Не удалось запустить $engine."
+        } else {
+            "Не удалось полностью очистить $engine-сеанс. Нажмите «Отключить» повторно."
+        },
+    )
 }
 
 internal class DesktopAutoConnectCoordinator(

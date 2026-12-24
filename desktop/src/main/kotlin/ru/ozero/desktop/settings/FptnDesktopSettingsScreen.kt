@@ -80,7 +80,6 @@ fun FptnDesktopSettingsScreen(
         DesktopVpnController.State.VERIFIED,
     )
     val connected = state == DesktopVpnController.State.VERIFIED
-    var tokenDraft by remember(servers) { mutableStateOf("") }
     val canSelectServer = !sharedPolicy && canSelectFptnServer(state, operationPending)
     val canConnect = servers.isNotEmpty() &&
         selectedServer != null &&
@@ -94,27 +93,7 @@ fun FptnDesktopSettingsScreen(
         OutlinedButton(onClick = onImport, enabled = canSelectServer) {
             Text(if (servers.isEmpty()) "Импортировать токен" else "Заменить токен")
         }
-        FptnTokenCard(
-            tokenDraft = tokenDraft,
-            error = tokenActions.importError,
-            labels = FptnTokenLabels(
-                title = desktopString("fptn_section_token"),
-                description = desktopString("fptn_section_token_description"),
-                hint = desktopString("fptn_token_hint"),
-                save = desktopString("fptn_token_save"),
-                edit = desktopString("fptn_token_edit"),
-                botHint = desktopString("fptn_bot_hint"),
-            ),
-            tokenEditing = true,
-            tokenSaving = !canSelectServer,
-            maskDraft = true,
-            onDraftChange = {
-                tokenDraft = it
-                tokenActions.clearError()
-            },
-            onEdit = {},
-            onSave = { if (tokenActions.save(tokenDraft.trim())) tokenDraft = "" },
-        )
+        DesktopFptnTokenCard(servers, canSelectServer, tokenActions)
         FptnCard("fptn_bypass_card") {
             FptnCardHeader(Icons.Filled.Lock, "SNI")
             FptnSniEditor(
@@ -228,4 +207,45 @@ private fun StatusCard(message: String) {
             color = MaterialTheme.colorScheme.onErrorContainer,
         )
     }
+}
+
+@Composable
+private fun DesktopFptnTokenCard(
+    servers: List<FptnDesktopServer>,
+    canSelectServer: Boolean,
+    tokenActions: FptnTokenActions,
+) {
+    var tokenDraft by remember(servers) { mutableStateOf("") }
+    var tokenEditing by remember(servers) { mutableStateOf(servers.isEmpty()) }
+    FptnTokenCard(
+        tokenDraft = if (tokenEditing) tokenDraft else "********",
+        error = tokenActions.importError,
+        labels = FptnTokenLabels(
+            title = desktopString("fptn_section_token"),
+            description = desktopString("fptn_section_token_description"),
+            hint = desktopString("fptn_token_hint"),
+            save = desktopString("fptn_token_save"),
+            edit = desktopString("fptn_token_edit"),
+            botHint = desktopString("fptn_bot_hint"),
+        ),
+        tokenEditing = tokenEditing,
+        tokenSaving = !canSelectServer,
+        maskDraft = true,
+        onDraftChange = {
+            tokenDraft = it
+            tokenActions.clearError()
+        },
+        onEdit = {
+            if (canSelectServer) {
+                tokenDraft = ""
+                tokenEditing = true
+            }
+        },
+        onSave = {
+            if (tokenActions.save(tokenDraft.trim())) {
+                tokenDraft = ""
+                if (servers.isNotEmpty()) tokenEditing = false
+            }
+        },
+    )
 }

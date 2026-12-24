@@ -12,6 +12,7 @@ import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopBackupRollbackException
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopSingboxProfileStore
+import ru.ozero.desktop.settings.DesktopSingboxPresets
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 import ru.ozero.desktop.settings.DesktopSubscriptionRefreshException
@@ -343,6 +344,29 @@ internal val DesktopAppState.refreshSubscriptionBatch:
             }
         }
     }
+
+/** One startup reconciliation, after onboarding; leave an unreadable or full catalogue intact. */
+internal suspend fun DesktopAppState.seedBundledSingboxSubscriptions(): Boolean {
+    if (onboarding || !canEditSubscriptionCatalog()) return false
+    val seeded = DesktopSingboxPresets.seedMissing(subscriptionGroups)
+    if (seeded == subscriptionGroups) return true
+    // Reserve both editing and backup admission until the complete catalogue is durable.
+    refreshingSubscriptionId = AUTO_SUBSCRIPTIONS_REFRESH_ID
+    subscriptionCatalogCommitting = true
+    return try {
+        val saved = withContext(Dispatchers.IO) { runCatching { subscriptionStore.save(seeded) } }
+        if (saved.isSuccess) {
+            subscriptionGroups = seeded
+            subscriptionError = null
+        } else {
+            subscriptionError = "Не удалось сохранить стандартные подписки sing-box."
+        }
+        saved.isSuccess
+    } finally {
+        subscriptionCatalogCommitting = false
+        refreshingSubscriptionId = null
+    }
+}
 
 internal val DesktopAppState.refreshAllSubscriptions: () -> Unit get() = {
     refreshSubscriptionBatch(subscriptionGroups, ALL_SUBSCRIPTIONS_REFRESH_ID)

@@ -2035,7 +2035,7 @@ jobs:
             bash .github/scripts/linux-deb-menu-smoke.sh "$OZERO_INSTALLED_LAUNCHER"
       - name: Verify installed Polkit authentication from an active login and separate service
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
-        timeout-minutes: 4
+        timeout-minutes: 6
         run: |
           sudo env GITHUB_ACTIONS=true /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_polkit.py
       - name: Verify installed Debian app connects, routes traffic, and restores the namespace

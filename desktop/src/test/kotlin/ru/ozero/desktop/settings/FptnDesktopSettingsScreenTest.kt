@@ -242,6 +242,44 @@ class FptnDesktopSettingsScreenTest {
         assertEquals(1, disconnectCalls)
     }
 
+    @Test
+    fun `saved token is masked editable only when idle and remains saved after a replacement`() = runComposeUiTest {
+        val server = FptnDesktopServer("Existing", "server.example", 443, "fingerprint", null)
+        var state by mutableStateOf(DesktopVpnController.State.STOPPED)
+        val submitted = mutableListOf<String>()
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(460.dp, 560.dp)) {
+                    FptnDesktopSettingsScreen(
+                        servers = listOf(server), selectedServer = server,
+                        sniEditorState = FptnSniEditorUiState(DEFAULT_FPTN_SNI_DOMAIN, DEFAULT_FPTN_SNI_DOMAIN, null),
+                        sniEditorActions = FptnSniEditorUiActions({}, {}, {}),
+                        state = state, operationPending = false, failure = null,
+                        onImport = {}, onSelectServer = {}, onConnect = {}, onDisconnect = {},
+                        tokenActions = FptnTokenActions(save = {
+                            submitted.add(it)
+                            it == "replacement"
+                        }),
+                    )
+                }
+            }
+        }
+        onNodeWithTag("fptn_token_field").assertIsNotEnabled()
+        onNodeWithTag("fptn_token_save").assertDoesNotExist()
+        onNodeWithTag("fptn_token_edit").performScrollTo().assertIsEnabled().performClick()
+        onNodeWithTag("fptn_token_field").assertIsEnabled().performTextReplacement("invalid")
+        onNodeWithTag("fptn_token_save").performClick()
+        onNodeWithTag("fptn_token_field").assertIsEnabled().performTextReplacement("replacement")
+        onNodeWithTag("fptn_token_save").performClick()
+        onNodeWithTag("fptn_token_field").assertIsNotEnabled()
+        onNodeWithTag("fptn_token_save").assertDoesNotExist()
+        onNodeWithTag("fptn_token_edit").assertIsEnabled()
+        runOnIdle { assertEquals(listOf("invalid", "replacement"), submitted) }
+        state = DesktopVpnController.State.VERIFIED
+        waitForIdle()
+        onNodeWithTag("fptn_token_edit").assertIsNotEnabled()
+    }
+
     private fun ComposeUiTest.checkTokenDraft() {
         val tokenField = onNodeWithTag("fptn_token_field")
         val saveToken = onNodeWithTag("fptn_token_save")

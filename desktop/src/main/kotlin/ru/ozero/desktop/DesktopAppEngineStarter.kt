@@ -25,6 +25,7 @@ import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.core.nativeStartupFailureOutcome
 import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroupAction
@@ -528,17 +529,18 @@ private fun DesktopAppState.startFptnEngine(
                         )
                     }
                 }
-                FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP ->
+                FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP,
+                FptnDesktopConnection.StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED -> {
+                    val snapshot = fptnConnection.snapshot()
                     CompletableFuture.completedFuture(
-                        DesktopEngineStartOutcome.Failed(true, "Не удалось запустить FPTN."),
-                    )
-                FptnDesktopConnection.StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED ->
-                    CompletableFuture.completedFuture(
-                        DesktopEngineStartOutcome.Failed(
-                            false,
-                            "Не удалось очистить FPTN route lease.",
+                        nativeStartupFailureOutcome(
+                            engine = "FPTN",
+                            cleanupComplete = result == FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP,
+                            safeError = snapshot.errorMessage,
+                            failure = snapshot.diagnosticFailure,
                         ),
                     )
+                }
                 FptnDesktopConnection.StartAttemptResult.CANCELLED ->
                     CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
                 FptnDesktopConnection.StartAttemptResult.NOT_STARTED ->

@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Test
 
 class DesktopSubscriptionStartupContractTest {
     @Test
-    fun `desktop startup loads saved subscriptions without adding bundled sources`() {
+    fun `initial composition stays read only and installed startup seeds after onboarding`() {
         val mainSourceFile = locateMainSource()
         val mainSource = mainSourceFile.readText()
         val loadStart = mainSource.indexOf("val loadedSubscriptionGroups = run {")
@@ -19,6 +19,16 @@ class DesktopSubscriptionStartupContractTest {
         assertTrue("subscriptionStore.load()" in startupLoad)
         assertFalse("addMissingPresets" in startupLoad)
         assertFalse("loadDesktopSubscriptionPresets" in startupLoad)
+        assertFalse("subscriptionStore.save" in startupLoad)
+        val launch = mainSourceFile.resolveSibling("Main.kt").readText()
+        assertTrue("seedBundledSubscriptions = true" in launch)
+        val background = launch.substringAfter(
+            "LaunchedEffect(subscriptionStore, onboarding, ui.seedBundledSubscriptions)",
+        )
+        assertTrue(background.contains("if (!onboarding)"))
+        val seed = background.indexOf("seedBundledSingboxSubscriptions()")
+        val refresh = background.indexOf("currentRefreshDueSubscriptions.value()")
+        assertTrue(seed >= 0 && refresh > seed)
     }
 
     private fun locateMainSource(): File {

@@ -5,6 +5,7 @@ Use systemd/PAM for an actual active session, plus an otherwise identical
 service outside that session, reflecting both supported launch contexts.
 """
 import contextlib
+import grp
 import json
 import os
 from pathlib import Path
@@ -21,8 +22,8 @@ AGENT = "/usr/libexec/ozero/ozero-auth-agent"
 READY = "OZERO_POLKIT_TEST_ACTIVE_SESSION_READY"
 
 
-def run(command, **kwargs):
-    return subprocess.run(command, check=True, timeout=20, **kwargs)
+def run(command, timeout=20, **kwargs):
+    return subprocess.run(command, check=True, timeout=timeout, **kwargs)
 
 
 def fields(command):
@@ -149,8 +150,25 @@ def retire_login(login, unit):
                 login.wait(timeout=3)
 
 
-def cleanup_account(user, service_unit, login_unit):
+def synthetic_account(user, home):
+    # Consult only the exact local fixture row, never any unrelated account data.
+    rows = [line.split(":") for line in Path("/etc/passwd").read_text().splitlines()
+            if line.split(":", 1)[0] == user]
+    if not rows:
+        return None
+    if len(rows) != 1 or len(rows[0]) != 7 or rows[0][5] != str(home):
+        raise RuntimeError("Synthetic account has an unexpected identity")
+    account = pwd.getpwnam(user)
+    if (account.pw_dir != str(home) or account.pw_uid <= 0 or str(account.pw_uid) != rows[0][2]
+            or str(account.pw_gid) != rows[0][3] or account.pw_gid != grp.getgrnam("nogroup").gr_gid):
+        raise RuntimeError("Synthetic account identity did not match the fixture")
+    return account
+
+
+def cleanup_account(user, service_unit, login_unit, home):
     failures = []
+    if synthetic_account(user, home) is None:
+        return
     for command in (
         ["systemctl", "stop", service_unit, login_unit],
         ["loginctl", "terminate-user", user],
@@ -183,11 +201,25 @@ def installed_fixture():
         script = root / "smoke.py"
         shutil.copyfile(__file__, script)
         script.chmod(0o644)
-        run(["useradd", "--create-home", "--shell", "/bin/sh", "--groups", "sudo", user])
+        home = root / "home"
+        home.mkdir(mode=0o700)
+        if synthetic_account(user, home) is not None:
+            raise RuntimeError("Unexpected preexisting synthetic account name")
         try:
-            account = pwd.getpwnam(user)
+            # Avoid copying /etc/skel, login database initialization and
+            # creating a new group; none are needed for this one login.
+            run(["useradd", "--no-log-init", "--no-create-home", "--no-user-group",
+                 "--home-dir", str(home), "--gid", str(grp.getgrnam("nogroup").gr_gid),
+                 "--shell", "/bin/sh", "--groups", "sudo", user],
+                timeout=60, stdin=subprocess.DEVNULL)
+            account = synthetic_account(user, home)
+            if account is None:
+                raise RuntimeError("Account creation did not create the exact synthetic row")
+            os.chown(home, account.pw_uid, account.pw_gid)
+            print("OZERO_POLKIT_FIXTURE_ACCOUNT_READY", flush=True)
             password = secrets.token_urlsafe(24)
-            run(["chpasswd"], input=f"{user}:{password}\n", text=True)
+            run(["chpasswd"], input=f"{user}:{password}\n", text=True, timeout=45)
+            print("OZERO_POLKIT_FIXTURE_PASSWORD_SET", flush=True)
             password_file = root / "password"
             fd = os.open(password_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w") as output:
@@ -208,6 +240,7 @@ def installed_fixture():
                         if login.poll() is not None or time.monotonic() >= deadline:
                             raise RuntimeError("The synthetic actual login did not become active")
                         time.sleep(.1)
+                    print(READY, flush=True)
                     # Same UID and an active real PAM login, but separate service
                     # cgroup and no XDG_SESSION_ID, matching the reported context.
                     service = subprocess.run(
@@ -231,7 +264,7 @@ def installed_fixture():
                 finally:
                     retire_login(login, login_unit)
         finally:
-            cleanup_account(user, service_unit, login_unit)
+            cleanup_account(user, service_unit, login_unit, home)
 
 
 if __name__ == "__main__":

@@ -23,12 +23,29 @@ internal object DesktopSingboxPresets {
         }.distinctBy(DesktopSingboxPresetGroup::url)
     }
 
+    /** Android seeds absent bundled URLs on launch. Never overwrite user-edited sources or cached nodes. */
+    fun seedMissing(
+        subscriptions: List<DesktopSubscriptionGroup>,
+        presets: List<DesktopSingboxPresetGroup> = groups,
+    ): List<DesktopSubscriptionGroup> {
+        val available = (DesktopSubscriptionStore.MAX_GROUPS - subscriptions.size).coerceAtLeast(0)
+        val additions = missing(subscriptions, presets).take(available).mapIndexed { index, preset ->
+            DesktopSubscriptionGroup(
+                id = DesktopSubscriptionStore.newGroupId(),
+                name = preset.name,
+                url = preset.url,
+                userOrder = subscriptions.size + index,
+            )
+        }
+        return subscriptions + additions
+    }
+
     /** Presets whose source URL is no longer among the user's subscriptions; user groups stay untouched. */
     fun missing(
         subscriptions: List<DesktopSubscriptionGroup>,
         presets: List<DesktopSingboxPresetGroup> = groups,
     ): List<DesktopSingboxPresetGroup> {
         val urls = subscriptions.mapTo(mutableSetOf()) { it.url.trim() }
-        return presets.filterNot { it.url in urls }
+        return presets.distinctBy(DesktopSingboxPresetGroup::url).filterNot { it.url in urls }
     }
 }

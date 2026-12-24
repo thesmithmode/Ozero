@@ -41,6 +41,9 @@ sealed interface FptnTokenParseResult {
 object FptnDesktopTokenParser {
     private const val MAX_ENCODED_CHARS = 2 * 1024 * 1024
     private const val MAX_DECOMPRESSED_BYTES = 1024 * 1024
+    private const val MAX_NATIVE_HOST_BYTES = 253
+    private const val MAX_NATIVE_CREDENTIAL_BYTES = 16 * 1024
+    private const val MAX_NATIVE_FINGERPRINT_BYTES = 128
 
     fun parse(raw: String): FptnTokenParseResult {
         if (raw.length > MAX_ENCODED_CHARS) return FptnTokenParseResult.InvalidToken
@@ -88,8 +91,8 @@ object FptnDesktopTokenParser {
             } else {
                 FptnDesktopToken(
                     version = root.optInt("version", 1),
-                    username = root.getString("username"),
-                    password = root.getString("password"),
+                    username = nativeInput(root.getString("username"), MAX_NATIVE_CREDENTIAL_BYTES),
+                    password = nativeInput(root.getString("password"), MAX_NATIVE_CREDENTIAL_BYTES),
                     servers = servers,
                 )
             }
@@ -108,12 +111,26 @@ object FptnDesktopTokenParser {
                 ).normalizedCountryCode()
             FptnDesktopServer(
                 name = server.getString("name"),
-                host = server.getString("host"),
+                host = nativeInput(server.getString("host"), MAX_NATIVE_HOST_BYTES).also { require(it.isNotBlank()) },
                 port = parsePort(server.get("port")),
-                md5Fingerprint = server.optString("md5_fingerprint", ""),
+                md5Fingerprint = nativeInput(
+                    server.optString("md5_fingerprint", ""), MAX_NATIVE_FINGERPRINT_BYTES, allowEmpty = true,
+                ),
                 countryCode = countryCode,
             )
         }
+
+    /** Match actual native FPTN host API bounds before the token is committed. */
+    private fun nativeInput(value: String, maximumBytes: Int, allowEmpty: Boolean = false): String {
+        require((allowEmpty || value.isNotEmpty()) && '\u0000' !in value) { "Invalid FPTN token field" }
+        val bytes = value.encodeToByteArray(throwOnInvalidSequence = true)
+        try {
+            require(bytes.size <= maximumBytes) { "Invalid FPTN token field length" }
+        } finally {
+            bytes.fill(0)
+        }
+        return value
+    }
 
     private fun parsePort(value: Any): Int {
         val port = when (value) {

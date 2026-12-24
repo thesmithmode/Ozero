@@ -316,7 +316,11 @@ internal fun runDesktopApplication(
     val windowIcon = remember { BitmapPainter(desktopLauncherIcon().toComposeImageBitmap()) }
 
     val uiOverrides = remember(initialOnboarding) {
-        DesktopAppUiOverrides(initialOnboarding = initialOnboarding, autoUpdateRuleSets = true)
+        DesktopAppUiOverrides(
+            initialOnboarding = initialOnboarding,
+            autoUpdateRuleSets = true,
+            seedBundledSubscriptions = true,
+        )
     }
 
     val shutdown = remember {
@@ -631,9 +635,13 @@ private fun DesktopAppState.MonitorDesktopBackgroundTasks() {
         }
     }
     val currentRefreshDueSubscriptions = rememberUpdatedState(refreshDueSubscriptions)
-    LaunchedEffect(subscriptionStore) {
+    LaunchedEffect(subscriptionStore, onboarding, ui.seedBundledSubscriptions) {
+        var seeded = !ui.seedBundledSubscriptions
         while (isActive) {
-            currentRefreshDueSubscriptions.value()
+            if (!onboarding) {
+                if (!seeded) seeded = seedBundledSingboxSubscriptions()
+                currentRefreshDueSubscriptions.value()
+            }
             refreshDueGfVpn()
             delay(SUBSCRIPTION_AUTO_UPDATE_TICK_MS)
         }

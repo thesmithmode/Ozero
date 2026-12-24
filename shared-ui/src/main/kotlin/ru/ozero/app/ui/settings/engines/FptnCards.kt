@@ -112,6 +112,7 @@ internal fun FptnTokenCard(
         } else {
             TextButton(
                 onClick = onEdit,
+                enabled = !tokenSaving,
                 modifier = Modifier.fillMaxWidth().testTag("fptn_token_edit"),
             ) {
                 Text(labels.edit)
