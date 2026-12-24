@@ -121,7 +121,10 @@ internal object InstalledLinuxPolicyGroupsSmoke {
         } else {
             emptyList()
         }
-        return RoutingConfig(processRules + listOf(direct) + ordered, RoutingGroupAction.Auto, privateDirect = false)
+        // DNS cannot evaluate process selectors. Keep the established domain-only
+        // Direct DNS rule ahead of those selectors; they still precede all remaining
+        // IP groups and the default action for the separate numeric process probes.
+        return RoutingConfig(listOf(direct) + processRules + ordered, RoutingGroupAction.Auto, privateDirect = false)
     }
 
     private data class ProcessClients(

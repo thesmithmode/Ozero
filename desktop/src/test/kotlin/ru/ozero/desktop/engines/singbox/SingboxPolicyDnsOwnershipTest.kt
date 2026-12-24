@@ -106,6 +106,24 @@ class SingboxPolicyDnsOwnershipTest {
     }
 
     @Test
+    fun `process block preserves conservative DNS unless domain rule is first`() = withRoutingHost("Linux") {
+        val process = RoutingGroup(
+            "process", "Process", true, RoutingGroupAction.Block,
+            RoutingGroupSources(processNames = listOf("name-denied")),
+        )
+        val direct = group("direct", RoutingGroupAction.Direct)
+        val conservative = build(listOf(process, direct))
+        assertTrue(conservative.dnsRules().none { it.optString("server") == "ozero-direct-dns" })
+        assertTrue(conservative.dnsRules().any { it.optString("server") == "ozero-fakeip" })
+        SingboxPolicyTunConfig.parse(conservative.toString(), target)
+
+        val domainFirst = build(listOf(direct, process))
+        val directRule = domainFirst.dnsRules().single { it.optString("server") == "ozero-direct-dns" }
+        assertEquals(listOf("direct.example"), directRule.getJSONArray("domain").toList())
+        SingboxPolicyTunConfig.parse(domainFirst.toString(), target)
+    }
+
+    @Test
     fun `connection selectors cannot authorize DNS for an AND domain group`() = withRoutingHost("Linux") {
         val sources = listOf(
             RoutingGroupSources(domains = listOf("mixed.example"), ports = listOf(443)),

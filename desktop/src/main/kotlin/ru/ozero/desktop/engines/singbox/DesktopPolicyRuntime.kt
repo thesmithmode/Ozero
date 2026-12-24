@@ -165,6 +165,9 @@ internal class DesktopPolicyRuntime(
     /** A local network change invalidates traffic evidence without stopping the route lease. */
     fun networkChanged(): Unit = synchronized(lock) {
         val session = policySession ?: return@synchronized
+        // Network/wake events invalidate stability even when the classifier is
+        // already Failed. No wall-clock gap can rearm an exhausted budget.
+        classifierRecovery.invalidateHealth()
         if (closed || disconnecting || runner?.state() != SingboxPolicyTunRunner.State.Active) return@synchronized
         session.networkProof.changed(PolicyTime.now())
         if (verified) {
@@ -183,6 +186,12 @@ internal class DesktopPolicyRuntime(
             if (policySession !== session) return@synchronized false
             val currentRunner = runner
             val recoveryAllowed = !operationPending && !disconnecting && !closed
+            val proofIsCurrent = verified &&
+                session.probeResult is LinuxPolicyProbeResult.Verified &&
+                session.proof.matches(revisions)
+            classifierRecovery.observeHealthy(
+                recoveryAllowed && proofIsCurrent && currentRunner?.state() == SingboxPolicyTunRunner.State.Active
+            )
             if (classifierRecovery.scheduleIfFailed(
                     session, currentRunner, recoveryAllowed, job == null,
                     stillCurrent = {
@@ -245,6 +254,7 @@ internal class DesktopPolicyRuntime(
             }
             session.evidence = PolicySession.Evidence(++proofGeneration, result)
             verified = result is LinuxPolicyProbeResult.Verified
+            classifierRecovery.recordProofValidity(verified)
         }
     }
 
@@ -276,6 +286,9 @@ internal class DesktopPolicyRuntime(
             } else {
                 verified = true
             }
+            classifierRecovery.recordProofValidity(
+                verified && expected != null && result is LinuxPolicyProbeResult.Verified
+            )
             true
         }
     }
@@ -662,10 +675,16 @@ private class PolicyClassifierRecovery(
     private val executor: Executor,
     private val onFailure: (Throwable) -> Unit,
 ) {
-    var inFlight = false
-        private set
-    private var attempts = 0
-    private var lastAttempt: PolicyTime? = null
+    private val budget = PolicyClassifierRecoveryBudget()
+    val inFlight: Boolean get() = budget.inFlight
+
+    fun observeHealthy(healthy: Boolean) = budget.observeHealthy(System.nanoTime(), healthy)
+
+    fun invalidateHealth() = budget.invalidateHealth()
+
+    fun recordProofValidity(valid: Boolean) {
+        if (!valid) invalidateHealth()
+    }
 
     /** Admitted by the runtime lock. Previous proof must stop before replacement. */
     fun scheduleIfFailed(
@@ -678,7 +697,7 @@ private class PolicyClassifierRecovery(
         onRecovered: () -> Unit,
     ): Boolean {
         if (!recoveryAllowed || runner?.canRecoverClassifier != true) return false
-        if (!initiate || !claim(PolicyTime.now())) return true
+        if (!initiate || !budget.claim(PolicyTime.now())) return true
         val previousProbe = session.probe
         previousProbe?.cancel()
         onPending()
@@ -690,7 +709,7 @@ private class PolicyClassifierRecovery(
                     runner.recoverClassifier() == SingboxPolicyTunRunner.State.Active
                 }.onFailure(onFailure).getOrDefault(false)
             synchronized(lock) {
-                finish(PolicyTime.now())
+                budget.finish(PolicyTime.now())
                 if (stillCurrent()) {
                     if (session.probe === previousProbe) session.probe = null
                     // Process readiness never restores verified traffic evidence.
@@ -701,31 +720,7 @@ private class PolicyClassifierRecovery(
         return true
     }
 
-    private fun claim(now: PolicyTime): Boolean {
-        if (inFlight || attempts >= MAX_ATTEMPTS) return false
-        val delay = if (attempts == 1) FIRST_DELAY else SECOND_DELAY
-        if (lastAttempt?.let { now.elapsedSince(it) < delay } == true) return false
-        attempts++
-        inFlight = true
-        return true
-    }
-
-    private fun finish(now: PolicyTime) {
-        inFlight = false
-        lastAttempt = now
-    }
-
-    fun reset() {
-        attempts = 0
-        inFlight = false
-        lastAttempt = null
-    }
-
-    private companion object {
-        const val MAX_ATTEMPTS = 3
-        const val FIRST_DELAY = 2_000_000_000L
-        const val SECOND_DELAY = 5_000_000_000L
-    }
+    fun reset() = budget.reset()
 }
 
 private class PolicyRuntimeOperations(private val lock: Any) {
