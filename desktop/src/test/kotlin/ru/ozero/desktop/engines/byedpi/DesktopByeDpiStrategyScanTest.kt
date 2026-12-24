@@ -95,6 +95,31 @@ internal class DesktopByeDpiStrategyScanTest {
     }
 
     @Test
+    fun `HTTPS measurement waits for the final response after bounded informational replies`() {
+        fun response(value: String) = DataInputStream(value.byteInputStream())
+        val hints = "HTTP/1.1 103 Early Hints\r\nLink: </style.css>; rel=preload\r\n\r\n"
+        val success = "HTTP/1.1 206 Partial\r\nContent-Length: 3\r\n\r\nabc"
+        assertEquals(206, readHttpsResponse(response(hints + success)))
+        assertEquals(206, readHttpsResponse(response("HTTP/1.1 100 Continue\r\n\r\n" + hints + success)))
+        assertEquals(206, readHttpsResponse(response(hints.repeat(8) + success)))
+        assertEquals(403, readHttpsResponse(response(hints + "HTTP/1.1 403 Forbidden\r\n\r\n")))
+        assertThrows(EOFException::class.java) {
+            readHttpsResponse(response(hints + "HTTP/1.1 206 Partial\r\nContent-Length: 5\r\n\r\nabc"))
+        }
+        val oversizedHints = "HTTP/1.1 103 Early Hints\r\nLink: " + "x".repeat(3000) + "\r\n\r\n"
+        for (malformed in listOf(
+            hints,
+            hints.repeat(9) + success,
+            oversizedHints.repeat(6) + success,
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n" + success,
+            "HTTP/1.1 103 Early Hints\r\nContent-Length: 1\r\n\r\n" + success,
+            "HTTP/1.1 103 Early Hints\r\nTransfer-Encoding: chunked\r\n\r\n" + success,
+        )) {
+            assertThrows(IOException::class.java) { readHttpsResponse(response(malformed)) }
+        }
+    }
+
+    @Test
     fun `scan uses one owned process at a time keeps individual DNS failures and ranks useful strategies`() {
         val runtime = FakeRuntime()
         val lookups = AtomicInteger()

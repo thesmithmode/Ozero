@@ -94,7 +94,12 @@ internal class DesktopByeDpiSiteProbeTlsTest {
         val headers = generateSequence(reader::readLine).takeWhile(String::isNotEmpty).toList()
         assertTrue("Host: probe.example" in headers)
         assertTrue("Range: bytes=0-8191" in headers)
-        socket.outputStream.write("HTTP/1.1 206 Partial\r\nContent-Length: 3\r\n\r\nabc".toByteArray())
+        socket.outputStream.write(
+            (
+                "HTTP/1.1 103 Early Hints\r\nLink: </asset>; rel=preload\r\n\r\n" +
+                    "HTTP/1.1 206 Partial\r\nContent-Length: 3\r\n\r\nabc"
+                ).toByteArray()
+        )
         socket.outputStream.flush()
         return sni.asciiName
     }

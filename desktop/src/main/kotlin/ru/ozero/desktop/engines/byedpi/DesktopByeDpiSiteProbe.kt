@@ -146,16 +146,47 @@ private class InvalidProbeHttpException : IOException("Invalid HTTPS probe respo
 
 /** Verify the HTTP response and a bounded body sample, not merely socket/TLS readiness. */
 internal fun readHttpsResponse(input: DataInputStream): Int {
+    var remaining = 16_384
+    // HTTP/1.1 may send informational responses (e.g. 103 Early Hints)
+    // before the final response. Bound both their count and combined bytes.
+    repeat(9) {
+        val head = readProbeResponseHead(input, remaining)
+        remaining = head.remaining
+        if (head.status !in 100..199) {
+            val successfulWithBody = head.status in 200..299 && head.status != 204 && head.status != 205
+            if (successfulWithBody && head.contentLength != 0L) {
+                readProbeBodySample(input, head.contentLength, head.chunked)
+            }
+            return head.status
+        }
+        // The probe never requests an Upgrade, and interim responses must not
+        // advertise a body that could be mistaken for a second response.
+        if (head.status == 101 || head.contentLength != null || head.chunked) invalidProbeHttp()
+    }
+    invalidProbeHttp()
+}
+
+private data class ProbeResponseHead(
+    val status: Int,
+    val contentLength: Long?,
+    val chunked: Boolean,
+    val remaining: Int,
+)
+
+private fun readProbeResponseHead(input: DataInputStream, budget: Int): ProbeResponseHead {
     val statusLine = readProbeLine(input)
     val match = HTTP_STATUS.matchEntire(statusLine) ?: invalidProbeHttp()
     val status = match.groupValues[1].toInt()
-    var remaining = 16_384
+    var remaining = budget - statusLine.length - 2
     var contentLength: Long? = null
     var chunked = false
     while (remaining > 0) {
         val line = readProbeLine(input)
-        if (line.isEmpty()) break
         remaining -= line.length + 2
+        if (line.isEmpty()) {
+            if (remaining < 0 || chunked && contentLength != null) invalidProbeHttp()
+            return ProbeResponseHead(status, contentLength, chunked, remaining)
+        }
         val header = line.substringBefore(':')
         if (':' !in line || !HTTP_HEADER_NAME.matches(header)) invalidProbeHttp()
         if (header.equals("Content-Length", ignoreCase = true)) {
@@ -167,12 +198,7 @@ internal fun readHttpsResponse(input: DataInputStream): Int {
             chunked = true
         }
     }
-    if (remaining <= 0 || chunked && contentLength != null) invalidProbeHttp()
-    val successfulWithBody = status in 200..299 && status != 204 && status != 205
-    if (successfulWithBody && contentLength != 0L) {
-        readProbeBodySample(input, contentLength, chunked)
-    }
-    return status
+    invalidProbeHttp()
 }
 
 private fun readProbeBodySample(input: DataInputStream, length: Long?, chunked: Boolean) {
