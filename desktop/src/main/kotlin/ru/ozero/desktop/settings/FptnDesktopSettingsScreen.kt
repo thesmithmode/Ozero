@@ -107,7 +107,7 @@ fun FptnDesktopSettingsScreen(
         }
         if (servers.isNotEmpty()) {
             FptnCard("fptn_server_list") {
-                FptnCardHeader(Icons.Filled.LocationOn, "Ваши VPN-серверы")
+                FptnCardHeader(Icons.Filled.LocationOn, desktopString("fptn_section_servers"))
                 tokenActions.selectAuto?.let { selectAuto ->
                     FptnAutoServerRow(tokenActions.autoSelect, canSelectServer, selectAuto)
                 }
@@ -196,9 +196,9 @@ private fun FptnSniEditor(
     OutlinedTextField(
         value = state.draft,
         onValueChange = actions.onChange,
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-        label = { Text("SNI-домен") },
-        supportingText = { Text(state.error ?: "Сохранённое значение: ${state.saved}") },
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("fptn_sni_field"),
+        label = { Text(desktopString("fptn_section_sni")) },
+        supportingText = { Text(state.error ?: desktopString("desktop_fptn_saved_value", state.saved)) },
         isError = state.error != null,
         singleLine = true,
         enabled = enabled,
@@ -207,11 +207,13 @@ private fun FptnSniEditor(
         Button(
             onClick = actions.onSave,
             enabled = enabled && state.draft != state.saved,
-        ) { Text("Сохранить SNI") }
+            modifier = Modifier.testTag("fptn_sni_save"),
+        ) { Text(desktopString("fptn_sni_save")) }
         OutlinedButton(
             onClick = actions.onReset,
-            enabled = enabled && state.saved != DEFAULT_FPTN_SNI_DOMAIN,
-        ) { Text("По умолчанию") }
+            enabled = enabled && (state.saved != DEFAULT_FPTN_SNI_DOMAIN || state.draft != DEFAULT_FPTN_SNI_DOMAIN),
+            modifier = Modifier.testTag("fptn_sni_reset"),
+        ) { Text(desktopString("fptn_sni_reset")) }
     }
 }
 

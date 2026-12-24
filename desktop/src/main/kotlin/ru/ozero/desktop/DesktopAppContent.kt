@@ -129,17 +129,24 @@ internal fun DesktopAppState.homeOtherSession(): DesktopHomeOtherSession {
     }
 }
 
+internal val DesktopAppState.preferenceGenerationBlocked: Boolean get() =
+    desktopBackupRestoring || desktopBackupRecoveryRequired || subscriptionCatalogCommitting
+
 internal fun DesktopAppState.savePreferenceChange(
     updated: DesktopUserPreferences,
     error: String,
     reportError: (String?) -> Unit = { profileSaveError = it },
-): Boolean = runCatching { preferencesStore.save(updated) }
-    .onSuccess {
-        userPreferences = updated
-        reportError(null)
-    }
-    .onFailure { reportError(error) }
-    .isSuccess
+): Boolean {
+    // A queued settings callback must not overwrite a generation owned by restore or catalog commit.
+    if (preferenceGenerationBlocked) return false
+    return runCatching { preferencesStore.save(updated) }
+        .onSuccess {
+            userPreferences = updated
+            reportError(null)
+        }
+        .onFailure { reportError(error) }
+        .isSuccess
+}
 
 private fun DesktopAppState.saveManualEngine(engineId: String?) = savePreferenceChange(
     userPreferences.copy(manualEngineId = engineId),

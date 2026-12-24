@@ -1,6 +1,9 @@
 package ru.ozero.desktop
 
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.InternalComposeApi
+import androidx.compose.runtime.currentComposer
+import androidx.compose.runtime.tooling.CompositionData
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -18,6 +21,11 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
@@ -31,7 +39,7 @@ import ru.ozero.desktop.settings.DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 
-@OptIn(ExperimentalTestApi::class)
+@OptIn(ExperimentalTestApi::class, InternalComposeApi::class)
 @ResourceLock(Resources.SYSTEM_PROPERTIES)
 @Timeout(120)
 internal abstract class MainOrchestrationFixture {
@@ -64,13 +72,24 @@ internal abstract class MainOrchestrationFixture {
         fixture.use {
             destination?.let(fixture.navigationState::openHomeDestination)
             val lazyState = LazyListState()
-            withLazyState(lazyState) {
-                runComposeUiTest {
-                    mainClock.autoAdvance = false
-                    setContent { fixture.Content(singboxSettingsScrollState = lazyState) }
-                    settle()
-                    scenario(fixture)
+            var sessionJob: Job? = null
+            try {
+                withLazyState(lazyState) {
+                    runComposeUiTest {
+                        mainClock.autoAdvance = false
+                        lateinit var data: CompositionData
+                        setContent {
+                            data = currentComposer.compositionData
+                            fixture.Content(singboxSettingsScrollState = lazyState)
+                        }
+                        settle()
+                        sessionJob = runOnIdle { data.rememberedAppState().coroutineScope.coroutineContext.job }
+                        scenario(fixture)
+                    }
                 }
+            } finally {
+                // Composition disposal requests cancellation but blocking file operations can still be running.
+                sessionJob?.let(::retireDesktopAppTestScope)
             }
         }
     }
@@ -182,4 +201,9 @@ internal abstract class MainOrchestrationFixture {
             if (Files.exists(original)) Files.move(original, path)
         }
     }
+}
+
+/** Ensure this fixture's cancelled background writes have actually retired before its temporary home is removed. */
+internal fun retireDesktopAppTestScope(job: Job) = runBlocking {
+    withTimeout(10_000) { job.cancelAndJoin() }
 }

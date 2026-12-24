@@ -36,13 +36,14 @@ class DesktopSettingsPageDestinationMatrixTest {
                     onAutoStartToggle = {},
                     networkSettings = networkSettings(available = true),
                     preferencesError = null,
-                    onOpenServers = {},
                     onOpenSplitTunnel = {},
                     onNavigate = destinations::add,
                 )
             }
         }
 
+        onNodeWithText("Серверы / Double-hop").assertDoesNotExist()
+        onNodeWithText("Цепочка sing-box").performScrollTo().performClick()
         onNodeWithText("Auto-режим").performScrollTo().performClick()
         val engineRows = listOf(
             "settings_byedpi_engine_row",
@@ -68,6 +69,7 @@ class DesktopSettingsPageDestinationMatrixTest {
         runOnIdle {
             assertEquals(
                 listOf(
+                    SettingsDestination.Singbox,
                     SettingsDestination.AutoMode,
                     SettingsDestination.ByeDpi,
                     SettingsDestination.Urnetwork,
@@ -107,7 +109,6 @@ class DesktopSettingsPageDestinationMatrixTest {
                     onAutoStartToggle = {},
                     networkSettings = networkSettings(available = false).copy(gfVpnSupported = gfVpnSupported.value),
                     preferencesError = "Preferences warning",
-                    onOpenServers = {},
                     onOpenSplitTunnel = {},
                     onNavigate = {},
                 )

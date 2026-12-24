@@ -45,7 +45,6 @@ internal fun SettingsPage(
     onAutoStartToggle: (Boolean) -> Unit,
     networkSettings: DesktopNetworkSettings,
     preferencesError: String?,
-    onOpenServers: () -> Unit,
     onOpenSplitTunnel: () -> Unit,
     onNavigate: (SettingsDestination) -> Unit,
 ) {
@@ -62,7 +61,6 @@ internal fun SettingsPage(
             gfVpnSupported = networkSettings.gfVpnSupported,
             onManualEngineSelect = onManualEngineSelect,
             preferencesError = preferencesError,
-            onOpenServers = onOpenServers,
             onNavigate = onNavigate,
         )
         SettingsEngineDestinationsSection(networkSettings.gfVpnSupported, onNavigate)
@@ -93,7 +91,6 @@ private fun SettingsConnectionSection(
     gfVpnSupported: Boolean,
     onManualEngineSelect: (String?) -> Unit,
     preferencesError: String?,
-    onOpenServers: () -> Unit,
     onNavigate: (SettingsDestination) -> Unit,
 ) {
     SectionHeader(desktopString("settings_section_connection"))
@@ -145,9 +142,9 @@ private fun SettingsConnectionSection(
         )
     }
     NavRow(
-        desktopString("settings_servers_title"),
-        desktopString("settings_servers_summary"),
-        onClick = onOpenServers,
+        desktopString("singbox_chain_title"),
+        desktopString("singbox_chain_summary"),
+        onClick = { onNavigate(SettingsDestination.Singbox) },
     )
     NavRow(
         desktopString("settings_auto_mode_open_title"),

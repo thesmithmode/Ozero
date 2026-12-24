@@ -77,7 +77,6 @@ import java.net.URI
 internal const val WARP_SELECTED_ENDPOINT_TEST_TAG = "warp-selected-endpoint-value"
 internal const val DESKTOP_WARP_RUNTIME_TITLE = "Работа WARP на компьютере"
 internal const val DESKTOP_WARP_SETTINGS_SCROLL_TEST_TAG = "desktop-warp-settings-scroll"
-private const val WARP_PROFILE_CHANGED = "Профиль изменился или удалён. Закройте окно и откройте профиль заново."
 
 internal data class WarpInfoLinkEnvironment(
     val canOpenLinks: Boolean,
@@ -202,7 +201,7 @@ internal fun WarpProfileSettingsScreen(
                     shape = RoundedCornerShape(20.dp),
                     colors = desktopSurfaceOutlinedButtonColors(),
                 ) {
-                    Text("Создать копию")
+                    Text(desktopString("desktop_warp_copy_profile"))
                 }
                 selectedSlot?.let { WarpSelectedProfileCard(it) }
             }
@@ -236,7 +235,7 @@ private fun WarpProfileList(
     val generationControls: @Composable () -> Unit = {
         if (cooldownRemainingMs > 0L) {
             Text(
-                text = "Следующая генерация через ${formatWarpCooldown(cooldownRemainingMs)}",
+                text = desktopString("warp_next_generation_in_fmt", formatWarpCooldown(cooldownRemainingMs)),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -262,7 +261,7 @@ private fun WarpProfileList(
         WarpEmptyCard(desktopString("warp_no_config"), error, actions = generationControls)
     } else {
         Text(
-            text = "Профили",
+            text = desktopString("desktop_warp_profiles"),
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
             color = OzeroDesktopPalette.Text,
         )
@@ -343,16 +342,18 @@ private fun WarpProfileDialogContent(
     dialogs.renameTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { dialogs.renameTarget = null },
-            title = { Text("Переименовать профиль") },
+            title = { Text(desktopString("desktop_warp_rename_profile")) },
             text = {
                 Column {
                     OutlinedTextField(
                         value = dialogs.renameValue,
                         onValueChange = { dialogs.renameValue = it.take(64) },
                         singleLine = true,
-                        label = { Text("Название") },
+                        label = { Text(desktopString("warp_field_name")) },
                     )
-                    if (target !in profiles) Text(WARP_PROFILE_CHANGED, color = MaterialTheme.colorScheme.error)
+                    if (target !in profiles) {
+                        Text(desktopString("desktop_warp_profile_changed"), color = MaterialTheme.colorScheme.error)
+                    }
                 }
             },
             confirmButton = {
@@ -363,16 +364,17 @@ private fun WarpProfileDialogContent(
                         dialogs.renameTarget = null
                     },
                 ) {
-                    Text("Сохранить")
+                    Text(desktopString("warp_edit_save"))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { dialogs.renameTarget = null }) { Text("Отмена") }
+                TextButton(onClick = { dialogs.renameTarget = null }) { Text(desktopString("warp_rename_cancel")) }
             },
         )
     }
 
     dialogs.editDraft?.let { draft ->
+        val editFailed = desktopString("desktop_warp_edit_failed")
         Dialog(
             onDismissRequest = { dialogs.editDraft = null },
             properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -383,9 +385,11 @@ private fun WarpProfileDialogContent(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        WarpActionIcon("Отмена", Icons.AutoMirrored.Filled.ArrowBack, true) { dialogs.editDraft = null }
+                        WarpActionIcon(desktopString("warp_rename_cancel"), Icons.AutoMirrored.Filled.ArrowBack, true) {
+                            dialogs.editDraft = null
+                        }
                         Text(
-                            text = "Редактировать конфиг",
+                            text = desktopString("warp_edit_title"),
                             modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.titleLarge,
                         )
@@ -396,10 +400,10 @@ private fun WarpProfileDialogContent(
                                     dialogs.editDraft = null
                                     dialogs.editError = null
                                 } else {
-                                    dialogs.editError = "Проверьте значения и сохранение профиля."
+                                    dialogs.editError = editFailed
                                 }
                             },
-                        ) { Text("Сохранить") }
+                        ) { Text(desktopString("warp_edit_save")) }
                     }
                     dialogs.editError?.let {
                         Text(
@@ -411,7 +415,7 @@ private fun WarpProfileDialogContent(
                     }
                     if (profiles.none { it == dialogs.editTarget }) {
                         Text(
-                            WARP_PROFILE_CHANGED,
+                            desktopString("desktop_warp_profile_changed"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.padding(horizontal = 20.dp),
@@ -426,11 +430,13 @@ private fun WarpProfileDialogContent(
     dialogs.deleteTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { dialogs.deleteTarget = null },
-            title = { Text("Удалить профиль?") },
+            title = { Text(desktopString("desktop_warp_delete_profile")) },
             text = {
                 Column {
-                    Text("«${target.name}» будет удалён из сохранённых профилей на этом устройстве.")
-                    if (target !in profiles) Text(WARP_PROFILE_CHANGED, color = MaterialTheme.colorScheme.error)
+                    Text(desktopString("desktop_warp_delete_profile_message", target.name))
+                    if (target !in profiles) {
+                        Text(desktopString("desktop_warp_profile_changed"), color = MaterialTheme.colorScheme.error)
+                    }
                 }
             },
             confirmButton = {
@@ -442,11 +448,11 @@ private fun WarpProfileDialogContent(
                         dialogs.deleteTarget = null
                     },
                 ) {
-                    Text("Удалить")
+                    Text(desktopString("desktop_route_delete"))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { dialogs.deleteTarget = null }) { Text("Отмена") }
+                TextButton(onClick = { dialogs.deleteTarget = null }) { Text(desktopString("warp_rename_cancel")) }
             },
         )
     }
@@ -540,27 +546,27 @@ private fun WarpDraftFields(draft: WarpEditDraft, onChange: (WarpEditDraft) -> U
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        WarpDraftField("Название", draft.name, "warp_edit_name") {
+        WarpDraftField(desktopString("warp_field_name"), draft.name, "warp_edit_name") {
             onChange(draft.copy(name = it))
         }
-        WarpDraftSection("Interface") {
-            WarpDraftField("PrivateKey", draft.privateKey, "warp_edit_priv") {
+        WarpDraftSection(desktopString("warp_section_interface")) {
+            WarpDraftField(desktopString("warp_field_private_key"), draft.privateKey, "warp_edit_priv") {
                 onChange(draft.copy(privateKey = it))
             }
-            WarpDraftField("PublicKey", draft.publicKey, "warp_edit_pub") {
+            WarpDraftField(desktopString("warp_field_public_key"), draft.publicKey, "warp_edit_pub") {
                 onChange(draft.copy(publicKey = it))
             }
-            WarpDraftField("Address (IPv4)", draft.addressV4, "warp_edit_addr4") {
+            WarpDraftField(desktopString("warp_field_address_v4"), draft.addressV4, "warp_edit_addr4") {
                 onChange(draft.copy(addressV4 = it))
             }
-            WarpDraftField("Address (IPv6)", draft.addressV6, "warp_edit_addr6") {
+            WarpDraftField(desktopString("warp_field_address_v6"), draft.addressV6, "warp_edit_addr6") {
                 onChange(draft.copy(addressV6 = it))
             }
-            WarpDraftField("MTU", draft.mtu, "warp_edit_mtu") {
+            WarpDraftField(desktopString("warp_field_mtu"), draft.mtu, "warp_edit_mtu") {
                 onChange(draft.copy(mtu = it))
             }
         }
-        WarpDraftSection("DNS (через запятую)", dnsPresets = true) {
+        WarpDraftSection(desktopString("warp_field_dns"), dnsPresets = true) {
             DnsPresets.ALL.forEach { preset ->
                 val presetDns = preset.servers.joinToString(", ")
                 val selected = draft.dns == presetDns
@@ -591,11 +597,11 @@ private fun WarpDraftFields(draft: WarpEditDraft, onChange: (WarpEditDraft) -> U
                 }
             }
         }
-        WarpDraftField("DNS (через запятую)", draft.dns, "warp_edit_dns") {
+        WarpDraftField(desktopString("warp_field_dns"), draft.dns, "warp_edit_dns") {
             onChange(draft.copy(dns = it))
         }
         WarpPeerFields(draft, onChange)
-        WarpDraftSection("AmneziaWG") {
+        WarpDraftSection(desktopString("warp_section_awg")) {
             AwgPresets.CLICKABLE.forEach { preset ->
                 val next = applyPreset(draft, preset)
                 WarpPresetRow(
@@ -745,7 +751,8 @@ private fun WarpRegistrationProgressCard(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = progress?.let { "Зеркало $it" } ?: "Получаем конфиг WARP с зеркал… (до 90 секунд)",
+                text = progress?.let { desktopString("warp_progress_mirror_fmt", it) }
+                    ?: desktopString("warp_registering"),
                 style = MaterialTheme.typography.bodyMedium,
                 color = OzeroDesktopPalette.Text,
             )
@@ -761,7 +768,7 @@ private fun WarpRegistrationProgressCard(
                 onClick = onCancel,
                 modifier = Modifier.fillMaxWidth().testTag("warp_cancel_button"),
             ) {
-                Text("Отменить генерацию")
+                Text(desktopString("warp_cancel_generation"))
             }
         }
     }
@@ -814,9 +821,9 @@ private fun WarpProfileSlotCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            WarpActionIcon("Переименовать", Icons.Filled.Edit, actionsEnabled, onRename)
-            WarpActionIcon("Изменить", Icons.Filled.Settings, actionsEnabled, onEdit)
-            WarpActionIcon("Удалить", Icons.Filled.Delete, actionsEnabled, onDelete)
+            WarpActionIcon(desktopString("warp_rename_title"), Icons.Filled.Edit, actionsEnabled, onRename)
+            WarpActionIcon(desktopString("desktop_route_edit"), Icons.Filled.Settings, actionsEnabled, onEdit)
+            WarpActionIcon(desktopString("desktop_route_delete"), Icons.Filled.Delete, actionsEnabled, onDelete)
         }
     }
 }
@@ -929,14 +936,14 @@ private fun WarpGenerationActions(
             enabled = canGenerate,
             modifier = modifier.testTag("warp_generate_button"),
         ) {
-            Text("Сгенерировать")
+            Text(desktopString("warp_generate"))
         }
         OutlinedButton(
             onClick = onImport,
             enabled = canImport,
             modifier = modifier.testTag("warp_import_button"),
         ) {
-            Text("Импорт из файла .conf")
+            Text(desktopString("warp_import_file"))
         }
     }
     if (empty) {

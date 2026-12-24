@@ -62,6 +62,7 @@ internal abstract class WarpProfileSettingsScreenTestFixture {
         calls: Calls,
         canOpenInfoLinks: Boolean = true,
         serviceAvailable: Boolean = true,
+        languageTag: String = "ru",
         openInfoLink: ((URI) -> Unit)? = null,
     ): (State) -> Unit {
         var state by mutableStateOf(initial)
@@ -77,7 +78,7 @@ internal abstract class WarpProfileSettingsScreenTestFixture {
                         },
                     ),
                 ) {
-                    OzeroDesktopTheme {
+                    OzeroDesktopTheme(languageTag = languageTag) {
                         WarpProfileSettingsScreen(
                             runtimeSupport = state.runtime ?: windowsWarpSupport(serviceAvailable),
                             profiles = state.profiles,

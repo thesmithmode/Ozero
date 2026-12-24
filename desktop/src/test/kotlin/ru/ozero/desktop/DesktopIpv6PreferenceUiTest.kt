@@ -49,7 +49,6 @@ class DesktopIpv6PreferenceUiTest {
                     dnsPresetId = "google",
                 ),
                 preferencesError = null,
-                onOpenServers = {},
                 onOpenSplitTunnel = {},
                 onNavigate = {},
             )
@@ -90,7 +89,6 @@ class DesktopIpv6PreferenceUiTest {
                     dnsPresetId = "google",
                 ),
                 preferencesError = null,
-                onOpenServers = {},
                 onOpenSplitTunnel = {},
                 onNavigate = {},
             )

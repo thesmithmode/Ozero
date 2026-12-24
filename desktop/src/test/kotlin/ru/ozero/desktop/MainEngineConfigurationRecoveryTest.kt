@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextReplacement
 import java.nio.file.Files
@@ -90,26 +91,26 @@ internal class MainEngineConfigurationRecoveryTest : MainOrchestrationFixture() 
         val initial = DesktopUserPreferences(manualEngineId = "FPTN")
         preferences.save(initial)
         app(SettingsDestination.Fptn) {
-            val input = onNode(hasSetTextAction() and hasText("SNI-домен"))
-            onNodeWithText("По умолчанию").assertIsNotEnabled()
+            val input = onNodeWithTag("fptn_sni_field")
+            onNodeWithTag("fptn_sni_reset").assertIsNotEnabled()
             input.performTextReplacement("invalid..example")
             settle()
-            click("Сохранить SNI")
+            click(onNodeWithTag("fptn_sni_save"))
             onNodeWithText("Укажите корректный домен SNI.").assertExists()
             assertEquals(initial, preferences.load())
             input.performTextReplacement("  valid.example  ")
             settle()
             blockWrites(DesktopPaths.current.preferences()) {
-                click("Сохранить SNI")
+                click(onNodeWithTag("fptn_sni_save"))
                 onNodeWithText("Не удалось сохранить домен SNI. Предыдущее значение сохранено.").assertExists()
             }
             assertEquals(initial, preferences.load())
-            click("Сохранить SNI")
+            click(onNodeWithTag("fptn_sni_save"))
             assertEquals(initial.copy(fptnSniDomain = "valid.example"), preferences.load())
-            onNodeWithText("Сохранить SNI").assertIsNotEnabled()
-            click("По умолчанию")
+            onNodeWithTag("fptn_sni_save").assertIsNotEnabled()
+            click(onNodeWithTag("fptn_sni_reset"))
             assertEquals(DEFAULT_FPTN_SNI_DOMAIN, preferences.load().fptnSniDomain)
-            onNodeWithText("По умолчанию").assertIsNotEnabled()
+            onNodeWithTag("fptn_sni_reset").assertIsNotEnabled()
         }
         assertEquals(initial, preferences.load())
     }

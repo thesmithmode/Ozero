@@ -7,9 +7,12 @@ import ru.ozero.desktop.vpn.linux.linuxHelperFailureText
 /** Shared production path for recording a failed connection and its sanitized stack details. */
 object DesktopConnectionDiagnostics {
     private val operaToken = Regex("\\bopera\\b")
+    private val singboxLocalExit = Regex(
+        """sing-box (config rejected|exited during startup|process exited) \(exit (-?[0-9]{1,10})\)\.""",
+    )
 
     fun sanitizeMessage(message: String?, fallback: String): String =
-        message
+        message?.let(::localSingboxFailureText) ?: message
             ?.let(DesktopLogStore::sanitizeForDisplay)
             ?.take(2_048)
             ?.takeIf(String::isNotBlank)
@@ -56,6 +59,29 @@ object DesktopConnectionDiagnostics {
                 "Время ожидания подключения истекло. Проверьте интернет-соединение и повторите попытку."
             "cancel" in text || "interrupt" in text -> "Подключение отменено."
             else -> "Не удалось выполнить операцию VPN. Подробности и причина ошибки доступны в журнале."
+        }
+    }
+
+    /**
+     * Only preserve the numeric status from the exact messages emitted by DesktopSingboxProcess.
+     * Do not forward process output, arbitrary paths or launcher exception descriptions to the UI.
+     */
+    private fun localSingboxFailureText(value: String): String? {
+        if (value == "sing-box validation timed out.") {
+            return "Истекло время проверки конфигурации sing-box. Проверьте профиль и повторите попытку."
+        }
+        if (value == "sing-box did not become ready before startup timed out.") {
+            return "sing-box не запустился за отведённое время. Подробности доступны в журнале."
+        }
+        val match = singboxLocalExit.matchEntire(value) ?: return null
+        val rawCode = match.groupValues[2]
+        val code = rawCode.toIntOrNull()?.takeIf { it.toString() == rawCode } ?: return null
+        return when (match.groupValues[1]) {
+            "config rejected" -> "sing-box отклонил конфигурацию (код завершения: $code). Проверьте профиль и журнал."
+            "exited during startup" ->
+                "sing-box завершил работу при запуске (код завершения: $code). Подробности в журнале."
+            "process exited" -> "Процесс sing-box завершил работу (код завершения: $code). Подробности в журнале."
+            else -> null
         }
     }
 

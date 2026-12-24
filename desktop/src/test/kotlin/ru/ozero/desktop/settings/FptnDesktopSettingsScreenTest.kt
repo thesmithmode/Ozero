@@ -110,7 +110,7 @@ class FptnDesktopSettingsScreenTest {
             .assertExists()
         onNodeWithText("Импортировать токен").assertIsEnabled()
         onNodeWithText("Подключить FPTN").assertIsNotEnabled()
-        onNodeWithText("SNI-домен").assertIsEnabled()
+        onNodeWithTag("fptn_sni_field").assertIsEnabled()
         checkTokenDraft()
         onNodeWithText("Импортировать токен").performScrollTo().assertIsDisplayed().performClick()
         waitForIdle()
@@ -127,14 +127,14 @@ class FptnDesktopSettingsScreenTest {
 
         onNode(hasSetTextAction() and hasText(DEFAULT_FPTN_SNI_DOMAIN))
             .performScrollTo().performTextReplacement("custom.example")
-        onNodeWithText("Сохранить SNI").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+        onNodeWithTag("fptn_sni_save").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
         waitForIdle()
         onNodeWithText("Сохранённое значение: custom.example").assertExists()
-        onNodeWithText("Сохранить SNI").assertIsNotEnabled()
-        onNodeWithText("По умолчанию").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+        onNodeWithTag("fptn_sni_save").assertIsNotEnabled()
+        onNodeWithTag("fptn_sni_reset").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
         waitForIdle()
         onNodeWithText("Сохранённое значение: $DEFAULT_FPTN_SNI_DOMAIN").assertExists()
-        onNodeWithText("По умолчанию").assertIsNotEnabled()
+        onNodeWithTag("fptn_sni_reset").assertIsNotEnabled()
 
         onNodeWithText("Подключить FPTN").performScrollTo().assertIsDisplayed().performClick()
         waitForIdle()
@@ -154,7 +154,7 @@ class FptnDesktopSettingsScreenTest {
         operationPending = true
         waitForIdle()
         onNodeWithText("Подождите…").assertIsNotEnabled()
-        onNodeWithText("Сохранить SNI").assertIsNotEnabled()
+        onNodeWithTag("fptn_sni_save").assertIsNotEnabled()
     }
 
     @Test
@@ -278,6 +278,65 @@ class FptnDesktopSettingsScreenTest {
         state = DesktopVpnController.State.VERIFIED
         waitForIdle()
         onNodeWithTag("fptn_token_edit").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `unsaved settings draft can reset even when the persisted value is already the default`() = runComposeUiTest {
+        val server = FptnDesktopServer("Fixture", "server.example", 443, "fingerprint", null)
+        var sniState by mutableStateOf(
+            FptnSniEditorUiState(DEFAULT_FPTN_SNI_DOMAIN, DEFAULT_FPTN_SNI_DOMAIN, null),
+        )
+        var pending by mutableStateOf(false)
+        var resets = 0
+        var saves = 0
+        setContent {
+            OzeroDesktopTheme(languageTag = "en") {
+                Box(Modifier.size(460.dp, 560.dp)) {
+                    FptnDesktopSettingsScreen(
+                        servers = listOf(server),
+                        selectedServer = server,
+                        sniEditorState = sniState,
+                        sniEditorActions = FptnSniEditorUiActions(
+                            onChange = { sniState = sniState.copy(draft = it) },
+                            onSave = { saves++ },
+                            onReset = {
+                                resets++
+                                sniState = sniState.copy(draft = DEFAULT_FPTN_SNI_DOMAIN, error = null)
+                            },
+                        ),
+                        state = DesktopVpnController.State.STOPPED,
+                        operationPending = pending,
+                        failure = null,
+                        onImport = {},
+                        onSelectServer = {},
+                        onConnect = {},
+                        onDisconnect = {},
+                    )
+                }
+            }
+        }
+        onNodeWithText("Your VPN servers").assertExists()
+        onNodeWithText("Current SNI").assertExists()
+        onNodeWithText("Apply").assertExists()
+        onNodeWithText("Reset to default").assertExists()
+        onNodeWithText("Saved value: $DEFAULT_FPTN_SNI_DOMAIN").assertExists()
+        val field = onNodeWithTag("fptn_sni_field")
+        val reset = onNodeWithTag("fptn_sni_reset")
+        reset.assertIsNotEnabled()
+        field.performScrollTo().performTextReplacement("unsaved.example")
+        reset.performScrollTo().assertIsEnabled()
+        runOnIdle { pending = true }
+        reset.assertIsNotEnabled()
+        runOnIdle { pending = false }
+        reset.assertIsEnabled().performClick()
+        reset.assertIsNotEnabled()
+        onNodeWithTag("fptn_sni_save").assertIsNotEnabled()
+        runOnIdle {
+            assertEquals(DEFAULT_FPTN_SNI_DOMAIN, sniState.saved)
+            assertEquals(DEFAULT_FPTN_SNI_DOMAIN, sniState.draft)
+            assertEquals(1, resets)
+            assertEquals(0, saves)
+        }
     }
 
     private fun ComposeUiTest.checkTokenDraft() {

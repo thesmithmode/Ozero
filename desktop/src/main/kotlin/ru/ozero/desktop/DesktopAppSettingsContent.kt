@@ -105,7 +105,8 @@ internal fun DesktopAppState.AppSettings(modifier: Modifier) {
     }
 }
 
-private fun DesktopAppState.updateAutoStartPreference(enabled: Boolean) {
+internal fun DesktopAppState.updateAutoStartPreference(enabled: Boolean) {
+    if (preferenceGenerationBlocked) return
     val updated = userPreferences.copy(autoConnect = enabled)
     runCatching {
         val registrationChanges = if (enabled) {
@@ -171,7 +172,6 @@ private fun DesktopAppState.AppSettingsOverview(modifier: Modifier) {
             ),
         ),
         preferencesError = profileSaveError,
-        onOpenServers = { navigationState.openSettingsDestination(SettingsDestination.GfVpn) },
         onOpenSplitTunnel = { navigationState.openSettingsTab(DesktopTab.SplitTunnel) },
         onNavigate = navigationState::openSettingsDestination,
     )

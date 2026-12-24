@@ -46,6 +46,7 @@ import ru.ozero.desktop.settings.DesktopLogFilter
 import ru.ozero.desktop.settings.LocalDesktopLanguageTag
 import ru.ozero.desktop.settings.desktopString
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DesktopLogsScreen(
     modifier: Modifier = Modifier,
@@ -71,27 +72,30 @@ internal fun DesktopLogsScreen(
         if (filteredEntries.isNotEmpty()) listState.animateScrollToItem(filteredEntries.lastIndex)
     }
     Column(modifier = modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             Text(
                 desktopString("desktop_logs_file", logLocation),
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                softWrap = false,
+                maxLines = 1,
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text2,
             )
-            TextButton(onClick = onRefresh) { Text(desktopString("ip_card_refresh")) }
-            TextButton(
-                onClick = { onCopy(DesktopLogExport.sanitize(entries.joinToString("\n") { it })) },
-                enabled = entries.isNotEmpty(),
-            ) { Text(desktopString("desktop_logs_copy_all")) }
-            TextButton(
-                onClick = {
-                    onCopy(DesktopLogExport.sanitize(filteredEntries.joinToString("\n") { it.source }))
-                },
-                enabled = filteredEntries.isNotEmpty(),
-            ) { Text(desktopString("logs_copy")) }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                TextButton(onClick = onRefresh) { Text(desktopString("ip_card_refresh")) }
+                TextButton(
+                    onClick = { onCopy(DesktopLogExport.sanitize(entries.joinToString("\n") { it })) },
+                    enabled = entries.isNotEmpty(),
+                ) { Text(desktopString("desktop_logs_copy_all")) }
+                TextButton(
+                    onClick = {
+                        onCopy(DesktopLogExport.sanitize(filteredEntries.joinToString("\n") { it.source }))
+                    },
+                    enabled = filteredEntries.isNotEmpty(),
+                ) { Text(desktopString("logs_copy")) }
+            }
         }
         error?.let { InfoCard(it) }
         DesktopLogFilterRow(
