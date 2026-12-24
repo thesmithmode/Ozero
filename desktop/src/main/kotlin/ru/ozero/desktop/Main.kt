@@ -54,7 +54,6 @@ import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
-import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
 
 fun main(args: Array<String>) {
     recordWindowsHealthcheckStage("main-entered")
@@ -283,10 +282,6 @@ internal fun runDesktopApplication(
     val proxyConnection = remember { DesktopProxyConnection() }
     val routingPolicyStore = remember { DesktopRoutingPolicyStore() }
     val policyRuntime = remember(routingPolicyStore) { DesktopPolicyRuntime(routingPolicyStore) }
-    val ruleSetUpdates = remember { DesktopRuleSetStore(DesktopPaths.current.ruleSets()) }
-    DesktopRuleSetAutoUpdate(ruleSetUpdates, routingPolicyStore) {
-        runCatching { routingPolicyStore.loadConfig() }.getOrNull()
-    }
     val byeDpiRuntime = remember { LinuxDesktopVpnRuntime() }
     val fptnConnection = remember { FptnDesktopConnection() }
     val urNetworkConnection = remember {
@@ -312,7 +307,9 @@ internal fun runDesktopApplication(
     }
     val windowIcon = remember { BitmapPainter(desktopLauncherIcon().toComposeImageBitmap()) }
 
-    val uiOverrides = remember(initialOnboarding) { DesktopAppUiOverrides(initialOnboarding = initialOnboarding) }
+    val uiOverrides = remember(initialOnboarding) {
+        DesktopAppUiOverrides(initialOnboarding = initialOnboarding, autoUpdateRuleSets = true)
+    }
 
     val shutdown = remember {
         DesktopShutdownController(
@@ -509,6 +506,11 @@ private fun DesktopAppState.DesktopSession() {
     if (desktopBackupRecoveryRequired) {
         DesktopAppContent()
         return
+    }
+    if (ui.autoUpdateRuleSets && !desktopBackupRestoring) {
+        DesktopRuleSetAutoUpdate(ruleSetStore, routingPolicyStore) {
+            runCatching { routingBackupBoundary.committedConfig() }.getOrNull()
+        }
     }
     MonitorDesktopConnections()
 

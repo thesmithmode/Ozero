@@ -13,10 +13,12 @@ from pathlib import Path
 import select
 import signal
 import socket
+import socketserver
 import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from smoke_byedpi_traffic import read_exact, reserve_loopback_port, stop_process
@@ -26,6 +28,8 @@ NAMESPACE = "ozero-marked-bydpi-test"
 PEER_NAMESPACE = "ozero-marked-bydpi-peer"
 PEERS = ("10.253.37.2", "fd42:253:37::2")
 NAMES = ("marked-v4.test", "marked-v6.test")
+OTHER = "unresolved-other.test"
+BLOCKED = "blocked.test"
 PORT = 18443
 MARK = "438/0xffffffff"
 MARK_PRIORITY = "100"
@@ -82,7 +86,10 @@ def create_peer():
         run(args + (["nodad"] if family == 6 else []))
         run(["ip", f"-{family}", "route", "add", "blackhole", prefix, "table", BLOCK_TABLE])
         mark_rule(family, "add")
-        run(["ip", f"-{family}", "rule", "add", "pref", BLOCK_PRIORITY, "to", prefix, "lookup", BLOCK_TABLE])
+        # The guard must apply to locally originated traffic, not the reverse route
+        # check of returning veth packets. RP filtering otherwise drops marked flows' replies.
+        run(["ip", f"-{family}", "rule", "add", "pref", BLOCK_PRIORITY,
+             "iif", "lo", "to", prefix, "lookup", BLOCK_TABLE])
     run(["ip", "link", "set", "ozbph1", "up"])
     run(["ip", "-n", PEER_NAMESPACE, "link", "set", "ozbpp1", "up"])
     run(["ip", "-n", PEER_NAMESPACE, "link", "set", "lo", "up"])
@@ -151,25 +158,58 @@ def expect_blocked(port, name):
     raise RuntimeError("Unmarked egress reached the protected native test peer")
 
 
+class DomainEchoSocks(socketserver.BaseRequestHandler):
+    """A second proxy that requires an unresolved domain and echoes without using DNS."""
+
+    def handle(self):
+        connection = self.request
+        connection.settimeout(5)
+        greeting = read_exact(connection, 2)
+        read_exact(connection, greeting[1])
+        connection.sendall(b"\x05\x00")
+        request = read_exact(connection, 4)
+        if request != b"\x05\x01\x00\x03":
+            raise RuntimeError("Unrelated proxy destination must remain an FQDN")
+        host = read_exact(connection, read_exact(connection, 1)[0]).decode("ascii")
+        read_exact(connection, 2)
+        self.server.observed.append(host)
+        connection.sendall(b"\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x00")
+        while payload := connection.recv(4096):
+            connection.sendall(payload)
+
+
 def run_policy(byedpi, singbox):
     peer = subprocess.Popen(["ip", "netns", "exec", PEER_NAMESPACE, sys.executable, "-u", "-c", PEER_SCRIPT,
                              str(PORT), *PEERS], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    proxy = classifier = None
+    proxy = classifier = other = None
+    proxy_log = tempfile.TemporaryFile()
     try:
         if not select.select([peer.stdout], [], [], 10)[0] or peer.stdout.readline().strip() != "ready":
             raise RuntimeError("Isolated native TCP/UDP peer did not become ready")
+        other = socketserver.ThreadingTCPServer(("127.0.0.1", 0), DomainEchoSocks)
+        other.daemon_threads = True
+        other.observed = []
+        threading.Thread(target=other.serve_forever, daemon=True).start()
         bye_port, policy_port = reserve_loopback_port(), reserve_loopback_port()
         while policy_port == bye_port:
             policy_port = reserve_loopback_port()
-        proxy = subprocess.Popen([byedpi, "--ip", "127.0.0.1", "--port", str(bye_port), "-N"],
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        proxy = subprocess.Popen([byedpi, "--ip", "127.0.0.1", "--port", str(bye_port), "-N", "-x", "2"],
+                                 stdout=proxy_log, stderr=subprocess.STDOUT)
         config = {
-            "log": {"level": "warn"},
+            "log": {"level": "info"},
             "inbounds": [{"type": "socks", "tag": "test-in", "listen": "127.0.0.1", "listen_port": policy_port}],
-            "outbounds": [{"type": "socks", "tag": "engine", "server": "127.0.0.1", "server_port": bye_port}],
+            "outbounds": [
+                {"type": "socks", "tag": "engine", "server": "127.0.0.1", "server_port": bye_port},
+                {"type": "socks", "tag": "other", "server": "127.0.0.1", "server_port": other.server_address[1]},
+                {"type": "block", "tag": "block"},
+            ],
             "dns": {"servers": [{"type": "hosts", "tag": "engine-dns", "predefined": dict(zip(NAMES, ([p] for p in PEERS)))}],
                     "final": "engine-dns"},
-            "route": {"rules": [{"action": "resolve", "server": "engine-dns"}], "final": "engine"},
+            "route": {"rules": [
+                {"domain": [BLOCKED], "action": "route", "outbound": "block"},
+                {"domain": list(NAMES), "action": "resolve", "server": "engine-dns"},
+                {"domain": list(NAMES), "action": "route", "outbound": "engine"},
+            ], "final": "other"},
         }
         with tempfile.TemporaryDirectory(prefix="ozero-marked-byedpi-") as directory, tempfile.TemporaryFile() as log:
             settings = Path(directory) / "config.json"
@@ -178,19 +218,26 @@ def run_policy(byedpi, singbox):
             classifier = subprocess.Popen([singbox, "run", "-c", str(settings)], stdout=log, stderr=subprocess.STDOUT)
             try:
                 deadline = time.monotonic() + 10
+                last_error = None
                 while True:
                     if classifier.poll() is not None or proxy.poll() is not None or time.monotonic() >= deadline:
-                        raise RuntimeError("Marked native policy did not become ready")
+                        raise RuntimeError("Marked native policy did not become ready") from last_error
                     try:
                         verify_tcp(policy_port, NAMES[0])
                         break
-                    except (RuntimeError, OSError):
+                    except (RuntimeError, OSError) as failure:
+                        last_error = failure
                         time.sleep(.2)
+                verify_tcp(policy_port, OTHER)
+                expect_blocked(policy_port, BLOCKED)
+                if other.observed != [OTHER]:
+                    raise RuntimeError("Scoped resolution/block rule unexpectedly touched the unrelated SOCKS target")
                 for name in NAMES:
                     verify_tcp(policy_port, name)
                     verify_udp(policy_port, name)
                 mark_rule(4, "del")
                 expect_blocked(policy_port, NAMES[0])
+                verify_tcp(policy_port, OTHER)
                 verify_tcp(policy_port, NAMES[1])
                 mark_rule(4, "add")
                 verify_tcp(policy_port, NAMES[0])
@@ -200,9 +247,15 @@ def run_policy(byedpi, singbox):
                 print(log.read().decode(errors="replace")[-4000:], file=sys.stderr)
                 raise
     finally:
+        if other is not None:
+            other.shutdown()
+            other.server_close()
         for process in (classifier, proxy, peer):
             if process is not None:
                 stop_process(process)
+        proxy_log.seek(0)
+        print(proxy_log.read().decode(errors="replace")[-4000:], file=sys.stderr)
+        proxy_log.close()
 
 
 def main():

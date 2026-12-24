@@ -92,24 +92,27 @@ class GfVpnV2Engine(
             ipv4Probe(ipv4Hosts, latencyProbe) { node, address -> reachableAddresses[node.key] = address }
         }
         val selected = GfVpnNodeSelector.filter(eligible, selectedKey)
-        val round = attemptHistory.begin(selected, selectedKey, ipv6Enabled)
-        val candidates = round.prioritize(GfVpnNodeSelector.candidates(round.prioritize(selected), selectedKey, probe))
+        val round = attemptHistory.begin(selected, selectedKey, ipv6Enabled, ipv4Hosts)
+        val candidates = round.prioritizeNodes(
+            GfVpnNodeSelector.candidates(round.prioritizeNodes(selected), selectedKey, probe),
+        )
         check(candidates.isNotEmpty()) { "Нет доступных серверов gfVPN для выбранного режима" }
-        val attempts = ArrayDeque(candidateAttempts(candidates, reachableAddresses))
+        val attempts =
+            ArrayDeque(round.prioritizeAttempts(candidateAttempts(candidates, reachableAddresses)).take(maxAttempts))
         var lastFailure: Exception? = null
         var retriedLocalBind = false
         while (attempts.isNotEmpty()) {
             val (node, runtimeNode) = attempts.removeFirst()
             checkStartupNotInterrupted()
             try {
-                return startNode(node, runtimeNode).also { round.succeeded(node) }
+                return startNode(node, runtimeNode).also { round.succeeded(node, runtimeNode) }
             } catch (exit: GfVpnRuntimeExit) {
                 checkStartupNotInterrupted()
                 if (!retriedLocalBind && exit.kind == GfVpnExitCause.LOCAL_BIND) {
                     retriedLocalBind = true
                     attempts.addFirst(node to runtimeNode)
                 } else if (exit.kind != GfVpnExitCause.LOCAL_BIND && exit.kind != GfVpnExitCause.PERMISSION) {
-                    round.failed(node)
+                    round.failed(node, runtimeNode)
                 }
                 lastFailure = exit
             } catch (_: InterruptedException) {
@@ -119,7 +122,7 @@ class GfVpnV2Engine(
                 throw failure
             } catch (failure: Exception) {
                 checkStartupNotInterrupted()
-                round.failed(node)
+                round.failed(node, runtimeNode)
                 lastFailure = failure
             }
         }
@@ -148,12 +151,12 @@ class GfVpnV2Engine(
         val addresses = nodes.map { node ->
             ipv4Hosts?.get(node.host)?.let { resolved ->
                 // Prefer the actual IP whose probe ranked this node, not its first DNS answer.
-                resolved.sortedBy { if (it == reachableAddresses[node.key]) 0 else 1 }
+                resolved.distinct().sortedBy { if (it == reachableAddresses[node.key]) 0 else 1 }
                     .map { node to node.withIpv4Address(it) }
             } ?: listOf(node to node)
         }
         val count = addresses.maxOfOrNull { it.size } ?: 0
-        return (0 until count).flatMap { index -> addresses.mapNotNull { it.getOrNull(index) } }.take(maxAttempts)
+        return (0 until count).flatMap { index -> addresses.mapNotNull { it.getOrNull(index) } }
     }
 
     private fun startNode(node: GfVpnNode, runtimeNode: GfVpnNode): ProxyEngineSession {

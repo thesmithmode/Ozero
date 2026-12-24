@@ -74,6 +74,60 @@ internal class DesktopSingboxAutomaticProfileTest {
     }
 
     @Test
+    fun `corrupt protocol entries do not poison an otherwise usable automatic pool`() {
+        val group = autoSubscription("healthy.example", "cached.example")
+        val original = group.profiles[1]
+        fun altered(type: String, fields: Map<String, Any>): DesktopSubscriptionProfile {
+            val root = JSONObject(original.profileJson)
+            val outbound = root.getJSONArray("outbounds").getJSONObject(0)
+            outbound.keys().asSequence().toList().filterNot {
+                it in setOf("tag", "server", "server_port")
+            }.forEach(outbound::remove)
+            outbound.put("type", type)
+            fields.forEach { (key, value) -> outbound.put(key, value) }
+            return original.copy(profileJson = root.toString())
+        }
+        val healthy = group.profiles[0]
+        val valid = listOf(
+            altered("vless", mapOf("uuid" to "named-id", "flow" to "xtls-rprx-vision", "packet_encoding" to "xudp")),
+            altered("vmess", mapOf("uuid" to "named-id", "security" to "auto", "alter_id" to 0)),
+            altered("trojan", mapOf("password" to "synthetic")),
+            altered("shadowsocks", mapOf("method" to "aes-128-gcm", "password" to "synthetic")),
+            altered(
+                "shadowsocks",
+                mapOf("method" to "2022-blake3-aes-128-gcm", "password" to "AAAAAAAAAAAAAAAAAAAAAA=="),
+            ),
+        )
+        val invalid = listOf(
+            altered("vless", mapOf("uuid" to 123)),
+            altered("vless", mapOf("uuid" to "named-id", "flow" to "bad-flow")),
+            altered("vless", mapOf("uuid" to "named-id", "packet_encoding" to "bogus")),
+            altered("vmess", mapOf("uuid" to "named-id", "security" to "bogus")),
+            altered("vmess", mapOf("uuid" to "named-id", "alter_id" to "0")),
+            altered("trojan", mapOf("password" to false)),
+            altered("shadowsocks", mapOf("method" to "no-such-method", "password" to "synthetic")),
+            altered("shadowsocks", mapOf("method" to "2022-blake3-aes-128-gcm", "password" to "synthetic")),
+            altered(
+                "shadowsocks",
+                mapOf("method" to "2022-blake3-aes-256-gcm", "password" to "AAAAAAAAAAAAAAAAAAAAAA=="),
+            ),
+        )
+        for (candidate in valid) {
+            val catalog = listOf(group.copy(profiles = listOf(healthy, candidate)))
+            assertEquals(2, createDesktopSingboxAutomaticPlan(catalog, emptyList(), false).candidateCount)
+        }
+        for (candidate in invalid) {
+            val catalog = listOf(group.copy(profiles = listOf(healthy, candidate)))
+            val recovered = createDesktopSingboxAutomaticPlan(catalog, emptyList(), false)
+            assertEquals(listOf("healthy.example"), recovered.profile.upstreamHosts)
+            assertEquals(1, recovered.candidateCount)
+            assertThrows(IllegalArgumentException::class.java) {
+                createDesktopSingboxAutomaticPlan(catalog, listOf(candidate.id), false)
+            }
+        }
+    }
+
+    @Test
     fun `bounded cache changes when data or IP family changes and rejects unapproved outbounds`() {
         val group = autoSubscription("2001:db8::1", *(1..49).map { "node$it.example" }.toTypedArray())
         val cache = DesktopSingboxAutomaticCatalog()

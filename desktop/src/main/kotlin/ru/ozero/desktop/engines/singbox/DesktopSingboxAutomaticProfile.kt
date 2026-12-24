@@ -1,5 +1,6 @@
 package ru.ozero.desktop.engines.singbox
 
+import java.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
@@ -95,12 +96,56 @@ private fun cachedAutomaticOutbound(profile: DesktopSubscriptionProfile, ipv6Ena
     require(server.isNotBlank() && (ipv6Enabled || ':' !in server)) {
         "Узел цепочки sing-box требует IPv6."
     }
-    val credential = if (type == "vless" || type == "vmess") "uuid" else "password"
-    require(proxy.optString(credential).isNotBlank())
-    if (type == "shadowsocks") require(proxy.optString("method").isNotBlank())
+    validateAutomaticProtocol(proxy, type)
     if (proxy.has("tls")) validateAutomaticTls(proxy.getJSONObject("tls"))
     if (proxy.has("transport")) validateAutomaticTransport(proxy.getJSONObject("transport"))
     return proxy
+}
+
+// A malformed cached candidate must not make the native runtime reject the entire URLTest
+// set. Match the wire types and protocol choices admitted by the pinned sing-box runtime.
+private fun validateAutomaticProtocol(proxy: JSONObject, type: String) {
+    val credential = if (type == "vless" || type == "vmess") "uuid" else "password"
+    require((proxy.opt(credential) as? String)?.isNotBlank() == true)
+    when (type) {
+        "vless" -> require(proxy.optionalString("flow") in setOf("", "xtls-rprx-vision"))
+        "vmess" -> {
+            require(proxy.optionalString("security") in VMESS_SECURITY)
+            if (proxy.has("alter_id")) {
+                require(
+                    requireNotNull(proxy.opt("alter_id") as? Number).exactSingboxInt() in 0..65535
+                )
+            }
+        }
+        "shadowsocks" -> validateAutomaticShadowsocks(proxy)
+    }
+    if (type == "vless" || type == "vmess") {
+        require(proxy.optionalString("packet_encoding") in setOf("", "xudp", "packetaddr"))
+    }
+}
+
+private fun JSONObject.optionalString(key: String): String =
+    if (has(key)) requireNotNull(opt(key) as? String) else ""
+
+private fun validateAutomaticShadowsocks(proxy: JSONObject) {
+    val method = requireNotNull(proxy.opt("method") as? String)
+    require(method in SHADOWSOCKS_METHODS)
+    if (method.startsWith("2022-blake3-")) {
+        val keys = proxy.getString("password").split(':')
+        require(method != "2022-blake3-chacha20-poly1305" || keys.size == 1)
+        val length = if (method == "2022-blake3-aes-128-gcm") 16 else 32
+        for (key in keys) {
+            // Go StdEncoding permits CR/LF, but requires a complete padded base64 quantum.
+            val encoded = key.replace("\r", "").replace("\n", "")
+            require(encoded.length % 4 == 0)
+            val bytes = Base64.getDecoder().decode(encoded)
+            try {
+                require(bytes.size == length)
+            } finally {
+                bytes.fill(0)
+            }
+        }
+    }
 }
 
 // Only carry the nested options emitted by ConfigBuilder. In particular, cached
@@ -157,4 +202,12 @@ private val AUTOMATIC_PROTOCOL_FIELDS = mapOf(
     "vmess" to setOf("uuid", "alter_id", "security", "transport", "tls", "packet_encoding"),
     "trojan" to setOf("password", "transport", "tls"),
     "shadowsocks" to setOf("password", "method"),
+)
+
+private val VMESS_SECURITY = setOf("", "auto", "none", "zero", "aes-128-gcm", "aes-128-ctr", "chacha20-poly1305")
+private val SHADOWSOCKS_METHODS = setOf(
+    "2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305",
+    "none", "aes-128-gcm", "aes-192-gcm", "aes-256-gcm", "chacha20-ietf-poly1305",
+    "xchacha20-ietf-poly1305", "aes-128-ctr", "aes-192-ctr", "aes-256-ctr",
+    "aes-128-cfb", "aes-192-cfb", "aes-256-cfb", "rc4-md5", "chacha20-ietf", "xchacha20",
 )

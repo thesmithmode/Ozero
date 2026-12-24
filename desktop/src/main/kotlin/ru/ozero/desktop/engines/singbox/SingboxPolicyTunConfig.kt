@@ -128,7 +128,7 @@ internal class SingboxPolicyTunConfig private constructor(
                     engineOutbounds = engineOutbounds,
                     resolveServerTag = realDnsTag,
                 ),
-                targets, realDnsTag,
+                tagsByEngineId["byedpi"], realDnsTag,
             )
             val finalTag = when (policy.defaultAction) {
                 DesktopRoutingAction.ENGINE -> policy.defaultEngineId?.let(tagsByEngineId::get) ?: "engine"
@@ -438,7 +438,10 @@ internal class SingboxPolicyTunConfig private constructor(
             ) {
                 "The policy FakeIP resolver is invalid."
             }
-            validatePolicyResolveRules(route.optJSONArray("rules") ?: JSONArray(), realDnsTag)
+            validatePolicyResolveRules(
+                route.optJSONArray("rules") ?: JSONArray(), realDnsTag,
+                expectedTargets.entries.singleOrNull { it.value.engineId == "byedpi" }?.key,
+            )
             SingboxPolicyDnsRules.requireQueryTypeGuards(
                 dns.optJSONArray("rules") ?: throw IllegalArgumentException("Policy DNS rules must be an array."),
                 realDnsTag,
@@ -604,7 +607,7 @@ private fun buildRoutingConfig(
         probeHosts = probeHosts,
         directAllowed = !isWindowsHost(),
     )
-    val routeRules = withNumericByeDpiResolution(compiled.routeRules, targets, realDnsTag)
+    val routeRules = withNumericByeDpiResolution(compiled.routeRules, tagsByEngineId["byedpi"], realDnsTag)
     val usedTags = compiledOutboundTags(routeRules) + compiled.finalTag
     val usedBridge = activeTarget.isBridge ||
         targets.any { it.isBridge && tagsByEngineId.getValue(it.engineId) in usedTags }
@@ -697,21 +700,34 @@ private fun requirePolicyTargetUpstreams(target: DesktopPolicyTunOutboundTarget)
     }
 }
 
-/** CIADPI intentionally has -N; sing-box must resolve the destination inside the policy DNS path. */
-private fun withNumericByeDpiResolution(
-    rules: JSONArray,
-    targets: List<DesktopPolicyTunOutboundTarget>,
-    dnsTag: String,
-): JSONArray {
-    if (targets.none { it.engineId == "byedpi" } ||
+/** CIADPI intentionally has -N. Resolve only where a numeric-only egress actually matches. */
+private fun withNumericByeDpiResolution(rules: JSONArray, byeDpiTag: String?, dnsTag: String): JSONArray {
+    // Preserve an existing global IP/Bridge resolution rule; it already establishes numeric addresses.
+    if (byeDpiTag == null ||
         (0 until rules.length()).any { rules.getJSONObject(it).optString("action") == "resolve" }
     ) {
         return rules
     }
-    return JSONArray().put(JSONObject().put("action", "resolve").put("server", dnsTag)).apply {
-        for (index in 0 until rules.length()) put(rules.getJSONObject(index))
+    return JSONArray().apply {
+        for (index in 0 until rules.length()) {
+            val route = rules.getJSONObject(index)
+            if (route.optString("action") == "route" && route.optString("outbound") == byeDpiTag) {
+                // Copy exactly the selected group's predicate, including nested logical selectors.
+                // Earlier BLOCK/other-engine rules still terminate matching before this DNS action.
+                put(numericDestinationResolveRule(route, dnsTag))
+            }
+            put(route)
+        }
     }
 }
+
+private fun numericDestinationResolveRule(route: JSONObject, dnsTag: String): JSONObject =
+    JSONObject(route.toString()).apply {
+        remove("outbound")
+        remove("preferred_by")
+        put("action", "resolve")
+        put("server", dnsTag)
+    }
 
 private fun policyTunInbounds(ipv6Enabled: Boolean): JSONArray = JSONArray().put(
     JSONObject()
@@ -947,8 +963,8 @@ private fun policyRuleNeedsIpResolution(rule: JSONObject): Boolean {
     }
 }
 
-private fun validatePolicyResolveRules(rules: JSONArray, realDnsTag: String) {
-    var resolved = false
+private fun validatePolicyResolveRules(rules: JSONArray, realDnsTag: String, byeDpiTag: String?) {
+    var globallyResolved = false
     var seenRoute = false
     val first = rules.optJSONObject(0)
     val routingStart = if (first?.optString("action") == "sniff" && first.length() == 1) 3 else 2
@@ -958,17 +974,24 @@ private fun validatePolicyResolveRules(rules: JSONArray, realDnsTag: String) {
         if (index < routingStart) continue // The exact DNS interception prefix is checked separately.
         when (rule.optString("action")) {
             "resolve" -> {
-                require(
-                    !resolved &&
-                        !seenRoute &&
-                        rule.keys().asSequence().toSet() == setOf("action", "server") &&
-                        rule.optString("server") == realDnsTag,
-                ) { "Policy route resolution must use the protected DNS resolver before routing." }
-                resolved = true
+                val global =
+                    !globallyResolved && !seenRoute && rule.keys().asSequence().toSet() == setOf("action", "server")
+                val scoped =
+                    !globallyResolved &&
+                        isMatchingByeDpiResolve(rule, rules.optJSONObject(index + 1), realDnsTag, byeDpiTag)
+                require(rule.optString("server") == realDnsTag && (global || scoped)) {
+                    "Policy route resolution must use the protected DNS resolver before routing."
+                }
+                if (global) globallyResolved = true
             }
             "route" -> {
-                require(resolved || !policyRuleNeedsIpResolution(rule)) {
+                require(globallyResolved || !policyRuleNeedsIpResolution(rule)) {
                     "IP policy routes require protected DNS resolution."
+                }
+                if (byeDpiTag != null && rule.optString("outbound") == byeDpiTag && !globallyResolved) {
+                    require(isMatchingByeDpiResolve(rules.optJSONObject(index - 1), rule, realDnsTag, byeDpiTag)) {
+                        "Marked ByeDPI requires numeric destination resolution before its route."
+                    }
                 }
                 seenRoute = true
             }
@@ -976,6 +999,15 @@ private fun validatePolicyResolveRules(rules: JSONArray, realDnsTag: String) {
         }
     }
 }
+
+private fun isMatchingByeDpiResolve(
+    resolve: JSONObject?, route: JSONObject?, dnsTag: String, byeDpiTag: String?,
+): Boolean = byeDpiTag != null &&
+    resolve != null &&
+    route != null &&
+    route.optString("action") == "route" &&
+    route.optString("outbound") == byeDpiTag &&
+    resolve.similar(numericDestinationResolveRule(route, dnsTag))
 
 private fun requirePolicyDnsHijack(rules: JSONArray?) {
     require(rules != null) { "Policy DNS interception rules are required." }

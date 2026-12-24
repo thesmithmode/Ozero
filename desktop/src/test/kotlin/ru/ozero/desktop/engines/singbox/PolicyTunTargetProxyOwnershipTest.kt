@@ -213,6 +213,14 @@ class PolicyTunTargetProxyOwnershipTest {
             privateDirect = false,
             groups = listOf(
                 ru.ozero.shared.routingui.RoutingGroup(
+                    "blocked", "Blocked", true, ru.ozero.shared.routingui.RoutingGroupAction.Block,
+                    ru.ozero.shared.routingui.RoutingGroupSources(domains = listOf("blocked.example")),
+                ),
+                ru.ozero.shared.routingui.RoutingGroup(
+                    "alternate", "Alternate", true, ru.ozero.shared.routingui.RoutingGroupAction.Auto,
+                    ru.ozero.shared.routingui.RoutingGroupSources(domains = listOf("alternate.example")),
+                ),
+                ru.ozero.shared.routingui.RoutingGroup(
                     "marked", "Marked", true, ru.ozero.shared.routingui.RoutingGroupAction.engine("byedpi"),
                     ru.ozero.shared.routingui.RoutingGroupSources(domains = listOf("marked.example")),
                 )
@@ -228,7 +236,9 @@ class PolicyTunTargetProxyOwnershipTest {
                 val root = JSONObject(generated)
                 val rules = root.getJSONObject("route").getJSONArray("rules")
                 val compiled = (0 until rules.length()).map(rules::getJSONObject)
-                val group = compiled.single { it.optJSONArray("domain")?.optString(0) == "marked.example" }
+                val group = compiled.single {
+                    it.optString("action") == "route" && it.optJSONArray("domain")?.optString(0) == "marked.example"
+                }
                 assertTrue(group.getString("outbound") != "engine")
                 val destination = root.getJSONArray("outbounds").let { outbounds ->
                     (0 until outbounds.length()).map(outbounds::getJSONObject).single {
@@ -237,7 +247,18 @@ class PolicyTunTargetProxyOwnershipTest {
                 }
                 assertEquals(marked.port, destination.getInt("server_port"))
                 assertEquals("engine", compiled.last().getString("outbound"))
-                assertTrue(compiled.any { it.optString("action") == "resolve" })
+                val resolve = compiled.single { it.optString("action") == "resolve" }
+                assertEquals(listOf("marked.example"), resolve.getJSONArray("domain").toList())
+                assertEquals(compiled.indexOf(group) - 1, compiled.indexOf(resolve))
+                listOf("blocked.example", "alternate.example").forEach { domain ->
+                    val prior = compiled.single { it.optJSONArray("domain")?.optString(0) == domain }
+                    assertTrue(compiled.indexOf(prior) < compiled.indexOf(resolve))
+                }
+                // Admission rejects a forged resolve that has a broader/different predicate.
+                resolve.put("domain", org.json.JSONArray().put("alternate.example"))
+                assertThrows(IllegalArgumentException::class.java) {
+                    SingboxPolicyTunConfig.parse(root.toString(), primary, targets)
+                }
             }
         }
     }

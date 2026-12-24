@@ -51,6 +51,7 @@ import ru.ozero.desktop.settings.DesktopMasqueSettings
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopRoutingEditorState
+import ru.ozero.desktop.settings.DesktopRoutingBackupBoundary
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopSingboxProfileStore
 import ru.ozero.desktop.engines.singbox.DesktopSingboxAutomaticCatalog
@@ -126,6 +127,7 @@ internal class DesktopAppState(
     lateinit var coroutineScope: CoroutineScope
     var selectedTab by navigationState.selectedTabState
     val ruleSetStore = run { DesktopRuleSetStore(DesktopPaths.current.ruleSets()) }
+    val routingBackupBoundary = run { DesktopRoutingBackupBoundary(routingPolicyStore) }
     var onboarding by run { mutableStateOf(initialOnboarding) }
     val preferencesStore = run { DesktopPreferencesStore() }
     var userPreferences by run {

@@ -13,6 +13,7 @@ import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONException
@@ -217,7 +218,6 @@ class DesktopSubscriptionStore(
         } catch (_: IllegalArgumentException) {
             throw IOException("Desktop subscription entry is invalid")
         }
-        validateGroup(group)
         return group
     }
 
@@ -340,9 +340,9 @@ class DesktopSubscriptionStore(
 
         fun defaultDesktopSubscriptionFile(): Path = DesktopPaths.current.subscriptions()
 
-        fun profileId(groupId: String, profileJson: String): String = MessageDigest.getInstance("SHA-256")
-            .digest("$groupId\n$profileJson".toByteArray(Charsets.UTF_8))
-            .joinToString("") { byte -> "%02x".format(byte) }
+        fun profileId(groupId: String, profileJson: String): String = HexFormat.of().formatHex(
+            MessageDigest.getInstance("SHA-256").digest("$groupId\n$profileJson".toByteArray(Charsets.UTF_8))
+        )
 
         fun newGroupId(): String = UUID.randomUUID().toString().replace("-", "")
     }

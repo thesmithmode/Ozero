@@ -23,6 +23,8 @@ internal data class DesktopAppUiOverrides(
     val navigationState: DesktopAppNavigationState? = null,
     val backupDialogLauncher: DesktopBackupDialogLauncher = SystemDesktopBackupDialogLauncher,
     val backupRestoration: AtomicBoolean = AtomicBoolean(false),
+    // The installed application opts into network refresh; isolated UI hosts do not.
+    val autoUpdateRuleSets: Boolean = false,
     val chooseSingboxProfileFile: () -> File? = ::chooseSingboxProfileFile,
     val chooseWarpProfileFile: () -> File? = ::chooseWarpProfileFile,
     val initialOnboarding: Boolean = false,

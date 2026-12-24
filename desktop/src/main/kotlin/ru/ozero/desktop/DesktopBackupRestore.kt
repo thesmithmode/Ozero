@@ -148,7 +148,7 @@ internal fun DesktopAppState.restoreDesktopBackup(
         masque,
         token,
     )
-    persistDesktopRestore(prepared, onboardingImport, login)
+    routingBackupBoundary.restore { persistDesktopRestore(prepared, onboardingImport, login) }
     return prepared
 }
 
