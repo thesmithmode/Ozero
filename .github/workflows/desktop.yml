@@ -361,6 +361,12 @@ jobs:
           for path in desktop/build/jacoco/test.exec shared-routing-ui/build/jacoco/jvmTest.exec desktop/build/test-results/test shared-routing-ui/build/test-results/jvmTest desktop/build/classes/kotlin/main desktop/build/classes/java/main shared-routing-ui/build/classes/kotlin/jvm/main shared-routing-ui/build/classes/java/jvm/main; do
             if [[ -e "$path" ]]; then paths+=("$path"); fi
           done
+          # These Android backup serializers are compiled only in desktop tests.
+          # Retain exact fixture bytes as provenance, not as measured production classes.
+          for serializer in AppBackupSerializer BackupSettingsSerializer BackupStrategySerializer; do
+            path="desktop/build/classes/kotlin/test/ru/ozero/corebackup/$serializer.class"
+            if [[ -f "$path" ]]; then paths+=("$path"); fi
+          done
           tar --hard-dereference -cf "$RUNNER_TEMP/desktop-jacoco-linux.tar" "${paths[@]}"
       - name: Upload Linux JaCoCo execution data
         if: ${{ !cancelled() && steps.linux-jacoco-package.outcome == 'success' }}

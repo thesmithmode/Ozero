@@ -100,4 +100,45 @@ internal class DesktopPreferenceGenerationRegressionTest : MainDesktopActionFixt
             }
         }
     }
+
+    @Test
+    fun `queued FPTN form save or reset cannot replace an owned preference generation`() {
+        with(desktop) {
+            SwingUtilities.invokeAndWait {
+                val original = userPreferences.copy(fptnSniDomain = "saved.example")
+                userPreferences = original
+                preferencesStore.save(original)
+                fptnSni = "saved.example"
+                fptnSniDraft = "replacement.example"
+                fptnSniError = null
+                val bytes = checkNotNull(preferencesStore.snapshot())
+                val queuedSave = saveFptnSni
+                val queuedReset = resetFptnSni
+                val flags = listOf<(Boolean) -> Unit>(
+                    { desktopBackupRestoring = it },
+                    { desktopBackupRecoveryRequired = it },
+                    { subscriptionCatalogCommitting = it },
+                )
+                flags.forEach { blocking ->
+                    blocking(true)
+                    try {
+                        listOf(queuedSave, queuedReset).forEach { queued ->
+                            queued()
+                            assertEquals(original, userPreferences)
+                            assertArrayEquals(bytes, preferencesStore.snapshot())
+                            assertEquals("saved.example", fptnSni)
+                            assertEquals("replacement.example", fptnSniDraft)
+                            assertEquals(null, fptnSniError)
+                        }
+                    } finally {
+                        blocking(false)
+                    }
+                }
+                queuedSave()
+                assertEquals(original.copy(fptnSniDomain = "replacement.example"), preferencesStore.load())
+                assertEquals("replacement.example", fptnSni)
+                assertEquals(fptnSni, fptnSniDraft)
+            }
+        }
+    }
 }

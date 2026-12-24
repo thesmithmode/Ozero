@@ -390,6 +390,9 @@ def verify(receipt_directory, output, compiled_directories):
     output.mkdir(parents=True, exist_ok=False)
     for scenario in SCENARIOS:
         shutil.copyfile(receipt_directory / (scenario + ".exec"), output / (scenario + ".exec"))
+    # The whole-repository consumer must be able to check these exact verified bytes and their origin.
+    write_json(output / "origin.json", recorded)
+    write_json(output / "completed.json", completed)
     return len(compiled), len(completed)
 
 

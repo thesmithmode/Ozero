@@ -148,8 +148,11 @@ class DesktopLogStore(
         private val TIMESTAMP = DateTimeFormatter.ISO_INSTANT
         private val CONTROL_CHARACTERS = Regex("[\\p{Cc}]")
         private val USERINFO_URI = Regex("(?i)(\\b[a-z][a-z0-9+.-]*://)[^\\s/@]+(?::[^\\s/@]*)?@([^\\s/]+)")
+        private const val EMAIL_LOCAL_CHAR = """[\p{L}\p{N}.!#$%&'*+/=?^_`{|}~-]"""
+
+        // Inspect a candidate local part once, instead of retrying at every character of a long token.
         private val EMAIL_ADDRESS = Regex(
-            """[\p{L}\p{N}.!#$%&'*+/=?^_`{|}~-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+""",
+            """(?<!$EMAIL_LOCAL_CHAR)$EMAIL_LOCAL_CHAR++@[\p{L}\p{N}-]++(?:\.[\p{L}\p{N}-]++)+""",
         )
         private val PROXY_URI =
             Regex("(?i)\\b(vless|vmess|trojan|ss|hysteria2?|tuic|naive\\+https?|wireguard|awg)://\\S+")

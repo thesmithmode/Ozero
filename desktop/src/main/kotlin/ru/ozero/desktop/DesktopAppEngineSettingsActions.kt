@@ -144,7 +144,8 @@ private fun DesktopAppState.saveFptnServerSelection(server: FptnDesktopServer?) 
         .onFailure { fptnServerPreferenceError = "Не удалось сохранить сервер FPTN." }
 }
 
-internal val DesktopAppState.updateFptnSni: (String) -> Unit get() = { candidate ->
+internal val DesktopAppState.updateFptnSni: (String) -> Unit get() = save@{ candidate ->
+    if (preferenceGenerationBlocked) return@save
     val result = DesktopFptnSniSettings.save(preferencesStore, userPreferences, candidate)
     result.preferences?.let { updated ->
         userPreferences = updated

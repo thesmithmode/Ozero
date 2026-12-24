@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import hashlib
 import json
 import os
 import re
@@ -95,6 +96,25 @@ FPTN_INLINE_HEADERS = {
 }
 FPTN_DESKTOP_INLINE_HEADERS = {"ozero_linux_owned_tun_device.h"}
 WINDOWS_SHARDS = json.loads(Path(__file__).with_name("windows_shards.json").read_text(encoding="utf-8"))
+INSTALLED_LINUX_SCENARIOS = (
+    "fptn",
+    "ipv6-block",
+    "policy-gfvpn",
+    "policy-groups",
+    "policy-ordinary",
+    "tgwss-grouped",
+    "tgwss-secondary",
+)
+INSTALLED_EXEC_DIR = "desktop/build/jacoco/installed-linux"
+MAX_INSTALLED_EXEC_BYTES = 16 * 1024 * 1024
+MAX_INSTALLED_RECEIPT_BYTES = 16 * 1024
+# Desktop backup interoperability tests compile Android serializers in the test
+# source set, not the shipped desktop production source set.
+DESKTOP_SERIALIZER_TEST_FIXTURES = (
+    "ru/ozero/corebackup/AppBackupSerializer",
+    "ru/ozero/corebackup/BackupSettingsSerializer",
+    "ru/ozero/corebackup/BackupStrategySerializer",
+)
 NATIVE_TARGETS = (
     "engine-byedpi/src/main/cpp/native-lib.c",
     "engine-byedpi/src/main/cpp/listener-control.c",
@@ -154,6 +174,7 @@ def execution_inventory() -> dict[str, set[str]]:
     }
     desktop = {"desktop/build/jacoco/test.exec", "shared-routing-ui/build/jacoco/jvmTest.exec"}
     desktop.update(f"desktop/build/jacoco/windows/{shard}/test.exec" for shard in WINDOWS_SHARDS)
+    desktop.update(f"{INSTALLED_EXEC_DIR}/{scenario}.exec" for scenario in INSTALLED_LINUX_SCENARIOS)
     return {
         "coverage-android": android,
         "coverage-gfvpn": {"engine-gfvpn/build/jacoco/testDebugUnitTest.exec"},
@@ -171,6 +192,52 @@ def verify_execution_inventory(root: Path, missing: list[str]) -> None:
         for path in sorted(found - required):
             if artifact != "coverage-android" or path != "buildSrc/build/jacoco/test.exec":
                 missing.append(f"JaCoCo unexpected execution data: {artifact}/{path}")
+
+
+
+def read_installed_receipt(path: Path):
+    if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= MAX_INSTALLED_RECEIPT_BYTES:
+        raise ValueError("Missing or oversized installed coverage verification receipt")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def is_sha256(value) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def verify_installed_execution_receipt(root: Path, origin: tuple[str, str] | None, missing: list[str]) -> None:
+    directory = root / "coverage-desktop" / INSTALLED_EXEC_DIR
+    try:
+        recorded = read_installed_receipt(directory / "origin.json")
+        completed = read_installed_receipt(directory / "completed.json")
+    except (OSError, ValueError):
+        missing.append("JaCoCo installed Linux: missing or invalid verified workload receipt")
+        return
+
+    if origin is None:
+        missing.append("JaCoCo installed Linux: no verified repository coverage origin")
+        return
+    run_id, sha = origin
+    expected = {"run_id": run_id, "workflow_sha": sha, "checkout_sha": sha}
+    if (not isinstance(recorded, dict) or set(recorded) != {*expected, "package_sha256"} or
+            any(recorded[key] != value for key, value in expected.items()) or
+            not is_sha256(recorded["package_sha256"])):
+        missing.append("JaCoCo installed Linux: verified workload origin does not match this push")
+        return
+    if (not isinstance(completed, dict) or set(completed) != set(INSTALLED_LINUX_SCENARIOS) or
+            not all(is_sha256(value) for value in completed.values())):
+        missing.append("JaCoCo installed Linux: verified workload completion receipt is incomplete")
+        return
+
+    for scenario in INSTALLED_LINUX_SCENARIOS:
+        target = directory / (scenario + ".exec")
+        try:
+            if (target.is_symlink() or not target.is_file() or
+                    not 0 < target.stat().st_size <= MAX_INSTALLED_EXEC_BYTES or
+                    hashlib.sha256(target.read_bytes()).hexdigest() != completed[scenario]):
+                raise ValueError("Invalid installed workload bytes")
+        except (OSError, ValueError):
+            missing.append("JaCoCo installed Linux: verified execution digest mismatch: " + scenario)
 
 
 def collect_reports(root: Path) -> tuple[list[tuple[str, Path]], list[str]]:
@@ -349,12 +416,46 @@ def verified_gfvpn_shadows(root: Path, ids: dict[str, set[str]]) -> dict[str, st
     return verified
 
 
+
+def is_desktop_unit_execution(label: str) -> bool:
+    return label == "desktop/build/jacoco/test.exec" or label in {
+        f"desktop/build/jacoco/windows/{shard}/test.exec" for shard in WINDOWS_SHARDS
+    }
+
+
+def verified_desktop_test_serializers(root: Path, names: set[str]) -> dict[str, str]:
+    desktop = root / "coverage-desktop"
+    jacoco = desktop / "desktop/build/jacoco"
+    try:
+        origin = (desktop / "coverage-origin.txt").read_bytes().strip()
+        if (not re.fullmatch(rb"[1-9][0-9]* [0-9a-f]{40}", origin) or
+                (jacoco / "linux-origin.txt").read_bytes().strip() != origin or
+                (jacoco / "linux-completed.txt").read_bytes().strip() != b"linux"):
+            return {}
+    except OSError:
+        return {}
+
+    main_roots = class_roots(desktop)
+    test_root = desktop / "desktop/build/classes/kotlin/test"
+    verified = {}
+    for name in DESKTOP_SERIALIZER_TEST_FIXTURES:
+        relative = Path(name + ".class")
+        if name in names or any((base / relative).is_file() for base in main_roots):
+            continue
+        fixture = test_root / relative
+        if fixture.is_file() and not fixture.is_symlink():
+            verified[name] = jacoco_id(fixture)
+    return verified
+
+
 def production_hits(
     cli: Path, inputs: list[tuple[str, Path | None, set[str]]], missing: list[str],
     *, root: Path | None = None, raw: dict[str, set[str]] | None = None,
     measured: set[str] | None = None,
 ) -> dict[str, set[str]]:
     hits = defaultdict(set)
+    desktop_names = set().union(*(names for label, _, names in inputs if is_desktop_unit_execution(label)))
+    fixtures = verified_desktop_test_serializers(root, desktop_names) if root is not None and desktop_names else {}
     for label, path, names in inputs:
         ids = exec_class_ids(cli, path, missing, label)
         # Keep the complete input union for the merge check, including shadows
@@ -362,6 +463,12 @@ def production_hits(
         if raw is not None and measured is not None:
             for name in measured.intersection(ids):
                 raw.setdefault(name, set()).update(ids[name])
+        # Keep raw hits for the merged-exec completeness check, but never attribute
+        # a verified desktop unit-test fixture to Android production coverage.
+        if is_desktop_unit_execution(label):
+            for name, test_id in fixtures.items():
+                if name not in names and test_id in ids.get(name, set()):
+                    ids[name].remove(test_id)
         if label == "GFVPN" and root is not None:
             for name, instrumented in verified_gfvpn_shadows(root, ids).items():
                 ids[name].remove(instrumented)
@@ -502,7 +609,8 @@ def stage_production_classes(
     if variants and cli and execution_data:
         incompatible.difference_update(merge_jacoco_variants(cli, execution_data, variants, missing))
     if incompatible:
-        missing.append(f"{len(incompatible)} production classes have incompatible JaCoCo hit IDs")
+        examples = ", ".join(sorted(incompatible)[:10])
+        missing.append(f"{len(incompatible)} production classes have incompatible JaCoCo hit IDs: {examples}")
     return incompatible
 
 
@@ -1096,6 +1204,7 @@ def main() -> int:
         expected = (os.environ.get("GITHUB_RUN_ID", ""), os.environ.get("GITHUB_SHA", ""))
     origin = verify_origins(root, missing, expected)
     verify_execution_inventory(root, missing)
+    verify_installed_execution_receipt(root, origin, missing)
     all_classes = set()
     grouped_classes: dict[str, set[str]] = defaultdict(set)
     covered_classes: dict[str, set[str]] = defaultdict(set)

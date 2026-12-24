@@ -187,7 +187,14 @@ class InstalledLinuxCoverageTest(unittest.TestCase):
             with patch.object(cov, "origin", return_value=origin):
                 output = base / "verified"
                 cov.verify(receipt, output, [classes])
-                self.assertEqual({p.name for p in output.iterdir()}, {name + ".exec" for name in cov.SCENARIOS})
+                self.assertEqual({p.name for p in output.iterdir()},
+                                 {name + ".exec" for name in cov.SCENARIOS} | {"origin.json", "completed.json"})
+                self.assertEqual(json.loads((output / "origin.json").read_text()),
+                                 {**origin, "package_sha256": "c" * 64})
+                self.assertEqual(json.loads((output / "completed.json").read_text()), completed)
+                for scenario, digest in completed.items():
+                    self.assertEqual(hashlib.sha256((output / (scenario + ".exec")).read_bytes()).hexdigest(),
+                                     digest)
                 for variant in ("missing", "foreign_origin", "class_bytes", "false_workload"):
                     with self.subTest(variant=variant):
                         # Restore exact receipt before each independent failure.
