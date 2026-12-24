@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import ru.ozero.app.ui.settings.SettingsOptionCard
@@ -68,6 +69,7 @@ internal fun UrnetworkDesktopSettingsScreen(
     val connected = connection.state in setOf(
         UrnetworkDesktopConnection.State.CONNECTED, UrnetworkDesktopConnection.State.VERIFIED,
     )
+    val visibleServices = services.takeIf { connected && termsAccepted && runtimeSupported }
     val canChoose = runtimeSupported && performanceEditable
     val choose: (UrnetworkDesktopLocationChoice?) -> Unit = {
         locationSaveError = if (onLocationChange(it)) null else it?.id ?: "auto"
@@ -80,7 +82,7 @@ internal fun UrnetworkDesktopSettingsScreen(
     ) {
         item("runtime") { UrnetworkRuntimeCard(connection, runtimeSupported) }
         item("terms") { UrnetworkTermsCard(termsAccepted) { showTerms = true } }
-        item("balance") { UrnetworkDesktopBalanceCard(services, connected) }
+        item("balance") { UrnetworkDesktopBalanceCard(visibleServices, connected) }
         item("performance") {
             UrnetworkSettingsCard(desktopString("urnetwork_mode_title")) {
                 UrnetworkPerformanceControls(
@@ -99,26 +101,69 @@ internal fun UrnetworkDesktopSettingsScreen(
                 )
             }
         }
+        item("shared-traffic") { UrnetworkSharedTrafficCard(visibleServices, connected) }
+        item("service") { UrnetworkCheckIpCard() }
         item("location") {
             UrnetworkLocationHeader(
-                selectedLocation, services, connected && runtimeSupported, canChoose,
+                selectedLocation, visibleServices, connected && runtimeSupported && termsAccepted, canChoose,
                 locationQuery, onLocationQueryChange, locationSaveError == "auto", choose,
             )
         }
-        if (connected && services?.locationLoad == UrnetworkServiceLoad.READY) {
-            items(services.locations, key = { it.location.id }) { item ->
+        if (visibleServices?.locationLoad == UrnetworkServiceLoad.READY) {
+            items(visibleServices.locations, key = { it.location.id }) { item ->
                 UrnetworkLocationRow(item, selectedLocation, canChoose, locationSaveError == item.location.id, choose)
-            }
-        }
-        item("limitations") {
-            UrnetworkSettingsCard("Настройки сервиса") {
-                Text("Проверка IP и статистика расшаренного трафика пока недоступны в версии для ПК.")
             }
         }
     }
 
     if (showTerms) {
         UrnetworkTermsDialog(onAcceptTerms, onDismiss = { showTerms = false })
+    }
+}
+
+@Composable
+private fun UrnetworkSharedTrafficCard(services: UrnetworkDesktopServices?, connected: Boolean) {
+    UrnetworkSettingsCard(desktopString("urnetwork_shared_traffic_title")) {
+        val traffic = services?.sharedTraffic.takeIf { connected }
+        when {
+            traffic != null -> {
+                Text(
+                    formatTrafficTotal(traffic.unpaidBytes),
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.testTag("urnetwork_shared_traffic_value"),
+                )
+                if (traffic.stale) Text("Данные не обновлены. Показано последнее значение.")
+            }
+            !connected -> Text("Подключитесь к URnetwork, чтобы получить данные.")
+            services?.sharedTrafficLoad == UrnetworkServiceLoad.ERROR -> Text("Не удалось получить статистику.")
+            else -> Text("Загружаем статистику…")
+        }
+        Text(
+            "Неоплаченный трафик по данным сервиса, не локальный трафик ПК. " +
+                "Предоставление трафика и история пока недоступны.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun UrnetworkCheckIpCard() {
+    val uriHandler = LocalUriHandler.current
+    var error by remember { mutableStateOf(false) }
+    UrnetworkSettingsCard("Настройки сервиса") {
+        TextButton(
+            onClick = { error = runCatching { uriHandler.openUri("https://ur.io/ip") }.isFailure },
+            modifier = Modifier.fillMaxWidth().testTag("urnetwork_check_ip"),
+        ) {
+            Text(desktopString("urnetwork_check_ip"))
+        }
+        Text(
+            "Страница показывает IP браузера; его маршрут может отличаться от маршрута URnetwork.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (error) Text("Не удалось открыть страницу.", color = MaterialTheme.colorScheme.error)
     }
 }
 

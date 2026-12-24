@@ -1114,7 +1114,7 @@ class SingboxRunLeaseTest(unittest.TestCase):
         with mock.patch.object(helper, "validate_installation", side_effect=lambda **kw: events.append(("install", kw))), \
                 mock.patch.object(helper, "lease_lock", side_effect=lambda: contextlib.nullcontext()), \
                 mock.patch.object(helper, "validate_singbox_run_leases",
-                                  side_effect=lambda uid, iface: events.append(("leases", uid, iface)) or {"uuid": POLICY_ID}), \
+                                  side_effect=lambda uid, iface, addresses: events.append(("leases", uid, iface, addresses)) or {"uuid": POLICY_ID}), \
                 mock.patch.object(helper, "find_policy_route_guard", return_value=route_state), \
                 mock.patch.object(helper, "prepare_bridge_host_state",
                                   side_effect=lambda state: events.append(("host", state))), \
@@ -1128,7 +1128,7 @@ class SingboxRunLeaseTest(unittest.TestCase):
             lease.stop()
 
         self.assertEqual({"ready": "READY", "pid": 4321}, lease.result)
-        self.assertEqual([("install", {"require_singbox": True}), ("leases", 1000, BRIDGE_INTERFACE),
+        self.assertEqual([("install", {"require_singbox": True}), ("leases", 1000, BRIDGE_INTERFACE, helper.POLICY_TUN_ADDRESSES),
                           ("host", route_state)], events)
         self.assertEqual("ozb8765432140x", json.loads(launch_config)["outbounds"][0]["bridge_name"])
         self.assertNotIn("bridge_name", json.loads(request["config"])["outbounds"][0])

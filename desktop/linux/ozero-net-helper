@@ -88,6 +88,9 @@ TGWSS_SOCKS_IPS = frozenset({
 })
 ROUTE_TABLE = 20280
 TGWSS_ROUTE_TABLE = 20281
+# The pinned sing-tun auto_route=false IPv6 inbound still creates an oif lookup.
+CLASSIFIER_IPV6_ROUTE_TABLE = 20282
+CLASSIFIER_IPV6_ROUTE_METRIC = 1024
 ROUTE_GUARD_METRIC = 32767
 BYPASS_PRIORITY = 10000
 MARK_PRIORITY = 10001
@@ -2290,7 +2293,7 @@ def policy_parent_ids(state):
 
 def validate_singbox_tun_state(value, lease_id):
     fields = {"version", "uuid", "uid", "mode", "phase", "interfaceName", "addresses", "mtu"}
-    optional = {"byeDpiUuid", "classifierUuid"}
+    optional = {"byeDpiUuid", "classifierUuid", "classifierAuxiliary"}
     if not isinstance(value, dict) or set(value) - optional not in (fields | {"parentUuid"}, fields | {"parentUuids"}):
         raise HelperError("The sing-box TUN lease state is invalid")
     parents = policy_parent_journal(value, lease_id)
@@ -2307,6 +2310,14 @@ def validate_singbox_tun_state(value, lease_id):
         "addresses": value.get("addresses"),
         "mtu": value.get("mtu"),
     })
+    auxiliary = value.get("classifierAuxiliary")
+    if "classifierAuxiliary" in value and (
+        classifier is None or request["addresses"] != POLICY_TUN_ADDRESSES
+        or not isinstance(auxiliary, dict) or set(auxiliary) != {"table", "linkIndex"}
+        or type(auxiliary["table"]) is not int or auxiliary["table"] != CLASSIFIER_IPV6_ROUTE_TABLE
+        or type(auxiliary["linkIndex"]) is not int or not 0 < auxiliary["linkIndex"] <= 0x7fffffff
+    ):
+        raise HelperError("The sing-box classifier auxiliary route lease is invalid")
     if (
         type(value["version"]) is not int
         or value["version"] != STATE_VERSION
@@ -2329,6 +2340,7 @@ def validate_singbox_tun_state(value, lease_id):
         **parents,
         **({"byeDpiUuid": byedpi} if byedpi is not None else {}),
         **({"classifierUuid": classifier} if classifier is not None else {}),
+        **({"classifierAuxiliary": auxiliary} if auxiliary is not None else {}),
     }
 
 
@@ -4238,7 +4250,15 @@ def validate_route_network_state(
     allow_managed_vpn_handover=False,
     on_handoff=None,
     owned_warp_relay=None,
+    owned_classifier_auxiliary=(),
 ):
+    if owned_classifier_auxiliary and interface_name != POLICY_TUN_INTERFACE:
+        raise HelperError("The classifier auxiliary rules do not belong to this interface")
+    ownership = {}
+    if owned_warp_relay is not None:
+        ownership["owned_warp_relay"] = owned_warp_relay
+    if owned_classifier_auxiliary:
+        ownership["owned_classifier_auxiliary"] = owned_classifier_auxiliary
     if not os.path.exists("/sys/class/net/" + interface_name):
         raise HelperError("The tunnel interface is unavailable")
 
@@ -4345,7 +4365,11 @@ def validate_route_network_state(
         )
         if not isinstance(routes, list) or routes:
             raise HelperError("The Ozero route table is already in use")
-        rules = query_ip_json(["-" + str(family), "rule", "show"])
+        rule_query = ["-" + str(family), "rule", "show"]
+        remaining_auxiliary = list(owned_classifier_auxiliary) if family == 6 else []
+        if remaining_auxiliary:
+            rule_query.insert(0, "-N")
+        rules = query_ip_json(rule_query)
         if not isinstance(rules, list):
             raise HelperError("Network rules could not be inspected")
         reserved = {BYPASS_PRIORITY, MARK_PRIORITY, TUNNEL_PRIORITY}
@@ -4356,6 +4380,12 @@ def validate_route_network_state(
             priority = route_rule_priority(rule)
             if priority is None:
                 raise HelperError("Network rules could not be inspected")
+            # The non-Bridge classifier can already own its exact IPv6 oif
+            # lookup before the policy guard is installed. It cannot route
+            # other interfaces or any unknown rule around the TUN.
+            if rule in remaining_auxiliary:
+                remaining_auxiliary.remove(rule)
+                continue
             if priority in reserved:
                 raise HelperError("An Ozero route rule priority is already in use")
             if priority < TUNNEL_PRIORITY and not is_standard_local_rule(rule, priority):
@@ -4365,11 +4395,13 @@ def validate_route_network_state(
                 if conflict is not None:
                     table, device, owner = conflict
                     if report_conflict(table, device, owner):
-                        return validate_route_network_state(interface_name, **({"owned_warp_relay": owned_warp_relay} if owned_warp_relay is not None else {}))
+                        return validate_route_network_state(interface_name, **ownership)
                 if inactive_early_lookup(rule, family) or inert_early_control_flow(rule, priority):
                     continue
                 if unresolved_priority is None:
                     unresolved_priority = priority
+        if remaining_auxiliary:
+            raise HelperError("The classifier auxiliary routing rule changed during policy admission")
         if unresolved_priority is not None:
             raise ResidualRoutingPolicyError(
                 "An earlier routing policy rule can bypass the Ozero tunnel. "
@@ -4386,20 +4418,20 @@ def validate_route_network_state(
         if conflict is not None:
             table, device, owner = conflict
             if report_conflict(table, device, owner):
-                return validate_route_network_state(interface_name, **({"owned_warp_relay": owned_warp_relay} if owned_warp_relay is not None else {}))
+                return validate_route_network_state(interface_name, **ownership)
 
         if family == 4:
             conflict = describe_fakeip_address_conflict(interface_name)
             if conflict is not None:
                 table, device, owner = conflict
                 if report_conflict(table, device, owner):
-                    return validate_route_network_state(interface_name, **({"owned_warp_relay": owned_warp_relay} if owned_warp_relay is not None else {}))
+                    return validate_route_network_state(interface_name, **ownership)
 
     dns_device = conflicting_resolved_dns_tunnel(interface_name)
     if dns_device is not None:
         table, device, owner = dns_device
         if report_conflict(table, device, owner):
-            return validate_route_network_state(interface_name, **({"owned_warp_relay": owned_warp_relay} if owned_warp_relay is not None else {}))
+            return validate_route_network_state(interface_name, **ownership)
 
 
 def routing_number(value):
@@ -5739,9 +5771,11 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
         validate_bridge_route_tables_available(plan)
         check_cancelled(include_global=False)
         relay_state = find_owned_full_warp_relay(tunnel_state, uid)
+        auxiliary_rules, _ = prepare_classifier_auxiliary_cleanup(tunnel_state)
         validate_route_network_state(
             plan["interfaceName"], allow_managed_vpn_handover=plan["consentHandover"], on_handoff=record_handoff,
             **({"owned_warp_relay": relay_state} if relay_state is not None else {}),
+            **({"owned_classifier_auxiliary": auxiliary_rules} if auxiliary_rules else {}),
         )
         check_cancelled(include_global=False)
     except HelperError as failure:
@@ -7511,6 +7545,8 @@ def stop_lease(lease_id, uid, started_process=None, started_mode=None, start_tic
                 and lease_id in policy_parent_ids(dependent)
             ):
                 raise HelperError("The policy TUN must be stopped before its egress target")
+        if state["mode"] == "singbox-tun":
+            retire_classifier_auxiliary_routes(state)
         state["phase"] = "stopping"
         write_state(state)
         remove_persistent_tun(state["interfaceName"])
@@ -8957,8 +8993,12 @@ def validate_singbox_run_request(value):
     }
 
 
-def validate_singbox_run_leases(uid, bridge_interface):
+def validate_singbox_run_leases(uid, bridge_interface, expected_addresses=None):
     policy_tun_state = find_active_singbox_tun_lease(uid, POLICY_TUN_INTERFACE)
+    if expected_addresses is not None:
+        if policy_tun_state["addresses"] != expected_addresses:
+            raise HelperError("The sing-box classifier addresses do not match the owned policy TUN")
+        ensure_singbox_tun_interface(policy_tun_state, policy_tun_state)
     if "parentUuids" in policy_tun_state:
         parents = policy_parent_ids(policy_tun_state)
         requested = bridge_interface if isinstance(bridge_interface, list) else [bridge_interface]
@@ -9886,6 +9926,9 @@ def cleanup_singbox_policy_tun(policy_lease_id, uid, classifier_lease_id=None):
             or policy_state.get("classifierUuid") != classifier_lease_id
         ):
             raise HelperError("The sing-box policy TUN lease identity changed")
+        # Process ownership has already been stopped. Retire its exact auxiliary
+        # policy rules before releasing the independent fail-closed route guard.
+        retire_classifier_auxiliary_routes(policy_state)
         route_lease_ids = []
         for route_lease_id in lease_files():
             route_state = read_state(route_lease_id)
@@ -10323,6 +10366,113 @@ def find_policy_route_guard(policy_tun_state, uid):
     return route_leases[0]
 
 
+def classifier_auxiliary_state(family):
+    table = CLASSIFIER_IPV6_ROUTE_TABLE
+    family_arg = "-" + str(family)
+    routes = query_ip_json([family_arg, "route", "show", "table", str(table)], allow_missing=True)
+    rules = query_ip_json(["-N", family_arg, "rule", "show"])
+    if (
+        not isinstance(routes, list) or any(not isinstance(route, dict) for route in routes)
+        or not isinstance(rules, list) or any(not isinstance(rule, dict) for rule in rules)
+    ):
+        raise HelperError("The classifier auxiliary network state could not be inspected")
+    return routes, [
+        rule for rule in rules
+        if any(parse_rule_integer(rule.get(key)) == table for key in ("table", "lookup"))
+    ]
+
+
+def require_classifier_auxiliary_empty():
+    for family in FAMILIES:
+        routes, rules = classifier_auxiliary_state(family)
+        if routes or rules:
+            raise HelperError("The reserved classifier IPv6 route table is already in use")
+
+
+def classifier_auxiliary_link_live(policy_state, journal):
+    try:
+        link_index = socket.if_nametoindex(POLICY_TUN_INTERFACE)
+    except OSError:
+        return False
+    if link_index != journal["linkIndex"]:
+        raise HelperError("The classifier auxiliary TUN link identity changed")
+    links = query_ip_json(["-d", "link", "show", "dev", POLICY_TUN_INTERFACE])
+    if (
+        not isinstance(links, list) or len(links) != 1 or not isinstance(links[0], dict)
+        or links[0].get("ifalias") != "Ozero sing-box " + policy_state["uuid"]
+        or links[0].get("ifindex") != link_index
+        or not isinstance(links[0].get("linkinfo"), dict)
+        or links[0]["linkinfo"].get("info_kind") != "tun"
+    ):
+        raise HelperError("The classifier auxiliary TUN link identity changed")
+    return True
+
+
+def prepare_classifier_auxiliary_cleanup(policy_state):
+    journal = policy_state.get("classifierAuxiliary")
+    if journal is None:
+        return [], []
+    if journal["table"] != CLASSIFIER_IPV6_ROUTE_TABLE or policy_state["addresses"] != POLICY_TUN_ADDRESSES:
+        raise HelperError("The classifier auxiliary route lease identity changed")
+    live = classifier_auxiliary_link_live(policy_state, journal)
+    v4_routes, v4_rules = classifier_auxiliary_state(4)
+    routes, rules = classifier_auxiliary_state(6)
+    if v4_routes or v4_rules or len(routes) > 1 or len(rules) > 1 or (routes and not live):
+        raise HelperError("The classifier auxiliary route table contains unowned resources")
+    table = str(CLASSIFIER_IPV6_ROUTE_TABLE)
+    commands = []
+    for rule in rules:
+        priority = route_rule_priority(rule)
+        allowed = {"priority", "pref", "src", "table", "lookup", "oif"}
+        if not live:
+            allowed.add("oif_detached")
+        if (
+            priority is None or priority < BYPASS_PRIORITY
+            or ("priority" in rule and "pref" in rule) or ("table" in rule and "lookup" in rule)
+            or rule.get("src") != "all" or rule.get("oif") != POLICY_TUN_INTERFACE
+            or set(rule) - allowed
+            or (not live and ("oif_detached" not in rule or rule["oif_detached"] is not None))
+        ):
+            raise HelperError("The classifier auxiliary route table contains an unowned rule")
+        commands.append(["-6", "rule", "del", "priority", str(priority), "oif", POLICY_TUN_INTERFACE,
+                         "lookup", table])
+    if routes:
+        route = routes[0]
+        # The pinned sing-tun routes() uses the next address in the leased /126
+        # as its sole IPv6 gateway, and the kernel assigns metric 1024.
+        gateway = str(ipaddress.ip_interface(POLICY_TUN_ADDRESSES[1]).ip + 1)
+        allowed = {"dst", "type", "dev", "gateway", "metric", "protocol", "scope", "flags", "pref"}
+        if (
+            set(route) - allowed or route.get("dst") not in ("default", "::/0")
+            or route.get("type", "unicast") != "unicast" or route.get("dev") != POLICY_TUN_INTERFACE
+            or route.get("gateway") != gateway or route.get("metric") != CLASSIFIER_IPV6_ROUTE_METRIC
+        ):
+            raise HelperError("The classifier auxiliary route table contains an unowned route")
+        commands.append(["-6", "route", "del", "table", table, "default", "via", gateway,
+                         "dev", POLICY_TUN_INTERFACE, "metric", str(CLASSIFIER_IPV6_ROUTE_METRIC)])
+    return rules, commands
+
+
+def retire_classifier_auxiliary_routes(policy_state, commands=None):
+    if "classifierAuxiliary" not in policy_state:
+        return
+    if commands is None:
+        _, commands = prepare_classifier_auxiliary_cleanup(policy_state)
+    for command in commands:
+        run_ip(command, allow_missing=True)
+    require_classifier_auxiliary_empty()
+
+
+def classifier_config_with_owned_route_table(config_json, policy_state):
+    if "classifierAuxiliary" not in policy_state:
+        return config_json
+    config = json.loads(config_json)
+    # The caller's validated configuration does not admit arbitrary table indices.
+    # Only the privileged owner can select this preflighted, journaled table.
+    config["inbounds"][0]["iproute2_table_index"] = CLASSIFIER_IPV6_ROUTE_TABLE
+    return serialize_json(config).decode("utf-8")
+
+
 def require_retained_classifier_guard(policy_tun_state, uid, bridge_interface=None):
     """Recovery is narrower than startup: the original protection must still exist."""
     route_state = find_policy_route_guard(policy_tun_state, uid)
@@ -10337,9 +10487,13 @@ def require_retained_classifier_guard(policy_tun_state, uid, bridge_interface=No
         interfaces = bridge_interface if isinstance(bridge_interface, list) else [bridge_interface]
         cleanup = prepare_retained_bridge_cleanup(route_state, interfaces)
 
-    def verify_guard(known_bridge_rules):
+    auxiliary_rules, auxiliary_commands = prepare_classifier_auxiliary_cleanup(policy_tun_state)
+
+    def verify_guard(known_bridge_rules, known_auxiliary_rules=()):
         for family in FAMILIES:
             allowed = [rule for _, version, rules, _, _ in known_bridge_rules if version == family for rule in rules]
+            if family == 6:
+                allowed.extend(known_auxiliary_rules)
             if allowed:
                 require_retained_guard_family(family, route_state["applied"], relay, bridge_rules=allowed)
             else:
@@ -10350,16 +10504,19 @@ def require_retained_classifier_guard(policy_tun_state, uid, bridge_interface=No
                     relay["interfaceName"], active=family == 4 or relay.get("ipv6Enabled") is True,
                 )
 
-    def verify_bridge_guard(known_bridge_rules, stage):
+    def verify_owned_guard(known_bridge_rules, known_auxiliary_rules, stage):
         try:
-            verify_guard(known_bridge_rules)
+            verify_guard(known_bridge_rules, known_auxiliary_rules)
         except HelperError as failure:
-            raise HelperError(f"{failure} ({stage} Bridge retirement)") from None
+            label = "Bridge" if cleanup else "classifier auxiliary"
+            raise HelperError(f"{failure} ({stage} {label} retirement)") from None
 
-    if cleanup:
-        verify_bridge_guard(cleanup, "before")
-        retire_retained_bridge_resources(route_state, cleanup)
-        verify_bridge_guard([], "after")
+    if cleanup or auxiliary_commands:
+        verify_owned_guard(cleanup, auxiliary_rules, "before")
+        if cleanup:
+            retire_retained_bridge_resources(route_state, cleanup)
+        retire_classifier_auxiliary_routes(policy_tun_state, auxiliary_commands)
+        verify_owned_guard([], [], "after")
     else:
         verify_guard([])
 
@@ -10553,26 +10710,39 @@ def claim_singbox_classifier(policy_tun_state, lease_id):
     }:
         raise HelperError("The sing-box classifier lease identity is invalid")
     claimed = dict(policy_tun_state, classifierUuid=classifier)
+    if policy_tun_state.get("addresses") == POLICY_TUN_ADDRESSES:
+        require_classifier_auxiliary_empty()
+        try:
+            link_index = socket.if_nametoindex(POLICY_TUN_INTERFACE)
+        except OSError:
+            raise HelperError("The classifier auxiliary TUN link is unavailable") from None
+        claimed["classifierAuxiliary"] = {"table": CLASSIFIER_IPV6_ROUTE_TABLE, "linkIndex": link_index}
+        if not classifier_auxiliary_link_live(claimed, claimed["classifierAuxiliary"]):
+            raise HelperError("The classifier auxiliary TUN link is unavailable")
     write_state(claimed)
     return claimed
 
 
 def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
     validate_installation(require_singbox=True)
+    expected_addresses = json.loads(request["config"])["inbounds"][0]["address"]
     with lease_lock():
-        policy_tun_state = validate_singbox_run_leases(uid, request["bridgeInterface"])
+        policy_tun_state = validate_singbox_run_leases(uid, request["bridgeInterface"], expected_addresses)
         if "numericSocksPort" in request:
             byedpi_id = policy_tun_state.get("byeDpiUuid")
             if byedpi_id is None or verify_policy_bydpi_lease(byedpi_id, uid)["listenPort"] != request["numericSocksPort"]:
                 raise HelperError("The scoped numeric SOCKS route must match the exact marked ByeDPI process lease")
         launch_config = request["config"]
+        route_state = None
         if request["bridgeInterface"] is not None:
             if policy_tun_state.get("classifierUuid") is not None:
                 raise HelperError("The sing-box policy already owns a classifier lease")
             route_state = find_policy_route_guard(policy_tun_state, uid)
             launch_config = bridge_config_with_owned_names(launch_config, route_state)
-            prepare_bridge_host_state(route_state)
         policy_tun_state = claim_singbox_classifier(policy_tun_state, lease_id)
+        launch_config = classifier_config_with_owned_route_table(launch_config, policy_tun_state)
+        if route_state is not None:
+            prepare_bridge_host_state(route_state)
         original_fingerprints = []
         process, start_ticks = start_singbox_process(uid, gid, launch_config, fingerprints_out=original_fingerprints)
     try:
@@ -10633,7 +10803,7 @@ def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
             raise HelperError("The previous sing-box classifier has not exited")
         validate_installation(require_singbox=True)
         with lease_lock():
-            current_policy = validate_singbox_run_leases(uid, bridge_interface)
+            current_policy = validate_singbox_run_leases(uid, bridge_interface, expected_addresses)
             if (
                 current_policy["uuid"] != policy_tun_state["uuid"]
                 or current_policy.get("classifierUuid") != lease_id

@@ -20,6 +20,8 @@ internal data class UrnetworkDesktopServices(
     val locationLoad: UrnetworkServiceLoad = UrnetworkServiceLoad.LOADING,
     val balance: UrnetworkDesktopBalance? = null,
     val balanceLoad: UrnetworkServiceLoad = UrnetworkServiceLoad.LOADING,
+    val sharedTraffic: UrnetworkDesktopSharedTraffic? = null,
+    val sharedTrafficLoad: UrnetworkServiceLoad = UrnetworkServiceLoad.LOADING,
 )
 
 /** One owner per authorized SDK session. All calls are serialized by the SDK session's lifetime lock. */
@@ -37,6 +39,7 @@ internal class UrnetworkDesktopServiceReader(
     private var locationLoad = UrnetworkServiceLoad.LOADING
     private var cachedLocations: List<UrnetworkDesktopLocationItem>? = null
     private var balanceStarted = false
+    private val traffic = UrnetworkDesktopSharedTrafficReader(api, device, clockNanos)
 
     fun read(query: String): UrnetworkDesktopServices {
         val selected = runCatching { selectedLocation() }.getOrNull()
@@ -46,9 +49,10 @@ internal class UrnetworkDesktopServiceReader(
             UrnetworkServiceLoad.ERROR to emptyList()
         }
         val balanceResult = runCatching { readBalance() }.getOrDefault(UrnetworkServiceLoad.ERROR to null)
+        val trafficResult = traffic.read()
         return UrnetworkDesktopServices(
             selected, locationResult.second, locationResult.first,
-            balanceResult.second, balanceResult.first
+            balanceResult.second, balanceResult.first, trafficResult.second, trafficResult.first,
         )
     }
 
@@ -140,6 +144,7 @@ internal class UrnetworkDesktopServiceReader(
                 .onSuccess { balance = 0L }
                 .onFailure { failure = failure.withCleanupFailure(it) }
         }
+        runCatching { traffic.close() }.onFailure { failure = failure.withCleanupFailure(it) }
         failure?.let { throw IllegalStateException("URnetwork service controllers cleanup failed", it) }
     }
 }

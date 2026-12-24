@@ -291,6 +291,8 @@ def stop_lease(lease_id, uid, started_process=None, started_mode=None, start_tic
                 and lease_id in policy_parent_ids(dependent)
             ):
                 raise HelperError("The policy TUN must be stopped before its egress target")
+        if state["mode"] == "singbox-tun":
+            retire_classifier_auxiliary_routes(state)
         state["phase"] = "stopping"
         write_state(state)
         remove_persistent_tun(state["interfaceName"])

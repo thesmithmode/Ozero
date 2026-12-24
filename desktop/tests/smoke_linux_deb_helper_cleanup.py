@@ -160,6 +160,36 @@ def assert_network_state(namespace, *, clean):
         raise RuntimeError("Installed helper did not install tunnel route entries")
 
 
+def assert_classifier_auxiliary_clean(namespace):
+    for family in ("-4", "-6"):
+        rules = json.loads(run_ip(namespace, "-j", "-N", family, "rule", "show"))
+        if any(
+            str(rule.get("table", rule.get("lookup"))) == "20282" or rule.get("oif") == "ozero-sbox"
+            for rule in rules
+        ):
+            raise RuntimeError("Installed helper left a classifier IPv6 output-interface rule: " + json.dumps(rules))
+        if route_table_routes(namespace, family, 20282):
+            raise RuntimeError("Installed helper left the classifier auxiliary route table")
+
+
+def wait_classifier_auxiliary_owned(namespace, tun_id):
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        state = json.loads((STATE_DIRECTORY / (tun_id + ".json")).read_text(encoding="utf-8"))
+        rules = json.loads(run_ip(namespace, "-j", "-N", "-6", "rule", "show"))
+        selected = [rule for rule in rules if str(rule.get("table", rule.get("lookup"))) == "20282"]
+        routes = route_table_routes(namespace, "-6", 20282)
+        if state.get("classifierAuxiliary", {}).get("table") == 20282 and len(selected) == 1 and len(routes) == 1:
+            if (selected[0].get("oif") == "ozero-sbox" and routes[0].get("dev") == "ozero-sbox"
+                    and routes[0].get("gateway") == "fd89::2" and routes[0].get("dst") in ("default", "::/0")):
+                print("OZERO_INSTALLED_CLASSIFIER_AUXILIARY_IPV6_OWNER_OK", flush=True)
+                return
+        time.sleep(0.1)
+    raise RuntimeError("Installed classifier auxiliary ownership did not match: " + json.dumps({
+        "rules": selected, "routes": routes,
+    }))
+
+
 def network_policy_state(namespace):
     return {
         family: {
@@ -597,6 +627,7 @@ def verify_classifier_exit_retains_protection(namespace, broker, tun_id, port, d
             raise RuntimeError("A second classifier was admitted while the first was active")
         assert_state_absent(duplicate_live)
         assert_network_state(namespace, clean=False)
+        wait_classifier_auxiliary_owned(namespace, tun_id)
         kill_installed_classifier(namespace, pid)
         await_classifier_exit(broker, run_id)
         # The event itself must be emitted before any protected route/DNS cleanup.
@@ -641,6 +672,7 @@ def verify_classifier_exit_retains_protection(namespace, broker, tun_id, port, d
         state = json.loads((STATE_DIRECTORY / (tun_id + ".json")).read_text(encoding="utf-8"))
         if state.get("classifierUuid") != run_id or not dns_state.exists():
             raise RuntimeError("Classifier restart replaced its original protection")
+        wait_classifier_auxiliary_owned(namespace, tun_id)
         assert_network_state(namespace, clean=False)
         for family, address in destinations:
             if "dev ozero-sbox" not in run_ip(namespace, family, "route", "get", address):
@@ -652,6 +684,7 @@ def verify_classifier_exit_retains_protection(namespace, broker, tun_id, port, d
         run_ip(namespace, "link", "del", physical)
     assert_network_state(namespace, clean=True)
     assert_state_absent(duplicate_live, duplicate_exited, run_id, route_id, tun_id)
+    assert_classifier_auxiliary_clean(namespace)
     assert_interface_absent(namespace, "ozero-sbox")
     if dns_state.exists():
         raise RuntimeError("Explicit Stop did not restore DNS after classifier exit")
@@ -713,7 +746,8 @@ def verify_installed_bridge_classifier_restart(namespace, broker, dns_state):
             # both kernel rule views before finally releasing the actual leases.
             for family, _ in ports:
                 for command in (["-N", family, "rule", "show"],
-                                [family, "route", "show", "table", "20300"]):
+                                [family, "route", "show", "table", "20300"],
+                                [family, "route", "show", "table", "20282"]):
                     diagnostic = subprocess.run(
                         [IP, "netns", "exec", namespace, IP, "-j", *command],
                         capture_output=True, text=True, timeout=10,
@@ -774,6 +808,7 @@ def verify_installed_bridge_classifier_restart(namespace, broker, dns_state):
         state = json.loads((STATE_DIRECTORY / (route_id + ".json")).read_text(encoding="utf-8"))
         if state.get("bridgeReturnGuards") is not True or "bridgeHostState" not in state:
             raise RuntimeError("Installed helper did not journal the real Bridge's host changes")
+        wait_classifier_auxiliary_owned(namespace, tun_id)
         kill_installed_classifier(namespace, first)
         await_classifier_exit(broker, run_id)
         assert_interface_absent(namespace, bridge)
@@ -789,6 +824,7 @@ def verify_installed_bridge_classifier_restart(namespace, broker, dns_state):
         if first == second:
             raise RuntimeError("Bridge replacement did not create a new classifier")
         wait_bridge_routes()
+        wait_classifier_auxiliary_owned(namespace, tun_id)
         assert_network_state(namespace, clean=False)
         replacement = json.loads((STATE_DIRECTORY / (route_id + ".json")).read_text(encoding="utf-8"))
         if replacement["bridgeHostState"] != state["bridgeHostState"]:
@@ -798,6 +834,7 @@ def verify_installed_bridge_classifier_restart(namespace, broker, dns_state):
         for lease_id in (run_id, route_id, tun_id, parent_id):
             stop_lease_twice(broker, lease_id)
     check_route_interface(physical)
+    assert_classifier_auxiliary_clean(namespace)
     if {key: sysctl("-n", key) for key in keys} != baseline:
         raise RuntimeError("Bridge stop did not restore the original mixed forwarding/RA settings")
     tables = subprocess.run([IP, "netns", "exec", namespace, "/usr/sbin/nft", "-j", "list", "tables"],

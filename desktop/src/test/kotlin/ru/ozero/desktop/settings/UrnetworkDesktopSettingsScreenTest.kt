@@ -2,10 +2,13 @@ package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
@@ -30,6 +33,7 @@ import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopBalance
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopServices
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopSharedTraffic
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationChoice
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationItem
 import ru.ozero.desktop.engines.urnetwork.UrnetworkServiceLoad
@@ -177,9 +181,57 @@ class UrnetworkDesktopSettingsScreenTest {
         onNodeWithText("Встроенный runtime доступен на Windows и Linux x64.").assertExists()
         onNodeWithText("Сеанс: подключён, сквозной трафик не подтверждён")
             .assertExists()
-        val limitation = "Проверка IP и статистика расшаренного трафика пока недоступны в версии для ПК."
+        val limitation = "Неоплаченный трафик по данным сервиса, не локальный трафик ПК. " +
+            "Предоставление трафика и история пока недоступны."
         onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasText(limitation))
         onNodeWithText(limitation).assertExists()
+    }
+
+    @Test
+    fun `IP check opens only on a deliberate click and unknown traffic is not displayed as zero`() = runComposeUiTest {
+        val opened = mutableListOf<String>()
+        var services by mutableStateOf(UrnetworkDesktopServices(null))
+        var connection by mutableStateOf(UrnetworkDesktopConnection.State.VERIFIED)
+        val handler = object : UriHandler {
+            override fun openUri(uri: String) {
+                opened += uri
+            }
+        }
+        setContent {
+            CompositionLocalProvider(LocalUriHandler provides handler) {
+                OzeroDesktopTheme {
+                    Box(Modifier.size(460.dp, 760.dp)) {
+                        UrnetworkDesktopSettingsScreen(
+                            termsAccepted = true, runtimeSupported = true,
+                            connection = UrnetworkDesktopConnection.Snapshot(
+                                connection, null,
+                            ),
+                            onAcceptTerms = { false }, services = services,
+                        )
+                    }
+                }
+            }
+        }
+        val scroll = onNodeWithTag("urnetwork_desktop_settings")
+        scroll.performScrollToNode(hasText("Загружаем статистику…"))
+        onNodeWithTag("urnetwork_shared_traffic_value").assertDoesNotExist()
+        runOnIdle {
+            assertEquals(emptyList<String>(), opened)
+            services = services.copy(
+                sharedTraffic = UrnetworkDesktopSharedTraffic(0, false),
+                sharedTrafficLoad = UrnetworkServiceLoad.READY,
+            )
+        }
+        scroll.performScrollToNode(hasTestTag("urnetwork_shared_traffic_value"))
+        onNodeWithTag("urnetwork_shared_traffic_value").assertIsDisplayed()
+        scroll.performScrollToNode(hasTestTag("urnetwork_check_ip"))
+        onNodeWithTag("urnetwork_check_ip").performClick()
+        runOnIdle {
+            assertEquals(listOf("https://ur.io/ip"), opened)
+            connection = UrnetworkDesktopConnection.State.STOPPED
+        }
+        scroll.performScrollToNode(hasText("Подключитесь к URnetwork, чтобы получить данные."))
+        onNodeWithTag("urnetwork_shared_traffic_value").assertDoesNotExist()
     }
 
     @Test

@@ -344,7 +344,7 @@ def policy_parent_ids(state):
 
 def validate_singbox_tun_state(value, lease_id):
     fields = {"version", "uuid", "uid", "mode", "phase", "interfaceName", "addresses", "mtu"}
-    optional = {"byeDpiUuid", "classifierUuid"}
+    optional = {"byeDpiUuid", "classifierUuid", "classifierAuxiliary"}
     if not isinstance(value, dict) or set(value) - optional not in (fields | {"parentUuid"}, fields | {"parentUuids"}):
         raise HelperError("The sing-box TUN lease state is invalid")
     parents = policy_parent_journal(value, lease_id)
@@ -361,6 +361,14 @@ def validate_singbox_tun_state(value, lease_id):
         "addresses": value.get("addresses"),
         "mtu": value.get("mtu"),
     })
+    auxiliary = value.get("classifierAuxiliary")
+    if "classifierAuxiliary" in value and (
+        classifier is None or request["addresses"] != POLICY_TUN_ADDRESSES
+        or not isinstance(auxiliary, dict) or set(auxiliary) != {"table", "linkIndex"}
+        or type(auxiliary["table"]) is not int or auxiliary["table"] != CLASSIFIER_IPV6_ROUTE_TABLE
+        or type(auxiliary["linkIndex"]) is not int or not 0 < auxiliary["linkIndex"] <= 0x7fffffff
+    ):
+        raise HelperError("The sing-box classifier auxiliary route lease is invalid")
     if (
         type(value["version"]) is not int
         or value["version"] != STATE_VERSION
@@ -383,6 +391,7 @@ def validate_singbox_tun_state(value, lease_id):
         **parents,
         **({"byeDpiUuid": byedpi} if byedpi is not None else {}),
         **({"classifierUuid": classifier} if classifier is not None else {}),
+        **({"classifierAuxiliary": auxiliary} if auxiliary is not None else {}),
     }
 
 

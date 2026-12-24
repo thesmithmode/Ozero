@@ -19,6 +19,9 @@ def cleanup_singbox_policy_tun(policy_lease_id, uid, classifier_lease_id=None):
             or policy_state.get("classifierUuid") != classifier_lease_id
         ):
             raise HelperError("The sing-box policy TUN lease identity changed")
+        # Process ownership has already been stopped. Retire its exact auxiliary
+        # policy rules before releasing the independent fail-closed route guard.
+        retire_classifier_auxiliary_routes(policy_state)
         route_lease_ids = []
         for route_lease_id in lease_files():
             route_state = read_state(route_lease_id)

@@ -224,9 +224,11 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
         validate_bridge_route_tables_available(plan)
         check_cancelled(include_global=False)
         relay_state = find_owned_full_warp_relay(tunnel_state, uid)
+        auxiliary_rules, _ = prepare_classifier_auxiliary_cleanup(tunnel_state)
         validate_route_network_state(
             plan["interfaceName"], allow_managed_vpn_handover=plan["consentHandover"], on_handoff=record_handoff,
             **({"owned_warp_relay": relay_state} if relay_state is not None else {}),
+            **({"owned_classifier_auxiliary": auxiliary_rules} if auxiliary_rules else {}),
         )
         check_cancelled(include_global=False)
     except HelperError as failure:

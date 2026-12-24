@@ -47,6 +47,8 @@ internal interface UrnetworkNativeApi : Library {
         error: PointerByReference,
     ): Long
     fun urnet_default_performance_profile(): Pointer?
+    fun urnet_device_get_api(device: Long): Long
+    fun urnet_api_get_transfer_stats(api: Long, callback: TransferStatsCallback, userData: Pointer?)
     fun urnet_device_get_performance_profile(device: Long): Pointer?
     fun urnet_device_set_performance_profile(device: Long, profileJson: String)
     fun urnet_device_local_open_connect_view_controller(device: Long): Long
@@ -80,6 +82,10 @@ internal interface UrnetworkNativeApi : Library {
     fun urnet_free_memory()
 
     fun interface AuthCallback : Callback {
+        fun invoke(userData: Pointer?, resultJson: String?, error: String?)
+    }
+
+    fun interface TransferStatsCallback : Callback {
         fun invoke(userData: Pointer?, resultJson: String?, error: String?)
     }
 

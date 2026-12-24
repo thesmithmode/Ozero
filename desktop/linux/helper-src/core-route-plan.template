@@ -30,7 +30,15 @@ def validate_route_network_state(
     allow_managed_vpn_handover=False,
     on_handoff=None,
     owned_warp_relay=None,
+    owned_classifier_auxiliary=(),
 ):
+    if owned_classifier_auxiliary and interface_name != POLICY_TUN_INTERFACE:
+        raise HelperError("The classifier auxiliary rules do not belong to this interface")
+    ownership = {}
+    if owned_warp_relay is not None:
+        ownership["owned_warp_relay"] = owned_warp_relay
+    if owned_classifier_auxiliary:
+        ownership["owned_classifier_auxiliary"] = owned_classifier_auxiliary
     if not os.path.exists("/sys/class/net/" + interface_name):
         raise HelperError("The tunnel interface is unavailable")
 
@@ -137,7 +145,11 @@ def validate_route_network_state(
         )
         if not isinstance(routes, list) or routes:
             raise HelperError("The Ozero route table is already in use")
-        rules = query_ip_json(["-" + str(family), "rule", "show"])
+        rule_query = ["-" + str(family), "rule", "show"]
+        remaining_auxiliary = list(owned_classifier_auxiliary) if family == 6 else []
+        if remaining_auxiliary:
+            rule_query.insert(0, "-N")
+        rules = query_ip_json(rule_query)
         if not isinstance(rules, list):
             raise HelperError("Network rules could not be inspected")
         reserved = {BYPASS_PRIORITY, MARK_PRIORITY, TUNNEL_PRIORITY}
@@ -148,6 +160,12 @@ def validate_route_network_state(
             priority = route_rule_priority(rule)
             if priority is None:
                 raise HelperError("Network rules could not be inspected")
+            # The non-Bridge classifier can already own its exact IPv6 oif
+            # lookup before the policy guard is installed. It cannot route
+            # other interfaces or any unknown rule around the TUN.
+            if rule in remaining_auxiliary:
+                remaining_auxiliary.remove(rule)
+                continue
             if priority in reserved:
                 raise HelperError("An Ozero route rule priority is already in use")
             if priority < TUNNEL_PRIORITY and not is_standard_local_rule(rule, priority):
@@ -157,11 +175,13 @@ def validate_route_network_state(
                 if conflict is not None:
                     table, device, owner = conflict
                     if report_conflict(table, device, owner):
-                        return validate_route_network_state(interface_name, **({"owned_warp_relay": owned_warp_relay} if owned_warp_relay is not None else {}))
+                        return validate_route_network_state(interface_name, **ownership)
                 if inactive_early_lookup(rule, family) or inert_early_control_flow(rule, priority):
                     continue
                 if unresolved_priority is None:
                     unresolved_priority = priority
+        if remaining_auxiliary:
+            raise HelperError("The classifier auxiliary routing rule changed during policy admission")
         if unresolved_priority is not None:
             raise ResidualRoutingPolicyError(
                 "An earlier routing policy rule can bypass the Ozero tunnel. "
@@ -178,20 +198,20 @@ def validate_route_network_state(
         if conflict is not None:
             table, device, owner = conflict
             if report_conflict(table, device, owner):
-                return validate_route_network_state(interface_name, **({"owned_warp_relay": owned_warp_relay} if owned_warp_relay is not None else {}))
+                return validate_route_network_state(interface_name, **ownership)
 
         if family == 4:
             conflict = describe_fakeip_address_conflict(interface_name)
             if conflict is not None:
                 table, device, owner = conflict
                 if report_conflict(table, device, owner):
-                    return validate_route_network_state(interface_name, **({"owned_warp_relay": owned_warp_relay} if owned_warp_relay is not None else {}))
+                    return validate_route_network_state(interface_name, **ownership)
 
     dns_device = conflicting_resolved_dns_tunnel(interface_name)
     if dns_device is not None:
         table, device, owner = dns_device
         if report_conflict(table, device, owner):
-            return validate_route_network_state(interface_name, **({"owned_warp_relay": owned_warp_relay} if owned_warp_relay is not None else {}))
+            return validate_route_network_state(interface_name, **ownership)
 
 
 def routing_number(value):

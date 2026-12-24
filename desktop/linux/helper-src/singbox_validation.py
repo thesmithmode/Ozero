@@ -547,8 +547,12 @@ def validate_singbox_run_request(value):
     }
 
 
-def validate_singbox_run_leases(uid, bridge_interface):
+def validate_singbox_run_leases(uid, bridge_interface, expected_addresses=None):
     policy_tun_state = find_active_singbox_tun_lease(uid, POLICY_TUN_INTERFACE)
+    if expected_addresses is not None:
+        if policy_tun_state["addresses"] != expected_addresses:
+            raise HelperError("The sing-box classifier addresses do not match the owned policy TUN")
+        ensure_singbox_tun_interface(policy_tun_state, policy_tun_state)
     if "parentUuids" in policy_tun_state:
         parents = policy_parent_ids(policy_tun_state)
         requested = bridge_interface if isinstance(bridge_interface, list) else [bridge_interface]
