@@ -27,9 +27,13 @@ DNS = "1.1.1.1"
 TUN = "ozero-sbox"
 EXPECTED = {"203.0.113.7": b"policy-ipv4", "2001:db8::7": b"policy-ipv6", "ozero.test": b"policy-domain"}
 GROUP_EXPECTED = {
+    "203.0.113.15": b"policy-process-name",
+    "2001:db8::15": b"policy-process-path",
     "203.0.113.7": b"policy-ipv4",
     "2001:db8::7": b"policy-ipv6",
     "allowed.ozero.test": b"policy-allowed",
+    "203.0.113.16": b"policy-process-name-retry",
+    "2001:db8::16": b"policy-process-path-retry",
     "203.0.113.8": b"policy-ipv4-retry",
     "2001:db8::8": b"policy-ipv6-retry",
     "overlap.ozero.test": b"policy-overlap",
@@ -251,7 +255,7 @@ def group_peer():
 
 
 def gf_primary_peer():
-    peer(expected={"203.0.113.7": b"policy-primary"})
+    peer(expected={"203.0.113.7": b"policy-primary", GF_DEST: b"policy-primary-process"})
 
 
 def gf_marker_peer():
@@ -504,11 +508,12 @@ def exercise(uid, launcher, groups=False, gfvpn=False):
         result.check_returncode()
         require("OZERO_INSTALLED_LINUX_POLICY_TUN_OK" in result.stdout.splitlines(), "Missing application marker")
         if groups:
-            require("OZERO_INSTALLED_LINUX_POLICY_GROUPS_OK" in result.stdout.splitlines(),
-                    "Missing policy group ordering marker")
+            for marker in ("OZERO_INSTALLED_LINUX_POLICY_GROUPS_OK",
+                           "OZERO_POLICY_PROCESS_NAME_PATH_BLOCK_OK", "OZERO_POLICY_PROCESS_NAME_PATH_AUTO_OK"):
+                require(marker in result.stdout.splitlines(), "Missing policy group/process marker: " + marker)
         elif gfvpn:
             for marker in ("OZERO_GFVPN_SECONDARY_TRAFFIC_OK", "OZERO_GFVPN_SECONDARY_CLEANUP_OK",
-                           "OZERO_SINGBOX_AUTOMATIC_EGRESS_OK"):
+                           "OZERO_SINGBOX_AUTOMATIC_EGRESS_OK", "OZERO_POLICY_PROCESS_ENGINE_PRECEDENCE_OK"):
                 require(marker in result.stdout.splitlines(), "Missing gfVPN policy marker: " + marker)
         else:
             for marker in ("OZERO_POLICY_DNS_UDP_AND_SYSTEM_OK", "OZERO_POLICY_UPSTREAM_LOSS_CONFIRMED"):

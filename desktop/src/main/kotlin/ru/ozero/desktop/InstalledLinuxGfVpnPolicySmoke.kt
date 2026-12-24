@@ -44,9 +44,16 @@ internal object InstalledLinuxGfVpnPolicySmoke {
     fun exercise(dependencies: RunDependencies) {
         BundledSingboxRuntime.extract().use { bundle ->
             val store = DesktopRoutingPolicyStore(bundle.runtimeDirectory.resolve("gfvpn-policy.json"))
+            val primaryClient = InstalledLinuxProcessProbe.copyClient(
+                bundle.runtimeDirectory.resolve("process-clients/primary-only")
+            )
             store.saveConfig(
                 RoutingConfig(
                     listOf(
+                        RoutingGroup(
+                            "primary-process", "Primary process", true, RoutingGroupAction.engine("singbox"),
+                            RoutingGroupSources(processNames = listOf(primaryClient.fileName.toString())),
+                        ),
                         RoutingGroup(
                             "gf-secondary", "gfVPN target", true, RoutingGroupAction.engine(GFVPN_ENGINE_ID),
                             RoutingGroupSources(ipCidrs = listOf("$SECONDARY/32")),
@@ -107,6 +114,10 @@ internal object InstalledLinuxGfVpnPolicySmoke {
                     InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, PEER, "lab0")
                     InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, GF_PEER, "lab0")
                     check(request(SECONDARY) == MARKER)
+                    // The same destination is sent to a different native target solely by
+                    // the earlier process-name rule. Both peer markers are required.
+                    check(InstalledLinuxProcessProbe.request(primaryClient, SECONDARY) == "policy-primary-process")
+                    println("OZERO_POLICY_PROCESS_ENGINE_PRECEDENCE_OK")
                     check(request(PRIMARY) == "policy-primary")
                     InstalledLinuxPolicyTunSmoke.requireUnavailable { request("2001:db8::7") }
                     println("OZERO_GFVPN_SECONDARY_TRAFFIC_OK")

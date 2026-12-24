@@ -37,8 +37,9 @@ internal object InstalledLinuxPolicyGroupsSmoke {
             Files.createDirectories(cache)
             compileRules(bundle, cache)
             val store = DesktopRoutingPolicyStore(bundle.runtimeDirectory.resolve("groups-policy.json"))
+            val clients = ProcessClients.prepare(bundle.runtimeDirectory)
             for (blockFirst in listOf(true, false)) {
-                val config = routingConfig(blockFirst)
+                val config = routingConfig(blockFirst, clients)
                 store.saveConfig(config)
                 check(store.loadConfig() == config)
                 DesktopPolicyRuntime(store, DesktopRuleSetStore(cache, bundledDirectory = null)).use { runtime ->
@@ -65,6 +66,7 @@ internal object InstalledLinuxPolicyGroupsSmoke {
                         ).get(100, TimeUnit.SECONDS)
                         check(outcome == DesktopProxyConnection.StartOutcome.Started) { "Group TUN failed: $outcome" }
                         check(runtime.snapshot().state == DesktopVpnController.State.ACTIVE_UNVERIFIED)
+                        verifyProcessSelectors(dependencies, clients, blockFirst)
                         verifyGroups(
                             object : GroupTraffic {
                                 override fun route(address: String, device: String) =
@@ -93,7 +95,7 @@ internal object InstalledLinuxPolicyGroupsSmoke {
         )
     }
 
-    private fun routingConfig(blockFirst: Boolean): RoutingConfig {
+    private fun routingConfig(blockFirst: Boolean, clients: ProcessClients): RoutingConfig {
         val sources = listOf("geosite:telegram", "geoip:telegram")
         val allowed = listOf("geosite:google", "geoip:google")
         val block = RoutingGroup(
@@ -105,7 +107,64 @@ internal object InstalledLinuxPolicyGroupsSmoke {
             RoutingGroupSources(domains = listOf("direct.ozero.test")),
         )
         val ordered = if (blockFirst) listOf(block, auto) else listOf(auto, block)
-        return RoutingConfig(listOf(direct) + ordered, RoutingGroupAction.Auto, privateDirect = false)
+        val processRules = if (blockFirst) {
+            listOf(
+                RoutingGroup(
+                    "process-name", "Process name", true, RoutingGroupAction.Block,
+                    RoutingGroupSources(processNames = listOf(clients.namedBlocked.fileName.toString())),
+                ),
+                RoutingGroup(
+                    "process-path", "Process path", true, RoutingGroupAction.Block,
+                    RoutingGroupSources(processPaths = listOf(clients.pathBlocked.toString())),
+                ),
+            )
+        } else {
+            emptyList()
+        }
+        return RoutingConfig(processRules + listOf(direct) + ordered, RoutingGroupAction.Auto, privateDirect = false)
+    }
+
+    private data class ProcessClients(
+        val namedBlocked: Path,
+        val namedAllowed: Path,
+        val pathBlocked: Path,
+        val pathAllowed: Path,
+    ) {
+        companion object {
+            fun prepare(directory: Path): ProcessClients {
+                fun copy(relative: String): Path = InstalledLinuxProcessProbe.copyClient(directory.resolve(relative))
+                return ProcessClients(
+                    copy("process-clients/name-denied"), copy("process-clients/name-allowed"),
+                    copy("process-clients/path-denied/path-probe"), copy("process-clients/path-allowed/path-probe"),
+                )
+            }
+        }
+    }
+
+    private fun verifyProcessSelectors(dependencies: RunDependencies, clients: ProcessClients, blocked: Boolean) {
+        val ipv4 = if (blocked) "203.0.113.15" else "203.0.113.16"
+        val ipv6 = if (blocked) "2001:db8::15" else "2001:db8::16"
+        InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, ipv4, TUN)
+        InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, ipv6, TUN)
+        if (blocked) {
+            // The same executable bytes and destination, different process name.
+            check(InstalledLinuxProcessProbe.request(clients.namedBlocked, ipv4) == null) {
+                "Process-name Block was bypassed"
+            }
+            check(InstalledLinuxProcessProbe.request(clients.namedAllowed, ipv4) == "policy-process-name")
+            // Same basename and bytes, different real executable path.
+            check(InstalledLinuxProcessProbe.request(clients.pathBlocked, ipv6) == null) {
+                "Process-path Block was bypassed"
+            }
+            check(InstalledLinuxProcessProbe.request(clients.pathAllowed, ipv6) == "policy-process-path")
+            println("OZERO_POLICY_PROCESS_NAME_PATH_BLOCK_OK")
+        } else {
+            // Prove both denied binaries can actually connect once the process
+            // rules are absent, not just fail due to bad argv or missing libraries.
+            check(InstalledLinuxProcessProbe.request(clients.namedBlocked, ipv4) == "policy-process-name-retry")
+            check(InstalledLinuxProcessProbe.request(clients.pathBlocked, ipv6) == "policy-process-path-retry")
+            println("OZERO_POLICY_PROCESS_NAME_PATH_AUTO_OK")
+        }
     }
 
     private fun compileRules(bundle: BundledSingboxRuntime, cache: Path) {
