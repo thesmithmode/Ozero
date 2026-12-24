@@ -175,7 +175,7 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
         preferences.save(DesktopUserPreferences())
         app(SettingsDestination.Singbox) {
             scrollLazy("subscriptions")
-            val sort = switchFor("Сортировать серверы по имени")
+            val sort = onNode(hasTestTag("singbox-sort-name"))
             blockWrites(DesktopPaths.current.preferences()) {
                 click(sort)
                 singboxText("Не удалось сохранить порядок серверов sing-box.").assertExists()
@@ -190,7 +190,7 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
                     onNodeWithText("Local Zulu").fetchSemanticsNode().positionInRoot.y,
             )
             scrollLazy("subscriptions")
-            click(sort)
+            click(onNode(hasTestTag("singbox-sort-latency")))
             assertFalse(preferences.load().singboxSortByName)
 
             scrollLazy("subscription:${group.id}")

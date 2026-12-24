@@ -28,6 +28,8 @@ internal data class DesktopAppUiOverrides(
     val chooseSingboxProfileFile: () -> File? = ::chooseSingboxProfileFile,
     val chooseWarpProfileFile: () -> File? = ::chooseWarpProfileFile,
     val initialOnboarding: Boolean = false,
+    val singboxServerProbe: ru.ozero.desktop.engines.singbox.DesktopSingboxServerProbe =
+        ru.ozero.desktop.engines.singbox.DesktopSingboxServerProbe(),
     val warpRuntimeSupport: DesktopWarpRuntimeSupport? = null,
     val chooseFptnTokenFile: () -> File? = ::chooseFptnTokenFile,
     val chooseLogExportFile: () -> File? = ::chooseDesktopLogExportFile,

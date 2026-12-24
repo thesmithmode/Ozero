@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -15,6 +16,30 @@ import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
 class DesktopEngineSwitchConcurrencyTest {
+    @Test
+    fun `idle probe and VPN start reserve before observed state changes`() = runTest {
+        val transition = DesktopEngineSwitch()
+        val settingsStart = checkNotNull(transition.registerCancellation("WARP"))
+        // Settings start has only registered; route preflight has not created any session.
+        assertNull(transition.reserveIdleProbe())
+        transition.releaseCancellation(settingsStart)
+        val probe = checkNotNull(transition.reserveIdleProbe())
+        assertNull(transition.registerCancellation("FPTN"))
+        assertNull(transition.reserveIdleProbe())
+        assertEquals(
+            DesktopEngineStartOutcome.Rejected,
+            transition.connect("GFVPN", emptyList()) { error("A VPN cannot start during a probe") },
+        )
+        probe.close()
+        val replacement = checkNotNull(transition.reserveIdleProbe())
+        probe.close() // A late/double release cannot release the next scan.
+        assertNull(transition.registerCancellation("SINGBOX"))
+        replacement.close()
+        val admitted = checkNotNull(transition.registerCancellation("SINGBOX"))
+        transition.releaseCancellation(admitted)
+        checkNotNull(transition.reserveIdleProbe()).close()
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun `pending replacement can be cancelled once while previous start remains active`() = runTest {

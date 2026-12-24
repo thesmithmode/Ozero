@@ -228,6 +228,7 @@ internal object DesktopBackupArchive {
             .put("operaRegion", preferences.operaRegion)
             .put("operaSelection", preferences.operaSelection)
             .put("singboxSortByName", preferences.singboxSortByName)
+            .put("singboxProbeTimeoutSeconds", preferences.singboxProbeTimeoutSeconds.toString())
             .put("urNetworkTermsAccepted", preferences.urNetworkTermsAccepted)
             .put("colorMode", preferences.colorMode.name)
         if (preferences.singboxAutoSelect) preferenceJson.put("singboxAutoSelect", true)
@@ -423,6 +424,7 @@ internal object DesktopBackupArchive {
                 operaServerAddress = preferencesJson.optString("operaServerAddress")
                     .takeIf { preferencesJson.has("operaServerAddress") },
                 singboxSortByName = preferencesJson.optBoolean("singboxSortByName", false),
+                singboxProbeTimeoutSeconds = preferencesJson.optString("singboxProbeTimeoutSeconds", "3").toInt(),
                 singboxAutoSelect = preferencesJson.optBoolean("singboxAutoSelect", false),
                 urNetworkTermsAccepted = preferencesJson.optBoolean("urNetworkTermsAccepted", false),
                 colorMode = if (preferencesJson.has("colorMode")) {
@@ -915,7 +917,7 @@ internal object DesktopBackupArchive {
         "ipv6Enabled", "dnsPresetId",
         "splitTunnelMode", "manualEngineId", "singboxChainProfileIds", "engineAutoPriority",
         "desktopProxyChainEnabled", "operaRegion", "operaSelection", "operaServerAddress",
-        "singboxSortByName", "urNetworkTermsAccepted", "colorMode", "singboxAutoSelect",
+        "singboxSortByName", "urNetworkTermsAccepted", "colorMode", "singboxAutoSelect", "singboxProbeTimeoutSeconds",
     )
     private val BOOLEAN_PREFERENCE_FIELDS = setOf(
         "autoConnect", "ipv6Enabled", "desktopProxyChainEnabled", "singboxSortByName", "urNetworkTermsAccepted",

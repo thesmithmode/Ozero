@@ -116,6 +116,7 @@ class DesktopPreferencesStoreTest {
             operaServerAddress = "vpn.example,198.51.100.8:443",
             fptnServerId = FPTN_SERVER_ID,
             singboxSortByName = true,
+            singboxProbeTimeoutSeconds = 7,
             urNetworkTermsAccepted = true,
         )
 
@@ -129,7 +130,7 @@ class DesktopPreferencesStoreTest {
                 "desktopProxyChainEnabled",
                 "singboxChainProfileIds", "operaRegion", "operaSelection", "operaServerAddress",
                 "fptnSniDomain", "fptnServerId",
-                "singboxSortByName", "urNetworkTermsAccepted", "colorMode",
+                "singboxSortByName", "urNetworkTermsAccepted", "colorMode", "singboxProbeTimeoutSeconds",
             ),
             properties.stringPropertyNames(),
         )
@@ -389,7 +390,7 @@ class DesktopPreferencesStoreTest {
                 "desktopProxyChainEnabled",
                 "singboxChainProfileIds", "operaRegion", "operaSelection", "operaServerAddress",
                 "fptnSniDomain",
-                "singboxSortByName", "urNetworkTermsAccepted", "colorMode",
+                "singboxSortByName", "urNetworkTermsAccepted", "colorMode", "singboxProbeTimeoutSeconds",
             ),
             readProperties(settingsFile).stringPropertyNames(),
         )

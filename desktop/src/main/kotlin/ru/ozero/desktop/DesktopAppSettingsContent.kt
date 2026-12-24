@@ -210,6 +210,15 @@ private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier) {
             refreshingSubscriptionId = refreshingSubscriptionId,
             subscriptionError = subscriptionError,
             anotherSessionActive = cachedSingboxSelectionBlocked(includeLive = false),
+            probe = ru.ozero.desktop.settings.SingboxProbePresentation(
+                results = singboxProbeResults.takeIf { singboxProbeIpv6 == userPreferences.ipv6Enabled }.orEmpty(),
+                pending = singboxProbePendingIds,
+                total = singboxProbeTotal,
+                running = singboxProbeRunning,
+                cleanupPending = singboxProbeCleanupPending,
+                error = singboxProbeError,
+                timeoutSeconds = userPreferences.singboxProbeTimeoutSeconds,
+            ),
         ),
         subscriptionActions = SingboxSubscriptionActions(
             onAddSubscription = addSubscription,
@@ -221,6 +230,9 @@ private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier) {
             onAllowInsecureTlsRetry = allowInsecureTlsRetry,
             onDisableInsecureTls = disableInsecureTls,
             onToggleAutoUpdate = toggleSubscriptionAutoUpdate,
+            onProbe = ::startSingboxServerProbe,
+            onStopProbe = ::stopSingboxServerProbe,
+            onProbeTimeout = ::saveSingboxProbeTimeout,
         ),
         selection = SingboxSubscriptionSelection(
             selectedSubscriptionProfileId = selectedSubscriptionProfileId,

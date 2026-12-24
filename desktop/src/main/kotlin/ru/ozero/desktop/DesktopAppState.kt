@@ -96,9 +96,12 @@ internal class DesktopAppState(
     val takeoverBaseline = MutableStateFlow<DesktopTakeoverBaseline?>(null)
     var takeoverRouteSnapshot: () -> Set<DesktopVpnRouteOwner>? = DesktopVpnRoutes::preflightSnapshot
     private val uiState = mutableStateOf<DesktopAppUiOverrides?>(null)
+    var singboxServerProbe = ru.ozero.desktop.engines.singbox.DesktopSingboxServerProbe()
+        private set
     var ui: DesktopAppUiOverrides
         get() = checkNotNull(uiState.value)
         set(value) {
+            if (uiState.value == null) singboxServerProbe = value.singboxServerProbe
             uiState.value = value
         }
     lateinit var settingsScrollState: ScrollState
@@ -181,6 +184,19 @@ internal class DesktopAppState(
         mutableStateOf(if (loadedSubscriptionGroups.isFailure) "Не удалось загрузить подписки sing-box." else null)
     }
     val subscriptionClient = run { DesktopSubscriptionClient() }
+    var singboxProbeJob: Job? = null
+    var singboxProbeReservation: AutoCloseable? = null
+    var singboxProbeRunning by mutableStateOf(false)
+    var singboxProbeCleanupPending by mutableStateOf(false)
+    var singboxProbeResults by mutableStateOf(
+        emptyMap<String, ru.ozero.desktop.engines.singbox.DesktopServerProbeResult>(),
+    )
+    var singboxProbePendingIds by mutableStateOf(emptySet<String>())
+    var singboxProbeTotal by mutableIntStateOf(0)
+    var singboxProbeError by mutableStateOf<String?>(null)
+    var singboxProbeIpv6 by mutableStateOf<Boolean?>(null)
+    var singboxProbeGeneration = 0L
+
     val desktopIpInfoProvider = run { DesktopIpInfoProvider() }
     val autoStartManager = run { DesktopAutoStartManager() }
     var autoStartError by run { mutableStateOf<String?>(null) }

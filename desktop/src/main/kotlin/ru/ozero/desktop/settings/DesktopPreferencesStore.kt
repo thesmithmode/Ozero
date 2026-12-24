@@ -63,8 +63,10 @@ data class DesktopUserPreferences(
     val urNetworkTermsAccepted: Boolean = false,
     val colorMode: DesktopColorMode = DesktopColorMode.DARK,
     val singboxAutoSelect: Boolean = false,
+    val singboxProbeTimeoutSeconds: Int = 3,
 ) {
     init {
+        require(singboxProbeTimeoutSeconds in 1..10) { "sing-box probe timeout must be 1–10 seconds" }
         require(DnsPresets.ALL.any { it.id == dnsPresetId }) { "dnsPresetId must match a supported DNS preset" }
         require(languageTag == null || isLanguageTag(languageTag)) {
             "languageTag must be a short BCP 47-style language tag"
@@ -256,6 +258,8 @@ class DesktopPreferencesStore(
                 ?: DEFAULT_FPTN_SNI_DOMAIN,
             fptnServerId = properties.getProperty(KEY_FPTN_SERVER_ID)?.takeIf(::isFptnServerId),
             singboxSortByName = properties.getProperty(KEY_SINGBOX_SORT_BY_NAME) == "true",
+            singboxProbeTimeoutSeconds = properties.getProperty(KEY_SINGBOX_PROBE_TIMEOUT_SECONDS)
+                ?.toIntOrNull()?.takeIf { it in 1..10 } ?: 3,
             singboxAutoSelect = properties.getProperty(KEY_SINGBOX_AUTO_SELECT) == "true",
             urNetworkTermsAccepted = properties.getProperty(KEY_URNETWORK_TERMS_ACCEPTED) == "true",
             colorMode = properties.getProperty(KEY_COLOR_MODE)
@@ -292,6 +296,7 @@ class DesktopPreferencesStore(
             setProperty(KEY_FPTN_SNI_DOMAIN, preferences.fptnSniDomain)
             preferences.fptnServerId?.let { setProperty(KEY_FPTN_SERVER_ID, it) }
             setProperty(KEY_SINGBOX_SORT_BY_NAME, preferences.singboxSortByName.toString())
+            setProperty(KEY_SINGBOX_PROBE_TIMEOUT_SECONDS, preferences.singboxProbeTimeoutSeconds.toString())
             if (preferences.singboxAutoSelect) setProperty(KEY_SINGBOX_AUTO_SELECT, "true")
             setProperty(KEY_URNETWORK_TERMS_ACCEPTED, preferences.urNetworkTermsAccepted.toString())
             setProperty(KEY_COLOR_MODE, preferences.colorMode.name)
@@ -573,6 +578,7 @@ class DesktopPreferencesStore(
         private const val KEY_FPTN_SNI_DOMAIN = "fptnSniDomain"
         private const val KEY_FPTN_SERVER_ID = "fptnServerId"
         private const val KEY_SINGBOX_SORT_BY_NAME = "singboxSortByName"
+        private const val KEY_SINGBOX_PROBE_TIMEOUT_SECONDS = "singboxProbeTimeoutSeconds"
         private const val KEY_SINGBOX_AUTO_SELECT = "singboxAutoSelect"
         private const val KEY_URNETWORK_TERMS_ACCEPTED = "urNetworkTermsAccepted"
         private const val KEY_COLOR_MODE = "colorMode"

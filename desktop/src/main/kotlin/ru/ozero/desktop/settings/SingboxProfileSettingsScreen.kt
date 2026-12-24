@@ -51,6 +51,7 @@ import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
 import ru.ozero.desktop.desktopSurfaceTextButtonColors
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
+import ru.ozero.desktop.engines.singbox.DesktopServerProbeResult
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
@@ -60,6 +61,17 @@ internal data class SingboxSubscriptionState(
     val refreshingSubscriptionId: String? = null,
     val subscriptionError: String? = null,
     val anotherSessionActive: Boolean = false,
+    val probe: SingboxProbePresentation = SingboxProbePresentation(),
+)
+
+internal data class SingboxProbePresentation(
+    val results: Map<String, DesktopServerProbeResult> = emptyMap(),
+    val pending: Set<String> = emptySet(),
+    val total: Int = 0,
+    val running: Boolean = false,
+    val cleanupPending: Boolean = false,
+    val error: String? = null,
+    val timeoutSeconds: Int = 3,
 )
 
 internal data class SingboxSubscriptionActions(
@@ -72,6 +84,9 @@ internal data class SingboxSubscriptionActions(
     val onAllowInsecureTlsRetry: (DesktopSubscriptionGroup) -> Unit = {},
     val onDisableInsecureTls: (String) -> Unit = {},
     val onToggleAutoUpdate: (String, Boolean) -> Unit = { _, _ -> },
+    val onProbe: (String?) -> Unit = {},
+    val onStopProbe: () -> Unit = {},
+    val onProbeTimeout: (Int) -> Unit = {},
 )
 
 internal data class SingboxSubscriptionSelection(
@@ -402,7 +417,11 @@ private fun LazyListScope.subscriptionItems(
             modifier = Modifier.testTag(DESKTOP_SUBSCRIPTIONS_HEADER_TEST_TAG),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            SubscriptionEditorFields(editor, enabled, state, actions, selection)
+            if (subscriptions.any { it.profiles.isNotEmpty() } || state.probe.running || state.probe.cleanupPending) {
+                SingboxProbeControls(state.probe, selection, actions, enabled)
+                HorizontalDivider()
+            }
+            SubscriptionEditorFields(editor, enabled, state, actions)
             SingboxRestoreDefaults(
                 subscriptions = subscriptions,
                 enabled = enabled,
@@ -427,12 +446,15 @@ private fun LazyListScope.subscriptionItems(
             }
         }
         val chainProfileIds = selection.chainProfileIds
-        val sorted = sortDesktopSubscriptionProfiles(group.profiles, selection.sortSubscriptionProfilesByName)
+        val sorted = sortDesktopSubscriptionProfiles(
+            group.profiles, selection.sortSubscriptionProfilesByName, state.probe.results,
+        )
         items(sorted, key = { "profile:" + group.id + ":" + it.id }) { profile ->
             SubscriptionProfileRow(
                 profile = profile,
                 tag = DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX + group.id + ":" + profile.id,
                 selectedProfileId = selection.selectedSubscriptionProfileId,
+                probeLabel = singboxProbeLabel(profile.id, state.probe),
                 chainOrder = chainProfileIds.indexOf(profile.id),
                 chainFull = chainProfileIds.size >= MAX_SINGBOX_CHAIN_PROFILES,
                 canSelect = canSelectCached(group.id),
@@ -490,7 +512,6 @@ private fun SubscriptionEditorFields(
     enabled: Boolean,
     state: SingboxSubscriptionState,
     actions: SingboxSubscriptionActions,
-    selection: SingboxSubscriptionSelection,
 ) {
     val subscriptions = state.subscriptions
     val busyGroupId = state.refreshingSubscriptionId
@@ -543,19 +564,6 @@ private fun SubscriptionEditorFields(
             shape = RoundedCornerShape(16.dp),
             colors = desktopSurfaceOutlinedButtonColors(),
         ) { Text(if (busyGroupId == ALL_SUBSCRIPTIONS_REFRESH_ID) "Обновление подписок…" else "Обновить все") }
-    }
-    if (subscriptions.any { it.profiles.isNotEmpty() }) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text("Сортировать серверы по имени", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            Switch(
-                checked = selection.sortSubscriptionProfilesByName,
-                onCheckedChange = selection.onSubscriptionProfileSortChanged,
-                enabled = enabled,
-            )
-        }
     }
     if (source != null) {
         TextButton(
@@ -704,6 +712,31 @@ private fun SubscriptionControls(
             colors = desktopSurfaceTextButtonColors(),
         ) { Text(if (busyGroupId == group.id) "Обновление…" else "Обновить") }
         TextButton(
+            onClick = {
+                if (group.profiles.any { it.id in state.probe.pending }) {
+                    actions.onStopProbe()
+                } else {
+                    actions.onProbe(group.id)
+                }
+            },
+            enabled = enabled &&
+                group.profiles.isNotEmpty() ||
+                group.profiles.any { it.id in state.probe.pending },
+            modifier = Modifier.testTag("singbox-probe-group-" + group.id),
+            colors = desktopSurfaceTextButtonColors(),
+        ) {
+            Text(
+                if (group.profiles.any {
+                        it.id in state.probe.pending
+                    }
+                ) {
+                    "Отменить тест"
+                } else {
+                    desktopString("singbox_group_ping")
+                }
+            )
+        }
+        TextButton(
             onClick = { editor.pendingRemoveId = group.id },
             enabled = enabled,
             modifier = Modifier.testTag("$DESKTOP_SUBSCRIPTION_REMOVE_TEST_TAG_PREFIX${group.id}"),
@@ -821,6 +854,7 @@ private fun SubscriptionProfileRow(
     profile: DesktopSubscriptionProfile,
     tag: String,
     selectedProfileId: String?,
+    probeLabel: String,
     chainOrder: Int,
     chainFull: Boolean,
     canSelect: Boolean,
@@ -849,11 +883,14 @@ private fun SubscriptionProfileRow(
             RadioButton(selected = selected, onClick = null, enabled = canSelect)
             Column {
                 Text(profile.name, style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    if (selected) "Выбран" else "Выбрать",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (selected) "Выбран" else "Выбрать",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(probeLabel, style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
         TextButton(

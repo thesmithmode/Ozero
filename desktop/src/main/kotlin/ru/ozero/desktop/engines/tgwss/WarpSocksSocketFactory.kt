@@ -19,14 +19,17 @@ internal class WarpSocksSocketFactory(
     private val proxyPort: Int,
     private val username: String,
     private val password: String,
+    private val handshakeTimeoutMillis: Int? = null,
 ) : SocketFactory() {
     init {
         require(proxyPort in 1..65_535)
         require(username.matches(Regex("[A-Za-z0-9_-]{1,255}")))
         require(password.matches(Regex("[A-Za-z0-9_-]{1,255}")))
+        require(handshakeTimeoutMillis == null || handshakeTimeoutMillis > 0)
     }
 
-    override fun createSocket(): Socket = AuthenticatedWarpSocksSocket(proxyPort, username, password)
+    override fun createSocket(): Socket =
+        AuthenticatedWarpSocksSocket(proxyPort, username, password, handshakeTimeoutMillis)
 
     override fun createSocket(host: String, port: Int): Socket {
         // Never resolve a hostname on the physical network. Scoped WARP rejects domain
@@ -69,6 +72,7 @@ internal class WarpSocksSocketFactory(
         private val proxyPort: Int,
         private val username: String,
         private val password: String,
+        private val handshakeTimeoutMillis: Int?,
     ) : Socket() {
         @Volatile private var delegate: Socket? = null
         private val connecting = mutableSetOf<Socket>()
@@ -91,7 +95,7 @@ internal class WarpSocksSocketFactory(
             try {
                 val connectTimeout = if (timeout == 0) CONNECT_TIMEOUT_MS else minOf(timeout, CONNECT_TIMEOUT_MS)
                 proxy.connect(InetSocketAddress(LOOPBACK, proxyPort), connectTimeout)
-                proxy.soTimeout = HANDSHAKE_TIMEOUT_MS
+                proxy.soTimeout = handshakeTimeoutMillis?.let { minOf(it, connectTimeout) } ?: HANDSHAKE_TIMEOUT_MS
                 val input = DataInputStream(proxy.getInputStream())
                 val output = proxy.getOutputStream()
                 authenticate(input, output)

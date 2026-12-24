@@ -102,11 +102,22 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileKotlin") {
     source(
         files(
             "../common-net/src/main/java/ru/ozero/commonnet/CountryFlag.kt",
+            "../engine-singbox/src/main/java/ru/ozero/enginesingbox/SingboxRoutedProbe.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/EngineConfig.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/EngineId.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/WireGuardOutboundConfig.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/settings/HostsMode.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/settings/LegacyEngineMigration.kt",
+        ),
+    )
+}
+
+tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileTestKotlin") {
+    source(
+        files(
+            "../engine-singbox/src/test/java/ru/ozero/enginesingbox/SingboxHttp204RoutedProbeTest.kt",
+            "../engine-singbox/src/test/java/ru/ozero/enginesingbox/SingboxHttp204RoutedProbeBoundaryTest.kt",
+            "../engine-singbox/src/test/java/ru/ozero/enginesingbox/RoutedProbeResultMatrixTest.kt",
         ),
     )
 }
@@ -171,6 +182,7 @@ val desktopCoverageSources = files(
     layout.projectDirectory.dir("../singbox-config/src/main/java"),
     layout.projectDirectory.dir("../singbox-subscription/src/main/java/ru/ozero/singboxsubscription/parser"),
     layout.projectDirectory.dir("../engines-core/src/main/java"),
+    layout.projectDirectory.dir("../engine-singbox/src/main/java"),
     sharedRoutingUi.layout.projectDirectory.dir("src/commonMain/kotlin"),
     sharedRoutingUi.layout.projectDirectory.dir("src/jvmMain/kotlin"),
 )

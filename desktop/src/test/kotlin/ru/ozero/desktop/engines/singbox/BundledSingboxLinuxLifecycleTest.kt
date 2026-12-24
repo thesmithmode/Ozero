@@ -5,6 +5,7 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.URL
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Base64
@@ -30,8 +31,12 @@ import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.InstalledDnsProbe
 import ru.ozero.desktop.settings.DesktopSubscriptionClient
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
+import ru.ozero.desktop.settings.DesktopSubscriptionProfile
+import ru.ozero.enginesingbox.SingboxHttp204RoutedProbe
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.startParentBoundProcess
+import ru.ozero.desktop.engines.tgwss.WarpSocksSocketFactory
+import ru.ozero.desktop.vpn.core.SocksCredentials
 
 @EnabledOnOs(OS.LINUX)
 @Tag("native")
@@ -59,6 +64,75 @@ class BundledSingboxLinuxLifecycleTest {
         assertFalse(Files.exists(runtime.runtimeDirectory))
         assertEmpty(peerDirectory)
         assertEmpty(clientDirectory)
+    }
+
+    @Test
+    fun `desktop server test measures actual routed traffic in every batch and does not report dead proxy healthy`() {
+        requireBundledRuntime()
+        BundledSingboxRuntime.extract().use { peerRuntime ->
+            MockWebServer().use { http ->
+                http.start(loopback, 0)
+                repeat(33) { http.enqueue(MockResponse().setResponseCode(204)) }
+                val port = availablePort()
+                DesktopSingboxProcess(peerRuntime.executable).use { peer ->
+                    val state = peer.start(peerConfig(port, http.port, 1053), peerDirectory)
+                    assertTrue(state is DesktopSingboxProcess.State.ProcessRunning, state.toString())
+                    exerciseDesktopServerProbe(http, port)
+                }
+            }
+        }
+    }
+
+    private fun exerciseDesktopServerProbe(http: MockWebServer, port: Int) {
+        val profile = fetchProfile(port)
+        val closedPort = generateSequence(::availablePort).first { it != port }
+        val profiles = (1..33).map { probeCandidate(profile, it, port) } + probeCandidate(profile, 34, closedPort)
+        val results = LinkedHashMap<String, DesktopServerProbeResult>()
+        val runner = DesktopSingboxServerProbe(probe = ::measureLocalProbe)
+        runner.run(profiles, ipv6Enabled = false, timeoutSeconds = 3) { results.putAll(it) }
+        assertEquals(profiles.map { it.id }.toSet(), results.keys)
+        assertTrue(profiles.take(33).all { results[it.id]?.isSuccessful == true }, results.toString())
+        assertFalse(results.getValue("test-34").isSuccessful)
+        assertEquals(33, http.requestCount)
+        assertFalse(runner.busy)
+        assertTrue(runner.stopAndClose())
+    }
+
+    private fun probeCandidate(profile: String, index: Int, endpoint: Int): DesktopSubscriptionProfile {
+        val json = JSONObject(profile)
+        json.getJSONArray("outbounds").getJSONObject(0)
+            .put("server", loopback.hostAddress).put("server_port", endpoint)
+        return DesktopSubscriptionProfile("test-$index", "test-$index", json.toString())
+    }
+
+    private fun measureLocalProbe(
+        socksPort: Int,
+        timeout: Int,
+        credentials: SocksCredentials,
+        cancellation: ru.ozero.enginesingbox.RoutedProbeCancellation,
+    ): DesktopServerProbeResult {
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress(loopback, socksPort), timeout)
+            socket.soTimeout = timeout
+            socket.getOutputStream().write(byteArrayOf(5, 1, 0))
+            assertEquals(5, socket.getInputStream().read())
+            assertEquals(255, socket.getInputStream().read(), "Probe listeners must reject unauthenticated SOCKS")
+        }
+        val probe = SingboxHttp204RoutedProbe(
+            probeUrl = URL("http://127.0.0.1/generate_204"),
+            fallbackProbeUrls = emptyList(),
+            timeoutMs = timeout,
+            routedSocket = { _, port ->
+                WarpSocksSocketFactory(port, credentials.username, credentials.password, timeout).createSocket()
+            },
+        )
+        return DesktopServerProbeResult.from(
+            probe.probeUntil(
+                socksPort,
+                System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout.toLong()),
+                cancellation,
+            ),
+        )
     }
 
     private fun requireBundledRuntime() {

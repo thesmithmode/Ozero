@@ -323,6 +323,7 @@ internal fun runDesktopApplication(
                 DesktopShutdownSequence(
                     stopPolicy = { policyRuntime.stopAndClose() },
                     stopEngines = listOf(
+                        uiOverrides.singboxServerProbe::stopAndClose,
                         connection::stopAndClose,
                         {
                             if (telegramWssRuntime.stopAndClose()) warpConnection.stopAndClose() else false

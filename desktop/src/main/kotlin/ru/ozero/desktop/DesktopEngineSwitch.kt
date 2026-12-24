@@ -61,6 +61,7 @@ internal class DesktopEngineSwitch(
     private var active: Attempt? = null
     private var pending: Attempt? = null
     private var latestAdmittedOwner: Cancellation? = null
+    private var idleProbeOwner: Any? = null
 
     /** Swing may deliver completed feedback after a newer switch has already finished. */
     fun ifLatestAttempt(owner: Cancellation, publish: () -> Unit): Unit = synchronized(lock) {
@@ -68,7 +69,22 @@ internal class DesktopEngineSwitch(
     }
 
     fun registerCancellation(engineId: String): Cancellation? = synchronized(lock) {
-        if (engineId in cancellations) null else Cancellation(engineId).also { cancellations[engineId] = it }
+        if (idleProbeOwner != null || engineId in cancellations) {
+            null
+        } else {
+            Cancellation(engineId).also { cancellations[engineId] = it }
+        }
+    }
+
+    /** Probe and VPN-start reservations compete under the same lock, before either performs I/O. */
+    fun reserveIdleProbe(): AutoCloseable? = synchronized(lock) {
+        val switching = cancellations.isNotEmpty() || active != null || pending != null
+        if (idleProbeOwner != null || switching) {
+            return@synchronized null
+        }
+        val owner = Any()
+        idleProbeOwner = owner
+        AutoCloseable { synchronized(lock) { if (idleProbeOwner === owner) idleProbeOwner = null } }
     }
 
     fun cancelAttempt(engineId: String): Boolean? = synchronized(lock) { cancellations[engineId]?.cancel() }
@@ -103,6 +119,7 @@ internal class DesktopEngineSwitch(
     ): DesktopEngineStartOutcome {
         val attempt = Attempt(engineId, owner)
         val predecessor = synchronized(lock) {
+            if (idleProbeOwner != null) return DesktopEngineStartOutcome.Rejected
             if (owner != null && (owner.isCancelled || cancellations[engineId] !== owner)) {
                 return DesktopEngineStartOutcome.Cancelled
             }

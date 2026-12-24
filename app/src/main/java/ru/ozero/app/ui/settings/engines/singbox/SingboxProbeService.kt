@@ -41,6 +41,7 @@ import ru.ozero.enginesingbox.ISingboxProtector
 import ru.ozero.enginesingbox.RoutedProbeCancellation
 import ru.ozero.enginesingbox.SingboxHttp204RoutedProbe
 import ru.ozero.enginesingbox.SingboxPrefs
+import ru.ozero.enginesingbox.logAndroidRoutedProbe
 import ru.ozero.singboxconfig.ConfigBuilder
 import ru.ozero.singboxconfig.PersistedProfileRecovery
 import ru.ozero.singboxconfig.PersistedProtocol
@@ -718,7 +719,10 @@ private class SingboxServiceProfileProbe(
         processDied: AtomicBoolean,
         probeCancellation: RoutedProbeCancellation,
     ): SingboxProbeOutcome {
-        val probe = SingboxHttp204RoutedProbe(timeoutMs = timeoutMs.normalizedSingboxProbeTimeoutMs())
+        val probe = SingboxHttp204RoutedProbe(
+            timeoutMs = timeoutMs.normalizedSingboxProbeTimeoutMs(),
+            diagnostic = ::logAndroidRoutedProbe,
+        )
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
         if (processDied.get()) {
             return SingboxProbeOutcome.Failure(SingboxProbeService.PROBE_ERROR_PROCESS_DIED)

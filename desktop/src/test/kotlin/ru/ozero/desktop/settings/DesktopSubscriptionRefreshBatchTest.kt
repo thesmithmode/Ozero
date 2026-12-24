@@ -23,6 +23,21 @@ class DesktopSubscriptionRefreshBatchTest {
     }
 
     @Test
+    fun `sorts proven fastest first then unknown and failed without losing provider tie order`() {
+        val profiles = listOf("unknown", "slow", "failed", "fast-a", "fast-b").map { profile(it) }
+        val measured = mapOf(
+            "slow" to ru.ozero.desktop.engines.singbox.DesktopServerProbeResult(latencyMs = 100),
+            "fast-a" to ru.ozero.desktop.engines.singbox.DesktopServerProbeResult(latencyMs = 25),
+            "fast-b" to ru.ozero.desktop.engines.singbox.DesktopServerProbeResult(latencyMs = 25),
+            "failed" to ru.ozero.desktop.engines.singbox.DesktopServerProbeResult(unsupported = true),
+        )
+        assertEquals(
+            listOf("fast-a", "fast-b", "slow", "unknown", "failed"),
+            sortDesktopSubscriptionProfiles(profiles, false, measured).map { it.id },
+        )
+    }
+
+    @Test
     fun `refreshes every group in display order and retains previous data for failed refreshes`() = runBlocking {
         val second = group("second", order = 1, name = "Second", url = "https://second.example/sub")
             .copy(profiles = listOf(profile("previous-profile")))

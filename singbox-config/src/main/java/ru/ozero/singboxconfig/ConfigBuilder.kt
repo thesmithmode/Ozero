@@ -309,6 +309,27 @@ object ConfigBuilder {
         return buildProbeFullConfig(inbounds, outbounds, routeRules, dnsServers, ipv6Enabled)
     }
 
+    /** Desktop canonical cached profiles use the same per-inbound route isolation as Android probes. */
+    internal fun buildCachedProbeConfig(
+        candidates: List<String>,
+        ports: List<Int>,
+        ipv6Enabled: Boolean,
+        username: String,
+        password: String,
+    ): String {
+        require(username.matches(Regex("[A-Za-z0-9_-]{1,255}")))
+        require(password.matches(Regex("[A-Za-z0-9_-]{1,255}")))
+        require(candidates.size in 1..MAX_PROBE_OUTBOUNDS && candidates.size == ports.size)
+        require(ports.all { it in MIN_PORT..MAX_PORT } && ports.distinct().size == ports.size)
+        return buildProbeFullConfig(
+            ports.mapIndexed { index, port -> socksInbound(port, "probe-in-$index", username, password) },
+            candidates,
+            ports.indices.map { index -> """{"inbound":["probe-in-$index"],"outbound":"probe-out-$index"}""" },
+            EngineConfig.Singbox.DEFAULT_DNS_SERVERS,
+            ipv6Enabled,
+        ).also { require(it.toByteArray(Charsets.UTF_8).size <= MAX_AUTO_CONFIG_BYTES) }
+    }
+
     fun buildWireGuardChainConfig(
         wg: WireGuardOutboundConfig,
         socksPort: Int,
@@ -635,9 +656,18 @@ object ConfigBuilder {
         return sb.toString()
     }
 
-    private fun socksInbound(port: Int, tag: String = "socks-in"): String = buildString {
+    private fun socksInbound(
+        port: Int,
+        tag: String = "socks-in",
+        username: String? = null,
+        password: String? = null,
+    ): String = buildString {
         append("""{"type":"socks","tag":${jsonString(tag)},""")
-        append(""""listen":"127.0.0.1","listen_port":$port}""")
+        append(""""listen":"127.0.0.1","listen_port":$port""")
+        if (username != null && password != null) {
+            append(""","users":[{"username":${jsonString(username)},"password":${jsonString(password)}}]""")
+        }
+        append('}')
     }
 
     private fun socksOutbound(tag: String, host: String, port: Int): String = buildString {

@@ -148,7 +148,7 @@ class SingboxEngine @Inject constructor(
 
     private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    internal var routedProbe: SingboxRoutedProbe = SingboxHttp204RoutedProbe()
+    internal var routedProbe: SingboxRoutedProbe = SingboxHttp204RoutedProbe(diagnostic = ::logAndroidRoutedProbe)
 
     @Volatile
     private var runtimeIpv6Enabled: Boolean = false

@@ -814,7 +814,7 @@ class DesktopBackupArchiveTest {
         val target = directory.resolve("backup.ozbk")
         val password = "correct horse battery staple".toCharArray()
         val data = DesktopBackupData(
-            DesktopUserPreferences(languageTag = "en", singboxSortByName = true),
+            DesktopUserPreferences(languageTag = "en", singboxSortByName = true, singboxProbeTimeoutSeconds = 8),
             listOf(warpSlot()),
         )
 

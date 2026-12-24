@@ -71,10 +71,20 @@ internal fun DesktopSubscriptionGroup.capSubscriptionProfiles(protectedIds: Set<
 internal fun sortDesktopSubscriptionProfiles(
     profiles: List<DesktopSubscriptionProfile>,
     byName: Boolean,
+    probeResults: Map<String, ru.ozero.desktop.engines.singbox.DesktopServerProbeResult> = emptyMap(),
 ): List<DesktopSubscriptionProfile> = if (byName) {
     profiles.sortedWith(compareBy<DesktopSubscriptionProfile> { it.name.lowercase() }.thenBy { it.id })
 } else {
-    profiles
+    profiles.sortedWith(
+        compareBy<DesktopSubscriptionProfile> { profile ->
+            val result = probeResults[profile.id]
+            when {
+                result == null -> 1
+                result.isSuccessful -> 0
+                else -> 2
+            }
+        }.thenBy { probeResults[it.id]?.latencyMs ?: Long.MAX_VALUE }
+    )
 }
 
 internal fun dueDesktopSubscriptions(
