@@ -419,7 +419,8 @@ def exercise(uid, launcher):
         before = packet_count(log)
         broker = deb.start_broker(client, uid, shim)
         deb.register_broker_cleanup(stack, broker, release)
-        guard, _ = new_lease(broker, {"version": 1, "mode": "startup-guard"})
+        guard, ready = new_lease(broker, {"version": 1, "mode": "startup-guard"})
+        require(ready == {"ready": "READY"}, "Startup guard returned unexpected JVM protocol fields")
         assert_guard(client, guard, "blocked")
         foreign = directory / "foreign-broker"
         foreign.mkdir()

@@ -679,6 +679,7 @@ private val DIAGNOSTIC_BASENAME = Regex("[A-Za-z0-9_.-]{1,160}")
 private val DIAGNOSTIC_REQUEST_ID =
     Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 private val DIAGNOSTIC_MODES = setOf(
+    "startup-guard",
     "routes",
     "warp",
     "hev",

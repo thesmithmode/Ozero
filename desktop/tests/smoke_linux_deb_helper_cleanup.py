@@ -816,24 +816,34 @@ def stop_isolated_socks_marker(process):
     process.stderr.close()
 
 
-def request_isolated_protected_connection(namespace, address, require_failure=False):
+def request_isolated_protected_connection(namespace, address, require_failure=False, port=443):
     # Documentation-only destination in a namespace whose physical default is
     # a dummy interface; no route to real provider or public internet.
     program = """import socket, sys
 family = socket.AF_INET6 if ":" in sys.argv[1] else socket.AF_INET
 with socket.socket(family) as client:
-    client.settimeout(0.8)
+    client.settimeout(0.8 if sys.argv[2] == "1" else 2)
     try:
-        client.connect((sys.argv[1], 443))
+        client.connect((sys.argv[1], int(sys.argv[3])))
     except OSError:
         pass
     else:
         if sys.argv[2] == "1":
             raise RuntimeError("Unexpected successful connection after quiescence")
+        # A TCP connect to the local TUN stack alone need not open an upstream
+        # SOCKS connection: the classifier waits for sniffable application data.
+        # Send the actual request and leave the socket attached during sniffing.
+        try:
+            crlf = chr(13) + chr(10)
+            request = "GET /ozero-rebind-probe HTTP/1.0" + crlf + "Host: " + sys.argv[1] + crlf * 2
+            client.sendall(request.encode("ascii"))
+            client.recv(1)
+        except OSError:
+            pass
 """
     subprocess.run(
-        [IP, "netns", "exec", namespace, sys.executable, "-c", program, address, str(int(require_failure))],
-        check=True, timeout=5,
+        [IP, "netns", "exec", namespace, sys.executable, "-c", program, address, str(int(require_failure)), str(port)],
+        check=True, timeout=7,
     )
 
 

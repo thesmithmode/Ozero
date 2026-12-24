@@ -2052,6 +2052,10 @@ jobs:
           curl --fail --location --retry 2 --max-time 45 --output "$agent" \
             https://repo.maven.apache.org/maven2/org/jacoco/org.jacoco.agent/0.8.14/org.jacoco.agent-0.8.14-runtime.jar
           printf '%s  %s\n' 3fb76eea65f81bd9415202bab34b6571728841dff1ab8e6bbe81adc2e299face "$agent" | sha256sum -c --strict
+          cli="$RUNNER_TEMP/ozero-jacoco-cli-0.8.14.jar"
+          curl --fail --location --retry 2 --max-time 45 --output "$cli" \
+            https://repo.maven.apache.org/maven2/org/jacoco/org.jacoco.cli/0.8.14/org.jacoco.cli-0.8.14-nodeps.jar
+          printf '%s  %s\n' 811c7f8c6b358c5d68a8973cfa867f6892be7a671b697a4b13c4b447e6daf75c "$cli" | sha256sum -c --strict
           root="$(sudo mktemp -d /var/tmp/ozero-installed-coverage.XXXXXX)"
           trap 'sudo rm -rf -- "$root"' ERR
           sudo chmod 0755 "$root"
@@ -2064,6 +2068,17 @@ jobs:
             --app-directory /opt/ozero/lib/app --package "${packages[0]}" \
             --build-info desktop/build/compose/binaries/main/deb/OZERO-BUILD.txt \
             --output "$RUNNER_TEMP/desktop-installed-coverage"
+          instrumented="$RUNNER_TEMP/ozero-offline-instrumented"
+          mkdir "$instrumented"
+          jars=(/opt/ozero/lib/app/"Ozero Desktop-"*.jar /opt/ozero/lib/app/shared-routing-ui-jvm-*.jar)
+          test "${#jars[@]}" -eq 2
+          java -jar "$cli" instrument "${jars[@]}" --dest "$instrumented"
+          python3 desktop/tests/installed_linux_coverage.py prepare-overlay \
+            --app-directory /opt/ozero/lib/app --instrumented-directory "$instrumented" \
+            --output "$RUNNER_TEMP/ozero-offline-overlay.json"
+          sudo install -d -m 0755 -o root -g root "$root/overlay"
+          sudo install -m 0444 -o root -g root "$instrumented/"*.jar "$root/overlay/"
+          sudo install -m 0444 -o root -g root "$RUNNER_TEMP/ozero-offline-overlay.json" "$root/overlay.json"
           printf 'OZERO_CI_INSTALLED_COVERAGE_ROOT=%s\n' "$root" >> "$GITHUB_ENV"
           trap - ERR
       - name: Exercise packaged split DNS with a loopback HTTPS peer
@@ -2203,6 +2218,7 @@ jobs:
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee -a "$smoke_log"
           grep -Fqx 'OZERO_INSTALLED_LINUX_IPV6_BLOCK_LAB_OK' "$smoke_log"
       - name: Collect genuine installed workload coverage only after successful traffic markers
+        id: installed-coverage-collect
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 2
         shell: bash
@@ -2215,7 +2231,7 @@ jobs:
           python3 desktop/tests/installed_linux_coverage.py collect \
             --root "$root" --logs "$RUNNER_TEMP" --output "$RUNNER_TEMP/desktop-installed-coverage"
       - name: Upload installed Linux JaCoCo receipt
-        if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.installed-coverage-collect.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: desktop-jacoco-installed-linux

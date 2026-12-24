@@ -157,6 +157,7 @@ def isolated(uid, launcher, descriptors):
         tags = line.split(" - ", 1)[0].split()[6:]
         require(not any(tag.startswith("shared:") for tag in tags), "Mount propagation is not private")
     lab.command("/usr/bin/mount", "-n", "-t", "tmpfs", "-o", "mode=0755,nosuid,nodev", "tmpfs", "/run")
+    policy.installed_coverage.mount_offline_instrumentation(uid)
     exercise(uid, launcher)
 
 

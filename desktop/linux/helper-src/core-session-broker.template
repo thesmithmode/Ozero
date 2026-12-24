@@ -1,6 +1,9 @@
 class SessionBrokerLease:
-    def __init__(self, result, cleanup, monitor=None, retain_on_exit=False, restart=None, abort_restart=None):
+    def __init__(self, result, cleanup, monitor=None, retain_on_exit=False, restart=None, abort_restart=None,
+                 startup_guard=False):
         self.result = result
+        # Internal ownership metadata must not cross the strict JVM READY wire schema.
+        self.startup_guard = startup_guard
         self._cleanup = cleanup
         self._monitor = monitor
         self._retain_on_exit = retain_on_exit

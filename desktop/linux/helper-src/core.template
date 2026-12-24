@@ -133,6 +133,7 @@ SINGBOX_LOG_LEVEL = re.compile(r"^(WARN|WARNING|ERROR)(?:\[[^]]{1,32}\])?\s+")
 ENGINE_LOG_LEVEL = re.compile(r"^(WARN|WARNING|ERROR|FATAL|PANIC)\b")
 HELPER_DIAGNOSTIC_OUTPUT_LOCK = threading.Lock()
 DIAGNOSTIC_REQUEST_MODES = {
+    "startup-guard",
     "routes",
     "warp",
     "hev",

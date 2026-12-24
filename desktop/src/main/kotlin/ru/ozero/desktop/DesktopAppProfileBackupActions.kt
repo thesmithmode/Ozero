@@ -224,7 +224,7 @@ internal fun CoroutineScope.launchWithPassword(password: CharArray, block: suspe
 private fun DesktopAppState.launchDesktopBackup(password: CharArray, restoring: Boolean, block: suspend () -> Unit) {
     // This operation owns the exact shutdown guard it acquired, even if the
     // composition's overrides are replaced before durable IO completes.
-    val restorationGuard = ui.backupRestoration.takeIf { restoring }
+    val restorationGuard = if (restoring) ui.backupRestoration else null
     restorationGuard?.set(true)
     desktopBackupBusy = true
     desktopBackupRestoring = restoring

@@ -359,8 +359,11 @@ def validate_singbox_parent_group(parent_ids, uid, byedpi_id=None):
     return parent_ids
 
 
-def validate_singbox_parent_lease(parent_lease_id, uid, byedpi_id=None):
-    states = policy_native_states(uid, byedpi_id)
+def validate_singbox_parent_lease(parent_lease_id, uid, byedpi_id=None, startup_guard_id=None):
+    if startup_guard_id is not None and parent_lease_id is not None:
+        raise HelperError("Startup protection requires a separately scoped native target")
+    states = (policy_native_states(uid, byedpi_id, startup_guard_id=startup_guard_id)
+              if startup_guard_id is not None else policy_native_states(uid, byedpi_id))
     if parent_lease_id is None:
         if states:
             raise HelperError("A policy TUN target lease is required when another Ozero session is active")

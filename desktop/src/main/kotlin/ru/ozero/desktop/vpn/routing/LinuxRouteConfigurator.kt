@@ -6,6 +6,7 @@ import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
 import ru.ozero.desktop.vpn.linux.validateLinuxHelperInterfaceName
 import ru.ozero.desktop.vpn.linux.validateLinuxHelperLeaseId
 
@@ -19,6 +20,19 @@ class LinuxRouteConfigurator : RouteConfigurator {
             setOf("routes", "singbox-tun", "fptn-tun", "urnetwork-tun"),
         )
     }.getOrDefault(false)
+
+    internal fun createStartupGuardLease(): LinuxStartupGuardLease {
+        require(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+            "Linux startup protection can only run on Linux"
+        }
+        val leaseId = UUID.randomUUID().toString()
+        val helper = NetHelperRunner()
+        val lease = activateLinuxRouteLease(
+            start = { helper.startStartupGuard(leaseId) },
+            stop = { helper.stop(leaseId) },
+        )
+        return LinuxStartupGuardLease(leaseId, lease)
+    }
 
     fun createSingboxPolicyTunLease(
         addresses: List<String>,
@@ -118,7 +132,19 @@ class LinuxRouteConfigurator : RouteConfigurator {
         }
     }
 
-    override fun activate(plan: RoutePlan): AutoCloseable {
+    override fun activate(plan: RoutePlan): AutoCloseable = activateWithGuard(plan, null)
+
+    internal fun activateGuarded(plan: RoutePlan, guard: LinuxStartupGuardLease): AutoCloseable {
+        require(!plan.consentHandover && plan.bridgeRouteTables.isEmpty()) {
+            "Unscoped startup protection cannot hand over a foreign VPN or native Bridge parent."
+        }
+        require(!plan.externalTunnel || plan.interfaceName == RoutePlan.SINGBOX_LINUX_INTERFACE) {
+            "Startup protection requires separately scoped native transport."
+        }
+        return activateWithGuard(plan, guard.activeId())
+    }
+
+    private fun activateWithGuard(plan: RoutePlan, startupGuardId: String?): AutoCloseable {
         require(plan.policyGroupId == null) { "An egress group cannot own system routes." }
         require(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             "Linux route configurator can only run on Linux"
@@ -131,12 +157,12 @@ class LinuxRouteConfigurator : RouteConfigurator {
         val leaseId = UUID.randomUUID().toString()
         val helper = NetHelperRunner()
         return activateLinuxRouteLease(
-            start = { helper.start(leaseId, plan.toHelperJson()) },
+            start = { helper.start(leaseId, plan.toHelperJson(startupGuardId)) },
             stop = { helper.stop(leaseId) },
         )
     }
 
-    private fun RoutePlan.toHelperJson(): String = buildString {
+    private fun RoutePlan.toHelperJson(startupGuardId: String?): String = buildString {
         append('{')
         append("\"version\":").append(version).append(',')
         append("\"mode\":\"routes\",")
@@ -157,6 +183,7 @@ class LinuxRouteConfigurator : RouteConfigurator {
         append("\"bridgeRouteTables\":").append(bridgeRouteTables.joinToString(prefix = "[", postfix = "]"))
         append(',')
         append("\"consentHandover\":").append(consentHandover)
+        startupGuardId?.let { append(",\"startupGuardId\":").append(jsonString(it)) }
         append('}')
     }
 
@@ -185,6 +212,13 @@ class LinuxRouteConfigurator : RouteConfigurator {
             runStart(leaseId, jsonPlan)
         }
 
+        fun startStartupGuard(leaseId: String) {
+            val result = runStart(leaseId, "{\"version\":1,\"mode\":\"startup-guard\"}")
+            if (!result.ready.isPlainReady) {
+                throw RouteConfigurationException("Linux startup packet guard did not become ready")
+            }
+        }
+
         fun startFptnTun(leaseId: String, request: String) {
             runStart(leaseId, request)
         }
@@ -208,16 +242,14 @@ class LinuxRouteConfigurator : RouteConfigurator {
             }
         }
 
-        private fun runStart(leaseId: String, request: String) {
-            try {
-                LinuxHelperSessionBroker.start(leaseId, JSONObject(request), COMMAND_TIMEOUT.toMillis())
-            } catch (failure: LinuxHelperBrokerException) {
-                throw RouteConfigurationException(
-                    failure.message ?: "Linux network helper failed",
-                    failure,
-                    helperDidNotRun = failure.helperDidNotRun,
-                )
-            }
+        private fun runStart(leaseId: String, request: String): LinuxHelperSessionLease = try {
+            LinuxHelperSessionBroker.start(leaseId, JSONObject(request), COMMAND_TIMEOUT.toMillis())
+        } catch (failure: LinuxHelperBrokerException) {
+            throw RouteConfigurationException(
+                failure.message ?: "Linux network helper failed",
+                failure,
+                helperDidNotRun = failure.helperDidNotRun,
+            )
         }
 
         companion object {
@@ -252,6 +284,35 @@ class LinuxHelperLease internal constructor(
     override fun close() = delegate.close()
 
     override fun toString(): String = "LinuxHelperLease([redacted])"
+}
+
+/** Logical attempt owner; the root packet gate may temporarily hand off to an exact route lease. */
+internal class LinuxStartupGuardLease(
+    private val leaseId: String,
+    private val delegate: AutoCloseable,
+) : AutoCloseable {
+    private var stopping = false
+    private var released = false
+
+    init {
+        validateLinuxHelperLeaseId(leaseId)
+    }
+
+    @Synchronized
+    internal fun activeId(): String {
+        check(!stopping) { "Linux startup protection is stopping or already released" }
+        return leaseId
+    }
+
+    @Synchronized
+    override fun close() {
+        if (released) return
+        stopping = true
+        delegate.close()
+        released = true
+    }
+
+    override fun toString(): String = "LinuxStartupGuardLease([redacted])"
 }
 
 internal fun terminateLinuxHelperProcess(

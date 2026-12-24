@@ -21,6 +21,8 @@ import ru.ozero.desktop.vpn.core.DesktopProxyChainEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import ru.ozero.desktop.vpn.routing.isMarkedStandaloneByeDpi
 import ru.ozero.desktop.vpn.routing.LinuxRouteConfigurator
+import ru.ozero.desktop.vpn.routing.LinuxStartupGuardLease
+import ru.ozero.desktop.vpn.routing.RoutingHostname
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.routing.RouteInputs
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
@@ -457,18 +459,37 @@ internal class SingboxPolicyTunRunner(
     }
 
     companion object {
-        fun extractBundled(): SingboxPolicyTunRunner = extractBundled(
-            runtimeExtractor = BundledSingboxRuntime::extract,
-            operatingSystem = System.getProperty("os.name").orEmpty(),
-            copyWintun = { path -> copyWintunRuntime(path) },
-            processFactory = { linux, runtime ->
-                if (linux) {
-                    LinuxHelperPolicyTunProcess()
-                } else {
-                    BundledPolicyTunProcess(DesktopSingboxProcess(runtime.executable))
-                }
-            },
-        )
+        fun extractBundled(): SingboxPolicyTunRunner = extractWithStartupGuard(null)
+
+        internal fun extractGuardedBundled(guard: LinuxStartupGuardLease): SingboxPolicyTunRunner =
+            extractWithStartupGuard(guard)
+
+        private fun extractWithStartupGuard(startupGuard: LinuxStartupGuardLease?): SingboxPolicyTunRunner =
+            extractBundled(
+                runtimeExtractor = BundledSingboxRuntime::extract,
+                operatingSystem = System.getProperty("os.name").orEmpty(),
+                copyWintun = { path -> copyWintunRuntime(path) },
+                processFactory = { linux, runtime ->
+                    if (linux) {
+                        LinuxHelperPolicyTunProcess()
+                    } else {
+                        BundledPolicyTunProcess(DesktopSingboxProcess(runtime.executable))
+                    }
+                },
+                startupGuard = startupGuard,
+            )
+
+        internal fun resolveStartupGuardedUpstreams(hosts: List<String>, ipv6Enabled: Boolean): List<String> {
+            require(hosts.all(RoutingHostname::isNumericCandidate)) {
+                "Startup protection requires separately scoped DNS for upstream hostnames."
+            }
+            // Never instantiate or call the ordinary external DoH resolver while
+            // the loopback-only startup packet gate is active.
+            val numericOnly = UpstreamBypassResolver(lookup = {
+                throw RouteConfigurationException("Unscoped startup DNS lookup was refused")
+            })
+            return numericOnly.resolve(hosts, ipv6Enabled)
+        }
 
         internal fun policyRoutePlan(
             config: SingboxPolicyTunConfig,
@@ -531,7 +552,16 @@ internal class SingboxPolicyTunRunner(
             operatingSystem: String,
             copyWintun: (Path) -> Unit,
             processFactory: (linux: Boolean, runtime: BundledSingboxRuntime) -> PolicyTunProcess,
+        ): SingboxPolicyTunRunner = extractBundled(runtimeExtractor, operatingSystem, copyWintun, processFactory, null)
+
+        private fun extractBundled(
+            runtimeExtractor: () -> BundledSingboxRuntime,
+            operatingSystem: String,
+            copyWintun: (Path) -> Unit,
+            processFactory: (linux: Boolean, runtime: BundledSingboxRuntime) -> PolicyTunProcess,
+            startupGuard: LinuxStartupGuardLease?,
         ): SingboxPolicyTunRunner {
+            require(startupGuard == null || operatingSystem.startsWith("Linux", ignoreCase = true))
             val runtime = runtimeExtractor()
             try {
                 val os = operatingSystem
@@ -561,17 +591,7 @@ internal class SingboxPolicyTunRunner(
                     }
                 }
                 val routeFactory = PolicyTunRouteLeaseFactory { config, consentHandover ->
-                    val hosts = if (linux &&
-                        config.upstreamHosts.isEmpty() &&
-                        isMarkedStandaloneByeDpi("byedpi", config.linuxByeDpiLeaseId)
-                    ) {
-                        emptyList()
-                    } else {
-                        UpstreamBypassResolver().resolve(config.upstreamHosts, config.upstreamIpv6Enabled)
-                    }
-                    val plan = policyRoutePlan(config, hosts, linux, consentHandover)
-                    val lease = (if (linux) LinuxRouteConfigurator() else WindowsRouteConfigurator()).activate(plan)
-                    ResolvedPolicyTunRouteLease(lease, hosts)
+                    activatePolicyRoute(config, consentHandover, linux, startupGuard)
                 }
                 return SingboxPolicyTunRunner(
                     process = processFactory(linux, runtime),
@@ -584,6 +604,28 @@ internal class SingboxPolicyTunRunner(
                 runCatching { runtime.close() }.onFailure { addSuppressedFailure(failure, it) }
                 throw failure
             }
+        }
+
+        private fun activatePolicyRoute(
+            config: SingboxPolicyTunConfig,
+            consentHandover: Boolean,
+            linux: Boolean,
+            startupGuard: LinuxStartupGuardLease?,
+        ): ResolvedPolicyTunRouteLease {
+            val hosts = when {
+                linux &&
+                    config.upstreamHosts.isEmpty() &&
+                    isMarkedStandaloneByeDpi("byedpi", config.linuxByeDpiLeaseId) -> emptyList()
+                startupGuard != null -> resolveStartupGuardedUpstreams(config.upstreamHosts, config.upstreamIpv6Enabled)
+                else -> UpstreamBypassResolver().resolve(config.upstreamHosts, config.upstreamIpv6Enabled)
+            }
+            val plan = policyRoutePlan(config, hosts, linux, consentHandover)
+            val lease = when {
+                startupGuard != null -> LinuxRouteConfigurator().activateGuarded(plan, startupGuard)
+                linux -> LinuxRouteConfigurator().activate(plan)
+                else -> WindowsRouteConfigurator().activate(plan)
+            }
+            return ResolvedPolicyTunRouteLease(lease, hosts)
         }
 
         internal fun openWindowsDevice(

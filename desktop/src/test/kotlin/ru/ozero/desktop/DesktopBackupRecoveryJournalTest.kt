@@ -1,9 +1,12 @@
 package ru.ozero.desktop
 
+import java.io.File
 import java.io.IOException
+import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
+import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -163,6 +166,66 @@ internal class DesktopBackupRecoveryJournalTest {
         assertArrayEquals(damaged, Files.readAllBytes(journal))
     }
 
+    @Test
+    fun `actual halted process recovers original backup stores in a fresh JVM`() {
+        verifyAbruptRecovery(
+            DesktopBackupInterruptedRestoreProbe::class.java,
+            "OZERO_BACKUP_ABRUPT_PROCESS_RECOVERY_OK",
+        )
+    }
+
+    @Test
+    fun `actual halted process recovers old local selection in a fresh JVM`() {
+        verifyAbruptRecovery(
+            DesktopSingboxInterruptedSelectionProbe::class.java,
+            "OZERO_SINGBOX_SELECTION_ABRUPT_PROCESS_RECOVERY_OK",
+        )
+    }
+
+    private fun verifyAbruptRecovery(probe: Class<*>, marker: String) {
+        val isolated = Files.createDirectory(home.resolve("child-home"))
+        val interrupted = runProbe(probe, "interrupt", isolated)
+        assertEquals(73, interrupted.first, interrupted.second)
+        val recovered = runProbe(probe, "recover", isolated)
+        assertEquals(0, recovered.first, recovered.second)
+        assertTrue(recovered.second.lineSequence().any { it == marker }, recovered.second)
+    }
+
+    private fun runProbe(probe: Class<*>, phase: String, isolated: Path): Pair<Int, String> {
+        val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+        val java = Path.of(System.getProperty("java.home"), "bin", if (windows) "java.exe" else "java")
+        val classpath = childClasspath(probe)
+        val log = home.resolve("$phase.log")
+        val builder = ProcessBuilder(
+            java.toString(), "-Duser.home=$isolated", "-cp", classpath, probe.name, phase, isolated.toString(),
+        ).redirectErrorStream(true).redirectOutput(log.toFile())
+        val environment = builder.environment()
+        listOf(
+            "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME",
+            "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "CLASSPATH",
+        ).forEach(environment::remove)
+        val process = builder.start()
+        try {
+            assertTrue(process.waitFor(30, TimeUnit.SECONDS), "Recovery child $phase did not exit")
+            return process.exitValue() to Files.readString(log)
+        } finally {
+            if (process.isAlive) {
+                process.destroyForcibly()
+                check(process.waitFor(5, TimeUnit.SECONDS))
+            }
+        }
+    }
+
+    private fun childClasspath(probe: Class<*>): String {
+        val paths = System.getProperty("java.class.path").split(File.pathSeparator).toMutableSet()
+        generateSequence(probe.classLoader) { it.parent }.filterIsInstance<URLClassLoader>().forEach { loader ->
+            loader.urLs.filter { it.protocol == "file" }.mapTo(paths) { Path.of(it.toURI()).toString() }
+        }
+        listOf(probe, DesktopBackupRecoveryJournal::class.java).mapNotNull { it.protectionDomain.codeSource?.location }
+            .filter { it.protocol == "file" }.mapTo(paths) { Path.of(it.toURI()).toString() }
+        return paths.filter(String::isNotEmpty).joinToString(File.pathSeparator)
+    }
+
     private fun withIsolatedHome(block: () -> Unit) {
         val previous = System.getProperty("user.home")
         System.setProperty("user.home", home.toString())
@@ -197,11 +260,16 @@ internal object DesktopBackupInterruptedRestoreProbe {
                 ),
             )
             warp.save(listOf(localWarpSlot("Original WARP")))
+            Files.write(home.resolve("original-preferences"), checkNotNull(preferences.snapshot()))
+            Files.write(home.resolve("original-subscriptions"), checkNotNull(subscriptions.snapshot()))
+            Files.write(home.resolve("original-warp"), checkNotNull(warp.snapshot()))
             val replacement = cachedSource("Generation B")
             DesktopBackupStoreTransaction.runDurable {
                 replace(DesktopBackupStoreKey.WARP, warp::snapshot, warp::restore) { warp.save(emptyList()) }
                 replace(DesktopBackupStoreKey.SUBSCRIPTIONS, subscriptions::snapshot, subscriptions::restore) {
                     subscriptions.save(listOf(replacement))
+                    check(Files.exists(DesktopPaths.current.backupRollbackJournal()))
+                    check(subscriptions.load().single().name == "Generation B" && warp.load().isEmpty())
                     Runtime.getRuntime().halt(73)
                 }
             }
@@ -216,6 +284,9 @@ internal object DesktopBackupInterruptedRestoreProbe {
         check(original.name == "Generation A")
         check(preferences.load().selectedServerId == "sb-${original.profiles.first().id}")
         check(warp.load().single().name == "Original WARP")
+        check(Files.readAllBytes(home.resolve("original-preferences")).contentEquals(preferences.snapshot()))
+        check(Files.readAllBytes(home.resolve("original-subscriptions")).contentEquals(subscriptions.snapshot()))
+        check(Files.readAllBytes(home.resolve("original-warp")).contentEquals(warp.snapshot()))
         check(Files.notExists(DesktopPaths.current.backupRollbackJournal()))
         println("OZERO_BACKUP_ABRUPT_PROCESS_RECOVERY_OK")
     }
@@ -238,7 +309,12 @@ internal object DesktopSingboxInterruptedSelectionProbe {
             preferences.save(
                 DesktopUserPreferences(lastEngineId = "singbox", selectedServerId = local.desktopSelectionId()),
             )
-            persistDesktopSingboxSelection(store, preferences, null) { Runtime.getRuntime().halt(73) }
+            Files.write(home.resolve("original-preferences"), checkNotNull(preferences.snapshot()))
+            Files.write(home.resolve("original-local"), checkNotNull(store.snapshot()))
+            persistDesktopSingboxSelection(store, preferences, null) {
+                check(store.load() == null && Files.exists(DesktopPaths.current.backupRollbackJournal()))
+                Runtime.getRuntime().halt(73)
+            }
             error("Process did not halt")
         }
         check(args[0] == "recover")
@@ -246,6 +322,8 @@ internal object DesktopSingboxInterruptedSelectionProbe {
         DesktopBackupRecoveryJournal().recoverIfPresent()
         val local = checkNotNull(store.load())
         check(preferences.load().selectedServerId == local.desktopSelectionId())
+        check(Files.readAllBytes(home.resolve("original-preferences")).contentEquals(preferences.snapshot()))
+        check(Files.readAllBytes(home.resolve("original-local")).contentEquals(store.snapshot()))
         check(Files.notExists(DesktopPaths.current.backupRollbackJournal()))
         println("OZERO_SINGBOX_SELECTION_ABRUPT_PROCESS_RECOVERY_OK")
     }

@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.singbox.SingboxPolicyTunRunner
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerClient
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
@@ -246,6 +247,87 @@ class LinuxRouteConfiguratorBrokerTest {
             assertEquals(listOf("start", "stop", "start", "stop"), frames.map { it.getString("operation") })
             assertEquals(addresses, jsonValues(frames[0].getJSONObject("payload"), "addresses"))
             assertEquals(false, frames[2].getJSONObject("payload").has("parentLeaseId"))
+        }
+    }
+
+    @Test
+    fun `startup guard owns exact route handoffs and is closed only after candidate cleanup`() {
+        assumeLinux()
+        val process = FakeBrokerProcess(startResultOverride = JSONObject().put("ready", "READY"))
+        InstalledBroker(process).use {
+            val configurator = LinuxRouteConfigurator()
+            val guard = configurator.createStartupGuardLease()
+            val safePlan = routePlan().copy(bridgeRouteTables = emptyList(), consentHandover = false)
+            assertEquals("LinuxStartupGuardLease([redacted])", guard.toString())
+            assertThrows(IllegalArgumentException::class.java) { configurator.activateGuarded(routePlan(), guard) }
+            assertThrows(IllegalArgumentException::class.java) {
+                configurator.activateGuarded(safePlan.copy(interfaceName = "ozero-fptn"), guard)
+            }
+            for (cycle in 1..2) configurator.activateGuarded(safePlan, guard).close()
+            guard.close()
+            guard.close()
+            assertThrows(IllegalStateException::class.java) { configurator.activateGuarded(safePlan, guard) }
+            val frames = requests(process)
+            assertEquals(
+                listOf("start", "start", "stop", "start", "stop", "stop"),
+                frames.map {
+                    it.getString("operation")
+                }
+            )
+            val guardId = frames.first().getString("leaseId")
+            val initial = frames.first().getJSONObject("payload")
+            assertEquals(setOf("version", "mode"), initial.keys().asSequence().toSet())
+            assertEquals("startup-guard", initial.getString("mode"))
+            for (index in listOf(1, 3)) {
+                val start = frames[index]
+                val payload = start.getJSONObject("payload")
+                assertEquals(guardId, payload.getString("startupGuardId"))
+                assertFalse(payload.getBoolean("consentHandover"))
+                assertEquals(start.getString("leaseId"), frames[index + 1].getString("leaseId"))
+            }
+            assertEquals(guardId, frames.last().getString("leaseId"))
+        }
+    }
+
+    @Test
+    fun `malformed startup READY rolls back exact guard and failed Stop retains its owner`() {
+        assumeLinux()
+        for (invalid in listOf(
+            JSONObject(), JSONObject().put("mode", "startup-guard"),
+            JSONObject().put("ready", "READY").put("pid", 42)
+        )) {
+            val process = FakeBrokerProcess(startResultOverride = invalid)
+            InstalledBroker(process).use {
+                assertThrows(RouteConfigurationException::class.java) {
+                    LinuxRouteConfigurator().createStartupGuardLease()
+                }
+                val frames = requests(process)
+                assertEquals("start", frames.first().getString("operation"))
+                assertEquals("stop", frames.last().getString("operation"))
+                assertEquals(1, frames.map { it.getString("leaseId") }.distinct().size)
+            }
+        }
+        val process = FakeBrokerProcess(startResultOverride = JSONObject().put("ready", "READY"), stopFailureCount = 1)
+        InstalledBroker(process).use {
+            val configurator = LinuxRouteConfigurator()
+            val guard = configurator.createStartupGuardLease()
+            assertThrows(RouteConfigurationException::class.java) { guard.close() }
+            assertThrows(IllegalStateException::class.java) { guard.activeId() }
+            guard.close()
+            assertEquals(listOf("start", "stop", "stop"), requests(process).map { it.getString("operation") })
+            assertEquals(1, requests(process).map { it.getString("leaseId") }.distinct().size)
+        }
+    }
+
+    @Test
+    fun `startup numeric bootstrap explicitly refuses unscoped DNS and disabled IPv6`() {
+        val numeric = SingboxPolicyTunRunner.resolveStartupGuardedUpstreams(listOf("192.0.2.2", "2001:db8::2"), true)
+        assertEquals(listOf("192.0.2.2/32", "2001:db8::2/128"), numeric)
+        assertThrows(IllegalArgumentException::class.java) {
+            SingboxPolicyTunRunner.resolveStartupGuardedUpstreams(listOf("192.0.2.2", "example.test"), true)
+        }
+        assertThrows(RouteConfigurationException::class.java) {
+            SingboxPolicyTunRunner.resolveStartupGuardedUpstreams(listOf("2001:db8::2"), false)
         }
     }
 

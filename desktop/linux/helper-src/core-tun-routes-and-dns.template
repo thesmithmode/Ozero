@@ -187,6 +187,8 @@ def start_routes(lease_id, uid, plan, cancel_event=None, startup_guard_id=None):
         raise HelperError("A route lease with this ID already exists")
     ensure_no_route_lease()
     if startup_guard_id is not None:
+        if plan["consentHandover"]:
+            raise HelperError("Startup protection cannot consent to a later foreign VPN handover")
         if plan["bridgeRouteTables"] or (plan["externalTunnel"] and plan["interfaceName"] != POLICY_TUN_INTERFACE):
             raise HelperError("Startup protection requires a separately scoped native target")
         require_startup_guard_blocked(startup_guard_id, uid)
@@ -457,11 +459,15 @@ def start_urnetwork_tun(lease_id, uid, gid, request):
         raise failure
 
 
-def start_singbox_tun(lease_id, uid, gid, request):
+def start_singbox_tun(lease_id, uid, gid, request, startup_guard_id=None):
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A sing-box TUN lease with this ID already exists")
     byedpi = request.get("byeDpiLeaseId")
     auxiliary = {"byedpi_id": byedpi} if byedpi is not None else {}
+    if startup_guard_id is not None:
+        if request.get("parentLeaseId") is not None or "parentLeaseIds" in request:
+            raise HelperError("Startup protection requires a separately scoped native target")
+        auxiliary["startup_guard_id"] = startup_guard_id
     parents = (
         {"parentUuids": validate_singbox_parent_group(request["parentLeaseIds"], uid, **auxiliary)}
         if "parentLeaseIds" in request

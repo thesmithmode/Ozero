@@ -583,7 +583,7 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
     if mode == "startup-guard":
         with lease_lock():
             start_startup_guard(lease_id, uid)
-        return SessionBrokerLease({"mode": "startup-guard"}, cleanup)
+        return SessionBrokerLease({"ready": "READY"}, cleanup, startup_guard=True)
     if mode == "routes":
         with lease_lock():
             if "startupGuardId" in request:
@@ -602,7 +602,10 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
         return SessionBrokerLease({}, cleanup)
     if mode == "singbox-tun":
         with lease_lock():
-            start_singbox_tun(lease_id, uid, gid, request)
+            if startup_guard_id is not None:
+                start_singbox_tun(lease_id, uid, gid, request, startup_guard_id=startup_guard_id)
+            else:
+                start_singbox_tun(lease_id, uid, gid, request)
         return SessionBrokerLease({}, cleanup)
     if mode == "singbox-run":
         if startup_guard_id is not None:

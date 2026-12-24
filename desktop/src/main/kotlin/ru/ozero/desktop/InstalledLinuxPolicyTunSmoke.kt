@@ -17,10 +17,13 @@ import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.singbox.SingboxPolicyTunConfig
+import ru.ozero.desktop.engines.singbox.SingboxPolicyTunRunner
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.routing.DnsMessage
+import ru.ozero.desktop.vpn.routing.LinuxRouteConfigurator
+import ru.ozero.desktop.vpn.routing.LinuxStartupGuardLease
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.shared.routingui.RoutingPresets
 
@@ -155,9 +158,20 @@ internal object InstalledLinuxPolicyTunSmoke {
             return
         }
         InstalledLinuxUrnetworkPreparationSmoke.exercise(dependencies)
+        // This ordinary controlled numeric local-proxy scenario uses the real
+        // JVM lease owner and exact route handoff, not a raw helper-only probe.
+        LinuxRouteConfigurator().createStartupGuardLease().use { guard ->
+            exerciseGuardedLocalProxy(dependencies, guard)
+        }
+        println("OZERO_INSTALLED_JVM_GUARDED_POLICY_TRAFFIC_CLEANUP_OK")
+    }
+
+    private fun exerciseGuardedLocalProxy(dependencies: RunDependencies, guard: LinuxStartupGuardLease) {
         BundledSingboxRuntime.extract().use { bundle ->
             val store = createLabPolicyStore(bundle.runtimeDirectory.resolve("lab-policy.json"))
-            DesktopPolicyRuntime(store).use { runtime ->
+            DesktopPolicyRuntime(store, runnerFactory = {
+                SingboxPolicyTunRunner.extractGuardedBundled(guard)
+            }).use { runtime ->
                 exercise(
                     connect = { profile ->
                         runtime.connectWithOutcome(

@@ -20,6 +20,7 @@ import zipfile
 
 ROOT_ENV = "OZERO_CI_INSTALLED_COVERAGE_ROOT"
 AGENT_SHA256 = "3fb76eea65f81bd9415202bab34b6571728841dff1ab8e6bbe81adc2e299face"
+APP_DIRECTORY = Path("/opt/ozero/lib/app")
 MAX_EXEC_BYTES = 16 * 1024 * 1024
 PREFIX = "ru/ozero/desktop/"
 POLICY_LOG = "installed-linux-policy-tun-smoke.log"
@@ -69,7 +70,66 @@ def validated_root(root, uid):
             and stat.S_IMODE(data_info.st_mode) == 0o700
             and sha256(path / "agent.jar") == AGENT_SHA256,
             "Installed coverage agent or private output workspace is not trusted")
+    overlay = path / "overlay"
+    info = overlay.lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o755,
+            "Installed coverage overlay is not trusted")
     return path
+
+
+def trusted_overlay_file(path):
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1
+            and stat.S_IMODE(info.st_mode) == 0o444, "Unexpected installed coverage overlay file")
+    return path
+
+
+def verify_instrumented_jars(app_directory, instrumented_directory):
+    originals = production_jars(app_directory)
+    instrumented = production_jars(instrumented_directory)
+    require([file.name for file in originals] == [file.name for file in instrumented],
+            "Instrumented JAR identity differs from the package")
+    require(set(instrumented_directory.iterdir()) == set(instrumented),
+            "Unexpected offline instrumented files")
+    receipt = {}
+    for original, modified in zip(originals, instrumented):
+        with zipfile.ZipFile(original) as old, zipfile.ZipFile(modified) as new:
+            names = old.namelist()
+            require(len(names) == len(set(names)) and sorted(names) == sorted(new.namelist()),
+                    "Offline instrumentation changed JAR entry identities")
+            for name in names:
+                if not name.endswith(".class"):
+                    require(old.read(name) == new.read(name), "Offline instrumentation changed a package resource")
+        receipt[original.name] = {"package": sha256(original), "instrumented": sha256(modified)}
+    return receipt
+
+
+def mount_offline_instrumentation(uid):
+    """Only called after the installed fixture verifies its private mount/PID/net namespaces."""
+    root = os.environ.get(ROOT_ENV)
+    if not root:
+        return
+    require(os.geteuid() == 0 and os.getpid() == 1, "Offline instrumentation requires an isolated root lab")
+    for line in Path("/proc/self/mountinfo").read_text().splitlines():
+        tags = line.split(" - ", 1)[0].split()[6:]
+        require(not any(tag.startswith("shared:") for tag in tags), "Coverage mount propagation is not private")
+    workspace = validated_root(root, uid)
+    manifest = json.loads(trusted_overlay_file(workspace / "overlay.json").read_text())
+    originals = production_jars(APP_DIRECTORY)
+    require(set(manifest) == {jar.name for jar in originals}, "Unexpected coverage overlay identity")
+    overlay = workspace / "overlay"
+    require(set(overlay.iterdir()) == {overlay / jar.name for jar in originals}, "Unexpected coverage overlay members")
+    # Verify every source and destination against the immutable prepared receipt before any bind.
+    for jar in originals:
+        source = trusted_overlay_file(overlay / jar.name)
+        require(jar.stat().st_uid == 0 and manifest[jar.name] ==
+                {"package": sha256(jar), "instrumented": sha256(source)}, "Package or offline JAR bytes changed")
+    for jar in originals:
+        source = overlay / jar.name
+        subprocess.run(["/usr/bin/mount", "--bind", str(source), str(jar)], check=True, timeout=10)
+        subprocess.run(["/usr/bin/mount", "-o", "remount,bind,ro,nodev,nosuid", str(jar)], check=True, timeout=10)
+        require(os.path.samefile(source, jar) and os.statvfs(jar).f_flag & os.ST_RDONLY,
+                "Coverage JAR was not privately mounted read-only")
 
 
 def java_environment(uid, scenario, base_options=""):
@@ -80,7 +140,10 @@ def java_environment(uid, scenario, base_options=""):
     path = validated_root(root, uid)
     destination = path / "data" / (scenario + ".exec")
     require(not os.path.lexists(destination), "Refusing to reuse installed coverage execution data")
-    options = f"-javaagent:{path / 'agent.jar'}=destfile={destination},append=false,includes=ru.ozero.*,sessionid={scenario}"
+    # The shipped jlink image deliberately has no java.instrument. Offline
+    # probes use the identical original class IDs without modifying that runtime.
+    options = (f"-Xbootclasspath/a:{path / 'agent.jar'} -Djacoco-agent.destfile={destination} "
+               f"-Djacoco-agent.append=false -Djacoco-agent.sessionid={scenario}")
     return ["JAVA_TOOL_OPTIONS=" + " ".join(part for part in (base_options, options) if part)]
 
 
@@ -185,13 +248,18 @@ def verify_hit_identity(hits, manifest, required):
 
 
 
-def package_class_manifest(app_directory):
+def production_jars(app_directory):
     jars = []
     for pattern in ("Ozero Desktop-*.jar", "shared-routing-ui-jvm-*.jar"):
         matching = list(app_directory.glob(pattern))
         require(len(matching) == 1 and matching[0].is_file() and not matching[0].is_symlink(),
                 "Missing exact installed production class jar")
         jars.extend(matching)
+    return jars
+
+
+def package_class_manifest(app_directory):
+    jars = production_jars(app_directory)
     manifest = {}
     for jar in jars:
         with zipfile.ZipFile(jar) as archive:
@@ -293,6 +361,9 @@ def main():
     capture_args = sub.add_parser("capture")
     for name in ("app-directory", "package", "build-info", "output"):
         capture_args.add_argument("--" + name, type=Path, required=True)
+    overlay_args = sub.add_parser("prepare-overlay")
+    for name in ("app-directory", "instrumented-directory", "output"):
+        overlay_args.add_argument("--" + name, type=Path, required=True)
     collect_args = sub.add_parser("collect")
     for name in ("root", "logs", "output"):
         collect_args.add_argument("--" + name, type=Path, required=True)
@@ -303,6 +374,8 @@ def main():
     args = parser.parse_args()
     if args.action == "capture":
         capture(args.app_directory, args.package, args.build_info, args.output)
+    elif args.action == "prepare-overlay":
+        write_json(args.output, verify_instrumented_jars(args.app_directory, args.instrumented_directory))
     elif args.action == "collect":
         collect(args.root, args.logs, args.output)
     else:

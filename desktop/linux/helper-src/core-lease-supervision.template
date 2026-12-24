@@ -6,11 +6,16 @@ def verify_policy_bydpi_lease(lease_id, uid):
     return state
 
 
-def policy_native_states(uid, byedpi_id=None):
+def policy_native_states(uid, byedpi_id=None, startup_guard_id=None):
     if byedpi_id is not None:
         verify_policy_bydpi_lease(byedpi_id, uid)
+    if startup_guard_id is not None:
+        guard = owned_startup_guard(startup_guard_id, uid)
+        if guard["brokerPid"] != os.getpid() or proc_start_ticks(os.getpid()) != guard["brokerStartTicks"]:
+            raise HelperError("The startup guard belongs to another broker session")
+        require_startup_guard_blocked(startup_guard_id, uid)
     return [state for lease_id in lease_files() if (state := read_state(lease_id)) is not None
-            and lease_id != byedpi_id]
+            and lease_id != byedpi_id and lease_id != startup_guard_id]
 
 
 def create_bydpi_lease(lease_id, uid, gid, request):

@@ -399,6 +399,8 @@ def validate_session_start_payload(value, uid):
         if "startupGuardId" in value:
             guard_id = validate_uuid(value["startupGuardId"])
             plan = validate_routes_request({key: item for key, item in value.items() if key != "startupGuardId"})
+            if plan["consentHandover"]:
+                raise HelperError("Startup protection cannot consent to a later foreign VPN handover")
             return {**plan, "startupGuardId": guard_id}
         return validate_routes_request(value)
     if mode == "warp":

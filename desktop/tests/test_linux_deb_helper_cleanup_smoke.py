@@ -1,9 +1,11 @@
 import importlib.util
 from contextlib import ExitStack
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import tempfile
 import subprocess
+import socket
 import unittest
 from unittest import mock
 
@@ -66,6 +68,30 @@ class FakeProcess:
 
 
 class LinuxDebHelperCleanupSmokeTest(unittest.TestCase):
+    def test_pre_quiescence_probe_sends_actual_payload_not_only_tcp_connect(self):
+        actual_run = subprocess.run
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener, ThreadPoolExecutor(1) as executor:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            listener.settimeout(4)
+
+            def receive_request():
+                connection, _ = listener.accept()
+                with connection:
+                    connection.settimeout(2)
+                    result = bytearray()
+                    while b"\r\n\r\n" not in result:
+                        part = connection.recv(1024)
+                        if not part:
+                            break
+                        result.extend(part)
+                    return bytes(result)
+
+            received = executor.submit(receive_request)
+            with mock.patch.object(smoke.subprocess, "run", side_effect=lambda args, **kw: actual_run(args[4:], **kw)):
+                smoke.request_isolated_protected_connection("synthetic", "127.0.0.1", port=listener.getsockname()[1])
+            self.assertEqual(received.result(timeout=5), b"GET /ozero-rebind-probe HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")
+
     def test_restart_diagnostic_is_limited_to_the_request_after_unrelated_failures(self):
         with tempfile.TemporaryDirectory() as temporary:
             file = Path(temporary) / "broker-diagnostics.jsonl"

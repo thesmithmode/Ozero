@@ -279,7 +279,8 @@ class StartupGuardTest(unittest.TestCase):
         with patch.dict(self.h, {"lease_lock": Mock(return_value=contextlib.nullcontext())}):
             start = self.h["start_session_lease"]
             lease = start(GUARD, UID, UID, {"mode": "startup-guard"}, threading.Event(), None)
-            self.assertEqual(lease.result, {"mode": "startup-guard"})
+            self.assertEqual(lease.result, {"ready": "READY"})
+            self.assertTrue(lease.startup_guard)
             self.require_blocked()
             request = {"version": 1, "mode": "routes", "interfaceName": "ozero-sbox",
                        "addresses": self.h["POLICY_TUN_ADDRESSES"], "mtu": 1280, "fwmark": 438,
@@ -287,9 +288,22 @@ class StartupGuardTest(unittest.TestCase):
                        "bypassRoutes": [], "externalTunnel": True, "startupGuardId": GUARD}
             validated = self.h["validate_session_start_payload"](request, UID)
             self.assertEqual(validated["startupGuardId"], GUARD)
-            routes, classifier = Mock(), Mock(return_value=Mock())
+            # Admission occurred while no competing VPN existed; a later
+            # handover is not covered by that consent and must never mutate it.
+            with self.assertRaisesRegex(self.error, "later foreign VPN handover"):
+                self.h["validate_session_start_payload"](dict(request, consentHandover=True), UID)
+            with patch.dict(self.h, {"ensure_no_route_lease": Mock(), "find_active_singbox_tun_lease": Mock()}):
+                plan = {k: v for k, v in validated.items() if k != "startupGuardId"}
+                with self.assertRaisesRegex(self.error, "later foreign VPN handover"):
+                    self.h["start_routes"](ROUTE, UID, dict(plan, consentHandover=True), startup_guard_id=GUARD)
+                self.h["find_active_singbox_tun_lease"].assert_not_called()
+            routes, classifier, tun = Mock(), Mock(return_value=Mock()), Mock()
             event = threading.Event()
-            with patch.dict(self.h, {"start_routes": routes, "start_singbox_run_lease": classifier}):
+            with patch.dict(self.h, {"start_routes": routes, "start_singbox_run_lease": classifier,
+                                    "start_singbox_tun": tun}):
+                tun_request = {"mode": "singbox-tun", "parentLeaseId": None}
+                start(TUN, UID, UID, tun_request, event, None)
+                tun.assert_called_once_with(TUN, UID, UID, tun_request, startup_guard_id=GUARD)
                 start(ROUTE, UID, UID, validated, event, None)
                 expected = {k: v for k, v in validated.items() if k != "startupGuardId"}
                 routes.assert_called_once_with(ROUTE, UID, expected, event, startup_guard_id=GUARD)
@@ -432,6 +446,35 @@ class StartupGuardTest(unittest.TestCase):
         self.assertFalse(self.state)
         self.assertIsNone(self.kernel.table)
 
+    def test_policy_tun_admission_excludes_only_its_exact_blocked_broker_guard(self):
+        self.start()
+        validate = self.h["validate_singbox_parent_lease"]
+        with self.assertRaisesRegex(self.error, "target lease is required"):
+            validate(None, UID)
+        self.assertIsNone(validate(None, UID, startup_guard_id=GUARD))
+        request = {"mode": "singbox-tun", "interfaceName": "ozero-sbox",
+                   "addresses": self.h["POLICY_TUN_ADDRESSES"], "mtu": self.h["POLICY_TUN_MTU"]}
+        run_ip = Mock()
+        with patch.dict(self.h, {"lease_lock": Mock(return_value=contextlib.nullcontext()),
+                                 "run_ip": run_ip, "ensure_singbox_tun_interface": Mock()}), \
+                patch.object(os.path, "lexists", return_value=False):
+            self.h["start_session_lease"](TUN, UID, UID, request, threading.Event(), None)
+        run_ip.assert_any_call(["tuntap", "add", "dev", "ozero-sbox", "mode", "tun",
+                                "user", str(UID), "group", str(UID)])
+        self.assertIsNone(self.state[TUN]["parentUuid"])
+        self.require_blocked()
+        self.state.pop(TUN)
+        for parent, uid, guard in ((None, UID + 1, GUARD), (None, UID, SECOND), (SECOND, UID, GUARD)):
+            with self.subTest(parent=parent, uid=uid, guard=guard), self.assertRaises(self.error):
+                validate(parent, uid, startup_guard_id=guard)
+        self.state[SECOND] = {"uuid": SECOND, "uid": UID, "mode": "hev", "phase": "active"}
+        with self.assertRaisesRegex(self.error, "target lease is required"):
+            validate(None, UID, startup_guard_id=GUARD)
+        self.state.pop(SECOND)
+        self.state[GUARD]["brokerStartTicks"] += 1
+        with self.assertRaisesRegex(self.error, "another broker"):
+            validate(None, UID, startup_guard_id=GUARD)
+
     def test_exact_same_broker_only_and_no_unscoped_provider_bootstrap(self):
         self.start()
         admission = self.h["startup_guard_for_broker"]
@@ -569,7 +612,7 @@ class StartupGuardTest(unittest.TestCase):
         self.assertNotIn(TUN, broker._pending)
         self.assertEqual(broker._track_worker.call_count, 1)
         broker._pending.clear()
-        broker._leases[GUARD] = self.h["SessionBrokerLease"]({"mode": "startup-guard"}, Mock())
+        broker._leases[GUARD] = self.h["SessionBrokerLease"]({"ready": "READY"}, Mock(), startup_guard=True)
         broker._stopping.add(GUARD)
         broker._handle_start("late-candidate", TUN, {"mode": "hev"})
         self.assertNotIn(TUN, broker._pending)
@@ -578,7 +621,7 @@ class StartupGuardTest(unittest.TestCase):
     def test_guarded_candidate_starts_are_serialized_before_classifier_ready(self):
         broker = self.broker()
         broker._track_worker = Mock(return_value=Mock())
-        broker._leases[GUARD] = self.h["SessionBrokerLease"]({"mode": "startup-guard"}, Mock())
+        broker._leases[GUARD] = self.h["SessionBrokerLease"]({"ready": "READY"}, Mock(), startup_guard=True)
         broker._handle_start("classifier-claim", TUN, {"mode": "singbox-run"})
         self.assertIn(TUN, broker._pending)
         broker._handle_start("premature-route", ROUTE, {"mode": "routes", "startupGuardId": GUARD})
@@ -597,7 +640,7 @@ class StartupGuardTest(unittest.TestCase):
     def test_broker_stop_guard_refuses_candidate_pending_or_in_memory_owner(self):
         broker = self.broker()
         broker._track_worker = Mock(return_value=Mock())
-        guard = self.h["SessionBrokerLease"]({"mode": "startup-guard"}, Mock())
+        guard = self.h["SessionBrokerLease"]({"ready": "READY"}, Mock(), startup_guard=True)
         broker._leases[GUARD] = guard
         broker._pending[TUN] = self.h["_PendingBrokerStart"]("start", TUN, "hev")
         broker._handle_stop("guard-stop", GUARD)
@@ -619,7 +662,7 @@ class StartupGuardTest(unittest.TestCase):
             if lease_id == TUN:
                 raise self.error("retained candidate")
         broker = self.broker(stop)
-        broker._leases[GUARD] = self.h["SessionBrokerLease"]({"mode": "startup-guard"}, Mock())
+        broker._leases[GUARD] = self.h["SessionBrokerLease"]({"ready": "READY"}, Mock(), startup_guard=True)
         broker._leases[TUN] = self.h["SessionBrokerLease"]({}, Mock())
         broker._close_owned_leases()
         self.assertEqual(order, [TUN])

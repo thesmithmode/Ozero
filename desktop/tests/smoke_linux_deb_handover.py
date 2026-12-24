@@ -379,6 +379,14 @@ def exercise(uid):
     print("OZERO_HANDOVER_STAGE final-cleanup", flush=True)
 
 
+def stage_handover_scripts(destination):
+    destination.mkdir()
+    for name in ("smoke_linux_deb_handover.py", "smoke_linux_handover_fixture.py", "smoke_linux_handover_karing.c",
+                 "smoke_linux_deb_policy.py", "smoke_linux_deb_warp.py",
+                 "smoke_linux_deb_helper_cleanup.py", "installed_linux_coverage.py"):
+        shutil.copyfile(Path(__file__).with_name(name), destination / name)
+
+
 def isolated(uid, descriptors):
     with phase("isolation"):
         require(os.getpid() == 1 and len(descriptors) == len(lab.NS_TYPES), "Missing private PID namespace")
@@ -394,11 +402,7 @@ def isolated(uid, descriptors):
         lab.command("/usr/bin/mount", "-n", "-t", "tmpfs", "-o", "mode=0755,nosuid,nodev", "tmpfs", "/run")
     with phase("scripts"):
         scripts = Path("/run/ozero-handover-scripts")
-        scripts.mkdir()
-        for name in ("smoke_linux_deb_handover.py", "smoke_linux_handover_fixture.py", "smoke_linux_handover_karing.c",
-                     "smoke_linux_deb_policy.py", "smoke_linux_deb_warp.py",
-                     "smoke_linux_deb_helper_cleanup.py"):
-            shutil.copyfile(Path(__file__).with_name(name), scripts / name)
+        stage_handover_scripts(scripts)
         lab.command("/usr/bin/mount", "-n", "-t", "tmpfs", "-o", "mode=1777,nosuid,nodev", "tmpfs", "/tmp")
     runpy.run_path(str(scripts / Path(__file__).name))["exercise"](uid)
 

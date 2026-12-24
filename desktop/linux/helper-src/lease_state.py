@@ -281,7 +281,7 @@ def validate_route_state(value, lease_id):
     }
     if "startupGuardUuid" in value:
         guard_uuid = validate_uuid(value["startupGuardUuid"])
-        if (guard_uuid in (lease_id, tunnel_uuid) or plan["bridgeRouteTables"] or
+        if (guard_uuid in (lease_id, tunnel_uuid) or plan["bridgeRouteTables"] or plan["consentHandover"] or
                 (plan["externalTunnel"] and plan["interfaceName"] != POLICY_TUN_INTERFACE)):
             raise HelperError("The route startup guard identity is invalid")
         result["startupGuardUuid"] = guard_uuid

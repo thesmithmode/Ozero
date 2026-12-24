@@ -32,11 +32,43 @@ class InstalledLinuxCoverageTest(unittest.TestCase):
             (Path(directory) / "data").mkdir()
             with patch.dict(os.environ, {cov.ROOT_ENV: directory}):
                 option = cov.java_environment(1001, "fptn", "-Djava.io.tmpdir=/private/noexec")[0]
-                self.assertIn("-Djava.io.tmpdir=/private/noexec -javaagent:", option)
-                self.assertIn("append=false,includes=ru.ozero.*,sessionid=fptn", option)
+                self.assertIn("-Djava.io.tmpdir=/private/noexec -Xbootclasspath/a:", option)
+                self.assertNotIn("-javaagent:", option)
+                self.assertIn("-Djacoco-agent.append=false -Djacoco-agent.sessionid=fptn", option)
                 (Path(directory) / "data/fptn.exec").touch()
                 with self.assertRaisesRegex(RuntimeError, "reuse"):
                     cov.java_environment(1001, "fptn")
+
+    def test_offline_overlay_preserves_exact_resources_and_entry_identities(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            original, instrumented = base / "app", base / "instrumented"
+            original.mkdir()
+            instrumented.mkdir()
+            for name in ("Ozero Desktop-a.jar", "shared-routing-ui-jvm-b.jar"):
+                for directory, bytecode in ((original, b"original"), (instrumented, b"instrumented")):
+                    with zipfile.ZipFile(directory / name, "w") as jar:
+                        jar.writestr("ru/ozero/Test.class", bytecode)
+                        jar.writestr("native/runtime", b"exact native bytes")
+            receipt = cov.verify_instrumented_jars(original, instrumented)
+            self.assertEqual(len(receipt), 2)
+            self.assertTrue(all(value["package"] != value["instrumented"] for value in receipt.values()))
+            with zipfile.ZipFile(instrumented / "Ozero Desktop-a.jar", "w") as jar:
+                jar.writestr("ru/ozero/Test.class", b"instrumented")
+                jar.writestr("native/runtime", b"changed native bytes")
+            with self.assertRaisesRegex(RuntimeError, "changed a package resource"):
+                cov.verify_instrumented_jars(original, instrumented)
+
+    def test_no_overlay_mount_without_explicit_ci_workspace(self):
+        with patch.dict(os.environ, {}, clear=True), patch.object(cov.subprocess, "run") as run:
+            cov.mount_offline_instrumentation(1001)
+            run.assert_not_called()
+        with patch.dict(os.environ, {cov.ROOT_ENV: "/var/tmp/unused"}), \
+                patch.object(cov.os, "geteuid", return_value=0), patch.object(cov.os, "getpid", return_value=1234), \
+                patch.object(cov.subprocess, "run") as run:
+            with self.assertRaisesRegex(RuntimeError, "isolated root lab"):
+                cov.mount_offline_instrumentation(1001)
+            run.assert_not_called()
 
     def test_class_manifest_proves_every_same_byte_and_class_id(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -564,6 +564,7 @@ def exercise(uid, launcher, groups=False, gfvpn=False):
             for marker in (
                 "OZERO_INSTALLED_URNETWORK_TUN_FAILED_PREPARATION_CLEANUP_OK",
                 "OZERO_INSTALLED_URNETWORK_TUN_PREPARATION_RECONNECT_OK",
+                "OZERO_INSTALLED_JVM_GUARDED_POLICY_TRAFFIC_CLEANUP_OK",
                 "OZERO_POLICY_DNS_UDP_AND_SYSTEM_OK", "OZERO_POLICY_UPSTREAM_LOSS_CONFIRMED",
             ):
                 require(marker in result.stdout.splitlines(), "Missing policy assertion marker: " + marker)
@@ -584,6 +585,11 @@ def exercise(uid, launcher, groups=False, gfvpn=False):
             require(resolver.poll() is None and select.select([resolver.stdout], [], [], 5)[0]
                     and resolver.stdout.readline() == "forwarded\n", "System DNS did not use the test stub")
         verify_cleanup(client, calls, state, cycles=2 if groups else 1)
+        if not groups and not gfvpn:
+            guard = subprocess.run([*lab.netns(client), "/usr/sbin/nft", "-j", "list", "table", "inet",
+                                    "ozero_startup_guard"], capture_output=True, text=True, timeout=10)
+            require(guard.returncode == 1 and not guard.stdout.strip() and "No such file or directory" in guard.stderr,
+                    "The JVM startup packet guard survived completed controller Stop")
         if gfvpn:
             verify_native_workspaces_retired()
     print("OZERO_INSTALLED_LINUX_POLICY_LAB_OK", flush=True)
@@ -601,6 +607,7 @@ def isolated(uid, launcher, descriptors, groups=False, gfvpn=False, scenario=Non
         require(not any(tag.startswith("shared:") for tag in tags), "Mount propagation is not private")
     # Keep namespace handles, helper state and resolver fixtures off the host.
     lab.command("/usr/bin/mount", "-n", "-t", "tmpfs", "-o", "mode=0755,nosuid,nodev", "tmpfs", "/run")
+    installed_coverage.mount_offline_instrumentation(uid)
     if scenario is None:
         exercise(uid, launcher, groups, gfvpn)
     else:
