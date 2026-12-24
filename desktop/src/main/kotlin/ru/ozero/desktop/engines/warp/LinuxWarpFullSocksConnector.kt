@@ -1,7 +1,9 @@
 package ru.ozero.desktop.engines.warp
 
+import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import ru.ozero.desktop.vpn.linux.LinuxTelegramRelayStartupFailure
 import ru.ozero.desktop.vpn.linux.LinuxTelegramUnderlayRelay
 import ru.ozero.desktop.vpn.routing.DnsOverHttpsUpstreamResolver
 
@@ -21,7 +23,11 @@ internal class LinuxWarpFullSocksConnector(
             ipv4Only = !ipv6Enabled,
         )
     } catch (failure: Throwable) {
-        runCatching(session::close).onFailure(failure::addSuppressed)
+        val cleanupFailure = runCatching(session::close).exceptionOrNull()
+        if (cleanupFailure != null) {
+            if (cleanupFailure !== failure) failure.addSuppressed(cleanupFailure)
+            throw LinuxTelegramRelayStartupFailure(IOException("Could not initialize WARP relay DNS", failure), session)
+        }
         throw failure
     }
 

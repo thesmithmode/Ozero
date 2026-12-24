@@ -4,6 +4,7 @@ import okhttp3.Dns
 import org.json.JSONObject
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
+import ru.ozero.desktop.vpn.linux.LinuxTelegramRelayStartupFailure
 import ru.ozero.desktop.vpn.linux.LinuxTelegramUnderlayRelay
 import ru.ozero.desktop.vpn.routing.DnsOverHttpsUpstreamResolver
 import ru.ozero.desktop.vpn.windows.WindowsTelegramUnderlayRelay
@@ -16,10 +17,14 @@ import javax.net.SocketFactory
  * Requires an already running WARP SOCKS endpoint. The injected socket guard must bind direct
  * Telegram WSS sockets to the physical uplink or otherwise keep them outside Ozero's tunnel.
  */
-class TelegramWssDesktopEngine(
+class TelegramWssDesktopEngine internal constructor(
     private val directSocketGuard: (Socket) -> Boolean,
-    dns: Dns? = null,
+    dns: Dns?,
+    private val startLinuxUnderlay: () -> LinuxTelegramUnderlayRelay.Session,
 ) : DesktopProxyEngine {
+    constructor(directSocketGuard: (Socket) -> Boolean, dns: Dns? = null) :
+        this(directSocketGuard, dns, { LinuxTelegramUnderlayRelay().start() })
+
     private val suppliedDns: Dns? = dns
     private var pendingCleanup: TelegramWssOwnedResources? = null
     private var activeResources: TelegramWssOwnedResources? = null
@@ -79,7 +84,7 @@ class TelegramWssDesktopEngine(
                             checkNotNull(warpPassword),
                         ),
                         ipv4Only = true,
-                    ),
+                    ).also { owned.dnsTransport = it },
                 ),
                 protectSocket = directSocketGuard,
                 directSocketFactory = directSocketFactory,
@@ -110,7 +115,12 @@ class TelegramWssDesktopEngine(
 
     private fun openUnderlay(owned: TelegramWssOwnedResources): SocketFactory? = when {
         System.getProperty("os.name").startsWith("Linux", ignoreCase = true) -> {
-            val session = LinuxTelegramUnderlayRelay().start()
+            val session = try {
+                startLinuxUnderlay()
+            } catch (failure: LinuxTelegramRelayStartupFailure) {
+                owned.underlay = failure.pendingCleanup
+                throw failure
+            }
             owned.underlay = session
             session.socketFactory()
         }
@@ -141,11 +151,14 @@ internal fun telegramWssDns(resolver: DnsOverHttpsUpstreamResolver): Dns =
 internal class TelegramWssOwnedResources : AutoCloseable {
     var proxy: AutoCloseable? = null
     var underlay: AutoCloseable? = null
+    var dnsTransport: AutoCloseable? = null
 
     @Synchronized
     override fun close() {
         proxy?.close()
         proxy = null
+        dnsTransport?.close()
+        dnsTransport = null
         underlay?.close()
         underlay = null
     }

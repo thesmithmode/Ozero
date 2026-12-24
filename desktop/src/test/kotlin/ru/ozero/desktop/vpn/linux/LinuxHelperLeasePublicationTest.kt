@@ -30,9 +30,12 @@ class LinuxHelperLeasePublicationTest {
     @ResourceLock(Resources.SYSTEM_PROPERTIES)
     fun `Linux providers refuse stale configuration on another platform before invoking the helper`() {
         val os = System.getProperty("os.name")
-        val relay = LinuxTelegramUnderlayRelay({ error("unexpected uid lookup") }) { _, _, _ ->
-            error("unexpected relay startup")
-        }
+        val relay =
+            LinuxTelegramUnderlayRelay({
+                error("unexpected uid lookup")
+            }, { _, _ -> error("unexpected Stop") }) { _, _, _, _ ->
+                error("unexpected relay startup")
+            }
         val warp = LinuxWarpSessionProvider(
             startLease = { _, _, _, _ -> error("unexpected WARP startup") },
             stopLease = { _, _ -> error("unexpected cleanup") },
@@ -58,7 +61,9 @@ class LinuxHelperLeasePublicationTest {
     fun `relay validates owner and parent before asking the helper to start`() {
         val parent = "12345678-1234-4234-8234-123456789abc"
         var attempts = 0
-        fun relay(uid: Long) = LinuxTelegramUnderlayRelay({ uid }) { id, _, _ ->
+        fun relay(uid: Long) = LinuxTelegramUnderlayRelay({
+            uid
+        }, { _, _ -> error("unexpected Stop") }) { id, _, _, _ ->
             attempts++
             val ready = LinuxHelperReady("READY", port = 443, token = ByteArray(32))
             LinuxHelperSessionLease(id, ready, CompletableFuture()) {}
@@ -106,7 +111,7 @@ class LinuxHelperLeasePublicationTest {
         )) {
             val token = ByteArray(32) { 42 }
             val rollback = IOException("stop rejected")
-            val relay = LinuxTelegramUnderlayRelay({ 1000L }) { id, _, _ ->
+            val relay = LinuxTelegramUnderlayRelay({ 1000L }, { _, _ -> error("unexpected Stop") }) { id, _, _, _ ->
                 LinuxHelperSessionLease(id, metadata.copy(token = token), CompletableFuture()) {
                     assertArrayEquals(ByteArray(32), token)
                     throw rollback
@@ -165,20 +170,56 @@ class LinuxHelperLeasePublicationTest {
             if (exited) signal.complete(9)
             val rollback = IOException("stop rejected")
             val timeouts = mutableListOf<Long>()
-            val relay = LinuxTelegramUnderlayRelay({ 1000L }) { id, request, _ ->
-                assertEquals(1000L, request.getLong("ownerUid"))
-                val ready = LinuxHelperReady("READY", port = 12345, token = token)
-                LinuxHelperSessionLease(id, ready, signal) { timeout ->
-                    timeouts += timeout
-                    assertArrayEquals(ByteArray(size), token)
-                    throw rollback
+            val relay =
+                LinuxTelegramUnderlayRelay({ 1000L }, { _, _ -> error("unexpected Stop") }) { id, request, _, _ ->
+                    assertEquals(1000L, request.getLong("ownerUid"))
+                    val ready = LinuxHelperReady("READY", port = 12345, token = token)
+                    LinuxHelperSessionLease(id, ready, signal) { timeout ->
+                        timeouts += timeout
+                        assertArrayEquals(ByteArray(size), token)
+                        throw rollback
+                    }
                 }
-            }
             val failure = assertThrows(IOException::class.java) { relay.start() }
             assertEquals("Linux TGWSS helper returned invalid readiness metadata", failure.message)
             assertSame(rollback, failure.suppressed.single())
             assertEquals(listOf(120_000L), timeouts)
             assertArrayEquals(ByteArray(size), token)
+        }
+    }
+
+    @Test
+    fun `TGWSS preserves exact cleanup identity when startup is uncommitted or READY is invalid`() {
+        for (preReady in listOf(true, false)) {
+            val attempted = mutableListOf<String>()
+            val retried = mutableListOf<String>()
+            val token = ByteArray(32) { 42 }
+            val rollback = IOException("cleanup incomplete")
+            val relay = LinuxTelegramUnderlayRelay(
+                ownerUid = { 1000L },
+                stopLease = { id, timeout ->
+                    assertEquals(120_000L, timeout)
+                    retried += id
+                    if (retried.size == 1) throw rollback
+                },
+            ) { id, _, _, retain ->
+                attempted += id
+                if (preReady) {
+                    retain(id)
+                    throw IOException("no READY")
+                }
+                LinuxHelperSessionLease(
+                    id, LinuxHelperReady("WAIT", port = 12345, token = token), CompletableFuture(),
+                ) {
+                    assertArrayEquals(ByteArray(32), token)
+                    throw rollback
+                }
+            }
+            val failure = assertThrows(LinuxTelegramRelayStartupFailure::class.java) { relay.start() }
+            if (!preReady) assertSame(rollback, failure.suppressed.single())
+            assertSame(rollback, assertThrows(IOException::class.java) { failure.pendingCleanup.close() })
+            failure.pendingCleanup.close()
+            assertEquals(listOf(attempted.single(), attempted.single()), retried)
         }
     }
 
@@ -191,7 +232,10 @@ class LinuxHelperLeasePublicationTest {
                 startLease = { _, _, _, _ -> throw cause },
                 stopLease = { _, _ -> error("no lease to stop") },
             )
-            val relay = LinuxTelegramUnderlayRelay({ 1000L }) { _, _, _ -> throw cause }
+            val relay =
+                LinuxTelegramUnderlayRelay({
+                    1000L
+                }, { _, _ -> error("unexpected Stop") }) { _, _, _, _ -> throw cause }
             for (start in listOf<() -> Unit>({ startWarp(warp) }, { relay.start() })) {
                 try {
                     val failure = assertThrows(IOException::class.java) { start() }

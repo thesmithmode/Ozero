@@ -45,6 +45,85 @@ class WarpRoutedSocksPendingConnectCleanupTest {
     }
 
     @Test
+    fun `owned DNS is allocated only for a hostname and failed cleanup is retained`() {
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val resolved = CountDownLatch(1)
+        var closes = 0
+        val resolver = WarpRoutedSocksServer.OwnedHostnameResolver(
+            lookup = { host ->
+                assertEquals("target.example", host)
+                events += "lookup"
+                resolved.countDown()
+                emptyArray()
+            },
+            closeOwner = {
+                events += "dns"
+                if (++closes == 1) throw IOException("DNS retirement failed")
+            },
+        )
+        val server = WarpRoutedSocksServer(
+            routeActive = { true },
+            createOwnedHostnameResolver = {
+                events += "allocate"
+                resolver
+            },
+        )
+        val endpoint = server.start()
+        try {
+            assertTrue(events.isEmpty())
+            assertEquals(4, requestHostname(endpoint))
+            assertTrue(resolved.await(3, TimeUnit.SECONDS))
+            assertThrows(IOException::class.java) { server.close() }
+            assertEquals(listOf("allocate", "lookup", "dns"), events.toList())
+            server.close()
+            server.close()
+            assertEquals(listOf("allocate", "lookup", "dns", "dns"), events.toList())
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun `an externally supplied hostname resolver never creates the owned DNS client`() {
+        val lookedUp = CountDownLatch(1)
+        WarpRoutedSocksServer(
+            routeActive = { true },
+            hostnameResolver = {
+                lookedUp.countDown()
+                emptyArray()
+            },
+            createOwnedHostnameResolver = { error("injected DNS remains caller-owned") },
+        ).use { server ->
+            assertEquals(4, requestHostname(server.start()))
+            assertTrue(lookedUp.await(3, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test
+    fun `narrow scoped relay rejects hostnames without allocating DNS or dialing`() {
+        WarpRoutedSocksServer(
+            routeActive = { true },
+            warpTargetSocketConnector = WarpTargetSocketConnector { _, _ -> error("no dial expected") },
+            createOwnedHostnameResolver = { error("narrow scope must not resolve hostnames") },
+        ).use { server ->
+            assertEquals(8, requestHostname(server.start()))
+        }
+    }
+
+    private fun requestHostname(endpoint: WarpRoutedSocksEndpoint): Int =
+        Socket(endpoint.host, endpoint.port).use { client ->
+            client.soTimeout = 3_000
+            val input = DataInputStream(client.getInputStream())
+            authenticate(input, client, endpoint)
+            val host = "target.example".toByteArray(Charsets.US_ASCII)
+            client.getOutputStream().apply {
+                write(byteArrayOf(5, 1, 0, 3, host.size.toByte()) + host + byteArrayOf(1, 187.toByte()))
+                flush()
+            }
+            ByteArray(10).also(input::readFully)[1].toInt()
+        }
+
+    @Test
     fun `shutdown during scoped connect retains the shared route until the child is released`() {
         val events = Collections.synchronizedList(mutableListOf<String>())
         val closeFailure = AtomicReference<Throwable?>()

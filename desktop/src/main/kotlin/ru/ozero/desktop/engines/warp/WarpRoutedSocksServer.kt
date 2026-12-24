@@ -26,8 +26,22 @@ import kotlin.concurrent.read
 import org.json.JSONObject
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.vpn.routing.DnsOverHttpsUpstreamResolver
+import ru.ozero.desktop.vpn.routing.UpstreamDnsCancellation
 
 private const val MAX_SOCKS_CREDENTIAL_BYTES = 255
+
+private fun secureHostnameResolver(ipv4Only: Boolean): WarpRoutedSocksServer.OwnedHostnameResolver {
+    val resolver = DnsOverHttpsUpstreamResolver(ipv4Only = ipv4Only)
+    val cancellation = UpstreamDnsCancellation()
+    val dns = resolver.asOkHttpDns(ipv6Enabled = !ipv4Only, cancellation = cancellation)
+    return WarpRoutedSocksServer.OwnedHostnameResolver(
+        lookup = { host -> dns.lookup(host).toTypedArray() },
+        closeOwner = {
+            cancellation.cancel()
+            resolver.close()
+        },
+    )
+}
 
 internal fun sameWarpSocksAddress(left: InetAddress, right: InetAddress): Boolean =
     normalizeWarpSocksAddress(left).address.contentEquals(normalizeWarpSocksAddress(right).address)
@@ -75,13 +89,22 @@ internal class WarpRoutedSocksServer(
     private val warpTargetSocketConnector: WarpTargetSocketConnector? = null,
     private val destinationAllowed: (InetAddress) -> Boolean = ::isPublicUnicast,
     private val ipv4Only: Boolean = false,
+    private val createOwnedHostnameResolver: () -> OwnedHostnameResolver = { secureHostnameResolver(ipv4Only) },
 ) : Closeable {
-    private val hostnameResolver = if (warpTargetSocketConnector?.supportsFullFallback == true) {
+    internal class OwnedHostnameResolver(
+        val lookup: (String) -> Array<InetAddress>,
+        private val closeOwner: () -> Unit,
+    ) : AutoCloseable {
+        override fun close() = closeOwner()
+    }
+
+    private val externalHostnameResolver = if (warpTargetSocketConnector?.supportsFullFallback == true) {
         warpTargetSocketConnector::resolveHostnameOverWarp
     } else {
-        hostnameResolver ?: DnsOverHttpsUpstreamResolver(ipv4Only = ipv4Only)
-            .asOkHttpDns(ipv6Enabled = !ipv4Only).let { dns -> { host: String -> dns.lookup(host).toTypedArray() } }
+        hostnameResolver
     }
+    private val hostnameResolverLock = Any()
+    private var ownedHostnameResolver: OwnedHostnameResolver? = null
     private val closed = AtomicBoolean(false)
     private val clients = ConcurrentHashMap.newKeySet<Socket>()
     private val warpConnections = ConcurrentHashMap<Socket, WarpTargetSocketConnection>()
@@ -599,7 +622,7 @@ internal class WarpRoutedSocksServer(
             val addresses = if (isIpLiteral(host)) {
                 listOf(InetAddress.getByName(host))
             } else {
-                hostnameResolver(host).toList()
+                resolveHostname(host).toList()
             }
             addresses.filter { (!ipv4Only || it is Inet4Address) && destinationAllowed(it) }
                 .map { InetSocketAddress(it, port) }
@@ -607,6 +630,20 @@ internal class WarpRoutedSocksServer(
             DesktopApplicationExceptionLogging.recordCaught("WARP SOCKS", "Resolve SOCKS destination", failure)
             emptyList()
         }
+    }
+
+    private fun resolveHostname(host: String): Array<InetAddress> {
+        externalHostnameResolver?.let { return it(host) }
+        val resolver = synchronized(hostnameResolverLock) {
+            check(!closed.get()) { "WARP SOCKS DNS is closed" }
+            ownedHostnameResolver ?: createOwnedHostnameResolver().also { ownedHostnameResolver = it }
+        }
+        return resolver.lookup(host)
+    }
+
+    private fun closeOwnedHostnameResolver() = synchronized(hostnameResolverLock) {
+        ownedHostnameResolver?.close()
+        ownedHostnameResolver = null
     }
 
     private fun reply(output: java.io.OutputStream, status: Int) {
@@ -649,6 +686,9 @@ internal class WarpRoutedSocksServer(
             workers.shutdownNow()
         }
         clients.forEach(::release)
+        // Cancel in-flight DNS and refuse any late allocation before releasing its route.
+        // A failed owned resolver retirement is retried by explicit close().
+        if (shouldClose || retryFailedTargetConnector) closeOwnedHostnameResolver()
         closeTargetConnector(shouldClose || retryFailedTargetConnector, pendingWaitMs)
     }
 

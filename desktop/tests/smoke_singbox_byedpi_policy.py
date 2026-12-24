@@ -355,15 +355,21 @@ def install_decoy_counter():
         f"add chain inet {DECOY_TABLE} input {{ type filter hook input priority filter; policy accept; }}",
         f"add rule inet {DECOY_TABLE} input tcp dport {DECOY_PORT} counter",
         f"add rule inet {DECOY_TABLE} input udp dport {DECOY_PORT} counter",
+        f"add chain inet {DECOY_TABLE} scope_input {{ type filter hook input priority filter; policy accept; }}",
+        f"add rule inet {DECOY_TABLE} scope_input tcp dport {PORT} counter",
+        f"add rule inet {DECOY_TABLE} scope_input udp dport {PORT} counter",
     ]
     subprocess.run(["ip", "netns", "exec", PEER_NAMESPACE, "nft", "-f", "-"],
                    input="\n".join(commands) + "\n", text=True,
                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5, check=True)
 
 
-def decoy_packets():
+def decoy_packets(port=DECOY_PORT):
+    if port not in (DECOY_PORT, PORT):
+        raise ValueError("unknown disposable peer port")
+    chain = "input" if port == DECOY_PORT else "scope_input"
     result = run(["ip", "netns", "exec", PEER_NAMESPACE, "nft", "-j",
-                  "list", "chain", "inet", DECOY_TABLE, "input"])
+                  "list", "chain", "inet", DECOY_TABLE, chain])
     counters = [expr["counter"]["packets"]
                 for entry in json.loads(result.stdout)["nftables"]
                 for expr in entry.get("rule", {}).get("expr", [])
@@ -373,12 +379,12 @@ def decoy_packets():
     return sum(counters)
 
 
-def plain_probe(allowed, *, namespace=None, mark=0):
+def plain_probe(allowed, *, namespace=None, mark=0, port=DECOY_PORT):
     prefix = ["ip", "netns", "exec", namespace] if namespace else []
-    before = decoy_packets()
+    before = decoy_packets(port)
     run([*prefix, sys.executable, "-c", PLAIN_PROBE, "allow" if allowed else "deny",
-         str(mark), str(DECOY_PORT), *PEERS])
-    after = decoy_packets()
+         str(mark), str(port), *PEERS])
+    after = decoy_packets(port)
     if (allowed and after <= before) or (not allowed and after != before):
         raise RuntimeError("Independent decoy packet counters contradict the expected gate outcome")
 
@@ -418,7 +424,29 @@ def packet_gate_snapshot(owner):
     return table["handle"], entries
 
 
-def install_packet_gate(owner):
+ATTEMPT_SCOPE_MARK = 0x40000000 | 438
+
+
+def scoped_bootstrap_rules(prefix, chain, scope_path):
+    # Test only: an exact systemd-owned socket cgroup must match *before*
+    # setting the reserved per-packet provenance mark. The final hook only
+    # admits that mark on the expected physical link and destination/port.
+    result = []
+    for family, address in zip(("ip", "ip6"), PEERS):
+        destination = f"{family} daddr {address} meta l4proto {{ tcp, udp }} th dport {PORT}"
+        if chain == "output":
+            result.append(
+                f'{prefix} meta skuid 0 socket cgroupv2 level 2 "{scope_path}" '
+                f'{destination} meta mark 438 meta mark set {ATTEMPT_SCOPE_MARK} accept'
+            )
+        else:
+            result.append(
+                f'{prefix} oifname "ozbph1" {destination} meta mark {ATTEMPT_SCOPE_MARK} meta mark set 438 accept'
+            )
+    return result
+
+
+def install_packet_gate(owner, scope_path=None):
     lines = [
         f"create table inet {ATTEMPT_TABLE}",
         f"add chain inet {ATTEMPT_TABLE} {owner}",
@@ -428,12 +456,15 @@ def install_packet_gate(owner):
     ]
     for chain in ("output", "final_egress"):
         prefix = f"add rule inet {ATTEMPT_TABLE} {chain}"
-        lines.extend((
-            f'{prefix} oifname "lo" accept',
-            f"{prefix} meta mark 438 accept",
+        lines.append(f'{prefix} oifname "lo" accept')
+        if scope_path is None:
+            lines.append(f"{prefix} meta mark 438 accept")
+        else:
+            lines.extend(scoped_bootstrap_rules(prefix, chain, scope_path))
+        lines.append(
             f'{prefix} oifname {{ "ozbph1", "ozbpfh1" }} '
             "ip6 hoplimit 255 icmpv6 type { 133, 135, 136 } icmpv6 code 0 accept",
-        ))
+        )
     subprocess.run(["nft", "-f", "-"], input="\n".join(lines) + "\n", text=True,
                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5, check=True)
     return packet_gate_snapshot(owner)
@@ -467,6 +498,152 @@ def marked_candidate(byedpi, log):
     except BaseException:
         stop_process(process)
         raise
+
+
+SCOPED_START = """
+import os, sys
+path = next(line[3:].strip() for line in open('/proc/self/cgroup') if line.startswith('0::'))
+print(str(os.getpid()) + '\\t' + path, flush=True)
+# The actual native executable has not started or opened a socket.
+if sys.stdin.buffer.readline() != b'go\\n':
+    raise RuntimeError('Native scope startup was not authorized')
+os.execv(sys.argv[1], sys.argv[1:])
+"""
+
+
+def require_owned_scope(receipt, process_pid, unit):
+    pid_text, cgroup = receipt.split("\t", 1)
+    pid = int(pid_text)
+    expected = "/system.slice/" + unit
+    if pid <= 1 or pid != process_pid or cgroup != expected:
+        raise RuntimeError("systemd did not assign the exact disposable scope")
+    if os.stat(f"/proc/{pid}/ns/net").st_ino != os.stat("/proc/self/ns/net").st_ino:
+        raise RuntimeError("Scoped native worker is not in the disposable network namespace")
+    proc_scope = next(line[3:] for line in Path(f"/proc/{pid}/cgroup").read_text().splitlines()
+                      if line.startswith("0::"))
+    if proc_scope != expected:
+        raise RuntimeError("Scoped worker identity changed before native startup")
+    directory = Path("/sys/fs/cgroup") / expected.lstrip("/")
+    for path in (directory, directory / "cgroup.procs"):
+        if path.is_symlink() or path.stat().st_uid != 0 or path.stat().st_mode & 0o022:
+            raise RuntimeError("The scoped worker cgroup is not exclusively root-owned")
+    members = {int(value) for value in (directory / "cgroup.procs").read_text().splitlines()}
+    if members != {pid}:
+        raise RuntimeError("Unexpected member in the disposable bootstrap scope")
+    metadata = scope_metadata(unit)
+    if metadata.get("ControlGroup") != expected or not uuid.UUID(metadata["InvocationID"]).int:
+        raise RuntimeError("systemd has not confirmed the exact disposable scope")
+    return pid, expected.lstrip("/"), metadata["InvocationID"], directory.stat().st_ino
+
+
+def scope_metadata(unit):
+    result = run(["systemctl", "show", "--property=ControlGroup", "--property=InvocationID", unit])
+    return dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+
+
+def run_owned_scope_gate(byedpi, log):
+    # Reuse the already-isolated peer and route setup. systemd, not an
+    # arbitrary write into its cgroup hierarchy, owns the transient scope.
+    if os.geteuid() != 0 or os.stat(Path("/var/run/netns") / NAMESPACE).st_ino != os.stat("/proc/self/ns/net").st_ino:
+        raise RuntimeError("Scoped bootstrap proof must run in its disposable namespace")
+    unit = "ozero-attempt-" + uuid.uuid4().hex + ".scope"
+    owner = "owner_" + uuid.uuid4().hex
+    check = subprocess.run(["systemctl", "show", "--property=LoadState", "--value", unit],
+                           capture_output=True, text=True, timeout=5)
+    if check.stdout.strip() != "not-found":
+        raise RuntimeError("Cannot reserve a fresh disposable systemd scope")
+    port = reserve_loopback_port()
+    child = None
+    pidfd = None
+    gate = None
+    invocation = None
+    scope_inode = None
+    try:
+        child = subprocess.Popen(
+            ["systemd-run", "--scope", "--quiet", "--system", "--no-ask-password", "--collect",
+             "--unit=" + unit, "--slice=system.slice",
+             "--", sys.executable, "-u", "-c", SCOPED_START,
+             byedpi, "--ip", "127.0.0.1", "--port", str(port), "-N", "-x", "2"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
+        )
+        if not select.select([child.stdout], [], [], 12)[0]:
+            raise RuntimeError("Disposable native scope did not publish its blocked startup identity")
+        receipt = child.stdout.readline(512).decode("ascii").strip()
+        pid, scope_path, invocation, scope_inode = require_owned_scope(receipt, child.pid, unit)
+        pidfd = os.pidfd_open(pid)
+        gate = install_packet_gate(owner, scope_path)
+        # Same UID/root, exact endpoint AND port, correct original mark on a
+        # socket OUTSIDE the exclusive cgroup. The final tag alone is also denied.
+        plain_probe(False, mark=438, port=PORT)
+        plain_probe(False, mark=ATTEMPT_SCOPE_MARK, port=PORT)
+        child.stdin.write(b"go\n")
+        child.stdin.flush()
+        child.stdin.close()
+        deadline = time.monotonic() + 10
+        while True:
+            if child.poll() is not None or time.monotonic() >= deadline:
+                raise RuntimeError("Scoped marked candidate did not become ready")
+            try:
+                verify_tcp(port, PEERS[0])
+                break
+            except (OSError, RuntimeError):
+                time.sleep(.2)
+        for address in PEERS:
+            verify_tcp(port, address)
+            verify_udp(port, address, direct_ciadpi=True)
+        signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+        if child.wait(timeout=8) != -signal.SIGKILL:
+            raise RuntimeError("Expected exact scoped candidate to die by SIGKILL")
+        time.sleep(.2)
+        # Losing the scoped native process leaves the independent default
+        # deny in place. An unrelated marked socket cannot inherit its permission.
+        plain_probe(False, mark=438, port=PORT)
+        remove_packet_gate(owner, gate)
+        gate = None
+        plain_probe(True)
+        print("OZERO_ATTEMPT_GATE_EXACT_CGROUP_SOCKET_PROVENANCE_OK", flush=True)
+    finally:
+        with ExitStack() as cleanup:
+            # Never strand a native child or the test's own filter on failure.
+            if gate is not None:
+                cleanup.callback(remove_packet_gate, owner, gate)
+            if child is not None:
+                cleanup.callback(child.stdout.close)
+                if not child.stdin.closed:
+                    cleanup.callback(child.stdin.close)
+
+                def retire_child():
+                    try:
+                        if pidfd is not None:
+                            try:
+                                signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
+                            finally:
+                                os.close(pidfd)
+                    finally:
+                        try:
+                            if child.poll() is None:
+                                stop_process(child)
+                            else:
+                                child.wait()
+                        finally:
+                            # Stop only the exact verified invocation if it
+                            # still exists; the process group is already reaped.
+                            directory = Path("/sys/fs/cgroup/system.slice") / unit
+                            if invocation is not None and directory.exists():
+                                metadata = scope_metadata(unit)
+                                if (metadata.get("InvocationID") == invocation and
+                                        metadata.get("ControlGroup") == "/system.slice/" + unit and
+                                        directory.stat().st_ino == scope_inode):
+                                    run(["systemctl", "stop", unit])
+                            if directory.exists() and (directory / "cgroup.procs").read_text().strip():
+                                raise RuntimeError("The disposable scope still owns live processes")
+                            tail = child.stdout.read(65_536)
+                            if tail:
+                                log.write(tail)
+
+                cleanup.callback(retire_child)
 
 
 def run_attempt_packet_gate(byedpi):
@@ -561,6 +738,7 @@ def run_attempt_packet_gate(byedpi):
         if [path.read_text(encoding="ascii") for path in src_marks] != original_src_marks:
             raise RuntimeError("Attempt gate modified source-mark reverse validation")
         print("OZERO_ATTEMPT_PACKET_GATE_MARKED_BOOTSTRAP_AND_ROUTED_FORWARDING_OK", flush=True)
+        run_owned_scope_gate(byedpi, log)
     except BaseException:
         log.seek(0)
         print(log.read().decode(errors="replace")[-4000:], file=sys.stderr)

@@ -33,13 +33,22 @@ private fun InputStream.readExact(size: Int): ByteArray {
     return result
 }
 
+/** A failed relay startup whose exact broker lease still needs cleanup. */
+internal class LinuxTelegramRelayStartupFailure(
+    failure: IOException,
+    val pendingCleanup: AutoCloseable,
+) : IOException(failure.message, failure) {
+    init {
+        failure.suppressed.forEach(::addSuppressed)
+    }
+}
+
 class LinuxTelegramUnderlayRelay internal constructor(
     private val ownerUid: () -> Long,
-    private val startLease: (String, JSONObject, Long) -> LinuxHelperSessionLease,
+    private val stopLease: (String, Long) -> Unit,
+    private val startLease: (String, JSONObject, Long, (String) -> Unit) -> LinuxHelperSessionLease,
 ) {
-    constructor() : this({ currentLinuxUid() }, { leaseId, request, timeout ->
-        LinuxHelperSessionBroker.start(leaseId, request, timeout)
-    })
+    constructor() : this({ currentLinuxUid() }, LinuxHelperSessionBroker::stop, LinuxHelperSessionBroker::start)
 
     fun cancelPendingStart(): Boolean = runCatching {
         LinuxHelperSessionBroker.cancelPendingStartsAsync(
@@ -67,6 +76,7 @@ class LinuxTelegramUnderlayRelay internal constructor(
         }
         val leaseId = UUID.randomUUID().toString()
         var lease: LinuxHelperSessionLease? = null
+        var cleanupPending = false
         try {
             val request = buildStartRequest(
                 ownerUid = ownerUid(),
@@ -76,20 +86,46 @@ class LinuxTelegramUnderlayRelay internal constructor(
                 interfaceName = interfaceName,
                 fullFallbackIpv6 = fullFallbackIpv6,
             )
-            lease = startLease(leaseId, request, READY_TIMEOUT_SECONDS * 1_000)
+            lease = startLease(leaseId, request, READY_TIMEOUT_SECONDS * 1_000) { pendingId ->
+                check(pendingId == leaseId) { "Unexpected TGWSS cleanup lease identity" }
+                cleanupPending = true
+            }
             val (port, token) = validatedRelayReadiness(lease)
             return Session(lease, port, token, fullFallbackIpv6).also { token.fill(0) }
         } catch (failure: Throwable) {
             lease?.let { activeLease ->
                 activeLease.ready.token?.fill(0)
-                runCatching { activeLease.stop(CANCEL_TIMEOUT_MILLIS) }.onFailure(failure::addSuppressed)
+                runCatching { activeLease.stop(CANCEL_TIMEOUT_MILLIS) }.onFailure { stopFailure ->
+                    if (stopFailure !== failure) failure.addSuppressed(stopFailure)
+                    cleanupPending = true
+                }
             }
-            if (failure is InterruptedException) {
-                Thread.currentThread().interrupt()
-                throw IOException("Interrupted while starting the Linux TGWSS underlay relay", failure)
+            val reported = when (failure) {
+                is InterruptedException -> {
+                    Thread.currentThread().interrupt()
+                    IOException("Interrupted while starting the Linux TGWSS underlay relay", failure)
+                }
+                is IOException -> failure
+                else -> IOException("Could not start the Linux TGWSS underlay relay", failure)
             }
-            if (failure is IOException) throw failure
-            throw IOException("Could not start the Linux TGWSS underlay relay", failure)
+            if (cleanupPending) {
+                throw LinuxTelegramRelayStartupFailure(
+                    reported,
+                    AutoCloseable {
+                        retryStartupCleanup(leaseId)
+                    },
+                )
+            }
+            throw reported
+        }
+    }
+
+    private fun retryStartupCleanup(leaseId: String) {
+        try {
+            stopLease(leaseId, CANCEL_TIMEOUT_MILLIS)
+        } catch (failure: LinuxHelperBrokerException) {
+            if (failure.cause is InterruptedException) Thread.currentThread().interrupt()
+            throw IOException("Could not stop the pending Linux TGWSS relay", failure)
         }
     }
 
