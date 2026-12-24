@@ -41,6 +41,8 @@ class DesktopProxyConnection internal constructor(
         val policyProofGeneration: Long = 0,
         /** Failed attempt that has released every resource; its name is for logs, not controls. */
         val diagnosticEngineId: String? = null,
+        /** Targets reserved during startup or still owned for cleanup, including failed targets. */
+        val reservedEngineIds: List<String> = emptyList(),
     )
 
     sealed interface StartOutcome {

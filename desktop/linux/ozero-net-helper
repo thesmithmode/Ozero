@@ -9377,21 +9377,32 @@ def mark_monitored_lease_failed(lease_id, uid):
             write_state(state)
 
 
+def report_monitored_lease_exit(lease_id, uid, exit_code, on_exit):
+    try:
+        mark_monitored_lease_failed(lease_id, uid)
+    except Exception:
+        # An unreadable journal is not evidence that a tunnel is still alive.
+        # Never clean up the guard here, and always report the process loss.
+        with contextlib.suppress(Exception), HELPER_DIAGNOSTIC_OUTPUT_LOCK:
+            sys.stderr.write("Ozero network helper could not record failed lease; protection retained\n")
+            sys.stderr.flush()
+    finally:
+        on_exit(exit_code)
+
+
 def monitor_managed_process(lease_id, uid, process, mode, interface_name=None):
     def monitor(on_exit, stop_requested):
         next_health_check = time.monotonic() + HEV_HEALTH_CHECK_INTERVAL_SECONDS
         while not stop_requested.is_set():
             exit_code = process.poll()
             if exit_code is not None:
-                mark_monitored_lease_failed(lease_id, uid)
-                on_exit(exit_code)
+                report_monitored_lease_exit(lease_id, uid, exit_code, on_exit)
                 return
             if mode == "hev" and time.monotonic() >= next_health_check:
                 if not active_interface(interface_name):
                     # Losing a TUN device must never remove the unreachable route
                     # guard. The UI sees failure and explicit Stop owns cleanup.
-                    mark_monitored_lease_failed(lease_id, uid)
-                    on_exit(1)
+                    report_monitored_lease_exit(lease_id, uid, 1, on_exit)
                     return
                 next_health_check = time.monotonic() + HEV_HEALTH_CHECK_INTERVAL_SECONDS
             stop_requested.wait(0.2)

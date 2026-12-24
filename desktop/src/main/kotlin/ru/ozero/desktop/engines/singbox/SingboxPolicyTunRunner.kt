@@ -46,7 +46,8 @@ internal class SingboxPolicyTunRunner(
     private val lock = Any()
     private var deviceLease: AutoCloseable? = null
     private var routeLease: AutoCloseable? = null
-    private var targets: List<PolicyTunTarget> = emptyList()
+
+    @Volatile private var targets: List<PolicyTunTarget> = emptyList()
     private var closed = false
     private var observedSession = 0L
 
@@ -56,6 +57,8 @@ internal class SingboxPolicyTunRunner(
         private set
 
     fun state(): State = currentState
+
+    fun retainedTargetIds(): List<String> = targets.map(PolicyTunTarget::engineId)
 
     private fun hasOwnedResources(): Boolean = deviceLease != null || routeLease != null || targets.isNotEmpty()
 

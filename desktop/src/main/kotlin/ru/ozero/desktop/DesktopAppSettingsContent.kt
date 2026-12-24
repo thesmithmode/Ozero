@@ -254,6 +254,7 @@ private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier) {
 
 @Composable
 private fun DesktopAppState.AppSettingsFptn(modifier: Modifier) {
+    val shared = proxyConnectionSnapshot.sharedPolicyOwns("fptn")
     FptnDesktopSettingsScreen(
         modifier = modifier,
         scrollState = fptnSettingsScrollState,
@@ -265,15 +266,17 @@ private fun DesktopAppState.AppSettingsFptn(modifier: Modifier) {
             onSave = saveFptnSni,
             onReset = resetFptnSni,
         ),
-        state = fptnSnapshot.state,
+        state = if (shared) proxyConnectionSnapshot.state else fptnSnapshot.state,
         operationPending = fptnSnapshot.operationPending,
-        failure = fptnServerPreferenceError ?: fptnSnapshot.errorMessage,
+        failure = fptnServerPreferenceError ?: proxyConnectionSnapshot.errorMessage.takeIf { shared }
+            ?: fptnSnapshot.errorMessage,
         onImport = importFptnToken,
         tokenActions = FptnTokenActions(
             importError = fptnImportError,
             save = { saveFptnTokenText(it) },
             clearError = { fptnImportError = null },
             connectionError = fptnConnectionError,
+            sharedPolicy = shared,
         ),
         onSelectServer = selectFptnServer,
         onConnect = connectFptn,
@@ -287,20 +290,26 @@ private fun DesktopAppState.AppSettingsFptn(modifier: Modifier) {
 @Composable
 private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
     val policyByeDpiSession = DesktopEngineSessionVerifier.isPolicyByeDpiEngine(proxyConnectionSnapshot.engineId)
+    val shared = !policyByeDpiSession &&
+        (
+            proxyConnectionSnapshot.sharedPolicyOwns("byedpi") ||
+                proxyConnectionSnapshot.sharedPolicyOwns("byedpi-singbox")
+            )
     val byeDpiScreenState =
-        if (policyByeDpiSession) proxyConnectionSnapshot.state else byeDpiState
+        if (policyByeDpiSession || shared) proxyConnectionSnapshot.state else byeDpiState
     ByeDpiDesktopSettingsScreen(
         modifier = modifier,
         available = byeDpiCapabilities.availableForFullTunnel,
         unavailableReason = byeDpiCapabilities.reason,
         state = byeDpiScreenState,
         failure =
-        if (policyByeDpiSession) proxyConnectionSnapshot.errorMessage else byeDpiFailure,
+        if (policyByeDpiSession || shared) proxyConnectionSnapshot.errorMessage else byeDpiFailure,
         operationPending = byeDpiOperationPending || proxyConnectionSnapshot.operationPending,
         settings = byeDpiSettings,
         settingsError = byeDpiSettingsError,
+        sharedPolicy = shared,
         settingsEditable = byeDpiScreenState == DesktopVpnController.State.STOPPED &&
-            proxyConnectionSnapshot.liveEngineIds.none(DesktopEngineSessionVerifier::isPolicyByeDpiEngine) &&
+            !shared &&
             !byeDpiOperationPending &&
             !proxyConnectionSnapshot.operationPending,
         onSaveSettings = { candidate ->
@@ -323,6 +332,7 @@ private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
 
 @Composable
 private fun DesktopAppState.AppSettingsWarp(modifier: Modifier) {
+    val shared = proxyConnectionSnapshot.sharedPolicyOwns("warp")
     WarpProfileSettingsScreen(
         onBack = navigationState::back,
         runtimeSupport = warpRuntimeSupport,
@@ -331,7 +341,14 @@ private fun DesktopAppState.AppSettingsWarp(modifier: Modifier) {
         profiles = warpProfiles,
         selectedProfileId = selectedWarpProfileId,
         importError = warpProfileError,
-        connectionSnapshot = warpConnectionSnapshot,
+        connectionSnapshot = if (shared) {
+            warpConnectionSnapshot.copy(
+                errorMessage =
+                proxyConnectionSnapshot.errorMessage ?: warpConnectionSnapshot.errorMessage
+            )
+        } else {
+            warpConnectionSnapshot
+        },
         registrationInProgress = warpRegistrationInProgress,
         registrationProgress = warpRegistrationProgress,
         registrationCurrent = warpRegistrationCurrent,
@@ -359,7 +376,13 @@ private fun DesktopAppState.AppSettingsWarp(modifier: Modifier) {
             onDisconnect = {
                 cancelHomeSwitch()
                 cancelDesktopIpMetadataLookup()
-                if (policyRuntime.disconnectIfOwnedBy("warp") == null) warpConnection.disconnect()
+                if (policyRuntime.disconnectIfOwnedBy("warp") == null) {
+                    if (policyRuntime.snapshot().sharedPolicyOwns("warp")) {
+                        warpProfileError = SHARED_POLICY_ENGINE_MESSAGE
+                    } else {
+                        warpConnection.disconnect()
+                    }
+                }
             },
             onCreateCopy = createWarpProfileCopy,
             onSelect = saveWarpProfileSelection,
@@ -367,6 +390,7 @@ private fun DesktopAppState.AppSettingsWarp(modifier: Modifier) {
             onEdit = editWarpProfile,
             onDelete = deleteWarpProfile,
             onRetryRuntime = if (ui.warpRuntimeSupport == null) ({ warpProbeGeneration++ }) else null,
+            sharedPolicy = shared,
         ),
     )
 }

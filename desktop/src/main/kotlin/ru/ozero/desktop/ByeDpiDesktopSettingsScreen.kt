@@ -31,6 +31,7 @@ internal fun ByeDpiDesktopSettingsScreen(
     onSaveSettings: (DesktopByeDpiSettings) -> Unit,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
+    sharedPolicy: Boolean = false,
 ) {
     Column(
         modifier = modifier
@@ -65,7 +66,9 @@ internal fun ByeDpiDesktopSettingsScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (state == DesktopVpnController.State.STOPPED) {
+        if (sharedPolicy) {
+            InfoCard(SHARED_POLICY_ENGINE_MESSAGE)
+        } else if (state == DesktopVpnController.State.STOPPED) {
             Button(
                 onClick = onConnect,
                 enabled = available && !operationPending,

@@ -417,10 +417,18 @@ internal class MainEngineSettingsActionsTest : MainDesktopActionFixture() {
             assertFalse(gfVpnSharedPolicyOwned)
             assertEquals(State.STOPPED, gfVpnConnectionState)
             assertTrue(routingEditor.setFinal(RoutingGroupAction.engine(GFVPN_ENGINE_ID)))
-            proxyConnectionSnapshot = idle.copy(state = State.STARTING, operationPending = true)
+            proxyConnectionSnapshot = idle.copy(
+                state = State.STARTING, operationPending = true, reservedEngineIds = listOf("singbox", GFVPN_ENGINE_ID),
+            )
             assertTrue(gfVpnSharedPolicyOwned)
             assertTrue(gfVpnOperationPending)
             assertEquals(State.STARTING, gfVpnConnectionState)
+            assertTrue(routingEditor.setFinal(RoutingGroupAction.Auto))
+            proxyConnectionSnapshot = idle.copy(
+                state = State.FAILED, reservedEngineIds = listOf("singbox", GFVPN_ENGINE_ID),
+            )
+            assertTrue(gfVpnSharedPolicyOwned)
+            assertEquals(State.FAILED, gfVpnConnectionState)
             proxyConnectionSnapshot = idle
             assertFalse(gfVpnSharedPolicyOwned)
         }

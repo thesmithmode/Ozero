@@ -47,10 +47,11 @@ class DesktopPolicyRuntimeUnexpectedExitTest {
             },
         )
         val target = DesktopPolicyRuntimeTestTarget("masque", 24001, events)
+        val secondary = DesktopPolicyRuntimeTestTarget("gfvpn", 24002, events)
         runtime.use {
             assertEquals(
                 DesktopProxyConnection.StartOutcome.Started,
-                it.startTargets(listOf(target), false).get(5, TimeUnit.SECONDS),
+                it.startTargets(listOf(target, secondary), false).get(5, TimeUnit.SECONDS),
             )
             val session = checkNotNull(it.currentPolicySession)
             assertTrue(it.markVerified(session))
@@ -63,15 +64,22 @@ class DesktopPolicyRuntimeUnexpectedExitTest {
                 failed.errorMessage,
             )
             assertTrue(failed.liveEngineIds.isEmpty())
+            assertEquals(listOf("masque", "gfvpn"), failed.reservedEngineIds)
             assertFalse(it.markVerified(session))
             assertFalse(events.contains("routes:close"))
             assertEquals(0, target.closeCount.get())
+            assertEquals(0, secondary.closeCount.get())
 
             assertTrue(it.disconnectSession(session).get(5, TimeUnit.SECONDS))
             assertEquals(DesktopVpnController.State.STOPPED, it.snapshot().state)
             assertNull(it.currentPolicySession)
             assertEquals(1, target.closeCount.get())
-            assertEquals(listOf("process:stop", "routes:close", "device:close", "target:masque"), events)
+            assertEquals(1, secondary.closeCount.get())
+            assertTrue(it.snapshot().reservedEngineIds.isEmpty())
+            assertEquals(
+                listOf("process:stop", "routes:close", "device:close", "target:gfvpn", "target:masque"),
+                events,
+            )
         }
     }
 }

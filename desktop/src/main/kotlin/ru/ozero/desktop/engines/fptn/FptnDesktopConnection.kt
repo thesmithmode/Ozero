@@ -608,7 +608,10 @@ class FptnDesktopConnection private constructor(
                         interfaceExists = runCatching(tunInterfaceExists).getOrDefault(true),
                     )
                 ) {
-                    scheduleUnexpectedExitCleanup(active, FPTN_TUN_LOST)
+                    scheduleUnexpectedExitCleanup(
+                        active,
+                        if (active.egressTarget == null) FPTN_TUN_LOST else FPTN_EGRESS_TUN_LOST,
+                    )
                 }
             },
             TUN_MONITOR_INITIAL_DELAY_MS,
@@ -620,11 +623,24 @@ class FptnDesktopConnection private constructor(
     private fun scheduleUnexpectedExitCleanup(active: FptnRunnerSession, reason: String) {
         runCatching {
             executor.execute {
+                var retainedEgress = false
                 val shouldClean = synchronized(lock) {
                     if (runner !== active ||
                         !state.isActive() ||
                         operation != null
                     ) {
+                        false
+                    } else if (active.egressTarget != null) {
+                        // The policy owns the route/device dependency. An independent
+                        // FPTN cleanup would compete with policy Stop or tear down
+                        // its parent before protection has been released.
+                        retainedEgress = true
+                        tunMonitor?.cancel(false)
+                        tunMonitor = null
+                        state = DesktopVpnController.State.FAILED
+                        errorMessage = reason
+                        diagnosticFailure = IllegalStateException(reason)
+                        publishSnapshot()
                         false
                     } else {
                         operation = Operation.DISCONNECT
@@ -632,6 +648,11 @@ class FptnDesktopConnection private constructor(
                         publishSnapshot()
                         true
                     }
+                }
+                // On interface loss the child may still be alive. Notify the policy
+                // owner without the FPTN lock before any explicit cleanup request.
+                if (retainedEgress) {
+                    active.egressTarget?.exit?.completeExceptionally(IllegalStateException(reason))
                 }
                 if (!shouldClean) return@execute
 
@@ -695,6 +716,8 @@ private val SNI_PATTERN = Regex(
 
 private const val CONNECTION_EXITED =
     "Сеанс FPTN завершился неожиданно. Нажмите «Отключить», чтобы очистить маршруты."
+private const val FPTN_EGRESS_TUN_LOST =
+    "Исчез интерфейс TUN FPTN. Защищённые маршруты сохраняются до отключения."
 private const val FPTN_TUN_LOST = "Исчез интерфейс TUN FPTN. Маршруты и защищённая аренда маршрутов очищены."
 private const val MAX_SNI_LENGTH = 253
 private const val DEFAULT_MTU = 1420

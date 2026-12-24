@@ -59,6 +59,7 @@ import ru.ozero.app.ui.settings.engines.WarpEmptyCard
 import ru.ozero.app.ui.settings.engines.WarpHeader
 import ru.ozero.desktop.LocalDesktopSessionStatus
 import ru.ozero.desktop.OzeroDesktopPalette
+import ru.ozero.desktop.SHARED_POLICY_ENGINE_MESSAGE
 import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
@@ -102,6 +103,7 @@ internal data class WarpProfileActions(
     val onEdit: (WarpEditDraft) -> Boolean,
     val onDelete: (String) -> Unit,
     val onRetryRuntime: (() -> Unit)? = null,
+    val sharedPolicy: Boolean = false,
 )
 
 private class WarpProfileDialogs {
@@ -131,11 +133,12 @@ internal fun WarpProfileSettingsScreen(
     actions: WarpProfileActions,
     onBack: () -> Unit = {},
 ) {
+    val sharedPolicy = actions.sharedPolicy
     val selectedSlot = resolveDesktopWarpProfile(profiles, selectedProfileId)
     val inactiveStates = setOf(DesktopWarpConnection.State.STOPPED, DesktopWarpConnection.State.FAILED)
     val inactive = connectionSnapshot.state in inactiveStates
     val noSession = inactive && !connectionSnapshot.sessionPresent && !connectionSnapshot.operationPending
-    val canManageProfiles = !registrationInProgress && noSession
+    val canManageProfiles = !sharedPolicy && !registrationInProgress && noSession
     val canConnect = runtimeSupport.canConnect && selectedSlot != null && canManageProfiles
     val canDisconnect = !connectionSnapshot.operationPending && !noSession
     val infoLinkEnvironment = LocalWarpInfoLinkEnvironment.current
@@ -185,7 +188,9 @@ internal fun WarpProfileSettingsScreen(
             if (showControls || !runtimeSupport.canConnect) {
                 WarpRuntimeCard(runtimeSupport, connectionSnapshot, actions.onRetryRuntime)
             }
-            if (showControls) {
+            if (sharedPolicy) {
+                Text(SHARED_POLICY_ENGINE_MESSAGE, style = MaterialTheme.typography.bodyMedium)
+            } else if (showControls) {
                 WarpConnectionButtons(connectionSnapshot, canConnect, canDisconnect, actions)
             }
 

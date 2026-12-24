@@ -27,6 +27,7 @@ import ru.ozero.desktop.settings.DesktopFptnSniSettings
 import ru.ozero.desktop.settings.DesktopMasqueSettings
 import ru.ozero.desktop.settings.FptnDesktopServerSelection
 import ru.ozero.desktop.settings.canSelectFptnServer
+import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.routing.RoutingConfigInspector
@@ -148,6 +149,8 @@ internal val DesktopAppState.disconnectFptn: () -> Unit get() = {
     val disconnect = policyRuntime.disconnectIfOwnedBy("fptn")
     if (disconnect != null) {
         refreshFptnAfterDisconnect(disconnect)
+    } else if (policyRuntime.snapshot().sharedPolicyOwns("fptn")) {
+        fptnConnectionError = SHARED_POLICY_ENGINE_MESSAGE
     } else {
         fptnConnection.disconnect()
         fptnSnapshot = fptnConnection.snapshot()
@@ -177,7 +180,8 @@ internal fun DesktopAppState.disconnectPolicyForTakeover(session: PolicySession,
 
 internal val DesktopAppState.disconnectByeDpi: () -> Unit get() = {
     cancelDesktopIpMetadataLookup()
-    val owner = policyRuntime.snapshot().engineId
+    val policy = policyRuntime.snapshot()
+    val owner = policy.engineId
     val disconnect = owner?.takeIf(DesktopEngineSessionVerifier::isPolicyByeDpiEngine)
         ?.let(policyRuntime::disconnectIfOwnedBy)
     if (disconnect != null) {
@@ -194,6 +198,8 @@ internal val DesktopAppState.disconnectByeDpi: () -> Unit get() = {
                 }
             }
         }
+    } else if (policy.sharedPolicyOwns("byedpi") || policy.sharedPolicyOwns("byedpi-singbox")) {
+        byeDpiFailure = SHARED_POLICY_ENGINE_MESSAGE
     } else if (!byeDpiOperationPending) {
         byeDpiOperationPending = true
         coroutineScope.launch {
@@ -428,15 +434,20 @@ internal val DesktopAppState.setGfVpnAutoEnabled: (Boolean) -> Unit get() = { en
 
 internal val DesktopAppState.gfVpnSessionActive get() = proxyConnectionSnapshot.engineId == GFVPN_ENGINE_ID
 
-/** A secondary egress belongs to the primary policy session, not to its settings-screen stop button. */
+internal const val SHARED_POLICY_ENGINE_MESSAGE =
+    "Движок используется текущим VPN-подключением. Управляйте им с главного экрана."
+
+/** A secondary egress belongs to the primary policy session, even during failed cleanup. */
+internal fun DesktopProxyConnection.Snapshot.sharedPolicyOwns(id: String): Boolean {
+    val owner = engineId ?: return false
+    if (owner == id) return false
+    return id in reservedEngineIds ||
+        id in liveEngineIds ||
+        (id == "warp" && owner == "tgwss")
+}
+
 internal val DesktopAppState.gfVpnSharedPolicyOwned: Boolean
-    get() {
-        val snapshot = proxyConnectionSnapshot
-        val owner = snapshot.engineId ?: return false
-        if (owner == GFVPN_ENGINE_ID) return false
-        return GFVPN_ENGINE_ID in snapshot.liveEngineIds ||
-            (snapshot.operationPending && GFVPN_ENGINE_ID in requiredPolicyEngineIds(owner))
-    }
+    get() = proxyConnectionSnapshot.sharedPolicyOwns(GFVPN_ENGINE_ID)
 
 internal val DesktopAppState.gfVpnConnectionState get() = if (gfVpnSessionActive || gfVpnSharedPolicyOwned) {
     when {

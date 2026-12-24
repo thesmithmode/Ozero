@@ -36,6 +36,7 @@ import ru.ozero.app.ui.settings.engines.FptnCard
 import ru.ozero.app.ui.settings.engines.FptnCardHeader
 import ru.ozero.app.ui.settings.engines.FptnTokenCard
 import ru.ozero.app.ui.settings.engines.FptnTokenLabels
+import ru.ozero.desktop.SHARED_POLICY_ENGINE_MESSAGE
 import ru.ozero.desktop.engines.fptn.FptnDesktopServer
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
@@ -53,6 +54,7 @@ class FptnTokenActions(
     val save: (String) -> Boolean = { false },
     val clearError: () -> Unit = {},
     val connectionError: String? = null,
+    val sharedPolicy: Boolean = false,
 )
 
 @Composable
@@ -72,13 +74,14 @@ fun FptnDesktopSettingsScreen(
     scrollState: ScrollState = rememberScrollState(),
     tokenActions: FptnTokenActions = FptnTokenActions(),
 ) {
+    val sharedPolicy = tokenActions.sharedPolicy
     val active = state in setOf(
         DesktopVpnController.State.ACTIVE_UNVERIFIED,
         DesktopVpnController.State.VERIFIED,
     )
     val connected = state == DesktopVpnController.State.VERIFIED
     var tokenDraft by remember(servers) { mutableStateOf("") }
-    val canSelectServer = canSelectFptnServer(state, operationPending)
+    val canSelectServer = !sharedPolicy && canSelectFptnServer(state, operationPending)
     val canConnect = servers.isNotEmpty() &&
         selectedServer != null &&
         state == DesktopVpnController.State.STOPPED &&
@@ -117,7 +120,7 @@ fun FptnDesktopSettingsScreen(
             FptnSniEditor(
                 state = sniEditorState,
                 actions = sniEditorActions,
-                enabled = state == DesktopVpnController.State.STOPPED && !operationPending,
+                enabled = canSelectServer,
             )
         }
         if (servers.isNotEmpty()) {
@@ -130,23 +133,27 @@ fun FptnDesktopSettingsScreen(
         }
         tokenActions.connectionError?.takeUnless { it == failure }?.let { StatusCard(it) }
         failure?.let { StatusCard(it) }
-        Button(
-            onClick = if (active || state == DesktopVpnController.State.FAILED) onDisconnect else onConnect,
-            modifier = Modifier.fillMaxWidth(),
-            enabled = if (active || state == DesktopVpnController.State.FAILED) {
-                !operationPending
-            } else {
-                canConnect
-            },
-        ) {
-            Text(
-                when {
-                    operationPending -> "Подождите…"
-                    state == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "Проверка подключения…"
-                    connected || state == DesktopVpnController.State.FAILED -> "Отключить FPTN"
-                    else -> "Подключить FPTN"
+        if (sharedPolicy) {
+            StatusCard(SHARED_POLICY_ENGINE_MESSAGE)
+        } else {
+            Button(
+                onClick = if (active || state == DesktopVpnController.State.FAILED) onDisconnect else onConnect,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = if (active || state == DesktopVpnController.State.FAILED) {
+                    !operationPending
+                } else {
+                    canConnect
                 },
-            )
+            ) {
+                Text(
+                    when {
+                        operationPending -> "Подождите…"
+                        state == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "Проверка подключения…"
+                        connected || state == DesktopVpnController.State.FAILED -> "Отключить FPTN"
+                        else -> "Подключить FPTN"
+                    },
+                )
+            }
         }
         Text(FPTN_DESKTOP_TUN_NOTE, style = MaterialTheme.typography.bodySmall)
         Text(

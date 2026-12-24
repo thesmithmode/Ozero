@@ -45,12 +45,15 @@ class DesktopPolicyRuntimeRetainedTargetsTest {
             assertEquals(2, startupFailure.suppressed.size)
             assertEquals(DesktopVpnController.State.FAILED, it.snapshot().state)
 
+            assertEquals(listOf("masque", "opera"), it.snapshot().reservedEngineIds)
+
             val replacement = DesktopPolicyRuntimeTestTarget("warp", 24003, events)
             fun startReplacement() = it.startTargets(listOf(replacement), false).get(5, TimeUnit.SECONDS)
             assertEquals(DesktopProxyConnection.StartOutcome.Rejected, startReplacement())
             assertFalse(it.stopAndClose())
             assertEquals(listOf("opera", "masque", "opera", "masque"), events)
             assertEquals(DesktopVpnController.State.FAILED, it.snapshot().state)
+            assertEquals(listOf("opera"), it.snapshot().reservedEngineIds)
             assertEquals(DesktopProxyConnection.StartOutcome.Rejected, startReplacement())
 
             assertTrue(it.disconnect().get(5, TimeUnit.SECONDS))
@@ -59,6 +62,7 @@ class DesktopPolicyRuntimeRetainedTargetsTest {
             assertEquals(3, second.attempts)
             assertNull(it.snapshot().errorMessage)
             assertEquals(DesktopVpnController.State.STOPPED, it.snapshot().state)
+            assertTrue(it.snapshot().reservedEngineIds.isEmpty())
             assertEquals(DesktopProxyConnection.StartOutcome.Started, startReplacement())
             assertTrue(it.disconnect().get(5, TimeUnit.SECONDS))
             assertEquals(1, replacement.closeCount.get())

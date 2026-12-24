@@ -41,7 +41,8 @@ internal class DesktopPolicyRuntime(
         Thread(task, "ozero-desktop-policy-runtime").apply { isDaemon = true }
     }
     private var runner: SingboxPolicyTunRunner? = null
-    private var pendingTargets: List<AutoCloseable> = emptyList()
+    private var pendingTargets: List<PolicyTargetCleanup> = emptyList()
+    private var startingTargetIds: List<String> = emptyList()
     private var engineId: String? = null
     private var liveEngineIds: List<String> = emptyList()
     private var activeProxyEndpoint: SocksEndpoint? = null
@@ -113,6 +114,10 @@ internal class DesktopPolicyRuntime(
                 vpnState.isActive()
             },
             policyProofGeneration = proofGeneration,
+            reservedEngineIds = (
+                startingTargetIds + runner?.retainedTargetIds().orEmpty() +
+                    pendingTargets.map(PolicyTargetCleanup::engineId)
+                ).distinct(),
         )
     }
 
@@ -280,24 +285,18 @@ internal class DesktopPolicyRuntime(
                 outcome.complete(DesktopProxyConnection.StartOutcome.Rejected)
                 return outcome
             }
-            operationPending = true
-            operations.track(outcome)
-            startupCommitted = false
-            disconnecting = false
-            engineId = activeEngineId ?: targets.firstOrNull()?.engineId ?: targetFactories.first().engineId
-            liveEngineIds = emptyList()
-            activeProxyEndpoint = null
-            verified = false
-            errorMessage = null
-            diagnostics.clear()
-            cancelStartRequested = false
+            reserveStartup(
+                activeEngineId ?: targets.firstOrNull()?.engineId ?: targetFactories.first().engineId,
+                targets.map(PolicyTunTarget::engineId) + targetFactories.map(PolicyTunTargetFactory::engineId),
+                outcome,
+            )
         }
         executor.execute {
             val currentThread = Thread.currentThread()
             startupThread = currentThread
             var activeRunner: SingboxPolicyTunRunner? = null
             val liveTargets = targets.toMutableList()
-            val startupResources = targets.toMutableList<AutoCloseable>()
+            val startupResources = targets.map { PolicyTargetCleanup(it.engineId, it) }.toMutableList()
             var targetOwnershipTransferred = false
             val startupOutcome = try {
                 preparePolicyTargets(targetFactories, liveTargets, startupResources, engineId) { cancelStartRequested }
@@ -320,7 +319,7 @@ internal class DesktopPolicyRuntime(
                 )
                 targetOwnershipTransferred = true
                 val result = startedRunner.start(config, liveTargets, bypassLan, consentHandover, ipv6Enabled)
-                checkRoutingUnchanged(result, routing)
+                checkRoutingUnchanged(policyStore, result, routing)
                 synchronized(lock) {
                     if (cancelStartRequested) throw kotlinx.coroutines.CancellationException("Connection cancelled")
                     if (result == SingboxPolicyTunRunner.State.Active || startedRunner.hasPendingCleanup()) {
@@ -379,6 +378,7 @@ internal class DesktopPolicyRuntime(
                 synchronized(lock) {
                     operationPending = false
                     startupCommitted = false
+                    startingTargetIds = emptyList()
                     cancelStartRequested = false
                     if (startupThread === currentThread) startupThread = null
                 }
@@ -389,18 +389,25 @@ internal class DesktopPolicyRuntime(
         return outcome.copy()
     }
 
-    private fun checkRoutingUnchanged(result: SingboxPolicyTunRunner.State, routing: RoutingConfig) {
-        if (result == SingboxPolicyTunRunner.State.Active) {
-            check(policyStore.loadConfig() == routing) {
-                "The routing policy changed during connection startup."
-            }
-        }
+    private fun reserveStartup(owner: String, targetIds: List<String>, outcome: CompletableFuture<*>) {
+        operationPending = true
+        operations.track(outcome)
+        startupCommitted = false
+        disconnecting = false
+        engineId = owner
+        startingTargetIds = targetIds
+        liveEngineIds = emptyList()
+        activeProxyEndpoint = null
+        verified = false
+        errorMessage = null
+        diagnostics.clear()
+        cancelStartRequested = false
     }
 
     private fun handleStartupFailure(
         failure: Throwable,
         activeRunner: SingboxPolicyTunRunner?,
-        unownedTargets: List<AutoCloseable>,
+        unownedTargets: List<PolicyTargetCleanup>,
     ): DesktopProxyConnection.StartOutcome {
         val retainedRunner = activeRunner?.takeUnless { runner ->
             releaseRunner(runner) { addSuppressedFailure(failure, it) }
@@ -630,13 +637,25 @@ private class PolicyRuntimeDiagnostics(private val lock: Any) {
     }
 }
 
+private fun checkRoutingUnchanged(
+    policyStore: DesktopRoutingPolicyStore,
+    result: SingboxPolicyTunRunner.State,
+    routing: RoutingConfig,
+) {
+    if (result == SingboxPolicyTunRunner.State.Active) {
+        check(policyStore.loadConfig() == routing) {
+            "The routing policy changed during connection startup."
+        }
+    }
+}
+
 private fun isConfirmedPolicyProof(result: LinuxPolicyProbeResult?, hasReaders: Boolean): Boolean =
     result is LinuxPolicyProbeResult.Verified || result == null && !hasReaders
 
 private fun preparePolicyTargets(
     factories: List<PolicyTunTargetFactory>,
     liveTargets: MutableList<PolicyTunTarget>,
-    startupResources: MutableList<AutoCloseable>,
+    startupResources: MutableList<PolicyTargetCleanup>,
     activeEngineId: String?,
     isCancelled: () -> Boolean,
 ) {
@@ -665,7 +684,7 @@ private fun preparePolicyTargets(
 private fun createTargets(
     targetFactories: List<PolicyTunTargetFactory>,
     liveTargets: MutableList<PolicyTunTarget>,
-    startupResources: MutableList<AutoCloseable>,
+    startupResources: MutableList<PolicyTargetCleanup>,
     isCancelled: () -> Boolean,
 ) {
     targetFactories.forEach { factory ->
@@ -673,10 +692,11 @@ private fun createTargets(
         require(factory.engineId !in liveTargets.map(PolicyTunTarget::engineId)) {
             "A routing engine target was requested more than once."
         }
-        factory.cleanupAfterFailedStart?.let(startupResources::add)
+        val failedStartCleanup = factory.cleanupAfterFailedStart?.let { PolicyTargetCleanup(factory.engineId, it) }
+        failedStartCleanup?.let(startupResources::add)
         val target = factory.create()
-        factory.cleanupAfterFailedStart?.let(startupResources::remove)
-        startupResources += target
+        failedStartCleanup?.let(startupResources::remove)
+        startupResources += PolicyTargetCleanup(target.engineId, target)
         liveTargets += target
         require(target.engineId == factory.engineId) {
             "A routing target factory returned a different engine identifier."
@@ -697,10 +717,13 @@ private fun releaseRunner(runner: SingboxPolicyTunRunner, onFailure: (Throwable)
     return state == SingboxPolicyTunRunner.State.Stopped && !runner.hasPendingCleanup()
 }
 
+private data class PolicyTargetCleanup(val engineId: String, val resource: AutoCloseable) :
+    AutoCloseable by resource
+
 private fun closeUnownedTargets(
-    targets: List<AutoCloseable>,
+    targets: List<PolicyTargetCleanup>,
     onFailure: (Throwable) -> Unit,
-): List<AutoCloseable> = targets.asReversed().filter { target ->
+): List<PolicyTargetCleanup> = targets.asReversed().filter { target ->
     runCatching { target.close() }.onFailure(onFailure).isFailure
 }.asReversed()
 

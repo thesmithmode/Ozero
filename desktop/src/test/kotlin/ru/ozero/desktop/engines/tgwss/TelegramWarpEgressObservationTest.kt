@@ -39,7 +39,10 @@ class TelegramWarpEgressObservationTest {
         )
         try {
             val egress = TelegramWssRuntime.WarpEgress(warp, StandardTestDispatcher(testScheduler))
-            assertEquals(TelegramWssRuntime.LeaseResult.ACTIVE, egress.start(parsed.profile, "test", false, false))
+            assertEquals(
+                TelegramWssRuntime.LeaseResult.ACTIVE,
+                egress.start(parsed.profile, "test", false, false, null),
+            )
             var losses = 0
             var removedLosses = 0
             val observer = egress.watchLoss { losses++ }
