@@ -262,7 +262,13 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
             # kernel change but before the next state write, stop can still undo it.
             state["applied"].append(operation)
             write_state(state)
-            fingerprint = add_route_operation(operation, plan, state.get("dnsBackend"), state["linkIndex"], state["uuid"])
+            try:
+                fingerprint = add_route_operation(operation, plan, state.get("dnsBackend"), state["linkIndex"], state["uuid"])
+            except ResolvedNonExclusiveRoot:
+                if operation["kind"] != "dns":
+                    raise
+                start_guarded_resolved_dns(state, plan["interfaceName"], operation["servers"])
+                fingerprint = None
             if (
                 operation["kind"] == "dns" and state["dnsBackend"] == "nftables"
                 and isinstance(fingerprint, str)
@@ -439,6 +445,8 @@ def rollback_routes(state):
         if operation["kind"] == "bridge_route_table" and state.get("bridgeReturnGuards") is True:
             remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"),
                                    state["uuid"], bridge_state=state)
+        elif operation["kind"] == "dns" and state.get("dnsBackend") == "resolved-guarded":
+            revert_guarded_resolved_dns(state, state["plan"]["interfaceName"])
         elif operation["kind"] == "dns" and "dnsGuardFingerprint" in state:
             remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"),
                                    state["uuid"], dns_fingerprint=state["dnsGuardFingerprint"])

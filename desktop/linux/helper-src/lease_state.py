@@ -171,6 +171,25 @@ def validate_bridge_probe_lookups(value, plan):
     return result
 
 
+def validate_resolved_guard_journal(value, backend, has_dns):
+    present = "dnsResolvedGuard" in value
+    if backend != "resolved-guarded":
+        if present:
+            raise HelperError("The resolver guard journal requires its guarded DNS backend")
+        return None
+    guard = value.get("dnsResolvedGuard")
+    if (not isinstance(guard, dict) or set(guard) not in ({"uid"}, {"uid", "fingerprint"})
+            or type(guard.get("uid")) is not int or not 0 < guard["uid"] < 0xffffffff):
+        raise HelperError("The resolver guard journal is invalid")
+    fingerprint = guard.get("fingerprint")
+    if ("fingerprint" in guard and (not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint))
+            or value.get("phase") == "active" and (not has_dns or fingerprint is None)):
+        raise HelperError("The resolver guard fingerprint is invalid")
+    if not has_dns and value.get("phase") not in ("stopping",):
+        raise HelperError("The resolver guard journal requires a DNS operation")
+    return dict(guard)
+
+
 def validate_route_state(value, lease_id):
     if isinstance(value, dict) and "dnsGuardFingerprint" in value:
         fingerprint = value["dnsGuardFingerprint"]
@@ -204,7 +223,7 @@ def validate_route_state(value, lease_id):
     guard_bridge_returns = value.get("bridgeReturnGuards", False)
     if "bridgeReturnGuards" in value and guard_bridge_returns is not True:
         raise HelperError("The route lease Bridge guard journal is invalid")
-    allowed_fields = set(value) - {"bridgeReturnGuards", "bridgeHostState", "bridgeProbeLookups"}
+    allowed_fields = set(value) - {"bridgeReturnGuards", "bridgeHostState", "bridgeProbeLookups", "dnsResolvedGuard"}
     if allowed_fields not in (old_fields, fields, handoff_fields, backend_fields, backend_fields | {"handoffConnections"}):
         raise HelperError("The route lease state is invalid")
     tunnel_uuid = value.get("tunnelUuid", value.get("hevUuid"))
@@ -243,7 +262,9 @@ def validate_route_state(value, lease_id):
     dns_backend = value.get("dnsBackend")
     has_dns_backend = "dnsBackend" in value
     has_applied_dns = any(op["kind"] == "dns" for op in applied)
-    if dns_backend not in (None, "resolved", "nftables") or (has_applied_dns and has_dns_backend and dns_backend is None):
+    if dns_backend not in (None, "resolved", "nftables", "resolved-guarded") or (
+        has_applied_dns and has_dns_backend and dns_backend is None
+    ):
         raise HelperError("The route lease state is invalid")
     result = {
         "version": STATE_VERSION,
@@ -260,6 +281,9 @@ def validate_route_state(value, lease_id):
     }
     if has_dns_backend or not has_applied_dns:
         result["dnsBackend"] = dns_backend
+    resolved_guard = validate_resolved_guard_journal(value, dns_backend, has_applied_dns)
+    if resolved_guard is not None:
+        result["dnsResolvedGuard"] = resolved_guard
     if "handoffConnections" in value:
         result["handoffConnections"] = validate_handoff_connections(value["handoffConnections"])
     else:
@@ -552,7 +576,9 @@ def validate_warp_state(value, lease_id):
     }
     backend_fields = fields | {"dnsBackend"}
     handoff_fields = fields | {"handoffConnections"}
-    if not isinstance(value, dict) or set(value) not in (fields, handoff_fields, backend_fields, backend_fields | {"handoffConnections"}):
+    if not isinstance(value, dict) or set(value) - {"dnsResolvedGuard"} not in (
+        fields, handoff_fields, backend_fields, backend_fields | {"handoffConnections"}
+    ):
         raise HelperError("The WARP lease state is invalid")
     if (
         type(value["version"]) is not int
@@ -586,7 +612,9 @@ def validate_warp_state(value, lease_id):
     dns_backend = value.get("dnsBackend")
     has_dns_backend = "dnsBackend" in value
     has_applied_dns = value["dnsApplied"]
-    if dns_backend not in (None, "resolved", "nftables") or (has_applied_dns and has_dns_backend and dns_backend is None):
+    if dns_backend not in (None, "resolved", "nftables", "resolved-guarded") or (
+        has_applied_dns and has_dns_backend and dns_backend is None
+    ):
         raise HelperError("The WARP lease state is invalid")
     pid = value["pid"]
     start_ticks = value["startTicks"]
@@ -621,6 +649,11 @@ def validate_warp_state(value, lease_id):
     }
     if has_dns_backend or not has_applied_dns:
         result["dnsBackend"] = dns_backend
+    resolved_guard = validate_resolved_guard_journal(value, dns_backend, has_applied_dns)
+    if resolved_guard is not None:
+        if plan["egressOnly"]:
+            raise HelperError("An egress-only WARP lease cannot own the resolver guard")
+        result["dnsResolvedGuard"] = resolved_guard
     result["handoffConnections"] = validate_handoff_connections(value.get("handoffConnections", []))
     return result
 
@@ -736,6 +769,10 @@ def validate_tgwss_underlay_state(value, lease_id):
 def validate_state(value, lease_id):
     if not isinstance(value, dict):
         raise HelperError("The route lease state is invalid")
+    if value.get("dnsBackend") == "resolved-guarded" and (
+        type(value.get("linkIndex")) is not int or not 0 < value["linkIndex"] <= 2147483647
+    ):
+        raise HelperError("The resolver guard link identity is invalid")
     if value.get("mode") == "routes":
         return validate_route_state(value, lease_id)
     if value.get("mode") == "fptn-tun":

@@ -46,6 +46,55 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
     }
 
     @Test
+    fun `egress TUN activation failure retries the exact pending helper lease`() {
+        assumeLinux()
+        val process = FakeBrokerProcess(startError = "synthetic TUN activation failure", stopFailureCount = 2)
+        val events = mutableListOf<String>()
+        InstalledBroker(process).use {
+            val adapter = adapter(events, endpointResolver = { error("Must not resolve endpoints") })
+            assertThrows(RouteConfigurationException::class.java) {
+                adapter.prepareEgressTarget(termsAccepted = true)
+            }
+            assertTrue(events.isEmpty())
+            val calls = requests(process)
+            assertEquals(listOf("start", "stop", "stop", "stop"), calls.map { it.getString("operation") })
+            assertEquals(1, calls.map { it.getString("leaseId") }.distinct().size)
+        }
+    }
+
+    @Test
+    fun `egress TUN activation cleanup failure remains owned until explicit disconnect`() {
+        assumeLinux()
+        val process = FakeBrokerProcess(startError = "synthetic TUN activation failure", stopFailureCount = 3)
+        val events = mutableListOf<String>()
+        InstalledBroker(process).use {
+            val connection = UrnetworkDesktopConnection(
+                adapter(events, endpointResolver = { error("Must not resolve endpoints") }),
+            )
+            val failure = assertThrows(UrnetworkStartupCleanupException::class.java) {
+                connection.prepareEgressTarget(termsAccepted = true)
+            }
+            assertTrue(failure.cause is RouteConfigurationException)
+            assertTrue(connection.snapshot().cleanupPending)
+            assertEquals(UrnetworkDesktopConnection.State.FAILED, connection.snapshot().state)
+            assertTrue(events.isEmpty())
+            assertThrows(IllegalStateException::class.java) {
+                connection.prepareEgressTarget(termsAccepted = true)
+            }
+            assertEquals(
+                listOf("start", "stop", "stop", "stop"),
+                requests(process).map { it.getString("operation") },
+            )
+            assertTrue(connection.stopAndClose())
+            assertFalse(connection.snapshot().cleanupPending)
+            assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
+            val calls = requests(process)
+            assertEquals(listOf("start", "stop", "stop", "stop", "stop"), calls.map { it.getString("operation") })
+            assertEquals(1, calls.map { it.getString("leaseId") }.distinct().size)
+        }
+    }
+
+    @Test
     fun `egress preparation owns the helper TUN lease until target close`() {
         assumeLinux()
         val process = FakeBrokerProcess()
@@ -317,15 +366,6 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
         bypassRoutes = listOf("198.51.100.9/32"),
     )
 
-    private fun requests(process: FakeBrokerProcess): List<JSONObject> =
-        process.requestBytes.toByteArray().toString(Charsets.UTF_8)
-            .lineSequence()
-            .filter(String::isNotBlank)
-            .map(::JSONObject)
-            .toList()
-
-    private fun assumeLinux() = assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
-
     private class InstalledBroker(process: FakeBrokerProcess) : AutoCloseable {
         private val client = LinuxHelperSessionBrokerClient(
             launchBroker = { process },
@@ -482,3 +522,12 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
         }
     }
 }
+
+private fun requests(process: FakeBrokerProcess): List<JSONObject> =
+    process.requestBytes.toByteArray().toString(Charsets.UTF_8)
+        .lineSequence()
+        .filter(String::isNotBlank)
+        .map(::JSONObject)
+        .toList()
+
+private fun assumeLinux() = assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))

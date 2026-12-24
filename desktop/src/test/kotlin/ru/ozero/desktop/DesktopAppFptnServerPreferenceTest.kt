@@ -6,10 +6,12 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
@@ -20,6 +22,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
@@ -127,6 +130,22 @@ class DesktopAppFptnServerPreferenceTest {
                 openFptnSettings()
                 assertSelectedFptnServer("Fallback server", settingsScrollState)
                 assertEquals(FptnDesktopServerSelection.serverId(fallback), preferencesStore.load().fptnServerId)
+                onNodeWithTag("fptn_server_auto").performSemanticsAction(SemanticsActions.OnClick)
+                settle()
+                onNodeWithTag("fptn_server_auto").assertIsSelected()
+                assertNull(preferencesStore.load().fptnServerId)
+            }
+        }
+        DesktopAppTestFixture(home).use { fixture ->
+            runComposeUiTest {
+                val settingsScrollState = ScrollState(0)
+                mainClock.autoAdvance = false
+                setContent { fixture.Content(fptnSettingsScrollState = settingsScrollState) }
+                settle()
+                openFptnSettings()
+                scrollToEnd(settingsScrollState)
+                onNodeWithTag("fptn_server_auto").assertIsSelected()
+                assertNull(preferencesStore.load().fptnServerId)
             }
         }
     }
@@ -157,8 +176,9 @@ class DesktopAppFptnServerPreferenceTest {
         serverNames.forEach { onNodeWithText(it).assertIsDisplayed() }
         val nameBounds = serverNames.associateWith { onNodeWithText(it).fetchSemanticsNode().boundsInRoot }
         val radioNodes = onAllNodes(isSelectable()).fetchSemanticsNodes()
-        assertEquals(2, radioNodes.size)
+        assertEquals(3, radioNodes.size)
         val selectedRadio = radioNodes.single { it.config[SemanticsProperties.Selected] }
+        assertTrue(onNodeWithTag("fptn_server_auto").fetchSemanticsNode().config[SemanticsProperties.Selected] == false)
         val closestLabel = nameBounds.minBy { (_, bounds) -> abs(selectedRadio.boundsInRoot.top - bounds.top) }.key
         assertEquals(expectedName, closestLabel)
     }

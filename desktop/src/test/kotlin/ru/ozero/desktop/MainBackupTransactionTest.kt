@@ -322,10 +322,7 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
             assertEquals(MasqueTransport.H2, restored.transport)
             assertEquals(masque.exportJson(), restored.profile?.exportJson())
             assertEquals(saved.rawToken, tokens.load()?.rawToken)
-            assertEquals(
-                FptnDesktopServerSelection.serverId(saved.token.servers.single()),
-                DesktopPreferencesStore().load().fptnServerId,
-            )
+            assertNull(DesktopPreferencesStore().load().fptnServerId)
         }
         assertEquals(listOf("save", "confirm", "open", "unlock"), dialogs.operations)
         assertTrue(dialogs.passwords.all { password -> password.all { it == '\u0000' } })

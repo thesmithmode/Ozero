@@ -38,28 +38,52 @@ class OperaDesktopServerCatalog(
     private val workDir: File,
     private val timeoutMs: Long = 45_000L,
     private val processLauncher: (ProcessBuilder) -> Process = ::startParentBoundProcess,
-) {
+) : AutoCloseable {
+    private class OwnedListing(val invocationDir: File) {
+        var process: Process? = null
+        var reader: Thread? = null
+        val descendants = linkedSetOf<ProcessHandle>()
+    }
+
+    private var active: OwnedListing? = null
+
+    internal val hasPendingCleanup: Boolean
+        @Synchronized get() = active != null
+
     suspend fun list(region: OperaDesktopRegion): List<OperaDesktopServer> =
         runInterruptible(Dispatchers.IO) { listBlocking(region) }
 
-    private fun listBlocking(region: OperaDesktopRegion): List<OperaDesktopServer> {
+    @Synchronized
+    internal fun listBlocking(region: OperaDesktopRegion): List<OperaDesktopServer> {
+        retryCleanup()
         require(binary.isFile) { "Opera binary unavailable" }
-        val invocationDir = createInvocationDirectory()
-        val process = try {
-            launch(region, invocationDir)
-        } catch (failure: Exception) {
-            invocationDir.deleteRecursively()
-            throw failure
-        }
-        val rows = mutableListOf<OperaDesktopServer>()
-        val readerFailure = AtomicReference<Throwable?>(null)
-        val reader = startReader(process, rows, readerFailure)
-        try {
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        val owner = OwnedListing(createInvocationDirectory()).also { active = it }
+        val listing = runCatching {
+            val process = launch(region, owner.invocationDir).also { owner.process = it }
+            val rows = mutableListOf<OperaDesktopServer>()
+            val readerFailure = AtomicReference<Throwable?>(null)
+            val reader = startReader(process, rows, readerFailure).also { owner.reader = it }
             awaitListing(process, reader, readerFailure)
-        } finally {
-            cleanup(process, reader, invocationDir)
+            rows.distinctBy { it.selection }.sortedBy { it.host }
         }
-        return rows.distinctBy { it.selection }.sortedBy { it.host }
+        val retirement = runCatching { retryCleanup() }
+        listing.exceptionOrNull()?.let { original ->
+            retirement.exceptionOrNull()?.takeIf { it !== original }?.let(original::addSuppressed)
+            throw original
+        }
+        retirement.getOrThrow()
+        return listing.getOrThrow()
+    }
+
+    @Synchronized
+    override fun close() = retryCleanup()
+
+    private fun retryCleanup() {
+        val owner = active ?: return
+        owner.process?.let { cleanupProcess(owner, it) }
+        check(owner.invocationDir.deleteRecursively()) { "Opera server check directory could not be removed" }
+        active = null
     }
 
     private fun createInvocationDirectory(): File {
@@ -93,7 +117,7 @@ class OperaDesktopServerCatalog(
             readOutput(process, rows)
         } catch (failure: Throwable) {
             readerFailure.set(failure)
-            process.destroyForcibly()
+            runCatching { requestForceStop(process) }
         }
     }, "opera-desktop-server-catalog-reader").apply {
         isDaemon = true
@@ -112,46 +136,49 @@ class OperaDesktopServerCatalog(
         check(process.exitValue() == 0) { "Opera server check failed" }
     }
 
-    private fun cleanup(process: Process, reader: Thread, invocationDir: File) {
-        val descendants = runCatching { process.toHandle().descendants().toList() }.getOrDefault(emptyList())
-        descendants.forEach { runCatching { it.destroyForcibly() } }
-        if (process.isAlive) process.destroyForcibly()
+    private fun cleanupProcess(owner: OwnedListing, process: Process) {
+        if (process.isAlive) {
+            val descendants = processHandle(process)?.descendants()?.use { it.toList() }.orEmpty()
+            owner.descendants.addAll(descendants)
+        }
+        val descendants = owner.descendants.toList()
+        stopProcessTree(process, descendants)
+        val deadline = System.nanoTime() + CLEANUP_TIMEOUT_NANOS
+        awaitProcessTree(process, descendants, deadline)
+        // The output reader owns the stream. Closing Process streams while it is
+        // blocked inside read can block the caller before the cleanup deadline.
+        owner.reader?.let { reader ->
+            reader.interrupt()
+            if (awaitReader(reader, deadline)) {
+                throw OperaCatalogCleanupTimeoutException(runtimeMayStillBeActive = false)
+            }
+        }
         runCatching { process.outputStream.close() }
         runCatching { process.inputStream.close() }
-        reader.interrupt()
-
-        val deadline = System.nanoTime() + CLEANUP_TIMEOUT_NANOS
-        var interrupted = awaitProcessTree(process, descendants, deadline)
-        val readerResult = awaitReader(reader, deadline)
-        val readerTimedOut = readerResult.stillAlive
-        interrupted = interrupted || readerResult.interrupted
-        try {
-            if (!process.isAlive && descendants.none { it.isAlive }) invocationDir.deleteRecursively()
-        } finally {
-            if (interrupted) Thread.currentThread().interrupt()
-        }
-        if (readerTimedOut) throw OperaCatalogCleanupTimeoutException(runtimeMayStillBeActive = false)
     }
 
     private fun awaitProcessTree(
         process: Process,
         descendants: List<ProcessHandle>,
         deadline: Long,
-    ): Boolean {
-        var interrupted = false
-        while (process.isAlive || descendants.any { it.isAlive }) {
-            val remainingNanos = deadline - System.nanoTime()
-            if (remainingNanos <= 0L) {
-                throw OperaCatalogCleanupTimeoutException(runtimeMayStillBeActive = true)
+    ) {
+        var interrupted = Thread.interrupted()
+        try {
+            while (process.isAlive || descendants.any { it.isAlive }) {
+                val remainingNanos = deadline - System.nanoTime()
+                if (remainingNanos <= 0L) {
+                    throw OperaCatalogCleanupTimeoutException(runtimeMayStillBeActive = true)
+                }
+                try {
+                    waitBriefly(process, remainingNanos)
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                    stopProcessTree(process, descendants)
+                }
             }
-            try {
-                waitBriefly(process, remainingNanos)
-            } catch (_: InterruptedException) {
-                interrupted = true
-                stopProcessTree(process, descendants)
-            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
         }
-        return interrupted
     }
 
     @Throws(InterruptedException::class)
@@ -163,27 +190,40 @@ class OperaDesktopServerCatalog(
         }
     }
 
-    private fun awaitReader(reader: Thread, deadline: Long): ReaderWaitResult {
-        var interrupted = false
-        while (reader.isAlive && System.nanoTime() < deadline) {
-            try {
-                val remainingNanos = deadline - System.nanoTime()
-                val remainingMillis = TimeUnit.NANOSECONDS.toMillis(remainingNanos).coerceAtLeast(1L)
-                reader.join(remainingMillis)
-            } catch (_: InterruptedException) {
-                interrupted = true
-                reader.interrupt()
+    private fun awaitReader(reader: Thread, deadline: Long): Boolean {
+        var interrupted = Thread.interrupted()
+        try {
+            while (reader.isAlive && System.nanoTime() < deadline) {
+                try {
+                    val remainingNanos = deadline - System.nanoTime()
+                    val remainingMillis = TimeUnit.NANOSECONDS.toMillis(remainingNanos).coerceAtLeast(1L)
+                    reader.join(remainingMillis)
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                    reader.interrupt()
+                }
             }
+            return reader.isAlive
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
         }
-        return ReaderWaitResult(interrupted = interrupted, stillAlive = reader.isAlive)
     }
 
     private fun stopProcessTree(process: Process, descendants: List<ProcessHandle>) {
-        process.destroyForcibly()
         descendants.forEach { runCatching { it.destroyForcibly() } }
+        if (process.isAlive) requestForceStop(process)
     }
 
-    private data class ReaderWaitResult(val interrupted: Boolean, val stillAlive: Boolean)
+    private fun requestForceStop(process: Process) {
+        val handle = processHandle(process)
+        if (handle == null) process.destroyForcibly() else handle.destroyForcibly()
+    }
+
+    private fun processHandle(process: Process): ProcessHandle? = try {
+        process.toHandle()
+    } catch (_: UnsupportedOperationException) {
+        null
+    }
 
     private fun readOutput(process: Process, rows: MutableList<OperaDesktopServer>) {
         process.inputStream.use { input ->

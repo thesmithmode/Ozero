@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.DropdownMenu
@@ -27,7 +28,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import ru.ozero.desktop.engines.byedpi.DesktopByeDpiProbeDomainList
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyCatalog
+import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyScan
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyResult
 import ru.ozero.desktop.engines.byedpi.desktopByeDpiStrategyRank
 import ru.ozero.desktop.settings.LocalDesktopLanguageTag
@@ -51,17 +54,16 @@ internal fun DesktopByeDpiStrategyScreen(
     onApply: (DesktopByeDpiStrategyResult) -> Unit,
     onShowPrevious: () -> Unit = {},
     saved: DesktopSavedByeDpiPanel = DesktopSavedByeDpiPanel(),
+    loadGroups: () -> List<DesktopByeDpiProbeDomainList> = DesktopByeDpiStrategyCatalog::domainLists,
 ) {
-    var group by remember { mutableStateOf(DesktopByeDpiStrategyCatalog.choices.first()) }
-    var groupPicked by remember { mutableStateOf(false) }
-    LaunchedEffect(state.groupId, groupPicked) {
-        if (!groupPicked) {
-            DesktopByeDpiStrategyCatalog.choices.firstOrNull { it.first == state.groupId }?.let {
-                group = it
-            }
-        }
+    val availableGroups = remember(loadGroups) { runCatching(loadGroups).getOrNull() }
+    var selectedGroups by remember { mutableStateOf(DesktopByeDpiStrategyCatalog.defaultGroups) }
+    var groupsPicked by remember { mutableStateOf(false) }
+    LaunchedEffect(state.groupId, groupsPicked, availableGroups) {
+        historicalSelection(state.groupId, groupsPicked, availableGroups)?.let { selectedGroups = it }
     }
-    var chooseGroup by remember { mutableStateOf(false) }
+    val groupId = availableGroups?.let { DesktopByeDpiStrategyCatalog.selectionId(selectedGroups, it) }.orEmpty()
+    val group = availableGroups?.let { DesktopByeDpiStrategyCatalog.selectedGroup(groupId, it) }
     val busy = state.running || state.cleanupPending
     val editable = canApply && !busy
     val libraryUi = remember { SavedStrategyUiState() }
@@ -82,20 +84,11 @@ internal fun DesktopByeDpiStrategyScreen(
         }
         item("controls") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = { chooseGroup = true },
-                    enabled = !busy,
-                    modifier = Modifier.fillMaxWidth().testTag("desktop-byedpi-strategy-group"),
-                ) { Text(group.second) }
-                DropdownMenu(expanded = chooseGroup, onDismissRequest = { chooseGroup = false }) {
-                    DesktopByeDpiStrategyCatalog.choices.forEach {
-                        DropdownMenuItem(text = { Text(it.second) }, onClick = {
-                            group = it
-                            groupPicked = true
-                            chooseGroup = false
-                        })
-                    }
+                StrategyDomainSelector(selectedGroups, !busy && availableGroups != null) { updated ->
+                    selectedGroups = updated
+                    groupsPicked = true
                 }
+                StrategyDomainSummary(group, availableGroups != null, selectedGroups.isEmpty())
                 if (busy) {
                     OutlinedButton(
                         onClick = onStop, modifier = Modifier.fillMaxWidth().testTag("desktop-byedpi-strategy-stop"),
@@ -104,7 +97,7 @@ internal fun DesktopByeDpiStrategyScreen(
                     }
                 } else {
                     Button(
-                        onClick = { onStart(group.first) }, enabled = canStart,
+                        onClick = { onStart(groupId) }, enabled = canStart && group != null,
                         modifier = Modifier.fillMaxWidth().testTag("desktop-byedpi-strategy-start"),
                     ) { Text(desktopString("strategy_test_start")) }
                 }
@@ -118,7 +111,7 @@ internal fun DesktopByeDpiStrategyScreen(
                 if (!busy && (currentIncomplete || saveFailed)) {
                     TextButton(
                         onClick = {
-                            groupPicked = false
+                            groupsPicked = false
                             onShowPrevious()
                         },
                         modifier = Modifier.fillMaxWidth().testTag("desktop-byedpi-strategy-previous"),
@@ -146,6 +139,62 @@ internal fun DesktopByeDpiStrategyScreen(
                 }
             }
         }
+    }
+}
+
+private fun historicalSelection(
+    groupId: String?,
+    groupsPicked: Boolean,
+    availableGroups: List<DesktopByeDpiProbeDomainList>?,
+): Set<String>? {
+    if (groupsPicked || groupId == null || availableGroups == null) return null
+    return DesktopByeDpiStrategyCatalog.selectedGroup(groupId, availableGroups)?.id?.split("+")?.toSet()
+}
+
+@Composable
+private fun StrategyDomainSummary(
+    group: DesktopByeDpiProbeDomainList?,
+    assetsAvailable: Boolean,
+    emptySelection: Boolean,
+) {
+    if (group != null) {
+        Text(desktopString("domain_list_sites_count", group.domains.size))
+    } else {
+        Text(
+            when {
+                !assetsAvailable -> desktopString("desktop_bye_strategy_assets_missing")
+                emptySelection -> desktopString("strategy_test_no_sites")
+                else -> desktopString("desktop_bye_strategy_site_limit", DesktopByeDpiStrategyScan.MAX_HOSTS)
+            },
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
+}
+
+@Composable
+private fun StrategyDomainSelector(selected: Set<String>, enabled: Boolean, onChange: (Set<String>) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val title = DesktopByeDpiStrategyCatalog.choices.firstOrNull { selected == setOf(it.first) }?.second
+        ?: "${desktopString("domain_lists_title")} (${selected.size})"
+    OutlinedButton(
+        onClick = { expanded = true },
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth().testTag("desktop-byedpi-strategy-group"),
+    ) { Text(title) }
+    DropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
+        DesktopByeDpiStrategyCatalog.choices.forEach { (id, name) ->
+            DropdownMenuItem(
+                text = { Text(name) },
+                leadingIcon = { Checkbox(checked = id in selected, onCheckedChange = null) },
+                onClick = { onChange(if (id in selected) selected - id else selected + id) },
+                modifier = Modifier.testTag("desktop-byedpi-strategy-group-$id"),
+            )
+        }
+        DropdownMenuItem(
+            text = { Text(desktopString("strategy_test_error_close")) },
+            onClick = { expanded = false },
+            modifier = Modifier.testTag("desktop-byedpi-strategy-groups-done"),
+        )
     }
 }
 

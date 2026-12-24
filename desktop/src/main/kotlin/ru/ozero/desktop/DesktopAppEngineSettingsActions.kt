@@ -34,6 +34,7 @@ import ru.ozero.desktop.vpn.routing.RoutingConfigInspector
 
 private fun DesktopAppState.fptnSettingsChangeBlocked(): Boolean =
     desktopBackupRestoring ||
+        proxyConnectionSnapshot.sharedPolicyOwns("fptn") ||
         listOf(fptnSnapshot, fptnConnection.snapshot()).any {
             !canSelectFptnServer(it.state, it.operationPending)
         }
@@ -95,10 +96,16 @@ internal fun DesktopAppState.startFptnTokenImport(read: (File) -> String = ::rea
     if (fptnTokenImportJob?.isActive == true || !fptnTokenChangeAllowed()) return
     val originalToken = fptnToken
     val originalServer = selectedFptnServer
+    val originalServerId = userPreferences.fptnServerId
     fptnImportError = null
     fptnTokenImportJob = coroutineScope.launch(Dispatchers.Main) {
         val result = readDesktopProfileFile(file, read)
-        if (fptnToken !== originalToken || selectedFptnServer != originalServer) return@launch
+        if (fptnToken !== originalToken ||
+            selectedFptnServer != originalServer ||
+            userPreferences.fptnServerId != originalServerId
+        ) {
+            return@launch
+        }
         if (fptnImportError != null || !fptnTokenChangeAllowed()) return@launch
         result.fold(
             onSuccess = { saveFptnTokenText(it) },
@@ -107,21 +114,34 @@ internal fun DesktopAppState.startFptnTokenImport(read: (File) -> String = ::rea
     }
 }
 
-internal val DesktopAppState.selectFptnServer: (FptnDesktopServer) -> Unit get() = { server ->
-    if (fptnToken?.servers?.contains(server) == true) {
-        if (fptnSettingsChangeBlocked()) {
-            fptnServerPreferenceError = "Дождитесь завершения операции и отключите FPTN перед сменой сервера."
-        } else {
-            val updated = userPreferences.copy(fptnServerId = FptnDesktopServerSelection.serverId(server))
-            runCatching { preferencesStore.save(updated) }
-                .onSuccess {
-                    userPreferences = updated
-                    selectedFptnServer = server
-                    fptnServerPreferenceError = null
-                }
-                .onFailure { fptnServerPreferenceError = "Не удалось сохранить сервер FPTN." }
-        }
+internal val DesktopAppState.fptnServerCandidates: List<FptnDesktopServer>
+    get() = if (selectedFptnServer == null) {
+        emptyList()
+    } else {
+        FptnDesktopServerSelection.candidates(userPreferences.fptnServerId, fptnToken?.servers.orEmpty())
     }
+
+internal val DesktopAppState.selectFptnServer: (FptnDesktopServer) -> Unit get() = { server ->
+    if (fptnToken?.servers?.contains(server) == true) saveFptnServerSelection(server)
+}
+
+internal fun DesktopAppState.selectAutomaticFptnServer() {
+    if (!fptnToken?.servers.isNullOrEmpty()) saveFptnServerSelection(null)
+}
+
+private fun DesktopAppState.saveFptnServerSelection(server: FptnDesktopServer?) {
+    if (fptnSettingsChangeBlocked()) {
+        fptnServerPreferenceError = "Дождитесь завершения операции и отключите FPTN перед сменой сервера."
+        return
+    }
+    val updated = userPreferences.copy(fptnServerId = server?.let(FptnDesktopServerSelection::serverId))
+    runCatching { preferencesStore.save(updated) }
+        .onSuccess {
+            userPreferences = updated
+            selectedFptnServer = server ?: fptnToken?.servers?.firstOrNull()
+            fptnServerPreferenceError = null
+        }
+        .onFailure { fptnServerPreferenceError = "Не удалось сохранить сервер FPTN." }
 }
 
 internal val DesktopAppState.updateFptnSni: (String) -> Unit get() = { candidate ->

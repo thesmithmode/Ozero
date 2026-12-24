@@ -38,7 +38,7 @@ internal class DesktopByeDpiStrategyHistoryStore(
             require(root.integer("version") == 1L)
             val group = root.getString("group")
             val timestamp = root.integer("completedAt")
-            val hosts = groups().firstOrNull { it.id == group }?.domains ?: return null
+            val hosts = DesktopByeDpiStrategyCatalog.selectedGroup(group, groups())?.domains ?: return null
             val recordedHosts = root.getJSONArray("hosts")
             if (recordedHosts.length() != hosts.size) return null
             if (hosts.indices.any { recordedHosts.getString(it) != hosts[it] }) return null
@@ -72,7 +72,7 @@ internal class DesktopByeDpiStrategyHistoryStore(
 
     @Synchronized
     fun save(history: DesktopByeDpiStrategyHistory) {
-        val hosts = groups().firstOrNull { it.id == history.groupId }?.domains
+        val hosts = DesktopByeDpiStrategyCatalog.selectedGroup(history.groupId, groups())?.domains
             ?: throw IllegalArgumentException("Unknown ByeDPI domain group")
         validate(history, candidates(), hosts)
         val root = JSONObject().put("version", 1).put("group", history.groupId)

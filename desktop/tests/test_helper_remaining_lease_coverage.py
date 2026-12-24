@@ -1,4 +1,5 @@
 import contextlib
+import copy
 import importlib.machinery
 import importlib.util
 import io
@@ -211,15 +212,19 @@ class HelperWarpLeaseCoverageTest(unittest.TestCase):
         }
 
     def start_with_mocks(self, request, cancel_event=None, wait_ready=True, cleanup_failure=None,
-                         active=True, route_preflight=None):
+                         active=True, route_preflight=None, dns_backend="nftables"):
         listener = mock.Mock()
         process = mock.Mock(pid=42)
+        snapshots = []
+        fingerprint = "a" * 64 if dns_backend == "nftables" else None
         with contextlib.ExitStack() as stack:
             stack.enter_context(mock.patch.object(helper.os.path, "lexists", return_value=False))
             stack.enter_context(mock.patch.object(helper, "lease_files", return_value=[]))
             stack.enter_context(mock.patch.object(helper, "ensure_awg_uapi_directory"))
             stack.enter_context(mock.patch.object(helper, "ensure_no_route_lease"))
-            write = stack.enter_context(mock.patch.object(helper, "write_state"))
+            write = stack.enter_context(mock.patch.object(
+                helper, "write_state", side_effect=lambda state, **_: snapshots.append(copy.deepcopy(state)),
+            ))
             create_tun = stack.enter_context(mock.patch.object(helper, "create_warp_tun", return_value=7))
             stack.enter_context(mock.patch.object(helper.socket, "socket", return_value=listener))
             stack.enter_context(mock.patch.object(helper.socket, "if_nametoindex", return_value=42))
@@ -235,8 +240,14 @@ class HelperWarpLeaseCoverageTest(unittest.TestCase):
                 helper, "validate_route_network_state", side_effect=route_preflight,
             ))
             apply_routes = stack.enter_context(mock.patch.object(helper, "apply_warp_routes"))
-            apply_dns = stack.enter_context(mock.patch.object(helper, "apply_warp_dns"))
-            handshake = stack.enter_context(mock.patch.object(helper, "verify_warp_handshake"))
+            stack.enter_context(mock.patch.object(helper, "warp_dns_backend", return_value=dns_backend))
+            apply_dns = stack.enter_context(mock.patch.object(helper, "apply_warp_dns", return_value=fingerprint))
+            def verify_handshake(*_args):
+                expected = None if request["plan"]["egressOnly"] else fingerprint
+                self.assertEqual(expected, snapshots[-1].get("dnsGuardFingerprint"))
+            handshake = stack.enter_context(mock.patch.object(
+                helper, "verify_warp_handshake", side_effect=verify_handshake,
+            ))
             cleanup = stack.enter_context(mock.patch.object(
                 helper, "cleanup_warp_state", side_effect=cleanup_failure,
             ))
@@ -266,6 +277,14 @@ class HelperWarpLeaseCoverageTest(unittest.TestCase):
                 handshake.assert_called_once_with("ozero0", process, None)
                 cleanup.assert_not_called()
                 listener.close.assert_called_once_with()
+
+    def test_resolved_warp_lease_does_not_record_nft_guard_fingerprint(self):
+        result, failure, calls = self.start_with_mocks(self.request(), dns_backend="resolved")
+        self.assertIsNone(failure)
+        self.assertIsNotNone(result)
+        state = calls[2].call_args.args[0]
+        self.assertEqual("resolved", state["dnsBackend"])
+        self.assertNotIn("dnsGuardFingerprint", state)
 
     def test_start_warp_lease_cancellation_and_failed_preflight_clean_up(self):
         cancelled = threading.Event()

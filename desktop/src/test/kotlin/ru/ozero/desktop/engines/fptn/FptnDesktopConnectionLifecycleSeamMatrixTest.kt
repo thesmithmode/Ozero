@@ -393,6 +393,61 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
         }
     }
 
+    @Test
+    fun `Auto retries a clean endpoint failure then owns only the working server`() {
+        val fixture = FakeRunnerFixture(includeEgressTarget = true)
+        val candidates = List(7) { index -> server.copy(name = "Candidate $index", port = 443 + index) }
+        val working = candidates.last()
+        val visited = mutableListOf<FptnDesktopServer>()
+        val connection = FptnDesktopConnection.forTesting(
+            tunInterfaceExists = { true },
+            runnerStarter = { _, selected, _, _, _ ->
+                visited += selected
+                if (selected != working) throw FptnRetryableEndpointFailure("FPTN server could not be reached")
+                fixture.session
+            },
+        )
+        try {
+            val result = connection.connectEgressAsync(token, candidates, "example.org")
+                .get(3, TimeUnit.SECONDS)
+            assertEquals(FptnDesktopConnection.StartAttemptResult.ACTIVE, result)
+            assertEquals(candidates, visited)
+            assertNotNull(connection.activeEgressTarget())
+            assertTrue(connection.disconnectAndWait())
+            assertEquals(1, fixture.routeCloseCount.get())
+            assertEquals(1, fixture.tunCloseCount.get())
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
+    fun `Auto stops retrying when cancelled during a candidate`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val attempts = AtomicInteger()
+        val connection = FptnDesktopConnection.forTesting(
+            runnerStarter = { _, _, _, _, _ ->
+                attempts.incrementAndGet()
+                entered.countDown()
+                check(release.await(3, TimeUnit.SECONDS))
+                throw FptnRetryableEndpointFailure("FPTN server could not be reached")
+            },
+        )
+        try {
+            val result = connection.connectEgressAsync(token, listOf(server, server.copy(port = 8443)), "example.org")
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            assertTrue(connection.cancelConnect())
+            release.countDown()
+            assertEquals(FptnDesktopConnection.StartAttemptResult.CANCELLED, result.get(3, TimeUnit.SECONDS))
+            assertEquals(1, attempts.get())
+            assertEquals(DesktopVpnController.State.STOPPED, connection.snapshot().state)
+        } finally {
+            release.countDown()
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
     private fun connection(fixture: FakeRunnerFixture) = FptnDesktopConnection.forTesting(
         tunInterfaceExists = { true },
         runnerStarter = { _, _, _, _, _ -> fixture.session },

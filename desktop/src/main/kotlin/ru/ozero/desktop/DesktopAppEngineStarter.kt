@@ -487,13 +487,13 @@ private fun DesktopAppState.startFptnEngine(
     cancellation: DesktopEngineSwitch.Cancellation?,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val token = fptnToken
-    val server = selectedFptnServer
-    return if (token == null || server == null) {
+    val candidates = fptnServerCandidates
+    return if (token == null || candidates.isEmpty()) {
         failedBeforeStart(FPTN_SETUP)
     } else {
         fptnConnection.connectEgressAsync(
             token,
-            server,
+            candidates,
             fptnSni,
         ).thenComposeAsync { result ->
             when (result) {

@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import pwd
+import runpy
 import secrets
 import select
 import socket
@@ -17,6 +18,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
+import uuid
 
 SCRIPT = str(Path(__file__).resolve())
 PYTHON = ("/usr/bin/python3", "-I", "-B")
@@ -314,6 +317,121 @@ def private_resolver(stack, work, uid, gid):
     stage("ACTUAL_PRIVATE_RESOLVER_READY")
 
 
+def production_guard_cycle(helper, servers, resolver_uid, physical_log, protected_log, prefix):
+    # Actual installed helper DNS component, not a simulated backend. The
+    # fixture retains only a DNS component journal; it does not claim the
+    # veth pair was a complete application VPN route lease.
+    owner = str(uuid.uuid4())
+    state = {"uuid": owner, "dnsBackend": "resolved", "linkIndex": socket.if_nametoindex(TUN),
+             "plan": {"interfaceName": TUN, "dnsServers": servers}}
+    helper.write_state(state, create=True)
+    try:
+        try:
+            helper.apply_warp_dns(TUN, servers, "resolved", state["linkIndex"], owner)
+        except helper.ResolvedNonExclusiveRoot:
+            helper.start_guarded_resolved_dns(state, TUN, servers)
+        else:
+            raise RuntimeError("PRODUCTION_GUARD_CONFLICT_BRANCH_NOT_EXERCISED")
+        require(state["dnsBackend"] == "resolved-guarded", "PRODUCTION_GUARD_BACKEND_MISSING")
+        persisted = json.loads(Path(helper.state_path(owner)).read_text())
+        require(persisted["dnsResolvedGuard"] == state["dnsResolvedGuard"]
+                and persisted["dnsResolvedGuard"]["uid"] == resolver_uid
+                and len(persisted["dnsResolvedGuard"]["fingerprint"]) == 64, "PRODUCTION_GUARD_JOURNAL_MISSING")
+        helper.require_retained_dns_guard(state)
+        before_physical = physical_log.read_text()
+        def guarded_query(label):
+            name = label + "-" + secrets.token_hex(4) + ".ozero.test"
+            reply = stub_query(name)
+            require(has_ipv4_answer(reply, ANSWER), "PRODUCTION_GUARDED_DNS_ANSWER_FAILED")
+            require(name in protected_log.read_text(), "PRODUCTION_PROTECTED_DNS_NOT_OBSERVED")
+            require(physical_log.read_text() == before_physical, "PRODUCTION_PHYSICAL_DNS_ESCAPE")
+            return name
+        name = guarded_query(prefix)
+        require("UDP " + servers[0] + " " + name in protected_log.read_text(), "PRODUCTION_DNS_FAMILY_NOT_OBSERVED")
+        if servers[0] == PROTECTED:
+            name = guarded_query("tcp")
+            require("TCP " + PROTECTED + " " + name in protected_log.read_text(), "PRODUCTION_DNS_TCP_NOT_OBSERVED")
+            # Root-owned test-only observer counts the attempted physical DoT
+            # before the actual fingerprinted (counterless) production guard.
+            observer = "ozero_resolver_observer"
+            script = (f"table inet {observer} {{ chain watch {{ type filter hook postrouting priority -1; policy accept;"
+                      f' meta skuid {resolver_uid} meta oifname "{UPLINK}" tcp dport 853 counter; }} }}\n')
+            run("/usr/sbin/nft", "-f", "-", input=script.encode())
+            try:
+                def attempts():
+                    snapshot = json.loads(text("/usr/sbin/nft", "-j", "list", "table", "inet", observer))
+                    counters = [e["counter"]["packets"] for row in snapshot["nftables"] if "rule" in row
+                                for e in row["rule"]["expr"] if "counter" in e]
+                    require(len(counters) == 1, "PRODUCTION_DOT_OBSERVER_INVALID")
+                    return counters[0]
+                run("/usr/bin/resolvectl", "dns", UPLINK, PHYSICAL_LINK + ":853")
+                run("/usr/bin/resolvectl", "dnsovertls", UPLINK, "yes")
+                run("/usr/bin/resolvectl", "reset-server-features")
+                before = attempts()
+                forced = subprocess.Popen(["/usr/bin/resolvectl", "--interface=" + UPLINK, "--type=A", "query",
+                                           "prod-dot-" + secrets.token_hex(4) + ".ozero.test"],
+                                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                          stderr=subprocess.DEVNULL, env=SAFE_ENV)
+                try:
+                    wait_for(lambda: attempts() > before, "PRODUCTION_FOREIGN_DOT_NOT_EXERCISED")
+                finally:
+                    retire(forced)
+                # No physical DoT listener hit, and the protected answer still works.
+                guarded_query("post-dot")
+            finally:
+                run("/usr/sbin/nft", "delete", "table", "inet", observer)
+                run("/usr/bin/resolvectl", "dns", UPLINK, PHYSICAL_LINK)
+                run("/usr/bin/resolvectl", "dnsovertls", UPLINK, "no")
+            # Resolver UID may reply to stub clients on loopback:53, but may
+            # not use another local forwarding process to bypass its tunnel.
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as decoy:
+                decoy.bind(("127.0.0.1", 0))
+                decoy.settimeout(1)
+                code = ("import socket,sys; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);"
+                        "s.sendto(b'probe',('127.0.0.1',int(sys.argv[1])));s.close()")
+                run("/usr/sbin/runuser", "-u", "systemd-resolve", "--", *PYTHON, "-c", code,
+                    str(decoy.getsockname()[1]))
+                try:
+                    decoy.recvfrom(32)
+                except socket.timeout:
+                    pass
+                else:
+                    raise RuntimeError("PRODUCTION_LOCAL_FORWARDER_ESCAPE")
+            stage("PRODUCTION_DOT_AND_LOCAL_FORWARDER_BLOCK_OK")
+        helper.require_retained_dns_guard(state)
+        stage("PRODUCTION_UID_GUARD_IPV4_TCP_UDP_OK" if servers[0] == PROTECTED else "PRODUCTION_UID_GUARD_IPV6_OK")
+    finally:
+        if state.get("dnsBackend") == "resolved-guarded":
+            helper.revert_guarded_resolved_dns(state, TUN)
+            helper.remove_state(owner)
+        else:
+            helper.remove_state(owner)
+    require(not text("/usr/sbin/nft", "list", "tables").strip(), "PRODUCTION_GUARD_NOT_RETIRED")
+
+
+def exercise_production_guard(work, user, physical_log, protected_log, suffix):
+    helper = SimpleNamespace(**runpy.run_path("/usr/libexec/ozero/ozero-net-helper"))
+    # The existing feasibility harness queries the actual private stub directly.
+    # Make the installed helper see that same private stub via resolv.conf.
+    if not helper.systemd_resolved_manages_dns():
+        target = str(Path("/etc/resolv.conf").resolve(strict=True))
+        require(target in ("/etc/resolv.conf", "/run/systemd/resolve/stub-resolv.conf",
+                           "/run/systemd/resolve/resolv.conf"), "PRODUCTION_RESOLVER_CONFIG_TARGET_UNKNOWN")
+        stub = work / "production-resolv.conf"
+        stub.write_text("nameserver 127.0.0.53\n")
+        run("/usr/bin/mount", "--bind", str(stub), target)
+    require(helper.systemd_resolved_manages_dns(), "PRODUCTION_STUB_RESOLVER_NOT_CONFIRMED")
+    require(helper.verified_resolved_service_uid() == user.pw_uid, "PRODUCTION_RESOLVER_IDENTITY_NOT_CONFIRMED")
+    Path(helper.STATE_DIRECTORY).mkdir(mode=0o700, exist_ok=True)
+    production_guard_cycle(helper, [PROTECTED], user.pw_uid, physical_log, protected_log, "prod-v4")
+    production_guard_cycle(helper, [PROTECTED_V6], user.pw_uid, physical_log, protected_log, "prod-v6")
+    after = "production-after-" + suffix + ".ozero.test"
+    stub_query(after)
+    wait_for(lambda: after in physical_log.read_text(), "PRODUCTION_PHYSICAL_DNS_DID_NOT_RESUME")
+    require(not list(Path(helper.STATE_DIRECTORY).glob("*.json")), "PRODUCTION_GUARD_JOURNAL_NOT_RETIRED")
+    stage("PRODUCTION_GUARD_JOURNAL_RESTORE_OK")
+
+
 def lab(host_net, host_mnt):
     require(os.getuid() == 0 and os.environ.get("GITHUB_ACTIONS") == "true", "DISPOSABLE_RUNNER_REQUIRED")
     require(exact_ns("/proc/self/ns/net") != host_net and exact_ns("/proc/self/ns/mnt") != host_mnt,
@@ -430,6 +548,7 @@ def lab(host_net, host_mnt):
         stub_query(after)
         wait_for(lambda: after in physical_log.read_text(), "PHYSICAL_DNS_DID_NOT_RESUME")
         stage("ACTUAL_GUARD_REMOVAL_RESTORE_OK")
+        exercise_production_guard(work, user, physical_log, protected_log, suffix)
 
 
 def main():
@@ -441,7 +560,7 @@ def main():
         require(os.geteuid() == 0 and os.environ.get("GITHUB_ACTIONS") == "true", "DISPOSABLE_RUNNER_REQUIRED")
         command = ["/usr/bin/unshare", "--mount", "--net", "--pid", "--fork", "--kill-child", "--mount-proc",
                    *PYTHON, SCRIPT, "--lab", exact_ns("/proc/self/ns/net"), exact_ns("/proc/self/ns/mnt")]
-        subprocess.run(command, check=True, timeout=110)
+        subprocess.run(command, check=True, timeout=165)
     else:
         raise SystemExit(2)
 

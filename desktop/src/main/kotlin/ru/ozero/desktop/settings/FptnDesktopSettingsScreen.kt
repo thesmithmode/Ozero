@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import ru.ozero.app.ui.settings.engines.FptnAboutCard
 import ru.ozero.app.ui.settings.engines.FptnCard
@@ -55,6 +56,8 @@ class FptnTokenActions(
     val clearError: () -> Unit = {},
     val connectionError: String? = null,
     val sharedPolicy: Boolean = false,
+    val autoSelect: Boolean = false,
+    val selectAuto: (() -> Unit)? = null,
 )
 
 @Composable
@@ -105,8 +108,13 @@ fun FptnDesktopSettingsScreen(
         if (servers.isNotEmpty()) {
             FptnCard("fptn_server_list") {
                 FptnCardHeader(Icons.Filled.LocationOn, "Ваши VPN-серверы")
+                tokenActions.selectAuto?.let { selectAuto ->
+                    FptnAutoServerRow(tokenActions.autoSelect, canSelectServer, selectAuto)
+                }
                 servers.forEach { server ->
-                    FptnServerRow(server, server == selectedServer, canSelectServer) { onSelectServer(server) }
+                    FptnServerRow(server, !tokenActions.autoSelect && server == selectedServer, canSelectServer) {
+                        onSelectServer(server)
+                    }
                 }
             }
         }
@@ -139,6 +147,19 @@ fun FptnDesktopSettingsScreen(
             "Токен хранится локально, чтобы его не приходилось импортировать при каждом запуске.",
             style = MaterialTheme.typography.bodySmall,
         )
+    }
+}
+
+@Composable
+private fun FptnAutoServerRow(selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().testTag("fptn_server_auto")
+            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null, enabled = enabled)
+        Text(desktopString("fptn_server_auto"), modifier = Modifier.padding(start = 8.dp))
     }
 }
 

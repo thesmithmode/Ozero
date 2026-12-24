@@ -109,7 +109,7 @@ private fun DesktopAppState.restoredPreferences(
         selectedServerId = source.selectedServerId.takeIf { selected },
         fptnSniDomain = if (backup.containsFptnTokenSection) source.fptnSniDomain else userPreferences.fptnSniDomain,
         fptnServerId = if (backup.containsFptnTokenSection) {
-            FptnDesktopServerSelection.resolve(source.fptnServerId, token?.servers.orEmpty()).serverId
+            FptnDesktopServerSelection.pinnedId(source.fptnServerId, token?.servers.orEmpty())
         } else {
             userPreferences.fptnServerId
         },

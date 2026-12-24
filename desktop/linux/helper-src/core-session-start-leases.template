@@ -330,7 +330,7 @@ def require_retained_dns_guard(route_state):
     if not servers:
         return
     backend = route_state.get("dnsBackend")
-    if warp_dns_backend() != backend:
+    if warp_dns_backend() != ("resolved" if backend == "resolved-guarded" else backend):
         raise HelperError("The original DNS protection backend changed")
     if backend == "nftables":
         validate_installed_executable(NFT_PATH)
@@ -342,15 +342,30 @@ def require_retained_dns_guard(route_state):
         ):
             raise HelperError("The original DNS redirect rules changed")
         return
-    if backend != "resolved":
+    if backend not in ("resolved", "resolved-guarded"):
         raise HelperError("The original DNS protection is unavailable")
     validate_installed_executable(RESOLVECTL_PATH)
     verify_system_dns(servers)
     interface_name = plan["interfaceName"]
-    validate_resolved_dns_root_exclusive(interface_name)
+    guarded = backend == "resolved-guarded"
+    if guarded:
+        validate_installed_executable(NFT_PATH)
+        validate_resolved_dns_guardable_root(interface_name)
+        if route_state.get("dnsResolvedGuard", {}).get("uid") != verified_resolved_service_uid():
+            raise HelperError("The original protected resolver service identity changed")
+        require_resolved_guard_snapshot(route_state)
+    else:
+        validate_resolved_dns_root_exclusive(interface_name)
+    require_resolved_link_settings(route_state, interface_name, servers, guarded)
+
+
+def require_resolved_link_settings(route_state, interface_name, servers, guarded=False):
     link = str(route_state["linkIndex"])
     prefix = f"Link {link} ({interface_name}):"
-    for command, expected in (("dns", servers), ("domain", ["~."]), ("default-route", ["yes"])):
+    settings = [("dns", servers), ("domain", ["~."]), ("default-route", ["yes"])]
+    if guarded:
+        settings.append(("dnsovertls", ["no"]))
+    for command, expected in settings:
         output = resolved_status([command, link]).stdout.decode("utf-8", "replace").strip()
         if not output.startswith(prefix):
             raise HelperError("The original DNS protection link changed")

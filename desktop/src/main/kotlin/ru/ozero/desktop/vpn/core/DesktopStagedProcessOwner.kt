@@ -3,16 +3,18 @@ package ru.ozero.desktop.vpn.core
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import ru.ozero.desktop.engines.masque.MasqueProfile
 
-/** Retains the precise adapter that could not stop its registration child. */
-internal class MasqueRegistrationCleanupPending(
-    val registrationFailure: Throwable,
+/** Retains the precise staged adapter whose native cleanup did not finish. */
+internal class DesktopStagedCleanupPending(
+    val operationFailure: Throwable,
     val retryCleanup: () -> Unit,
-) : IllegalStateException("MASQUE registration cleanup is incomplete.", registrationFailure)
+) : IllegalStateException("Staged native operation cleanup is incomplete.", operationFailure)
 
-/** One registration at a time, including exact child and workspace retirement. */
-internal class DesktopMasqueRegistrationOwner(private val deleteTree: (Path) -> Unit) {
+/** One staged operation at a time, including exact child and workspace retirement. */
+internal class DesktopStagedProcessOwner(
+    private val operationName: String,
+    private val deleteTree: (Path) -> Unit,
+) {
     private class Flight(val worker: Thread) {
         val completed = CountDownLatch(1)
         var cancellationRequested = false
@@ -26,16 +28,16 @@ internal class DesktopMasqueRegistrationOwner(private val deleteTree: (Path) -> 
     private var closing = false
     private var pending: Pending? = null
 
-    fun register(createWorkspace: () -> Path, operation: (Path) -> MasqueProfile): MasqueProfile {
+    fun <T> run(createWorkspace: () -> Path, operation: (Path) -> T): T {
         val owned = synchronized(flightLock) {
-            check(!closing) { "MASQUE registration is shutting down." }
-            check(flight == null) { "MASQUE registration is already in progress." }
+            check(!closing) { "$operationName is shutting down." }
+            check(flight == null) { "$operationName is already in progress." }
             Flight(Thread.currentThread()).also { flight = it }
         }
         try {
             retryPendingCleanup()
             checkInterrupted()
-            return registerInWorkspace(createWorkspace(), operation)
+            return runInWorkspace(createWorkspace(), operation)
         } finally {
             synchronized(flightLock) {
                 check(flight === owned)
@@ -45,20 +47,20 @@ internal class DesktopMasqueRegistrationOwner(private val deleteTree: (Path) -> 
         }
     }
 
-    private fun registerInWorkspace(workspace: Path, operation: (Path) -> MasqueProfile): MasqueProfile {
+    private fun <T> runInWorkspace(workspace: Path, operation: (Path) -> T): T {
         val result = runCatching {
             checkInterrupted()
             operation(workspace).also { checkInterrupted() }
         }
-        val registrationFailure = result.exceptionOrNull()
-        if (registrationFailure is MasqueRegistrationCleanupPending) {
-            retain(Pending(workspace, registrationFailure.retryCleanup))
-            throw registrationFailure.registrationFailure
+        val operationFailure = result.exceptionOrNull()
+        if (operationFailure is DesktopStagedCleanupPending) {
+            retain(Pending(workspace, operationFailure.retryCleanup))
+            throw operationFailure.operationFailure
         }
         val retirementFailure = runCatching { deleteTree(workspace) }.exceptionOrNull()
         if (retirementFailure != null) {
             retain(Pending(workspace))
-            val original = registrationFailure ?: throw retirementFailure
+            val original = operationFailure ?: throw retirementFailure
             if (original !== retirementFailure) original.addSuppressed(retirementFailure)
         }
         return result.getOrThrow()

@@ -52,6 +52,31 @@ internal class DesktopByeDpiStrategyScanTest {
     }
 
     @Test
+    fun `multiple Android domain lists are ordered deduplicated and include required media`() {
+        val groups = listOf(
+            DesktopByeDpiProbeDomainList("a", "A", listOf("youtube.com", "one.example")),
+            DesktopByeDpiProbeDomainList("b", "B", listOf("one.example", "two.example")),
+        )
+        val id = DesktopByeDpiStrategyCatalog.selectionId(setOf("b", "a"), groups)
+        assertEquals("a+b", id)
+        assertEquals(
+            listOf("youtube.com", "one.example", "two.example", "manifest.googlevideo.com"),
+            DesktopByeDpiStrategyCatalog.selectedGroup(id, groups)?.domains,
+        )
+        listOf("", "b+a", "a+a", "a+unknown").forEach {
+            assertNull(DesktopByeDpiStrategyCatalog.selectedGroup(it, groups))
+        }
+        assertNull(
+            DesktopByeDpiStrategyCatalog.selectedGroup(
+                "a", listOf(DesktopByeDpiProbeDomainList("a", "A", List(65) { "site$it.example" })),
+            ),
+        )
+        val defaults = DesktopByeDpiStrategyCatalog.defaultGroups
+        assertEquals(setOf("general", "youtube_lite", "telegram_lite", "instagram_lite", "googlevideo"), defaults)
+        assertNotNull(DesktopByeDpiStrategyCatalog.selectedGroup(DesktopByeDpiStrategyCatalog.selectionId(defaults)))
+    }
+
+    @Test
     fun `SOCKS handshake uses only exact numeric IPv4 target and rejects failed reply`() {
         val responses = byteArrayOf(5, 0, 5, 0, 0, 1, 127, 0, 0, 1, 0, 0)
         val written = ByteArrayOutputStream()

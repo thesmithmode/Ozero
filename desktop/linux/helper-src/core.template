@@ -39,6 +39,7 @@ AWG_GO_PATH = "/usr/libexec/ozero/amneziawg-go"
 AWG_PATH = "/usr/libexec/ozero/awg"
 AWG_MANIFEST_PATH = "/usr/libexec/ozero/warp-source-manifest.json"
 RESOLVECTL_PATH = "/usr/bin/resolvectl"
+BUSCTL_PATH = "/usr/bin/busctl"
 NFT_PATH = "/usr/sbin/nft"
 NFT_DNS_TABLE = "ozero_dns"
 SYSTEMD_RESOLVED_RUNTIME_FILES = ("/run/systemd/resolve/stub-resolv.conf", "/run/systemd/resolve/resolv.conf")
@@ -245,6 +246,10 @@ class WorkerStartupError(HelperError):
 
 
 class ResolverInspectionError(HelperError):
+    pass
+
+
+class ResolvedNonExclusiveRoot(ResolverInspectionError):
     pass
 
 

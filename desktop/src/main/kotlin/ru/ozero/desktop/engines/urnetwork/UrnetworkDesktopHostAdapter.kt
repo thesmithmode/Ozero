@@ -130,7 +130,10 @@ internal class UrnetworkDesktopHostAdapter(
             }
         } catch (failure: Throwable) {
             val priorCleanup = (failure as? UrnetworkStartupCleanupException)?.pendingCleanup
-            val cleanup = RetryableUrnetworkStartupCleanup(listOfNotNull(tunnel, priorCleanup, tunLease))
+            // The helper may allocate its exact TUN lease before rejecting READY.
+            // Assignment to tunLease has not happened if createUrnetworkTunLease throws.
+            val retainedTunLease = tunLease ?: (failure as? RouteConfigurationException)?.pendingCleanup
+            val cleanup = RetryableUrnetworkStartupCleanup(listOfNotNull(tunnel, priorCleanup, retainedTunLease))
             try {
                 cleanup.close()
             } catch (cleanupFailure: Throwable) {

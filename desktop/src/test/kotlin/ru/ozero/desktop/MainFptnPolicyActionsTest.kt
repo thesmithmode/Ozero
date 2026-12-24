@@ -41,6 +41,27 @@ internal class MainFptnPolicyActionsTest : MainDesktopActionFixture() {
     }
 
     @Test
+    fun `Auto is persisted without pinning the first server and cannot change during startup`() {
+        val first = FptnDesktopServer("First", "first.example", 443, "first-fingerprint", null)
+        val second = FptnDesktopServer("Second", "second.example", 443, "second-fingerprint", null)
+        with(desktop) {
+            fptnToken = FptnDesktopToken(1, "user", "password", listOf(first, second))
+            selectFptnServer(second)
+            assertEquals(listOf(second), fptnServerCandidates)
+            val idle = fptnSnapshot
+            fptnSnapshot = idle.copy(state = State.STARTING, operationPending = true)
+            selectAutomaticFptnServer()
+            assertEquals(listOf(second), fptnServerCandidates)
+            fptnSnapshot = idle
+            selectAutomaticFptnServer()
+            assertEquals(listOf(first, second), fptnServerCandidates)
+            assertNull(preferencesStore.load().fptnServerId)
+            assertEquals(first, selectedFptnServer)
+            assertNull(fptnServerPreferenceError)
+        }
+    }
+
+    @Test
     fun `failed token write preserves the current server and permits a retry`() {
         saveLocalFptnToken()
         with(desktop) {

@@ -337,6 +337,7 @@ internal fun runDesktopApplication(
                     stopPolicy = { policyRuntime.stopAndClose() },
                     stopEngines = listOf(
                         DesktopProxyEngineFactory::stopMasqueRegistrationAndClose,
+                        DesktopProxyEngineFactory::stopOperaCatalogAndClose,
                         uiOverrides.singboxServerProbe::stopAndClose,
                         uiOverrides.byeDpiStrategyScan::stopAndClose,
                         connection::stopAndClose,

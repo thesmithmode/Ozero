@@ -13,6 +13,7 @@ import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyCatalog
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyResult
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.settings.DesktopSavedByeDpiStrategies
+import ru.ozero.desktop.settings.DesktopStrings
 
 private const val BYEDPI_PROBE_BUSY_MESSAGE =
     "Идёт подбор стратегий ByeDPI. Остановите его перед подключением VPN."
@@ -50,7 +51,7 @@ internal suspend fun DesktopAppState.loadByeDpiStrategyHistory(explicit: Boolean
         }
         return
     }
-    val groupName = DesktopByeDpiStrategyCatalog.choices.firstOrNull { it.first == loaded.groupId }?.second ?: return
+    val groupName = DesktopByeDpiStrategyCatalog.selectedGroup(loaded.groupId)?.name ?: return
     byeDpiStrategyState = DesktopByeDpiStrategyState(
         groupName = groupName, groupId = loaded.groupId,
         completedAtMillis = loaded.completedAtMillis, total = loaded.results.size, results = loaded.results,
@@ -65,22 +66,29 @@ internal fun DesktopAppState.startByeDpiStrategyProbe(groupId: String) {
     if (desktopBackupRecoveryRequired || !byeDpiCapabilities.availableForFullTunnel) return
     if (desktopProbeBlocksConnection || cachedSingboxSelectionBlocked(includeLive = true)) return
     if (!System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) return
-    val groupName = DesktopByeDpiStrategyCatalog.choices.firstOrNull { it.first == groupId }?.second ?: return
+    val group = try {
+        DesktopByeDpiStrategyCatalog.selectedGroup(groupId)
+    } catch (_: Exception) {
+        val language = DesktopStrings.resolveTag(userPreferences.languageTag)
+        byeDpiStrategyState = byeDpiStrategyState.copy(
+            error = DesktopStrings.get("desktop_bye_strategy_assets_missing", language),
+        )
+        return
+    } ?: return
     val reservation = engineSwitch.reserveIdleProbe() ?: return
     byeDpiStrategyReservation = reservation
-    byeDpiStrategyState = DesktopByeDpiStrategyState(running = true, groupName = groupName, groupId = groupId)
+    byeDpiStrategyState = DesktopByeDpiStrategyState(running = true, groupName = group.name, groupId = groupId)
     byeDpiStrategyJob = coroutineScope.launch(start = CoroutineStart.LAZY) {
         try {
             runInterruptible(Dispatchers.IO) {
                 val candidates = DesktopByeDpiStrategyCatalog.candidates()
-                val hosts = DesktopByeDpiStrategyCatalog.domainLists().first { it.id == groupId }.domains
                 SwingUtilities.invokeLater {
                     if (byeDpiStrategyReservation === reservation) {
                         byeDpiStrategyState = byeDpiStrategyState.copy(total = candidates.size)
                     }
                 }
                 val measured = mutableListOf<DesktopByeDpiStrategyResult>()
-                byeDpiStrategyScan.run(candidates, hosts, timeoutSeconds = 5) { result ->
+                byeDpiStrategyScan.run(candidates, group.domains, timeoutSeconds = 5) { result ->
                     measured += result
                     SwingUtilities.invokeLater {
                         if (byeDpiStrategyReservation === reservation) {

@@ -9,6 +9,10 @@ import java.util.Comparator
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -197,19 +201,109 @@ class DesktopProxyEngineFactoryMatrixTest {
     }
 
     @Test
-    fun `Opera listing retains workspace when cleanup reports an active runtime`() = withLinuxX64 {
+    fun `Opera failed retirement keeps exact owner and workspace for retry`() = withLinuxX64 {
         val rig = Rig(temp.resolve("opera-list-active"))
         rig.resources[expectedResource(DesktopProxyEngineFactory.OPERA_ID)] = byteArrayOf(1)
         val timeout = OperaCatalogCleanupTimeoutException(runtimeMayStillBeActive = true)
-        rig.listingFailure = timeout
-
-        val actual = assertThrows(OperaCatalogCleanupTimeoutException::class.java) {
-            runBlocking { rig.factory().listOperaServers(OperaDesktopRegion.EU) }
+        var retireAttempts = 0
+        rig.listingFailure = DesktopStagedCleanupPending(timeout) {
+            if (++retireAttempts == 1) throw IOException("child still active")
         }
+        val factory = rig.factory()
 
-        assertSame(timeout, actual)
+        assertSame(
+            timeout,
+            assertThrows(OperaCatalogCleanupTimeoutException::class.java) {
+                runBlocking { factory.listOperaServers(OperaDesktopRegion.EU) }
+            }
+        )
         assertTrue(rig.deletedWorkspaces.isEmpty())
         assertTrue(Files.exists(rig.workspace))
+        assertEquals(1, rig.listingCalls)
+
+        rig.listingFailure = null
+        assertThrows(IOException::class.java) { runBlocking { factory.listOperaServers(OperaDesktopRegion.AS) } }
+        assertEquals(1, rig.listingCalls)
+        assertTrue(Files.exists(rig.workspace))
+        assertTrue(factory.stopOperaCatalogAndClose())
+        assertEquals(2, retireAttempts)
+        assertFalse(Files.exists(rig.workspace))
+        assertEquals(1, rig.listingCalls)
+    }
+
+    @Test
+    fun `region change waits for cancelled native listing retirement`() = withLinuxX64 {
+        val rig = Rig(temp.resolve("opera-region-change"))
+        rig.resources[expectedResource(DesktopProxyEngineFactory.OPERA_ID)] = byteArrayOf(1)
+        val entered = CountDownLatch(1)
+        val finishing = CountDownLatch(1)
+        val allowFinish = CountDownLatch(1)
+        rig.listingAction = {
+            if (it == OperaDesktopRegion.EU) {
+                entered.countDown()
+                try {
+                    CountDownLatch(1).await(15, TimeUnit.SECONDS)
+                    error("listing did not cancel")
+                } catch (failure: InterruptedException) {
+                    finishing.countDown()
+                    check(allowFinish.await(10, TimeUnit.SECONDS))
+                    throw failure
+                }
+            }
+        }
+        val factory = rig.factory()
+        runBlocking {
+            val first = async(Dispatchers.Default) { factory.listOperaServers(OperaDesktopRegion.EU) }
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                first.cancel()
+                assertTrue(finishing.await(5, TimeUnit.SECONDS))
+                val next = async(start = CoroutineStart.UNDISPATCHED) {
+                    factory.listOperaServers(OperaDesktopRegion.AS)
+                }
+                assertEquals(1, rig.listingCalls)
+                assertTrue(Files.exists(rig.workspace))
+                allowFinish.countDown()
+                first.cancelAndJoin()
+                next.await()
+                assertEquals(2, rig.listingCalls)
+                assertEquals(listOf(rig.workspace, rig.workspace), rig.deletedWorkspaces)
+                assertFalse(Files.exists(rig.workspace))
+            } finally {
+                allowFinish.countDown()
+                first.cancelAndJoin()
+            }
+        }
+    }
+
+    @Test
+    fun `Opera catalog shutdown interrupts exact active listing and waits for retirement`() = withLinuxX64 {
+        val rig = Rig(temp.resolve("opera-list-shutdown"))
+        rig.resources[expectedResource(DesktopProxyEngineFactory.OPERA_ID)] = byteArrayOf(1)
+        val entered = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        rig.listingAction = {
+            entered.countDown()
+            CountDownLatch(1).await(15, TimeUnit.SECONDS)
+            error("listing did not cancel")
+        }
+        val factory = rig.factory()
+        val worker = Thread {
+            try {
+                runCatching { runBlocking { factory.listOperaServers(OperaDesktopRegion.EU) } }
+            } finally {
+                finished.countDown()
+            }
+        }.apply { isDaemon = true }
+        worker.start()
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        assertTrue(factory.stopOperaCatalogAndClose())
+        assertTrue(finished.await(5, TimeUnit.SECONDS))
+        assertEquals(1, rig.listingCalls)
+        assertFalse(Files.exists(rig.workspace))
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { factory.listOperaServers(OperaDesktopRegion.AS) }
+        }
     }
 
     @Test
@@ -247,7 +341,7 @@ class DesktopProxyEngineFactoryMatrixTest {
         rig.resources[expectedResource(DesktopProxyEngineFactory.MASQUE_ID)] = byteArrayOf(1)
         val original = IllegalStateException("original registration failure")
         var retireAttempts = 0
-        rig.registrationFailure = MasqueRegistrationCleanupPending(original) {
+        rig.registrationFailure = DesktopStagedCleanupPending(original) {
             if (++retireAttempts == 1) throw IOException("child still active")
         }
         val factory = rig.factory()
@@ -320,18 +414,6 @@ class DesktopProxyEngineFactoryMatrixTest {
         assertEquals(1, rig.registrationCalls)
     }
 
-    private fun expectedResource(engineId: String): String = when (engineId) {
-        DesktopProxyEngineFactory.MASQUE_ID -> "/native/masque/linux-x86_64/usque"
-        DesktopProxyEngineFactory.OPERA_ID -> "/native/opera/linux-x86_64/opera-proxy"
-        else -> error("unexpected test engine: $engineId")
-    }
-
-    private fun expectedDataDirectory(engineId: String): String = when (engineId) {
-        DesktopProxyEngineFactory.MASQUE_ID -> "masque-data"
-        DesktopProxyEngineFactory.OPERA_ID -> "opera-data"
-        else -> error("unexpected test engine: $engineId")
-    }
-
     private fun withLinuxX64(block: () -> Unit) = synchronized(System.getProperties()) {
         val properties = System.getProperties()
         val originalOs = properties.getProperty("os.name")
@@ -357,6 +439,8 @@ class DesktopProxyEngineFactoryMatrixTest {
         var createAdapterFailure: Throwable? = null
         var deleteFailure: Throwable? = null
         var listingFailure: Throwable? = null
+        var listingCalls = 0
+        var listingAction: ((OperaDesktopRegion) -> Unit)? = null
         var registrationFailure: Throwable? = null
         var registrationCalls = 0
         var registrationAction: (() -> Unit)? = null
@@ -407,7 +491,9 @@ class DesktopProxyEngineFactoryMatrixTest {
                     """.trimIndent(),
                 )
             },
-            listOperaServers = { _, _, _ ->
+            listOperaServers = { _, _, region ->
+                listingCalls++
+                listingAction?.invoke(region)
                 listingFailure?.let { throw it }
                 operaRows
             },
@@ -428,4 +514,16 @@ class DesktopProxyEngineFactoryMatrixTest {
             closeFailure?.let { throw it }
         }
     }
+}
+
+private fun expectedResource(engineId: String): String = when (engineId) {
+    DesktopProxyEngineFactory.MASQUE_ID -> "/native/masque/linux-x86_64/usque"
+    DesktopProxyEngineFactory.OPERA_ID -> "/native/opera/linux-x86_64/opera-proxy"
+    else -> error("unexpected test engine: $engineId")
+}
+
+private fun expectedDataDirectory(engineId: String): String = when (engineId) {
+    DesktopProxyEngineFactory.MASQUE_ID -> "masque-data"
+    DesktopProxyEngineFactory.OPERA_ID -> "opera-data"
+    else -> error("unexpected test engine: $engineId")
 }

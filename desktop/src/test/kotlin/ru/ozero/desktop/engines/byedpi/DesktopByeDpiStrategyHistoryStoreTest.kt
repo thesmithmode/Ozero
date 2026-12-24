@@ -62,6 +62,22 @@ internal class DesktopByeDpiStrategyHistoryStoreTest {
     }
 
     @Test
+    fun `combined group history preserves canonical domain identity`() {
+        val second = DesktopByeDpiProbeDomainList("second", "Second", listOf("two.example", "three.example"))
+        val groups = listOf(group, second)
+        val combined = history.copy(
+            groupId = "${group.id}+second",
+            results = listOf(
+                results.first().copy(sites = results.first().sites + DesktopByeDpiSiteResult("three.example", 71, 204)),
+            ) + results.drop(1),
+        )
+        store(groups = groups).save(combined)
+        assertEquals(combined, store(groups = groups).load())
+        assertNull(store(groups = groups.reversed()).load())
+        assertNull(store(groups = listOf(group, second.copy(domains = listOf("different.example")))).load())
+    }
+
+    @Test
     fun `changed commands or website catalogue invalidate previous comparison without changing stored settings`() {
         store().save(history)
         val changed = good.copy(arguments = "-s2")

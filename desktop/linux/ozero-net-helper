@@ -39,6 +39,7 @@ AWG_GO_PATH = "/usr/libexec/ozero/amneziawg-go"
 AWG_PATH = "/usr/libexec/ozero/awg"
 AWG_MANIFEST_PATH = "/usr/libexec/ozero/warp-source-manifest.json"
 RESOLVECTL_PATH = "/usr/bin/resolvectl"
+BUSCTL_PATH = "/usr/bin/busctl"
 NFT_PATH = "/usr/sbin/nft"
 NFT_DNS_TABLE = "ozero_dns"
 SYSTEMD_RESOLVED_RUNTIME_FILES = ("/run/systemd/resolve/stub-resolv.conf", "/run/systemd/resolve/resolv.conf")
@@ -245,6 +246,10 @@ class WorkerStartupError(HelperError):
 
 
 class ResolverInspectionError(HelperError):
+    pass
+
+
+class ResolvedNonExclusiveRoot(ResolverInspectionError):
     pass
 
 
@@ -2174,6 +2179,25 @@ def validate_bridge_probe_lookups(value, plan):
     return result
 
 
+def validate_resolved_guard_journal(value, backend, has_dns):
+    present = "dnsResolvedGuard" in value
+    if backend != "resolved-guarded":
+        if present:
+            raise HelperError("The resolver guard journal requires its guarded DNS backend")
+        return None
+    guard = value.get("dnsResolvedGuard")
+    if (not isinstance(guard, dict) or set(guard) not in ({"uid"}, {"uid", "fingerprint"})
+            or type(guard.get("uid")) is not int or not 0 < guard["uid"] < 0xffffffff):
+        raise HelperError("The resolver guard journal is invalid")
+    fingerprint = guard.get("fingerprint")
+    if ("fingerprint" in guard and (not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint))
+            or value.get("phase") == "active" and (not has_dns or fingerprint is None)):
+        raise HelperError("The resolver guard fingerprint is invalid")
+    if not has_dns and value.get("phase") not in ("stopping",):
+        raise HelperError("The resolver guard journal requires a DNS operation")
+    return dict(guard)
+
+
 def validate_route_state(value, lease_id):
     if isinstance(value, dict) and "dnsGuardFingerprint" in value:
         fingerprint = value["dnsGuardFingerprint"]
@@ -2207,7 +2231,7 @@ def validate_route_state(value, lease_id):
     guard_bridge_returns = value.get("bridgeReturnGuards", False)
     if "bridgeReturnGuards" in value and guard_bridge_returns is not True:
         raise HelperError("The route lease Bridge guard journal is invalid")
-    allowed_fields = set(value) - {"bridgeReturnGuards", "bridgeHostState", "bridgeProbeLookups"}
+    allowed_fields = set(value) - {"bridgeReturnGuards", "bridgeHostState", "bridgeProbeLookups", "dnsResolvedGuard"}
     if allowed_fields not in (old_fields, fields, handoff_fields, backend_fields, backend_fields | {"handoffConnections"}):
         raise HelperError("The route lease state is invalid")
     tunnel_uuid = value.get("tunnelUuid", value.get("hevUuid"))
@@ -2246,7 +2270,9 @@ def validate_route_state(value, lease_id):
     dns_backend = value.get("dnsBackend")
     has_dns_backend = "dnsBackend" in value
     has_applied_dns = any(op["kind"] == "dns" for op in applied)
-    if dns_backend not in (None, "resolved", "nftables") or (has_applied_dns and has_dns_backend and dns_backend is None):
+    if dns_backend not in (None, "resolved", "nftables", "resolved-guarded") or (
+        has_applied_dns and has_dns_backend and dns_backend is None
+    ):
         raise HelperError("The route lease state is invalid")
     result = {
         "version": STATE_VERSION,
@@ -2263,6 +2289,9 @@ def validate_route_state(value, lease_id):
     }
     if has_dns_backend or not has_applied_dns:
         result["dnsBackend"] = dns_backend
+    resolved_guard = validate_resolved_guard_journal(value, dns_backend, has_applied_dns)
+    if resolved_guard is not None:
+        result["dnsResolvedGuard"] = resolved_guard
     if "handoffConnections" in value:
         result["handoffConnections"] = validate_handoff_connections(value["handoffConnections"])
     else:
@@ -2555,7 +2584,9 @@ def validate_warp_state(value, lease_id):
     }
     backend_fields = fields | {"dnsBackend"}
     handoff_fields = fields | {"handoffConnections"}
-    if not isinstance(value, dict) or set(value) not in (fields, handoff_fields, backend_fields, backend_fields | {"handoffConnections"}):
+    if not isinstance(value, dict) or set(value) - {"dnsResolvedGuard"} not in (
+        fields, handoff_fields, backend_fields, backend_fields | {"handoffConnections"}
+    ):
         raise HelperError("The WARP lease state is invalid")
     if (
         type(value["version"]) is not int
@@ -2589,7 +2620,9 @@ def validate_warp_state(value, lease_id):
     dns_backend = value.get("dnsBackend")
     has_dns_backend = "dnsBackend" in value
     has_applied_dns = value["dnsApplied"]
-    if dns_backend not in (None, "resolved", "nftables") or (has_applied_dns and has_dns_backend and dns_backend is None):
+    if dns_backend not in (None, "resolved", "nftables", "resolved-guarded") or (
+        has_applied_dns and has_dns_backend and dns_backend is None
+    ):
         raise HelperError("The WARP lease state is invalid")
     pid = value["pid"]
     start_ticks = value["startTicks"]
@@ -2624,6 +2657,11 @@ def validate_warp_state(value, lease_id):
     }
     if has_dns_backend or not has_applied_dns:
         result["dnsBackend"] = dns_backend
+    resolved_guard = validate_resolved_guard_journal(value, dns_backend, has_applied_dns)
+    if resolved_guard is not None:
+        if plan["egressOnly"]:
+            raise HelperError("An egress-only WARP lease cannot own the resolver guard")
+        result["dnsResolvedGuard"] = resolved_guard
     result["handoffConnections"] = validate_handoff_connections(value.get("handoffConnections", []))
     return result
 
@@ -2739,6 +2777,10 @@ def validate_tgwss_underlay_state(value, lease_id):
 def validate_state(value, lease_id):
     if not isinstance(value, dict):
         raise HelperError("The route lease state is invalid")
+    if value.get("dnsBackend") == "resolved-guarded" and (
+        type(value.get("linkIndex")) is not int or not 0 < value["linkIndex"] <= 2147483647
+    ):
+        raise HelperError("The resolver guard link identity is invalid")
     if value.get("mode") == "routes":
         return validate_route_state(value, lease_id)
     if value.get("mode") == "fptn-tun":
@@ -3737,7 +3779,7 @@ def resolved_status(arguments, optional=False, inspection=True):
     return result
 
 
-def conflicting_resolved_dns_tunnel(interface_name, require_exclusive_root=False):
+def conflicting_resolved_dns_tunnel(interface_name, require_exclusive_root=False, guarded_root=False):
     try:
         result = resolved_status(["--json=short", "status"], optional=True)
     except ResolverActivationTimeout:
@@ -3770,22 +3812,25 @@ def conflicting_resolved_dns_tunnel(interface_name, require_exclusive_root=False
         except UnicodeDecodeError:
             raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl status text") from None
         devices = resolved_dns_root_route_devices_from_text(output)
-    foreign_root = False
+    foreign_root = []
     for device in devices:
         if device == interface_name:
             continue
         if device is None:
-            foreign_root = True
+            foreign_root.append(device)
             continue
         conflict = describe_tunnel_device("DNS", device)
         if conflict is not None:
             return conflict
-        foreign_root = True
+        foreign_root.append(device)
     # Report a known conflict first, but never infer a clear route from partial data.
     if incomplete:
         raise ResolverInspectionError("DNS route state could not be inspected: malformed resolvectl link data")
     if require_exclusive_root and foreign_root:
-        raise ResolverInspectionError("Another DNS scope owns an explicit root route; refusing to change DNS")
+        if not guarded_root:
+            raise ResolvedNonExclusiveRoot("Another DNS scope owns an explicit root route; refusing to change DNS")
+        if any(device is not None and not verified_resolved_non_vpn_link(device) for device in foreign_root):
+            raise ResolverInspectionError("Another DNS scope has unverified interface ownership; refusing to change DNS")
     return None
 
 
@@ -6399,7 +6444,13 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
             # kernel change but before the next state write, stop can still undo it.
             state["applied"].append(operation)
             write_state(state)
-            fingerprint = add_route_operation(operation, plan, state.get("dnsBackend"), state["linkIndex"], state["uuid"])
+            try:
+                fingerprint = add_route_operation(operation, plan, state.get("dnsBackend"), state["linkIndex"], state["uuid"])
+            except ResolvedNonExclusiveRoot:
+                if operation["kind"] != "dns":
+                    raise
+                start_guarded_resolved_dns(state, plan["interfaceName"], operation["servers"])
+                fingerprint = None
             if (
                 operation["kind"] == "dns" and state["dnsBackend"] == "nftables"
                 and isinstance(fingerprint, str)
@@ -6576,6 +6627,8 @@ def rollback_routes(state):
         if operation["kind"] == "bridge_route_table" and state.get("bridgeReturnGuards") is True:
             remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"),
                                    state["uuid"], bridge_state=state)
+        elif operation["kind"] == "dns" and state.get("dnsBackend") == "resolved-guarded":
+            revert_guarded_resolved_dns(state, state["plan"]["interfaceName"])
         elif operation["kind"] == "dns" and "dnsGuardFingerprint" in state:
             remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"),
                                    state["uuid"], dns_fingerprint=state["dnsGuardFingerprint"])
@@ -6897,10 +6950,14 @@ def nft_dns_redirect_handle(owner, fingerprint_out=None, present_out=None):
 
 
 def apply_nft_dns_redirect(dns_servers, tunnel_ipv6=False, owner=None, interface_name="ozero0"):
+    ruleset = nft_dns_redirect_ruleset(dns_servers, tunnel_ipv6, interface_name)
+    return apply_owned_dns_table(ruleset, owner)
+
+
+def apply_owned_dns_table(ruleset, owner):
     if owner is None:
         raise DnsRedirectError("The DNS redirect lease identity is unavailable")
     owner = validate_uuid(owner)
-    ruleset = nft_dns_redirect_ruleset(dns_servers, tunnel_ipv6, interface_name)
     # Exclusive creation preserves any existing table owned by another process.
     script = ("create table inet " + NFT_DNS_TABLE + "\n" + ruleset
               + "add chain inet " + NFT_DNS_TABLE + " ozero_" + owner.replace("-", "") + "\n")
@@ -7039,6 +7096,188 @@ def apply_warp_dns(interface_name, dns_servers, backend=None, link_index=None, o
     verify_system_dns(dns_servers)
 
 
+
+def verified_resolved_non_vpn_link(device):
+    # An unclassifiable or disappeared link is not a known physical/L2 scope.
+    if not isinstance(device, str) or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device) is None:
+        return False
+    links = query_ip_json(["-d", "link", "show", "dev", device])
+    if not isinstance(links, list) or len(links) != 1 or not isinstance(links[0], dict):
+        return False
+    row = links[0]
+    info = row.get("linkinfo", {})
+    if not isinstance(info, dict):
+        return False
+    return (
+        row.get("ifname") == device
+        and type(row.get("ifindex")) is int and row["ifindex"] > 0
+        and row.get("link_type") == "ether"
+        and info.get("info_kind") in (None, "veth", "bridge", "bond", "team", "vlan", "macvlan", "ipvlan")
+        and not os.path.exists("/sys/class/net/" + device + "/tun_flags")
+    )
+
+
+def validate_resolved_dns_guardable_root(interface_name):
+    if conflicting_resolved_dns_tunnel(interface_name, require_exclusive_root=True, guarded_root=True) is not None:
+        raise ResolverInspectionError("Another VPN owns a DNS root route; refusing to change DNS")
+
+
+def resolved_static_uid():
+    # A static, exact account prevents a transient UID from later granting an
+    # unrelated process the resolver's narrow protected socket exception.
+    validate_installed_file("/etc/passwd")
+    pairs = []
+    for line in read_resolver_config("/etc/passwd"):
+        fields = line.split(":")
+        if len(fields) == 7 and re.fullmatch(r"[0-9]{1,10}", fields[2]):
+            pairs.append((fields[0], int(fields[2])))
+    selected = [uid for name, uid in pairs if name == "systemd-resolve"]
+    if (len(selected) != 1 or not 0 < selected[0] < 0xffffffff
+            or sum(uid == selected[0] for _, uid in pairs) != 1):
+        raise ResolverInspectionError("A unique static systemd-resolved account could not be established")
+    return selected[0]
+
+
+def resolved_bus_identity(method):
+    validate_installed_executable(BUSCTL_PATH)
+    if method not in ("GetConnectionUnixProcessID", "GetConnectionUnixUser"):
+        raise ResolverInspectionError("Invalid resolver identity inspection")
+    try:
+        result = subprocess.run(
+            [BUSCTL_PATH, "--system", "--timeout=5s", "call", "org.freedesktop.DBus",
+             "/org/freedesktop/DBus", "org.freedesktop.DBus", method, "s", "org.freedesktop.resolve1"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS, check=False, close_fds=True, env=SAFE_ENVIRONMENT, shell=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise ResolverInspectionError("The resolver D-Bus identity could not be inspected") from None
+    match = re.fullmatch(rb"u ([0-9]{1,10})\s*", result.stdout)
+    if result.returncode != 0 or match is None or int(match.group(1)) >= 0xffffffff:
+        raise ResolverInspectionError("The resolver D-Bus identity could not be inspected")
+    return int(match.group(1))
+
+
+def verified_resolved_service_uid():
+    uid = resolved_static_uid()
+    pid = resolved_bus_identity("GetConnectionUnixProcessID")
+    if pid <= 1 or resolved_bus_identity("GetConnectionUnixUser") != uid:
+        raise ResolverInspectionError("The resolver D-Bus owner is not its static service account")
+    try:
+        executable = os.readlink(f"/proc/{pid}/exe")
+        expected = [
+            os.path.realpath(path) for path in ("/usr/lib/systemd/systemd-resolved", "/lib/systemd/systemd-resolved")
+            if os.path.isfile(path)
+        ]
+        if executable not in expected:
+            raise ResolverInspectionError("The resolver D-Bus owner executable is not trusted")
+        validate_installed_executable(executable)
+        status = read_resolver_config(f"/proc/{pid}/status")
+        uids = [line.split()[1:] for line in status if line.startswith("Uid:")]
+        if uids != [[str(uid)] * 4] or resolved_bus_identity("GetConnectionUnixProcessID") != pid:
+            raise ResolverInspectionError("The resolver D-Bus owner changed during inspection")
+    except OSError:
+        raise ResolverInspectionError("The resolver D-Bus owner could not be inspected") from None
+    return uid
+
+
+def start_guarded_resolved_dns(state, interface_name, servers):
+    # Called only after the resolved-exclusive check raised its precise
+    # non-exclusive-root error before making any per-link DNS changes.
+    if state.get("dnsBackend") != "resolved" or warp_dns_backend() != "resolved":
+        raise ResolverInspectionError("The system resolver backend changed")
+    validate_resolved_dns_guardable_root(interface_name)
+    if not os.path.lexists(NFT_PATH):
+        raise MissingHelperDependency("nft is unavailable")
+    validate_installed_executable(NFT_PATH)
+    uid = verified_resolved_service_uid()
+    state["dnsBackend"] = "resolved-guarded"
+    state["dnsResolvedGuard"] = {"uid": uid}
+    write_state(state)
+    apply_guarded_resolved_dns(state, interface_name, servers)
+
+
+def resolved_dns_guard_ruleset(uid, interface_name, dns_servers, tunnel_ipv6):
+    if type(uid) is not int or not 0 < uid < 0xffffffff:
+        raise DnsRedirectError("The resolver guard UID is invalid")
+    if not isinstance(interface_name, str) or re.fullmatch(r"(?i:ozero)[A-Za-z0-9_.-]{0,10}", interface_name) is None:
+        raise DnsRedirectError("The resolver guard tunnel identity is invalid")
+    ipv4, ipv6 = [], []
+    for server in dns_servers:
+        address = ipaddress.ip_address(server)
+        (ipv4 if address.version == 4 else ipv6).append(address.compressed)
+    if not ipv4 and not (ipv6 and tunnel_ipv6):
+        raise DnsRedirectError("The protected resolver has no usable tunnel DNS server")
+    lines = [
+        "table inet " + NFT_DNS_TABLE + " {",
+        "  chain postrouting_filter {",
+        "    type filter hook postrouting priority 0; policy accept;",
+        f"    meta skuid {uid} jump resolver_egress",
+        "  }",
+        "  chain resolver_egress {",
+        # Permit stub replies, not a query sent to a second local forwarding
+        # daemon whose UID would escape this resolver-specific guard.
+        "    ip daddr 127.0.0.0/8 meta l4proto { tcp, udp } th sport 53 return",
+        "    ip6 daddr ::1 meta l4proto { tcp, udp } th sport 53 return",
+    ]
+    if ipv4:
+        lines.append(f'    meta oifname "{interface_name}" ip daddr {{ ' + ", ".join(ipv4)
+                     + " } meta l4proto { tcp, udp } th dport 53 return")
+    if ipv6 and tunnel_ipv6:
+        lines.append(f'    meta oifname "{interface_name}" ip6 daddr {{ ' + ", ".join(ipv6)
+                     + " } meta l4proto { tcp, udp } th dport 53 return")
+    lines.extend(["    drop", "  }", "}"])
+    return "\n".join(lines) + "\n"
+
+
+def apply_guarded_resolved_dns(state, interface_name, servers):
+    guard = state["dnsResolvedGuard"]
+    if guard.get("uid") != verified_resolved_service_uid():
+        raise ResolverInspectionError("The protected resolver service identity changed")
+    validate_resolved_dns_guardable_root(interface_name)
+    if not tunnel_link_matches(interface_name, state["linkIndex"]):
+        raise HelperError("The tunnel link identity changed")
+    ruleset = resolved_dns_guard_ruleset(guard["uid"], interface_name, servers, interface_has_ipv6(interface_name))
+    fingerprint = apply_owned_dns_table(ruleset, state["uuid"])
+    # The exact owned kernel snapshot is durable before changing per-link DNS.
+    guard["fingerprint"] = fingerprint
+    write_state(state)
+    link = str(state["linkIndex"])
+    run_resolvectl(["dns", link, *servers])
+    run_resolvectl(["domain", link, "~."])
+    run_resolvectl(["dnsovertls", link, "no"])
+    run_resolvectl(["default-route", link, "yes"])
+    verify_system_dns(servers)
+    validate_resolved_dns_guardable_root(interface_name)
+    require_resolved_guard_snapshot(state)
+    require_resolved_link_settings(state, interface_name, servers, guarded=True)
+
+
+def require_resolved_guard_snapshot(state, allow_absent=False):
+    index = state.get("linkIndex")
+    if type(index) is not int or not 0 < index <= 2147483647:
+        raise DnsRedirectError("The resolver guard link identity is missing or invalid")
+    guard = state.get("dnsResolvedGuard", {})
+    expected = guard.get("fingerprint")
+    fingerprints, present = [], []
+    handle = nft_dns_redirect_handle(state["uuid"], fingerprints, present)
+    if allow_absent and present == [False]:
+        return False
+    if not expected or handle is None or fingerprints != [expected]:
+        raise DnsRedirectError("The owned resolver guard changed or lacks a durable fingerprint")
+    return True
+
+
+def revert_guarded_resolved_dns(state, interface_name):
+    # Check ownership before mutating anything. Even after a link vanishes,
+    # the owned guard can outlive it. An ambiguous new journal never deletes
+    # a same-name table; an actually absent table is an idempotent cleanup.
+    present = require_resolved_guard_snapshot(state, allow_absent=True)
+    if tunnel_link_matches(interface_name, state.get("linkIndex")):
+        run_resolvectl(["revert", str(state["linkIndex"])])
+    if present:
+        remove_nft_dns_redirect(state["uuid"], state["dnsResolvedGuard"]["fingerprint"])
+
+
 def apply_warp_routes(state, plan, cancel_event=None):
     for operation in planned_route_operations(plan):
         if STOP_REQUESTED or (cancel_event is not None and cancel_event.is_set()):
@@ -7086,7 +7325,9 @@ def cleanup_warp_state(state):
     rollback_warp_routes(state)
     if state["dnsApplied"]:
         fingerprint = state.get("dnsGuardFingerprint")
-        if fingerprint is None:
+        if state.get("dnsBackend") == "resolved-guarded":
+            revert_guarded_resolved_dns(state, state["interfaceName"])
+        elif fingerprint is None:
             revert_warp_dns(state["interfaceName"], state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
         else:
             revert_warp_dns(state["interfaceName"], state.get("dnsBackend"), state.get("linkIndex"),
@@ -7370,8 +7611,12 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
                 raise HelperError("The tunnel link identity changed")
             state["dnsApplied"] = True
             write_state(state)
-            fingerprint = apply_warp_dns(interface_name, state["dnsServers"], state["dnsBackend"],
-                                         state["linkIndex"], state["uuid"])
+            try:
+                fingerprint = apply_warp_dns(interface_name, state["dnsServers"], state["dnsBackend"],
+                                             state["linkIndex"], state["uuid"])
+            except ResolvedNonExclusiveRoot:
+                start_guarded_resolved_dns(state, interface_name, state["dnsServers"])
+                fingerprint = None
             if state["dnsBackend"] == "nftables":
                 if not isinstance(fingerprint, str) or re.fullmatch(r"[0-9a-f]{64}", fingerprint) is None:
                     raise DnsRedirectError("The WARP DNS redirect fingerprint could not be verified")
@@ -11344,7 +11589,7 @@ def require_retained_dns_guard(route_state):
     if not servers:
         return
     backend = route_state.get("dnsBackend")
-    if warp_dns_backend() != backend:
+    if warp_dns_backend() != ("resolved" if backend == "resolved-guarded" else backend):
         raise HelperError("The original DNS protection backend changed")
     if backend == "nftables":
         validate_installed_executable(NFT_PATH)
@@ -11356,15 +11601,30 @@ def require_retained_dns_guard(route_state):
         ):
             raise HelperError("The original DNS redirect rules changed")
         return
-    if backend != "resolved":
+    if backend not in ("resolved", "resolved-guarded"):
         raise HelperError("The original DNS protection is unavailable")
     validate_installed_executable(RESOLVECTL_PATH)
     verify_system_dns(servers)
     interface_name = plan["interfaceName"]
-    validate_resolved_dns_root_exclusive(interface_name)
+    guarded = backend == "resolved-guarded"
+    if guarded:
+        validate_installed_executable(NFT_PATH)
+        validate_resolved_dns_guardable_root(interface_name)
+        if route_state.get("dnsResolvedGuard", {}).get("uid") != verified_resolved_service_uid():
+            raise HelperError("The original protected resolver service identity changed")
+        require_resolved_guard_snapshot(route_state)
+    else:
+        validate_resolved_dns_root_exclusive(interface_name)
+    require_resolved_link_settings(route_state, interface_name, servers, guarded)
+
+
+def require_resolved_link_settings(route_state, interface_name, servers, guarded=False):
     link = str(route_state["linkIndex"])
     prefix = f"Link {link} ({interface_name}):"
-    for command, expected in (("dns", servers), ("domain", ["~."]), ("default-route", ["yes"])):
+    settings = [("dns", servers), ("domain", ["~."]), ("default-route", ["yes"])]
+    if guarded:
+        settings.append(("dnsovertls", ["no"]))
+    for command, expected in settings:
         output = resolved_status([command, link]).stdout.decode("utf-8", "replace").strip()
         if not output.startswith(prefix):
             raise HelperError("The original DNS protection link changed")

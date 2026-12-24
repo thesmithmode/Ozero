@@ -177,7 +177,7 @@ def resolved_status(arguments, optional=False, inspection=True):
     return result
 
 
-def conflicting_resolved_dns_tunnel(interface_name, require_exclusive_root=False):
+def conflicting_resolved_dns_tunnel(interface_name, require_exclusive_root=False, guarded_root=False):
     try:
         result = resolved_status(["--json=short", "status"], optional=True)
     except ResolverActivationTimeout:
@@ -210,22 +210,25 @@ def conflicting_resolved_dns_tunnel(interface_name, require_exclusive_root=False
         except UnicodeDecodeError:
             raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl status text") from None
         devices = resolved_dns_root_route_devices_from_text(output)
-    foreign_root = False
+    foreign_root = []
     for device in devices:
         if device == interface_name:
             continue
         if device is None:
-            foreign_root = True
+            foreign_root.append(device)
             continue
         conflict = describe_tunnel_device("DNS", device)
         if conflict is not None:
             return conflict
-        foreign_root = True
+        foreign_root.append(device)
     # Report a known conflict first, but never infer a clear route from partial data.
     if incomplete:
         raise ResolverInspectionError("DNS route state could not be inspected: malformed resolvectl link data")
     if require_exclusive_root and foreign_root:
-        raise ResolverInspectionError("Another DNS scope owns an explicit root route; refusing to change DNS")
+        if not guarded_root:
+            raise ResolvedNonExclusiveRoot("Another DNS scope owns an explicit root route; refusing to change DNS")
+        if any(device is not None and not verified_resolved_non_vpn_link(device) for device in foreign_root):
+            raise ResolverInspectionError("Another DNS scope has unverified interface ownership; refusing to change DNS")
     return None
 
 

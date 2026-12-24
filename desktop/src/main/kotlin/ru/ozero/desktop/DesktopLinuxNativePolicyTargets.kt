@@ -122,12 +122,12 @@ private fun DesktopAppState.warpPolicyFactory(
 
 private fun DesktopAppState.fptnPolicyFactory(group: String): PolicyTunTargetFactory {
     val token = checkNotNull(fptnToken)
-    val server = checkNotNull(selectedFptnServer)
+    val candidates = fptnServerCandidates.also { check(it.isNotEmpty()) }
     val sni = fptnSni
     val owner = NativeAttemptOwner { check(fptnConnection.disconnectAndWait()) }
     return PolicyTunTargetFactory("fptn", owner) {
         val result = awaitNativeStart(
-            fptnConnection.connectEgressAsync(token, server, sni, group),
+            fptnConnection.connectEgressAsync(token, candidates, sni, group),
             fptnConnection::cancelConnect,
         ) { outcome ->
             if (outcome == FptnDesktopConnection.StartAttemptResult.ACTIVE ||

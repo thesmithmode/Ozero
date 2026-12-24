@@ -45,7 +45,9 @@ def cleanup_warp_state(state):
     rollback_warp_routes(state)
     if state["dnsApplied"]:
         fingerprint = state.get("dnsGuardFingerprint")
-        if fingerprint is None:
+        if state.get("dnsBackend") == "resolved-guarded":
+            revert_guarded_resolved_dns(state, state["interfaceName"])
+        elif fingerprint is None:
             revert_warp_dns(state["interfaceName"], state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
         else:
             revert_warp_dns(state["interfaceName"], state.get("dnsBackend"), state.get("linkIndex"),
@@ -329,8 +331,12 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
                 raise HelperError("The tunnel link identity changed")
             state["dnsApplied"] = True
             write_state(state)
-            fingerprint = apply_warp_dns(interface_name, state["dnsServers"], state["dnsBackend"],
-                                         state["linkIndex"], state["uuid"])
+            try:
+                fingerprint = apply_warp_dns(interface_name, state["dnsServers"], state["dnsBackend"],
+                                             state["linkIndex"], state["uuid"])
+            except ResolvedNonExclusiveRoot:
+                start_guarded_resolved_dns(state, interface_name, state["dnsServers"])
+                fingerprint = None
             if state["dnsBackend"] == "nftables":
                 if not isinstance(fingerprint, str) or re.fullmatch(r"[0-9a-f]{64}", fingerprint) is None:
                     raise DnsRedirectError("The WARP DNS redirect fingerprint could not be verified")

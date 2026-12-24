@@ -74,6 +74,55 @@ class FptnDesktopConnectionEgressStartupFailureMatrixTest {
         assertFalse(connection.snapshot().operationPending)
     }
 
+    @Test
+    fun `Auto never retries when a previous exact lease is still owned`() {
+        val attempts = AtomicInteger()
+        val cleanup = AtomicInteger()
+        lateinit var connection: FptnDesktopConnection
+        connection = FptnDesktopConnection.forTesting(
+            runnerStarter = { _, _, _, _, _ ->
+                attempts.incrementAndGet()
+                FptnDesktopConnection::class.java.getDeclaredField("pendingTunLease").apply {
+                    isAccessible = true
+                    set(connection, AutoCloseable { cleanup.incrementAndGet() })
+                }
+                throw FptnRetryableEndpointFailure("FPTN server could not be reached")
+            },
+        )
+        try {
+            val result = connection.connectEgressAsync(token, listOf(server, server.copy(port = 8443)), "example.org")
+                .get(3, TimeUnit.SECONDS)
+            assertEquals(FptnDesktopConnection.StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED, result)
+            assertEquals(1, attempts.get())
+            assertEquals(0, cleanup.get())
+            assertTrue(connection.disconnectAndWait())
+            assertEquals(1, cleanup.get())
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
+    fun `Auto does not retry a non endpoint helper failure`() {
+        val attempts = AtomicInteger()
+        val failure = RouteConfigurationException("Synthetic helper denial")
+        val connection = FptnDesktopConnection.forTesting(
+            runnerStarter = { _, _, _, _, _ ->
+                attempts.incrementAndGet()
+                throw failure
+            },
+        )
+        try {
+            val result = connection.connectEgressAsync(token, listOf(server, server.copy(port = 8443)), "example.org")
+                .get(3, TimeUnit.SECONDS)
+            assertEquals(FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP, result)
+            assertSame(failure, connection.snapshot().diagnosticFailure)
+            assertEquals(1, attempts.get())
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
     private companion object {
         val token = FptnDesktopToken(1, "user", "password", emptyList())
         val server = FptnDesktopServer("test", "server.example", 443, "fingerprint", null)

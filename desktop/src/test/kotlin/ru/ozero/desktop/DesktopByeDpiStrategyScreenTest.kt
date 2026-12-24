@@ -6,10 +6,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
@@ -18,6 +20,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiSiteResult
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyCandidate
+import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyCatalog
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyResult
 import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopSavedByeDpiStrategies
@@ -66,7 +69,7 @@ internal class DesktopByeDpiStrategyScreenTest {
                 }
             }
         }
-        onNodeWithText("Telegram").assertIsDisplayed()
+        onNodeWithText("Telegram (основные)").assertIsDisplayed()
         onNodeWithText("The network may have changed", substring = true).assertIsDisplayed()
         assertEquals(0, starts)
         assertEquals(emptyList<DesktopByeDpiStrategyResult>(), applied)
@@ -74,6 +77,58 @@ internal class DesktopByeDpiStrategyScreenTest {
         onNodeWithTag("desktop-byedpi-strategy-screen").performScrollToNode(hasText(apply))
         onNodeWithText(apply).performClick()
         runOnIdle { assertEquals(listOf(result), applied) }
+    }
+
+    @Test
+    fun `default website selection matches Android and combines explicit toggles`() = runComposeUiTest {
+        val selected = mutableListOf<String>()
+        setContent {
+            OzeroDesktopTheme(languageTag = "en") {
+                Box(Modifier.size(560.dp, 800.dp)) {
+                    DesktopByeDpiStrategyScreen(
+                        Modifier, DesktopByeDpiStrategyState(),
+                        canStart = true, canApply = true, onBack = {}, onStart = selected::add,
+                        onStop = {}, onApply = {},
+                    )
+                }
+            }
+        }
+        val defaults = DesktopByeDpiStrategyCatalog.defaultGroups
+        assertEquals(5, defaults.size)
+        onNodeWithTag("desktop-byedpi-strategy-start").performClick()
+        runOnIdle { assertEquals(listOf(DesktopByeDpiStrategyCatalog.selectionId(defaults)), selected) }
+        onNodeWithTag("desktop-byedpi-strategy-group").performClick()
+        onNodeWithTag("desktop-byedpi-strategy-group-general").performClick()
+        onNodeWithTag("desktop-byedpi-strategy-groups-done").performScrollTo().performClick()
+        onNodeWithTag("desktop-byedpi-strategy-start").performClick()
+        runOnIdle {
+            assertEquals(
+                listOf(
+                    DesktopByeDpiStrategyCatalog.selectionId(defaults),
+                    DesktopByeDpiStrategyCatalog.selectionId(defaults - "general"),
+                ),
+                selected,
+            )
+        }
+    }
+
+    @Test
+    fun `missing package site assets cannot launch a strategy test`() = runComposeUiTest {
+        setContent {
+            OzeroDesktopTheme(languageTag = "en") {
+                Box(Modifier.size(560.dp, 800.dp)) {
+                    DesktopByeDpiStrategyScreen(
+                        Modifier, DesktopByeDpiStrategyState(),
+                        canStart = true, canApply = true, onBack = {},
+                        onStart = { error("Missing assets started a probe") }, onStop = {}, onApply = {},
+                        loadGroups = { error("Missing bundled resource") },
+                    )
+                }
+            }
+        }
+        onNodeWithText(DesktopStrings.get("desktop_bye_strategy_assets_missing", "en")).assertIsDisplayed()
+        onNodeWithTag("desktop-byedpi-strategy-start").assertIsNotEnabled()
+        onNodeWithTag("desktop-byedpi-strategy-group").assertIsNotEnabled()
     }
 
     @Test

@@ -33,6 +33,7 @@ import ru.ozero.desktop.settings.DesktopRoutingValueChecker
 import ru.ozero.desktop.settings.DesktopRunningProcesses
 import ru.ozero.desktop.settings.DesktopTrafficStatsScreen
 import ru.ozero.desktop.settings.FptnDesktopSettingsScreen
+import ru.ozero.desktop.settings.FptnDesktopServerSelection
 import ru.ozero.desktop.settings.FptnSniEditorUiActions
 import ru.ozero.desktop.settings.FptnSniEditorUiState
 import ru.ozero.desktop.settings.FptnTokenActions
@@ -294,6 +295,10 @@ private fun DesktopAppState.AppSettingsFptn(modifier: Modifier) {
             clearError = { fptnImportError = null },
             connectionError = fptnConnectionError,
             sharedPolicy = shared,
+            autoSelect = FptnDesktopServerSelection.pinnedId(
+                userPreferences.fptnServerId, fptnToken?.servers.orEmpty(),
+            ) == null,
+            selectAuto = { selectAutomaticFptnServer() },
         ),
         onSelectServer = selectFptnServer,
         onConnect = connectFptn,

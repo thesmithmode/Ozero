@@ -62,7 +62,8 @@ internal object InstalledLinuxPolicyTunSmoke {
         requireLabNetwork(
             dependencies,
             physicalDefault = System.getenv("OZERO_INSTALLED_POLICY_GROUPS") == "1" ||
-                System.getenv("OZERO_INSTALLED_POLICY_GFVPN_SECONDARY") == "1",
+                System.getenv("OZERO_INSTALLED_POLICY_GFVPN_SECONDARY") == "1" ||
+                System.getenv("OZERO_INSTALLED_POLICY_FPTN") == "1",
             groupedTgwss = System.getenv("OZERO_INSTALLED_POLICY_TGWSS_SECONDARY") == "1" &&
                 System.getenv("OZERO_INSTALLED_POLICY_TGWSS_GROUPED") == "1",
         )
@@ -127,6 +128,10 @@ internal object InstalledLinuxPolicyTunSmoke {
     }
 
     fun exercise(dependencies: RunDependencies) {
+        if (System.getenv("OZERO_INSTALLED_POLICY_FPTN") == "1") {
+            InstalledLinuxFptnPolicySmoke.exercise(dependencies)
+            return
+        }
         if (System.getenv("OZERO_INSTALLED_POLICY_TGWSS_SECONDARY") == "1") {
             InstalledLinuxTelegramMixedSmoke.exercise(dependencies)
             return

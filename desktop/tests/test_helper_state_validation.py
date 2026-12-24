@@ -48,6 +48,55 @@ class HelperStateValidationTest(unittest.TestCase):
             with self.subTest(value=value), self.assertRaisesRegex(self.helper.HelperError, "state is invalid"):
                 self.helper.validate_state(value, self.lease_id)
 
+    def test_guarded_resolved_dns_journal_round_trip_routes_and_warp(self):
+        guard = {"uid": 992, "fingerprint": "a" * 64}
+        plan = self.helper.validate_routes_request(policy_request(False))
+        applied = self.helper.planned_route_operations(plan)
+        route = {"version": self.helper.STATE_VERSION, "uuid": self.lease_id, "uid": 1000,
+                 "tunnelUuid": "87654321-4321-4321-4321-cba987654321", "mode": "routes", "phase": "active",
+                 "plan": plan, "applied": applied, "dnsBackend": "resolved-guarded",
+                 "dnsResolvedGuard": guard, "linkIndex": 42}
+        warp_plan = self.warp_plan()
+        warp_applied = self.helper.planned_route_operations(
+            self.helper.validate_routes_request(warp_plan, allow_egress_only=True)
+        )
+        warp = dict(self.warp_state(warp_plan), phase="active", pid=4242, startTicks=25, dnsApplied=True,
+                    dnsBackend="resolved-guarded", applied=warp_applied, dnsResolvedGuard=guard, linkIndex=42)
+        for value, validator in ((route, self.helper.validate_route_state), (warp, self.helper.validate_warp_state)):
+            with self.subTest(mode=value["mode"]):
+                result = validator(value, self.lease_id)
+                self.assertEqual(guard, result["dnsResolvedGuard"])
+                self.assertEqual(result, validator(result, self.lease_id))
+                self.assertEqual(result, self.helper.validate_state(value, self.lease_id))
+                for phase in ("starting", "active", "stopping"):
+                    malformed = {key: field for key, field in value.items() if key != "linkIndex"}
+                    malformed["phase"] = phase
+                    for bad_index in (None, True, 0, 2147483648):
+                        bad = malformed if bad_index is None else dict(malformed, linkIndex=bad_index)
+                        with self.subTest(phase=phase, bad_index=bad_index), self.assertRaisesRegex(
+                            self.helper.HelperError, "resolver guard link identity"
+                        ):
+                            self.helper.validate_state(bad, self.lease_id)
+                starting = dict(value, phase="starting", dnsResolvedGuard={"uid": 992})
+                self.assertEqual({"uid": 992}, validator(starting, self.lease_id)["dnsResolvedGuard"])
+                for bad in (
+                    dict(value, dnsResolvedGuard={"uid": 992}),
+                    dict(value, dnsResolvedGuard={"uid": True, "fingerprint": "a" * 64}),
+                    dict(value, dnsResolvedGuard={"uid": 0, "fingerprint": "a" * 64}),
+                    dict(value, dnsResolvedGuard={"uid": 992, "fingerprint": "bad"}),
+                    dict(value, dnsBackend="resolved"),
+                    {key: field for key, field in value.items() if key != "dnsResolvedGuard"},
+                ):
+                    with self.subTest(bad=bad), self.assertRaises(self.helper.HelperError):
+                        validator(bad, self.lease_id)
+        # Exact Stop may have reverted DNS before retiring later resources.
+        self.assertEqual(guard, self.helper.validate_route_state(
+            dict(route, phase="stopping", applied=applied[:-1]), self.lease_id
+        )["dnsResolvedGuard"])
+        self.assertEqual(guard, self.helper.validate_warp_state(
+            dict(warp, phase="stopping", dnsApplied=False, applied=[]), self.lease_id
+        )["dnsResolvedGuard"])
+
     def test_validates_starting_and_active_warp_lease_states(self):
         plan = self.warp_plan()
         state = self.warp_state(plan)
