@@ -6,9 +6,7 @@ import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetFactory
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
-import ru.ozero.desktop.engines.singbox.runtimeJson
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
-import ru.ozero.desktop.vpn.core.DesktopProxyChainEngine
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 
 internal fun startByeDpiSingboxChainWithOutcome(
@@ -21,45 +19,32 @@ internal fun startByeDpiSingboxChainWithOutcome(
     ipv6Enabled: Boolean = false,
     dnsServerAddress: String = "1.1.1.1",
 ): CompletableFuture<DesktopEngineStartOutcome> {
-    var head: BundledByeDpiRuntime? = null
-    var tailRuntime: BundledSingboxRuntime? = null
-    var chain: DesktopProxyChainEngine? = null
-    return try {
-        val tailConfig = profile.runtimeJson(ipv6Enabled)
-        val headRuntime = BundledByeDpiRuntime().also { head = it }
-        check(headRuntime.availability().availableForFullTunnel) { headRuntime.availability().reason }
-        val singboxRuntime = BundledSingboxRuntime.extract().also { tailRuntime = it }
-        val singbox = singboxRuntime.createEngine(profile)
-        chain = DesktopProxyChainEngine(
-            head = headRuntime,
-            tail = singbox,
-            headConfigJson = byeDpiConfigJson,
-            tailConfigJson = tailConfig,
-            ownedResources = listOf(singboxRuntime),
-        )
-        head = null
-        tailRuntime = null
-        val engineChain = checkNotNull(chain)
-        connection.connectWithOutcome(
-            engineChain,
-            "",
-            profile.upstreamHosts,
-            bypassLan,
-            routingEngineId = "byedpi-singbox",
-            additionalTargetFactories = additionalTargetFactories,
-            consentHandover = consentHandover,
-            ipv6Enabled = ipv6Enabled,
-            dnsServerAddress = dnsServerAddress,
-        ).thenApply { result -> result.toChainOutcome(engineChain) }
-    } catch (failure: Throwable) {
-        // Ownership transfers to the chain only after both runtimes are ready.
-        val cleaned = closeUnusedResources(listOfNotNull<AutoCloseable>(head, tailRuntime, chain))
-        CompletableFuture.completedFuture(
+    // Preserve the concrete platform refusal and perform no native allocation
+    // before the policy accepts ownership.
+    try {
+        val capability = BundledByeDpiRuntime.preflightAvailability()
+        check(capability.availableForFullTunnel) { capability.reason }
+    } catch (failure: Exception) {
+        return CompletableFuture.completedFuture(
             DesktopEngineStartOutcome.Failed(
-                cleanupComplete = cleaned,
-                message = failure.message ?: "Не удалось подготовить цепочку ByeDPI → Sing-box.",
+                true,
+                failure.message ?: "Не удалось подготовить цепочку ByeDPI → Sing-box."
             ),
         )
+    }
+    // Prepare the chain on the same policy worker as secondary chains. A rejected
+    // or cancelled startup before this factory runs acquires no native runtime.
+    val chain = byeDpiChainPolicyFactory(profile, byeDpiConfigJson, ipv6Enabled)
+    return connection.startTargets(
+        targets = emptyList(),
+        bypassLan = bypassLan,
+        targetFactories = listOf(chain) + additionalTargetFactories,
+        activeEngineId = "byedpi-singbox",
+        consentHandover = consentHandover,
+        ipv6Enabled = ipv6Enabled,
+        dnsServerAddress = dnsServerAddress,
+    ).thenApply { result ->
+        result.toPolicyOutcome(emptyList(), "Не удалось закрыть неиспользованную цепочку движков.")
     }
 }
 

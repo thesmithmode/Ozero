@@ -21,6 +21,7 @@ CORE_PARTS = (
     "core-route-leases.template",
     "core-vpn-handover.template",
     "core-route-plan.template",
+    "core-bridge-probe-lookups.template",
     "core-bridge-route-operations.template",
     "core-tun-routes-and-dns.template",
     "core-dns-guard.template",

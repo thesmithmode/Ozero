@@ -67,6 +67,12 @@ class BundledByeDpiRuntime(
         /** Allows a registry to inspect support before extracting the bundled executable. */
         @JvmStatic
         fun currentAvailability(): ByeDpiDesktopCapabilities = ByeDpiDesktopSupport.currentCapabilities()
+
+        /** Check the exact runtime platform before reserving or extracting a chain. */
+        internal fun preflightAvailability(): ByeDpiDesktopCapabilities {
+            RuntimeWorkspace.requirePlatform()
+            return currentAvailability()
+        }
     }
 
     /** Stops the proxy before deleting the extracted executable and license. */
@@ -144,6 +150,10 @@ class BundledByeDpiRuntime(
                     runCatching { deleteTree(directory) }.onFailure(failure::addSuppressed)
                     throw failure
                 }
+            }
+
+            fun requirePlatform() {
+                currentPlatform()
             }
 
             private fun currentPlatform(): Platform {

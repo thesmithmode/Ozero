@@ -174,8 +174,9 @@ def exercise(uid, launcher, grouped=False):
                          "OZERO_INSTALLED_LINUX_POLICY_TUN_OK"):
             require(expected in result.stdout.splitlines(), "Missing installed TGWSS assertion " + expected)
         if grouped:
-            require("OZERO_INSTALLED_TGWSS_SHARED_WARP_BRIDGE_IPV4_IPV6_TCP_UDP_OK" in result.stdout.splitlines(),
-                    "Missing installed WARP Bridge alias assertions")
+            for marker in ("OZERO_INSTALLED_TGWSS_SHARED_WARP_BRIDGE_IPV4_IPV6_TCP_UDP_OK",
+                           "OZERO_INSTALLED_TGWSS_BRIDGE_LOCAL_PROBE_ONLY_OK"):
+                require(marker in result.stdout.splitlines(), "Missing installed WARP Bridge assertion " + marker)
         require(upstream.wait(timeout=5) == 0, "Primary SOCKS peer did not receive its existing markers")
         require(resolver.poll() is None and select.select([resolver.stdout], [], [], 5)[0]
                 and resolver.stdout.readline() == "forwarded\n", "Primary DNS did not use the controlled stub")
@@ -193,8 +194,9 @@ def exercise(uid, launcher, grouped=False):
             require(not lab.deb.route_table_routes(client, family, 20281), "Scoped WARP relay left a route table")
         if grouped:
             for family, return_address in (("-4", "192.0.2.1/32"), ("-6", "2001:db8::1/128")):
-                require(not lab.deb.route_table_routes(client, family, 20300),
-                        "Shared WARP Bridge left a route table")
+                for table in (20300, 20310, 20311, 20312):
+                    require(not lab.deb.route_table_routes(client, family, table),
+                            "Shared WARP Bridge left a route or probe table")
                 require(not json.loads(lab.deb.run_ip(client, "-j", family, "route", "show",
                                                        "table", "main", "exact", return_address)),
                         "Shared WARP Bridge left a return-host route")

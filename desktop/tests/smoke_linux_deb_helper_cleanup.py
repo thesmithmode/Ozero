@@ -775,6 +775,25 @@ def verify_installed_bridge_classifier_restart(namespace, broker, dns_state):
                 time.sleep(0.1)
         raise RuntimeError("Installed native classifier did not create its exact Bridge return routes")
 
+    def check_probe_lookup(allow_unavailable=False):
+        journal = json.loads((STATE_DIRECTORY / (route_id + ".json")).read_text(encoding="utf-8"))
+        link = json.loads(run_ip(namespace, "-j", "link", "show", "dev", "ozero-fptn"))[0]["ifindex"]
+        expected = [{"slot": 0, "parentUuid": parent_id, "interfaceName": "ozero-fptn",
+                     "linkIndex": link, "applied": 3}]
+        if journal.get("bridgeProbeLookups") != expected:
+            raise RuntimeError("Installed classifier did not journal the exact native IPv6 probe parent")
+        lookup = run_ip(namespace, "-6", "route", "get", "2000::", "oif", "ozero-fptn")
+        ordinary = subprocess.run([IP, "netns", "exec", namespace, IP, "-6", "route", "get", "2000::"],
+                                  capture_output=True, text=True, timeout=10)
+        if (not lookup.startswith("local 2000::") or
+                (ordinary.returncode == 0 and "dev ozero-sbox" not in ordinary.stdout) or
+                (ordinary.returncode != 0 and not allow_unavailable)):
+            raise RuntimeError("Bridge probe must be local and ordinary IPv6 must remain behind policy")
+        routes = route_table_routes(namespace, "-6", 20310)
+        if {route.get("type") for route in routes} != {"local", "unreachable"} or len(routes) != 2:
+            raise RuntimeError("The Bridge probe table must contain only its local and unreachable host routes")
+        return expected
+
     def classifier(operation, payload):
         request_id = broker.send_request(operation, run_id, payload)
         response = broker.response_for(request_id, BROKER_REQUEST_TIMEOUT_SECONDS)
@@ -843,12 +862,15 @@ def verify_installed_bridge_classifier_restart(namespace, broker, dns_state):
         request = {"version": 1, "mode": "singbox-run", "config": json.dumps(config)}
         first = classifier("start", request)
         wait_bridge_routes()
+        original_probe = check_probe_lookup()
         state = json.loads((STATE_DIRECTORY / (route_id + ".json")).read_text(encoding="utf-8"))
         if state.get("bridgeReturnGuards") is not True or "bridgeHostState" not in state:
             raise RuntimeError("Installed helper did not journal the real Bridge's host changes")
         wait_classifier_auxiliary_owned(namespace, tun_id)
         kill_installed_classifier(namespace, first)
         await_classifier_exit(broker, run_id)
+        if check_probe_lookup(allow_unavailable=True) != original_probe:
+            raise RuntimeError("Classifier exit did not retain the original Bridge probe lookup")
         assert_interface_absent(namespace, bridge)
         for family, address in ports:
             result = subprocess.run([IP, "netns", "exec", namespace, IP, family, "route", "get", address],
@@ -865,6 +887,9 @@ def verify_installed_bridge_classifier_restart(namespace, broker, dns_state):
         wait_classifier_auxiliary_owned(namespace, tun_id)
         assert_network_state(namespace, clean=False)
         replacement = json.loads((STATE_DIRECTORY / (route_id + ".json")).read_text(encoding="utf-8"))
+        if check_probe_lookup() != original_probe:
+            raise RuntimeError("Classifier restart replaced its original Bridge probe lookup")
+        print("OZERO_INSTALLED_BRIDGE_SAME_PROBE_RESTART_OK", flush=True)
         if replacement["bridgeHostState"] != state["bridgeHostState"]:
             raise RuntimeError("Bridge restart lost the original forwarding journal")
         print("OZERO_INSTALLED_BRIDGE_SAME_GUARD_RESTART_OK", flush=True)
@@ -880,10 +905,10 @@ def verify_installed_bridge_classifier_restart(namespace, broker, dns_state):
     if "sing-box-" + bridge in tables.stdout:
         raise RuntimeError("Bridge stop left an owned firewall table")
     for family, _ in ports:
-        if route_table_routes(namespace, family, 20300):
-            raise RuntimeError("Bridge stop left an auxiliary route table populated")
+        if any(route_table_routes(namespace, family, table) for table in (20300, 20310, 20311, 20312)):
+            raise RuntimeError("Bridge stop left an auxiliary or probe route table populated")
         rules = json.loads(run_ip(namespace, "-j", family, "rule", "show"))
-        if any(rule.get("priority") in (18000, 18001) for rule in rules):
+        if any(rule.get("priority") in (17990, 17991, 17992, 18000, 18001) for rule in rules):
             raise RuntimeError("Bridge stop left an auxiliary policy rule")
     run_ip(namespace, "link", "del", physical)
     assert_state_absent(run_id, route_id, tun_id, parent_id)

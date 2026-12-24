@@ -267,8 +267,10 @@ def require_retained_classifier_guard(policy_tun_state, uid, bridge_interface=No
     require_retained_dns_guard(route_state)
     relay = find_owned_full_warp_relay(policy_tun_state, uid)
     cleanup = []
+    probe_rules = []
     if plan.get("bridgeRouteTables"):
         interfaces = bridge_interface if isinstance(bridge_interface, list) else [bridge_interface]
+        probe_rules = require_retained_bridge_probe_lookups(route_state, policy_tun_state, interfaces)
         cleanup = prepare_retained_bridge_cleanup(route_state, interfaces)
 
     auxiliary_rules, auxiliary_commands = prepare_classifier_auxiliary_cleanup(policy_tun_state)
@@ -279,6 +281,7 @@ def require_retained_classifier_guard(policy_tun_state, uid, bridge_interface=No
             allowed = [rule for _, version, rules, _, _ in known_bridge_rules if version == family for rule in rules]
             if family == 6:
                 allowed.extend(known_auxiliary_rules)
+                allowed.extend(probe_rules)
             options = {"bridge_rules": allowed} if allowed else {}
             if allow_missing and family in missing_families:
                 # Native AddrDel can make the kernel flush the device's routes.
@@ -403,6 +406,7 @@ def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
         policy_tun_state = claim_singbox_classifier(policy_tun_state, lease_id)
         launch_config = classifier_config_with_owned_route_table(launch_config, policy_tun_state)
         if route_state is not None:
+            prepare_bridge_probe_lookups(route_state, policy_tun_state, request["bridgeInterface"])
             prepare_bridge_host_state(route_state)
         original_fingerprints = []
         process, start_ticks = start_singbox_process(uid, gid, launch_config, fingerprints_out=original_fingerprints)

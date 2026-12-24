@@ -402,6 +402,7 @@ def rollback_routes(state):
     state["phase"] = "stopping"
     write_state(state)
     cleanup_bridge_host_state(state)
+    cleanup_bridge_probe_lookups(state)
     while state["applied"]:
         operation = state["applied"][-1]
         if operation["kind"] == "bridge_route_table" and state.get("bridgeReturnGuards") is True:

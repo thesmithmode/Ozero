@@ -31,17 +31,42 @@ class PolicyTunTargetProxyOwnershipTest {
     }
 
     @Test
+    fun `factory-owned invalid input closes the owner but an unowned direct call does not`() {
+        val engine = Engine()
+        assertThrows(IllegalArgumentException::class.java) {
+            PolicyTunTargetProxy.startOwned(engine, "{}", emptyList())
+        }
+        assertEquals(listOf("owner"), engine.events)
+        engine.events.clear()
+        val cleanup = IllegalStateException("owner")
+        engine.ownerError = cleanup
+        val failure = assertThrows(PolicyTargetStartupFailure::class.java) {
+            PolicyTunTargetProxy.startOwned(engine, "{}", emptyList())
+        }
+        assertTrue(failure.primaryFailure is IllegalArgumentException)
+        assertSame(cleanup, failure.primaryFailure.suppressed.single())
+        assertEquals(listOf("owner"), engine.events)
+        engine.ownerError = null
+        failure.pendingCleanup.close()
+        assertEquals(listOf("owner", "owner"), engine.events)
+    }
+
+    @Test
     fun `startup failure preserves the primary error and suppressed owner cleanup`() {
         val engine = Engine()
         val failure = IllegalArgumentException("startup")
         engine.startError = failure
         engine.ownerError = IllegalStateException("owner")
 
-        val thrown = assertThrows(IllegalArgumentException::class.java) { engine.open() }
+        val thrown = assertThrows(PolicyTargetStartupFailure::class.java) { engine.open() }
 
-        assertSame(failure, thrown)
-        assertSame(engine.ownerError, thrown.suppressed.single())
+        assertSame(failure, thrown.primaryFailure)
+        assertSame(engine.ownerError, failure.suppressed.single())
         assertEquals(listOf("start", "owner"), engine.events)
+        engine.ownerError = null
+        thrown.pendingCleanup.close()
+        thrown.pendingCleanup.close()
+        assertEquals(listOf("start", "owner", "owner"), engine.events)
     }
 
     @Test
@@ -52,10 +77,21 @@ class PolicyTunTargetProxyOwnershipTest {
             engine.sessionError = IllegalArgumentException("session")
             engine.ownerError = IllegalStateException("owner")
 
-            val error = assertThrows(RuntimeException::class.java) { engine.open() }
+            val error = assertThrows(PolicyTargetStartupFailure::class.java) { engine.open() }
 
             assertEquals(listOf("start", "session", "owner"), engine.events)
-            assertEquals(listOf(engine.sessionError, engine.ownerError), error.suppressed.toList())
+            assertEquals(listOf(engine.sessionError, engine.ownerError), error.primaryFailure.suppressed.toList())
+            engine.ownerError = null
+            assertSame(
+                engine.sessionError,
+                assertThrows(IllegalArgumentException::class.java) {
+                    error.pendingCleanup.close()
+                }
+            )
+            engine.sessionError = null
+            error.pendingCleanup.close()
+            error.pendingCleanup.close()
+            assertEquals(listOf("start", "session", "owner", "session", "owner", "session"), engine.events)
         }
     }
 
@@ -96,8 +132,11 @@ class PolicyTunTargetProxyOwnershipTest {
         primary.addSuppressed(cleanup)
         engine.startError = primary
         engine.ownerError = cleanup
-        assertSame(primary, assertThrows(IllegalStateException::class.java) { engine.open() })
+        val pending = assertThrows(PolicyTargetStartupFailure::class.java) { engine.open() }
+        assertSame(primary, pending.primaryFailure)
         assertSame(cleanup, primary.suppressed.singleOrNull())
+        engine.ownerError = null
+        pending.pendingCleanup.close()
 
         engine.startError = null
         val target = engine.open()

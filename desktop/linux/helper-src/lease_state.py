@@ -143,6 +143,34 @@ def validate_bridge_host_state(value):
     return result
 
 
+def validate_bridge_probe_lookups(value, plan):
+    records = require_list(value, 1, len(plan["bridgeRouteTables"]), "The Bridge probe journal is invalid")
+    result = []
+    seen_parents, seen_names, seen_links = set(), set(), set()
+    previous_slot = -1
+    for record in records:
+        if not isinstance(record, dict) or set(record) != {"slot", "parentUuid", "interfaceName", "linkIndex", "applied"}:
+            raise HelperError("The Bridge probe journal is invalid")
+        slot, index, applied = record["slot"], record["linkIndex"], record["applied"]
+        name = validate_interface_name(record["interfaceName"])
+        parent = validate_uuid(record["parentUuid"])
+        if (
+            type(slot) is not int or not previous_slot < slot < len(plan["bridgeRouteTables"])
+            or type(index) is not int or not 0 < index <= 2147483647
+            or type(applied) is not int or not 0 <= applied <= 3
+            or name == POLICY_TUN_INTERFACE or parent in seen_parents or name in seen_names or index in seen_links
+        ):
+            raise HelperError("The Bridge probe journal is invalid")
+        if result and result[-1]["applied"] != 3 and applied != 0:
+            raise HelperError("The Bridge probe journal startup order is invalid")
+        seen_parents.add(parent)
+        seen_names.add(name)
+        seen_links.add(index)
+        previous_slot = slot
+        result.append(dict(record, parentUuid=parent, interfaceName=name))
+    return result
+
+
 def validate_route_state(value, lease_id):
     if isinstance(value, dict) and "dnsGuardFingerprint" in value:
         fingerprint = value["dnsGuardFingerprint"]
@@ -176,7 +204,7 @@ def validate_route_state(value, lease_id):
     guard_bridge_returns = value.get("bridgeReturnGuards", False)
     if "bridgeReturnGuards" in value and guard_bridge_returns is not True:
         raise HelperError("The route lease Bridge guard journal is invalid")
-    allowed_fields = set(value) - {"bridgeReturnGuards", "bridgeHostState"}
+    allowed_fields = set(value) - {"bridgeReturnGuards", "bridgeHostState", "bridgeProbeLookups"}
     if allowed_fields not in (old_fields, fields, handoff_fields, backend_fields, backend_fields | {"handoffConnections"}):
         raise HelperError("The route lease state is invalid")
     tunnel_uuid = value.get("tunnelUuid", value.get("hevUuid"))
@@ -201,6 +229,11 @@ def validate_route_state(value, lease_id):
     if "bridgeHostState" in value and not guard_bridge_returns:
         raise HelperError("The Bridge host journal requires its guarded route lease")
     bridge_host = validate_bridge_host_state(value["bridgeHostState"]) if "bridgeHostState" in value else None
+    if "bridgeProbeLookups" in value and not guard_bridge_returns:
+        raise HelperError("The Bridge probe journal requires its guarded route lease")
+    bridge_probes = validate_bridge_probe_lookups(value["bridgeProbeLookups"], plan) if "bridgeProbeLookups" in value else None
+    if bridge_probes and any(record["parentUuid"] in (lease_id, tunnel_uuid) for record in bridge_probes):
+        raise HelperError("The Bridge probe parent lease identity is invalid")
     expected = planned_route_operations(plan, guard_bridge_returns)
     applied = value["applied"]
     if not isinstance(applied, list) or len(applied) > len(expected) or applied != expected[: len(applied)]:
@@ -223,6 +256,7 @@ def validate_route_state(value, lease_id):
         "applied": applied,
         **({"bridgeReturnGuards": True} if guard_bridge_returns else {}),
         **({"bridgeHostState": bridge_host} if bridge_host is not None else {}),
+        **({"bridgeProbeLookups": bridge_probes} if bridge_probes is not None else {}),
     }
     if has_dns_backend or not has_applied_dns:
         result["dnsBackend"] = dns_backend

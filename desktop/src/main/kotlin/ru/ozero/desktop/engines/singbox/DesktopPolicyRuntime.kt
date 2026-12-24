@@ -289,8 +289,10 @@ internal class DesktopPolicyRuntime(
         ipv6Enabled: Boolean = true,
         dnsServerAddress: String = SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS,
     ): CompletableFuture<DesktopProxyConnection.StartOutcome> {
-        val proxy = PolicyTunTargetFactory(routingEngineId) {
-            PolicyTunTargetProxy.start(engine, configJson, upstreamHosts, routingEngineId)
+        val primaryOwner = UnstartedPolicyProxyOwner(engine as? AutoCloseable)
+        val proxy = PolicyTunTargetFactory(routingEngineId, primaryOwner) {
+            primaryOwner.transfer()
+            PolicyTunTargetProxy.startOwned(engine, configJson, upstreamHosts, routingEngineId)
         }
         return startTargets(
             targets = emptyList(),
@@ -803,14 +805,29 @@ private fun createTargets(
     startupResources: MutableList<PolicyTargetCleanup>,
     isCancelled: () -> Boolean,
 ) {
-    targetFactories.forEach { factory ->
+    // Acquire all preallocated startup owners before cancellation or ordering can
+    // skip a factory entirely (notably a primary marked ByeDPI started last).
+    val registered = targetFactories.map { factory ->
+        factory to factory.cleanupAfterFailedStart?.let { PolicyTargetCleanup(factory.engineId, it) }
+    }
+    startupResources.addAll(registered.mapNotNull { it.second })
+    registered.forEach { (factory, failedStartCleanup) ->
         if (isCancelled()) throw kotlinx.coroutines.CancellationException("Connection cancelled")
         require(factory.engineId !in liveTargets.map(PolicyTunTarget::engineId)) {
             "A routing engine target was requested more than once."
         }
-        val failedStartCleanup = factory.cleanupAfterFailedStart?.let { PolicyTargetCleanup(factory.engineId, it) }
-        failedStartCleanup?.let(startupResources::add)
-        val target = factory.create()
+        // A claimed factory owner is now the newest acquisition. Preserve
+        // reverse acquisition cleanup for already-created targets.
+        failedStartCleanup?.let {
+            startupResources.remove(it)
+            startupResources.add(it)
+        }
+        val target = try {
+            factory.create()
+        } catch (pending: PolicyTargetStartupFailure) {
+            startupResources += PolicyTargetCleanup(factory.engineId, pending.pendingCleanup)
+            throw pending.primaryFailure
+        }
         failedStartCleanup?.let(startupResources::remove)
         startupResources += PolicyTargetCleanup(target.engineId, target)
         liveTargets += target

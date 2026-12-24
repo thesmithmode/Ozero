@@ -396,6 +396,8 @@ class BridgeHostStateTest(unittest.TestCase):
     def test_full_recovery_validates_all_original_protection_before_and_after_retiring(self):
         state = dict(route_state(), applied=[], linkIndex=8)
         policy = {"interfaceName": "ozero-sbox"}
+        probe = {"priority": 17990, "src": "all", "dst": "2000::", "iif": "lo", "oif": "ozero-fptn",
+                 "table": "20310", "protocol": "243"}
         stale = {"priority": 18000, "iif": "owned"}
         plan = [(20300, 4, [stale], [], []), (20300, 6, [], [], [])]
         for invalid in (False, True):
@@ -409,21 +411,24 @@ class BridgeHostStateTest(unittest.TestCase):
                     mock.patch.object(helper, "ensure_singbox_tun_interface"), \
                     mock.patch.object(helper, "require_retained_dns_guard"), \
                     mock.patch.object(helper, "find_owned_full_warp_relay", return_value=None), \
+                    mock.patch.object(helper, "require_retained_bridge_probe_lookups", return_value=[probe]), \
                     mock.patch.object(helper, "prepare_retained_bridge_cleanup", return_value=plan), \
                     mock.patch.object(helper, "require_retained_guard_family", side_effect=guard), \
                     mock.patch.object(helper, "retire_retained_bridge_resources", side_effect=lambda *_: events.append(("retire",))):
                 if invalid:
                     with self.assertRaisesRegex(helper.HelperError, "IPv6 guard changed"):
                         helper.require_retained_classifier_guard(policy, 1000, "ozero-fptn")
-                    self.assertEqual([("guard", 4, [stale]), ("guard", 6, [])], events)
+                    self.assertEqual([("guard", 4, [stale]), ("guard", 6, [probe])], events)
                 else:
                     helper.require_retained_classifier_guard(policy, 1000, "ozero-fptn")
-                    self.assertEqual([("guard", 4, [stale]), ("guard", 6, []), ("retire",),
-                                      ("guard", 4, []), ("guard", 6, [])], events)
+                    self.assertEqual([("guard", 4, [stale]), ("guard", 6, [probe]), ("retire",),
+                                      ("guard", 4, []), ("guard", 6, [probe])], events)
 
     def test_recovery_validates_real_rule_shapes_and_identifies_unknown_early_rule_stage(self):
         state = dict(route_state(), applied=[], linkIndex=8)
         policy = {"interfaceName": "ozero-sbox"}
+        probe = {"priority": 17990, "src": "all", "dst": "2000::", "iif": "lo", "oif": "ozero-fptn",
+                 "table": "20310", "protocol": "243"}
         name = helper.bridge_name_prefixes(state)[0] + "0"
         stale = {
             family: [
@@ -447,6 +452,8 @@ class BridgeHostStateTest(unittest.TestCase):
                 family = int(arguments[1][1:])
                 self.assertEqual(["-N", "-" + str(family), "rule", "show"], arguments)
                 result = list(base_rules) + ([] if retired else stale[family])
+                if family == 6:
+                    result.append(probe)
                 if family == 6 and foreign_stage == ("after" if retired else "before"):
                     result += [{"priority": 17999, "src": "all", "dst": "2001:db8::999", "table": "254"}]
                 return result
@@ -455,6 +462,7 @@ class BridgeHostStateTest(unittest.TestCase):
                     mock.patch.object(helper, "ensure_singbox_tun_interface"), \
                     mock.patch.object(helper, "require_retained_dns_guard"), \
                     mock.patch.object(helper, "find_owned_full_warp_relay", return_value=None), \
+                    mock.patch.object(helper, "require_retained_bridge_probe_lookups", return_value=[probe]), \
                     mock.patch.object(helper, "prepare_retained_bridge_cleanup", return_value=known), \
                     mock.patch.object(helper, "require_retained_route_table"), \
                     mock.patch.object(helper, "query_ip_json", side_effect=rules), \

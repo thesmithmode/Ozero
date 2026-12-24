@@ -846,10 +846,22 @@ internal class PolicyTunTargetProxy private constructor(
             configJson: String,
             upstreamHosts: List<String>,
             routingEngineId: String = engine.id,
-        ): PolicyTunTargetProxy {
-            require(
-                supportsEngine(engine),
-            ) {
+        ): PolicyTunTargetProxy = startWithOwnership(engine, configJson, upstreamHosts, routingEngineId, false)
+
+        /** Factories transfer their newly allocated owner even if input admission fails. */
+        fun startOwned(
+            engine: DesktopProxyEngine,
+            configJson: String,
+            upstreamHosts: List<String>,
+            routingEngineId: String = engine.id,
+        ): PolicyTunTargetProxy = startWithOwnership(engine, configJson, upstreamHosts, routingEngineId, true)
+
+        private fun validateAdmission(
+            engine: DesktopProxyEngine,
+            routingEngineId: String,
+            upstreamHosts: List<String>,
+        ) {
+            require(supportsEngine(engine)) {
                 "Only a desktop SOCKS proxy engine can be used as policy TUN egress."
             }
             require(ru.ozero.desktop.vpn.routing.DesktopRoutingPolicyJson.isRoutingIdentifier(routingEngineId)) {
@@ -861,12 +873,26 @@ internal class PolicyTunTargetProxy private constructor(
             require(upstreamHosts.isNotEmpty() || engine.id == "byedpi" && routingEngineId == "byedpi") {
                 "A proxy target must declare upstream bypass endpoints."
             }
+        }
+
+        private fun startWithOwnership(
+            engine: DesktopProxyEngine,
+            configJson: String,
+            upstreamHosts: List<String>,
+            routingEngineId: String,
+            ownsBeforeAdmission: Boolean,
+        ): PolicyTunTargetProxy {
             val owner = engine as? AutoCloseable
+            try {
+                validateAdmission(engine, routingEngineId, upstreamHosts)
+            } catch (failure: Throwable) {
+                if (ownsBeforeAdmission) failPolicyTargetStartup(failure, listOfNotNull(owner))
+                throw failure
+            }
             val session = try {
                 engine.start(configJson)
             } catch (failure: Throwable) {
-                runCatching { owner?.close() }.onFailure { addSuppressedFailure(failure, it) }
-                throw failure
+                failPolicyTargetStartup(failure, listOfNotNull(owner))
             }
             val (routingTarget, protectedHosts) = try {
                 val selectedHosts = if (engine is ru.ozero.desktop.engines.gfvpn.StagedGfVpnV2Engine) {
@@ -880,9 +906,7 @@ internal class PolicyTunTargetProxy private constructor(
                     upstreamHosts = selectedHosts,
                 ) to selectedHosts
             } catch (failure: Throwable) {
-                runCatching { session.close() }.onFailure { addSuppressedFailure(failure, it) }
-                runCatching { owner?.close() }.onFailure { addSuppressedFailure(failure, it) }
-                throw failure
+                failPolicyTargetStartup(failure, listOfNotNull(session, owner))
             }
             return PolicyTunTargetProxy(
                 engineId = routingEngineId,

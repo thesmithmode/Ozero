@@ -157,6 +157,19 @@ internal object InstalledLinuxTelegramMixedSmoke {
             val routes = dependencies.ip(family, "route", "show", "table", "20300")
             println("OZERO_INSTALLED_TGWSS_BRIDGE_LOOKUP=$family exit=${lookup.exitCode} ${lookup.stdout.take(512)}")
             println("OZERO_INSTALLED_TGWSS_BRIDGE_TABLE=$family exit=${routes.exitCode} ${routes.stdout.take(2048)}")
+            if (family == "-6") {
+                check(lookup.exitCode == 0 && lookup.stdout.trimStart().startsWith("local 2000::")) {
+                    "The bound native Bridge probe must be local, never a physical egress route"
+                }
+                check(
+                    routes.exitCode == 0 &&
+                        routes.stdout.lineSequence().any {
+                            it.startsWith("default dev $warpInterface ")
+                        }
+                ) { "The native Bridge IPv6 default must remain pinned to its leased parent" }
+                InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, "2000::", "ozero-sbox")
+                println("OZERO_INSTALLED_TGWSS_BRIDGE_LOCAL_PROBE_ONLY_OK")
+            }
         }
         for (address in listOf(BRIDGE_V4, BRIDGE_V6)) {
             InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, address, "ozero-sbox")
@@ -164,6 +177,7 @@ internal object InstalledLinuxTelegramMixedSmoke {
                 "Grouped Bridge TCP traffic did not use the shared encrypted WARP peer"
             }
             verifyUdp(address)
+            println("OZERO_INSTALLED_TGWSS_BRIDGE_TRAFFIC_FAMILY_OK=${if (':' in address) "IPv6" else "IPv4"}")
         }
         println("OZERO_INSTALLED_TGWSS_SHARED_WARP_BRIDGE_IPV4_IPV6_TCP_UDP_OK")
     }

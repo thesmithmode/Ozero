@@ -14,6 +14,7 @@ import ru.ozero.desktop.engines.singbox.PolicyTunTargetFactory
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetProxy
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.singbox.runtimeJson
+import ru.ozero.desktop.engines.singbox.failPolicyTargetStartup
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopProxyChainEngine
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
@@ -47,8 +48,12 @@ internal fun gfVpnPolicyTargetFactory(
         publishRefresh(failure.initialRefresh)
         throw failure
     }
-    plan.initialRefresh?.let(publishRefresh)
-    PolicyTunTargetProxy.start(plan.engine, plan.configJson, plan.upstreamHosts, GFVPN_ENGINE_ID)
+    try {
+        plan.initialRefresh?.let(publishRefresh)
+    } catch (failure: Throwable) {
+        failPolicyTargetStartup(failure, listOfNotNull(plan.engine as? AutoCloseable))
+    }
+    PolicyTunTargetProxy.startOwned(plan.engine, plan.configJson, plan.upstreamHosts, GFVPN_ENGINE_ID)
 }
 
 private fun DesktopAppState.configuredGfVpnFactory(ipv6Enabled: Boolean): PolicyTunTargetFactory {
@@ -63,48 +68,35 @@ private fun DesktopAppState.configuredGfVpnFactory(ipv6Enabled: Boolean): Policy
     )
 }
 
-private fun byeDpiChainPolicyFactory(
+internal fun byeDpiChainPolicyFactory(
     selected: SingboxDesktopProfile,
     byeDpiConfig: String,
     ipv6Enabled: Boolean,
 ): PolicyTunTargetFactory = PolicyTunTargetFactory("byedpi-singbox") {
+    require(selected.upstreamHosts.isNotEmpty()) { "A proxy target must declare upstream bypass endpoints." }
+    val tailConfig = selected.runtimeJson(ipv6Enabled)
+    val capability = BundledByeDpiRuntime.preflightAvailability()
+    check(capability.availableForFullTunnel) { capability.reason }
     var head: BundledByeDpiRuntime? = null
     var tailRuntime: BundledSingboxRuntime? = null
-    var chain: DesktopProxyChainEngine? = null
-    try {
-        val tailConfig = selected.runtimeJson(ipv6Enabled)
+    val chain = try {
         val headRuntime = BundledByeDpiRuntime().also { head = it }
-        check(headRuntime.availability().availableForFullTunnel) {
-            headRuntime.availability().reason
-        }
         val singboxRuntime = BundledSingboxRuntime.extract().also { tailRuntime = it }
         val tail = singboxRuntime.createEngine(selected)
-        chain = DesktopProxyChainEngine(
+        DesktopProxyChainEngine(
             head = headRuntime,
             tail = tail,
             headConfigJson = byeDpiConfig,
             tailConfigJson = tailConfig,
             ownedResources = listOf(singboxRuntime),
         )
-        head = null
-        tailRuntime = null
-        PolicyTunTargetProxy.start(
-            checkNotNull(chain),
-            "",
-            selected.upstreamHosts,
-            "byedpi-singbox",
-        )
     } catch (failure: Throwable) {
-        runCatching {
-            if (chain != null) {
-                chain?.close()
-            } else {
-                head?.close()
-                tailRuntime?.close()
-            }
-        }.onFailure(failure::addSuppressed)
-        throw failure
+        failPolicyTargetStartup(failure, listOfNotNull(tailRuntime, head))
     }
+    // The fully constructed chain now owns both engines and the runtime.
+    // PolicyTunTargetProxy.startOwned transfers any pending rollback instead of
+    // closing a potentially still-owned chain a second time here.
+    PolicyTunTargetProxy.startOwned(chain, "", selected.upstreamHosts, "byedpi-singbox")
 }
 
 internal fun DesktopAppState.configuredProxyTargetFactories(
@@ -134,9 +126,16 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
             add(
                 PolicyTunTargetFactory("singbox") {
                     val config = selected.runtimeJson(ipv6Enabled)
+                    require(selected.upstreamHosts.isNotEmpty()) {
+                        "A proxy target must declare upstream bypass endpoints."
+                    }
                     val runtime = BundledSingboxRuntime.extract()
-                    val engine = OwnedSingboxProxyEngine(runtime, selected)
-                    PolicyTunTargetProxy.start(engine, config, selected.upstreamHosts, "singbox")
+                    val engine = try {
+                        OwnedSingboxProxyEngine(runtime, selected)
+                    } catch (failure: Throwable) {
+                        failPolicyTargetStartup(failure, listOf(runtime))
+                    }
+                    PolicyTunTargetProxy.startOwned(engine, config, selected.upstreamHosts, "singbox")
                 }
             )
         }
@@ -144,7 +143,7 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
             val config = byeDpiSettings.runtimeConfig()
             add(
                 PolicyTunTargetFactory("byedpi") {
-                    PolicyTunTargetProxy.start(BundledByeDpiRuntime(), config, emptyList(), "byedpi")
+                    PolicyTunTargetProxy.startOwned(BundledByeDpiRuntime(), config, emptyList(), "byedpi")
                 }
             )
         }
@@ -161,7 +160,7 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
             val upstream = operaAddress.substringAfter(',').substringBefore(':')
             add(
                 PolicyTunTargetFactory("opera") {
-                    PolicyTunTargetProxy.start(
+                    PolicyTunTargetProxy.startOwned(
                         DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.OPERA_ID),
                         config,
                         listOf(upstream),
@@ -182,7 +181,7 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
                 .toString()
             add(
                 PolicyTunTargetFactory("masque") {
-                    PolicyTunTargetProxy.start(
+                    PolicyTunTargetProxy.startOwned(
                         DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.MASQUE_ID),
                         config,
                         upstreamHosts,
