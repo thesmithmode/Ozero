@@ -61,6 +61,13 @@ object ConfigBuilder {
     private val SUPPORTED_TRANSPORTS = setOf("tcp", "ws", "grpc", "http", "h2", "httpupgrade", "")
     private val SUPPORTED_SECURITY = setOf("", "none", "tls", "reality")
     private val SUPPORTED_VLESS_ENCRYPTION = setOf("", "none")
+    private val SUPPORTED_VMESS_CIPHERS = setOf("", "auto", "none", "zero", "aes-128-gcm", "chacha20-poly1305")
+    private val INVALID_HTTP_PATH_ESCAPE = Regex("%(?![0-9a-fA-F]{2})")
+
+    internal fun supportsNativeVmessCipher(value: String): Boolean = value in SUPPORTED_VMESS_CIPHERS
+
+    /** Pinned native URLSetPath accepts arbitrary valid percent bytes, including non-UTF8 octets. */
+    internal fun supportsNativeHttpPath(value: String): Boolean = !INVALID_HTTP_PATH_ESCAPE.containsMatchIn(value)
     private const val MIN_PORT = 1
     private const val MAX_PORT = 65_535
     private const val MAX_AUTO_OUTBOUNDS = 50
@@ -168,6 +175,12 @@ object ConfigBuilder {
             BeanSupportError.UNSUPPORTED_SECURITY.takeIf {
                 bean.security.trim().lowercase() !in SUPPORTED_SECURITY
             },
+            BeanSupportError.UNSUPPORTED_SECURITY.takeIf {
+                bean is VMessBean && !supportsNativeVmessCipher(bean.encryption)
+            },
+            BeanSupportError.UNSUPPORTED_TRANSPORT.takeIf {
+                bean.type in setOf("ws", "http", "h2", "httpupgrade") && !supportsNativeHttpPath(bean.path)
+            },
             BeanSupportError.UNSUPPORTED_VLESS_FLOW.takeIf {
                 bean is VLESSBean && normalizeVlessFlow(bean.flow) == null
             },
@@ -267,6 +280,30 @@ object ConfigBuilder {
             EngineConfig.Singbox.DEFAULT_DNS_SERVERS,
             ipv6Enabled,
         ).also { require(it.toByteArray(Charsets.UTF_8).size <= MAX_AUTO_CONFIG_BYTES) }
+    }
+
+    /** Exact UTF-8 budget for the optional cached candidate JSONs, after mandatory wrappers. */
+    internal fun cachedAutoProxyCandidateBudgets(
+        wrappers: List<String>,
+        socksPort: Int,
+        ipv6Enabled: Boolean,
+    ): LongArray {
+        val wrapperBytes = wrappers.sumOf { it.toByteArray(Charsets.UTF_8).size.toLong() + 1 }
+        return LongArray(MAX_AUTO_OUTBOUNDS + 1) { count ->
+            if (count == 0) {
+                0
+            } else {
+                val envelopeBytes = buildChainFullConfig(
+                    socksPort,
+                    listOf(autoSelectOutbound(count)),
+                    null,
+                    EngineConfig.Singbox.DEFAULT_DNS_SERVERS,
+                    ipv6Enabled,
+                ).toByteArray(Charsets.UTF_8).size
+                // The shared builder appends each additional outbound verbatim after a comma.
+                MAX_AUTO_CONFIG_BYTES.toLong() - envelopeBytes - wrapperBytes - count
+            }
+        }
     }
 
     private fun autoSelectOutbound(count: Int): String {

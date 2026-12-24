@@ -20,12 +20,32 @@ def read_request():
 
 @@OZERO_HELPER_WARP_VALIDATION@@
 def is_json_route_table_query(arguments):
-    return (
-        len(arguments) == 6
-        and arguments[0] == "-j"
-        and arguments[1] in MISSING_JSON_ROUTE_TABLE_STDERR
-        and arguments[2:5] == ["route", "show", "table"]
-        and re.fullmatch(r"(?:0|[1-9][0-9]{0,9})", arguments[5]) is not None
+    if (
+        len(arguments) < 6
+        or arguments[0] != "-j"
+        or arguments[1] not in MISSING_JSON_ROUTE_TABLE_STDERR
+        or arguments[2:5] != ["route", "show", "table"]
+        or re.fullmatch(r"(?:0|[1-9][0-9]{0,9})", arguments[5]) is None
+    ):
+        return False
+    if len(arguments) == 6:
+        return True
+    # The exact host-return address lookup must also handle a never-created
+    # main/local FIB, without treating any other failed route query as empty.
+    if len(arguments) not in (8, 10) or arguments[5] not in ("254", "255") or arguments[6] != "exact":
+        return False
+    try:
+        destination = ipaddress.ip_network(arguments[7], strict=True)
+    except ValueError:
+        return False
+    if (
+        arguments[1] != "-" + str(destination.version)
+        or destination.prefixlen != destination.max_prefixlen
+        or str(destination) != arguments[7]
+    ):
+        return False
+    return len(arguments) == 8 or (
+        arguments[5] == "254" and arguments[8:] == ["proto", str(BRIDGE_RETURN_GUARD_PROTOCOL)]
     )
 
 

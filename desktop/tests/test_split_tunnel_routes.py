@@ -297,6 +297,42 @@ class SplitTunnelRouteTest(unittest.TestCase):
                         allow_missing=True,
                     )
 
+    def test_empty_main_and_local_fib_allow_only_exact_bridge_host_route_inspection(self):
+        for family, address in ((4, "192.0.2.1/32"), (6, "2001:db8::1/128")):
+            operation = {"family": family, "value": address}
+            diagnostic = helper.MISSING_JSON_ROUTE_TABLE_STDERR["-" + str(family)]
+            for stdout in helper.MISSING_JSON_ROUTE_TABLE_STDOUT:
+                with mock.patch.object(
+                    helper.subprocess, "run", return_value=subprocess.CompletedProcess([], 2, stdout, diagnostic),
+                ):
+                    self.assertEqual([], helper.bridge_return_routes(operation))
+                    self.assertEqual([], helper.bridge_return_routes(operation, local=True))
+                    self.assertEqual([], helper.bridge_return_routes(operation, owned_only=True))
+            base = ["-" + str(family), "route", "show", "table", "254", "exact", address]
+            with mock.patch.object(
+                helper.subprocess, "run", return_value=subprocess.CompletedProcess([], 2, b"", diagnostic),
+            ):
+                invalid_queries = [
+                    base + ["proto", "1"], base[:4] + ["20280"] + base[5:],
+                    base[:-1] + ["192.0.2.0/24" if family == 4 else "2001:db8::/32"],
+                    base[:4] + ["255"] + base[5:] + ["proto", str(helper.BRIDGE_RETURN_GUARD_PROTOCOL)],
+                    base[:-1] + ["2001:db8::1/128" if family == 4 else "192.0.2.1/32"],
+                ]
+                for command in invalid_queries:
+                    with self.subTest(command=command), self.assertRaises(helper.HelperError):
+                        helper.query_ip_json(command, allow_missing=True)
+                with self.assertRaises(helper.HelperError):
+                    helper.query_ip_json(base, allow_missing=False)
+            for response in (
+                subprocess.CompletedProcess([], 1, b"", diagnostic),
+                subprocess.CompletedProcess([], 2, b"invalid", diagnostic),
+                subprocess.CompletedProcess([], 2, b"", diagnostic + b"extra error"),
+                subprocess.CompletedProcess([], 2, b"", b"Error: Cannot find device invalid\n"),
+            ):
+                with mock.patch.object(helper.subprocess, "run", return_value=response):
+                    with self.assertRaises(helper.HelperError):
+                        helper.bridge_return_routes(operation)
+
     def test_missing_json_route_table_is_not_ignored_for_other_ip_queries(self):
         diagnostic = b"Error: ipv4: FIB table does not exist.\nDump terminated\n"
         with mock.patch.object(
@@ -883,10 +919,10 @@ Link 7 (vpn0)
         with mock.patch.object(helper, "query_ip_json", return_value=[]) as query:
             helper.validate_bridge_return_ports_available(plan)
         self.assertEqual([
-            mock.call(["-4", "route", "show", "table", "main", "exact", guard4["value"]]),
-            mock.call(["-4", "route", "show", "table", "local", "exact", guard4["value"]]),
-            mock.call(["-6", "route", "show", "table", "main", "exact", guard6["value"]]),
-            mock.call(["-6", "route", "show", "table", "local", "exact", guard6["value"]]),
+            mock.call(["-4", "route", "show", "table", "254", "exact", guard4["value"]], allow_missing=True),
+            mock.call(["-4", "route", "show", "table", "255", "exact", guard4["value"]], allow_missing=True),
+            mock.call(["-6", "route", "show", "table", "254", "exact", guard6["value"]], allow_missing=True),
+            mock.call(["-6", "route", "show", "table", "255", "exact", guard6["value"]], allow_missing=True),
         ], query.call_args_list)
         with mock.patch.object(helper, "query_ip_json", return_value=[{"dst": "192.0.2.1", "dev": "foreign0"}]), \
                 mock.patch.object(helper, "run_ip") as run, self.assertRaisesRegex(helper.HelperError, "already routed"):
@@ -912,10 +948,10 @@ Link 7 (vpn0)
                 helper.add_route_operation(operation, plan)
                 helper.remove_route_operation(operation, plan)
             arguments = [
-                "-" + str(family), "route", "show", "table", "main", "exact", operation["value"],
+                "-" + str(family), "route", "show", "table", "254", "exact", operation["value"],
                 "proto", str(helper.BRIDGE_RETURN_GUARD_PROTOCOL),
             ]
-            self.assertEqual([mock.call(arguments), mock.call(arguments)], query.call_args_list)
+            self.assertEqual([mock.call(arguments, allow_missing=True), mock.call(arguments, allow_missing=True)], query.call_args_list)
             self.assertEqual([
                 mock.call(helper.bridge_return_guard_command(operation, "add")),
                 mock.call(helper.bridge_return_guard_command(operation, "del"), allow_missing=True),

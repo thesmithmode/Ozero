@@ -2,6 +2,7 @@ package ru.ozero.desktop
 
 import java.io.IOException
 import java.nio.file.Files
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -103,6 +104,7 @@ internal class DesktopSingboxAutomaticProfileTest {
             altered("vless", mapOf("uuid" to "named-id", "flow" to "bad-flow")),
             altered("vless", mapOf("uuid" to "named-id", "packet_encoding" to "bogus")),
             altered("vmess", mapOf("uuid" to "named-id", "security" to "bogus")),
+            altered("vmess", mapOf("uuid" to "named-id", "security" to "aes-128-ctr")),
             altered("vmess", mapOf("uuid" to "named-id", "alter_id" to "0")),
             altered("trojan", mapOf("password" to false)),
             altered("shadowsocks", mapOf("method" to "no-such-method", "password" to "synthetic")),
@@ -187,6 +189,90 @@ internal class DesktopSingboxAutomaticProfileTest {
                 createDesktopSingboxAutomaticPlan(groups, listOf(original.id), false)
             }
         }
+    }
+
+    @Test
+    fun `cached HTTP transports reject precisely malformed native percent escapes and preserve healthy candidates`() {
+        val group = autoSubscription("healthy.example", "cached.example")
+        val original = group.profiles[1]
+        fun catalog(transport: JSONObject): List<DesktopSubscriptionGroup> {
+            val root = JSONObject(original.profileJson)
+            root.getJSONArray("outbounds").getJSONObject(0).put("transport", transport)
+            val cached = original.copy(profileJson = root.toString())
+            return listOf(group.copy(profiles = listOf(group.profiles[0], cached)))
+        }
+        for (type in listOf("ws", "http", "httpupgrade")) {
+            for (path in listOf("", "relative", "/hello%20world?q=%2F#%ff", "//x", "/%FF")) {
+                val transport = JSONObject().put("type", type).put("path", path)
+                val plan = createDesktopSingboxAutomaticPlan(catalog(transport), emptyList(), false)
+                assertEquals(2, plan.candidateCount)
+            }
+            for (path in listOf("/%ZZ", "/okay?q=%", "/okay#%2", "/x%3Fy?z=%2G", "/%%20")) {
+                val groups = catalog(JSONObject().put("type", type).put("path", path))
+                val result = createDesktopSingboxAutomaticPlan(groups, emptyList(), false)
+                assertEquals(listOf("healthy.example"), result.profile.upstreamHosts)
+                assertEquals(1, result.candidateCount)
+                assertThrows(IllegalArgumentException::class.java) {
+                    createDesktopSingboxAutomaticPlan(groups, listOf(original.id), false)
+                }
+            }
+        }
+        val valid = listOf(
+            JSONObject().put("type", "ws").put("path", "/ws").put("headers", JSONObject().put("Host", "edge.example"))
+                .put("max_early_data", 2048).put("early_data_header_name", "Sec-WebSocket-Protocol"),
+            JSONObject().put("type", "grpc").put("service_name", "service"),
+            JSONObject().put("type", "http").put("host", JSONArray().put("edge.example")),
+            JSONObject().put("type", "httpupgrade").put("host", "edge.example"),
+        )
+        val invalid = listOf(
+            JSONObject().put("type", "unknown"),
+            JSONObject().put("type", "ws").put("path", 7),
+            JSONObject().put("type", "ws").put("max_early_data", -1),
+            JSONObject().put("type", "ws").put("max_early_data", 1.5),
+            JSONObject().put("type", "ws").put("headers", JSONArray().put("edge.example")),
+            JSONObject().put("type", "ws").put("headers", JSONObject().put("Authorization", "secret")),
+            JSONObject().put("type", "ws").put("headers", JSONObject().put("Host", JSONArray().put("edge.example"))),
+            JSONObject().put("type", "http").put("host", 1),
+            JSONObject().put("type", "http").put("host", JSONArray().put(1)),
+            JSONObject().put("type", "httpupgrade").put("host", JSONArray().put("edge.example")),
+            JSONObject().put("type", "grpc").put("service_name", 4),
+            JSONObject().put("type", "grpc").put("detour", "direct"),
+        )
+        valid.forEach {
+            assertEquals(2, createDesktopSingboxAutomaticPlan(catalog(it), emptyList(), false).candidateCount)
+        }
+        invalid.forEach {
+            assertEquals(1, createDesktopSingboxAutomaticPlan(catalog(it), emptyList(), false).candidateCount)
+        }
+    }
+
+    @Test
+    fun `oversized optional profiles cannot poison Auto and explicit wrappers remain mandatory`() {
+        val group =
+            autoSubscription("huge.example", "healthy.example", "large1.example", "large2.example", "small.example")
+        fun withPath(profile: DesktopSubscriptionProfile, path: String): DesktopSubscriptionProfile {
+            val root = JSONObject(profile.profileJson)
+            val transport = JSONObject().put("type", "ws").put("path", path)
+            root.getJSONArray("outbounds").getJSONObject(0).put("transport", transport)
+            return profile.copy(profileJson = root.toString())
+        }
+        val huge = withPath(group.profiles[0], "/" + "я".repeat(300_000))
+        val large1 = withPath(group.profiles[2], "/" + "a".repeat(300_000))
+        val large2 = withPath(group.profiles[3], "/" + "a".repeat(300_000))
+        val groups = listOf(group.copy(profiles = listOf(huge, group.profiles[1], large1, large2, group.profiles[4])))
+        val result = createDesktopSingboxAutomaticPlan(groups, emptyList(), false)
+        assertEquals(listOf("healthy.example", "large1.example", "small.example"), result.profile.upstreamHosts)
+        assertEquals(3, result.candidateCount)
+        assertTrue(result.profile.sourceJson.toByteArray(Charsets.UTF_8).size <= 512 * 1024)
+        val selector = JSONObject(result.profile.sourceJson).getJSONArray("outbounds").getJSONObject(0)
+        assertEquals(listOf("proxy-0", "proxy-1", "proxy-2"), selector.getJSONArray("outbounds").toList())
+        assertThrows(IllegalArgumentException::class.java) {
+            createDesktopSingboxAutomaticPlan(groups, listOf(huge.id), false)
+        }
+        val wrapped = createDesktopSingboxAutomaticPlan(groups, listOf(large1.id), false)
+        assertEquals(listOf("large1.example", "healthy.example", "small.example"), wrapped.profile.upstreamHosts)
+        assertEquals(2, wrapped.candidateCount)
+        assertTrue(wrapped.profile.sourceJson.toByteArray(Charsets.UTF_8).size <= 512 * 1024)
     }
 
     @Test

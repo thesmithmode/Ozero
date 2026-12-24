@@ -2,6 +2,7 @@ package ru.ozero.singboxconfig
 
 import org.junit.jupiter.api.Test
 import ru.ozero.singboxfmt.VLESSBean
+import ru.ozero.singboxfmt.VMessBean
 import ru.ozero.singboxfmt.ShadowsocksBean
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -84,6 +85,44 @@ class ConfigBuilderSupportDecisionTest {
             BeanSupportError.UNSUPPORTED_VLESS_ENCRYPTION,
             vless().apply { encryption = "aes-128-gcm" }.supportDecision(),
         )
+    }
+
+    @Test
+    fun `shared VMess admission matches pinned native ciphers without silently replacing a rejected cipher`() {
+        fun bean(cipher: String) = VMessBean().apply {
+            uuid = "12345678-1234-1234-1234-123456789abc"
+            serverAddress = "proxy.example.com"
+            serverPort = 443
+            type = "tcp"
+            security = "none"
+            encryption = cipher
+        }
+        val healthy = bean("auto")
+        for (cipher in listOf("", "auto", "none", "zero", "aes-128-gcm", "chacha20-poly1305")) {
+            assertEquals(BeanSupportDecision.Supported, ConfigBuilder.supportDecision(bean(cipher)))
+        }
+        for (cipher in listOf("aes-128-ctr", "unknown", "AES-128-GCM")) {
+            val invalid = bean(cipher)
+            assertSupportError(BeanSupportError.UNSUPPORTED_SECURITY, ConfigBuilder.supportDecision(invalid))
+            val config = ConfigBuilder.buildSingboxAutoConfig(listOf(invalid, healthy))
+            assertFalse(config.contains("\"proxy-1\""))
+            assertFalse(config.contains(cipher))
+        }
+    }
+
+    @Test
+    fun `shared HTTP transports reject malformed native escapes but do not apply HTTP path semantics to gRPC`() {
+        for (type in listOf("ws", "http", "h2", "httpupgrade")) {
+            val valid = vless(type = type).apply { path = "/%FF?x=%2F#%25" }
+            assertEquals(BeanSupportDecision.Supported, valid.supportDecision())
+            for (bad in listOf("/%ZZ", "/ok?q=%", "/ok#%2G")) {
+                assertSupportError(
+                    BeanSupportError.UNSUPPORTED_TRANSPORT,
+                    vless(type = type).apply { path = bad }.supportDecision(),
+                )
+            }
+        }
+        assertEquals(BeanSupportDecision.Supported, vless(type = "grpc").apply { path = "/%" }.supportDecision())
     }
 
     @Test

@@ -55,6 +55,29 @@ class ConfigBuilderCachedDesktopTest {
     }
 
     @Test
+    fun `cached Auto budget matches exact native configuration bytes with UTF8 wrappers and variable candidate tags`() {
+        val wrappers = listOf(JSONObject(candidate(0, "ozero-chain-0")).put("server", "bücher.example").toString())
+        for (ipv6 in listOf(false, true)) {
+            val budget = ConfigBuilder.cachedAutoProxyCandidateBudgets(wrappers, 2080, ipv6)
+            for (count in listOf(1, 10, 50)) {
+                val candidates = List(count) { candidate(it, "proxy-$it") }.toMutableList()
+                val used = candidates.sumOf { it.toByteArray(Charsets.UTF_8).size.toLong() }
+                val pad = (budget[count] - used).toInt()
+                val enlarged = JSONObject(candidates[0])
+                enlarged.put("server", enlarged.getString("server") + "a".repeat(pad))
+                candidates[0] = enlarged.toString()
+                val atLimit = ConfigBuilder.buildCachedAutoProxyConfig(candidates, wrappers, 2080, ipv6)
+                assertEquals(512 * 1024, atLimit.toByteArray(Charsets.UTF_8).size)
+                enlarged.put("server", enlarged.getString("server") + "a")
+                candidates[0] = enlarged.toString()
+                assertFailsWith<IllegalArgumentException> {
+                    ConfigBuilder.buildCachedAutoProxyConfig(candidates, wrappers, 2080, ipv6)
+                }
+            }
+        }
+    }
+
+    @Test
     fun `cached probes bind each authenticated local port to precisely its own cached target`() {
         val candidates = List(2) { candidate(it, "probe-out-$it") }
         val username = "a".repeat(254) + "-"

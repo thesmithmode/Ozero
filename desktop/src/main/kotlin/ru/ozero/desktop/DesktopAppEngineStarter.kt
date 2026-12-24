@@ -69,6 +69,12 @@ internal fun markedByeDpiPolicySetupFailure(config: RoutingConfig, bypassLan: Bo
 internal fun DesktopAppState.desktopRoutingSetupFailure(engineId: String): String? {
     if (!routingEditor.valid) return "Исправьте ошибки правил маршрутизации перед подключением."
     val linux = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
+    val primary = desktopPolicyEngineIdForAttempt(engineId) ?: engineId.lowercase()
+    if ("tgwss" in requiredPolicyEngineIds(primary) &&
+        (!linux || !desktopEngineReadiness.isSupported(DesktopEngineOption.TGWSS.name))
+    ) {
+        return DesktopStrings.get("desktop_tg_unavailable", DesktopStrings.resolveTag(userPreferences.languageTag))
+    }
     val missingChainProfile = userPreferences.desktopProxyChainEnabled && !singboxConfiguredForStart
     if (engineId == DesktopEngineOption.BYEDPI.name && linux && missingChainProfile) {
         return SINGBOX_SETUP
@@ -128,7 +134,12 @@ internal fun DesktopAppState.karingStartupSetupFailure(engineId: String): String
 }
 
 internal fun DesktopAppState.karingPolicySetupFailure(engineId: String): String? = runCatching {
-    configuredProxyTargetFactories(requiredPolicyEngineIds(engineId), setOf(engineId), userPreferences.ipv6Enabled)
+    val required = requiredPolicyEngineIds(engineId)
+    if ("tgwss" in required) {
+        configuredLinuxTelegramPolicyFactories(required, selectedWarpProfile, userPreferences.ipv6Enabled, false)
+    } else {
+        configuredProxyTargetFactories(required, setOf(engineId), userPreferences.ipv6Enabled)
+    }
 }.exceptionOrNull()?.let { it.message ?: "Не удалось проверить конфигурацию маршрутизации." }
 
 internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() = { engineId, consent, profile ->
@@ -184,6 +195,20 @@ private fun DesktopAppState.startPreparedPolicyTarget(
     cleanupComplete = cleanupComplete,
 )
 
+internal fun DesktopAppState.desktopPolicyEngineIdForAttempt(engineId: String): String? =
+    DesktopEngineSessionVerifier.policyEngineIdForAttempt(
+        attemptedEngineId = engineId,
+        singboxUsesByeDpiChain = engineId == DesktopEngineOption.SINGBOX.name &&
+            userPreferences.desktopProxyChainEnabled,
+        byeDpiUsesSingboxChain = engineId == DesktopEngineOption.BYEDPI.name &&
+            System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
+            shouldUseByeDpiSingboxChain(singboxConfiguredForStart, userPreferences.desktopProxyChainEnabled),
+        standaloneByeDpiPolicySupported = engineId == DesktopEngineOption.BYEDPI.name &&
+            usesLinuxStandaloneByeDpiPolicy(),
+        telegramWssPolicySupported = engineId == DesktopEngineOption.TGWSS.name &&
+            desktopEngineReadiness.isSupported(engineId),
+    )
+
 internal fun DesktopAppState.startIdleDesktopEngineAttempt(
     engineId: String,
     consentHandover: Boolean,
@@ -192,6 +217,15 @@ internal fun DesktopAppState.startIdleDesktopEngineAttempt(
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val routingFailure = desktopRoutingSetupFailure(engineId)
     if (routingFailure != null) return failedBeforeStart(routingFailure)
+    val policyEngineId = desktopPolicyEngineIdForAttempt(engineId)
+    if (policyEngineId != null && "tgwss" in requiredPolicyEngineIds(policyEngineId)) {
+        return startLinuxTelegramWssPolicy(
+            warpProfileForAttempt ?: selectedWarpProfile,
+            consentHandover,
+            cancellation,
+            activeEngineId = policyEngineId,
+        )
+    }
     if (isLinuxNativePolicyEngine(engineId) &&
         requiredPolicyEngineIds(engineId.lowercase()).count { it in LINUX_NATIVE_POLICY_ENGINES } > 1
     ) {
@@ -284,7 +318,7 @@ private fun DesktopAppState.startSingleDesktopEngine(
             )
         }
     }
-    DesktopEngineOption.GFVPN.name -> startGfVpnEngine(consentHandover)
+    DesktopEngineOption.GFVPN.name -> startGfVpnEngine(consentHandover, cancellation)
     else -> failedBeforeStart("Для этого движка на ПК ещё не подключён runtime.")
 }
 

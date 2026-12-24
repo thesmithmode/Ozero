@@ -21,7 +21,6 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import ru.ozero.desktop.engines.byedpi.shouldUseByeDpiSingboxChain
 import ru.ozero.desktop.engines.tgwss.TelegramWssRuntime
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopLogStore
@@ -264,20 +263,7 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                     null
                 }
                 if (cancellation.isCancelled) return@connect DesktopEngineStartOutcome.Cancelled
-                val expectedPolicyEngineId = DesktopEngineSessionVerifier.policyEngineIdForAttempt(
-                    attemptedEngineId = engineId,
-                    singboxUsesByeDpiChain = engineId == DesktopEngineOption.SINGBOX.name &&
-                        userPreferences.desktopProxyChainEnabled,
-                    byeDpiUsesSingboxChain = engineId == DesktopEngineOption.BYEDPI.name &&
-                        System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
-                        shouldUseByeDpiSingboxChain(
-                            singboxConfiguredForStart, userPreferences.desktopProxyChainEnabled,
-                        ),
-                    standaloneByeDpiPolicySupported = engineId == DesktopEngineOption.BYEDPI.name &&
-                        usesLinuxStandaloneByeDpiPolicy(),
-                    telegramWssPolicySupported = engineId == DesktopEngineOption.TGWSS.name &&
-                        desktopEngineReadiness.isSupported(engineId),
-                )
+                val expectedPolicyEngineId = desktopPolicyEngineIdForAttempt(engineId)
                 val systemVpn = requiresDesktopSystemVpn(
                     engineId,
                     expectedPolicyEngineId,
@@ -337,8 +323,6 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                         val start = if (cancellation.isCancelled) {
                             cancelledWithoutStart = true
                             null
-                        } else if (engineId == DesktopEngineOption.GFVPN.name) {
-                            startGfVpnEngine(effectiveConsent, cancellation)
                         } else {
                             startIdleDesktopEngineAttempt(engineId, effectiveConsent, currentWarpProfile, cancellation)
                         }

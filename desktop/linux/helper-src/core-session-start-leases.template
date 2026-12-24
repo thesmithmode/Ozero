@@ -124,9 +124,17 @@ def require_retained_classifier_guard(policy_tun_state, uid, bridge_interface=No
                     relay["interfaceName"], active=family == 4 or relay.get("ipv6Enabled") is True,
                 )
 
-    verify_guard(cleanup)
+    def verify_bridge_guard(known_bridge_rules, stage):
+        try:
+            verify_guard(known_bridge_rules)
+        except HelperError as failure:
+            raise HelperError(f"{failure} ({stage} Bridge retirement)") from None
+
     if cleanup:
+        verify_bridge_guard(cleanup, "before")
         retire_retained_bridge_resources(route_state, cleanup)
+        verify_bridge_guard([], "after")
+    else:
         verify_guard([])
 
 
@@ -232,6 +240,17 @@ def require_retained_route_table(family, table, operations, route_kind, interfac
         raise HelperError(f"The original {label} route table is incomplete")
 
 
+def retained_policy_rule_changed(family, rule, priority):
+    table = rule.get("table", rule.get("lookup"))
+    table_id = {"main": 254, "local": 255, "default": 253}.get(table) if isinstance(table, str) else None
+    table_id = table_id if table_id is not None else parse_rule_integer(table)
+    fields = sorted(key for key in rule if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]{0,32}", key))
+    return HelperError(
+        f"The original policy routing rules changed (IPv{family}, priority={priority}, "
+        f"table={table_id if table_id is not None else 'unknown'}, fields={','.join(fields)})"
+    )
+
+
 def require_retained_guard_family(family, operations, relay, bridge_rules=()):
     family_arg = "-" + str(family)
     require_retained_route_table(family, ROUTE_TABLE, operations, "tunnel_route", POLICY_TUN_INTERFACE)
@@ -283,7 +302,7 @@ def require_retained_guard_family(family, operations, relay, bridge_rules=()):
             tunnel_count += 1
             continue
         if priority in {BYPASS_PRIORITY, MARK_PRIORITY, TUNNEL_PRIORITY}:
-            raise HelperError("The original policy routing rules changed")
+            raise retained_policy_rule_changed(family, rule, priority)
         if priority == TGWSS_MARK_PRIORITY and relay_required and owned_tgwss_mark_rule(rule, family, relay):
             relay_count += 1
             continue
@@ -293,7 +312,7 @@ def require_retained_guard_family(family, operations, relay, bridge_rules=()):
         ):
             continue
         if priority <= TUNNEL_PRIORITY:
-            raise HelperError("The original policy routing rules changed")
+            raise retained_policy_rule_changed(family, rule, priority)
     if remaining_bridge_rules or seen_bypass != bypass or mark_count != 1 or tunnel_count != 1 or relay_count != int(relay_required):
         raise HelperError("The original policy routing rules are incomplete")
 

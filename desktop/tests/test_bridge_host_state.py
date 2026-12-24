@@ -421,6 +421,54 @@ class BridgeHostStateTest(unittest.TestCase):
                     self.assertEqual([("guard", 4, [stale]), ("guard", 6, []), ("retire",),
                                       ("guard", 4, []), ("guard", 6, [])], events)
 
+    def test_recovery_validates_real_rule_shapes_and_identifies_unknown_early_rule_stage(self):
+        state = dict(route_state(), applied=[], linkIndex=8)
+        policy = {"interfaceName": "ozero-sbox"}
+        name = helper.bridge_name_prefixes(state)[0] + "0"
+        stale = {
+            family: [
+                {"priority": 18000, "src": "all", "iif": name, "iif_detached": None, "table": "20300"},
+                {"priority": 18001, "src": "all", "dst": "192.0.2.1" if family == 4 else "2001:db8::1",
+                 "table": "254"},
+            ] for family in helper.FAMILIES
+        }
+        known = [(20300, family, stale[family], [], []) for family in helper.FAMILIES]
+        base_rules = [
+            {"priority": 0, "src": "all", "table": "255"},
+            {"priority": helper.MARK_PRIORITY, "src": "all", "fwmark": hex(helper.FWMARK), "table": "254"},
+            {"priority": helper.TUNNEL_PRIORITY, "src": "all", "table": str(helper.ROUTE_TABLE)},
+        ]
+        for foreign_stage in (None, "before", "after"):
+            retired = False
+            def retire(*_):
+                nonlocal retired
+                retired = True
+            def rules(arguments, **_):
+                family = int(arguments[1][1:])
+                self.assertEqual(["-N", "-" + str(family), "rule", "show"], arguments)
+                result = list(base_rules) + ([] if retired else stale[family])
+                if family == 6 and foreign_stage == ("after" if retired else "before"):
+                    result += [{"priority": 17999, "src": "all", "dst": "2001:db8::999", "table": "254"}]
+                return result
+            with mock.patch.object(helper, "find_policy_route_guard", return_value=state), \
+                    mock.patch.object(helper, "tunnel_link_matches", return_value=True), \
+                    mock.patch.object(helper, "ensure_singbox_tun_interface"), \
+                    mock.patch.object(helper, "require_retained_dns_guard"), \
+                    mock.patch.object(helper, "find_owned_full_warp_relay", return_value=None), \
+                    mock.patch.object(helper, "prepare_retained_bridge_cleanup", return_value=known), \
+                    mock.patch.object(helper, "require_retained_route_table"), \
+                    mock.patch.object(helper, "query_ip_json", side_effect=rules), \
+                    mock.patch.object(helper, "retire_retained_bridge_resources", side_effect=retire):
+                if foreign_stage is None:
+                    helper.require_retained_classifier_guard(policy, 1000, "ozero-fptn")
+                    self.assertTrue(retired)
+                else:
+                    with self.assertRaisesRegex(helper.HelperError, "IPv6, priority=17999, table=254") as error:
+                        helper.require_retained_classifier_guard(policy, 1000, "ozero-fptn")
+                    self.assertIn(f"({foreign_stage} Bridge retirement)", str(error.exception))
+                    self.assertNotIn("2001:db8::999", str(error.exception))
+                    self.assertEqual(foreign_stage == "after", retired)
+
     def test_recovery_accepts_only_the_exact_detached_bridge_and_reserved_return_ports(self):
         state = route_state()
         name = helper.bridge_name_prefixes(state)[0] + "0"

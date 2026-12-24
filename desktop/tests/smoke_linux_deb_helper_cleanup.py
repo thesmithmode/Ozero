@@ -709,6 +709,17 @@ def verify_installed_bridge_classifier_restart(namespace, broker, dns_state):
         response = broker.response_for(request_id, BROKER_REQUEST_TIMEOUT_SECONDS)
         pid = response.get("result", {}).get("pid")
         if response.get("ok") is not True or type(pid) is not int or pid <= 1:
+            # This is a disposable namespace with synthetic addresses. Capture
+            # both kernel rule views before finally releasing the actual leases.
+            for family, _ in ports:
+                for command in (["-N", family, "rule", "show"],
+                                [family, "route", "show", "table", "20300"]):
+                    diagnostic = subprocess.run(
+                        [IP, "netns", "exec", namespace, IP, "-j", *command],
+                        capture_output=True, text=True, timeout=10,
+                    )
+                    print(f"BRIDGE_RESTART_DIAGNOSTIC {command!r} rc={diagnostic.returncode} "
+                          f"{diagnostic.stdout[:8192]} {diagnostic.stderr[:512]}", flush=True)
             raise RuntimeError("Installed Bridge classifier failed: " + broker.diagnostic_for(request_id))
         return pid
 

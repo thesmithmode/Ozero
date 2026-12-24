@@ -1490,12 +1490,32 @@ def parse_numeric_endpoint(value):
 
 
 def is_json_route_table_query(arguments):
-    return (
-        len(arguments) == 6
-        and arguments[0] == "-j"
-        and arguments[1] in MISSING_JSON_ROUTE_TABLE_STDERR
-        and arguments[2:5] == ["route", "show", "table"]
-        and re.fullmatch(r"(?:0|[1-9][0-9]{0,9})", arguments[5]) is not None
+    if (
+        len(arguments) < 6
+        or arguments[0] != "-j"
+        or arguments[1] not in MISSING_JSON_ROUTE_TABLE_STDERR
+        or arguments[2:5] != ["route", "show", "table"]
+        or re.fullmatch(r"(?:0|[1-9][0-9]{0,9})", arguments[5]) is None
+    ):
+        return False
+    if len(arguments) == 6:
+        return True
+    # The exact host-return address lookup must also handle a never-created
+    # main/local FIB, without treating any other failed route query as empty.
+    if len(arguments) not in (8, 10) or arguments[5] not in ("254", "255") or arguments[6] != "exact":
+        return False
+    try:
+        destination = ipaddress.ip_network(arguments[7], strict=True)
+    except ValueError:
+        return False
+    if (
+        arguments[1] != "-" + str(destination.version)
+        or destination.prefixlen != destination.max_prefixlen
+        or str(destination) != arguments[7]
+    ):
+        return False
+    return len(arguments) == 8 or (
+        arguments[5] == "254" and arguments[8:] == ["proto", str(BRIDGE_RETURN_GUARD_PROTOCOL)]
     )
 
 
@@ -5011,11 +5031,11 @@ def cleanup_bridge_host_state(route_state):
 
 
 def bridge_return_routes(operation, *, owned_only=False, local=False):
-    table = "local" if local else "main"
+    table = "255" if local else "254"
     arguments = ["-" + str(operation["family"]), "route", "show", "table", table, "exact", operation["value"]]
     if owned_only:
         arguments.extend(["proto", str(BRIDGE_RETURN_GUARD_PROTOCOL)])
-    routes = query_ip_json(arguments)
+    routes = query_ip_json(arguments, allow_missing=True)
     if not isinstance(routes, list) or any(not isinstance(route, dict) for route in routes):
         raise HelperError("The Bridge return routes could not be inspected")
     return routes
@@ -10330,9 +10350,17 @@ def require_retained_classifier_guard(policy_tun_state, uid, bridge_interface=No
                     relay["interfaceName"], active=family == 4 or relay.get("ipv6Enabled") is True,
                 )
 
-    verify_guard(cleanup)
+    def verify_bridge_guard(known_bridge_rules, stage):
+        try:
+            verify_guard(known_bridge_rules)
+        except HelperError as failure:
+            raise HelperError(f"{failure} ({stage} Bridge retirement)") from None
+
     if cleanup:
+        verify_bridge_guard(cleanup, "before")
         retire_retained_bridge_resources(route_state, cleanup)
+        verify_bridge_guard([], "after")
+    else:
         verify_guard([])
 
 
@@ -10438,6 +10466,17 @@ def require_retained_route_table(family, table, operations, route_kind, interfac
         raise HelperError(f"The original {label} route table is incomplete")
 
 
+def retained_policy_rule_changed(family, rule, priority):
+    table = rule.get("table", rule.get("lookup"))
+    table_id = {"main": 254, "local": 255, "default": 253}.get(table) if isinstance(table, str) else None
+    table_id = table_id if table_id is not None else parse_rule_integer(table)
+    fields = sorted(key for key in rule if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]{0,32}", key))
+    return HelperError(
+        f"The original policy routing rules changed (IPv{family}, priority={priority}, "
+        f"table={table_id if table_id is not None else 'unknown'}, fields={','.join(fields)})"
+    )
+
+
 def require_retained_guard_family(family, operations, relay, bridge_rules=()):
     family_arg = "-" + str(family)
     require_retained_route_table(family, ROUTE_TABLE, operations, "tunnel_route", POLICY_TUN_INTERFACE)
@@ -10489,7 +10528,7 @@ def require_retained_guard_family(family, operations, relay, bridge_rules=()):
             tunnel_count += 1
             continue
         if priority in {BYPASS_PRIORITY, MARK_PRIORITY, TUNNEL_PRIORITY}:
-            raise HelperError("The original policy routing rules changed")
+            raise retained_policy_rule_changed(family, rule, priority)
         if priority == TGWSS_MARK_PRIORITY and relay_required and owned_tgwss_mark_rule(rule, family, relay):
             relay_count += 1
             continue
@@ -10499,7 +10538,7 @@ def require_retained_guard_family(family, operations, relay, bridge_rules=()):
         ):
             continue
         if priority <= TUNNEL_PRIORITY:
-            raise HelperError("The original policy routing rules changed")
+            raise retained_policy_rule_changed(family, rule, priority)
     if remaining_bridge_rules or seen_bypass != bypass or mark_count != 1 or tunnel_count != 1 or relay_count != int(relay_required):
         raise HelperError("The original policy routing rules are incomplete")
 

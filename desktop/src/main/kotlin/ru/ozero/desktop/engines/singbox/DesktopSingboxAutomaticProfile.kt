@@ -54,23 +54,49 @@ internal fun createDesktopSingboxAutomaticPlan(
     }
     val wrapperKeys = wrapperOutbounds.map(JSONObject::toString).toSet()
     require(wrapperKeys.size == wrapperOutbounds.size) { "Цепочка sing-box содержит повторяющиеся узлы." }
-    val wrappers = wrapperOutbounds.mapIndexed { index, outbound -> outbound.tagged("ozero-chain-$index", index) }
-    val candidates = profiles.asSequence()
-        .filterNot { it.id in wrapperIds }
-        .mapNotNull { runCatching { cachedAutomaticOutbound(it, ipv6Enabled) }.getOrNull() }
-        .filterNot { it.toString() in wrapperKeys }
-        .distinctBy(JSONObject::toString)
-        .take(MAX_AUTOMATIC_CANDIDATES)
-        .mapIndexed { index, candidate -> candidate.tagged("proxy-$index", wrappers.size).toString() }
-        .toList()
+    val wrappers = wrapperOutbounds.mapIndexed { index, outbound ->
+        outbound.tagged("ozero-chain-$index", index).toString()
+    }
+    val budgets = ConfigBuilder.cachedAutoProxyCandidateBudgets(wrappers, DESKTOP_SUBSCRIPTION_SOCKS_PORT, ipv6Enabled)
+    require(budgets[1] > 0) { "Цепочка sing-box слишком велика для автоматического выбора." }
+    val candidates = boundedAutomaticCandidates(profiles, wrapperIds, wrapperKeys, wrappers.size, budgets, ipv6Enabled)
     require(candidates.isNotEmpty()) { "Нет доступных серверов подписок для авто-выбора sing-box." }
     val config = ConfigBuilder.buildCachedAutoProxyConfig(
         candidates,
-        wrappers.map(JSONObject::toString),
+        wrappers,
         DESKTOP_SUBSCRIPTION_SOCKS_PORT,
         ipv6Enabled,
     )
     return DesktopSingboxAutomaticPlan(SingboxDesktopProfile.parse(config), candidates.size)
+}
+
+private fun boundedAutomaticCandidates(
+    profiles: List<DesktopSubscriptionProfile>,
+    wrapperIds: List<String>,
+    wrapperKeys: Set<String>,
+    wrapperCount: Int,
+    budgets: LongArray,
+    ipv6Enabled: Boolean,
+): List<String> {
+    val admitted = profiles.asSequence()
+        .filterNot { it.id in wrapperIds }
+        .mapNotNull { runCatching { cachedAutomaticOutbound(it, ipv6Enabled) }.getOrNull() }
+        .filterNot { it.toString() in wrapperKeys }
+        .distinctBy(JSONObject::toString)
+    val result = mutableListOf<String>()
+    var bytes = 0L
+    // A large optional server must not evict smaller healthy servers later in
+    // the saved catalogue. Account for exact native JSON including its UTF-8 encoding.
+    for (candidate in admitted) {
+        val json = candidate.tagged("proxy-${result.size}", wrapperCount).toString()
+        val nextBytes = bytes + json.toByteArray(Charsets.UTF_8).size
+        if (nextBytes <= budgets[result.size + 1]) {
+            result += json
+            bytes = nextBytes
+            if (result.size == budgets.lastIndex) break
+        }
+    }
+    return result
 }
 
 private fun JSONObject.tagged(tag: String, precedingWrappers: Int): JSONObject =
@@ -112,7 +138,7 @@ private fun validateAutomaticProtocol(proxy: JSONObject, type: String) {
     when (type) {
         "vless" -> require(proxy.optionalString("flow") in setOf("", "xtls-rprx-vision"))
         "vmess" -> {
-            require(proxy.optionalString("security") in VMESS_SECURITY)
+            require(ConfigBuilder.supportsNativeVmessCipher(proxy.optionalString("security")))
             if (proxy.has("alter_id")) {
                 require(
                     requireNotNull(proxy.opt("alter_id") as? Number).exactSingboxInt() in 0..65535
@@ -224,6 +250,9 @@ private fun validateAutomaticTransport(transport: JSONObject) {
         val value = transport.get(key)
         when {
             key == "max_early_data" -> require(value is Number && value.exactSingboxInt() >= 0)
+            // All three pinned HTTP transports call URLSetPath, which rejects a
+            // malformed percent escape even in the raw query or fragment.
+            key == "path" -> require(value is String && ConfigBuilder.supportsNativeHttpPath(value))
             key == "headers" -> require(
                 value is JSONObject && value.keys().asSequence().all { it == "Host" && value.get(it) is String }
             )
@@ -234,7 +263,6 @@ private fun validateAutomaticTransport(transport: JSONObject) {
     }
 }
 
-private const val MAX_AUTOMATIC_CANDIDATES = 50
 private val AUTOMATIC_COMMON_FIELDS = setOf("type", "tag", "server", "server_port")
 private val AUTOMATIC_PROTOCOL_FIELDS = mapOf(
     "vless" to setOf("uuid", "flow", "transport", "tls", "packet_encoding"),
@@ -243,7 +271,6 @@ private val AUTOMATIC_PROTOCOL_FIELDS = mapOf(
     "shadowsocks" to setOf("password", "method"),
 )
 
-private val VMESS_SECURITY = setOf("", "auto", "none", "zero", "aes-128-gcm", "aes-128-ctr", "chacha20-poly1305")
 private val SHADOWSOCKS_METHODS = setOf(
     "2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305",
     "none", "aes-128-gcm", "aes-192-gcm", "aes-256-gcm", "chacha20-ietf-poly1305",

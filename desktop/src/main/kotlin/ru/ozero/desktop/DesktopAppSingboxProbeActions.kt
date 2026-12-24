@@ -17,7 +17,7 @@ internal val DesktopAppState.singboxProbeBlocksConnection: Boolean
 
 internal fun DesktopAppState.startSingboxServerProbe(groupId: String? = null) {
     if (singboxProbeBlocksConnection || cachedSingboxSelectionBlocked(includeLive = true)) return
-    if (refreshingSubscriptionId != null || !subscriptionStoreAvailable) return
+    if (desktopBackupRecoveryRequired || refreshingSubscriptionId != null || !subscriptionStoreAvailable) return
     val groups = subscriptionGroups
     val targets = groups.filter { groupId == null || it.id == groupId }
         .flatMap { it.profiles }.distinctBy(DesktopSubscriptionProfile::id)
@@ -80,26 +80,35 @@ internal fun DesktopAppState.stopSingboxServerProbe() {
         singboxServerProbe.cancel()
         singboxProbeJob?.cancel()
     } else if (singboxProbeCleanupPending) {
+        val reservation = checkNotNull(singboxProbeReservation)
+        val generation = singboxProbeGeneration
         singboxProbeRunning = true
-        coroutineScope.launch {
+        singboxProbeJob = coroutineScope.launch(start = CoroutineStart.LAZY) {
             try {
-                val stopped = withContext(Dispatchers.IO) { singboxServerProbe.retryCleanup() }
-                singboxProbeCleanupPending = !stopped
-                if (stopped) {
-                    singboxProbeReservation?.close()
-                    singboxProbeReservation = null
-                    singboxProbeError = null
-                }
-            } finally {
-                singboxProbeRunning = false
+                withContext(Dispatchers.IO) { singboxServerProbe.retryCleanup() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                singboxProbeError = "Не удалось остановить тестовый sing-box. Повторите остановку."
             }
         }
+        singboxProbeJob?.invokeOnCompletion {
+            SwingUtilities.invokeLater {
+                if (generation == singboxProbeGeneration && singboxProbeReservation === reservation) {
+                    finishSingboxProbe(generation, reservation)
+                    if (!singboxProbeCleanupPending) singboxProbeError = null
+                }
+            }
+        }
+        singboxProbeJob?.start()
     }
 }
 
 internal fun DesktopAppState.saveSingboxProbeTimeout(seconds: Int) {
     if (seconds !in 1..10 ||
-        singboxProbeBlocksConnection ||
+        settingsChangeBlocked ||
+        desktopBackupRestoring ||
+        subscriptionCatalogCommitting ||
         userPreferences.singboxProbeTimeoutSeconds == seconds
     ) {
         return

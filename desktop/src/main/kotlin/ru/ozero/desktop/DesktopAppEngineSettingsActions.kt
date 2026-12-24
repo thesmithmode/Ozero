@@ -516,4 +516,13 @@ internal fun DesktopAppState.configuredProxyEngineIds(
             masque = masqueSettings.profile != null,
             gfVpn = gfVpnController.supported && gfVpnController.hasStartInput(gfVpnSettings, gfVpnNodes),
         ),
-    ) + linuxConfiguredNativeTargetIds(warpSlot)
+    ) + linuxConfiguredNativeTargetIds(warpSlot) +
+        (if (linuxTelegramTargetConfigured(warpSlot)) listOf("tgwss") else emptyList())
+
+private fun DesktopAppState.linuxTelegramTargetConfigured(
+    warpSlot: ru.ozero.desktop.settings.DesktopWarpProfileSlot?,
+): Boolean =
+    System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
+        desktopEngineReadiness.isSupported(DesktopEngineOption.TGWSS.name) &&
+        warpSlot != null &&
+        warpRuntimeSupport.canConnect

@@ -11,33 +11,77 @@ import ru.ozero.desktop.engines.singbox.PolicyTunTargetBridge
 import ru.ozero.desktop.engines.tgwss.TelegramWssRuntime
 import ru.ozero.desktop.engines.warp.DesktopWarpEgressTarget
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
+import ru.ozero.desktop.settings.DesktopEngineOption
+import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopWarpProfileSlot
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 
 /** The Linux TGWSS session must own a full policy TUN and its scoped WARP fallback. */
 internal fun DesktopAppState.startLinuxTelegramWssPolicy(
-    slot: DesktopWarpProfileSlot,
+    slot: DesktopWarpProfileSlot?,
     consentHandover: Boolean,
     cancellation: DesktopEngineSwitch.Cancellation?,
+    activeEngineId: String = "tgwss",
 ): CompletableFuture<DesktopEngineStartOutcome> {
-    if (!System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
-        return failedBeforeStart("Полный Telegram WSS fallback пока не реализован для этой платформы.")
-    }
-    val required = requiredPolicyEngineIds("tgwss")
-    val group = if (required.any { it in LINUX_NATIVE_POLICY_ENGINES }) UUID.randomUUID().toString() else null
-    // TGWSS owns its WARP parent exactly once. If another native egress is needed,
-    // the same WARP parent is represented by a Bridge alias in the policy group.
-    val prepared = if (group == null) setOf("tgwss") else setOf("tgwss", "warp")
     val ipv6 = userPreferences.ipv6Enabled
-    val additional = try {
-        configuredProxyTargetFactories(required, prepared, ipv6, consentHandover, slot, group)
+    val factories = try {
+        configuredLinuxTelegramPolicyFactories(requiredPolicyEngineIds(activeEngineId), slot, ipv6, consentHandover)
     } catch (failure: Exception) {
         return failedBeforeStart(failure.message ?: "Правила требуют недоступный target.")
     }
+    return startPreparedDesktopTargets(cancellation, emptyList()) {
+        policyRuntime.startTargets(
+            targets = emptyList(),
+            bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+            targetFactories = factories,
+            activeEngineId = activeEngineId,
+            consentHandover = consentHandover,
+            ipv6Enabled = ipv6,
+            dnsServerAddress = policyDnsServerAddress,
+        )
+    }
+}
+
+/** Plan both primary and secondary TGWSS before admitting any native runtime. */
+internal fun DesktopAppState.configuredLinuxTelegramPolicyFactories(
+    required: Set<String>,
+    warpSlot: DesktopWarpProfileSlot?,
+    ipv6: Boolean,
+    consentHandover: Boolean,
+): List<PolicyTunTargetFactory> {
+    require("tgwss" in required)
+    // This gate protects routes saved on another platform as well as the main
+    // connection selector. Do not provision even a primary engine on rejection.
+    require(
+        System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
+            desktopEngineReadiness.isSupported(DesktopEngineOption.TGWSS.name)
+    ) {
+        DesktopStrings.get("desktop_tg_unavailable", DesktopStrings.resolveTag(userPreferences.languageTag))
+    }
+    val slot = checkNotNull(warpSlot) { "Импортируйте профиль WARP перед подключением." }
+    check(warpRuntimeSupport.canConnect) { warpRuntimeSupport.connectionUnavailableReason }
+    val group = if (required.any { it in LINUX_NATIVE_POLICY_ENGINES }) UUID.randomUUID().toString() else null
+    // TGWSS owns its WARP parent exactly once. A grouped native policy uses
+    // a Bridge alias even if no rule explicitly chooses WARP itself.
+    val prepared = if (group == null) setOf("tgwss") else setOf("tgwss", "warp")
+    val additional = configuredProxyTargetFactories(required, prepared, ipv6, consentHandover, slot, group)
+    return orderLinuxTelegramPolicyFactories(
+        telegramPolicyFactory(slot, consentHandover, ipv6, group),
+        group?.let { telegramWarpAliasFactory(it) },
+        additional,
+    )
+}
+
+private fun DesktopAppState.telegramPolicyFactory(
+    slot: DesktopWarpProfileSlot,
+    consentHandover: Boolean,
+    ipv6: Boolean,
+    group: String?,
+): PolicyTunTargetFactory {
     val owner = NativeAttemptOwner {
         check(telegramWssRuntime.stop().get(150, TimeUnit.SECONDS)) { "Telegram WSS cleanup is pending." }
     }
-    val primary = PolicyTunTargetFactory("tgwss", owner) {
+    return PolicyTunTargetFactory("tgwss", owner) {
         val result = awaitNativeStart(
             telegramWssRuntime.start(slot.profile, slot.name, consentHandover, ipv6, group),
             telegramWssRuntime::cancelStart,
@@ -59,28 +103,16 @@ internal fun DesktopAppState.startLinuxTelegramWssPolicy(
             policyGroupId = group,
         )
     }
-    val warpAlias = group?.let {
-        PolicyTunTargetFactory("warp") {
-            PolicyTunTargetBridge.fromWarp(
-                "warp", checkNotNull(warpConnection.egressTarget()), AutoCloseable {},
-                isAlive = { telegramWssRuntime.state == TelegramWssRuntime.State.ACTIVE },
-                exitSignal = telegramWssRuntime.exitSignal(), policyGroupId = group,
-            )
-        }
-    }
-    val factories = orderLinuxTelegramPolicyFactories(primary, warpAlias, additional)
-    return startPreparedDesktopTargets(cancellation, emptyList()) {
-        policyRuntime.startTargets(
-            targets = emptyList(),
-            bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-            targetFactories = factories,
-            activeEngineId = "tgwss",
-            consentHandover = consentHandover,
-            ipv6Enabled = ipv6,
-            dnsServerAddress = policyDnsServerAddress,
+}
+
+private fun DesktopAppState.telegramWarpAliasFactory(group: String): PolicyTunTargetFactory =
+    PolicyTunTargetFactory("warp") {
+        PolicyTunTargetBridge.fromWarp(
+            "warp", checkNotNull(warpConnection.egressTarget()), AutoCloseable {},
+            isAlive = { telegramWssRuntime.state == TelegramWssRuntime.State.ACTIVE },
+            exitSignal = telegramWssRuntime.exitSignal(), policyGroupId = group,
         )
     }
-}
 
 /** All native parents must be admitted before TGWSS creates its child relay. */
 internal fun orderLinuxTelegramPolicyFactories(
