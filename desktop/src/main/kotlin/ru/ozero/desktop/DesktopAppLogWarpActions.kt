@@ -105,8 +105,12 @@ internal val DesktopAppState.cancelWarpConnect: () -> Boolean get() = {
     attemptCancelled || engineCancelled
 }
 
-internal val DesktopAppState.savedProfileId get() = userPreferences.selectedServerId?.takeIf {
-    userPreferences.lastEngineId == SINGBOX_ENGINE_ID && it.startsWith(SINGBOX_PROFILE_ID_PREFIX)
+internal val DesktopAppState.savedProfileId get() = if (userPreferences.singboxAutoSelect) {
+    SINGBOX_AUTOMATIC_SELECTION_ID
+} else {
+    userPreferences.selectedServerId?.takeIf {
+        userPreferences.lastEngineId == SINGBOX_ENGINE_ID && it.startsWith(SINGBOX_PROFILE_ID_PREFIX)
+    }
 }
 
 internal val DesktopAppState.selectedSubscriptionProfileId get() = savedProfileId?.removePrefix(

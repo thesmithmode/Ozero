@@ -50,12 +50,12 @@ internal fun standaloneByeDpiPolicyFailure(config: RoutingConfig, bypassLan: Boo
 internal fun DesktopAppState.desktopRoutingSetupFailure(engineId: String): String? {
     if (!routingEditor.valid) return "Исправьте ошибки правил маршрутизации перед подключением."
     val linux = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
-    val missingChainProfile = userPreferences.desktopProxyChainEnabled && profile == null
+    val missingChainProfile = userPreferences.desktopProxyChainEnabled && !singboxConfiguredForStart
     if (engineId == DesktopEngineOption.BYEDPI.name && linux && missingChainProfile) {
         return SINGBOX_SETUP
     }
     val chained = linux &&
-        shouldUseByeDpiSingboxChain(profile != null, userPreferences.desktopProxyChainEnabled)
+        shouldUseByeDpiSingboxChain(singboxConfiguredForStart, userPreferences.desktopProxyChainEnabled)
     if (engineId != DesktopEngineOption.BYEDPI.name || chained) return null
     return standaloneByeDpiPolicyFailure(
         routingEditor.config,
@@ -506,6 +506,7 @@ private fun DesktopAppState.startConfiguredByeDpiChain(
 internal fun DesktopAppState.resolveConfiguredSingbox(
     requireChainConfig: Boolean = userPreferences.desktopProxyChainEnabled,
 ): Result<SingboxDesktopProfile> = runCatching {
+    if (singboxAutomaticSelected) return@runCatching singboxAutomaticPlan.getOrThrow().profile
     val selected = checkNotNull(profile) { SINGBOX_SETUP }
     val selectedId = selectedSubscriptionProfileId
     val wrapperIds = if (selectedId == null) {

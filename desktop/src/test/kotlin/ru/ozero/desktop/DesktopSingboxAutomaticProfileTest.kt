@@ -1,0 +1,216 @@
+package ru.ozero.desktop
+
+import java.io.IOException
+import java.nio.file.Files
+import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
+import ru.ozero.desktop.engines.singbox.DesktopSingboxAutomaticCatalog
+import ru.ozero.desktop.engines.singbox.createDesktopSingboxAutomaticPlan
+import ru.ozero.desktop.settings.BackupCategory
+import ru.ozero.desktop.settings.DesktopBackupArchive
+import ru.ozero.desktop.settings.DesktopBackupData
+import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopSubscriptionGroup
+import ru.ozero.desktop.settings.DesktopSubscriptionProfile
+import ru.ozero.desktop.settings.DesktopSubscriptionStore
+import ru.ozero.desktop.settings.DesktopUserPreferences
+import ru.ozero.shared.routingui.RoutingPresets
+import ru.ozero.singboxconfig.ConfigBuilder
+import ru.ozero.singboxfmt.VLESSBean
+
+internal fun autoSubscription(vararg hosts: String, order: Int = 0): DesktopSubscriptionGroup {
+    val id = DesktopSubscriptionStore.newGroupId()
+    val profiles = hosts.map { host ->
+        val bean = VLESSBean().apply {
+            uuid = "12345678-1234-1234-1234-123456789abc"
+            serverAddress = host
+            serverPort = 443
+            type = "tcp"
+            security = "none"
+        }
+        val json = ConfigBuilder.buildProfileChainProxyConfig(bean, emptyList(), 10818, ipv6Enabled = false)
+        DesktopSubscriptionProfile(DesktopSubscriptionStore.profileId(id, json), host, json)
+    }
+    return DesktopSubscriptionGroup(
+        id, "Source $order", "https://source.example/list/$order",
+        autoUpdate = false, userOrder = order, serverCount = profiles.size, profiles = profiles,
+    )
+}
+
+internal class DesktopSingboxAutomaticProfileTest {
+    @Test
+    fun `uses the same URLTest as Android with deduplication and ordered wrappers`() {
+        val group = autoSubscription("first.example", "second.example", "third.example")
+        val duplicate = autoSubscription("first.example", "third.example", "fourth.example", order = 1)
+        val wrappers = group.profiles.take(2).map { it.id }
+        val plan = createDesktopSingboxAutomaticPlan(listOf(duplicate, group), wrappers, false)
+        val outbounds = JSONObject(plan.profile.sourceJson).getJSONArray("outbounds")
+        val selector = outbounds.getJSONObject(0)
+        assertEquals(2, plan.candidateCount)
+        assertEquals("urltest", selector.getString("type"))
+        assertEquals("proxy", selector.getString("tag"))
+        assertEquals("https://www.gstatic.com/generate_204", selector.getString("url"))
+        assertEquals("3m", selector.getString("interval"))
+        assertEquals(50, selector.getInt("tolerance"))
+        assertTrue(selector.getBoolean("interrupt_exist_connections"))
+        assertEquals("30m", selector.getString("idle_timeout"))
+        assertEquals(listOf("proxy-0", "proxy-1"), selector.getJSONArray("outbounds").toList())
+        assertEquals("first.example", outbounds.getJSONObject(1).getString("server"))
+        assertFalse(outbounds.getJSONObject(1).has("detour"))
+        assertEquals("ozero-chain-0", outbounds.getJSONObject(2).getString("detour"))
+        assertEquals("third.example", outbounds.getJSONObject(3).getString("server"))
+        assertEquals("ozero-chain-1", outbounds.getJSONObject(3).getString("detour"))
+        assertEquals("fourth.example", outbounds.getJSONObject(4).getString("server"))
+        assertEquals("ozero-chain-1", outbounds.getJSONObject(4).getString("detour"))
+        assertEquals("direct", outbounds.getJSONObject(5).getString("type"))
+        assertEquals("proxy", JSONObject(plan.profile.sourceJson).getJSONObject("route").getString("final"))
+    }
+
+    @Test
+    fun `bounded cache changes when data or IP family changes and rejects unapproved outbounds`() {
+        val group = autoSubscription("2001:db8::1", *(1..49).map { "node$it.example" }.toTypedArray())
+        val cache = DesktopSingboxAutomaticCatalog()
+        val groups = listOf(group, autoSubscription("node50.example", order = 1))
+        val first = cache.plan(groups, emptyList(), false).getOrThrow()
+        assertEquals(50, first.candidateCount)
+        assertFalse(first.profile.upstreamHosts.any { it.contains(':') })
+        assertSame(first, cache.plan(groups, emptyList(), false).getOrThrow())
+        val ipv6 = cache.plan(groups, emptyList(), true).getOrThrow()
+        assertTrue("2001:db8:0:0:0:0:0:1" in ipv6.profile.upstreamHosts)
+        assertFalse("node50.example" in ipv6.profile.upstreamHosts)
+        val original = group.profiles[1]
+        val root = JSONObject(original.profileJson)
+        root.getJSONArray("outbounds").getJSONObject(0).put("detour", "direct")
+        val invalid = original.copy(profileJson = root.toString())
+        val modified = listOf(group.copy(profiles = listOf(invalid, group.profiles[2])))
+        val recovered = cache.plan(modified, emptyList(), false).getOrThrow()
+        assertEquals(1, recovered.candidateCount)
+        assertEquals(listOf("node2.example"), recovered.profile.upstreamHosts)
+        assertTrue(cache.plan(modified, listOf(invalid.id), false).isFailure)
+        assertTrue(cache.plan(modified, listOf("unavailable"), false).isFailure)
+        val altered = JSONObject(original.profileJson)
+        altered.getJSONArray("outbounds").getJSONObject(0).put(
+            "tls", JSONObject().put("enabled", true).put("certificate_path", "/not-a-real-certificate.pem"),
+        )
+        val unsafeTls = original.copy(profileJson = altered.toString())
+        assertTrue(cache.plan(listOf(group.copy(profiles = listOf(unsafeTls))), emptyList(), false).isFailure)
+        assertTrue(cache.plan(emptyList(), emptyList(), false).isFailure)
+    }
+}
+
+internal class MainSingboxAutomaticSelectionTest : MainDesktopActionFixture() {
+    @Test
+    fun `Auto remains configured through other engine selection subscription replacement and manual choice`() {
+        val group = autoSubscription("first.example", "second.example")
+        val replacement = autoSubscription("new.example")
+        with(desktop) {
+            subscriptionStore.save(listOf(group))
+            subscriptionGroups = listOf(group)
+            selectAutomaticSingbox()
+            assertTrue(singboxAutomaticSelected)
+            assertTrue(singboxConfiguredForStart)
+            assertNull(profile)
+            assertEquals("sb-auto", preferencesStore.load().selectedServerId)
+            assertTrue(preferencesStore.load().singboxAutoSelect)
+            assertEquals(2, singboxAutomaticPlan.getOrThrow().candidateCount)
+            userPreferences = userPreferences.copy(lastEngineId = "warp", selectedServerId = "warp-profile-other")
+            preferencesStore.save(userPreferences)
+            userPreferences = preferencesStore.load()
+            assertTrue(singboxAutomaticSelected)
+            assertEquals("sb-auto", savedProfileId)
+            assertEquals(
+                listOf("first.example", "second.example"),
+                resolveConfiguredSingbox(requireChainConfig = false).getOrThrow().upstreamHosts,
+            )
+            subscriptionStore.save(listOf(replacement))
+            subscriptionGroups = listOf(replacement)
+            assertEquals(listOf("new.example"), resolveConfiguredSingbox().getOrThrow().upstreamHosts)
+            changeSingboxChainMember(replacement.profiles.single().id, true)
+            assertTrue(userPreferences.singboxChainProfileIds.isEmpty())
+            subscriptionGroups = emptyList()
+            assertFalse(singboxConfiguredForStart)
+            assertTrue(singboxAutomaticSelected)
+            assertTrue(resolveConfiguredSingbox().isFailure)
+            subscriptionGroups = listOf(replacement)
+            selectSubscriptionProfile(replacement.profiles.single())
+            assertFalse(singboxAutomaticSelected)
+            assertTrue(singboxConfiguredForStart)
+            assertFalse(preferencesStore.load().singboxAutoSelect)
+            assertEquals("sb-" + replacement.profiles.single().id, savedProfileId)
+        }
+    }
+
+    @Test
+    fun `nonsecret and encrypted backups retain independent Auto selection but omit it from noncore exports`() {
+        val preferencesStore = DesktopPreferencesStore(home.resolve("preferences"))
+        val configured = DesktopUserPreferences(
+            lastEngineId = "warp",
+            selectedServerId = "warp-profile-other",
+            singboxAutoSelect = true,
+        )
+        preferencesStore.save(configured)
+        assertEquals(configured, preferencesStore.load())
+        val path = home.resolve("backup.properties")
+        preferencesStore.exportBackup(path)
+        assertEquals(configured, preferencesStore.importBackup(path))
+        val password = "test-password".toCharArray()
+        val backup = DesktopBackupData(
+            configured, emptyList(),
+            subscriptionGroups = listOf(autoSubscription("node.example")),
+            categories = setOf(BackupCategory.CORE),
+        )
+        val archive = DesktopBackupArchive.encrypt(backup, password)
+        assertEquals(14, archive[4].toInt())
+        val restored = DesktopBackupArchive.decrypt(archive, password)
+        assertEquals(configured, restored.preferences)
+        assertEquals(backup.subscriptionGroups, restored.subscriptionGroups)
+        assertEquals(setOf(BackupCategory.CORE), restored.categories)
+        assertNull(restored.localSingboxProfileJson)
+        val excluded = backup.copy(categories = setOf(BackupCategory.MASQUE))
+        val partial = DesktopBackupArchive.decrypt(DesktopBackupArchive.encrypt(excluded, password), password)
+        assertFalse(partial.preferences.singboxAutoSelect)
+        assertTrue(partial.subscriptionGroups.isEmpty())
+        val combined = backup.copy(
+            categories = setOf(BackupCategory.CORE, BackupCategory.GFVPN),
+            routingConfig = RoutingPresets.fullTunnel(),
+            gfVpnSettings = GfVpnV2Settings(manualLinks = "test-link"),
+        )
+        val combinedRestored = DesktopBackupArchive.decrypt(DesktopBackupArchive.encrypt(combined, password), password)
+        assertEquals(combined.preferences, combinedRestored.preferences)
+        assertEquals(combined.routingConfig, combinedRestored.routingConfig)
+        assertEquals(combined.gfVpnSettings, combinedRestored.gfVpnSettings)
+
+        val original = Files.readString(path)
+        Files.writeString(path, original.replace("schemaVersion=4", "schemaVersion=3"))
+        assertThrows(IOException::class.java) { preferencesStore.importBackup(path) }
+        Files.writeString(path, original.replace("singboxAutoSelect=true", "singboxAutoSelect=invalid"))
+        assertThrows(IOException::class.java) { preferencesStore.importBackup(path) }
+        assertEquals(configured, preferencesStore.load())
+    }
+
+    @Test
+    fun `actual restore preserves Auto without a stale concrete profile even when a different engine was selected`() {
+        val group = autoSubscription("saved.example")
+        val configured = DesktopUserPreferences(lastEngineId = "warp", singboxAutoSelect = true)
+        val backup = DesktopBackupData(configured, emptyList(), subscriptionGroups = listOf(group))
+        with(desktop) {
+            subscriptionStore.save(listOf(group))
+            subscriptionGroups = listOf(group)
+            selectSubscriptionProfile(group.profiles.single())
+            assertFalse(userPreferences.singboxAutoSelect)
+            val restored = restoreDesktopBackup(backup, setOf(BackupCategory.CORE), onboardingImport = false)
+            applyDesktopRestore(restored)
+            assertTrue(preferencesStore.load().singboxAutoSelect)
+            assertNull(profile)
+            assertTrue(singboxConfiguredForStart)
+            assertEquals(listOf("saved.example"), resolveConfiguredSingbox().getOrThrow().upstreamHosts)
+        }
+    }
+}

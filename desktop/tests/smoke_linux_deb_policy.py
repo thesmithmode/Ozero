@@ -261,23 +261,40 @@ def gf_marker_peer():
         listener.listen()
         listener.settimeout(120)
         print("ready", flush=True)
-        for _ in range(2):
+        mixed_count = 0
+        auto_probe = False
+        auto_data = False
+        while mixed_count < 2 or not (auto_probe and auto_data):
             connection, source = listener.accept()
             # A physical bypass from the client namespace is never accepted as proxy evidence.
             require(source[0] in (GF_DEST, GF_PEER, lab.ENDPOINT, "127.0.0.1"), "gfVPN marker arrived from the client")
             with connection, connection.makefile("rb") as stream:
                 connection.settimeout(8)
-                require(stream.readline(256) == b"GET /ozero-vpn-smoke HTTP/1.1\r\n", "Missing gfVPN marker request")
+                request = stream.readline(256)
                 for _ in range(32):
                     if stream.readline(2048) == b"\r\n":
                         break
                 else:
                     raise RuntimeError("Malformed gfVPN marker headers")
+                if request in (b"HEAD /ozero-auto-probe HTTP/1.1\r\n", b"GET /ozero-auto-probe HTTP/1.1\r\n"):
+                    connection.sendall(b"HTTP/1.1 204 No Content\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+                    if not auto_probe:
+                        print("auto-probe", flush=True)
+                    auto_probe = True
+                    continue
+                if request == b"GET /ozero-auto-data HTTP/1.1\r\n":
+                    marker = b"policy-auto"
+                    auto_data = True
+                    print("auto-data", flush=True)
+                else:
+                    require(request == b"GET /ozero-vpn-smoke HTTP/1.1\r\n", "Missing gfVPN marker request")
+                    marker = GF_MARKER
+                    mixed_count += 1
+                    print("marker", flush=True)
                 connection.sendall(
                     b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s"
-                    % (len(GF_MARKER), GF_MARKER)
+                    % (len(marker), marker)
                 )
-                print("marker", flush=True)
 
 
 def start_gf_xray_peer(stack, namespace, user):
@@ -490,7 +507,8 @@ def exercise(uid, launcher, groups=False, gfvpn=False):
             require("OZERO_INSTALLED_LINUX_POLICY_GROUPS_OK" in result.stdout.splitlines(),
                     "Missing policy group ordering marker")
         elif gfvpn:
-            for marker in ("OZERO_GFVPN_SECONDARY_TRAFFIC_OK", "OZERO_GFVPN_SECONDARY_CLEANUP_OK"):
+            for marker in ("OZERO_GFVPN_SECONDARY_TRAFFIC_OK", "OZERO_GFVPN_SECONDARY_CLEANUP_OK",
+                           "OZERO_SINGBOX_AUTOMATIC_EGRESS_OK"):
                 require(marker in result.stdout.splitlines(), "Missing gfVPN policy marker: " + marker)
         else:
             for marker in ("OZERO_POLICY_DNS_UDP_AND_SYSTEM_OK", "OZERO_POLICY_UPSTREAM_LOSS_CONFIRMED"):
@@ -502,8 +520,11 @@ def exercise(uid, launcher, groups=False, gfvpn=False):
             require(direct_peer.stdout.read().splitlines() == ["dns", "http"] * 2,
                     "Direct DNS and HTTP did not use the controlled peer exactly once per cycle")
         elif gfvpn:
-            require(gf_marker.wait(timeout=5) == 0 and gf_marker.stdout.read().splitlines() == ["marker", "marker"],
-                    "The gfVPN peer did not serve both authenticated readiness and policy TUN traffic")
+            require(gf_marker.wait(timeout=5) == 0, "The controlled VLESS peer did not finish")
+            markers = gf_marker.stdout.read().splitlines()
+            require(markers[:2] == ["marker", "marker"] and markers.count("marker") == 2
+                    and "auto-probe" in markers and "auto-data" in markers,
+                    "The peer did not observe readiness, policy traffic, and native Auto probe and data")
             require(gf_xray.poll() is None, "The isolated Xray peer exited unexpectedly")
         else:
             require(resolver.poll() is None and select.select([resolver.stdout], [], [], 5)[0]

@@ -1,18 +1,25 @@
 package ru.ozero.desktop
 
+import java.io.IOException
 import java.net.InetSocketAddress
+import java.net.ProtocolException
 import java.net.Proxy
 import java.net.Socket
 import java.util.concurrent.TimeUnit
+import org.json.JSONObject
 import ru.ozero.desktop.InstalledLinuxVpnLifecycleSmoke.RunDependencies
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Engine
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.engines.singbox.createDesktopSingboxAutomaticPlan
 import ru.ozero.desktop.engines.tgwss.WarpSocksSocketFactory
 import ru.ozero.desktop.settings.DesktopGfVpnStartPlan
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.settings.DesktopSubscriptionGroup
+import ru.ozero.desktop.settings.DesktopSubscriptionProfile
+import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.routing.RoutePlan
@@ -20,6 +27,8 @@ import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupSources
+import ru.ozero.singboxconfig.ConfigBuilder
+import ru.ozero.singboxfmt.VLESSBean
 
 /** Only runs in the root-owned isolated Debian policy lab; both egresses use packaged engines. */
 internal object InstalledLinuxGfVpnPolicySmoke {
@@ -103,10 +112,69 @@ internal object InstalledLinuxGfVpnPolicySmoke {
                     println("OZERO_GFVPN_SECONDARY_TRAFFIC_OK")
                 }
             }
+            verifyAutomaticSelection(bundle)
         }
         InstalledLinuxPolicyTunSmoke.requireLabNetwork(dependencies, physicalDefault = true)
         InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, GF_PEER, "lab0")
         println("OZERO_GFVPN_SECONDARY_CLEANUP_OK")
+    }
+
+    /**
+     * A dead first candidate and a live VLESS peer exercise the production desktop Auto
+     * builder and exact bundled native URLTest. Only the probe URL/interval are replaced
+     * in the isolated lab, so this test never contacts Google's service.
+     */
+    private fun verifyAutomaticSelection(bundle: BundledSingboxRuntime) {
+        val groupId = DesktopSubscriptionStore.newGroupId()
+        val profiles = listOf(1083, 1082).map { port ->
+            val bean = VLESSBean().apply {
+                serverAddress = GF_PEER
+                serverPort = port
+                uuid = "b831381d-6324-4d53-ad4f-8cda48b30811"
+                type = "tcp"
+                security = "none"
+            }
+            val config = ConfigBuilder.buildProfileChainProxyConfig(bean, emptyList(), 10818, ipv6Enabled = false)
+            DesktopSubscriptionProfile(DesktopSubscriptionStore.profileId(groupId, config), "Lab $port", config)
+        }
+        val group = DesktopSubscriptionGroup(groupId, "Lab", "https://lab.invalid", profiles = profiles)
+        val plan = createDesktopSingboxAutomaticPlan(listOf(group), emptyList(), false)
+        check(plan.candidateCount == 2)
+        val config = JSONObject(plan.profile.sourceJson)
+        val auto = config.getJSONArray("outbounds").getJSONObject(0)
+        check(auto.getString("type") == "urltest")
+        auto.put("url", "http://$SECONDARY:$PORT/ozero-auto-probe").put("interval", "2s").put("tolerance", 0)
+        val profile = SingboxDesktopProfile.parse(config.toString())
+        bundle.createEngine(profile).start(profile.sourceJson).use { session ->
+            val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress(session.host, session.port))
+            awaitAutomaticEgress(proxy)
+        }
+        println("OZERO_SINGBOX_AUTOMATIC_EGRESS_OK")
+    }
+
+    private fun awaitAutomaticEgress(proxy: Proxy) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+        while (true) {
+            try {
+                check(requestAutomaticMarker(proxy) == "policy-auto")
+                return
+            } catch (failure: ProtocolException) {
+                throw failure
+            } catch (failure: IOException) {
+                if (System.nanoTime() >= deadline) throw failure
+                Thread.sleep(250)
+            }
+        }
+    }
+
+    private fun requestAutomaticMarker(proxy: Proxy): String = Socket(proxy).use { socket ->
+        socket.connect(InetSocketAddress(SECONDARY, PORT), 2_000)
+        socket.soTimeout = 3_000
+        socket.getOutputStream().write(
+            "GET /ozero-auto-data HTTP/1.1\r\nHost: $SECONDARY\r\nConnection: close\r\n\r\n"
+                .toByteArray(Charsets.US_ASCII),
+        )
+        readInstalledHttpMarker(socket.getInputStream())
     }
 
     private fun request(address: String): String = Socket(Proxy.NO_PROXY).use { socket ->

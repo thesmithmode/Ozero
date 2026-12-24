@@ -189,6 +189,7 @@ private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier) {
             null
         }
     }
+    val autoPlan = if (singboxAutomaticSelected) singboxAutomaticPlan else null
     SingboxProfileSettingsScreen(
         modifier = modifier,
         scrollState = singboxSettingsScrollState,
@@ -228,6 +229,10 @@ private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier) {
             sortSubscriptionProfilesByName = userPreferences.singboxSortByName,
             onSubscriptionProfileSortChanged = setSubscriptionProfileSortByName,
             onSelectSubscriptionProfile = { selectSubscriptionProfile(it) },
+            automaticSelected = singboxAutomaticSelected,
+            automaticCandidateCount = autoPlan?.getOrNull()?.candidateCount ?: 0,
+            automaticUnavailable = autoPlan?.isFailure == true,
+            onSelectAutomatic = { selectAutomaticSingbox() },
         ),
         onSelectImportedProfile = { importedProfile ->
             if (!singboxProfileChangeBlocked()) {

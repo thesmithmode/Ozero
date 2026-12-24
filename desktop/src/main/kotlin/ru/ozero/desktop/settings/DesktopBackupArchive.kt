@@ -103,6 +103,7 @@ internal object DesktopBackupArchive {
         validatePassword(password)
         val selected = data.selectedData()
         val version = when {
+            selected.preferences.singboxAutoSelect -> AUTOMATIC_SELECTION_VERSION
             BackupCategory.GFVPN in selected.categories -> GFVPN_VERSION
             selected.routingConfig != null -> ROUTING_VERSION
             selected.masqueProfileJson == null && selected.masqueTransport != MasqueTransport.AUTO.name ->
@@ -229,6 +230,7 @@ internal object DesktopBackupArchive {
             .put("singboxSortByName", preferences.singboxSortByName)
             .put("urNetworkTermsAccepted", preferences.urNetworkTermsAccepted)
             .put("colorMode", preferences.colorMode.name)
+        if (preferences.singboxAutoSelect) preferenceJson.put("singboxAutoSelect", true)
         preferences.languageTag?.let { preferenceJson.put("languageTag", it) }
         preferences.lastTabId?.let { preferenceJson.put("lastTabId", it) }
         preferences.lastEngineId?.let { preferenceJson.put("lastEngineId", it) }
@@ -283,7 +285,7 @@ internal object DesktopBackupArchive {
                     val savedRouting = data.routingConfig?.let { JSONObject(DesktopRoutingConfigJson.toJson(it)) }
                     put("routingPolicy", savedRouting ?: JSONObject.NULL)
                 }
-                if (version == GFVPN_VERSION) {
+                if (version >= GFVPN_VERSION) {
                     val savedGfVpn = data.gfVpnSettings?.let { settings ->
                         DesktopGfVpnSettingsStore.encode(settings).also { DesktopGfVpnSettingsStore.decodeBackup(it) }
                     }
@@ -332,7 +334,7 @@ internal object DesktopBackupArchive {
             ROUTING_VERSION ->
                 BYEDPI_ROOT_FIELDS - "appMode" +
                     setOf("categories", "localSingboxProfile", "masqueTransport", "routingPolicy")
-            GFVPN_VERSION ->
+            GFVPN_VERSION, AUTOMATIC_SELECTION_VERSION ->
                 BYEDPI_ROOT_FIELDS - "appMode" +
                     setOf("categories", "localSingboxProfile", "masqueTransport", "routingPolicy", "gfVpn")
             STANDALONE_TRANSPORT_VERSION ->
@@ -352,6 +354,12 @@ internal object DesktopBackupArchive {
             ?: throw IOException("Backup preferences are invalid")
         if (!PREFERENCE_FIELDS.containsAll(preferencesJson.keys().asSequence().toSet())) {
             throw IOException("Backup preferences contain unsupported fields")
+        }
+        if (version < AUTOMATIC_SELECTION_VERSION && preferencesJson.has("singboxAutoSelect")) {
+            throw IOException("Backup preferences contain unsupported fields")
+        }
+        if (version == AUTOMATIC_SELECTION_VERSION && preferencesJson.opt("singboxAutoSelect") != true) {
+            throw IOException("Backup sing-box auto-select mode is invalid")
         }
         for (key in preferencesJson.keys()) {
             val value = preferencesJson.opt(key)
@@ -415,6 +423,7 @@ internal object DesktopBackupArchive {
                 operaServerAddress = preferencesJson.optString("operaServerAddress")
                     .takeIf { preferencesJson.has("operaServerAddress") },
                 singboxSortByName = preferencesJson.optBoolean("singboxSortByName", false),
+                singboxAutoSelect = preferencesJson.optBoolean("singboxAutoSelect", false),
                 urNetworkTermsAccepted = preferencesJson.optBoolean("urNetworkTermsAccepted", false),
                 colorMode = if (preferencesJson.has("colorMode")) {
                     DesktopColorMode.valueOf(preferencesJson.getString("colorMode"))
@@ -534,7 +543,7 @@ internal object DesktopBackupArchive {
             val invalidTypes = requested.any { it !is String }
             val duplicateNames = requested.distinct().size != requested.size
             val unknownNames = requested.any { name ->
-                (name == BackupCategory.GFVPN.name && version != GFVPN_VERSION) ||
+                (name == BackupCategory.GFVPN.name && version < GFVPN_VERSION) ||
                     (name != "MASTER_DNS" && BackupCategory.entries.none { it.name == name })
             }
             val invalidShape = invalidCount || invalidTypes || duplicateNames
@@ -550,12 +559,19 @@ internal object DesktopBackupArchive {
                 if (root.has("byeDpiSettings")) add(BackupCategory.BYEDPI)
             }
         }
+        if (preferences.singboxAutoSelect && BackupCategory.CORE !in categories) {
+            throw IOException("Sing-box auto-select must belong to core settings")
+        }
         return DesktopBackupData(
             categories = categories,
             containsFptnTokenSection = root.has("fptnToken"),
             containsSubscriptionSection = root.has("subscriptionGroups"),
-            gfVpnSettings = if (version == GFVPN_VERSION) {
-                if (BackupCategory.GFVPN !in categories) throw IOException("Missing gfVPN category")
+            gfVpnSettings = if (version >= GFVPN_VERSION) {
+                if (BackupCategory.GFVPN !in categories &&
+                    (version == GFVPN_VERSION || root.opt("gfVpn") != JSONObject.NULL)
+                ) {
+                    throw IOException("Missing gfVPN category")
+                }
                 when (val item = root.opt("gfVpn")) {
                     JSONObject.NULL -> null
                     is JSONObject -> DesktopGfVpnSettingsStore.decodeBackup(item)
@@ -565,7 +581,7 @@ internal object DesktopBackupArchive {
                 null
             },
             routingConfig = if (version == ROUTING_VERSION ||
-                version == GFVPN_VERSION &&
+                version >= GFVPN_VERSION &&
                 !root.isNull("routingPolicy")
             ) {
                 if (BackupCategory.CORE !in categories) throw IOException("Routing must belong to core settings")
@@ -843,6 +859,7 @@ internal object DesktopBackupArchive {
     private const val STANDALONE_TRANSPORT_VERSION = 11
     private const val ROUTING_VERSION = 12
     private const val GFVPN_VERSION = 13
+    private const val AUTOMATIC_SELECTION_VERSION = 14
     private val SUPPORTED_FORMAT_VERSIONS =
         setOf(
             LEGACY_FORMAT_VERSION,
@@ -858,6 +875,7 @@ internal object DesktopBackupArchive {
             STANDALONE_TRANSPORT_VERSION,
             ROUTING_VERSION,
             GFVPN_VERSION,
+            AUTOMATIC_SELECTION_VERSION,
         )
     private const val SALT_BYTES = 16
     private const val NONCE_BYTES = 12
@@ -897,9 +915,11 @@ internal object DesktopBackupArchive {
         "ipv6Enabled", "dnsPresetId",
         "splitTunnelMode", "manualEngineId", "singboxChainProfileIds", "engineAutoPriority",
         "desktopProxyChainEnabled", "operaRegion", "operaSelection", "operaServerAddress",
-        "singboxSortByName", "urNetworkTermsAccepted", "colorMode",
+        "singboxSortByName", "urNetworkTermsAccepted", "colorMode", "singboxAutoSelect",
     )
-    private val BOOLEAN_PREFERENCE_FIELDS =
-        setOf("autoConnect", "ipv6Enabled", "desktopProxyChainEnabled", "singboxSortByName", "urNetworkTermsAccepted")
+    private val BOOLEAN_PREFERENCE_FIELDS = setOf(
+        "autoConnect", "ipv6Enabled", "desktopProxyChainEnabled", "singboxSortByName", "urNetworkTermsAccepted",
+        "singboxAutoSelect",
+    )
     private val PROFILE_FIELDS = setOf("id", "name", "config")
 }

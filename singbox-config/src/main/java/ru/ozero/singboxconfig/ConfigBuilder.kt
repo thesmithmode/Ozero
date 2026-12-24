@@ -121,13 +121,7 @@ object ConfigBuilder {
         require(supported.size <= MAX_AUTO_OUTBOUNDS) { "auto-select supports at most $MAX_AUTO_OUTBOUNDS outbounds" }
         require(supported.isNotEmpty()) { "no beans with supported transport types" }
         val proxyOutbounds = supported.mapIndexed { index, bean -> beanOutbound(bean, "proxy-$index") }
-        val tagList = proxyOutbounds.indices.joinToString(",") { jsonString("proxy-$it") }
-        val urltest = buildString {
-            append("""{"type":"urltest","tag":"proxy","outbounds":[$tagList],""")
-            append(""""url":"$AUTO_SELECT_PROBE_URL",""")
-            append(""""interval":"3m","tolerance":50,""")
-            append(""""interrupt_exist_connections":true,"idle_timeout":"30m"}""")
-        }
+        val urltest = autoSelectOutbound(proxyOutbounds.size)
         return buildFullConfig(listOf(urltest) + proxyOutbounds, probeSocksPort, dnsServers, ipv6Enabled)
             .also { json ->
                 require(json.toByteArray(Charsets.UTF_8).size <= MAX_AUTO_CONFIG_BYTES) {
@@ -244,14 +238,36 @@ object ConfigBuilder {
         val proxyOutbounds = supported.mapIndexed { index, bean ->
             beanOutbound(bean, "proxy-$index", detour = detourTag)
         }
-        val tagList = proxyOutbounds.indices.joinToString(",") { jsonString("proxy-$it") }
-        val urltest = buildString {
+        val urltest = autoSelectOutbound(proxyOutbounds.size)
+        return buildChainFullConfig(socksPort, listOf(urltest) + proxyOutbounds, upstream, dnsServers, ipv6Enabled)
+    }
+
+    // Desktop persists canonical single-proxy configurations instead of Android beans.
+    // Both platforms use the same native URLTest and DNS/route envelope.
+    internal fun buildCachedAutoProxyConfig(
+        candidates: List<String>,
+        wrappers: List<String>,
+        socksPort: Int,
+        ipv6Enabled: Boolean,
+    ): String {
+        require(candidates.size in 1..MAX_AUTO_OUTBOUNDS)
+        return buildChainFullConfig(
+            socksPort,
+            listOf(autoSelectOutbound(candidates.size)) + wrappers + candidates,
+            null,
+            EngineConfig.Singbox.DEFAULT_DNS_SERVERS,
+            ipv6Enabled,
+        ).also { require(it.toByteArray(Charsets.UTF_8).size <= MAX_AUTO_CONFIG_BYTES) }
+    }
+
+    private fun autoSelectOutbound(count: Int): String {
+        val tagList = (0 until count).joinToString(",") { jsonString("proxy-$it") }
+        return buildString {
             append("""{"type":"urltest","tag":"proxy","outbounds":[$tagList],""")
             append(""""url":"$AUTO_SELECT_PROBE_URL",""")
             append(""""interval":"3m","tolerance":50,""")
             append(""""interrupt_exist_connections":true,"idle_timeout":"30m"}""")
         }
-        return buildChainFullConfig(socksPort, listOf(urltest) + proxyOutbounds, upstream, dnsServers, ipv6Enabled)
     }
 
     fun buildProbeConfig(

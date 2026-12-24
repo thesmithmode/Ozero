@@ -458,7 +458,7 @@ internal val DesktopAppState.desktopEngineReadiness get() = DesktopEngineReadine
             "Полный туннель ByeDPI недоступен на этой платформе. Используйте Linux x86_64 с установленным пакетом Ozero."
         else -> "ByeDPI поддерживается на Linux и Windows x86_64. Для полного туннеля используйте Linux x86_64."
     },
-    singboxConfigured = profile != null,
+    singboxConfigured = singboxConfiguredForStart,
     operaConfigured = userPreferences.operaServerAddress != null,
     masqueConfigured = masqueSettings.profile != null,
     fptnConfigured = fptnToken != null && selectedFptnServer != null,
@@ -489,8 +489,8 @@ internal fun DesktopAppState.requiredPolicyEngineIds(activeEngineId: String): Se
 internal fun DesktopAppState.configuredProxyEngineIds(): List<String> =
     DesktopPolicyEnginePlan.configuredProxyTargetIds(
         DesktopProxyTargetAvailability(
-            singbox = profile != null,
-            byeDpiSingbox = profile != null && byeDpiCapabilities.availableForFullTunnel,
+            singbox = singboxConfiguredForStart,
+            byeDpiSingbox = singboxConfiguredForStart && byeDpiCapabilities.availableForFullTunnel,
             opera = userPreferences.operaServerAddress != null,
             masque = masqueSettings.profile != null,
             gfVpn = gfVpnController.supported && gfVpnController.hasStartInput(gfVpnSettings, gfVpnNodes),

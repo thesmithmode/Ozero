@@ -5,6 +5,8 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.hasAnySibling
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -98,6 +100,29 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
             assertNull(preferences.load().selectedServerId)
             assertTrue(preferences.load().singboxChainProfileIds.isEmpty())
             assertEquals("SINGBOX", preferences.load().manualEngineId)
+        }
+    }
+
+    @Test
+    fun `Auto radio commits the mode and restores it without a fake selected profile`() {
+        val group = autoSubscription("first.example", "second.example")
+        DesktopSubscriptionStore().save(listOf(group))
+        val preferences = DesktopPreferencesStore()
+        app(SettingsDestination.Singbox) {
+            val auto = onNodeWithTag("singbox_auto_mode_item")
+            auto.assertIsNotSelected()
+            click(auto)
+            auto.assertIsSelected()
+            assertTrue(preferences.load().singboxAutoSelect)
+            onNodeWithText("Доступные серверы: 2").assertExists()
+            onNodeWithText("Выбран").assertDoesNotExist()
+        }
+        app(SettingsDestination.Singbox) {
+            onNodeWithTag("singbox_auto_mode_item").assertIsSelected()
+            onNodeWithText("Доступные серверы: 2").assertExists()
+            click(onAllNodesWithText("Выбрать")[0])
+            onNodeWithTag("singbox_auto_mode_item").assertIsNotSelected()
+            assertFalse(preferences.load().singboxAutoSelect)
         }
     }
 

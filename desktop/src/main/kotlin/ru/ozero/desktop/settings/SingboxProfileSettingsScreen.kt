@@ -79,6 +79,10 @@ internal data class SingboxSubscriptionSelection(
     val sortSubscriptionProfilesByName: Boolean = false,
     val onSubscriptionProfileSortChanged: (Boolean) -> Unit = {},
     val onSelectSubscriptionProfile: (DesktopSubscriptionProfile) -> Unit = {},
+    val automaticSelected: Boolean = false,
+    val automaticCandidateCount: Int = 0,
+    val automaticUnavailable: Boolean = false,
+    val onSelectAutomatic: () -> Unit = {},
 )
 
 internal data class SingboxSettingsAccess(
@@ -87,6 +91,7 @@ internal data class SingboxSettingsAccess(
     val storeAvailable: Boolean,
 ) {
     val canImport: Boolean get() = sessionIdle && refreshingId == null
+    val canSelectAutomatic: Boolean get() = sessionIdle && storeAvailable
     val canEditSubscriptions: Boolean get() = canImport && storeAvailable
 
     fun canSelectCached(groupId: String): Boolean =
@@ -177,12 +182,13 @@ internal fun SingboxProfileSettingsScreen(
                 onSaveSelection = onSaveSelection,
                 canSave = canImport,
             )
-        } else if (savedProfileId != null) {
-            ProfileMessageCard(
-                "Ранее выбранный профиль sing-box недоступен. Импортируйте JSON или выберите сервер подписки.",
-            )
-        } else {
-            ProfileMessageCard("Поддерживается sing-box с локальным SOCKS-входом на 127.0.0.1.")
+        } else if (!selection.automaticSelected) {
+            val message = if (savedProfileId != null) {
+                "Ранее выбранный профиль sing-box недоступен. Импортируйте JSON или выберите сервер подписки."
+            } else {
+                "Поддерживается sing-box с локальным SOCKS-входом на 127.0.0.1."
+            }
+            ProfileMessageCard(message)
         }
 
         HorizontalDivider()
@@ -192,6 +198,7 @@ internal fun SingboxProfileSettingsScreen(
             selection = selection,
             enabled = access.canEditSubscriptions,
             canSelectCached = access::canSelectCached,
+            canSelectAutomatic = access.canSelectAutomatic,
         )
     }
 }
@@ -293,12 +300,50 @@ private class SubscriptionEditor {
 }
 
 @Composable
+private fun AutoSelectModeItem(selection: SingboxSubscriptionSelection, enabled: Boolean) {
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .selectable(
+                selected = selection.automaticSelected,
+                enabled = enabled,
+                role = Role.RadioButton,
+                onClick = selection.onSelectAutomatic,
+            )
+            .padding(vertical = 8.dp)
+            .testTag("singbox_auto_mode_item"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selection.automaticSelected, onClick = null, enabled = enabled)
+        Column(modifier = Modifier.weight(1f).padding(start = 4.dp)) {
+            Text(desktopString("singbox_auto_mode_title"), style = MaterialTheme.typography.bodyMedium)
+            Text(
+                desktopString("singbox_auto_mode_desc"),
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text2,
+            )
+            if (selection.automaticSelected) {
+                Text(
+                    if (selection.automaticUnavailable) {
+                        desktopString("desktop_singbox_auto_unavailable")
+                    } else {
+                        desktopString("desktop_singbox_auto_candidates", selection.automaticCandidateCount)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OzeroDesktopPalette.Text2,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun DesktopSubscriptionsSection(
     state: SingboxSubscriptionState,
     actions: SingboxSubscriptionActions,
     selection: SingboxSubscriptionSelection,
     enabled: Boolean,
     canSelectCached: (String) -> Boolean,
+    canSelectAutomatic: Boolean,
 ) {
     val editor = remember { SubscriptionEditor() }
     val subscriptions = state.subscriptions
@@ -319,6 +364,7 @@ private fun DesktopSubscriptionsSection(
             style = MaterialTheme.typography.bodySmall,
             color = OzeroDesktopPalette.Text2,
         )
+        AutoSelectModeItem(selection, canSelectAutomatic)
         if (selection.selectedSubscriptionProfileId == null) {
             Text(
                 "Для цепочки сначала выберите основной профиль из подписки.",

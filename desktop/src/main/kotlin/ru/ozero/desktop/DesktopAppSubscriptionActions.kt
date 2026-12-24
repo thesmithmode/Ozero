@@ -42,16 +42,19 @@ internal val DesktopAppState.saveSingboxProfileSelection: () -> Unit get() = sav
         val updatedPreferences = userPreferences.copy(
             lastEngineId = SINGBOX_ENGINE_ID,
             selectedServerId = selectedProfileId,
+            singboxAutoSelect = false,
         )
         persistSingboxSelection(updatedPreferences, localProfile)
     }
 }
 
 internal val DesktopAppState.hasSelectedSingboxSubscription: Boolean
-    get() = userPreferences.selectedServerId?.takeIf { it.startsWith(SINGBOX_PROFILE_ID_PREFIX) }
-        ?.removePrefix(SINGBOX_PROFILE_ID_PREFIX)?.let { !it.isLocalSingboxFingerprint() } == true
+    get() = userPreferences.singboxAutoSelect ||
+        userPreferences.selectedServerId?.takeIf { it.startsWith(SINGBOX_PROFILE_ID_PREFIX) }
+            ?.removePrefix(SINGBOX_PROFILE_ID_PREFIX)?.let { !it.isLocalSingboxFingerprint() } == true
 
 internal fun DesktopAppState.canPreviewSavedSingbox(candidate: SingboxDesktopProfile): Boolean {
+    if (userPreferences.singboxAutoSelect) return false
     val selected = userPreferences.selectedServerId ?: return true
     return !selected.startsWith(SINGBOX_PROFILE_ID_PREFIX) || selected == candidate.desktopSelectionId()
 }
@@ -71,6 +74,7 @@ internal fun DesktopAppState.saveSavedSingboxPreview(preview: SingboxDesktopProf
     val preferences = userPreferences.copy(
         lastEngineId = SINGBOX_ENGINE_ID,
         selectedServerId = preview.desktopSelectionId(),
+        singboxAutoSelect = false,
     )
     if (persistSingboxSelection(preferences, preview)) profile = preview
 }
@@ -103,6 +107,32 @@ private fun DesktopAppState.persistSingboxSelection(
     false
 }
 
+internal val DesktopAppState.singboxAutomaticSelected: Boolean get() = userPreferences.singboxAutoSelect
+
+internal val DesktopAppState.singboxAutomaticPlan
+    get() = singboxAutomaticCatalog.plan(
+        subscriptionGroups,
+        userPreferences.singboxChainProfileIds,
+        userPreferences.ipv6Enabled,
+    )
+
+internal val DesktopAppState.singboxConfiguredForStart: Boolean
+    get() = if (singboxAutomaticSelected) singboxAutomaticPlan.isSuccess else profile != null
+
+internal fun DesktopAppState.selectAutomaticSingbox() {
+    if (!subscriptionStoreAvailable || singboxProfileChangeBlocked(cachedSelection = true)) return
+    val preferences = userPreferences.copy(
+        lastEngineId = SINGBOX_ENGINE_ID,
+        selectedServerId = SINGBOX_AUTOMATIC_SELECTION_ID,
+        singboxAutoSelect = true,
+    )
+    if (persistSingboxSelection(preferences, null)) {
+        profile = null
+        singboxImportError = null
+        subscriptionError = null
+    }
+}
+
 // A row may have been rendered before the last toggle, a refresh, or a restore.
 internal fun DesktopAppState.changeSingboxChainMember(id: String, add: Boolean, missingOnly: Boolean = false) {
     if (desktopBackupRestoring || refreshingSubscriptionId != null || !subscriptionStoreAvailable) return
@@ -117,8 +147,16 @@ internal fun DesktopAppState.changeSingboxChainMember(id: String, add: Boolean, 
         profileSaveError = "В цепочке может быть не более $MAX_SINGBOX_CHAIN_PROFILES узлов."
         return
     }
+    val updated = if (add) ids + id else ids - id
+    if (add && singboxAutomaticSelected) {
+        val proposed = singboxAutomaticCatalog.plan(subscriptionGroups, updated, userPreferences.ipv6Enabled)
+        if (proposed.isFailure) {
+            profileSaveError = "После добавления узла цепочки нет доступного маршрута для авто-выбора."
+            return
+        }
+    }
     savePreferenceChange(
-        userPreferences.copy(singboxChainProfileIds = if (add) ids + id else ids - id),
+        userPreferences.copy(singboxChainProfileIds = updated),
         "Не удалось сохранить цепочку sing-box.",
     )
 }
@@ -439,6 +477,7 @@ internal fun DesktopAppState.selectSubscriptionProfile(selected: DesktopSubscrip
                 val updatedPreferences = userPreferences.copy(
                     lastEngineId = SINGBOX_ENGINE_ID,
                     selectedServerId = SINGBOX_PROFILE_ID_PREFIX + selected.id,
+                    singboxAutoSelect = false,
                     singboxChainProfileIds = userPreferences.singboxChainProfileIds.filterNot { it == selected.id },
                 )
                 if (persistSingboxSelection(updatedPreferences, null)) {

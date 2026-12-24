@@ -62,6 +62,7 @@ data class DesktopUserPreferences(
     val singboxSortByName: Boolean = false,
     val urNetworkTermsAccepted: Boolean = false,
     val colorMode: DesktopColorMode = DesktopColorMode.DARK,
+    val singboxAutoSelect: Boolean = false,
 ) {
     init {
         require(DnsPresets.ALL.any { it.id == dnsPresetId }) { "dnsPresetId must match a supported DNS preset" }
@@ -255,6 +256,7 @@ class DesktopPreferencesStore(
                 ?: DEFAULT_FPTN_SNI_DOMAIN,
             fptnServerId = properties.getProperty(KEY_FPTN_SERVER_ID)?.takeIf(::isFptnServerId),
             singboxSortByName = properties.getProperty(KEY_SINGBOX_SORT_BY_NAME) == "true",
+            singboxAutoSelect = properties.getProperty(KEY_SINGBOX_AUTO_SELECT) == "true",
             urNetworkTermsAccepted = properties.getProperty(KEY_URNETWORK_TERMS_ACCEPTED) == "true",
             colorMode = properties.getProperty(KEY_COLOR_MODE)
                 ?.let { runCatching { DesktopColorMode.valueOf(it) }.getOrNull() }
@@ -290,6 +292,7 @@ class DesktopPreferencesStore(
             setProperty(KEY_FPTN_SNI_DOMAIN, preferences.fptnSniDomain)
             preferences.fptnServerId?.let { setProperty(KEY_FPTN_SERVER_ID, it) }
             setProperty(KEY_SINGBOX_SORT_BY_NAME, preferences.singboxSortByName.toString())
+            if (preferences.singboxAutoSelect) setProperty(KEY_SINGBOX_AUTO_SELECT, "true")
             setProperty(KEY_URNETWORK_TERMS_ACCEPTED, preferences.urNetworkTermsAccepted.toString())
             setProperty(KEY_COLOR_MODE, preferences.colorMode.name)
             if (onboardingPending) setProperty(KEY_ONBOARDING_PENDING, "true")
@@ -355,7 +358,9 @@ class DesktopPreferencesStore(
         }
 
         val properties = Properties().apply {
-            setProperty(KEY_BACKUP_SCHEMA_VERSION, BACKUP_SCHEMA_VERSION)
+            val version = if (preferences.singboxAutoSelect) AUTOMATIC_BACKUP_SCHEMA_VERSION else BACKUP_SCHEMA_VERSION
+            setProperty(KEY_BACKUP_SCHEMA_VERSION, version)
+            if (preferences.singboxAutoSelect) setProperty(KEY_SINGBOX_AUTO_SELECT, "true")
             preferences.languageTag?.let { setProperty(KEY_LANGUAGE_TAG, it) }
             preferences.lastTabId?.let { setProperty(KEY_LAST_TAB_ID, it) }
             preferences.lastEngineId?.let { setProperty(KEY_LAST_ENGINE_ID, it) }
@@ -438,6 +443,7 @@ class DesktopPreferencesStore(
             KEY_SINGBOX_CHAIN_PROFILE_IDS,
             KEY_URNETWORK_TERMS_ACCEPTED,
             KEY_COLOR_MODE,
+            KEY_SINGBOX_AUTO_SELECT,
             KEY_APP_MODE,
         )
         if (properties.stringPropertyNames().any { it !in allowedKeys }) {
@@ -450,9 +456,12 @@ class DesktopPreferencesStore(
         if (backupVersion == PREVIOUS_BACKUP_SCHEMA_VERSION && !properties.containsKey(KEY_APP_MODE)) {
             throw IOException("Desktop preferences backup version is unsupported")
         }
-        if (backupVersion == BACKUP_SCHEMA_VERSION && properties.containsKey(KEY_APP_MODE)) {
+        if (backupVersion in setOf(BACKUP_SCHEMA_VERSION, AUTOMATIC_BACKUP_SCHEMA_VERSION) &&
+            properties.containsKey(KEY_APP_MODE)
+        ) {
             throw IOException("Desktop preferences backup contains unsupported fields")
         }
+        val singboxAutoSelect = readBackupAutomaticSelection(properties, backupVersion)
         val legacyMode = properties.getProperty(KEY_APP_MODE)
         if (legacyMode != null && legacyMode !in setOf("SIMPLE", "EXPERT")) {
             throw IOException("Desktop preferences backup has an invalid app mode")
@@ -507,6 +516,7 @@ class DesktopPreferencesStore(
                 singboxChainProfileIds = chainIds,
                 urNetworkTermsAccepted = urNetworkTermsAccepted,
                 colorMode = colorMode,
+                singboxAutoSelect = singboxAutoSelect,
             )
         } catch (invalid: IllegalArgumentException) {
             throw IOException("Desktop preferences backup contains invalid values", invalid)
@@ -514,6 +524,20 @@ class DesktopPreferencesStore(
         save(preferences)
         return preferences
     }
+
+    private fun readBackupAutomaticSelection(properties: Properties, backupVersion: String?): Boolean =
+        if (backupVersion == AUTOMATIC_BACKUP_SCHEMA_VERSION) {
+            when (properties.getProperty(KEY_SINGBOX_AUTO_SELECT)) {
+                "true" -> true
+                "false" -> false
+                else -> throw IOException("Desktop preferences backup has an invalid sing-box auto-select mode")
+            }
+        } else {
+            if (properties.containsKey(KEY_SINGBOX_AUTO_SELECT)) {
+                throw IOException("Desktop preferences backup contains unsupported fields")
+            }
+            false
+        }
 
     companion object {
         internal fun hasLegacySetupMarker(): Boolean =
@@ -532,10 +556,12 @@ class DesktopPreferencesStore(
         private const val LEGACY_BACKUP_SCHEMA_VERSION = "1"
         private const val PREVIOUS_BACKUP_SCHEMA_VERSION = "2"
         private const val BACKUP_SCHEMA_VERSION = "3"
+        private const val AUTOMATIC_BACKUP_SCHEMA_VERSION = "4"
         private val SUPPORTED_BACKUP_SCHEMA_VERSIONS = setOf(
             LEGACY_BACKUP_SCHEMA_VERSION,
             PREVIOUS_BACKUP_SCHEMA_VERSION,
             BACKUP_SCHEMA_VERSION,
+            AUTOMATIC_BACKUP_SCHEMA_VERSION,
         )
         private const val KEY_MANUAL_ENGINE_ID = "manualEngineId"
         private const val KEY_SINGBOX_CHAIN_PROFILE_IDS = "singboxChainProfileIds"
@@ -547,6 +573,7 @@ class DesktopPreferencesStore(
         private const val KEY_FPTN_SNI_DOMAIN = "fptnSniDomain"
         private const val KEY_FPTN_SERVER_ID = "fptnServerId"
         private const val KEY_SINGBOX_SORT_BY_NAME = "singboxSortByName"
+        private const val KEY_SINGBOX_AUTO_SELECT = "singboxAutoSelect"
         private const val KEY_URNETWORK_TERMS_ACCEPTED = "urNetworkTermsAccepted"
         private const val KEY_COLOR_MODE = "colorMode"
         private const val KEY_APP_MODE = "appMode"

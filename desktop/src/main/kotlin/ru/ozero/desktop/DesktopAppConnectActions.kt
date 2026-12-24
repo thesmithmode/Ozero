@@ -267,7 +267,9 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                         userPreferences.desktopProxyChainEnabled,
                     byeDpiUsesSingboxChain = engineId == DesktopEngineOption.BYEDPI.name &&
                         System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
-                        shouldUseByeDpiSingboxChain(profile != null, userPreferences.desktopProxyChainEnabled),
+                        shouldUseByeDpiSingboxChain(
+                            singboxConfiguredForStart, userPreferences.desktopProxyChainEnabled,
+                        ),
                 )
                 val systemVpn = requiresDesktopSystemVpn(
                     engineId,

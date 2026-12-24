@@ -64,6 +64,7 @@ internal fun desktopRestoreError(failure: Throwable): String = when (failure) {
 private class RestoredSingbox(val local: SingboxDesktopProfile?, val active: SingboxDesktopProfile?)
 
 private fun DesktopBackupData.singboxSelection(): RestoredSingbox {
+    if (preferences.singboxAutoSelect) return RestoredSingbox(null, null)
     val explicit = localSingboxProfileJson?.let { SingboxDesktopProfile.parse(it) }
     val candidate = explicit ?: singboxProfileJson?.let { SingboxDesktopProfile.parse(it) }
     val selectedLocal = candidate?.takeIf {
@@ -94,7 +95,7 @@ private fun DesktopAppState.restoredPreferences(
     val selected = when (source.lastEngineId) {
         WARP_ENGINE_ID -> backup.warpProfiles.any { it.id == source.warpSlotId() }
         GFVPN_ENGINE_ID -> desktopGfVpnServers.any { it.id == source.selectedServerId }
-        SINGBOX_ENGINE_ID -> selectedSingbox != null
+        SINGBOX_ENGINE_ID -> source.singboxAutoSelect || selectedSingbox != null
         else -> true
     }
     return source.copy(

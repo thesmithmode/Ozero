@@ -53,6 +53,7 @@ import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopRoutingEditorState
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopSingboxProfileStore
+import ru.ozero.desktop.engines.singbox.DesktopSingboxAutomaticCatalog
 import ru.ozero.desktop.settings.DesktopSubscriptionClient
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
@@ -136,6 +137,7 @@ internal class DesktopAppState(
     }
     var settingsDestination by navigationState.settingsDestinationState
     val singboxProfileStore = DesktopSingboxProfileStore()
+    val singboxAutomaticCatalog = DesktopSingboxAutomaticCatalog()
     var singboxImportError by run { mutableStateOf<String?>(null) }
     var profileError by run { mutableStateOf<String?>(null) }
     var homeDismissedFailure by run { mutableStateOf(false) }
@@ -419,9 +421,11 @@ internal const val SINGBOX_ENGINE_ID = "singbox"
 internal const val GFVPN_ENGINE_ID = "gfvpn"
 internal const val WARP_ENGINE_ID = "warp"
 internal const val SINGBOX_PROFILE_ID_PREFIX = "sb-"
+internal const val SINGBOX_AUTOMATIC_SELECTION_ID = "sb-auto"
 internal const val WARP_PROFILE_ID_PREFIX = "warp-profile-"
 
 internal fun DesktopUserPreferences.selectedSingboxSubscriptionId(): String? = selectedServerId
+    ?.takeUnless { singboxAutoSelect || it == SINGBOX_AUTOMATIC_SELECTION_ID }
     ?.takeIf { lastEngineId == SINGBOX_ENGINE_ID && it.startsWith(SINGBOX_PROFILE_ID_PREFIX) }
     ?.removePrefix(SINGBOX_PROFILE_ID_PREFIX)
 

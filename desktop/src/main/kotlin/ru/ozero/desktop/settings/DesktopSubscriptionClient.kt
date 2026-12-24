@@ -29,6 +29,8 @@ class DesktopSubscriptionRefreshException(
     cause: Throwable? = null,
 ) : IOException(message, cause)
 
+internal const val DESKTOP_SUBSCRIPTION_SOCKS_PORT = 10818
+
 /** Refreshes a sing-box subscription using the same parser and outbound validation as Android. */
 class DesktopSubscriptionClient(
     secureClient: OkHttpClient = buildSecureClient(),
@@ -248,7 +250,6 @@ class DesktopSubscriptionClient(
         const val MAX_BODY_BYTES = 8 * 1024 * 1024
         const val MAX_PROFILES_PER_GROUP = 50
         const val MAX_PROFILE_NAME_LENGTH = 256
-        const val DESKTOP_SUBSCRIPTION_SOCKS_PORT = 10818
 
         const val ERROR_TLS_CERTIFICATE = "tls_certificate"
         const val ERROR_TIMEOUT = "timeout"
