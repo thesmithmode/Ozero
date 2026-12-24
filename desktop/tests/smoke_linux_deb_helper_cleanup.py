@@ -517,6 +517,28 @@ def stop_lease_twice(broker, lease_id):
         raise RuntimeError("Installed helper did not accept repeated stop requests")
 
 
+def kill_installed_classifier(namespace, pid):
+    identity = os.pidfd_open(pid)
+    try:
+        if os.stat(f"/proc/{pid}/ns/net").st_ino != os.stat(f"/run/netns/{namespace}").st_ino:
+            raise RuntimeError("Refusing to signal a process outside the isolated namespace")
+        if os.path.realpath(f"/proc/{pid}/exe") != "/usr/libexec/ozero/sing-box":
+            raise RuntimeError("Refusing to signal an unexpected process")
+        signal.pidfd_send_signal(identity, signal.SIGKILL)
+    finally:
+        os.close(identity)
+
+
+def await_classifier_exit(broker, run_id):
+    deadline = time.monotonic() + 15
+    while True:
+        frame = broker.read_frame(max(0.1, deadline - time.monotonic()))
+        if frame.get("event") == "exit" and frame.get("leaseId") == run_id:
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError("The installed broker did not report classifier exit")
+
+
 def verify_classifier_exit_retains_protection(namespace, broker, tun_id, port, dns_state):
     """Kill only the exact installed classifier in this disposable namespace."""
     physical = "lab-decoy"
@@ -575,22 +597,8 @@ def verify_classifier_exit_retains_protection(namespace, broker, tun_id, port, d
             raise RuntimeError("A second classifier was admitted while the first was active")
         assert_state_absent(duplicate_live)
         assert_network_state(namespace, clean=False)
-        identity = os.pidfd_open(pid)
-        try:
-            if os.stat(f"/proc/{pid}/ns/net").st_ino != os.stat(f"/run/netns/{namespace}").st_ino:
-                raise RuntimeError("Refusing to signal a process outside the isolated namespace")
-            if os.path.realpath(f"/proc/{pid}/exe") != "/usr/libexec/ozero/sing-box":
-                raise RuntimeError("Refusing to signal an unexpected process")
-            signal.pidfd_send_signal(identity, signal.SIGKILL)
-        finally:
-            os.close(identity)
-        deadline = time.monotonic() + 15
-        while True:
-            frame = broker.read_frame(max(0.1, deadline - time.monotonic()))
-            if frame.get("event") == "exit" and frame.get("leaseId") == run_id:
-                break
-            if time.monotonic() >= deadline:
-                raise RuntimeError("The installed broker did not report classifier exit")
+        kill_installed_classifier(namespace, pid)
+        await_classifier_exit(broker, run_id)
         # The event itself must be emitted before any protected route/DNS cleanup.
         assert_network_state(namespace, clean=False)
         if not dns_state.exists() or not (STATE_DIRECTORY / (tun_id + ".json")).exists():
@@ -648,6 +656,155 @@ def verify_classifier_exit_retains_protection(namespace, broker, tun_id, port, d
     if dns_state.exists():
         raise RuntimeError("Explicit Stop did not restore DNS after classifier exit")
     print("OZERO_INSTALLED_CLASSIFIER_EXIT_EXPLICIT_CLEANUP_OK", flush=True)
+
+
+def verify_installed_bridge_classifier_restart(namespace, broker, dns_state):
+    """Use a real packaged Bridge classifier and synthetic leased egress TUN.
+    No provider, account, or external data is needed to prove kernel ownership.
+    """
+    physical = "lab-decoy"
+    parent_id, tun_id, route_id, run_id = (str(uuid.uuid4()) for _ in range(4))
+    bridge = "ozb" + route_id.replace("-", "")[:9] + "0x0"
+    ports = (("-4", "192.0.2.1"), ("-6", "2001:db8::1"))
+    addresses = ["10.89.0.1/30", "fd89::1/126"]
+    run_ip(namespace, "link", "add", physical, "type", "dummy")
+    run_ip(namespace, "address", "add", "198.51.100.10/24", "dev", physical)
+    run_ip(namespace, "-6", "address", "add", "fd42:1234::10/64", "dev", physical, "nodad")
+    run_ip(namespace, "link", "set", physical, "up")
+    for family, _ in ports:
+        run_ip(namespace, family, "route", "add", "default", "dev", physical)
+
+    def sysctl(*arguments):
+        return subprocess.run([IP, "netns", "exec", namespace, "/usr/sbin/sysctl", *arguments],
+                              check=True, capture_output=True, text=True, timeout=10).stdout.strip()
+
+    keys = ("net.ipv4.ip_forward", "net.ipv4.conf.all.accept_redirects",
+            "net.ipv4.conf.default.forwarding", f"net.ipv4.conf.{physical}.forwarding",
+            "net.ipv6.conf.all.forwarding", "net.ipv6.conf.default.forwarding",
+            "net.ipv6.conf.default.accept_ra", f"net.ipv6.conf.{physical}.forwarding",
+            f"net.ipv6.conf.{physical}.accept_ra")
+    # Force a mixed original state, entirely inside the disposable namespace.
+    original = dict(zip(keys, ("0", "0", "1", "1", "0", "1", "1", "1", "1")))
+    for key, value in original.items():
+        sysctl("-w", key + "=" + value)
+    baseline = {key: sysctl("-n", key) for key in keys}
+
+    def check_route_interface(interface):
+        for family, address in ports:
+            if f"dev {interface}" not in run_ip(namespace, family, "route", "get", address):
+                raise RuntimeError("Bridge return address did not select " + interface)
+
+    def wait_bridge_routes():
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            try:
+                check_route_interface(bridge)
+                return
+            except RuntimeError:
+                time.sleep(0.1)
+        raise RuntimeError("Installed native classifier did not create its exact Bridge return routes")
+
+    def classifier(operation, payload):
+        request_id = broker.send_request(operation, run_id, payload)
+        response = broker.response_for(request_id, BROKER_REQUEST_TIMEOUT_SECONDS)
+        pid = response.get("result", {}).get("pid")
+        if response.get("ok") is not True or type(pid) is not int or pid <= 1:
+            raise RuntimeError("Installed Bridge classifier failed: " + broker.diagnostic_for(request_id))
+        return pid
+
+    try:
+        check_route_interface(physical)
+        if start_lease(broker, parent_id, {"version": 1, "mode": "fptn-tun", "interfaceName": "ozero-fptn"}).get("ok") is not True:
+            raise RuntimeError("Could not create the leased synthetic native egress")
+        run_ip(namespace, "address", "add", "10.77.0.2/30", "dev", "ozero-fptn")
+        run_ip(namespace, "-6", "address", "add", "fd77::2/126", "dev", "ozero-fptn", "nodad")
+        run_ip(namespace, "link", "set", "dev", "ozero-fptn", "up")
+        tun = {"version": 1, "mode": "singbox-tun", "interfaceName": "ozero-sbox",
+               "addresses": addresses, "mtu": 1280, "parentLeaseId": parent_id}
+        if start_lease(broker, tun_id, tun).get("ok") is not True:
+            raise RuntimeError("Could not create the leased Bridge policy TUN")
+        route = dict(route_plan(), interfaceName="ozero-sbox", addresses=addresses, mtu=1280,
+                     tunnelRoutes=["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"],
+                     dnsServers=["1.1.1.1"], bridgeRouteTables=[20300])
+        if start_lease(broker, route_id, route).get("ok") is not True:
+            raise RuntimeError("Could not acquire the Bridge route and return-address guards")
+        config = {
+            "log": {"level": "warn"},
+            "inbounds": [{"type": "tun", "interface_name": "ozero-sbox", "address": addresses,
+                          "mtu": 1280, "auto_route": False, "strict_route": True, "stack": "mixed"}],
+            "outbounds": [
+                {"type": "bridge", "tag": "engine", "interface": "ozero-fptn",
+                 "iproute2_table_index": 20300, "iproute2_rule_index": 18000},
+                {"type": "direct", "tag": "direct"}, {"type": "block", "tag": "block"},
+            ],
+            "dns": {
+                "servers": [
+                    {"type": "fakeip", "tag": "ozero-fakeip", "inet4_range": "198.18.0.0/15",
+                     "inet6_range": "fc00::/18"},
+                    {"type": "udp", "tag": "ozero-policy-dns", "server": "1.1.1.1",
+                     "server_port": 53, "bind_interface": "ozero-fptn"},
+                ],
+                "rules": [{"query_type": [65, 64], "action": "predefined", "rcode": "NOERROR"},
+                          {"query_type": ["A", "AAAA"], "invert": True, "action": "route", "server": "ozero-policy-dns"},
+                          {"action": "route", "server": "ozero-fakeip"}],
+                "final": "ozero-policy-dns",
+            },
+            "route": {"find_process": True, "auto_detect_interface": True, "default_domain_resolver": "ozero-policy-dns",
+                      "final": "engine", "rules": [
+                          {"protocol": ["dns"], "action": "hijack-dns"},
+                          {"port": [53], "action": "hijack-dns"},
+                          {"action": "resolve", "server": "ozero-policy-dns"},
+                          {"action": "route", "outbound": "engine", "preferred_by": ["engine"]},
+                      ]},
+        }
+        request = {"version": 1, "mode": "singbox-run", "config": json.dumps(config)}
+        first = classifier("start", request)
+        wait_bridge_routes()
+        state = json.loads((STATE_DIRECTORY / (route_id + ".json")).read_text(encoding="utf-8"))
+        if state.get("bridgeReturnGuards") is not True or "bridgeHostState" not in state:
+            raise RuntimeError("Installed helper did not journal the real Bridge's host changes")
+        kill_installed_classifier(namespace, first)
+        await_classifier_exit(broker, run_id)
+        assert_interface_absent(namespace, bridge)
+        for family, address in ports:
+            result = subprocess.run([IP, "netns", "exec", namespace, IP, family, "route", "get", address],
+                                    capture_output=True, text=True, timeout=10)
+            if result.returncode == 0:
+                raise RuntimeError("A crashed Bridge return rule no longer rejects its former host address")
+        if not dns_state.exists():
+            raise RuntimeError("Bridge exit removed protected DNS")
+        print("OZERO_INSTALLED_BRIDGE_CRASH_RETURN_GUARD_OK", flush=True)
+        second = classifier("restart-singbox", None)
+        if first == second:
+            raise RuntimeError("Bridge replacement did not create a new classifier")
+        wait_bridge_routes()
+        assert_network_state(namespace, clean=False)
+        replacement = json.loads((STATE_DIRECTORY / (route_id + ".json")).read_text(encoding="utf-8"))
+        if replacement["bridgeHostState"] != state["bridgeHostState"]:
+            raise RuntimeError("Bridge restart lost the original forwarding journal")
+        print("OZERO_INSTALLED_BRIDGE_SAME_GUARD_RESTART_OK", flush=True)
+    finally:
+        for lease_id in (run_id, route_id, tun_id, parent_id):
+            stop_lease_twice(broker, lease_id)
+    check_route_interface(physical)
+    if {key: sysctl("-n", key) for key in keys} != baseline:
+        raise RuntimeError("Bridge stop did not restore the original mixed forwarding/RA settings")
+    tables = subprocess.run([IP, "netns", "exec", namespace, "/usr/sbin/nft", "-j", "list", "tables"],
+                            capture_output=True, check=True, text=True, timeout=10)
+    if "sing-box-" + bridge in tables.stdout:
+        raise RuntimeError("Bridge stop left an owned firewall table")
+    for family, _ in ports:
+        if route_table_routes(namespace, family, 20300):
+            raise RuntimeError("Bridge stop left an auxiliary route table populated")
+        rules = json.loads(run_ip(namespace, "-j", family, "rule", "show"))
+        if any(rule.get("priority") in (18000, 18001) for rule in rules):
+            raise RuntimeError("Bridge stop left an auxiliary policy rule")
+    run_ip(namespace, "link", "del", physical)
+    assert_state_absent(run_id, route_id, tun_id, parent_id)
+    assert_network_state(namespace, clean=True)
+    if dns_state.exists():
+        raise RuntimeError("Bridge stop left the simulated DNS lease")
+    print("OZERO_INSTALLED_BRIDGE_HOST_STATE_RESTORED_OK", flush=True)
 
 
 def verify_marked_proxy_policy_admission(namespace, broker, dns_state):
@@ -720,6 +877,7 @@ def main():
             broker = start_broker(namespace, arguments.owner_uid, shim)
             register_broker_cleanup(cleanup_stack, broker, release)
             verify_marked_proxy_policy_admission(namespace, broker, dns_state)
+            verify_installed_bridge_classifier_restart(namespace, broker, dns_state)
             tunnel_id = str(uuid.uuid4())
             tunnel = start_lease(
                 broker,

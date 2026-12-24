@@ -53,12 +53,15 @@ CORE_PARTS = tuple(
         "route-plan",
         "bridge-route-operations",
         "tun-routes-and-dns",
+        "dns-guard",
         "warp-lease",
         "process-launch",
         "lease-supervision",
         "tgwss-relay",
         "session-broker",
+        "session-broker-lifecycle",
         "session-start",
+        "session-start-leases",
     )
 )
 CORE_SOURCES = (CORE, *CORE_PARTS)

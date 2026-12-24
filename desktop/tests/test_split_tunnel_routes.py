@@ -877,6 +877,68 @@ Link 7 (vpn0)
                     "bridgeRouteTables": [helper.BRIDGE_TABLE_INDEX_BASE],
                 })
 
+    def test_bridge_return_guard_preflight_and_exact_protocol_owned_cleanup(self):
+        plan = helper.validate_routes_request(self.bridge_route_plan())
+        guard4, guard6 = helper.planned_bridge_return_guards(plan)
+        with mock.patch.object(helper, "query_ip_json", return_value=[]) as query:
+            helper.validate_bridge_return_ports_available(plan)
+        self.assertEqual([
+            mock.call(["-4", "route", "show", "table", "main", "exact", guard4["value"]]),
+            mock.call(["-6", "route", "show", "table", "main", "exact", guard6["value"]]),
+        ], query.call_args_list)
+        with mock.patch.object(helper, "query_ip_json", return_value=[{"dst": "192.0.2.1", "dev": "foreign0"}]), \
+                mock.patch.object(helper, "run_ip") as run, self.assertRaisesRegex(helper.HelperError, "already routed"):
+            helper.validate_bridge_return_ports_available(plan)
+        run.assert_not_called()
+
+        for operation in (guard4, guard6):
+            family = operation["family"]
+            route = {"type": "unreachable", "dst": operation["value"].split("/")[0],
+                     "metric": helper.ROUTE_GUARD_METRIC}
+            if family == 6:
+                route["dev"] = "lo"
+            with mock.patch.object(helper, "query_ip_json", side_effect=[[route], []]) as query, \
+                    mock.patch.object(helper, "run_ip") as run:
+                helper.add_route_operation(operation, plan)
+                helper.remove_route_operation(operation, plan)
+            arguments = [
+                "-" + str(family), "route", "show", "table", "main", "exact", operation["value"],
+                "proto", str(helper.BRIDGE_RETURN_GUARD_PROTOCOL),
+            ]
+            self.assertEqual([mock.call(arguments), mock.call(arguments)], query.call_args_list)
+            self.assertEqual([
+                mock.call(helper.bridge_return_guard_command(operation, "add")),
+                mock.call(helper.bridge_return_guard_command(operation, "del"), allow_missing=True),
+            ], run.call_args_list)
+
+            for invalid in (
+                dict(route, type="unicast"), dict(route, metric=1), dict(route, dev="foreign0"),
+                dict(route, gateway="192.0.2.2"), dict(route, src="192.0.2.3"), dict(route, dst="invalid"),
+            ):
+                with self.subTest(invalid=invalid), mock.patch.object(helper, "query_ip_json", return_value=[invalid]), \
+                        mock.patch.object(helper, "run_ip") as run, self.assertRaises(helper.HelperError):
+                    helper.remove_route_operation(operation, plan)
+                run.assert_not_called()
+
+        with mock.patch.object(helper, "query_ip_json", return_value=[]), mock.patch.object(helper, "run_ip") as run:
+            helper.remove_route_operation(guard4, plan)
+        run.assert_not_called()
+        with mock.patch.object(helper, "query_ip_json", return_value=[{
+            "type": "unreachable", "dst": "192.0.2.1", "metric": helper.ROUTE_GUARD_METRIC,
+        }]), mock.patch.object(helper, "run_ip"), self.assertRaisesRegex(helper.HelperError, "remains"):
+            helper.remove_route_operation(guard4, plan)
+
+    def test_detached_bridge_rule_is_removable_only_when_the_upstream_link_is_gone(self):
+        rule = {"priority": helper.BRIDGE_RULE_INDEX_BASE, "src": "all", "iif": "bridge0",
+                "table": helper.BRIDGE_TABLE_INDEX_BASE, "iif_detached": None}
+        with mock.patch.object(helper.os.path, "exists", return_value=False):
+            self.assertEqual(["-4", "rule", "del", "priority", "18000", "iif", "bridge0", "lookup", "20300"],
+                             helper.bridge_rule_delete_arguments(rule, helper.BRIDGE_TABLE_INDEX_BASE, 4))
+            for invalid in (dict(rule, iif="foreign0"), dict(rule, iif_detached=True), dict(rule, fwmark="0x1")):
+                self.assertIsNone(helper.bridge_rule_delete_arguments(invalid, helper.BRIDGE_TABLE_INDEX_BASE, 4))
+        with mock.patch.object(helper.os.path, "exists", return_value=True):
+            self.assertIsNone(helper.bridge_rule_delete_arguments(rule, helper.BRIDGE_TABLE_INDEX_BASE, 4))
+
     def test_missing_bridge_fib_table_accepts_only_exact_iproute_json_responses(self):
         expected_stderr = b"Error: ipv4: FIB table does not exist.\nDump terminated\n"
         for stdout in (b"", b"[]", b"[]\n", b"["):
@@ -939,6 +1001,7 @@ Link 7 (vpn0)
                 [], [], [foreign_route], [],
             ]),
             mock.patch.object(helper, "bridge_route_table_rules", return_value=[]),
+            mock.patch.object(helper, "query_ip_json", return_value=[]),
             mock.patch.object(helper, "run_ip") as run_ip,
         ):
             helper.validate_bridge_route_tables_available({
@@ -1185,7 +1248,7 @@ Link 7 (vpn0)
         request = helper.validate_routes_request(self.bridge_route_plan())
         lease_id = "12345678-1234-4234-8234-123456789abc"
         tunnel_state = {"uuid": "87654321-4321-4321-8321-cba987654321"}
-        plan_operations = helper.planned_route_operations(request)
+        plan_operations = helper.planned_route_operations(request, True)
         failed_index = next(
             index for index, operation in enumerate(plan_operations)
             if operation["kind"] == "tunnel_rule"
@@ -1219,7 +1282,7 @@ Link 7 (vpn0)
             mock.patch.object(
                 helper,
                 "remove_route_operation",
-                side_effect=lambda operation, _plan, _backend, _index, _owner: removed.append(operation),
+                side_effect=lambda operation, _plan, _backend, _index, _owner, **kwargs: removed.append(operation),
             ),
         ):
             with self.assertRaisesRegex(helper.HelperError, "simulated tunnel rule setup failure"):
@@ -1278,7 +1341,8 @@ Link 7 (vpn0)
                 helper.start_routes(lease_id, 1000, request)
 
         retained = saved_state[0]
-        expected_plan = helper.planned_route_operations(request)
+        expected_plan = helper.planned_route_operations(request, True)
+        self.assertIs(True, retained["bridgeReturnGuards"])
         failed_tunnel_rule = expected_plan.index(
             next(operation for operation in expected_plan if operation["kind"] == "tunnel_rule")
         )

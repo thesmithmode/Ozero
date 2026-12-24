@@ -137,7 +137,7 @@ class HelperSingboxRunCleanupTest(unittest.TestCase):
         return patches
 
     def request(self):
-        return {"bridgeInterface": "ozero-policy", "config": "{}"}
+        return {"bridgeInterface": None, "config": "{}"}
 
     def test_cleanup_stops_process_and_removes_policy_state(self):
         process = mock.Mock(pid=42)

@@ -57,6 +57,7 @@ class SingboxHttp204RoutedProbeTest {
         SocksHttpServer(204, "No Content", acceptPlainHttps = true).use { server ->
             for ((error, expected) in cases) {
                 val probe = SingboxHttp204RoutedProbe(
+                    diagnostic = server::recordProbeDiagnostic,
                     probeUrl = URL("https://gstatic.example/generate_204"),
                     fallbackProbeUrls = emptyList(),
                     sslSocketFactory = TestSslSocketFactory(AtomicBoolean(), error),
@@ -77,6 +78,7 @@ class SingboxHttp204RoutedProbeTest {
         SocksHttpServer(204, "No Content", acceptPlainHttps = true).use { server ->
             var trusted = false
             val probe = SingboxHttp204RoutedProbe(
+                diagnostic = server::recordProbeDiagnostic,
                 probeUrl = URL("https://cloudflare.example:8443/generate_204"),
                 fallbackProbeUrls = emptyList(),
                 sslSocketFactory = TestSslSocketFactory(AtomicBoolean()),
@@ -198,6 +200,7 @@ class SingboxHttp204RoutedProbeTest {
     fun `HTTPS handshake failure falls back to HTTP 204 through SOCKS`() = runTest {
         SocksHttpServer(statusCode = 204, reason = "No Content").use { socks ->
             val probe = SingboxHttp204RoutedProbe(
+                diagnostic = socks::recordProbeDiagnostic,
                 probeUrl = URL("https://first.example/generate_204"),
                 fallbackProbeUrls = listOf(URL("http://second.example/generate_204")),
                 timeoutMs = 1_000,
@@ -216,6 +219,7 @@ class SingboxHttp204RoutedProbeTest {
         val hostnameVerified = AtomicBoolean(false)
         SocksHttpServer(statusCode = 204, reason = "No Content", acceptPlainHttps = true).use { socks ->
             val probe = SingboxHttp204RoutedProbe(
+                diagnostic = socks::recordProbeDiagnostic,
                 probeUrl = URL("https://secure.example/generate_204"),
                 fallbackProbeUrls = listOf(URL("http://fallback.example/generate_204")),
                 timeoutMs = 1_000,
@@ -240,6 +244,7 @@ class SingboxHttp204RoutedProbeTest {
     fun `routed probe fails when HTTPS and HTTP endpoints all fail`() = runTest {
         SocksHttpServer(statusCode = 204, reason = "No Content", failuresBeforeResponse = 3).use { socks ->
             val probe = SingboxHttp204RoutedProbe(
+                diagnostic = socks::recordProbeDiagnostic,
                 probeUrl = URL("https://first.example/generate_204"),
                 fallbackProbeUrls = listOf(
                     URL("http://second.example/generate_204"),
@@ -260,6 +265,7 @@ class SingboxHttp204RoutedProbeTest {
         DirectHttpServer().use { direct ->
             SocksHttpServer(statusCode = 204, reason = "No Content", failuresBeforeResponse = 1).use { socks ->
                 val probe = SingboxHttp204RoutedProbe(
+                    diagnostic = socks::recordProbeDiagnostic,
                     probeUrl = URL("http://127.0.0.1:${direct.port}/generate_204"),
                     fallbackProbeUrls = emptyList(),
                     timeoutMs = 1_000,
@@ -277,6 +283,7 @@ class SingboxHttp204RoutedProbeTest {
     fun `routed probe caps configured fallback endpoints`() = runTest {
         SocksHttpServer(statusCode = 204, reason = "No Content", failuresBeforeResponse = 2).use { socks ->
             val probe = SingboxHttp204RoutedProbe(
+                diagnostic = socks::recordProbeDiagnostic,
                 probeUrl = URL("http://first.example/generate_204"),
                 fallbackProbeUrls = listOf(
                     URL("http://second.example/generate_204"),
@@ -297,6 +304,7 @@ class SingboxHttp204RoutedProbeTest {
     fun `routed probe tries later fallback when earlier endpoints fail`() = runTest {
         SocksHttpServer(statusCode = 204, reason = "No Content", failuresBeforeResponse = 2).use { socks ->
             val probe = SingboxHttp204RoutedProbe(
+                diagnostic = socks::recordProbeDiagnostic,
                 probeUrl = URL("http://first.example/generate_204"),
                 fallbackProbeUrls = listOf(
                     URL("http://second.example/generate_204"),
@@ -316,6 +324,7 @@ class SingboxHttp204RoutedProbeTest {
     fun `routed probe with zero max urls returns failed without opening connection`() = runTest {
         SocksHttpServer(statusCode = 204, reason = "No Content").use { socks ->
             val probe = SingboxHttp204RoutedProbe(
+                diagnostic = socks::recordProbeDiagnostic,
                 probeUrl = URL("http://127.0.0.1/generate_204"),
                 fallbackProbeUrls = emptyList(),
                 timeoutMs = 1_000,
@@ -334,6 +343,7 @@ class SingboxHttp204RoutedProbeTest {
         val ticks = 1_000L
         SocksHttpServer(statusCode = 204, reason = "No Content").use { socks ->
             val probe = SingboxHttp204RoutedProbe(
+                diagnostic = socks::recordProbeDiagnostic,
                 probeUrl = URL("http://127.0.0.1/generate_204"),
                 fallbackProbeUrls = emptyList(),
                 timeoutMs = 1_000,
@@ -352,6 +362,7 @@ class SingboxHttp204RoutedProbeTest {
         var ticks = 1_000L
         SocksHttpServer(statusCode = 204, reason = "No Content").use { socks ->
             val probe = SingboxHttp204RoutedProbe(
+                diagnostic = socks::recordProbeDiagnostic,
                 probeUrl = URL("http://127.0.0.1/generate_204"),
                 fallbackProbeUrls = emptyList(),
                 timeoutMs = 1_000,
@@ -373,6 +384,7 @@ class SingboxHttp204RoutedProbeTest {
     fun `routed probe rejects HTTP 200 for generate 204 endpoint`() = runTest {
         SocksHttpServer(statusCode = 200, reason = "OK").use { socks ->
             val probe = SingboxHttp204RoutedProbe(
+                diagnostic = socks::recordProbeDiagnostic,
                 probeUrl = URL("http://127.0.0.1/generate_204"),
                 fallbackProbeUrls = emptyList(),
                 timeoutMs = 1_000,
@@ -389,6 +401,7 @@ class SingboxHttp204RoutedProbeTest {
     fun `routed probe accepts reachable Microsoft endpoint through SOCKS`() = runTest {
         SocksHttpServer(statusCode = 200, reason = "OK", body = "Microsoft Connect Test").use { socks ->
             val probe = SingboxHttp204RoutedProbe(
+                diagnostic = socks::recordProbeDiagnostic,
                 probeUrl = URL("http://www.msftconnecttest.com/connecttest.txt"),
                 fallbackProbeUrls = emptyList(),
                 timeoutMs = 1_000,
@@ -405,6 +418,7 @@ class SingboxHttp204RoutedProbeTest {
     fun `routed probe rejects Microsoft endpoint with rewritten body`() = runTest {
         SocksHttpServer(statusCode = 200, reason = "OK", body = "unexpected").use { socks ->
             val probe = SingboxHttp204RoutedProbe(
+                diagnostic = socks::recordProbeDiagnostic,
                 probeUrl = URL("http://www.msftconnecttest.com/connecttest.txt"),
                 fallbackProbeUrls = emptyList(),
                 timeoutMs = 1_000,
@@ -421,6 +435,7 @@ class SingboxHttp204RoutedProbeTest {
     fun `routed probe rejects HTTP redirect through SOCKS`() = runTest {
         SocksHttpServer(statusCode = 302, reason = "Found").use { socks ->
             val probe = SingboxHttp204RoutedProbe(
+                diagnostic = socks::recordProbeDiagnostic,
                 probeUrl = URL("http://127.0.0.1/generate_204"),
                 fallbackProbeUrls = emptyList(),
                 timeoutMs = 1_000,
@@ -437,6 +452,7 @@ class SingboxHttp204RoutedProbeTest {
     fun `routed probe rejects HTTP 500 response through SOCKS`() = runTest {
         SocksHttpServer(statusCode = 500, reason = "Server Error").use { socks ->
             val probe = SingboxHttp204RoutedProbe(
+                diagnostic = socks::recordProbeDiagnostic,
                 probeUrl = URL("http://127.0.0.1/generate_204"),
                 fallbackProbeUrls = emptyList(),
                 timeoutMs = 1_000,
@@ -505,6 +521,7 @@ class SingboxHttp204RoutedProbeTest {
                 version = if (status == 200) "HTTP/2" else "HTTP/1.1",
             ).use { server ->
                 val probe = SingboxHttp204RoutedProbe(
+                    diagnostic = server::recordProbeDiagnostic,
                     probeUrl = URL("https://www.msftconnecttest.com/connecttest.txt"),
                     fallbackProbeUrls = emptyList(),
                     sslSocketFactory = TestSslSocketFactory(AtomicBoolean()),
@@ -522,6 +539,7 @@ class SingboxHttp204RoutedProbeTest {
     fun `unsupported scheme cannot send an HTTP request even with an accepted path`() {
         SocksHttpServer(204, "No Content").use { server ->
             val probe = SingboxHttp204RoutedProbe(
+                diagnostic = server::recordProbeDiagnostic,
                 probeUrl = URL("ftp://probe.example/generate_204"),
                 fallbackProbeUrls = emptyList(),
             )
@@ -540,14 +558,26 @@ class SingboxHttp204RoutedProbeTest {
         private val acceptPlainHttps: Boolean = false,
         private val version: String = "HTTP/1.1",
     ) : AutoCloseable {
-        private val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+        // The probe performs a readiness connection immediately before SOCKS.
+        // Use its exact IPv4 listener and leave space for both connections on Windows.
+        private val server = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
         private val failuresRemaining = AtomicInteger(failuresBeforeResponse)
+
+        @Volatile private var stage = "accept"
+
+        @Volatile private var fixtureFailure: String? = null
+
+        @Volatile private var probeDiagnostic: String? = null
         private val worker = thread(start = true, isDaemon = true) {
             while (!server.isClosed) {
+                stage = "accept"
                 runCatching {
                     server.accept().use { socket ->
+                        socket.soTimeout = 5_000
                         handle(socket)
                     }
+                }.onFailure { failure ->
+                    if (!server.isClosed) fixtureFailure = "$stage:${failure.javaClass.simpleName}"
                 }
             }
         }
@@ -559,15 +589,24 @@ class SingboxHttp204RoutedProbeTest {
 
         val port: Int = server.localPort
 
+        fun recordProbeDiagnostic(message: String, warning: Boolean) {
+            probeDiagnostic = if (warning) "warning: $message" else message
+        }
+
         private fun handle(socket: Socket) {
+            stage = "greeting"
             val input = DataInputStream(socket.getInputStream())
             val output = socket.getOutputStream()
-            assertEquals(5, input.readUnsignedByte())
+            val socksVersion = input.read()
+            // The readiness socket closes without sending a greeting.
+            if (socksVersion < 0) return
+            assertEquals(5, socksVersion)
             val methods = input.readUnsignedByte()
             repeat(methods) { input.readUnsignedByte() }
             output.write(byteArrayOf(5, 0))
             output.flush()
 
+            stage = "connect"
             assertEquals(5, input.readUnsignedByte())
             assertEquals(1, input.readUnsignedByte())
             input.readUnsignedByte()
@@ -584,7 +623,13 @@ class SingboxHttp204RoutedProbeTest {
             if (destinationPort == HTTPS_PORT && !acceptPlainHttps) return
             if (failuresRemaining.getAndUpdate { (it - 1).coerceAtLeast(0) } > 0) return
 
-            requestText = input.readHttpHeaders()
+            stage = "request"
+            val request = input.readHttpHeaders()
+            // For a failed TLS setup the probe closes the already accepted SOCKS
+            // connection; no HTTP response should be sent to that socket.
+            if (request.isEmpty()) return
+            requestText = request
+            stage = "response"
             val responseBody = body.toByteArray(StandardCharsets.US_ASCII)
             output.write(
                 "$version $statusCode $reason\r\nContent-Length: ${responseBody.size}\r\nConnection: close\r\n\r\n"
@@ -597,6 +642,9 @@ class SingboxHttp204RoutedProbeTest {
         override fun close() {
             runCatching { server.close() }
             runCatching { worker.join(1_000) }
+            if (fixtureFailure != null || probeDiagnostic != null) {
+                System.err.println("Synthetic SOCKS fixture: stage=$stage error=$fixtureFailure probe=$probeDiagnostic")
+            }
         }
 
         private companion object {

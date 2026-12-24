@@ -85,8 +85,7 @@ def wait_for_singbox_process_privileges(process, start_ticks, uid, gid, cancel_e
         time.sleep(0.05)
 
 
-def require_retained_classifier_guard(policy_tun_state, uid):
-    """Recovery is narrower than startup: the original protection must still exist."""
+def find_policy_route_guard(policy_tun_state, uid):
     route_leases = [
         state for lease_id in lease_files()
         if (state := read_state(lease_id)) is not None and state["mode"] == "routes"
@@ -95,15 +94,40 @@ def require_retained_classifier_guard(policy_tun_state, uid):
     ]
     if len(route_leases) != 1:
         raise HelperError("The original policy route guard is unavailable")
-    route_state = route_leases[0]
+    return route_leases[0]
+
+
+def require_retained_classifier_guard(policy_tun_state, uid, bridge_interface=None):
+    """Recovery is narrower than startup: the original protection must still exist."""
+    route_state = find_policy_route_guard(policy_tun_state, uid)
     plan = route_state["plan"]
     if not tunnel_link_matches(policy_tun_state["interfaceName"], route_state.get("linkIndex")):
         raise HelperError("The original policy route link identity changed")
     ensure_singbox_tun_interface(policy_tun_state, plan)
     require_retained_dns_guard(route_state)
     relay = find_owned_full_warp_relay(policy_tun_state, uid)
-    for family in FAMILIES:
-        require_retained_guard_family(family, route_state["applied"], relay)
+    cleanup = []
+    if plan.get("bridgeRouteTables"):
+        interfaces = bridge_interface if isinstance(bridge_interface, list) else [bridge_interface]
+        cleanup = prepare_retained_bridge_cleanup(route_state, interfaces)
+
+    def verify_guard(known_bridge_rules):
+        for family in FAMILIES:
+            allowed = [rule for _, version, rules, _, _ in known_bridge_rules if version == family for rule in rules]
+            if allowed:
+                require_retained_guard_family(family, route_state["applied"], relay, bridge_rules=allowed)
+            else:
+                require_retained_guard_family(family, route_state["applied"], relay)
+            if relay is not None:
+                require_retained_route_table(
+                    family, TGWSS_ROUTE_TABLE, relay["applied"], "tgwss_target_route",
+                    relay["interfaceName"], active=family == 4 or relay.get("ipv6Enabled") is True,
+                )
+
+    verify_guard(cleanup)
+    if cleanup:
+        retire_retained_bridge_resources(route_state, cleanup)
+        verify_guard([])
 
 
 def require_retained_dns_guard(route_state):
@@ -163,19 +187,24 @@ def retained_bypass_destination(rule, family):
     return str(network)
 
 
-def require_retained_guard_family(family, operations, relay):
+def require_retained_route_table(family, table, operations, route_kind, interface_name, active=True):
     family_arg = "-" + str(family)
-    routes = query_ip_json([family_arg, "route", "show", "table", str(ROUTE_TABLE)], allow_missing=True)
-    expected_routes = {op["value"] for op in operations if op["kind"] == "tunnel_route" and op["family"] == family}
+    label = "policy" if table == ROUTE_TABLE else "TGWSS relay"
+    routes = query_ip_json([family_arg, "route", "show", "table", str(table)], allow_missing=True)
+    expected_routes = {op["value"] for op in operations if op["kind"] == route_kind and op["family"] == family}
     seen_routes = set()
     guard_count = 0
     if not isinstance(routes, list):
-        raise HelperError("The original policy route table could not be inspected")
+        raise HelperError(f"The original {label} route table could not be inspected")
+    if not active:
+        if routes or expected_routes:
+            raise HelperError(f"The disabled {label} route table is no longer empty")
+        return
     for route in routes:
         if not isinstance(route, dict) or set(route) & {
             "gateway", "via", "multipath", "nexthops", "nhid", "encap", "from", "src", "tos", "dsfield"
         }:
-            raise HelperError("The original policy route table changed")
+            raise HelperError(f"The original {label} route table changed")
         # Linux IPv6 fib6_nh_init binds reject routes to the namespace loopback
         # device and iproute2 reports that RTA_OIF as "dev": "lo". This is still
         # the exact unreachable default, not a usable physical egress route.
@@ -187,17 +216,25 @@ def require_retained_guard_family(family, operations, relay):
             guard_count += 1
             continue
         try:
-            destination = str(ipaddress.ip_network(route.get("dst", ""), strict=False))
+            destination = route.get("dst", "")
+            if destination == "default":
+                destination = "0.0.0.0/0" if family == 4 else "::/0"
+            destination = str(ipaddress.ip_network(destination, strict=True))
         except ValueError:
-            raise HelperError("The original policy route table changed") from None
+            raise HelperError(f"The original {label} route table changed") from None
         if (
-            route.get("type", "unicast") != "unicast" or route.get("dev") != POLICY_TUN_INTERFACE
+            route.get("type", "unicast") != "unicast" or route.get("dev") != interface_name
             or destination not in expected_routes or destination in seen_routes
         ):
-            raise HelperError("The original policy route table changed")
+            raise HelperError(f"The original {label} route table changed")
         seen_routes.add(destination)
     if guard_count != 1 or seen_routes != expected_routes:
-        raise HelperError("The original policy route table is incomplete")
+        raise HelperError(f"The original {label} route table is incomplete")
+
+
+def require_retained_guard_family(family, operations, relay, bridge_rules=()):
+    family_arg = "-" + str(family)
+    require_retained_route_table(family, ROUTE_TABLE, operations, "tunnel_route", POLICY_TUN_INTERFACE)
     # Numeric lookup tables avoid dependence on arbitrary local rt_tables aliases.
     rules = query_ip_json(["-N", family_arg, "rule", "show"])
     if not isinstance(rules, list):
@@ -207,9 +244,13 @@ def require_retained_guard_family(family, operations, relay):
     mark_count, tunnel_count, relay_count = 0, 0, 0
     relay_required = relay is not None and (family == 4 or relay.get("ipv6Enabled") is True)
     fields = {"priority", "pref", "src", "table", "lookup"}
+    remaining_bridge_rules = list(bridge_rules)
     for rule in rules:
         if not isinstance(rule, dict) or (priority := route_rule_priority(rule)) is None:
             raise HelperError("Network rules could not be inspected")
+        if rule in remaining_bridge_rules:
+            remaining_bridge_rules.remove(rule)
+            continue
         table = rule.get("table", rule.get("lookup"))
         if "table" in rule and "lookup" in rule and rule["table"] != rule["lookup"]:
             raise HelperError("The original policy routing rule table changed")
@@ -253,7 +294,7 @@ def require_retained_guard_family(family, operations, relay):
             continue
         if priority <= TUNNEL_PRIORITY:
             raise HelperError("The original policy routing rules changed")
-    if seen_bypass != bypass or mark_count != 1 or tunnel_count != 1 or relay_count != int(relay_required):
+    if remaining_bridge_rules or seen_bypass != bypass or mark_count != 1 or tunnel_count != 1 or relay_count != int(relay_required):
         raise HelperError("The original policy routing rules are incomplete")
 
 
@@ -279,9 +320,16 @@ def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
             byedpi_id = policy_tun_state.get("byeDpiUuid")
             if byedpi_id is None or verify_policy_bydpi_lease(byedpi_id, uid)["listenPort"] != request["numericSocksPort"]:
                 raise HelperError("The scoped numeric SOCKS route must match the exact marked ByeDPI process lease")
+        launch_config = request["config"]
+        if request["bridgeInterface"] is not None:
+            if policy_tun_state.get("classifierUuid") is not None:
+                raise HelperError("The sing-box policy already owns a classifier lease")
+            route_state = find_policy_route_guard(policy_tun_state, uid)
+            launch_config = bridge_config_with_owned_names(launch_config, route_state)
+            prepare_bridge_host_state(route_state)
         policy_tun_state = claim_singbox_classifier(policy_tun_state, lease_id)
         original_fingerprints = []
-        process, start_ticks = start_singbox_process(uid, gid, request["config"], fingerprints_out=original_fingerprints)
+        process, start_ticks = start_singbox_process(uid, gid, launch_config, fingerprints_out=original_fingerprints)
     try:
         if not wait_for_singbox_process_privileges(process, start_ticks, uid, gid, cancel_event):
             failure_message = "sing-box exited before its identity could be verified"
@@ -329,7 +377,7 @@ def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
 
     # Keep the immutable validated configuration and exact owner in this
     # broker lease. Restart never accepts replacement configuration from the UI.
-    original_config = request["config"]
+    original_config = launch_config
     expected_fingerprints = tuple(original_fingerprints)
     bridge_interface = request["bridgeInterface"]
     numeric_socks_port = request.get("numericSocksPort")
@@ -350,7 +398,10 @@ def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
                 byedpi_id = current_policy.get("byeDpiUuid")
                 if byedpi_id is None or verify_policy_bydpi_lease(byedpi_id, uid)["listenPort"] != numeric_socks_port:
                     raise HelperError("The scoped numeric SOCKS route must match the exact marked ByeDPI process lease")
-            require_retained_classifier_guard(current_policy, uid)
+            if bridge_interface is None:
+                require_retained_classifier_guard(current_policy, uid)
+            else:
+                require_retained_classifier_guard(current_policy, uid, bridge_interface)
             if restart_cancel_event.is_set():
                 raise HelperError("Classifier restart was cancelled")
             process, start_ticks = start_singbox_process(

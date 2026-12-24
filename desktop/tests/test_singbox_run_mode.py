@@ -784,6 +784,63 @@ class SingboxRunLeaseTest(unittest.TestCase):
                         self.assertRaises(helper.HelperError):
                     helper.require_retained_guard_family(family, operations, None)
 
+    def test_retained_full_warp_relay_accepts_only_its_exact_guard_table_and_egress(self):
+        for family, prefix in ((4, "0.0.0.0/0"), (6, "::/0")):
+            operations = [{"kind": "tgwss_target_route", "family": family, "value": prefix}]
+            guard = {"type": "unreachable", "dst": "default", "metric": helper.ROUTE_GUARD_METRIC}
+            if family == 6:
+                guard["dev"] = "lo"
+            target = {"dst": "default", "dev": BRIDGE_INTERFACE}
+            for routes in ([guard, target], [guard, dict(target, dst=prefix)]):
+                with mock.patch.object(helper, "query_ip_json", return_value=routes) as query:
+                    helper.require_retained_route_table(
+                        family, helper.TGWSS_ROUTE_TABLE, operations, "tgwss_target_route", BRIDGE_INTERFACE,
+                    )
+                query.assert_called_once_with(
+                    ["-" + str(family), "route", "show", "table", str(helper.TGWSS_ROUTE_TABLE)],
+                    allow_missing=True,
+                )
+            for routes in (
+                [target], [guard], [guard, dict(target, dev="lab-decoy")],
+                [guard, dict(target, gateway="192.0.2.1")],
+                [guard, target, {"dst": "203.0.113.0/24" if family == 4 else "2001:db8::/64", "dev": "lab-decoy"}],
+            ):
+                with self.subTest(family=family, routes=routes), \
+                        mock.patch.object(helper, "query_ip_json", return_value=routes), \
+                        self.assertRaisesRegex(helper.HelperError, "TGWSS relay"):
+                    helper.require_retained_route_table(
+                        family, helper.TGWSS_ROUTE_TABLE, operations, "tgwss_target_route", BRIDGE_INTERFACE,
+                    )
+        with mock.patch.object(helper, "query_ip_json", return_value=[]):
+            helper.require_retained_route_table(
+                6, helper.TGWSS_ROUTE_TABLE, [], "tgwss_target_route", BRIDGE_INTERFACE, active=False,
+            )
+        with mock.patch.object(helper, "query_ip_json", return_value=[{"dst": "default", "dev": "lab-decoy"}]), \
+                self.assertRaisesRegex(helper.HelperError, "disabled TGWSS relay"):
+            helper.require_retained_route_table(
+                6, helper.TGWSS_ROUTE_TABLE, [], "tgwss_target_route", BRIDGE_INTERFACE, active=False,
+            )
+
+    def test_recovery_checks_the_relay_table_in_addition_to_the_policy_guard(self):
+        policy = {"uuid": POLICY_ID, "interfaceName": helper.POLICY_TUN_INTERFACE}
+        route = {"mode": "routes", "uid": 1000, "phase": "active", "tunnelUuid": POLICY_ID,
+                 "linkIndex": 7, "plan": {}, "applied": []}
+        relay = {"interfaceName": BRIDGE_INTERFACE, "ipv6Enabled": False, "applied": []}
+        with mock.patch.object(helper, "lease_files", return_value=[CLASSIFIER_ID]), \
+                mock.patch.object(helper, "read_state", return_value=route), \
+                mock.patch.object(helper, "tunnel_link_matches", return_value=True), \
+                mock.patch.object(helper, "ensure_singbox_tun_interface"), \
+                mock.patch.object(helper, "require_retained_dns_guard"), \
+                mock.patch.object(helper, "find_owned_full_warp_relay", return_value=relay), \
+                mock.patch.object(helper, "require_retained_guard_family") as main, \
+                mock.patch.object(helper, "require_retained_route_table") as guard:
+            helper.require_retained_classifier_guard(policy, 1000)
+            self.assertEqual([mock.call(4, [], relay), mock.call(6, [], relay)], main.call_args_list)
+            self.assertEqual([
+                mock.call(4, helper.TGWSS_ROUTE_TABLE, [], "tgwss_target_route", BRIDGE_INTERFACE, active=True),
+                mock.call(6, helper.TGWSS_ROUTE_TABLE, [], "tgwss_target_route", BRIDGE_INTERFACE, active=False),
+            ], guard.call_args_list)
+
     def test_recovery_uses_only_exact_active_route_owner_and_checks_both_families(self):
         policy = {"uuid": POLICY_ID, "interfaceName": helper.POLICY_TUN_INTERFACE}
         route = {
@@ -1052,10 +1109,15 @@ class SingboxRunLeaseTest(unittest.TestCase):
         process = mock.Mock(pid=4321)
         events = []
         request = helper.validate_singbox_run_request(run_request(bridge_config()))
+        route_state = {"uuid": "87654321-4321-4321-8321-cba987654321", "plan": {"bridgeRouteTables": [20300]}}
+        launch_config = helper.bridge_config_with_owned_names(request["config"], route_state)
         with mock.patch.object(helper, "validate_installation", side_effect=lambda **kw: events.append(("install", kw))), \
                 mock.patch.object(helper, "lease_lock", side_effect=lambda: contextlib.nullcontext()), \
                 mock.patch.object(helper, "validate_singbox_run_leases",
                                   side_effect=lambda uid, iface: events.append(("leases", uid, iface)) or {"uuid": POLICY_ID}), \
+                mock.patch.object(helper, "find_policy_route_guard", return_value=route_state), \
+                mock.patch.object(helper, "prepare_bridge_host_state",
+                                  side_effect=lambda state: events.append(("host", state))), \
                 mock.patch.object(helper, "write_state"), \
                 mock.patch.object(helper, "start_singbox_process", return_value=(process, 77)) as start, \
                 mock.patch.object(helper, "wait_for_singbox_process_privileges", return_value=True), \
@@ -1066,8 +1128,11 @@ class SingboxRunLeaseTest(unittest.TestCase):
             lease.stop()
 
         self.assertEqual({"ready": "READY", "pid": 4321}, lease.result)
-        self.assertEqual([("install", {"require_singbox": True}), ("leases", 1000, BRIDGE_INTERFACE)], events)
-        start.assert_called_once_with(1000, 1000, request["config"], fingerprints_out=[])
+        self.assertEqual([("install", {"require_singbox": True}), ("leases", 1000, BRIDGE_INTERFACE),
+                          ("host", route_state)], events)
+        self.assertEqual("ozb8765432140x", json.loads(launch_config)["outbounds"][0]["bridge_name"])
+        self.assertNotIn("bridge_name", json.loads(request["config"])["outbounds"][0])
+        start.assert_called_once_with(1000, 1000, launch_config, fingerprints_out=[])
         monitor.assert_called_once_with(CLASSIFIER_ID, 1000, process, "singbox-run")
         terminate.assert_called_once_with(process)
         cleanup_policy.assert_called_once_with(POLICY_ID, 1000, CLASSIFIER_ID)

@@ -1,7 +1,22 @@
-def planned_route_operations(plan):
+def planned_bridge_return_guards(plan):
+    # Pinned sing-box Bridge allocates one index per outbound in this process,
+    # using the next free address from each documentation-address pool.
+    operations = []
+    for index in range(len(plan["bridgeRouteTables"])):
+        for family, base in ((4, "192.0.2.1"), (6, "2001:db8::1")):
+            address = ipaddress.ip_address(base) + index
+            operations.append({
+                "kind": "bridge_return_guard", "family": family,
+                "value": f"{address}/{address.max_prefixlen}",
+            })
+    return operations
+
+
+def planned_route_operations(plan, guard_bridge_returns=False):
     if plan.get("egressOnly"):
         return []
-    operations = []
+    # Remove all Bridge rules before removing the return guards on rollback.
+    operations = planned_bridge_return_guards(plan) if guard_bridge_returns else []
     for table_index in plan["bridgeRouteTables"]:
         operations.append({"kind": "bridge_route_table", "value": table_index})
     for family in FAMILIES:
@@ -57,6 +72,77 @@ def planned_tgwss_route_operations(interface_name, full_fallback=False, ipv6_ena
     return operations
 
 
+def validate_bridge_host_state(value):
+    if not isinstance(value, dict) or value.get("phase") not in ("captured", "mutating", "restoring", "restored"):
+        raise HelperError("The Bridge host journal is invalid")
+    phase = value["phase"]
+    if set(value) != ({"sysctls", "phase", "restoreLinks", "restoreRedirects"} if phase == "restoring" else {"sysctls", "phase"}):
+        raise HelperError("The Bridge host journal is invalid")
+    records = require_list(value["sysctls"], 0, 3 * (MAX_BRIDGE_HOST_LINKS + 1) + 3,
+                           "The Bridge host journal is invalid")
+    identities = {}
+    seen = {}
+    for record in records:
+        if not isinstance(record, dict):
+            raise HelperError("The Bridge host journal is invalid")
+        kind, name, original = record.get("kind"), record.get("name"), record.get("original")
+        if kind in ("ipv4Forward", "ipv4AcceptRedirects"):
+            if set(record) != {"kind", "original"} or type(original) is not int or original not in (0, 1):
+                raise HelperError("The Bridge host journal is invalid")
+        elif kind in ("ipv4LinkForward", "ipv6Forward", "ipv6AcceptRa"):
+            if not isinstance(name, str) or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", name) is None:
+                raise HelperError("The Bridge host journal is invalid")
+            if type(original) is not int or original not in ((1,) if kind == "ipv6AcceptRa" else (0, 1)):
+                raise HelperError("The Bridge host journal is invalid")
+            fields = {"kind", "name", "original"}
+            if name in ("all", "default"):
+                if kind != "ipv6Forward" and name == "all":
+                    raise HelperError("The Bridge host journal is invalid")
+            else:
+                index = record.get("ifindex")
+                if name in (".", "..") or type(index) is not int or not 0 < index <= 2147483647:
+                    raise HelperError("The Bridge host journal is invalid")
+                if identities.setdefault(name, index) != index:
+                    raise HelperError("The Bridge host journal is invalid")
+                fields.add("ifindex")
+            if set(record) != fields:
+                raise HelperError("The Bridge host journal is invalid")
+        else:
+            raise HelperError("The Bridge host journal is invalid")
+        if (kind, name) in seen:
+            raise HelperError("The Bridge host journal is invalid")
+        seen[kind, name] = original
+    ipv4 = {(kind, name) for kind, name in seen if kind.startswith("ipv4")}
+    ipv6 = set(seen) - ipv4
+    if ("ipv4Forward", None) not in seen or ("ipv6Forward", "all") not in seen:
+        raise HelperError("The Bridge host journal is invalid")
+    if seen["ipv4Forward", None] == 0:
+        if ("ipv4LinkForward", "default") not in seen or ("ipv4AcceptRedirects", None) not in seen:
+            raise HelperError("The Bridge host journal is invalid")
+    elif ipv4 != {("ipv4Forward", None)}:
+        raise HelperError("The Bridge host journal is invalid")
+    if seen["ipv6Forward", "all"] == 0:
+        if ("ipv6Forward", "default") not in seen or any(
+            kind == "ipv6AcceptRa" and ("ipv6Forward", name) not in seen for kind, name in ipv6
+        ):
+            raise HelperError("The Bridge host journal is invalid")
+    elif ipv6 != {("ipv6Forward", "all")}:
+        raise HelperError("The Bridge host journal is invalid")
+    result = {"sysctls": records, "phase": phase}
+    if phase == "restoring":
+        restore_links = require_list(value["restoreLinks"], 0, 2 * (MAX_BRIDGE_HOST_LINKS + 1),
+                                     "The Bridge host journal is invalid")
+        allowed = {kind + ":" + name for (kind, name), original in seen.items()
+                   if kind in ("ipv4LinkForward", "ipv6Forward") and name != "all" and original == 1}
+        redirects = value["restoreRedirects"]
+        if (any(not isinstance(key, str) or key not in allowed for key in restore_links)
+                or len(set(restore_links)) != len(restore_links) or type(redirects) is not bool
+                or (redirects and seen.get(("ipv4AcceptRedirects", None)) != 0)):
+            raise HelperError("The Bridge host journal is invalid")
+        result.update(restoreLinks=restore_links, restoreRedirects=redirects)
+    return result
+
+
 def validate_route_state(value, lease_id):
     if isinstance(value, dict) and "dnsGuardFingerprint" in value:
         fingerprint = value["dnsGuardFingerprint"]
@@ -85,7 +171,13 @@ def validate_route_state(value, lease_id):
     fields = {"version", "uuid", "uid", "tunnelUuid", "mode", "phase", "plan", "applied"}
     handoff_fields = fields | {"handoffConnections"}
     backend_fields = fields | {"dnsBackend"}
-    if not isinstance(value, dict) or set(value) not in (old_fields, fields, handoff_fields, backend_fields, backend_fields | {"handoffConnections"}):
+    if not isinstance(value, dict):
+        raise HelperError("The route lease state is invalid")
+    guard_bridge_returns = value.get("bridgeReturnGuards", False)
+    if "bridgeReturnGuards" in value and guard_bridge_returns is not True:
+        raise HelperError("The route lease Bridge guard journal is invalid")
+    allowed_fields = set(value) - {"bridgeReturnGuards", "bridgeHostState"}
+    if allowed_fields not in (old_fields, fields, handoff_fields, backend_fields, backend_fields | {"handoffConnections"}):
         raise HelperError("The route lease state is invalid")
     tunnel_uuid = value.get("tunnelUuid", value.get("hevUuid"))
     if (
@@ -104,7 +196,12 @@ def validate_route_state(value, lease_id):
         raise HelperError("The route lease state is invalid")
     # Older journals have no FakeIP flag. Rebuild exactly the operations they installed.
     plan = validate_routes_request(value["plan"], restoring=True)
-    expected = planned_route_operations(plan)
+    if guard_bridge_returns and not plan["bridgeRouteTables"]:
+        raise HelperError("The route lease Bridge guard journal is invalid")
+    if "bridgeHostState" in value and not guard_bridge_returns:
+        raise HelperError("The Bridge host journal requires its guarded route lease")
+    bridge_host = validate_bridge_host_state(value["bridgeHostState"]) if "bridgeHostState" in value else None
+    expected = planned_route_operations(plan, guard_bridge_returns)
     applied = value["applied"]
     if not isinstance(applied, list) or len(applied) > len(expected) or applied != expected[: len(applied)]:
         raise HelperError("The route lease state is invalid")
@@ -124,6 +221,8 @@ def validate_route_state(value, lease_id):
         "phase": value["phase"],
         "plan": plan,
         "applied": applied,
+        **({"bridgeReturnGuards": True} if guard_bridge_returns else {}),
+        **({"bridgeHostState": bridge_host} if bridge_host is not None else {}),
     }
     if has_dns_backend or not has_applied_dns:
         result["dnsBackend"] = dns_backend

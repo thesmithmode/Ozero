@@ -301,6 +301,91 @@ class HelperStateValidationTest(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(self.helper.HelperError):
                 self.helper.validate_route_state(invalid, self.lease_id)
 
+    def test_bridge_return_guard_journal_is_backward_compatible_and_reverses_cleanup_safely(self):
+        plan = self.helper.validate_routes_request(dict(policy_request(False), bridgeRouteTables=[20300, 20301]))
+        state = {
+            "version": self.helper.STATE_VERSION, "uuid": self.lease_id, "uid": 1000,
+            "tunnelUuid": "87654321-4321-4321-8321-cba987654321",
+            "mode": "routes", "phase": "active", "plan": plan, "dnsBackend": "nftables",
+        }
+        old = dict(state, applied=self.helper.planned_route_operations(plan))
+        self.assertNotIn("bridgeReturnGuards", self.helper.validate_route_state(old, self.lease_id))
+        guards = self.helper.planned_bridge_return_guards(plan)
+        self.assertEqual(["192.0.2.1/32", "2001:db8::1/128", "192.0.2.2/32", "2001:db8::2/128"],
+                         [guard["value"] for guard in guards])
+        current = dict(state, bridgeReturnGuards=True, applied=self.helper.planned_route_operations(plan, True))
+        self.assertEqual(guards, current["applied"][:4])
+        self.assertEqual("bridge_route_table", current["applied"][4]["kind"])
+        self.assertIs(True, self.helper.validate_route_state(current, self.lease_id)["bridgeReturnGuards"])
+        host = {"phase": "mutating", "sysctls": [{"kind": "ipv4Forward", "original": 1},
+                            {"kind": "ipv6Forward", "name": "all", "original": 1}]}
+        self.assertEqual(host, self.helper.validate_route_state(
+            dict(current, bridgeHostState=host), self.lease_id,
+        )["bridgeHostState"])
+        for invalid in (dict(host, sysctls=[]), dict(host, sysctls=host["sysctls"] + [
+                {"kind": "ipv6Forward", "name": "../etc", "ifindex": 1, "original": 0}]),
+                dict(host, sysctls=host["sysctls"] + [{"kind": "ipv4Forward", "original": 1}])):
+            with self.assertRaises(self.helper.HelperError):
+                self.helper.validate_route_state(dict(current, bridgeHostState=invalid), self.lease_id)
+        with self.assertRaises(self.helper.HelperError):
+            self.helper.validate_route_state(dict(old, bridgeHostState=host), self.lease_id)
+        for invalid in (dict(current, bridgeReturnGuards=False), dict(current, bridgeReturnGuards=1),
+                        dict(current, applied=old["applied"]), dict(current, applied=current["applied"][1:])):
+            with self.subTest(invalid=invalid), self.assertRaises(self.helper.HelperError):
+                self.helper.validate_route_state(invalid, self.lease_id)
+
+    def test_bridge_host_restore_journal_rejects_ambiguous_or_unowned_sysctl_records(self):
+        base = [{"kind": "ipv4Forward", "original": 1},
+                {"kind": "ipv6Forward", "name": "all", "original": 0},
+                {"kind": "ipv6Forward", "name": "default", "original": 1},
+                {"kind": "ipv6Forward", "name": "eth0", "ifindex": 8, "original": 1},
+                {"kind": "ipv6AcceptRa", "name": "eth0", "ifindex": 8, "original": 1}]
+        restore = {"phase": "restoring", "sysctls": base,
+                   "restoreLinks": ["ipv6Forward:default", "ipv6Forward:eth0"], "restoreRedirects": False}
+        self.assertEqual(restore, self.helper.validate_bridge_host_state(restore))
+        invalid = [
+            dict(restore, phase="unknown"),
+            dict(restore, phase="captured"),
+            dict(restore, restoreLinks=["all"]),
+            dict(restore, restoreLinks=["foreign"]),
+            dict(restore, restoreLinks=["ipv6Forward:eth0", "ipv6Forward:eth0"]),
+            dict(restore, restoreLinks=["ipv6Forward:eth0", []]),
+            dict(restore, restoreRedirects=True),
+            dict(restore, restoreRedirects=1),
+            dict(restore, sysctls=[dict(base[0], original=0)] + base[1:]),
+            dict(restore, sysctls=[None] + base[1:]),
+            dict(restore, sysctls=[dict(base[0], original=True)] + base[1:]),
+            dict(restore, sysctls=[dict(base[0], name="all")] + base[1:]),
+            dict(restore, sysctls=[dict(base[0], kind="unknown")] + base[1:]),
+            dict(restore, sysctls=base[1:]),
+            dict(restore, sysctls=base[:1] + base[2:]),
+            dict(restore, sysctls=base[:2] + base[3:]),
+            dict(restore, sysctls=base[:3] + base[4:]),
+            dict(restore, sysctls=base[:4] + [dict(base[4], ifindex=9)]),
+            dict(restore, sysctls=base[:3] + [dict(base[3], ifindex=True)] + base[4:]),
+            dict(restore, sysctls=base[:4] + [dict(base[4], original=2)]),
+            dict(restore, sysctls=base[:4] + [dict(base[4], name="all", ifindex=8)]),
+            dict(restore, sysctls=base[:3] + [dict(base[3], extra=True)] + base[4:]),
+            dict(restore, sysctls=base[:3] + [dict(base[3], name=".")] + base[4:]),
+            dict(restore, sysctls=base[:3] + [dict(base[3], name="../etc")] + base[4:])
+        ]
+        for value in invalid:
+            with self.subTest(value=value), self.assertRaisesRegex(self.helper.HelperError, "Bridge host journal is invalid"):
+                self.helper.validate_bridge_host_state(value)
+        mixed = [dict(base[0], original=0),
+                 {"kind": "ipv4AcceptRedirects", "original": 0},
+                 {"kind": "ipv4LinkForward", "name": "default", "original": 1},
+                 {"kind": "ipv4LinkForward", "name": "eth0", "ifindex": 8, "original": 1}] + base[1:]
+        mixed_restore = dict(restore, sysctls=mixed,
+                             restoreLinks=restore["restoreLinks"] + ["ipv4LinkForward:eth0"],
+                             restoreRedirects=True)
+        self.assertEqual(mixed_restore, self.helper.validate_bridge_host_state(mixed_restore))
+        for invalid_mixed in (mixed[:1] + mixed[2:], mixed[:2] + mixed[3:],
+                              [dict(mixed[0], original=1)] + mixed[1:],
+                              mixed[:3] + [dict(mixed[3], ifindex=9)] + mixed[4:]):
+            with self.assertRaisesRegex(self.helper.HelperError, "Bridge host journal is invalid"):
+                self.helper.validate_bridge_host_state(dict(mixed_restore, sysctls=invalid_mixed))
+
     def test_planned_route_operations_covers_empty_full_lan_and_dns_plans(self):
         self.assertEqual([], self.helper.planned_route_operations({"egressOnly": True}))
         plan = {

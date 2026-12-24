@@ -96,6 +96,9 @@ TGWSS_MARK_PRIORITY = 9999
 BRIDGE_TABLE_INDEX_BASE = 20300
 BRIDGE_TABLE_INDEX_COUNT = 3
 BRIDGE_RULE_INDEX_BASE = 18000
+# Separate protocol identity for our guarded Bridge return-address routes in main.
+BRIDGE_RETURN_GUARD_PROTOCOL = 242
+MAX_BRIDGE_HOST_LINKS = 256
 MIN_MTU = 576
 MAX_MTU = 9000
 MAX_PLAN_BYTES = 262144
@@ -1921,10 +1924,25 @@ def resume_admitted_package_sessions():
         remove_package_shutdown_marker()
 
 
-def planned_route_operations(plan):
+def planned_bridge_return_guards(plan):
+    # Pinned sing-box Bridge allocates one index per outbound in this process,
+    # using the next free address from each documentation-address pool.
+    operations = []
+    for index in range(len(plan["bridgeRouteTables"])):
+        for family, base in ((4, "192.0.2.1"), (6, "2001:db8::1")):
+            address = ipaddress.ip_address(base) + index
+            operations.append({
+                "kind": "bridge_return_guard", "family": family,
+                "value": f"{address}/{address.max_prefixlen}",
+            })
+    return operations
+
+
+def planned_route_operations(plan, guard_bridge_returns=False):
     if plan.get("egressOnly"):
         return []
-    operations = []
+    # Remove all Bridge rules before removing the return guards on rollback.
+    operations = planned_bridge_return_guards(plan) if guard_bridge_returns else []
     for table_index in plan["bridgeRouteTables"]:
         operations.append({"kind": "bridge_route_table", "value": table_index})
     for family in FAMILIES:
@@ -1980,6 +1998,77 @@ def planned_tgwss_route_operations(interface_name, full_fallback=False, ipv6_ena
     return operations
 
 
+def validate_bridge_host_state(value):
+    if not isinstance(value, dict) or value.get("phase") not in ("captured", "mutating", "restoring", "restored"):
+        raise HelperError("The Bridge host journal is invalid")
+    phase = value["phase"]
+    if set(value) != ({"sysctls", "phase", "restoreLinks", "restoreRedirects"} if phase == "restoring" else {"sysctls", "phase"}):
+        raise HelperError("The Bridge host journal is invalid")
+    records = require_list(value["sysctls"], 0, 3 * (MAX_BRIDGE_HOST_LINKS + 1) + 3,
+                           "The Bridge host journal is invalid")
+    identities = {}
+    seen = {}
+    for record in records:
+        if not isinstance(record, dict):
+            raise HelperError("The Bridge host journal is invalid")
+        kind, name, original = record.get("kind"), record.get("name"), record.get("original")
+        if kind in ("ipv4Forward", "ipv4AcceptRedirects"):
+            if set(record) != {"kind", "original"} or type(original) is not int or original not in (0, 1):
+                raise HelperError("The Bridge host journal is invalid")
+        elif kind in ("ipv4LinkForward", "ipv6Forward", "ipv6AcceptRa"):
+            if not isinstance(name, str) or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", name) is None:
+                raise HelperError("The Bridge host journal is invalid")
+            if type(original) is not int or original not in ((1,) if kind == "ipv6AcceptRa" else (0, 1)):
+                raise HelperError("The Bridge host journal is invalid")
+            fields = {"kind", "name", "original"}
+            if name in ("all", "default"):
+                if kind != "ipv6Forward" and name == "all":
+                    raise HelperError("The Bridge host journal is invalid")
+            else:
+                index = record.get("ifindex")
+                if name in (".", "..") or type(index) is not int or not 0 < index <= 2147483647:
+                    raise HelperError("The Bridge host journal is invalid")
+                if identities.setdefault(name, index) != index:
+                    raise HelperError("The Bridge host journal is invalid")
+                fields.add("ifindex")
+            if set(record) != fields:
+                raise HelperError("The Bridge host journal is invalid")
+        else:
+            raise HelperError("The Bridge host journal is invalid")
+        if (kind, name) in seen:
+            raise HelperError("The Bridge host journal is invalid")
+        seen[kind, name] = original
+    ipv4 = {(kind, name) for kind, name in seen if kind.startswith("ipv4")}
+    ipv6 = set(seen) - ipv4
+    if ("ipv4Forward", None) not in seen or ("ipv6Forward", "all") not in seen:
+        raise HelperError("The Bridge host journal is invalid")
+    if seen["ipv4Forward", None] == 0:
+        if ("ipv4LinkForward", "default") not in seen or ("ipv4AcceptRedirects", None) not in seen:
+            raise HelperError("The Bridge host journal is invalid")
+    elif ipv4 != {("ipv4Forward", None)}:
+        raise HelperError("The Bridge host journal is invalid")
+    if seen["ipv6Forward", "all"] == 0:
+        if ("ipv6Forward", "default") not in seen or any(
+            kind == "ipv6AcceptRa" and ("ipv6Forward", name) not in seen for kind, name in ipv6
+        ):
+            raise HelperError("The Bridge host journal is invalid")
+    elif ipv6 != {("ipv6Forward", "all")}:
+        raise HelperError("The Bridge host journal is invalid")
+    result = {"sysctls": records, "phase": phase}
+    if phase == "restoring":
+        restore_links = require_list(value["restoreLinks"], 0, 2 * (MAX_BRIDGE_HOST_LINKS + 1),
+                                     "The Bridge host journal is invalid")
+        allowed = {kind + ":" + name for (kind, name), original in seen.items()
+                   if kind in ("ipv4LinkForward", "ipv6Forward") and name != "all" and original == 1}
+        redirects = value["restoreRedirects"]
+        if (any(not isinstance(key, str) or key not in allowed for key in restore_links)
+                or len(set(restore_links)) != len(restore_links) or type(redirects) is not bool
+                or (redirects and seen.get(("ipv4AcceptRedirects", None)) != 0)):
+            raise HelperError("The Bridge host journal is invalid")
+        result.update(restoreLinks=restore_links, restoreRedirects=redirects)
+    return result
+
+
 def validate_route_state(value, lease_id):
     if isinstance(value, dict) and "dnsGuardFingerprint" in value:
         fingerprint = value["dnsGuardFingerprint"]
@@ -2008,7 +2097,13 @@ def validate_route_state(value, lease_id):
     fields = {"version", "uuid", "uid", "tunnelUuid", "mode", "phase", "plan", "applied"}
     handoff_fields = fields | {"handoffConnections"}
     backend_fields = fields | {"dnsBackend"}
-    if not isinstance(value, dict) or set(value) not in (old_fields, fields, handoff_fields, backend_fields, backend_fields | {"handoffConnections"}):
+    if not isinstance(value, dict):
+        raise HelperError("The route lease state is invalid")
+    guard_bridge_returns = value.get("bridgeReturnGuards", False)
+    if "bridgeReturnGuards" in value and guard_bridge_returns is not True:
+        raise HelperError("The route lease Bridge guard journal is invalid")
+    allowed_fields = set(value) - {"bridgeReturnGuards", "bridgeHostState"}
+    if allowed_fields not in (old_fields, fields, handoff_fields, backend_fields, backend_fields | {"handoffConnections"}):
         raise HelperError("The route lease state is invalid")
     tunnel_uuid = value.get("tunnelUuid", value.get("hevUuid"))
     if (
@@ -2027,7 +2122,12 @@ def validate_route_state(value, lease_id):
         raise HelperError("The route lease state is invalid")
     # Older journals have no FakeIP flag. Rebuild exactly the operations they installed.
     plan = validate_routes_request(value["plan"], restoring=True)
-    expected = planned_route_operations(plan)
+    if guard_bridge_returns and not plan["bridgeRouteTables"]:
+        raise HelperError("The route lease Bridge guard journal is invalid")
+    if "bridgeHostState" in value and not guard_bridge_returns:
+        raise HelperError("The Bridge host journal requires its guarded route lease")
+    bridge_host = validate_bridge_host_state(value["bridgeHostState"]) if "bridgeHostState" in value else None
+    expected = planned_route_operations(plan, guard_bridge_returns)
     applied = value["applied"]
     if not isinstance(applied, list) or len(applied) > len(expected) or applied != expected[: len(applied)]:
         raise HelperError("The route lease state is invalid")
@@ -2047,6 +2147,8 @@ def validate_route_state(value, lease_id):
         "phase": value["phase"],
         "plan": plan,
         "applied": applied,
+        **({"bridgeReturnGuards": True} if guard_bridge_returns else {}),
+        **({"bridgeHostState": bridge_host} if bridge_host is not None else {}),
     }
     if has_dns_backend or not has_applied_dns:
         result["dnsBackend"] = dns_backend
@@ -4607,6 +4709,355 @@ def describe_conflicting_tunnel(rule, family):
     return None
 
 
+def bridge_name_prefixes(route_state):
+    identity = validate_uuid(route_state["uuid"]).replace("-", "")[:9]
+    return ["ozb" + identity + str(index) + "x" for index in range(len(route_state["plan"]["bridgeRouteTables"]))]
+
+
+def require_bridge_names_unused(route_state):
+    prefixes = bridge_name_prefixes(route_state)
+    links = query_ip_json(["link", "show"])
+    if not isinstance(links, list) or any(not isinstance(link, dict) or not isinstance(link.get("ifname"), str)
+                                          for link in links):
+        raise HelperError("The Bridge link names could not be inspected")
+    if any(link["ifname"].startswith(prefix) for link in links for prefix in prefixes):
+        raise HelperError("An owned Bridge link is still in use")
+
+
+def bridge_nft_handles(route_state):
+    validate_installed_executable(NFT_PATH)
+    names = {"sing-box-" + prefix + "0" for prefix in bridge_name_prefixes(route_state)}
+    response = run_nft(["-j", "-a", "list", "tables"], stage="The Bridge firewall tables could not be inspected")
+    if response.returncode != 0 or len(response.stdout) > MAX_IP_OUTPUT_BYTES:
+        raise HelperError("The Bridge firewall tables could not be inspected")
+    try:
+        entries = json.loads(response.stdout)["nftables"]
+        if not isinstance(entries, list):
+            raise ValueError()
+        handles = {}
+        for entry in entries:
+            table = entry.get("table", {})
+            if table.get("family") == "inet" and table.get("name") in names:
+                name, handle = table["name"], table.get("handle")
+                if name in handles or type(handle) is not int or handle <= 0:
+                    raise ValueError()
+                handles[name] = handle
+        return handles
+    except (ValueError, AttributeError, KeyError, TypeError):
+        raise HelperError("The Bridge firewall table identity could not be inspected") from None
+
+
+def cleanup_bridge_nft(route_state):
+    # These random lease-derived table names were absent before the classifier
+    # started; never delete a table by a generic upstream name or a full flush.
+    handles = bridge_nft_handles(route_state)
+    for handle in handles.values():
+        result = run_nft(["delete", "table", "inet", "handle", str(handle)],
+                         stage="The owned Bridge firewall table could not be removed")
+        if result.returncode != 0:
+            raise HelperError("The owned Bridge firewall table could not be removed")
+    if bridge_nft_handles(route_state):
+        raise HelperError("The owned Bridge firewall tables remain after cleanup")
+
+
+def bridge_sysctl_path(record):
+    if record["kind"] == "ipv4Forward":
+        return "/proc/sys/net/ipv4/ip_forward"
+    if record["kind"] == "ipv4AcceptRedirects":
+        return "/proc/sys/net/ipv4/conf/all/accept_redirects"
+    family = "ipv4" if record["kind"] == "ipv4LinkForward" else "ipv6"
+    parameter = "accept_ra" if record["kind"] == "ipv6AcceptRa" else "forwarding"
+    return "/proc/sys/net/" + family + "/conf/" + record["name"] + "/" + parameter
+
+
+def bridge_sysctl_link_present(record):
+    if "ifindex" not in record:
+        return True
+    try:
+        return socket.if_nametoindex(record["name"]) == record["ifindex"]
+    except OSError:
+        return False
+
+
+def read_bridge_sysctl(record):
+    if not bridge_sysctl_link_present(record):
+        return None
+    try:
+        with open(bridge_sysctl_path(record), "r", encoding="ascii") as stream:
+            value = int(stream.read(16).strip())
+    except (OSError, ValueError):
+        if not bridge_sysctl_link_present(record):
+            return None
+        raise HelperError("The Bridge forwarding settings could not be inspected") from None
+    if not bridge_sysctl_link_present(record):
+        return None
+    if value not in ((0, 1, 2) if record["kind"] == "ipv6AcceptRa" else (0, 1)):
+        raise HelperError("The Bridge forwarding setting has an unexpected value")
+    return value
+
+
+def write_bridge_sysctl(record, value, *, missing_ok=False):
+    current = read_bridge_sysctl(record)
+    if current is None and missing_ok:
+        return
+    if current is None:
+        raise HelperError("A Bridge forwarding link changed")
+    if current == value:
+        return
+    try:
+        with open(bridge_sysctl_path(record), "w", encoding="ascii") as stream:
+            if not bridge_sysctl_link_present(record):
+                if missing_ok:
+                    return
+                raise HelperError("A Bridge forwarding link changed")
+            stream.write(str(value))
+    except OSError:
+        if missing_ok and not bridge_sysctl_link_present(record):
+            return
+        raise HelperError("The Bridge forwarding settings could not be set") from None
+    if not bridge_sysctl_link_present(record) and missing_ok:
+        return
+    if read_bridge_sysctl(record) != value:
+        raise HelperError("The Bridge forwarding settings could not be verified")
+
+
+def bridge_forwarding_links(family):
+    try:
+        names = sorted(set(os.listdir("/proc/sys/net/" + family + "/conf")) - {"all", "default"})
+        if len(names) > MAX_BRIDGE_HOST_LINKS:
+            raise ValueError()
+        links = [{"name": "default"}]
+        for name in names:
+            if re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", name) is None or name in (".", ".."):
+                raise ValueError()
+            links.append({"name": name, "ifindex": socket.if_nametoindex(name)})
+        return links
+    except (OSError, ValueError):
+        raise HelperError("The Bridge forwarding links could not be identified") from None
+
+
+def capture_bridge_forwarding():
+    records = []
+    ipv4 = {"kind": "ipv4Forward"}
+    original_v4 = read_bridge_sysctl(ipv4)
+    records.append(dict(ipv4, original=original_v4))
+    if original_v4 == 0:
+        redirects = {"kind": "ipv4AcceptRedirects"}
+        records.append(dict(redirects, original=read_bridge_sysctl(redirects)))
+        for link in bridge_forwarding_links("ipv4"):
+            forwarding = dict(link, kind="ipv4LinkForward")
+            original = read_bridge_sysctl(forwarding)
+            if original is None:
+                raise HelperError("A Bridge forwarding link changed")
+            records.append(dict(forwarding, original=original))
+    ipv6 = {"kind": "ipv6Forward", "name": "all"}
+    original_v6 = read_bridge_sysctl(ipv6)
+    records.append(dict(ipv6, original=original_v6))
+    if original_v6 == 0:
+        for link in bridge_forwarding_links("ipv6"):
+            forwarding = dict(link, kind="ipv6Forward")
+            ra = dict(link, kind="ipv6AcceptRa")
+            original = read_bridge_sysctl(forwarding)
+            original_ra = read_bridge_sysctl(ra)
+            if original is None or original_ra is None:
+                raise HelperError("A Bridge forwarding link changed")
+            records.append(dict(forwarding, original=original))
+            if original_ra == 1:
+                records.append(dict(ra, original=1))
+    return validate_bridge_host_state({"sysctls": records, "phase": "captured"})
+
+
+def bridge_sysctl_expected(record):
+    if record["kind"] == "ipv4AcceptRedirects":
+        return 0
+    return 2 if record["kind"] == "ipv6AcceptRa" else 1
+
+
+def require_bridge_forwarding(host):
+    if host["phase"] != "mutating":
+        raise HelperError("The Bridge forwarding mutation is not active")
+    for record in host["sysctls"]:
+        actual = read_bridge_sysctl(record)
+        if actual is not None and actual != bridge_sysctl_expected(record):
+            raise HelperError("The original Bridge forwarding settings changed")
+
+
+def require_original_bridge_forwarding(host):
+    if any(read_bridge_sysctl(record) != record["original"] for record in host["sysctls"]):
+        raise HelperError("The Bridge forwarding settings changed before setup")
+
+
+def apply_bridge_forwarding(host):
+    records = host["sysctls"]
+    # Linux disables IPv6 RA acceptance when forwarding is enabled unless it is 2.
+    for record in records:
+        if record["kind"] == "ipv6AcceptRa":
+            write_bridge_sysctl(record, 2)
+    for record in records:
+        if record["kind"] == "ipv4Forward" or record.get("name") == "all":
+            write_bridge_sysctl(record, 1)
+    require_bridge_forwarding(host)
+
+
+def save_bridge_host_phase(route_state, phase, *, restore_links=None, restore_redirects=False, records=None):
+    host = {"sysctls": route_state["bridgeHostState"]["sysctls"] if records is None else records, "phase": phase}
+    if restore_links is not None:
+        host.update(restoreLinks=restore_links, restoreRedirects=restore_redirects)
+    route_state["bridgeHostState"] = validate_bridge_host_state(host)
+    write_state(route_state)
+    return host
+
+
+def restore_bridge_forwarding(route_state):
+    host = route_state["bridgeHostState"]
+    if host["phase"] in ("captured", "restored"):
+        return
+    records = list(host["sysctls"])
+    if host["phase"] == "mutating":
+        # Linux bulk-resets IPv4 and IPv6 per-link/default forwarding and
+        # IPv4 all.accept_redirects when the corresponding global changes.
+        # Persist the original enabled links that still match our expected
+        # value before that reset erases evidence of external changes.
+        restore_links = []
+        restore_redirects = False
+        for global_kind, link_kind in (("ipv4Forward", "ipv4LinkForward"), ("ipv6Forward", "ipv6Forward")):
+            global_record = next(record for record in records if record["kind"] == global_kind
+                                 and record.get("name") in (None, "all"))
+            if global_record["original"] != 0 or read_bridge_sysctl(global_record) != 1:
+                continue
+            # The bulk reset also touches links created since acquisition.
+            # Include their observed values in the durable restore intent,
+            # never reuse an old identity when a name now denotes a new link.
+            family = "ipv4" if global_kind == "ipv4Forward" else "ipv6"
+            for link in bridge_forwarding_links(family):
+                record = dict(link, kind=link_kind)
+                actual = read_bridge_sysctl(record)
+                if actual is None:
+                    raise HelperError("A Bridge forwarding link changed during cleanup")
+                known = next((old for old in records if old["kind"] == link_kind
+                              and old.get("name") == link["name"]
+                              and old.get("ifindex") == link.get("ifindex")), None)
+                if known is None:
+                    records = [old for old in records if old.get("name") != link["name"]
+                               or old.get("ifindex") == link.get("ifindex")]
+                    known = dict(record, original=actual)
+                    records.append(known)
+                if known["original"] == 1 and actual == 1:
+                    restore_links.append(link_kind + ":" + link["name"])
+            if global_kind == "ipv4Forward":
+                redirects = next(record for record in records if record["kind"] == "ipv4AcceptRedirects")
+                restore_redirects = redirects["original"] == 0 and read_bridge_sysctl(redirects) == 0
+        # A link may have disappeared from a different address family when
+        # its identity changed. Remove any stale restore entry before journaling.
+        kept = {record["kind"] + ":" + record["name"] for record in records
+                if record["kind"] in ("ipv4LinkForward", "ipv6Forward")}
+        host = save_bridge_host_phase(route_state, "restoring", restore_links=[key for key in restore_links if key in kept],
+                                      restore_redirects=restore_redirects, records=records)
+    for record in records:
+        if (record["kind"] == "ipv4Forward" or record.get("name") == "all") and record["original"] == 0:
+            write_bridge_sysctl(record, 0)
+    for record in records:
+        if (record["kind"] in ("ipv4LinkForward", "ipv6Forward")
+                and record["kind"] + ":" + record["name"] in host["restoreLinks"]):
+            write_bridge_sysctl(record, 1, missing_ok=True)
+        elif record["kind"] == "ipv4AcceptRedirects" and host["restoreRedirects"]:
+            write_bridge_sysctl(record, 0)
+    for record in records:
+        if record["kind"] == "ipv6AcceptRa" and read_bridge_sysctl(record) == 2:
+            write_bridge_sysctl(record, record["original"], missing_ok=True)
+    save_bridge_host_phase(route_state, "restored")
+
+
+def prepare_bridge_host_state(route_state):
+    if route_state.get("bridgeReturnGuards") is not True or "bridgeHostState" in route_state:
+        raise HelperError("The Bridge host must be stopped before a new classifier starts")
+    require_retained_bridge_return_guards(route_state)
+    require_bridge_names_unused(route_state)
+    if bridge_nft_handles(route_state):
+        raise HelperError("A reserved Bridge firewall table already exists")
+    host = capture_bridge_forwarding()
+    route_state["bridgeHostState"] = host
+    write_state(route_state)
+    require_original_bridge_forwarding(host)
+    host = save_bridge_host_phase(route_state, "mutating")
+    try:
+        require_original_bridge_forwarding(host)
+    except HelperError:
+        # No sysctl has been written. Do not subsequently restore a baseline
+        # that changed independently after our read but before mutation.
+        save_bridge_host_phase(route_state, "captured")
+        raise
+    apply_bridge_forwarding(host)
+
+
+def bridge_config_with_owned_names(config_json, route_state):
+    config = json.loads(config_json)
+    bridges = [outbound for outbound in config["outbounds"] if outbound["type"] == "bridge"]
+    prefixes = bridge_name_prefixes(route_state)
+    if len(bridges) != len(prefixes):
+        raise HelperError("The Bridge classifier does not match its owned route tables")
+    for outbound, prefix in zip(bridges, prefixes):
+        outbound["bridge_name"] = prefix
+    return serialize_json(config).decode("utf-8")
+
+
+def cleanup_bridge_host_state(route_state):
+    host = route_state.get("bridgeHostState")
+    if host is None or host["phase"] in ("captured", "restored"):
+        return
+    require_bridge_names_unused(route_state)
+    cleanup_bridge_nft(route_state)
+    restore_bridge_forwarding(route_state)
+
+
+def bridge_return_routes(operation, *, owned_only=False):
+    arguments = ["-" + str(operation["family"]), "route", "show", "table", "main", "exact", operation["value"]]
+    if owned_only:
+        arguments.extend(["proto", str(BRIDGE_RETURN_GUARD_PROTOCOL)])
+    routes = query_ip_json(arguments)
+    if not isinstance(routes, list) or any(not isinstance(route, dict) for route in routes):
+        raise HelperError("The Bridge return routes could not be inspected")
+    return routes
+
+
+def bridge_return_guard_matches(operation, route):
+    try:
+        destination = str(ipaddress.ip_network(route.get("dst", ""), strict=True))
+    except ValueError:
+        return False
+    reject_device = "dev" not in route or (operation["family"] == 6 and route["dev"] == "lo")
+    return (
+        destination == operation["value"] and route.get("type") == "unreachable"
+        and route.get("metric") == ROUTE_GUARD_METRIC and reject_device
+        and not set(route) & {"gateway", "via", "multipath", "nexthops", "nhid", "encap", "from", "src", "tos", "dsfield"}
+    )
+
+
+def bridge_return_guard_command(operation, verb):
+    return [
+        "-" + str(operation["family"]), "route", verb, "unreachable", operation["value"],
+        "table", "main", "metric", str(ROUTE_GUARD_METRIC), "proto", str(BRIDGE_RETURN_GUARD_PROTOCOL),
+    ]
+
+
+def validate_bridge_return_ports_available(plan):
+    # A Bridge port already routed on the host cannot safely be replaced.
+    for operation in planned_bridge_return_guards(plan):
+        if bridge_return_routes(operation):
+            raise HelperError("A reserved sing-box Bridge return address is already routed")
+
+
+def remove_bridge_return_guard(operation):
+    routes = bridge_return_routes(operation, owned_only=True)
+    if not routes:
+        return
+    if len(routes) != 1 or not bridge_return_guard_matches(operation, routes[0]):
+        raise HelperError("The Bridge return guard cannot be identified for cleanup")
+    run_ip(bridge_return_guard_command(operation, "del"), allow_missing=True)
+    if bridge_return_routes(operation, owned_only=True):
+        raise HelperError("The Bridge return guard remains after cleanup")
+
+
 def bridge_route_table_routes(table_index, family):
     label = "ipv4" if family == 4 else "ipv6"
     arguments = ["-j", "-" + str(family), "route", "show", "table", str(table_index)]
@@ -4653,10 +5104,11 @@ def validate_bridge_route_tables_available(plan):
                 raise HelperError("An Ozero Bridge route table is already in use")
             if bridge_route_table_rules(table_index, family):
                 raise HelperError("An Ozero Bridge policy rule is already in use")
+    validate_bridge_return_ports_available(plan)
 
 
 def bridge_route_table_rules(table_index, family):
-    rules = query_ip_json(["-" + str(family), "rule", "show"])
+    rules = query_ip_json(["-N", "-" + str(family), "rule", "show"])
     if not isinstance(rules, list) or any(not isinstance(rule, dict) for rule in rules):
         raise HelperError("Network rules could not be inspected")
     bridge_index = table_index - BRIDGE_TABLE_INDEX_BASE
@@ -4677,7 +5129,7 @@ def bridge_route_table_rules(table_index, family):
     return matches
 
 
-def bridge_rule_delete_arguments(rule, table_index, family):
+def bridge_rule_delete_arguments(rule, table_index, family, *, bridge_name=None, return_ports=None):
     """Return an exact ip-rule delete command for a sing-box Bridge rule.
 
     sing-box 1.14.6 installs only two rules per address family: an iif lookup
@@ -4686,6 +5138,8 @@ def bridge_rule_delete_arguments(rule, table_index, family):
     every additional selector or action is left untouched and will keep the
     lease fail-closed.
     """
+    if ("table" in rule and "lookup" in rule) or ("priority" in rule and "pref" in rule):
+        return None
     priority = rule.get("priority", rule.get("pref"))
     if isinstance(priority, str) and priority.isdigit():
         priority = int(priority)
@@ -4707,7 +5161,18 @@ def bridge_rule_delete_arguments(rule, table_index, family):
         iif_name = rule.get("iif")
         if not isinstance(iif_name, str) or not iif_name or len(iif_name) > 15:
             return None
-        if not set(rule).issubset({"priority", "pref", "src", "table", "lookup", "iif"}):
+        fields = {"priority", "pref", "src", "table", "lookup", "iif"}
+        if bridge_name is not None and (iif_name != bridge_name or "iif_detached" not in rule):
+            return None
+        if "iif_detached" in rule:
+            if (
+                rule["iif_detached"] is not None
+                or (bridge_name is None and re.fullmatch(r"bridge[0-9]{1,3}", iif_name) is None)
+                or os.path.exists("/sys/class/net/" + iif_name)
+            ):
+                return None
+            fields.add("iif_detached")
+        if not set(rule).issubset(fields):
             return None
         return ["-" + str(family), "rule", "del", "priority", str(priority), "iif", iif_name,
                 "lookup", str(table_index)]
@@ -4720,7 +5185,9 @@ def bridge_rule_delete_arguments(rule, table_index, family):
             prefix = ipaddress.ip_network(destination, strict=False)
         except ValueError:
             return None
-        if prefix.version != family or prefix.prefixlen not in (32, 128):
+        if prefix.version != family or prefix.prefixlen != prefix.max_prefixlen:
+            return None
+        if return_ports is not None and str(prefix) not in return_ports:
             return None
         if not set(rule).issubset({"priority", "pref", "src", "table", "lookup", "dst"}):
             return None
@@ -4729,7 +5196,7 @@ def bridge_rule_delete_arguments(rule, table_index, family):
     return None
 
 
-def bridge_route_delete_arguments(route, table_index, family):
+def bridge_route_delete_arguments(route, table_index, family, allowed_egress=None):
     """Return a narrow delete command for an expected route in the reserved Bridge table.
 
     The route lease preflights this table as empty and records its ownership before the
@@ -4743,7 +5210,7 @@ def bridge_route_delete_arguments(route, table_index, family):
         "dst", "dev", "gateway", "type", "scope", "metric", "protocol", "flags",
         "table", "pref", "prefsrc", "src", "uid", "expires",
     }
-    if not set(route).issubset(allowed_fields):
+    if not set(route).issubset(allowed_fields) or (allowed_egress is not None and set(route) & {"src", "uid", "expires"}):
         return None
     route_type = route.get("type", "unicast")
     destination = route.get("dst", "default")
@@ -4764,6 +5231,8 @@ def bridge_route_delete_arguments(route, table_index, family):
             re.fullmatch(r"ozero[A-Za-z0-9_.-]{0,10}", interface_name) or
             re.fullmatch(r"ozbh[0-9]{4}", interface_name)
         ):
+            return None
+        if allowed_egress is not None and interface_name not in allowed_egress:
             return None
         gateway = route.get("gateway")
         if gateway is not None:
@@ -4801,7 +5270,7 @@ def bridge_route_delete_arguments(route, table_index, family):
     return arguments
 
 
-def cleanup_bridge_route_table(table_index):
+def cleanup_bridge_route_table(table_index, *, bridge_name=None, return_ports=None, allowed_egress=None):
     if type(table_index) is not int or not BRIDGE_TABLE_INDEX_BASE <= table_index < BRIDGE_TABLE_INDEX_BASE + BRIDGE_TABLE_INDEX_COUNT:
         raise HelperError("The Ozero Bridge route table is outside its reserved range")
     failures = []
@@ -4810,7 +5279,7 @@ def cleanup_bridge_route_table(table_index):
         label = "ipv4" if family == 4 else "ipv6"
         try:
             routes = bridge_route_table_routes(table_index, family)
-            deletions = [bridge_route_delete_arguments(route, table_index, family) for route in routes]
+            deletions = [bridge_route_delete_arguments(route, table_index, family, allowed_egress) for route in routes]
             if any(arguments is None for arguments in deletions):
                 failures.append(f"{label} Bridge routes remain without provable sing-box ownership")
             else:
@@ -4836,7 +5305,9 @@ def cleanup_bridge_route_table(table_index):
         try:
             rules = bridge_route_table_rules(table_index, family)
             for rule in rules:
-                arguments = bridge_rule_delete_arguments(rule, table_index, family)
+                arguments = bridge_rule_delete_arguments(
+                    rule, table_index, family, bridge_name=bridge_name, return_ports=return_ports,
+                )
                 if arguments is not None:
                     run_ip(arguments)
             if bridge_route_table_rules(table_index, family):
@@ -4847,7 +5318,62 @@ def cleanup_bridge_route_table(table_index):
         raise HelperError("Ozero Bridge cleanup remains incomplete: " + "; ".join(failures))
 
 
+def bridge_return_ports(plan, table):
+    index = plan["bridgeRouteTables"].index(table)
+    return {operation["value"] for operation in planned_bridge_return_guards(plan)[2 * index:2 * index + 2]}
+
+
+def require_retained_bridge_return_guards(route_state):
+    if route_state.get("bridgeReturnGuards") is not True:
+        raise HelperError("The original Bridge return guard journal is unavailable")
+    for operation in planned_bridge_return_guards(route_state["plan"]):
+        routes = bridge_return_routes(operation)
+        owned = bridge_return_routes(operation, owned_only=True)
+        if len(routes) != 1 or owned != routes or not bridge_return_guard_matches(operation, routes[0]):
+            raise HelperError("The original Bridge return guard changed")
+
+
+def prepare_retained_bridge_cleanup(route_state, bridge_interfaces):
+    tables = route_state["plan"]["bridgeRouteTables"]
+    names = [prefix + "0" for prefix in bridge_name_prefixes(route_state)]
+    if len(tables) != len(bridge_interfaces) or "bridgeHostState" not in route_state:
+        raise HelperError("The original Bridge host protection journal is unavailable")
+    require_retained_bridge_return_guards(route_state)
+    require_bridge_names_unused(route_state)
+    require_bridge_forwarding(route_state["bridgeHostState"])
+    result = []
+    for table, interface, name in zip(tables, bridge_interfaces, names):
+        ports = bridge_return_ports(route_state["plan"], table)
+        for family in FAMILIES:
+            routes = bridge_route_table_routes(table, family)
+            rules = bridge_route_table_rules(table, family)
+            route_commands = [bridge_route_delete_arguments(route, table, family, {interface}) for route in routes]
+            rule_commands = [bridge_rule_delete_arguments(rule, table, family, bridge_name=name, return_ports=ports)
+                             for rule in rules]
+            priorities = [route_rule_priority(rule) for rule in rules]
+            if (
+                None in route_commands or None in rule_commands or len(priorities) != len(set(priorities))
+            ):
+                raise HelperError("The original Bridge table contains resources without provable ownership")
+            result.append((table, family, rules, rule_commands, route_commands))
+    return result
+
+
+def retire_retained_bridge_resources(route_state, cleanup):
+    cleanup_bridge_nft(route_state)
+    for table, family, _, rules, routes in cleanup:
+        for arguments in rules + routes:
+            run_ip(arguments, allow_missing=True)
+        if bridge_route_table_routes(table, family) or bridge_route_table_rules(table, family):
+            raise HelperError("The original Bridge resources could not be retired underneath the guard")
+
+
 def add_route_operation(operation, plan, dns_backend=None, link_index=None, owner=None):
+    if operation["kind"] == "bridge_return_guard":
+        if operation not in planned_bridge_return_guards(plan):
+            raise HelperError("The Bridge return guard is invalid")
+        run_ip(bridge_return_guard_command(operation, "add"))
+        return
     if operation["kind"] in ("dns", "tunnel_route", "tgwss_target_route"):
         if not tunnel_link_matches(plan["interfaceName"], link_index):
             raise HelperError("The tunnel link identity changed")
@@ -4956,7 +5482,12 @@ def add_route_operation(operation, plan, dns_backend=None, link_index=None, owne
     run_ip(arguments)
 
 
-def remove_route_operation(operation, plan, dns_backend=None, link_index=None, owner=None):
+def remove_route_operation(operation, plan, dns_backend=None, link_index=None, owner=None, bridge_state=None):
+    if operation["kind"] == "bridge_return_guard":
+        if operation not in planned_bridge_return_guards(plan):
+            raise HelperError("The Bridge return guard is invalid")
+        remove_bridge_return_guard(operation)
+        return
     if operation["kind"] == "dns":
         revert_warp_dns(plan["interfaceName"], dns_backend, link_index, owner)
         return
@@ -4968,7 +5499,26 @@ def remove_route_operation(operation, plan, dns_backend=None, link_index=None, o
             if any(bridge_route_table_routes(table, family) or bridge_route_table_rules(table, family) for family in FAMILIES):
                 raise HelperError("Legacy Bridge table ownership cannot be established; cleanup must be retried")
             return
-        cleanup_bridge_route_table(operation["value"])
+        if bridge_state is None:
+            cleanup_bridge_route_table(operation["value"])
+        elif bridge_state.get("bridgeHostState", {}).get("phase") in (None, "captured"):
+            # No native Bridge startup ever owned this reservation.
+            if any(bridge_route_table_routes(operation["value"], family)
+                   or bridge_route_table_rules(operation["value"], family) for family in FAMILIES):
+                raise HelperError("An unstarted Bridge reservation contains unknown network resources")
+        else:
+            index = plan["bridgeRouteTables"].index(operation["value"])
+            policy = read_state(bridge_state["tunnelUuid"])
+            egress = set()
+            if policy is not None and policy["uid"] == bridge_state["uid"] and policy["mode"] == "singbox-tun":
+                for parent_id in policy_parent_ids(policy):
+                    parent = read_state(parent_id)
+                    if parent is not None and parent["uid"] == bridge_state["uid"] and native_policy_egress(parent):
+                        egress.add(parent["interfaceName"])
+            cleanup_bridge_route_table(
+                operation["value"], bridge_name=bridge_name_prefixes(bridge_state)[index] + "0",
+                return_ports=bridge_return_ports(plan, operation["value"]), allowed_egress=egress,
+            )
         return
     family = "-" + str(operation["family"])
     interface_name = plan["interfaceName"]
@@ -5139,6 +5689,9 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
         "dnsBackend": None,
         "handoffConnections": [],
     }
+    guard_bridge_returns = bool(plan["bridgeRouteTables"])
+    if guard_bridge_returns:
+        state["bridgeReturnGuards"] = True
     state_created = False
 
     def record_handoff(connection):
@@ -5176,7 +5729,7 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
     try:
         state["linkIndex"] = tunnel_link_index(plan["interfaceName"])
         write_state(state)
-        for operation in planned_route_operations(plan):
+        for operation in planned_route_operations(plan, guard_bridge_returns):
             check_cancelled()
             if operation["kind"] == "dns":
                 state["dnsBackend"] = warp_dns_backend()
@@ -5330,9 +5883,14 @@ def rollback_routes(state):
     state["preserveOnConflict"] = preserve_on_conflict
     state["phase"] = "stopping"
     write_state(state)
+    cleanup_bridge_host_state(state)
     while state["applied"]:
         operation = state["applied"][-1]
-        remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
+        if operation["kind"] == "bridge_route_table" and state.get("bridgeReturnGuards") is True:
+            remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"),
+                                   state["uuid"], bridge_state=state)
+        else:
+            remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
         state["applied"].pop()
         write_state(state)
     restore_managed_vpns(state, preserve_on_conflict=preserve_on_conflict)
@@ -9722,8 +10280,7 @@ def wait_for_singbox_process_privileges(process, start_ticks, uid, gid, cancel_e
         time.sleep(0.05)
 
 
-def require_retained_classifier_guard(policy_tun_state, uid):
-    """Recovery is narrower than startup: the original protection must still exist."""
+def find_policy_route_guard(policy_tun_state, uid):
     route_leases = [
         state for lease_id in lease_files()
         if (state := read_state(lease_id)) is not None and state["mode"] == "routes"
@@ -9732,15 +10289,40 @@ def require_retained_classifier_guard(policy_tun_state, uid):
     ]
     if len(route_leases) != 1:
         raise HelperError("The original policy route guard is unavailable")
-    route_state = route_leases[0]
+    return route_leases[0]
+
+
+def require_retained_classifier_guard(policy_tun_state, uid, bridge_interface=None):
+    """Recovery is narrower than startup: the original protection must still exist."""
+    route_state = find_policy_route_guard(policy_tun_state, uid)
     plan = route_state["plan"]
     if not tunnel_link_matches(policy_tun_state["interfaceName"], route_state.get("linkIndex")):
         raise HelperError("The original policy route link identity changed")
     ensure_singbox_tun_interface(policy_tun_state, plan)
     require_retained_dns_guard(route_state)
     relay = find_owned_full_warp_relay(policy_tun_state, uid)
-    for family in FAMILIES:
-        require_retained_guard_family(family, route_state["applied"], relay)
+    cleanup = []
+    if plan.get("bridgeRouteTables"):
+        interfaces = bridge_interface if isinstance(bridge_interface, list) else [bridge_interface]
+        cleanup = prepare_retained_bridge_cleanup(route_state, interfaces)
+
+    def verify_guard(known_bridge_rules):
+        for family in FAMILIES:
+            allowed = [rule for _, version, rules, _, _ in known_bridge_rules if version == family for rule in rules]
+            if allowed:
+                require_retained_guard_family(family, route_state["applied"], relay, bridge_rules=allowed)
+            else:
+                require_retained_guard_family(family, route_state["applied"], relay)
+            if relay is not None:
+                require_retained_route_table(
+                    family, TGWSS_ROUTE_TABLE, relay["applied"], "tgwss_target_route",
+                    relay["interfaceName"], active=family == 4 or relay.get("ipv6Enabled") is True,
+                )
+
+    verify_guard(cleanup)
+    if cleanup:
+        retire_retained_bridge_resources(route_state, cleanup)
+        verify_guard([])
 
 
 def require_retained_dns_guard(route_state):
@@ -9800,19 +10382,24 @@ def retained_bypass_destination(rule, family):
     return str(network)
 
 
-def require_retained_guard_family(family, operations, relay):
+def require_retained_route_table(family, table, operations, route_kind, interface_name, active=True):
     family_arg = "-" + str(family)
-    routes = query_ip_json([family_arg, "route", "show", "table", str(ROUTE_TABLE)], allow_missing=True)
-    expected_routes = {op["value"] for op in operations if op["kind"] == "tunnel_route" and op["family"] == family}
+    label = "policy" if table == ROUTE_TABLE else "TGWSS relay"
+    routes = query_ip_json([family_arg, "route", "show", "table", str(table)], allow_missing=True)
+    expected_routes = {op["value"] for op in operations if op["kind"] == route_kind and op["family"] == family}
     seen_routes = set()
     guard_count = 0
     if not isinstance(routes, list):
-        raise HelperError("The original policy route table could not be inspected")
+        raise HelperError(f"The original {label} route table could not be inspected")
+    if not active:
+        if routes or expected_routes:
+            raise HelperError(f"The disabled {label} route table is no longer empty")
+        return
     for route in routes:
         if not isinstance(route, dict) or set(route) & {
             "gateway", "via", "multipath", "nexthops", "nhid", "encap", "from", "src", "tos", "dsfield"
         }:
-            raise HelperError("The original policy route table changed")
+            raise HelperError(f"The original {label} route table changed")
         # Linux IPv6 fib6_nh_init binds reject routes to the namespace loopback
         # device and iproute2 reports that RTA_OIF as "dev": "lo". This is still
         # the exact unreachable default, not a usable physical egress route.
@@ -9824,17 +10411,25 @@ def require_retained_guard_family(family, operations, relay):
             guard_count += 1
             continue
         try:
-            destination = str(ipaddress.ip_network(route.get("dst", ""), strict=False))
+            destination = route.get("dst", "")
+            if destination == "default":
+                destination = "0.0.0.0/0" if family == 4 else "::/0"
+            destination = str(ipaddress.ip_network(destination, strict=True))
         except ValueError:
-            raise HelperError("The original policy route table changed") from None
+            raise HelperError(f"The original {label} route table changed") from None
         if (
-            route.get("type", "unicast") != "unicast" or route.get("dev") != POLICY_TUN_INTERFACE
+            route.get("type", "unicast") != "unicast" or route.get("dev") != interface_name
             or destination not in expected_routes or destination in seen_routes
         ):
-            raise HelperError("The original policy route table changed")
+            raise HelperError(f"The original {label} route table changed")
         seen_routes.add(destination)
     if guard_count != 1 or seen_routes != expected_routes:
-        raise HelperError("The original policy route table is incomplete")
+        raise HelperError(f"The original {label} route table is incomplete")
+
+
+def require_retained_guard_family(family, operations, relay, bridge_rules=()):
+    family_arg = "-" + str(family)
+    require_retained_route_table(family, ROUTE_TABLE, operations, "tunnel_route", POLICY_TUN_INTERFACE)
     # Numeric lookup tables avoid dependence on arbitrary local rt_tables aliases.
     rules = query_ip_json(["-N", family_arg, "rule", "show"])
     if not isinstance(rules, list):
@@ -9844,9 +10439,13 @@ def require_retained_guard_family(family, operations, relay):
     mark_count, tunnel_count, relay_count = 0, 0, 0
     relay_required = relay is not None and (family == 4 or relay.get("ipv6Enabled") is True)
     fields = {"priority", "pref", "src", "table", "lookup"}
+    remaining_bridge_rules = list(bridge_rules)
     for rule in rules:
         if not isinstance(rule, dict) or (priority := route_rule_priority(rule)) is None:
             raise HelperError("Network rules could not be inspected")
+        if rule in remaining_bridge_rules:
+            remaining_bridge_rules.remove(rule)
+            continue
         table = rule.get("table", rule.get("lookup"))
         if "table" in rule and "lookup" in rule and rule["table"] != rule["lookup"]:
             raise HelperError("The original policy routing rule table changed")
@@ -9890,7 +10489,7 @@ def require_retained_guard_family(family, operations, relay):
             continue
         if priority <= TUNNEL_PRIORITY:
             raise HelperError("The original policy routing rules changed")
-    if seen_bypass != bypass or mark_count != 1 or tunnel_count != 1 or relay_count != int(relay_required):
+    if remaining_bridge_rules or seen_bypass != bypass or mark_count != 1 or tunnel_count != 1 or relay_count != int(relay_required):
         raise HelperError("The original policy routing rules are incomplete")
 
 
@@ -9916,9 +10515,16 @@ def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
             byedpi_id = policy_tun_state.get("byeDpiUuid")
             if byedpi_id is None or verify_policy_bydpi_lease(byedpi_id, uid)["listenPort"] != request["numericSocksPort"]:
                 raise HelperError("The scoped numeric SOCKS route must match the exact marked ByeDPI process lease")
+        launch_config = request["config"]
+        if request["bridgeInterface"] is not None:
+            if policy_tun_state.get("classifierUuid") is not None:
+                raise HelperError("The sing-box policy already owns a classifier lease")
+            route_state = find_policy_route_guard(policy_tun_state, uid)
+            launch_config = bridge_config_with_owned_names(launch_config, route_state)
+            prepare_bridge_host_state(route_state)
         policy_tun_state = claim_singbox_classifier(policy_tun_state, lease_id)
         original_fingerprints = []
-        process, start_ticks = start_singbox_process(uid, gid, request["config"], fingerprints_out=original_fingerprints)
+        process, start_ticks = start_singbox_process(uid, gid, launch_config, fingerprints_out=original_fingerprints)
     try:
         if not wait_for_singbox_process_privileges(process, start_ticks, uid, gid, cancel_event):
             failure_message = "sing-box exited before its identity could be verified"
@@ -9966,7 +10572,7 @@ def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
 
     # Keep the immutable validated configuration and exact owner in this
     # broker lease. Restart never accepts replacement configuration from the UI.
-    original_config = request["config"]
+    original_config = launch_config
     expected_fingerprints = tuple(original_fingerprints)
     bridge_interface = request["bridgeInterface"]
     numeric_socks_port = request.get("numericSocksPort")
@@ -9987,7 +10593,10 @@ def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
                 byedpi_id = current_policy.get("byeDpiUuid")
                 if byedpi_id is None or verify_policy_bydpi_lease(byedpi_id, uid)["listenPort"] != numeric_socks_port:
                     raise HelperError("The scoped numeric SOCKS route must match the exact marked ByeDPI process lease")
-            require_retained_classifier_guard(current_policy, uid)
+            if bridge_interface is None:
+                require_retained_classifier_guard(current_policy, uid)
+            else:
+                require_retained_classifier_guard(current_policy, uid, bridge_interface)
             if restart_cancel_event.is_set():
                 raise HelperError("Classifier restart was cancelled")
             process, start_ticks = start_singbox_process(

@@ -1,4 +1,9 @@
-def remove_route_operation(operation, plan, dns_backend=None, link_index=None, owner=None):
+def remove_route_operation(operation, plan, dns_backend=None, link_index=None, owner=None, bridge_state=None):
+    if operation["kind"] == "bridge_return_guard":
+        if operation not in planned_bridge_return_guards(plan):
+            raise HelperError("The Bridge return guard is invalid")
+        remove_bridge_return_guard(operation)
+        return
     if operation["kind"] == "dns":
         revert_warp_dns(plan["interfaceName"], dns_backend, link_index, owner)
         return
@@ -10,7 +15,26 @@ def remove_route_operation(operation, plan, dns_backend=None, link_index=None, o
             if any(bridge_route_table_routes(table, family) or bridge_route_table_rules(table, family) for family in FAMILIES):
                 raise HelperError("Legacy Bridge table ownership cannot be established; cleanup must be retried")
             return
-        cleanup_bridge_route_table(operation["value"])
+        if bridge_state is None:
+            cleanup_bridge_route_table(operation["value"])
+        elif bridge_state.get("bridgeHostState", {}).get("phase") in (None, "captured"):
+            # No native Bridge startup ever owned this reservation.
+            if any(bridge_route_table_routes(operation["value"], family)
+                   or bridge_route_table_rules(operation["value"], family) for family in FAMILIES):
+                raise HelperError("An unstarted Bridge reservation contains unknown network resources")
+        else:
+            index = plan["bridgeRouteTables"].index(operation["value"])
+            policy = read_state(bridge_state["tunnelUuid"])
+            egress = set()
+            if policy is not None and policy["uid"] == bridge_state["uid"] and policy["mode"] == "singbox-tun":
+                for parent_id in policy_parent_ids(policy):
+                    parent = read_state(parent_id)
+                    if parent is not None and parent["uid"] == bridge_state["uid"] and native_policy_egress(parent):
+                        egress.add(parent["interfaceName"])
+            cleanup_bridge_route_table(
+                operation["value"], bridge_name=bridge_name_prefixes(bridge_state)[index] + "0",
+                return_ports=bridge_return_ports(plan, operation["value"]), allowed_egress=egress,
+            )
         return
     family = "-" + str(operation["family"])
     interface_name = plan["interfaceName"]
@@ -181,6 +205,9 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
         "dnsBackend": None,
         "handoffConnections": [],
     }
+    guard_bridge_returns = bool(plan["bridgeRouteTables"])
+    if guard_bridge_returns:
+        state["bridgeReturnGuards"] = True
     state_created = False
 
     def record_handoff(connection):
@@ -218,7 +245,7 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
     try:
         state["linkIndex"] = tunnel_link_index(plan["interfaceName"])
         write_state(state)
-        for operation in planned_route_operations(plan):
+        for operation in planned_route_operations(plan, guard_bridge_returns):
             check_cancelled()
             if operation["kind"] == "dns":
                 state["dnsBackend"] = warp_dns_backend()
@@ -372,9 +399,14 @@ def rollback_routes(state):
     state["preserveOnConflict"] = preserve_on_conflict
     state["phase"] = "stopping"
     write_state(state)
+    cleanup_bridge_host_state(state)
     while state["applied"]:
         operation = state["applied"][-1]
-        remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
+        if operation["kind"] == "bridge_route_table" and state.get("bridgeReturnGuards") is True:
+            remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"),
+                                   state["uuid"], bridge_state=state)
+        else:
+            remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
         state["applied"].pop()
         write_state(state)
     restore_managed_vpns(state, preserve_on_conflict=preserve_on_conflict)
