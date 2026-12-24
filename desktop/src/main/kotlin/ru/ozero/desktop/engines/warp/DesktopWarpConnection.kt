@@ -132,6 +132,7 @@ class DesktopWarpConnection internal constructor(
 
     @Volatile
     private var routedSocksServer: WarpRoutedSocksServer? = null
+    private var routedSocksFullFallback = false
     private var exitCleanup: CompletableFuture<Unit>? = null
     private var closeTask: Future<Boolean>? = null
     private var trafficTask: ScheduledFuture<*>? = null
@@ -205,6 +206,10 @@ class DesktopWarpConnection internal constructor(
 
     fun egressTarget(): DesktopWarpEgressTarget? = activeEgressTarget
 
+    internal fun fullLinuxFallbackIpv6Available(): Boolean = synchronized(lock) {
+        activeEgressTarget != null && routedSocksFullFallback && !routedSocksIpv4Only
+    }
+
     private fun ownsConnect(attempt: Long): Boolean = generation == attempt && operation == Operation.CONNECT
 
     private fun hasSessionResources(): Boolean =
@@ -226,9 +231,22 @@ class DesktopWarpConnection internal constructor(
     }
 
     /** Opens the WARP-only loopback SOCKS endpoint for an explicitly opted-in desktop engine. */
-    fun createTelegramWssEngineConfig(baseJson: String): String = synchronized(lock) {
+    fun createTelegramWssEngineConfig(
+        baseJson: String,
+        fullLinuxFallback: Boolean = false,
+    ): String = synchronized(lock) {
         check(isTelegramWssLeaseActive()) { "An active WARP route lease is required for Telegram WSS." }
         val existingServer = routedSocksServer
+        if (existingServer?.isClosed() == false) {
+            check(routedSocksFullFallback == fullLinuxFallback) {
+                "Stop the previous WARP SOCKS relay before changing its scope."
+            }
+        }
+        if (fullLinuxFallback) {
+            check(System.getProperty("os.name").startsWith("Linux", ignoreCase = true) && activeEgressTarget != null) {
+                "Full WARP fallback requires an owned Linux egress-only adapter."
+            }
+        }
         if (existingServer?.isClosed() == true) {
             existingServer.close()
             routedSocksServer = null
@@ -249,7 +267,11 @@ class DesktopWarpConnection internal constructor(
                     }
                     val parentLeaseId = target.parentHelperLeaseId
                         ?: error("The Linux WARP route lease is unavailable for Telegram egress.")
-                    linuxTelegramConnectorFactory(parentLeaseId, target.interfaceName)
+                    if (fullLinuxFallback) {
+                        LinuxWarpFullSocksConnector(parentLeaseId, target.interfaceName, !routedSocksIpv4Only)
+                    } else {
+                        linuxTelegramConnectorFactory(parentLeaseId, target.interfaceName)
+                    }
                 }
                 else -> null
             }
@@ -257,7 +279,10 @@ class DesktopWarpConnection internal constructor(
                 ::isTelegramWssLeaseActive,
                 warpTargetSocketConnector = targetConnector,
                 ipv4Only = routedSocksIpv4Only,
-            ).also { routedSocksServer = it }
+            ).also {
+                routedSocksServer = it
+                routedSocksFullFallback = fullLinuxFallback
+            }
         }
         server.start().applyToTelegramEngineConfig(baseJson)
     }

@@ -10,7 +10,6 @@ import ru.ozero.desktop.engines.singbox.DesktopSingboxChainConfig
 import ru.ozero.desktop.engines.singbox.PolicyTunTarget
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetBridge
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
-import ru.ozero.desktop.engines.tgwss.TelegramWssRuntime
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.warpStartupFailureOutcome
@@ -183,25 +182,14 @@ private fun DesktopAppState.startSingleDesktopEngine(
     DesktopEngineOption.URNETWORK.name -> startUrnetworkEngine(consentHandover, cancellation)
     DesktopEngineOption.WARP.name -> startWarpEngine(consentHandover, warpProfileForAttempt, cancellation)
     DesktopEngineOption.TGWSS.name -> {
-        val slot = warpProfileForAttempt
+        val slot = warpProfileForAttempt ?: selectedWarpProfile
         if (!DesktopEngineReadiness().isSupported(engineId)) {
             val language = DesktopStrings.resolveTag(userPreferences.languageTag)
             failedBeforeStart(DesktopStrings.get("desktop_tg_unavailable", language))
         } else if (slot == null) {
             failedBeforeStart("Импортируйте профиль WARP перед подключением.")
         } else {
-            telegramWssRuntime.start(
-                slot.profile, slot.name, consentHandover, userPreferences.ipv6Enabled,
-            ).thenApply { result ->
-                when (result) {
-                    TelegramWssRuntime.Result.Active -> DesktopEngineStartOutcome.Started
-                    TelegramWssRuntime.Result.Cancelled -> DesktopEngineStartOutcome.Cancelled
-                    TelegramWssRuntime.Result.Rejected -> DesktopEngineStartOutcome.Rejected
-                    is TelegramWssRuntime.Result.Failed -> DesktopEngineStartOutcome.Failed(
-                        result.cleanupComplete, "Не удалось запустить Telegram WSS.",
-                    )
-                }
-            }
+            startLinuxTelegramWssPolicy(slot, consentHandover, cancellation)
         }
     }
     DesktopEngineOption.BYEDPI.name -> {

@@ -1146,9 +1146,9 @@ class HelperSessionBrokerTest(unittest.TestCase):
         events = []
 
         class FakeRelay:
-            def __init__(self, socket_mark):
+            def __init__(self, socket_mark, scope):
                 self.socket_mark = socket_mark
-                events.append(("relay-start", socket_mark))
+                events.append(("relay-start", socket_mark, scope.interface_name, scope.link_index))
 
             @property
             def port(self):
@@ -1165,7 +1165,9 @@ class HelperSessionBrokerTest(unittest.TestCase):
                 return None
 
         with (
-            mock.patch.object(helper, "start_tgwss_underlay_routes", side_effect=lambda *args: events.append(("route-start", *args))),
+            mock.patch.object(helper, "start_tgwss_underlay_routes",
+                              side_effect=lambda *args: events.append(("route-start", *args)) or
+                              {"interfaceName": "ozero-warp0", "linkIndex": 42}),
             mock.patch.object(helper, "stop_owned_lease", side_effect=lambda *args: events.append(("route-stop", *args))),
             mock.patch.object(helper, "lease_lock", return_value=contextlib.nullcontext()),
             mock.patch.object(helper, "TgwssRelaySession", FakeRelay),
@@ -1187,7 +1189,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
         self.assertEqual(
             [
                 ("route-start", LEASE_A, 1000, LEASE_B, "ozero-warp0"),
-                ("relay-start", helper.TGWSS_FWMARK),
+                ("relay-start", helper.TGWSS_FWMARK, "ozero-warp0", 42),
                 ("relay-stop",),
                 ("route-stop", LEASE_A, 1000),
             ],

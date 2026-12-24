@@ -501,8 +501,9 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
         return SessionBrokerLease(result, relay.close, relay.monitor)
     if mode == "tgwss-warp-egress":
         with lease_lock():
-            start_tgwss_underlay_routes(
+            scope_state = start_tgwss_underlay_routes(
                 lease_id, uid, request["parentLeaseId"], request["interfaceName"],
+                **({"full_fallback": True, "ipv6_enabled": request["ipv6Enabled"]} if request.get("fullFallback") else {}),
             )
         relay = None
 
@@ -525,7 +526,11 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
                 raise failure
 
         try:
-            relay = TgwssRelaySession(request["socketMark"])
+            scope = WarpRelayScope(
+                scope_state["interfaceName"], scope_state["linkIndex"],
+                scope_state.get("fullFallback", False), scope_state.get("ipv6Enabled", False),
+            )
+            relay = TgwssRelaySession(request["socketMark"], scope)
             result = {"ready": "READY", "port": relay.port, "token": relay.token}
             return SessionBrokerLease(
                 result,

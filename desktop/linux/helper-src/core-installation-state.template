@@ -79,8 +79,11 @@ def validate_tgwss_underlay_request(value, uid):
     expected = {"version", "mode", "ownerUid", "socketMark"}
     if mode == "tgwss-warp-egress":
         expected.update({"parentLeaseId", "interfaceName"})
-    if set(value) != expected:
+    full_fields = expected | {"fullFallback", "ipv6Enabled"} if mode == "tgwss-warp-egress" else expected
+    if set(value) not in (expected, full_fields):
         raise HelperError("TGWSS underlay request schema is invalid")
+    if "fullFallback" in value and (value["fullFallback"] is not True or type(value["ipv6Enabled"]) is not bool):
+        raise HelperError("Full WARP fallback requires explicitly selected address families")
     expected_mark = {
         "tgwss-underlay": FWMARK,
         "tgwss-warp-egress": TGWSS_FWMARK,
@@ -104,6 +107,9 @@ def validate_tgwss_underlay_request(value, uid):
     if mode == "tgwss-warp-egress":
         result["parentLeaseId"] = validate_uuid(value["parentLeaseId"])
         result["interfaceName"] = validate_interface_name(value["interfaceName"])
+        if "fullFallback" in value:
+            result["fullFallback"] = True
+            result["ipv6Enabled"] = value["ipv6Enabled"]
     return result
 
 

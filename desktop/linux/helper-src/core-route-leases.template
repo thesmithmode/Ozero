@@ -155,13 +155,19 @@ def validate_tgwss_local_routes():
             raise HelperError("The local route table overlaps a Telegram WARP target")
 
 
-def validate_tgwss_route_network_state(interface_name):
+def validate_tgwss_route_network_state(interface_name, full_fallback=False, ipv6_enabled=False):
     if not active_interface(interface_name):
         raise HelperError("The egress-only WARP interface is unavailable")
-    routes = query_ip_json(["-4", "route", "show", "table", str(TGWSS_ROUTE_TABLE)], allow_missing=True)
+    for family in (4, 6) if full_fallback and ipv6_enabled else (4,):
+        validate_tgwss_route_family(family, full_fallback)
+
+
+def validate_tgwss_route_family(family, full_fallback):
+    family_arg = "-" + str(family)
+    routes = query_ip_json([family_arg, "route", "show", "table", str(TGWSS_ROUTE_TABLE)], allow_missing=True)
     if not isinstance(routes, list) or routes:
         raise HelperError("The Telegram WARP route table is already in use")
-    rules = query_ip_json(["-4", "rule", "show"])
+    rules = query_ip_json([family_arg, "rule", "show"])
     if not isinstance(rules, list):
         raise HelperError("Network rules could not be inspected")
     local_routes_checked = False
@@ -185,14 +191,14 @@ def validate_tgwss_route_network_state(interface_name):
                 raise HelperError("An existing rule can bypass the Telegram WARP route guard")
             continue
         if is_default_local_rule(rule, priority):
-            if not local_routes_checked:
+            if not full_fallback and not local_routes_checked:
                 validate_tgwss_local_routes()
                 local_routes_checked = True
             continue
         raise HelperError("An earlier unmarked rule can bypass the Telegram WARP route guard")
 
 
-def start_tgwss_underlay_routes(lease_id, uid, parent_lease_id, interface_name):
+def start_tgwss_underlay_routes(lease_id, uid, parent_lease_id, interface_name, full_fallback=False, ipv6_enabled=False):
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A TGWSS underlay route lease with this ID already exists")
     parent = find_active_warp_egress_lease(uid)
@@ -202,7 +208,12 @@ def start_tgwss_underlay_routes(lease_id, uid, parent_lease_id, interface_name):
         existing = read_state(active_id)
         if existing is not None and existing["mode"] == "tgwss-warp-egress" and existing["uid"] == uid:
             raise HelperError("A Telegram WARP underlay route lease is already active")
-    validate_tgwss_route_network_state(parent["interfaceName"])
+    if full_fallback:
+        if ipv6_enabled and not any(ipaddress.ip_interface(address).version == 6 for address in parent["plan"]["addresses"]):
+            raise HelperError("The WARP lease has no IPv6 tunnel address")
+        validate_tgwss_route_network_state(parent["interfaceName"], True, ipv6_enabled)
+    else:
+        validate_tgwss_route_network_state(parent["interfaceName"])
     process_id = os.getpid()
     start_ticks = proc_start_ticks(process_id)
     if start_ticks is None:
@@ -219,10 +230,11 @@ def start_tgwss_underlay_routes(lease_id, uid, parent_lease_id, interface_name):
         "pid": process_id,
         "startTicks": start_ticks,
         "applied": [],
+        **({"fullFallback": True, "ipv6Enabled": ipv6_enabled} if full_fallback else {}),
     }
     write_state(state, create=True)
     try:
-        for operation in planned_tgwss_route_operations(parent["interfaceName"]):
+        for operation in planned_tgwss_route_operations(parent["interfaceName"], full_fallback, ipv6_enabled):
             state["applied"].append(operation)
             write_state(state)
             add_route_operation(operation, {"interfaceName": parent["interfaceName"]}, link_index=state["linkIndex"])
@@ -270,6 +282,32 @@ def validate_native_policy_group_start(uid, mode, group_id):
             or state["mode"] == mode or not native_policy_egress(state)
         ):
             raise HelperError("Another Ozero tunnel session is already active")
+
+
+def find_owned_full_warp_relay(policy_state, uid):
+    # A full WARP relay is private to exactly the policy TUN's single
+    # attached WARP parent. Do not accept a mark owned by another process.
+    if policy_state.get("mode") != "singbox-tun":
+        return None
+    parent_ids = policy_parent_ids(policy_state)
+    if len(parent_ids) != 1:
+        return None
+    parent = read_state(parent_ids[0])
+    if (
+        parent is None or parent["mode"] != "warp" or parent["uid"] != uid or parent["phase"] != "active"
+        or not parent["plan"]["egressOnly"]
+    ):
+        return None
+    candidates = [
+        state for lease_id in lease_files()
+        if (state := read_state(lease_id)) is not None and state["mode"] == "tgwss-warp-egress"
+        and state["uid"] == uid and state["phase"] == "active" and state.get("parentUuid") == parent["uuid"]
+        and state.get("fullFallback") is True and state["interfaceName"] == parent["interfaceName"]
+        and tunnel_link_matches(state["interfaceName"], state.get("linkIndex"))
+    ]
+    if len(candidates) > 1:
+        raise HelperError("The policy TUN has ambiguous WARP relay ownership")
+    return next(iter(candidates), None)
 
 
 def validate_policy_group_route_plan(tunnel_state, plan):

@@ -8,16 +8,62 @@ def read_socks_exact(connection, size):
     return bytes(result)
 
 
-def tgwss_destination_allowed(host, port, socket_mark=None):
+class WarpRelayScope:
+    def __init__(self, interface_name, link_index, full_fallback=False, ipv6_enabled=False):
+        self.interface_name = validate_interface_name(interface_name)
+        self.link_index = link_index
+        self.full_fallback = full_fallback
+        self.ipv6_enabled = ipv6_enabled
+        if type(link_index) is not int or link_index <= 0:
+            raise HelperError("WARP relay requires a pinned leased interface")
+
+    def bind(self, connection):
+        # SO_MARK alone would fall through to the physical main table if the
+        # policy rule were removed. Binding the actual WARP device remains
+        # fail-closed even if this happens while a relay socket is alive.
+        if not tunnel_link_matches(self.interface_name, self.link_index):
+            raise HelperError("The WARP egress interface identity changed")
+        connection.setsockopt(socket.SOL_SOCKET, getattr(socket, "SO_BINDTODEVICE", 25),
+                              self.interface_name.encode("ascii") + b"\x00")
+        connection.setsockopt(socket.SOL_SOCKET, SO_MARK, TGWSS_FWMARK)
+        if not tunnel_link_matches(self.interface_name, self.link_index):
+            raise HelperError("The WARP egress interface identity changed")
+
+    def verify_destination_route(self, host):
+        address = ipaddress.ip_address(host)
+        routes = query_ip_json(
+            ["-" + str(address.version), "route", "get", str(address), "mark", str(TGWSS_FWMARK),
+             "oif", self.interface_name],
+        )
+        if (
+            not isinstance(routes, list) or len(routes) != 1 or not isinstance(routes[0], dict)
+            or routes[0].get("dev") != self.interface_name or routes[0].get("type", "unicast") != "unicast"
+        ):
+            raise HelperError("The selected WARP destination has no protected egress route")
+
+    def allows(self, host, port):
+        try:
+            address = ipaddress.ip_address(host)
+        except (ValueError, TypeError):
+            return False
+        return (
+            type(port) is int and 1 <= port <= 65535 and address.is_global and not address.is_multicast
+            and (address.version == 4 or self.ipv6_enabled and not address.ipv4_mapped)
+        )
+
+
+def tgwss_destination_allowed(host, port, socket_mark=None, scope=None):
+    if scope is not None and scope.full_fallback:
+        return socket_mark == TGWSS_FWMARK and scope.allows(host, port)
     return (port in TGWSS_SOCKS_PORTS and host in TGWSS_SOCKS_IPS) or (
         socket_mark == TGWSS_FWMARK and host == TGWSS_WARP_DOH_IP and port == 443
     )
 
 
-def tgwss_socks_destination(connection, socket_mark=None):
+def read_tgwss_socks_request(connection):
     version, command, reserved, address_type = read_socks_exact(connection, 4)
-    if version != 5 or reserved != 0 or command != 1:
-        raise HelperError("TGWSS underlay supports SOCKS CONNECT only")
+    if version != 5 or reserved != 0:
+        raise HelperError("TGWSS SOCKS request is invalid")
     if address_type == 1:
         host = socket.inet_ntop(socket.AF_INET, read_socks_exact(connection, 4))
     elif address_type == 4:
@@ -25,23 +71,35 @@ def tgwss_socks_destination(connection, socket_mark=None):
     else:
         raise HelperError("TGWSS SOCKS requires a Telegram IP address")
     port = struct.unpack("!H", read_socks_exact(connection, 2))[0]
-    if not tgwss_destination_allowed(host, port, socket_mark):
+    return command, host, port
+
+
+def tgwss_socks_destination(connection, socket_mark=None, scope=None):
+    command, host, port = read_tgwss_socks_request(connection)
+    if command != 1:
+        raise HelperError("TGWSS underlay supports SOCKS CONNECT only")
+    if not tgwss_destination_allowed(host, port, socket_mark, scope):
         raise HelperError("TGWSS SOCKS destination is not allowed")
     return host, port
 
 
-def open_tgwss_underlay_socket(host, port, socket_mark):
-    if not tgwss_destination_allowed(host, port, socket_mark):
+def open_tgwss_underlay_socket(host, port, socket_mark, scope=None):
+    if not tgwss_destination_allowed(host, port, socket_mark, scope):
         raise HelperError("TGWSS underlay destination is not allowed")
+    if scope is not None and scope.full_fallback:
+        scope.verify_destination_route(host)
     candidates = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, flags=socket.AI_NUMERICHOST)
     last_error = None
     for family, socktype, protocol, _, address in candidates:
         ip = ipaddress.ip_address(address[0])
-        if not ip.is_global or str(ip) != host or not tgwss_destination_allowed(str(ip), port, socket_mark):
+        if not ip.is_global or str(ip) != host or not tgwss_destination_allowed(str(ip), port, socket_mark, scope):
             continue
         upstream = socket.socket(family, socktype, protocol)
         try:
-            upstream.setsockopt(socket.SOL_SOCKET, SO_MARK, socket_mark)
+            if scope is not None:
+                scope.bind(upstream)
+            else:
+                upstream.setsockopt(socket.SOL_SOCKET, SO_MARK, socket_mark)
             upstream.settimeout(10)
             upstream.connect(address)
             upstream.settimeout(None)
@@ -49,12 +107,15 @@ def open_tgwss_underlay_socket(host, port, socket_mark):
         except OSError as failure:
             last_error = failure
             upstream.close()
+        except BaseException:
+            upstream.close()
+            raise
     if last_error is not None:
         raise last_error
     raise OSError("TGWSS destination has no globally routable address")
 
 
-def relay_tgwss_socks_connection(client, token, socket_mark, closing, connections):
+def relay_tgwss_socks_connection(client, token, socket_mark, closing, connections, scope=None):
     client.settimeout(5)
     upstream = None
     connected = False
@@ -70,14 +131,38 @@ def relay_tgwss_socks_connection(client, token, socket_mark, closing, connection
         password_length = read_socks_exact(client, 1)[0]
         password = bytearray(read_socks_exact(client, password_length))
         try:
-            authenticated = auth_version == 1 and username == b"ozero-tgwss" and secrets.compare_digest(password, token)
+            valid_token = secrets.compare_digest(password, token)
+            if scope is not None and scope.full_fallback:
+                # The private JVM DNS client uses the printable representation of
+                # this same random credential; the legacy raw form remains valid.
+                valid_token = valid_token or secrets.compare_digest(
+                    password, base64.urlsafe_b64encode(token).rstrip(b"="),
+                )
+            authenticated = auth_version == 1 and username == b"ozero-tgwss" and valid_token
         finally:
             password[:] = b"\x00" * len(password)
         client.sendall(b"\x01\x00" if authenticated else b"\x01\x01")
         if not authenticated or closing.is_set():
             return
-        host, port = tgwss_socks_destination(client, socket_mark)
-        upstream = open_tgwss_underlay_socket(host, port, socket_mark)
+        if scope is not None and scope.full_fallback:
+            command, host, port = read_tgwss_socks_request(client)
+            if command == 3:
+                if host not in {"0.0.0.0", "127.0.0.1"} or port == 0:
+                    raise HelperError("WARP UDP association requires an explicit IPv4 loopback source port")
+                connected = True  # the UDP association owns its own SOCKS response
+                relay_warp_udp_association(client, port, scope, closing, connections)
+                return
+            if command != 1:
+                client.sendall(b"\x05\x07\x00\x01\x00\x00\x00\x00\x00\x00")
+                connected = True
+                return
+            upstream = open_tgwss_underlay_socket(host, port, socket_mark, scope)
+        elif scope is None:
+            host, port = tgwss_socks_destination(client, socket_mark)
+            upstream = open_tgwss_underlay_socket(host, port, socket_mark)
+        else:
+            host, port = tgwss_socks_destination(client, socket_mark, scope)
+            upstream = open_tgwss_underlay_socket(host, port, socket_mark, scope)
         with upstream_lock:
             connections.add(upstream)
         if closing.is_set():
@@ -112,6 +197,119 @@ def relay_tgwss_socks_connection(client, token, socket_mark, closing, connection
                 upstream.close()
 
 
+WARP_UDP_MAX_DESTINATIONS = 64
+WARP_UDP_MAX_FRAME = 65507
+
+
+def decode_warp_udp_frame(frame):
+    if len(frame) < 10 or frame[:3] != b"\x00\x00\x00":
+        return None
+    address_type = frame[3]
+    size, family = (4, socket.AF_INET) if address_type == 1 else (
+        (16, socket.AF_INET6) if address_type == 4 else (0, None)
+    )
+    offset = 4 + size
+    if size == 0 or len(frame) < offset + 2:
+        return None  # no DNS in the privileged helper, and no fragmented frames
+    host = socket.inet_ntop(family, frame[4:offset])
+    port = struct.unpack("!H", frame[offset:offset + 2])[0]
+    return family, str(ipaddress.ip_address(host)), port, frame[offset + 2:]
+
+
+def encode_warp_udp_frame(family, host, port, data):
+    address_type = 1 if family == socket.AF_INET else 4
+    return b"\x00\x00\x00" + bytes((address_type,)) + socket.inet_pton(family, host) + struct.pack("!H", port) + data
+
+
+def tracked_warp_udp_socket(family, scope, closing, connections):
+    connection = socket.socket(family, socket.SOCK_DGRAM)
+    try:
+        scope.bind(connection)
+        connection.setblocking(False)
+        with upstream_lock:
+            if closing.is_set():
+                raise HelperError("WARP relay stopped")
+            connections.add(connection)
+        return connection
+    except BaseException:
+        connection.close()
+        raise
+
+
+def relay_warp_udp_association(client, requested_port, scope, closing, connections):
+    local = None
+    remotes = {}
+    replied = False
+    try:
+        local = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        local.bind(("127.0.0.1", 0))
+        local.setblocking(False)
+        with upstream_lock:
+            if closing.is_set():
+                raise HelperError("WARP relay stopped")
+            connections.add(local)
+        client.sendall(b"\x05\x00\x00\x01\x7f\x00\x00\x01" + struct.pack("!H", local.getsockname()[1]))
+        replied = True
+        client.settimeout(None)
+        client_endpoint = None
+        destinations = set()
+        while not closing.is_set():
+            sockets = [client, local, *remotes.values()]
+            ready, _, exceptional = select.select(sockets, [], sockets, 0.2)
+            if exceptional or client in ready:
+                break  # a UDP association exists only while its authenticated TCP control is open
+            for source in ready:
+                try:
+                    data, address = source.recvfrom(WARP_UDP_MAX_FRAME + 1)
+                    if len(data) > WARP_UDP_MAX_FRAME:
+                        continue
+                    if source is local:
+                        if address[0] != "127.0.0.1" or (requested_port and address[1] != requested_port):
+                            continue
+                        if client_endpoint is not None and address != client_endpoint:
+                            continue
+                        decoded = decode_warp_udp_frame(data)
+                        if decoded is None:
+                            continue
+                        family, host, port, payload = decoded
+                        if not scope.allows(host, port):
+                            continue
+                        key = (family, host, port)
+                        if key not in destinations and len(destinations) >= WARP_UDP_MAX_DESTINATIONS:
+                            continue
+                        if key not in destinations:
+                            scope.verify_destination_route(host)
+                        if family not in remotes:
+                            remotes[family] = tracked_warp_udp_socket(family, scope, closing, connections)
+                        remotes[family].sendto(payload, (host, port))
+                        client_endpoint = address
+                        destinations.add(key)
+                    elif client_endpoint is not None:
+                        family = source.family
+                        host = str(ipaddress.ip_address(address[0]))
+                        port = address[1]
+                        if (family, host, port) not in destinations:
+                            continue
+                        frame = encode_warp_udp_frame(family, host, port, data)
+                        if len(frame) <= WARP_UDP_MAX_FRAME:
+                            local.sendto(frame, client_endpoint)
+                except (HelperError, OSError, ValueError):
+                    # Route loss, peer failure, invalid frames or queue saturation
+                    # drop packets. There is deliberately no unscoped socket fallback.
+                    continue
+    except (HelperError, OSError, ValueError) as failure:
+        if not replied:
+            with contextlib.suppress(OSError):
+                client.sendall(bytes((5, tgwss_socks_reply_code(failure), 0, 1, 0, 0, 0, 0, 0, 0)))
+    finally:
+        for connection in [local, *remotes.values()]:
+            if connection is not None:
+                with upstream_lock:
+                    connections.discard(connection)
+                with contextlib.suppress(OSError):
+                    connection.close()
+
+
 def tgwss_socks_reply_code(failure):
     if isinstance(failure, HelperError):
         return 2
@@ -128,15 +326,19 @@ def tgwss_socks_reply_code(failure):
 
 
 def relay_tgwss_socks_stream(client, upstream, closing):
-    while not closing.is_set():
-        readable, _, exceptional = select.select([client, upstream], [], [client, upstream], 0.2)
+    open_readers = [client, upstream]
+    while open_readers and not closing.is_set():
+        readable, _, exceptional = select.select(open_readers, [], open_readers, 0.2)
         if exceptional:
             return
         for source in readable:
             data = source.recv(65536)
-            if not data:
-                return
             target = upstream if source is client else client
+            if not data:
+                open_readers.remove(source)
+                with contextlib.suppress(OSError):
+                    target.shutdown(socket.SHUT_WR)
+                continue
             target.sendall(data)
 
 
@@ -222,8 +424,9 @@ def close_tgwss_underlay_resources(listener, closing, connections, workers):
 
 
 class TgwssRelaySession:
-    def __init__(self, socket_mark):
+    def __init__(self, socket_mark, scope=None):
         self.socket_mark = socket_mark
+        self.scope = scope
         self.token_bytes = bytearray(secrets.token_bytes(32))
         self.token = base64.urlsafe_b64encode(self.token_bytes).decode("ascii").rstrip("=")
         self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -280,6 +483,7 @@ class TgwssRelaySession:
                             self.socket_mark,
                             self.closing,
                             self.connections,
+                            *([self.scope] if self.scope is not None else []),
                         )
                     except Exception:
                         pass

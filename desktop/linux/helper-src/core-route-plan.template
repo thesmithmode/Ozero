@@ -1,7 +1,35 @@
+def owned_tgwss_mark_rule(rule, family, relay_state):
+    # Accept only the exact generated rule. A broader mask, inversion, source,
+    # destination or another lookup could bypass the system VPN and is refused.
+    if (family == 6 and not relay_state.get("ipv6Enabled")) or family not in (4, 6):
+        return False
+    fields = {"priority", "pref", "src", "fwmark", "fwmask", "table", "lookup"}
+    if set(rule) - fields or rule.get("src", "all") != "all":
+        return False
+    if route_rule_priority(rule) != TGWSS_MARK_PRIORITY:
+        return False
+    mark = rule.get("fwmark")
+    inline_mask = None
+    if isinstance(mark, str) and "/" in mark:
+        mark, inline_mask = mark.split("/", 1)
+    mask = rule.get("fwmask", inline_mask if inline_mask is not None else "0xffffffff")
+    if inline_mask is not None and "fwmask" in rule and parse_rule_integer(inline_mask) != parse_rule_integer(mask):
+        return False
+    if "table" in rule and "lookup" in rule and parse_rule_integer(rule["table"]) != parse_rule_integer(rule["lookup"]):
+        return False
+    return (
+        parse_rule_integer(mark) == TGWSS_FWMARK
+        and parse_rule_integer(mask) == 0xffffffff
+        and parse_rule_integer(rule.get("table", rule.get("lookup"))) == TGWSS_ROUTE_TABLE
+        and {"kind": "tgwss_mark_rule", "family": family} in relay_state.get("applied", [])
+    )
+
+
 def validate_route_network_state(
     interface_name,
     allow_managed_vpn_handover=False,
     on_handoff=None,
+    owned_warp_relay=None,
 ):
     if not os.path.exists("/sys/class/net/" + interface_name):
         raise HelperError("The tunnel interface is unavailable")
@@ -123,11 +151,13 @@ def validate_route_network_state(
             if priority in reserved:
                 raise HelperError("An Ozero route rule priority is already in use")
             if priority < TUNNEL_PRIORITY and not is_standard_local_rule(rule, priority):
+                if owned_warp_relay is not None and owned_tgwss_mark_rule(rule, family, owned_warp_relay):
+                    continue
                 conflict = describe_conflicting_tunnel(rule, family)
                 if conflict is not None:
                     table, device, owner = conflict
                     if report_conflict(table, device, owner):
-                        return validate_route_network_state(interface_name)
+                        return validate_route_network_state(interface_name, **({"owned_warp_relay": owned_warp_relay} if owned_warp_relay is not None else {}))
                 if inactive_early_lookup(rule, family) or inert_early_control_flow(rule, priority):
                     continue
                 if unresolved_priority is None:
@@ -148,20 +178,20 @@ def validate_route_network_state(
         if conflict is not None:
             table, device, owner = conflict
             if report_conflict(table, device, owner):
-                return validate_route_network_state(interface_name)
+                return validate_route_network_state(interface_name, **({"owned_warp_relay": owned_warp_relay} if owned_warp_relay is not None else {}))
 
         if family == 4:
             conflict = describe_fakeip_address_conflict(interface_name)
             if conflict is not None:
                 table, device, owner = conflict
                 if report_conflict(table, device, owner):
-                    return validate_route_network_state(interface_name)
+                    return validate_route_network_state(interface_name, **({"owned_warp_relay": owned_warp_relay} if owned_warp_relay is not None else {}))
 
     dns_device = conflicting_resolved_dns_tunnel(interface_name)
     if dns_device is not None:
         table, device, owner = dns_device
         if report_conflict(table, device, owner):
-            return validate_route_network_state(interface_name)
+            return validate_route_network_state(interface_name, **({"owned_warp_relay": owned_warp_relay} if owned_warp_relay is not None else {}))
 
 
 def routing_number(value):

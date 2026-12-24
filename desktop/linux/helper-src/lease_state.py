@@ -35,7 +35,19 @@ def planned_route_operations(plan):
     return operations
 
 
-def planned_tgwss_route_operations(interface_name):
+def planned_tgwss_route_operations(interface_name, full_fallback=False, ipv6_enabled=False):
+    if full_fallback:
+        # A guarded device-specific default is visible only to the reserved
+        # marked sockets; the system's unmarked default is never changed.
+        operations = []
+        for family in (4, 6) if ipv6_enabled else (4,):
+            prefix = "0.0.0.0/0" if family == 4 else "::/0"
+            operations.extend((
+                {"kind": "tgwss_guard_route", "family": family},
+                {"kind": "tgwss_target_route", "family": family, "value": prefix},
+                {"kind": "tgwss_mark_rule", "family": family},
+            ))
+        return operations
     operations = [{"kind": "tgwss_guard_route", "family": 4}]
     operations.extend(
         {"kind": "tgwss_target_route", "family": 4, "value": address + "/32"}
@@ -464,7 +476,11 @@ def validate_tgwss_underlay_state(value, lease_id):
     fields = {
         "version", "uuid", "uid", "mode", "phase", "interfaceName", "parentUuid", "pid", "startTicks", "applied",
     }
-    if not isinstance(value, dict) or set(value) != fields:
+    if not isinstance(value, dict) or set(value) not in (fields, fields | {"fullFallback", "ipv6Enabled"}):
+        raise HelperError("The TGWSS underlay route lease is invalid")
+    full_fallback = value.get("fullFallback", False)
+    ipv6_enabled = value.get("ipv6Enabled", False)
+    if "fullFallback" in value and (full_fallback is not True or type(ipv6_enabled) is not bool):
         raise HelperError("The TGWSS underlay route lease is invalid")
     if (
         type(value["version"]) is not int
@@ -486,7 +502,7 @@ def validate_tgwss_underlay_state(value, lease_id):
         raise HelperError("The TGWSS underlay route lease is invalid")
     if (pid is None) != (start_ticks is None):
         raise HelperError("The TGWSS underlay route lease is invalid")
-    expected = planned_tgwss_route_operations(interface_name)
+    expected = planned_tgwss_route_operations(interface_name, full_fallback, ipv6_enabled)
     legacy = [
         operation for operation in expected
         if not (operation["kind"] == "tgwss_target_route" and operation["value"] == TGWSS_WARP_DOH_IP + "/32")
@@ -494,7 +510,7 @@ def validate_tgwss_underlay_state(value, lease_id):
     applied = value["applied"]
     if not isinstance(applied, list):
         raise HelperError("The TGWSS underlay route lease is invalid")
-    plans = (expected, legacy)
+    plans = (expected,) if full_fallback else (expected, legacy)
     if not any(len(applied) <= len(plan) and applied == plan[: len(applied)] for plan in plans):
         raise HelperError("The TGWSS underlay route lease is invalid")
     if value["phase"] == "active" and (pid is None or applied not in plans):
@@ -510,6 +526,7 @@ def validate_tgwss_underlay_state(value, lease_id):
         "pid": pid,
         "startTicks": start_ticks,
         "applied": applied,
+        **({"fullFallback": True, "ipv6Enabled": ipv6_enabled} if full_fallback else {}),
     }
 
 

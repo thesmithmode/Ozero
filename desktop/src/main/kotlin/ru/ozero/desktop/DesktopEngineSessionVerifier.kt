@@ -5,8 +5,10 @@ internal object DesktopEngineSessionVerifier {
         attemptedEngineId: String,
         singboxUsesByeDpiChain: Boolean = false,
         byeDpiUsesSingboxChain: Boolean = false,
+        telegramWssPolicySupported: Boolean = false,
     ): String? = when (attemptedEngineId.uppercase()) {
         "BYEDPI" -> if (byeDpiUsesSingboxChain) "byedpi-singbox" else null
+        "TGWSS" -> "tgwss".takeIf { telegramWssPolicySupported }
         "WARP" -> "warp"
         "FPTN" -> "fptn"
         "URNETWORK" -> "urnetwork"

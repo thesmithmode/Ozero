@@ -260,6 +260,33 @@ class TelegramWssRuntimeTest {
     }
 
     @Test
+    fun `policy owner observes unexpected loss only for the current owned attempt`() {
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val egress = FakeEgress(events)
+        val runtime = TelegramWssRuntime(egress, FakeProxy(events))
+        try {
+            assertEquals(
+                TelegramWssRuntime.Result.Active,
+                runtime.start(profile, "first", false, false).get(5, TimeUnit.SECONDS),
+            )
+            val first = runtime.exitSignal().toCompletableFuture()
+            assertTrue(runtime.stop().get(5, TimeUnit.SECONDS))
+            assertFalse(first.isDone)
+            assertEquals(
+                TelegramWssRuntime.Result.Active,
+                runtime.start(profile, "second", false, false).get(5, TimeUnit.SECONDS),
+            )
+            val second = runtime.exitSignal().toCompletableFuture()
+            checkNotNull(egress.loss).invoke()
+            assertTrue(second.get(5, TimeUnit.SECONDS) is IllegalStateException)
+            assertFalse(first.isDone)
+            assertTrue(runtime.stop().get(5, TimeUnit.SECONDS))
+        } finally {
+            assertTrue(runtime.stopAndClose())
+        }
+    }
+
+    @Test
     fun `old loss callback cannot stop a later session`() {
         val events = Collections.synchronizedList(mutableListOf<String>())
         val egress = FakeEgress(events)

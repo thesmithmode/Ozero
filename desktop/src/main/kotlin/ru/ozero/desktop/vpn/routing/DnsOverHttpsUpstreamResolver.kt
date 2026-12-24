@@ -23,8 +23,16 @@ internal class DnsOverHttpsUpstreamResolver(
     private val transactionId: () -> Int = { secureRandom.nextInt(1 shl 16) },
     socketFactory: SocketFactory? = null,
     ipv4Only: Boolean = false,
-) {
+) : AutoCloseable {
+    private val ownsClient = client == null
     private val client = client ?: createPinnedClient(socketFactory, ipv4Only)
+
+    override fun close() {
+        if (!ownsClient) return
+        client.dispatcher.cancelAll()
+        client.connectionPool.evictAll()
+        client.dispatcher.executorService.shutdownNow()
+    }
 
     fun lookup(hostname: String): Array<InetAddress> = lookup(hostname, UpstreamDnsCancellation())
 

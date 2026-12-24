@@ -76,8 +76,12 @@ internal class WarpRoutedSocksServer(
     private val destinationAllowed: (InetAddress) -> Boolean = ::isPublicUnicast,
     private val ipv4Only: Boolean = false,
 ) : Closeable {
-    private val hostnameResolver = hostnameResolver ?: DnsOverHttpsUpstreamResolver(ipv4Only = ipv4Only)
-        .asOkHttpDns(ipv6Enabled = !ipv4Only).let { dns -> { host: String -> dns.lookup(host).toTypedArray() } }
+    private val hostnameResolver = if (warpTargetSocketConnector?.supportsFullFallback == true) {
+        warpTargetSocketConnector::resolveHostnameOverWarp
+    } else {
+        hostnameResolver ?: DnsOverHttpsUpstreamResolver(ipv4Only = ipv4Only)
+            .asOkHttpDns(ipv6Enabled = !ipv4Only).let { dns -> { host: String -> dns.lookup(host).toTypedArray() } }
+    }
     private val closed = AtomicBoolean(false)
     private val clients = ConcurrentHashMap.newKeySet<Socket>()
     private val warpConnections = ConcurrentHashMap<Socket, WarpTargetSocketConnection>()
@@ -211,10 +215,12 @@ internal class WarpRoutedSocksServer(
                 SOCKS_CONNECT -> connect(client, input, output, request)
                 SOCKS_UDP_ASSOCIATE -> {
                     // The scoped connector only routes TCP. A local UDP relay would bypass it.
-                    if (warpTargetSocketConnector != null) {
-                        reply(output, SOCKS_COMMAND_UNSUPPORTED)
-                    } else {
-                        udpAssociate(client, input, output, request)
+                    when {
+                        warpTargetSocketConnector == null -> udpAssociate(client, input, output, request)
+                        warpTargetSocketConnector.supportsFullFallback -> {
+                            scopedUdpAssociate(client, input, output, request)
+                        }
+                        else -> reply(output, SOCKS_COMMAND_UNSUPPORTED)
                     }
                 }
                 else -> reply(output, SOCKS_COMMAND_UNSUPPORTED)
@@ -262,7 +268,10 @@ internal class WarpRoutedSocksServer(
         output: java.io.OutputStream,
         request: SocksRequest,
     ) {
-        if (warpTargetSocketConnector != null && request.address.first().toInt() == SOCKS_DOMAIN) {
+        if (warpTargetSocketConnector != null &&
+            !warpTargetSocketConnector.supportsFullFallback &&
+            request.address.first().toInt() == SOCKS_DOMAIN
+        ) {
             // Scoped routes accept resolved addresses only.
             reply(output, SOCKS_ADDRESS_UNSUPPORTED)
             return
@@ -300,8 +309,12 @@ internal class WarpRoutedSocksServer(
                 try {
                     copy(connected, client)
                 } finally {
-                    runCatching { client.close() }
-                    runCatching { connected.close() }
+                    if (warpTargetSocketConnector?.supportsFullFallback == true) {
+                        runCatching { client.shutdownOutput() }
+                    } else {
+                        runCatching { client.close() }
+                        runCatching { connected.close() }
+                    }
                 }
             }
             copy(client, connected, input)
@@ -351,27 +364,65 @@ internal class WarpRoutedSocksServer(
         }
     }
 
+    private fun validUdpClientRequest(client: Socket, request: SocksRequest): Boolean {
+        if (request.port == 0) return true
+        if (!isIpLiteral(request.host)) return false
+        val address = runCatching { InetAddress.getByName(request.host) }.getOrNull() ?: return false
+        return address.isAnyLocalAddress || sameWarpSocksAddress(address, client.inetAddress)
+    }
+
+    private fun scopedUdpAssociate(
+        client: Socket,
+        input: DataInputStream,
+        output: java.io.OutputStream,
+        request: SocksRequest,
+    ) {
+        if (!validUdpClientRequest(client, request)) {
+            reply(output, SOCKS_ADDRESS_UNSUPPORTED)
+            return
+        }
+        relayScopedWarpUdpAssociation(client, input, request.port, scopedUdpOwner)
+    }
+
+    private val scopedUdpOwner = object : ScopedWarpUdpOwner {
+        override fun isActive() = isRouteActive()
+        override fun trackLocal(socket: DatagramSocket) {
+            datagrams += socket
+        }
+        override fun releaseLocal(socket: DatagramSocket) = release(socket)
+        override fun releaseRemote(association: WarpScopedDatagramAssociation) = release(association.controlSocket)
+        override fun decode(frame: ByteArray) = decodeUdpRequest(frame)
+        override fun resolve(host: String, port: Int) = this@WarpRoutedSocksServer.resolve(host, port)
+        override fun watch(name: String, action: () -> Unit) {
+            startTrackedThread(name, action)
+        }
+
+        override fun acquire(): WarpScopedDatagramAssociation = connectorLifecycle.read {
+            check(isRouteActive()) { "WARP target route is closed" }
+            val association = checkNotNull(warpTargetSocketConnector).openUdpAssociation()
+            try {
+                val control = association.controlSocket
+                warpConnections[control] = WarpTargetSocketConnection(
+                    control.remoteSocketAddress as InetSocketAddress, control, association,
+                )
+                clients += control
+                association
+            } catch (failure: Throwable) {
+                runCatching(association::close).onFailure(failure::addSuppressed)
+                throw failure
+            }
+        }
+    }
+
     private fun udpAssociate(
         client: Socket,
         input: DataInputStream,
         output: java.io.OutputStream,
         request: SocksRequest,
     ) {
-        if (request.port != 0) {
-            if (!isIpLiteral(request.host)) {
-                reply(output, SOCKS_ADDRESS_UNSUPPORTED)
-                return
-            }
-            val requestedAddresses = runCatching {
-                listOf(InetAddress.getByName(request.host))
-            }.getOrDefault(emptyList())
-            val addressMatches = requestedAddresses.any {
-                it.isAnyLocalAddress || sameWarpSocksAddress(it, client.inetAddress)
-            }
-            if (!addressMatches) {
-                reply(output, SOCKS_ADDRESS_UNSUPPORTED)
-                return
-            }
+        if (!validUdpClientRequest(client, request)) {
+            reply(output, SOCKS_ADDRESS_UNSUPPORTED)
+            return
         }
         val relay = DatagramSocket(null)
         relay.reuseAddress = false
@@ -516,7 +567,7 @@ internal class WarpRoutedSocksServer(
         }
     }
 
-    private fun decodeUdpRequest(frame: ByteArray): UdpRequest? {
+    private fun decodeUdpRequest(frame: ByteArray): WarpSocksUdpRequest? {
         // A one-byte domain needs only eight header bytes, less than an IPv4 destination.
         if (frame.size < UDP_HEADER_MIN_BYTES ||
             frame[0] != 0.toByte() ||
@@ -530,7 +581,9 @@ internal class WarpRoutedSocksServer(
             val (host, encodedAddress) = readAddress(input, input.readUnsignedByte()) ?: return null
             val port = input.readUnsignedShort()
             if (port == 0) return null
-            UdpRequest(host, port, encodedAddress, frame.copyOfRange(frame.size - input.available(), frame.size))
+            WarpSocksUdpRequest(
+                host, port, encodedAddress, frame.copyOfRange(frame.size - input.available(), frame.size),
+            )
         } catch (_: java.io.EOFException) {
             null
         }
@@ -662,13 +715,6 @@ internal class WarpRoutedSocksServer(
     }
 
     private data class SocksRequest(val command: Int, val host: String, val port: Int, val address: ByteArray)
-
-    private data class UdpRequest(
-        val host: String,
-        val port: Int,
-        val encodedAddress: ByteArray,
-        val payload: ByteArray,
-    )
 
     private fun isIpLiteral(value: String): Boolean = value.all { it.isDigit() || it == '.' } || ':' in value
 

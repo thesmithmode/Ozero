@@ -8,6 +8,11 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.channels.DatagramChannel
+import java.net.StandardProtocolFamily
+import java.util.Base64
+import ru.ozero.desktop.engines.tgwss.WarpSocksSocketFactory
+import ru.ozero.desktop.engines.warp.WarpScopedDatagramAssociation
 import java.nio.charset.StandardCharsets
 import java.util.UUID
 import javax.net.SocketFactory
@@ -47,11 +52,15 @@ class LinuxTelegramUnderlayRelay internal constructor(
     fun startWarpEgress(parentLeaseId: String, interfaceName: String): Session =
         startSession("tgwss-warp-egress", WARP_EGRESS_SOCKET_MARK, parentLeaseId, interfaceName)
 
+    internal fun startWarpFullEgress(parentLeaseId: String, interfaceName: String, ipv6Enabled: Boolean): Session =
+        startSession("tgwss-warp-egress", WARP_EGRESS_SOCKET_MARK, parentLeaseId, interfaceName, ipv6Enabled)
+
     private fun startSession(
         mode: String,
         socketMark: Int,
         parentLeaseId: String?,
         interfaceName: String?,
+        fullFallbackIpv6: Boolean? = null,
     ): Session {
         require(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             "TGWSS underlay relay is available on Linux only"
@@ -65,18 +74,11 @@ class LinuxTelegramUnderlayRelay internal constructor(
                 socketMark = socketMark,
                 parentLeaseId = parentLeaseId,
                 interfaceName = interfaceName,
+                fullFallbackIpv6 = fullFallbackIpv6,
             )
             lease = startLease(leaseId, request, READY_TIMEOUT_SECONDS * 1_000)
-            if (lease.ready.ready != READY_LINE) {
-                throw IOException("Linux TGWSS helper returned an invalid readiness status")
-            }
-            val port = lease.ready.port ?: throw IOException("Linux TGWSS helper returned no listening port")
-            val token = lease.ready.token ?: throw IOException("Linux TGWSS helper returned no session token")
-            val validEndpoint = lease.ready.pid == null && port in 1..65535
-            if (!validEndpoint || token.size != TOKEN_SIZE || lease.exitSignal.isDone) {
-                throw IOException("Linux TGWSS helper returned invalid readiness metadata")
-            }
-            return Session(lease, port, token).also { token.fill(0) }
+            val (port, token) = validatedRelayReadiness(lease)
+            return Session(lease, port, token, fullFallbackIpv6).also { token.fill(0) }
         } catch (failure: Throwable) {
             lease?.let { activeLease ->
                 activeLease.ready.token?.fill(0)
@@ -91,10 +93,30 @@ class LinuxTelegramUnderlayRelay internal constructor(
         }
     }
 
+    private fun validatedRelayReadiness(lease: LinuxHelperSessionLease): Pair<Int, ByteArray> {
+        if (lease.ready.ready != READY_LINE) {
+            throw IOException("Linux TGWSS helper returned an invalid readiness status")
+        }
+        val port = lease.ready.port
+        val token = lease.ready.token
+        val validEndpoint = lease.ready.pid == null && port != null && port in 1..65535
+        if (!validEndpoint || token?.size != TOKEN_SIZE || lease.exitSignal.isDone) {
+            throw IOException(
+                when {
+                    port == null -> "Linux TGWSS helper returned no listening port"
+                    token == null -> "Linux TGWSS helper returned no session token"
+                    else -> "Linux TGWSS helper returned invalid readiness metadata"
+                }
+            )
+        }
+        return checkNotNull(port) to checkNotNull(token)
+    }
+
     class Session internal constructor(
         private val lease: LinuxHelperSessionLease,
         val port: Int,
         token: ByteArray,
+        private val fullFallbackIpv6: Boolean? = null,
     ) : AutoCloseable {
         @Volatile
         private var closeRequested = false
@@ -131,6 +153,60 @@ class LinuxTelegramUnderlayRelay internal constructor(
             ) {
                 "TGWSS underlay destination is not an allowed Telegram endpoint"
             }
+            return connectRelayTarget(destination, timeoutMillis)
+        }
+
+        internal fun connectFullWarpTarget(destination: InetSocketAddress, timeoutMillis: Int): Socket {
+            val address = destination.address ?: throw IOException("WARP requires a resolved public destination")
+            check(fullFallbackIpv6 != null && (address.address.size == 4 || fullFallbackIpv6)) {
+                "This WARP relay does not permit the requested address family"
+            }
+            return connectRelayTarget(destination, timeoutMillis)
+        }
+
+        internal fun fullWarpDnsSocketFactory(): SocketFactory {
+            check(fullFallbackIpv6 != null && !closeRequested)
+            return WarpSocksSocketFactory(
+                port, SOCKS_USERNAME, Base64.getUrlEncoder().withoutPadding().encodeToString(secret),
+            )
+        }
+
+        internal fun openFullWarpUdpAssociation(): WarpScopedDatagramAssociation {
+            check(fullFallbackIpv6 != null && !closeRequested)
+            val channel = DatagramChannel.open(StandardProtocolFamily.INET)
+            val control = Socket()
+            try {
+                channel.bind(InetSocketAddress("127.0.0.1", 0))
+                control.connect(InetSocketAddress("127.0.0.1", port), CONNECT_TIMEOUT_MILLIS)
+                control.soTimeout = CONNECT_TIMEOUT_MILLIS
+                val input = control.getInputStream()
+                val output = control.getOutputStream()
+                authenticateSocks(input, output)
+                val localPort = (channel.localAddress as InetSocketAddress).port
+                output.write(
+                    byteArrayOf(5, 3, 0, 1, 127, 0, 0, 1) +
+                        ByteBuffer.allocate(2).order(ByteOrder.BIG_ENDIAN).putShort(localPort.toShort()).array()
+                )
+                output.flush()
+                val response = input.readExact(10)
+                if (!response.copyOfRange(0, 8).contentEquals(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1))) {
+                    throw IOException("The WARP UDP relay did not return a private IPv4 loopback endpoint")
+                }
+                val relayPort = ((response[8].toInt() and 0xff) shl 8) or (response[9].toInt() and 0xff)
+                check(relayPort in 1..65535 && !closeRequested)
+                channel.connect(InetSocketAddress("127.0.0.1", relayPort))
+                channel.configureBlocking(false)
+                control.soTimeout = 0
+                return WarpScopedDatagramAssociation(control, channel)
+            } catch (failure: Throwable) {
+                runCatching(channel::close).onFailure(failure::addSuppressed)
+                runCatching(control::close).onFailure(failure::addSuppressed)
+                throw failure
+            }
+        }
+
+        private fun connectRelayTarget(destination: InetSocketAddress, timeoutMillis: Int): Socket {
+            val address = checkNotNull(destination.address)
             check(!closeRequested) { "Linux TGWSS underlay relay is closed" }
             val socket = Socket()
             try {
@@ -224,6 +300,7 @@ class LinuxTelegramUnderlayRelay internal constructor(
             socketMark: Int,
             parentLeaseId: String?,
             interfaceName: String?,
+            fullFallbackIpv6: Boolean? = null,
         ): JSONObject {
             require(ownerUid in 1..MAX_LINUX_UID)
             val request = JSONObject()
@@ -234,6 +311,7 @@ class LinuxTelegramUnderlayRelay internal constructor(
             when (mode) {
                 "tgwss-underlay" -> {
                     require(socketMark == SOCKET_MARK && parentLeaseId == null && interfaceName == null)
+                    require(fullFallbackIpv6 == null)
                 }
                 "tgwss-warp-egress" -> {
                     require(socketMark == WARP_EGRESS_SOCKET_MARK)
@@ -241,6 +319,7 @@ class LinuxTelegramUnderlayRelay internal constructor(
                     validateLinuxHelperInterfaceName(requireNotNull(interfaceName))
                     request.put("parentLeaseId", parentLeaseId)
                     request.put("interfaceName", interfaceName)
+                    fullFallbackIpv6?.let { request.put("fullFallback", true).put("ipv6Enabled", it) }
                 }
                 else -> throw IllegalArgumentException("Unsupported TGWSS route mode")
             }
