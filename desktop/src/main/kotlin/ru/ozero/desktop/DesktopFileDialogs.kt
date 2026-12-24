@@ -99,7 +99,9 @@ internal class DesktopFileDialogs(private val show: (FileDialog) -> Unit) {
             if (save) FileDialog.SAVE else FileDialog.LOAD,
         ).apply {
             file = "ozero-backup.ozbk"
-            filenameFilter = FilenameFilter { _, name -> name.endsWith(".ozbk", ignoreCase = true) }
+            filenameFilter = FilenameFilter { _, name ->
+                name.endsWith(".ozbk", ignoreCase = true) || !save && name.endsWith(".ozb", ignoreCase = true)
+            }
         }
         return select(dialog)
     }

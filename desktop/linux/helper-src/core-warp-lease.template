@@ -44,8 +44,14 @@ def cleanup_warp_state(state):
     terminate_owned_process(state)
     rollback_warp_routes(state)
     if state["dnsApplied"]:
-        revert_warp_dns(state["interfaceName"], state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
+        fingerprint = state.get("dnsGuardFingerprint")
+        if fingerprint is None:
+            revert_warp_dns(state["interfaceName"], state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
+        else:
+            revert_warp_dns(state["interfaceName"], state.get("dnsBackend"), state.get("linkIndex"),
+                            state["uuid"], fingerprint)
         state["dnsApplied"] = False
+        state.pop("dnsGuardFingerprint", None)
         write_state(state)
     remove_awg_socket(state["interfaceName"])
     restore_managed_vpns(state, preserve_on_conflict=preserve_on_conflict)
@@ -323,7 +329,15 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
                 raise HelperError("The tunnel link identity changed")
             state["dnsApplied"] = True
             write_state(state)
-            apply_warp_dns(interface_name, state["dnsServers"], state["dnsBackend"], state["linkIndex"], state["uuid"])
+            fingerprint = apply_warp_dns(interface_name, state["dnsServers"], state["dnsBackend"],
+                                         state["linkIndex"], state["uuid"])
+            if state["dnsBackend"] == "nftables":
+                if not isinstance(fingerprint, str) or re.fullmatch(r"[0-9a-f]{64}", fingerprint) is None:
+                    raise DnsRedirectError("The WARP DNS redirect fingerprint could not be verified")
+                # Same durable ownership proof as external route leases: retain it
+                # before any further startup work, and refuse later foreign edits.
+                state["dnsGuardFingerprint"] = fingerprint
+                write_state(state)
         # Neither a bridge before policy creation nor an idle full tunnel can be assumed
         # to send user traffic. Temporarily trigger the exact configured peer handshake.
         handshake_peer = startup_handshake_peer(request["profile"])

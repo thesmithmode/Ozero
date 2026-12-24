@@ -530,7 +530,7 @@ private fun SubscriptionEditorFields(
     OutlinedTextField(
         value = editor.url,
         onValueChange = { editor.url = it.take(4096) },
-        enabled = enabled,
+        enabled = enabled && source?.local != true,
         label = { Text("URL подписки") },
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
@@ -549,14 +549,17 @@ private fun SubscriptionEditorFields(
                 editor.editingSource = null
             }
         },
-        enabled = enabled && sourceUnchanged && editor.name.isNotBlank() && editor.url.isNotBlank(),
+        enabled = enabled &&
+            sourceUnchanged &&
+            editor.name.isNotBlank() &&
+            (source?.local == true || editor.url.isNotBlank()),
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
     ) { Text(if (source == null) "Добавить подписку" else "Сохранить подписку") }
     if (!sourceUnchanged) {
         ProfileMessageCard("Подписка изменилась или удалена. Отмените изменение и откройте источник заново.")
     }
-    if (subscriptions.isNotEmpty()) {
+    if (subscriptions.any { !it.local }) {
         OutlinedButton(
             onClick = actions.onRefreshAllSubscriptions,
             enabled = enabled,
@@ -590,7 +593,7 @@ private fun SubscriptionDetails(
         style = MaterialTheme.typography.bodyMedium,
     )
     Text(
-        subscriptionHost(group.url),
+        if (group.local) desktopString("desktop_singbox_local_group") else subscriptionHost(group.url),
         style = MaterialTheme.typography.labelSmall,
         color = OzeroDesktopPalette.Text2,
     )
@@ -706,11 +709,13 @@ private fun SubscriptionControls(
             enabled = enabled && group.userOrder < subscriptions.size - 1,
             colors = desktopSurfaceTextButtonColors(),
         ) { Text("↓") }
-        TextButton(
-            onClick = { actions.onRefreshSubscription(group.id) },
-            enabled = enabled,
-            colors = desktopSurfaceTextButtonColors(),
-        ) { Text(if (busyGroupId == group.id) "Обновление…" else "Обновить") }
+        if (!group.local) {
+            TextButton(
+                onClick = { actions.onRefreshSubscription(group.id) },
+                enabled = enabled,
+                colors = desktopSurfaceTextButtonColors(),
+            ) { Text(if (busyGroupId == group.id) "Обновление…" else "Обновить") }
+        }
         TextButton(
             onClick = {
                 if (group.profiles.any { it.id in state.probe.pending }) {
@@ -743,16 +748,18 @@ private fun SubscriptionControls(
             colors = desktopSurfaceTextButtonColors(),
         ) { Text("Удалить") }
     }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text("Обновлять автоматически", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Switch(
-            checked = group.autoUpdate,
-            onCheckedChange = { actions.onToggleAutoUpdate(group.id, it) },
-            enabled = enabled,
-        )
+    if (!group.local) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("Обновлять автоматически", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Switch(
+                checked = group.autoUpdate,
+                onCheckedChange = { actions.onToggleAutoUpdate(group.id, it) },
+                enabled = enabled,
+            )
+        }
     }
 }
 

@@ -75,4 +75,56 @@ class DesktopProcessCommandTest {
         }
         assertTrue(process?.isAlive == false, "test child was not stopped")
     }
+
+    @Test
+    fun `self-bound auth child requires a stable creator thread without changing its command`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        assumeTrue(Files.isExecutable(Path.of("/usr/bin/setpriv")))
+
+        // Like the packaged C agent, this process sets PR_SET_PDEATHSIG itself.
+        // The outer command is deliberately not a recognized setpriv wrapper.
+        val command = listOf(
+            "/bin/sh",
+            "-c",
+            "exec /usr/bin/setpriv --pdeathsig=TERM -- /bin/sh -c 'echo READY; exec /bin/sleep 30'",
+        )
+        for (stableCreator in listOf(false, true)) {
+            val processRef = AtomicReference<Process?>()
+            val failureRef = AtomicReference<Throwable?>()
+            val caller = Thread {
+                try {
+                    val builder = ProcessBuilder(command)
+                    val process = if (stableCreator) startSelfParentBoundLinuxProcess(builder) else builder.start()
+                    processRef.set(process)
+                    // Confirm the child set its death signal before the caller thread exits.
+                    check(process.inputStream.bufferedReader().readLine() == "READY")
+                } catch (failure: Throwable) {
+                    failureRef.set(failure)
+                }
+            }.apply { isDaemon = true }
+            caller.start()
+            try {
+                caller.join(TimeUnit.SECONDS.toMillis(5))
+                assertFalse(caller.isAlive, "test child did not report readiness")
+                assertEquals(null, failureRef.get())
+                val child = requireNotNull(processRef.get())
+                if (stableCreator) {
+                    assertFalse(child.waitFor(1_200, TimeUnit.MILLISECONDS), "self-bound agent died with its caller")
+                } else {
+                    assertTrue(child.waitFor(5, TimeUnit.SECONDS), "control child did not receive its death signal")
+                    assertEquals(143, child.exitValue())
+                }
+            } finally {
+                val child = processRef.get()
+                child?.destroy()
+                if (child != null && !child.waitFor(500, TimeUnit.MILLISECONDS)) {
+                    child.destroyForcibly().waitFor(500, TimeUnit.MILLISECONDS)
+                }
+                if (caller.isAlive) {
+                    caller.interrupt()
+                    caller.join(TimeUnit.SECONDS.toMillis(5))
+                }
+            }
+        }
+    }
 }

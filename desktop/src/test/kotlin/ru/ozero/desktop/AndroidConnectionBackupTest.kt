@@ -1,0 +1,291 @@
+package ru.ozero.desktop
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import ru.ozero.corebackup.AppBackupData
+import ru.ozero.corebackup.AppBackupSerializer
+import ru.ozero.corebackup.BackupMasque
+import ru.ozero.corebackup.BackupSavedStrategy
+import ru.ozero.corebackup.BackupStrategy
+import ru.ozero.corebackup.BackupSettings
+import ru.ozero.corebackup.BackupSingbox
+import ru.ozero.corebackup.BackupUrnetwork
+import ru.ozero.corebackup.BackupWarpSlot
+import ru.ozero.desktop.settings.BackupCategory
+import ru.ozero.desktop.settings.DesktopBackupArchive
+import ru.ozero.desktop.settings.DesktopBackupData
+import ru.ozero.desktop.settings.DesktopSubscriptionStore
+import ru.ozero.desktop.settings.DesktopUserPreferences
+import ru.ozero.enginebyedpi.ByeDpiUiArgsBuilder
+import ru.ozero.enginescore.settings.ByeDpiUiSettings
+import ru.ozero.singboxfmt.PortableProfileJson
+import ru.ozero.singboxfmt.VLESSBean
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Base64
+import java.util.UUID
+import javax.swing.SwingUtilities
+
+private val androidBackupSettings = BackupSettings(
+    splitMode = null,
+    ipv6Enabled = true,
+    autoStart = true,
+    manualEngine = "WARP",
+    bydpiWinningArgs = null,
+    urnetworkEnabled = true,
+    urnetworkJwt = "synthetic-device-credential",
+    customDnsServers = null,
+    hostsMode = "BLACKLIST",
+    hostsList = "fixture.example",
+    uiLocaleTag = "fr",
+    appMode = null,
+    fptnToken = "fptn:" + Base64.getEncoder().encodeToString(
+        """
+        {"version":1,"username":"fixture","password":"synthetic-password","servers":[
+          {"name":"Fixture","host":"fptn.example","port":443}
+        ]}
+        """.trimIndent().toByteArray(),
+    ),
+    operaRegion = "AS",
+    operaSelection = "first",
+    operaServerAddress = "node.example,192.0.2.7:443",
+    bydpiUseUiMode = true,
+    bydpiUiSettingsJson = ByeDpiUiSettings.DEFAULT.toJson(),
+    gfVpnOptions = "synthetic-android-sdk-options",
+)
+
+private fun androidRow(id: Int): JSONObject =
+    JSONObject().put("id", id).put("name", "Profile $id").put(
+        "profile",
+        PortableProfileJson.encode(
+            VLESSBean().apply {
+                serverAddress = "node-$id.example"
+                serverPort = 443
+                uuid = UUID(0, id.toLong()).toString()
+                encryption = "none"
+                security = "tls"
+                allowInsecure = true // Consent belongs to the original device, not its backup.
+            },
+        ),
+    )
+
+private fun androidGroup(name: String, url: String, ids: IntRange, connected: Boolean): JSONObject =
+    JSONObject().put("name", name).put("url", url).put("builtIn", false).put("autoUpdate", true)
+        .put("delay", 60).put("whenConnected", connected).put("profiles", JSONArray(ids.map(::androidRow)))
+
+private fun portableAndroidBackup(selection: Long = 60, chain: List<Long> = listOf(59, 61)): ByteArray =
+    AppBackupSerializer.serializeEncrypted(
+        AppBackupData(
+            exportedAt = "2026-12-24T00:00:00Z",
+            settings = androidBackupSettings,
+            urnetwork = BackupUrnetwork(deviceSeed = "synthetic-device-seed"),
+            warpSlots = listOf(
+                BackupWarpSlot(
+                    id = "27cfc399-6190-4d17-8a74-89044d633386",
+                    name = "Android WARP",
+                    isActive = true,
+                    privateKey = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+                    publicKey = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+                    peerPublicKey = "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=",
+                    peerEndpoint = "198.51.100.11:2408",
+                    interfaceAddressV4 = "10.64.0.2/32",
+                    interfaceAddressV6 = "fd00::2/128",
+                    accountLicense = "",
+                    mtu = 1280,
+                    dnsServers = listOf("1.1.1.1"),
+                    keepaliveSeconds = 25,
+                    awgJc = 5,
+                    awgJmin = 100,
+                    awgJmax = 200,
+                    awgS1 = 0,
+                    awgS2 = 0,
+                    awgH1 = 1,
+                    awgH2 = 2,
+                    awgH3 = 3,
+                    awgH4 = 4,
+                ),
+            ),
+            splitRules = emptyList(),
+            strategy = BackupStrategy(
+                savedStrategies = listOf(
+                    BackupSavedStrategy("fixture-1", "-Kt -s1 -An", "Saved fixture", true),
+                    BackupSavedStrategy("fixture-2", "--ip 0.0.0.0 -p 1234", "Unsupported", false),
+                ),
+            ),
+            masque = BackupMasque(
+                profileJson = """
+                    {"private_key":"fixture","endpoint_pub_key":"fixture","endpoint_v4":"192.0.2.3",
+                     "ipv4":"10.0.0.1","ipv6":"fd00::1","id":"fixture","access_token":"fixture"}
+                """.trimIndent(),
+                transport = "H2",
+                autoEnabled = true,
+            ),
+            singbox = BackupSingbox(
+                JSONObject().put(
+                    "groups",
+                    JSONArray(
+                        listOf(
+                            androidGroup("Remote", "https://subscription.example/profile", 1..60, true),
+                            androidGroup("Local", "", 61..62, false),
+                        ),
+                    ),
+                ).put("chain", JSONArray(chain)).put("selected", selection).toString(),
+            ),
+        ),
+    )
+
+internal class AndroidConnectionBackupTest {
+    @TempDir
+    lateinit var directory: Path
+
+    @Test
+    fun `genuine Android archive retains chosen profiles and chain within desktop cap`() {
+        val input = directory.resolve("android.ozb")
+        Files.write(input, portableAndroidBackup())
+        assertTrue(AndroidConnectionBackup.isAndroidArchive(input))
+        val original = DesktopUserPreferences(languageTag = "en", autoConnect = false)
+        val transfer = AndroidConnectionBackup.read(
+            input, DesktopBackupData(original, emptyList()), BackupCategory.standard,
+        )
+        val data = transfer.data
+        assertEquals(BackupCategory.standard, data.categories)
+        assertEquals(1, transfer.byeDpiSkipped)
+        val expectedByeDpiArgs = ByeDpiUiArgsBuilder.buildArgsOnly(ByeDpiUiSettings.DEFAULT).joinToString(" ")
+        assertEquals(expectedByeDpiArgs, data.byeDpiSettings.args)
+        assertEquals(listOf("fixture.example"), data.byeDpiSettings.hosts)
+        assertTrue(data.byeDpiSettings.savedStrategies.single().pinned)
+        assertEquals(10, transfer.omittedProfiles)
+        assertTrue(transfer.pausedConnectedOnlyRefresh)
+        val (remote, local) = data.subscriptionGroups
+        assertEquals(60, remote.serverCount)
+        assertEquals(50, remote.profiles.size)
+        assertFalse(remote.autoUpdate)
+        assertTrue(local.local)
+        assertFalse(local.autoUpdate)
+        assertEquals(2, local.profiles.size)
+        val selected = remote.profiles.single { it.name == "Profile 60" }
+        assertEquals("sb-${selected.id}", data.preferences.selectedServerId)
+        assertEquals(selected.profileJson, data.singboxProfileJson)
+        assertEquals(
+            listOf(remote.profiles.single { it.name == "Profile 59" }.id, local.profiles.first().id),
+            data.preferences.singboxChainProfileIds,
+        )
+        val outbound = JSONObject(selected.profileJson).getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("node-60.example", outbound.getString("server"))
+        assertFalse(outbound.getJSONObject("tls").optBoolean("insecure", false))
+        assertEquals("en", data.preferences.languageTag)
+        assertFalse(data.preferences.autoConnect)
+        assertFalse(data.preferences.urNetworkTermsAccepted)
+        assertEquals(androidBackupSettings.operaServerAddress, data.preferences.operaServerAddress)
+        assertEquals("FIRST", data.preferences.operaSelection)
+        assertEquals(androidBackupSettings.fptnToken, data.fptnToken)
+        assertEquals("Android WARP", data.warpProfiles.single().name)
+        assertEquals("H2", data.masqueTransport)
+        assertNull(data.gfVpnSettings)
+
+        // Subsequent desktop backup and restore can preserve imported local groups and exact IDs.
+        val store = DesktopSubscriptionStore(directory.resolve("subscription.json"))
+        store.save(data.subscriptionGroups)
+        assertEquals(data.subscriptionGroups, store.load())
+        val desktopArchive = DesktopBackupArchive.encrypt(data, "fixture-password".toCharArray())
+        val restored = DesktopBackupArchive.decrypt(desktopArchive, "fixture-password".toCharArray())
+        assertEquals(data.subscriptionGroups, restored.subscriptionGroups)
+        assertEquals(data.preferences.selectedServerId, restored.preferences.selectedServerId)
+    }
+
+    @Test
+    fun `automatic selection remains automatic and invalid references reject the entire transfer`() {
+        val existing = DesktopBackupData(DesktopUserPreferences(), emptyList())
+        val automatic = AndroidConnectionBackup.decode(portableAndroidBackup(-1), existing, setOf(BackupCategory.CORE))
+        assertTrue(automatic.data.preferences.singboxAutoSelect)
+        assertNull(automatic.data.singboxProfileJson)
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidConnectionBackup.decode(portableAndroidBackup(999), existing, setOf(BackupCategory.CORE))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidConnectionBackup.decode(portableAndroidBackup(60, listOf(999)), existing, setOf(BackupCategory.CORE))
+        }
+    }
+
+    @Test
+    fun `bad envelope and unselected connection categories never import credentials`() {
+        val existing = DesktopBackupData(DesktopUserPreferences(), emptyList())
+        val bytes = portableAndroidBackup()
+        val changed = bytes.copyOf().apply { this[lastIndex] = (this[lastIndex].toInt() xor 1).toByte() }
+        assertThrows(Exception::class.java) {
+            AndroidConnectionBackup.decode(changed, existing, BackupCategory.standard)
+        }
+        val unknown = bytes.copyOf().apply { this[4] = 2 }
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidConnectionBackup.decode(unknown, existing, BackupCategory.standard)
+        }
+        val masque = AndroidConnectionBackup.decode(bytes, existing, setOf(BackupCategory.MASQUE)).data
+        assertEquals(setOf(BackupCategory.MASQUE), masque.categories)
+        assertEquals("H2", masque.masqueTransport)
+        assertNull(masque.fptnToken)
+        assertNull(masque.preferences.operaServerAddress)
+        assertTrue(masque.subscriptionGroups.isEmpty())
+        assertThrows(NoPortableAndroidConnectionsException::class.java) {
+            AndroidConnectionBackup.decode(bytes, existing, setOf(BackupCategory.GFVPN))
+        }
+    }
+}
+
+internal class MainAndroidConnectionTransferTest : MainDesktopActionFixture() {
+    @Test
+    fun `ordinary import commits authentic Android file without asking for a desktop password`() {
+        val input = home.resolve("android.ozb")
+        Files.write(input, portableAndroidBackup())
+        with(desktop) {
+            ui = DesktopAppUiOverrides()
+            backupDialogLauncher = object : DesktopBackupDialogLauncher {
+                override fun chooseBackupFile(save: Boolean) = input.toFile().also { assertFalse(save) }
+                override fun requestPassword(confirm: Boolean): CharArray? =
+                    error("Android archive has no personal desktop password")
+            }
+            SwingUtilities.invokeAndWait { importDesktopBackup() }
+            awaitUi { !desktopBackupBusy && desktopBackupMessage != null }
+            assertFalse(desktopBackupRecoveryRequired)
+            assertTrue(desktopBackupMessage.orEmpty().contains("Android"), desktopBackupMessage)
+            assertEquals(2, subscriptionGroups.size)
+            val remote = subscriptionGroups.first()
+            val chosen = remote.profiles.single { it.name == "Profile 60" }
+            assertEquals("sb-${chosen.id}", userPreferences.selectedServerId)
+            assertEquals(subscriptionGroups, subscriptionStore.load())
+            assertEquals(androidBackupSettings.fptnToken, fptnTokenStore.load()?.rawToken)
+            assertEquals(byeDpiSettings, byeDpiSettingsStore.load())
+            assertEquals("Saved fixture", byeDpiSettings.savedStrategies.single().name)
+            assertEquals(chosen.profileJson, profile?.sourceJson)
+            assertFalse(userPreferences.autoConnect)
+            assertFalse(userPreferences.urNetworkTermsAccepted)
+            assertNull(policyRuntime.currentPolicySession)
+            val local = subscriptionGroups.last()
+            val snapshot = subscriptionStore.snapshot()
+            SwingUtilities.invokeAndWait { refreshSubscription(local.id, null) }
+            assertNull(refreshingSubscriptionId)
+            assertEquals(subscriptionGroups, subscriptionStore.load())
+            val damaged = portableAndroidBackup().apply { this[lastIndex] = (this[lastIndex].toInt() xor 1).toByte() }
+            Files.write(input, damaged)
+            SwingUtilities.invokeAndWait { importDesktopBackup() }
+            awaitUi { !desktopBackupBusy && desktopBackupMessage != null }
+            assertEquals(
+                ru.ozero.desktop.settings.DesktopStrings.get(
+                    "desktop_android_backup_invalid",
+                    ru.ozero.desktop.settings.DesktopStrings.resolveTag(
+                        userPreferences.languageTag,
+                    ),
+                ),
+                desktopBackupMessage,
+            )
+            org.junit.jupiter.api.Assertions.assertArrayEquals(snapshot, subscriptionStore.snapshot())
+            assertEquals(chosen.profileJson, profile?.sourceJson)
+        }
+    }
+}

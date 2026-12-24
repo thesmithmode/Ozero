@@ -93,7 +93,8 @@ internal fun dueDesktopSubscriptions(
 ): List<DesktopSubscriptionGroup> = groups.sortedBy(DesktopSubscriptionGroup::userOrder).filter { group ->
     val updateInterval = group.autoUpdateDelayMinutes.toLong()
         .coerceIn(MIN_UPDATE_DELAY_MINUTES, MAX_UPDATE_DELAY_MINUTES) * MILLIS_PER_MINUTE
-    group.autoUpdate &&
+    !group.local &&
+        group.autoUpdate &&
         hasElapsed(now, group.lastUpdated, updateInterval) &&
         hasElapsed(now, group.lastAttemptAt, FAILURE_RETRY_DELAY_MINUTES * MILLIS_PER_MINUTE)
 }

@@ -138,7 +138,9 @@ internal class MainIsolatedRegistrationTest : MainOrchestrationFixture() {
             awaitState { onAllNodesWithContentDescription("Подключить VPN").fetchSemanticsNodes().size == 1 }
             click(onNodeWithContentDescription("Подключить VPN"))
             awaitState { starts.get() == 2 }
-            assertEquals(listOf(false, true), consents.toList())
+            // Neither attempt observed an exact active foreign route. Reusing a
+            // saved registration must not automatically authorize VPN handover.
+            assertEquals(listOf(false, false), consents.toList())
             assertEquals(first, requests.get())
             assertEquals(1, store.load().size)
         }

@@ -385,10 +385,26 @@ def lab(host_net, host_mnt):
         run("/usr/bin/resolvectl", "dns", TUN, PROTECTED_V6)
         name = protected_query("ipv6")
         require("UDP " + PROTECTED_V6 + " " + name in protected_log.read_text(), "PROTECTED_IPV6_DNS_NOT_OBSERVED")
+        # A healthy protected answer can win before a redundant foreign
+        # TLS transaction is sent. Exercise the precise physical scope
+        # independently, without granting an exception or disabling protection.
+        run("/usr/bin/resolvectl", "dns", UPLINK, PHYSICAL_LINK + ":853")
         run("/usr/bin/resolvectl", "dnsovertls", UPLINK, "yes")
+        run("/usr/bin/resolvectl", "reset-server-features")
+        dot_mode = text("/usr/bin/resolvectl", "dnsovertls", UPLINK).strip()
+        require(dot_mode.endswith(": yes"), "FOREIGN_DOT_MODE_NOT_CONFIRMED")
         protected_query("dot-foreign")
-        wait_for(lambda: guard_drops()["foreign-dot"] > before_drops["foreign-dot"],
-                 "FOREIGN_DOT_DENIAL_NOT_EXERCISED")
+        dot_baseline = guard_drops()["foreign-dot"]
+        forced = subprocess.Popen(["/usr/bin/resolvectl", "--interface=" + UPLINK,
+                                   "--type=A", "query", "dot-required-" + suffix + ".ozero.test"],
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL, env=SAFE_ENV)
+        try:
+            wait_for(lambda: guard_drops()["foreign-dot"] > dot_baseline,
+                     "FOREIGN_DOT_DENIAL_NOT_EXERCISED")
+        finally:
+            retire(forced)
+        protected_query("dot-still-protected")
         time.sleep(.3)
         require(guard_drops()["foreign-resolver"] > before_drops["foreign-resolver"]
                 and physical_log.read_text() == before_physical,
@@ -408,6 +424,7 @@ def lab(host_net, host_mnt):
         run("/usr/sbin/nft", "delete", "table", "inet", TABLE)
         guard_active = False
         require(not text("/usr/sbin/nft", "list", "tables").strip(), "GUARD_NOT_RETIRED")
+        run("/usr/bin/resolvectl", "dns", UPLINK, PHYSICAL_LINK)
         run("/usr/bin/resolvectl", "dnsovertls", UPLINK, "no")
         after = "after-" + suffix + ".ozero.test"
         stub_query(after)

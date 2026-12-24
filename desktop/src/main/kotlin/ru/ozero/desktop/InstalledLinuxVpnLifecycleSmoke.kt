@@ -12,6 +12,7 @@ import ru.ozero.desktop.InstalledLinuxVpnLifecycleSmoke.CommandResult
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.DesktopLogStore
+import ru.ozero.desktop.settings.startSelfParentBoundLinuxProcess
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.linux.currentLinuxUid
@@ -278,7 +279,26 @@ internal object InstalledLinuxVpnLifecycleSmoke {
                 override fun awaitRequests() = upstream.awaitRequests()
                 override fun stopAndClose() = connection.stopAndClose()
                 override fun closeResources() {
-                    withSmokeCleanup(upstream::close, brokerClient::close, brokerScope::close) {
+                    withSmokeCleanup(
+                        upstream::close,
+                        {
+                            reportStage("helper-broker-close-started")
+                            try {
+                                brokerClient.close()
+                            } finally {
+                                helperProcess.get()?.let { process ->
+                                    val status = if (process.isAlive) {
+                                        "helper-process-still-running"
+                                    } else {
+                                        "helper-process-exit-status-${process.exitValue()}"
+                                    }
+                                    reportStage(status)
+                                }
+                            }
+                            reportStage("helper-broker-close-completed")
+                        },
+                        brokerScope::close,
+                    ) {
                         directProbe.close()
                     }
                 }
@@ -361,9 +381,17 @@ internal object InstalledLinuxVpnLifecycleSmoke {
             defaultRequestTimeoutMillis = 30_000,
             shutdownTimeoutMillis = 30_000,
             processLauncher = { command ->
-                ProcessBuilder(
+                val builder = ProcessBuilder(
                     brokerCommand(command, pkexecAuthorized, uid, requireRealPolkitAgent),
-                ).start().also(helperProcess::set)
+                )
+                // Authentic package lane must exercise the same stable native
+                // parent as production, not the retiring connection worker.
+                val process = if (requireRealPolkitAgent) {
+                    startSelfParentBoundLinuxProcess(builder)
+                } else {
+                    builder.start()
+                }
+                process.also(helperProcess::set)
             },
             diagnosticLogger = helperDiagnostics::record,
         )

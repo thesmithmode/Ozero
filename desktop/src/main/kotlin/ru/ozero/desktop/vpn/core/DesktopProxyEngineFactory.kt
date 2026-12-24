@@ -30,7 +30,15 @@ object DesktopProxyEngineFactory {
         deleteTree = ::deleteTree,
         createAdapter = ::createAdapter,
         registerMasque = { binary, registrationDirectory, acceptedTerms ->
-            DesktopMasqueAdapter(binary, registrationDirectory).register(acceptedTerms)
+            val adapter = DesktopMasqueAdapter(binary, registrationDirectory)
+            try {
+                adapter.register(acceptedTerms)
+            } catch (failure: Throwable) {
+                if (adapter.hasPendingRegistrationCleanup) {
+                    throw MasqueRegistrationCleanupPending(failure, adapter::close)
+                }
+                throw failure
+            }
         },
         listOperaServers = { binary, catalogDirectory, region ->
             OperaDesktopServerCatalog(binary.toFile(), catalogDirectory.toFile()).list(region)
@@ -50,6 +58,8 @@ object DesktopProxyEngineFactory {
         implementation.listOperaServers(region)
 
     fun registerMasque(acceptedTerms: Boolean): MasqueProfile = implementation.registerMasque(acceptedTerms)
+
+    internal fun stopMasqueRegistrationAndClose(): Boolean = implementation.stopMasqueRegistrationAndClose()
 
     fun create(engineId: String): DesktopProxyEngine = implementation.create(engineId)
 
@@ -93,6 +103,8 @@ internal class DesktopProxyEngineFactoryImplementation(
     private val listOperaServers: suspend (Path, Path, OperaDesktopRegion) -> List<OperaDesktopServer>,
     private val maxRuntimeBytes: Long = MAX_RUNTIME_BYTES,
 ) {
+    private val registrationOwner = DesktopMasqueRegistrationOwner(deleteTree)
+
     fun supportedEngineIds(): Set<String> = setOf(
         DesktopProxyEngineFactory.MASQUE_ID,
         DesktopProxyEngineFactory.OPERA_ID,
@@ -118,16 +130,16 @@ internal class DesktopProxyEngineFactoryImplementation(
     fun registerMasque(acceptedTerms: Boolean): MasqueProfile {
         require(acceptedTerms) { "Cloudflare terms must be accepted explicitly" }
         val target = target(DesktopProxyEngineFactory.MASQUE_ID)
-        val workspace = createWorkspace()
-        try {
+        return registrationOwner.register(createWorkspace) { workspace ->
             val binary = workspace.resolve(target.fileName)
             copyResource(target.resource, binary)
             setPermissions(binary, PRIVATE_EXECUTABLE_PERMISSIONS)
-            return registerMasque(binary, workspace.resolve("masque-registration"), acceptedTerms)
-        } finally {
-            deleteTree(workspace)
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            registerMasque(binary, workspace.resolve("masque-registration"), acceptedTerms)
         }
     }
+
+    fun stopMasqueRegistrationAndClose(): Boolean = registrationOwner.stopAndClose()
 
     fun create(engineId: String): DesktopProxyEngine {
         require(engineId in supportedEngineIds()) { "Unsupported desktop proxy engine" }

@@ -226,6 +226,53 @@ class NftDnsRedirectLifecycleTest(unittest.TestCase):
             restore.assert_called_once()
             remove.assert_called_once_with(self.owner)
 
+    def test_warp_dns_foreign_edit_retains_exact_journal_until_cleanup_can_retry(self):
+        marker = "ozero_" + self.owner.replace("-", "")
+        original = json.loads(self.table(marker).stdout)["nftables"]
+        original.append({"rule": {"family": "inet", "table": "ozero_dns", "handle": 21,
+                                  "expr": [{"accept": None}]}})
+        changed = original + [{"rule": {"family": "inet", "table": "ozero_dns", "handle": 55,
+                                        "expr": [{"drop": None}]}}]
+
+        def snapshot(entries):
+            return completed(stdout=json.dumps({"nftables": entries}).encode())
+
+        with mock.patch.object(helper.os.path, "lexists", return_value=True), \
+                mock.patch.object(helper, "run_nft", return_value=snapshot(original)):
+            fingerprint = []
+            self.assertEqual(17, helper.nft_dns_redirect_handle(self.owner, fingerprint))
+        state = {
+            "uuid": self.owner, "phase": "active", "linkIndex": 42,
+            "interfaceName": "ozero0", "dnsBackend": "nftables",
+            "dnsApplied": True, "dnsGuardFingerprint": fingerprint[0], "applied": [],
+        }
+        with mock.patch.object(helper.os.path, "lexists", return_value=True), \
+                mock.patch.object(helper, "tunnel_link_matches", return_value=False), \
+                mock.patch.object(helper, "run_nft", return_value=snapshot(changed)) as nft, \
+                mock.patch.object(helper, "write_state"), \
+                mock.patch.object(helper, "terminate_owned_process"), \
+                mock.patch.object(helper, "remove_awg_socket") as socket_remove, \
+                mock.patch.object(helper, "restore_managed_vpns") as restore, \
+                mock.patch.object(helper, "remove_state") as remove:
+            with self.assertRaisesRegex(helper.DnsRedirectError, "owned DNS redirect changed"):
+                helper.cleanup_warp_state(state)
+            self.assertTrue(state["dnsApplied"])
+            self.assertEqual(fingerprint[0], state["dnsGuardFingerprint"])
+            self.assertEqual("stopping", state["phase"])
+            self.assertEqual(1, nft.call_count)
+            socket_remove.assert_not_called()
+            restore.assert_not_called()
+            remove.assert_not_called()
+            nft.reset_mock()
+            nft.side_effect = [snapshot(original), completed()]
+            helper.cleanup_warp_state(state)
+            self.assertEqual(["delete", "table", "inet", "handle", "17"], nft.call_args.args[0])
+            self.assertFalse(state["dnsApplied"])
+            self.assertNotIn("dnsGuardFingerprint", state)
+            socket_remove.assert_called_once()
+            restore.assert_called_once()
+            remove.assert_called_once_with(self.owner)
+
     def test_persisted_dns_snapshot_distinguishes_missing_table_from_removed_owner_marker(self):
         marker = "ozero_" + self.owner.replace("-", "")
         with mock.patch.object(helper.os.path, "lexists", return_value=True), \

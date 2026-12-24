@@ -2,6 +2,8 @@ package ru.ozero.corebackup
 
 import org.json.JSONArray
 import org.json.JSONObject
+import ru.ozero.enginewarp.AwgParams
+import ru.ozero.enginewarp.WarpConfig
 
 internal object BackupWarpSerializer {
 
@@ -91,3 +93,39 @@ internal object BackupWarpSerializer {
         )
     }
 }
+
+internal fun BackupWarpSlot.toConnectionWarpConfig(): WarpConfig = WarpConfig(
+    privateKey = privateKey,
+    publicKey = publicKey,
+    peerPublicKey = peerPublicKey,
+    peerEndpoint = peerEndpoint,
+    interfaceAddressV4 = interfaceAddressV4,
+    interfaceAddressV6 = interfaceAddressV6,
+    accountLicense = accountLicense,
+    mtu = mtu,
+    dnsServers = dnsServers,
+    keepaliveSeconds = keepaliveSeconds,
+    awgParams = AwgParams(
+        junkPacketCount = awgJc,
+        junkPacketMinSize = awgJmin,
+        junkPacketMaxSize = awgJmax,
+        initPacketJunkSize = awgS1,
+        responsePacketJunkSize = awgS2,
+        initPacketMagicHeader = awgH1,
+        responsePacketMagicHeader = awgH2,
+        cookieReplyMagicHeader = awgH3,
+        transportMagicHeader = awgH4,
+        underloadPacketJunkSize = awgS3 ?: AwgParams.DEFAULT_S3,
+        payloadPacketJunkSize = awgS4 ?: AwgParams.DEFAULT_S4,
+        payloadPacketSizeCount1 = awgI1 ?: AwgParams.DEFAULT_I1,
+        payloadPacketSizeCount2 = awgI2 ?: AwgParams.DEFAULT_I2,
+        specialJunk3 = awgI3 ?: AwgParams.DEFAULT_I3,
+        specialJunk4 = awgI4 ?: AwgParams.DEFAULT_I4,
+        payloadPacketSizeCount3 = awgI5 ?: AwgParams.DEFAULT_I5,
+        payloadHexI1 = awgI1Hex,
+        payloadHexI2 = awgI2Hex,
+        payloadHexI3 = awgI3Hex,
+        payloadHexI4 = awgI4Hex,
+        payloadHexI5 = awgI5Hex,
+    ),
+)

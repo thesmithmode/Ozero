@@ -6,6 +6,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
+import java.nio.file.Path
 import java.util.Arrays
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +24,7 @@ import ru.ozero.desktop.settings.DesktopBackupArchive
 import ru.ozero.desktop.settings.DesktopBackupRollbackException
 import ru.ozero.desktop.settings.BackupCategory
 import ru.ozero.desktop.settings.DesktopBackupData
+import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileSlot
 import ru.ozero.desktop.settings.editDesktopWarpProfile
@@ -428,30 +430,98 @@ private fun DesktopAppState.canStartBackupImport(): Boolean {
 internal fun DesktopAppState.importDesktopBackupCategories(requested: Set<BackupCategory>) {
     if (requested.isEmpty() || !canStartBackupImport()) return
     val source = backupDialogLauncher.chooseBackupFile(save = false) ?: return
-    val password = backupDialogLauncher.requestPassword(confirm = false) ?: return
+    val androidArchive = AndroidConnectionBackup.isAndroidArchive(source.toPath())
+    val password = if (androidArchive) CharArray(0) else backupDialogLauncher.requestPassword(confirm = false) ?: return
     // The modal dialog can dispatch a new connection or refresh before it closes.
     if (!canStartBackupImport()) {
         password.fill('\u0000')
+        return
+    }
+    val onboardingImport = onboarding
+    launchDesktopBackup(password, restoring = true) {
+        val result = try {
+            runCatching { prepareBackupImport(source.toPath(), androidArchive, password, requested, onboardingImport) }
+        } finally {
+            password.fill('\u0000')
+        }
+        withContext(NonCancellable + Dispatchers.Main) { publishBackupImport(result, requested) }
+    }
+}
+
+private class InvalidAndroidConnectionArchive(cause: Exception) : Exception(cause)
+
+private class ImportedDesktopBackup(
+    val restored: PreparedDesktopRestore,
+    val transfer: AndroidConnectionTransfer?,
+)
+
+private fun DesktopAppState.prepareBackupImport(
+    source: Path,
+    androidArchive: Boolean,
+    password: CharArray,
+    requested: Set<BackupCategory>,
+    onboardingImport: Boolean,
+): ImportedDesktopBackup {
+    val transfer = if (androidArchive) {
+        val existing = if (BackupCategory.CORE in requested) {
+            readCoreBackupSources()
+        } else {
+            DesktopBackupData(userPreferences, emptyList())
+        }
+        val connectionSettings = if (BackupCategory.BYEDPI in requested) {
+            existing.copy(byeDpiSettings = readBackupSource("ByeDPI", byeDpiSettingsStore::load))
+        } else {
+            existing
+        }
+        try {
+            AndroidConnectionBackup.read(source, connectionSettings, requested)
+        } catch (failure: NoPortableAndroidConnectionsException) {
+            throw failure
+        } catch (failure: Exception) {
+            throw InvalidAndroidConnectionArchive(failure)
+        }
     } else {
-        val onboardingImport = onboarding
-        launchDesktopBackup(password, restoring = true) {
-            val result = try {
-                runCatching {
-                    val archive = DesktopBackupArchive.read(source.toPath(), password)
-                    restoreDesktopBackup(archive, requested, onboardingImport)
-                }
-            } finally {
-                password.fill('\u0000')
-            }
-            withContext(NonCancellable + Dispatchers.Main) {
-                result.onSuccess { restored ->
-                    applyDesktopRestore(restored)
-                    desktopBackupMessage = restored.message(requested)
-                }.onFailure { failure ->
-                    if (failure is DesktopBackupRollbackException) desktopBackupRecoveryRequired = true
-                    desktopBackupMessage = desktopRestoreError(failure)
-                }
-            }
+        null
+    }
+    val archive = transfer?.data ?: DesktopBackupArchive.read(source, password)
+    return ImportedDesktopBackup(restoreDesktopBackup(archive, requested, onboardingImport), transfer)
+}
+
+private fun DesktopAppState.publishBackupImport(result: Result<ImportedDesktopBackup>, requested: Set<BackupCategory>) {
+    result.onSuccess { imported ->
+        applyDesktopRestore(imported.restored)
+        desktopBackupMessage = imported.transfer?.let { androidConnectionTransferMessage(it) }
+            ?: imported.restored.message(requested)
+    }.onFailure { failure ->
+        if (failure is DesktopBackupRollbackException) desktopBackupRecoveryRequired = true
+        val language = DesktopStrings.resolveTag(userPreferences.languageTag)
+        desktopBackupMessage = when (failure) {
+            is InvalidAndroidConnectionArchive ->
+                DesktopStrings.get("desktop_android_backup_invalid", language)
+            is NoPortableAndroidConnectionsException ->
+                DesktopStrings.get("desktop_android_backup_no_connections", language)
+            is UnreadableBackupSource -> DesktopStrings.get("desktop_android_backup_current_unreadable", language)
+            else -> desktopRestoreError(failure)
         }
     }
+}
+
+private fun DesktopAppState.androidConnectionTransferMessage(transfer: AndroidConnectionTransfer): String {
+    val language = DesktopStrings.resolveTag(userPreferences.languageTag)
+    return buildList {
+        add(DesktopStrings.get("desktop_android_backup_restored", language))
+        if (transfer.pausedConnectedOnlyRefresh) {
+            add(DesktopStrings.get("desktop_android_backup_refresh_paused", language))
+        }
+        if (transfer.byeDpiSkipped > 0) {
+            add(DesktopStrings.get("desktop_android_backup_byedpi_skipped", language, transfer.byeDpiSkipped))
+        }
+        if (transfer.omittedProfiles > 0) {
+            add(
+                DesktopStrings.get(
+                    "desktop_android_backup_profiles_omitted", language, transfer.omittedProfiles,
+                ),
+            )
+        }
+    }.joinToString(" ")
 }

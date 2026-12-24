@@ -87,6 +87,29 @@ class HelperStateValidationTest(unittest.TestCase):
             with self.assertRaises(self.helper.HelperError):
                 self.helper.validate_warp_state(invalid, self.lease_id)
 
+    def test_warp_dns_snapshot_is_validated_and_legacy_state_still_round_trips(self):
+        plan = self.warp_plan()
+        fingerprint = "a" * 64
+        state = dict(self.warp_state(plan), dnsApplied=True, dnsBackend="nftables",
+                     dnsGuardFingerprint=fingerprint, linkIndex=42)
+        validated = self.helper.validate_warp_state(state, self.lease_id)
+        self.assertEqual(fingerprint, validated["dnsGuardFingerprint"])
+        self.assertEqual(validated, self.helper.validate_warp_state(validated, self.lease_id))
+        stopped = dict(validated, phase="stopping")
+        self.assertEqual(fingerprint, self.helper.validate_warp_state(stopped, self.lease_id)["dnsGuardFingerprint"])
+        legacy = dict(state)
+        legacy.pop("dnsGuardFingerprint")
+        self.assertNotIn("dnsGuardFingerprint", self.helper.validate_warp_state(legacy, self.lease_id))
+        for invalid in (
+            dict(state, dnsGuardFingerprint="z" * 64),
+            dict(state, dnsGuardFingerprint=None),
+            dict(state, dnsBackend="resolved"),
+            dict(state, dnsApplied=False),
+            dict(state, plan=dict(plan, egressOnly=True, tunnelRoutes=[])),
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(self.helper.HelperError):
+                self.helper.validate_warp_state(invalid, self.lease_id)
+
     def test_warp_egress_family_state_roundtrip_and_legacy_cleanup(self):
         plan = dict(self.warp_plan(), egressOnly=True, tunnelRoutes=[],
                     addresses=["10.64.0.2/32", "fd00::2/128"])

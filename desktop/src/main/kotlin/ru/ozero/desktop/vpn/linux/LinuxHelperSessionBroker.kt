@@ -21,6 +21,7 @@ import org.json.JSONObject
 import org.json.JSONTokener
 import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
 import ru.ozero.desktop.settings.DesktopLogStore
+import ru.ozero.desktop.settings.startSelfParentBoundLinuxProcess
 
 // Keep helper response reading independent of callbacks that may stop another lease.
 internal fun observeLinuxHelperExit(
@@ -1776,6 +1777,7 @@ internal class LinuxHelperBrokerLog(createStore: () -> DesktopLogStore = { Deskt
 internal object LinuxHelperSessionBroker {
     private const val PKEXEC = "/usr/bin/pkexec"
     private const val HELPER = "/usr/libexec/ozero/ozero-net-helper"
+    private const val AUTH_AGENT = "/usr/libexec/ozero/ozero-auth-agent"
 
     private val lock = Any()
     private val packageSmokePermit = Semaphore(1, true)
@@ -1789,7 +1791,7 @@ internal object LinuxHelperSessionBroker {
     fun isAvailable(): Boolean = runCatching {
         requireTrustedExecutable(Path.of(PKEXEC))
         requireTrustedExecutable(Path.of(HELPER))
-        requireTrustedExecutable(Path.of("/usr/libexec/ozero/ozero-auth-agent"))
+        requireTrustedExecutable(Path.of(AUTH_AGENT))
         true
     }.getOrDefault(false)
 
@@ -1895,7 +1897,10 @@ internal object LinuxHelperSessionBroker {
         startupTimeoutMillis: Long = 15_000,
         defaultRequestTimeoutMillis: Long = 120_000,
         shutdownTimeoutMillis: Long = 60_000,
-        processLauncher: (List<String>) -> Process = { command -> ProcessBuilder(command).start() },
+        processLauncher: (List<String>) -> Process = { command ->
+            val builder = ProcessBuilder(command)
+            if (command.singleOrNull() == AUTH_AGENT) startSelfParentBoundLinuxProcess(builder) else builder.start()
+        },
         diagnosticLogger: ((String, Throwable) -> Unit)? = null,
         engineLogLogger: ((DesktopLogStore.Level, String, String) -> Unit)? = null,
     ): LinuxHelperSessionBrokerClient {
@@ -1905,7 +1910,7 @@ internal object LinuxHelperSessionBroker {
             launchBroker = {
                 requireTrustedExecutable(pkexecPath)
                 requireTrustedExecutable(helperPath)
-                val agent = Path.of("/usr/libexec/ozero/ozero-auth-agent")
+                val agent = Path.of(AUTH_AGENT)
                 val installedAgent = pkexecPath == Path.of(PKEXEC) && helperPath == Path.of(HELPER)
                 if (installedAgent) {
                     try {

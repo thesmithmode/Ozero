@@ -52,6 +52,38 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
         apply_dns.assert_called_once_with("ozero123456789", ["1.1.1.1"], "resolved", 42, self.lease_id)
         self.assertTrue(listeners[0].closed)
 
+    def test_nft_warp_fingerprint_is_durably_recorded_before_handshake_and_cleanup(self):
+        request = warp_request()
+        fingerprint = "a" * 64
+        process = mock.Mock(pid=4242)
+        with self.prepared_start(request, process) as (writes, _), \
+                mock.patch.object(helper, "warp_dns_backend", return_value="nftables"), \
+                mock.patch.object(helper, "validate_route_network_state"), \
+                mock.patch.object(helper, "apply_warp_dns", return_value=fingerprint):
+            def check_handshake(*_arguments):
+                self.assertEqual("starting", writes[-1]["phase"])
+                self.assertTrue(writes[-1]["dnsApplied"])
+                self.assertEqual(fingerprint, writes[-1]["dnsGuardFingerprint"])
+                raise helper.HelperError("synthetic handshake failure")
+            with mock.patch.object(helper, "verify_warp_handshake", side_effect=check_handshake):
+                with self.assertRaisesRegex(helper.HelperError, "synthetic handshake failure"):
+                    helper.start_warp_lease(self.lease_id, 1000, 1000, request)
+            retained = helper.cleanup_warp_state.call_args.args[0]
+            self.assertEqual(fingerprint, retained["dnsGuardFingerprint"])
+            self.assertTrue(retained["dnsApplied"])
+
+    def test_nft_warp_never_declares_active_without_exact_snapshot(self):
+        request = warp_request()
+        for invalid in (None, "", "z" * 64):
+            with self.subTest(invalid=invalid), self.prepared_start(request, mock.Mock(pid=4242)) as (writes, _), \
+                    mock.patch.object(helper, "warp_dns_backend", return_value="nftables"), \
+                    mock.patch.object(helper, "validate_route_network_state"), \
+                    mock.patch.object(helper, "apply_warp_dns", return_value=invalid):
+                with self.assertRaisesRegex(helper.DnsRedirectError, "fingerprint could not be verified"):
+                    helper.start_warp_lease(self.lease_id, 1000, 1000, request)
+                self.assertNotIn("active", [state["phase"] for state in writes])
+                helper.cleanup_warp_state.assert_called_once()
+
     def test_manual_lan_dns_rolls_back_after_successful_resolvectl_and_reconnects_with_stub(self):
         request = warp_request()
         name = request["interfaceName"]

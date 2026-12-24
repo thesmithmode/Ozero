@@ -504,6 +504,15 @@ def validate_hev_state(value, lease_id):
 
 
 def validate_warp_state(value, lease_id):
+    if isinstance(value, dict) and "dnsGuardFingerprint" in value:
+        fingerprint = value["dnsGuardFingerprint"]
+        if not isinstance(fingerprint, str) or re.fullmatch(r"[0-9a-f]{64}", fingerprint) is None:
+            raise HelperError("The WARP DNS guard fingerprint is invalid")
+        state = validate_warp_state({key: item for key, item in value.items() if key != "dnsGuardFingerprint"}, lease_id)
+        if state.get("dnsBackend") != "nftables" or state["dnsApplied"] is not True or state["plan"]["egressOnly"]:
+            raise HelperError("The WARP DNS guard fingerprint requires its active nftables DNS lease")
+        state["dnsGuardFingerprint"] = fingerprint
+        return state
     if isinstance(value, dict) and "egressFamilies" in value:
         state = validate_warp_state({key: item for key, item in value.items() if key != "egressFamilies"}, lease_id)
         families = value["egressFamilies"]

@@ -18,6 +18,14 @@ internal fun startParentBoundProcess(builder: ProcessBuilder): Process {
     return LinuxParentBoundProcessLauncher.start(builder)
 }
 
+/** A native child (such as the Polkit agent) applies PR_SET_PDEATHSIG itself.
+ * Keep its creating thread alive for the JVM lifetime without modifying its command.
+ */
+internal fun startSelfParentBoundLinuxProcess(builder: ProcessBuilder): Process {
+    if (!System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) return builder.start()
+    return LinuxParentBoundProcessLauncher.start(builder)
+}
+
 private fun isLinuxParentBoundCommand(command: List<String>): Boolean =
     System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
         command.size >= 3 &&

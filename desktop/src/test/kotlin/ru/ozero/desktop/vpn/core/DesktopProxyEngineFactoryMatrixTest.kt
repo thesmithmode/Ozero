@@ -6,6 +6,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
 import java.util.Comparator
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -238,6 +241,85 @@ class DesktopProxyEngineFactoryMatrixTest {
         assertFalse(Files.exists(rig.workspace))
     }
 
+    @Test
+    fun `Masque failed native retirement blocks a second registration and preserves workspace`() = withLinuxX64 {
+        val rig = Rig(temp.resolve("registration-active-cleanup"))
+        rig.resources[expectedResource(DesktopProxyEngineFactory.MASQUE_ID)] = byteArrayOf(1)
+        val original = IllegalStateException("original registration failure")
+        var retireAttempts = 0
+        rig.registrationFailure = MasqueRegistrationCleanupPending(original) {
+            if (++retireAttempts == 1) throw IOException("child still active")
+        }
+        val factory = rig.factory()
+        assertSame(original, assertThrows(IllegalStateException::class.java) { factory.registerMasque(true) })
+        assertEquals(1, rig.registrationCalls)
+        assertTrue(Files.exists(rig.workspace))
+        assertTrue(rig.deletedWorkspaces.isEmpty())
+
+        rig.registrationFailure = null
+        assertThrows(IOException::class.java) { factory.registerMasque(true) }
+        assertEquals(1, rig.registrationCalls)
+        assertTrue(Files.exists(rig.workspace))
+        assertTrue(rig.deletedWorkspaces.isEmpty())
+
+        factory.registerMasque(true)
+        assertEquals(2, retireAttempts)
+        assertEquals(2, rig.registrationCalls)
+        assertEquals(listOf(rig.workspace, rig.workspace), rig.deletedWorkspaces)
+        assertFalse(Files.exists(rig.workspace))
+    }
+
+    @Test
+    fun `Masque registration shutdown interrupts exact active flight and waits for cleanup`() = withLinuxX64 {
+        val rig = Rig(temp.resolve("registration-shutdown"))
+        rig.resources[expectedResource(DesktopProxyEngineFactory.MASQUE_ID)] = byteArrayOf(1)
+        val entered = CountDownLatch(1)
+        val completed = CountDownLatch(1)
+        val failure = AtomicReference<Throwable?>()
+        rig.registrationAction = {
+            entered.countDown()
+            CountDownLatch(1).await(15, TimeUnit.SECONDS)
+            error("registration did not cancel")
+        }
+        val factory = rig.factory()
+        val worker = Thread {
+            try {
+                factory.registerMasque(true)
+            } catch (caught: Throwable) {
+                failure.set(caught)
+            } finally {
+                completed.countDown()
+            }
+        }.apply { isDaemon = true }
+        worker.start()
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        assertTrue(factory.stopMasqueRegistrationAndClose())
+        assertTrue(completed.await(5, TimeUnit.SECONDS))
+        assertTrue(failure.get() is InterruptedException)
+        assertEquals(1, rig.registrationCalls)
+        assertEquals(listOf(rig.workspace), rig.deletedWorkspaces)
+        assertFalse(Files.exists(rig.workspace))
+        assertThrows(IllegalStateException::class.java) { factory.registerMasque(true) }
+    }
+
+    @Test
+    fun `Masque workspace-only cleanup is retried without starting another registration`() = withLinuxX64 {
+        val rig = Rig(temp.resolve("registration-workspace-retry"))
+        rig.resources[expectedResource(DesktopProxyEngineFactory.MASQUE_ID)] = byteArrayOf(1)
+        val original = IllegalStateException("registration failed")
+        rig.registrationFailure = original
+        rig.deleteFailure = IOException("workspace busy")
+        val factory = rig.factory()
+        assertSame(original, assertThrows(IllegalStateException::class.java) { factory.registerMasque(true) })
+        assertTrue(original.suppressed.any { it.message == "workspace busy" })
+        assertThrows(IOException::class.java) { factory.registerMasque(true) }
+        assertEquals(1, rig.registrationCalls)
+        rig.deleteFailure = null
+        assertTrue(factory.stopMasqueRegistrationAndClose())
+        assertFalse(Files.exists(rig.workspace))
+        assertEquals(1, rig.registrationCalls)
+    }
+
     private fun expectedResource(engineId: String): String = when (engineId) {
         DesktopProxyEngineFactory.MASQUE_ID -> "/native/masque/linux-x86_64/usque"
         DesktopProxyEngineFactory.OPERA_ID -> "/native/opera/linux-x86_64/opera-proxy"
@@ -276,6 +358,8 @@ class DesktopProxyEngineFactoryMatrixTest {
         var deleteFailure: Throwable? = null
         var listingFailure: Throwable? = null
         var registrationFailure: Throwable? = null
+        var registrationCalls = 0
+        var registrationAction: (() -> Unit)? = null
         var operaRows = emptyList<ru.ozero.desktop.engines.opera.OperaDesktopServer>()
 
         fun factory(usePackagedAdapter: Boolean = false) = DesktopProxyEngineFactoryImplementation(
@@ -313,6 +397,8 @@ class DesktopProxyEngineFactoryMatrixTest {
             },
             registerMasque = { _, _, accepted ->
                 assertTrue(accepted)
+                registrationCalls++
+                registrationAction?.invoke()
                 registrationFailure?.let { throw it }
                 MasqueProfile.parse(
                     """

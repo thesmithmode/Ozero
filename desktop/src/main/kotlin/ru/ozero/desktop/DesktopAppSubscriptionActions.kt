@@ -238,6 +238,7 @@ private fun DesktopAppState.discardPreviewOf(removed: DesktopSubscriptionProfile
 internal val DesktopAppState.refreshSubscription: (String, Boolean?) -> Unit get() = refresh@{ id, allowInsecureTls ->
     if (!canEditSubscriptionCatalog()) return@refresh
     val existingGroup = subscriptionGroups.firstOrNull { it.id == id } ?: return@refresh
+    if (existingGroup.local) return@refresh
     if (allowInsecureTls == true && !existingGroup.allowInsecureTls) return@refresh
     val group = allowInsecureTls?.let { existingGroup.copy(allowInsecureTls = it) } ?: existingGroup
     refreshingSubscriptionId = id
@@ -295,7 +296,7 @@ internal val DesktopAppState.refreshSubscriptionBatch:
             busyId
         ->
         if (!canEditSubscriptionCatalog()) return@refreshBatch
-        val groupsToRefresh = requested.filter { it in subscriptionGroups }
+        val groupsToRefresh = requested.filter { !it.local && it in subscriptionGroups }
         if (groupsToRefresh.isEmpty()) return@refreshBatch
         refreshingSubscriptionId = busyId
         subscriptionError = null
@@ -415,8 +416,13 @@ internal val DesktopAppState.addSubscription: (String, String) -> Boolean get() 
 }
 
 internal val DesktopAppState.editSubscription: (String, String, String) -> Boolean get() = edit@{ id, name, url ->
-    if (!canSubmitSubscription(url)) return@edit false
+    if (!canEditSubscriptionCatalog()) return@edit false
     val group = subscriptionGroups.firstOrNull { it.id == id }
+    if (group?.local == true) {
+        if (url.isNotBlank()) return@edit false
+    } else if (!canSubmitSubscription(url)) {
+        return@edit false
+    }
     val updated = updateDesktopSubscriptionSource(subscriptionGroups, id, name, url)
     if (group == null || updated == null) {
         subscriptionError = "Источник больше не доступен."
@@ -525,7 +531,7 @@ internal val DesktopAppState.disableInsecureTls: (String) -> Unit get() = secure
 
 internal val DesktopAppState.toggleSubscriptionAutoUpdate: (String, Boolean) -> Unit get() = update@{ id, enabled ->
     if (!canEditSubscriptionCatalog()) return@update
-    if (subscriptionGroups.none { it.id == id && it.autoUpdate != enabled }) return@update
+    if (subscriptionGroups.none { it.id == id && !it.local && it.autoUpdate != enabled }) return@update
     val updatedGroups = subscriptionGroups.map { if (it.id == id) it.copy(autoUpdate = enabled) else it }
     runCatching { subscriptionStore.save(updatedGroups) }
         .onSuccess { subscriptionGroups = updatedGroups }

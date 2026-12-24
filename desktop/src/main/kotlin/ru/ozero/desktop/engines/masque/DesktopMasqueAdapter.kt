@@ -93,33 +93,51 @@ class DesktopMasqueAdapter internal constructor(
         val workspace = newWorkspace()
         val config = workspace.resolve(CONFIG_NAME)
         var child: Process? = null
-        try {
-            val output = launch(
-                listOf(binary.toAbsolutePath().toString(), "--config", config.toString(), "register", "--accept-tos"),
-                workspace,
-            )
-            child = output.process
-            if (!child.waitFor(REGISTRATION_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-                cleanup.stopProcess(child)
-                throw MasqueException("MASQUE registration timed out (${output.lastLine() ?: "no output"})")
-            }
-            if (child.exitValue() != 0) {
-                throw MasqueException(
-                    "MASQUE registration failed (exit ${child.exitValue()}: ${output.lastLine() ?: "no output"})",
+        val registration = runCatching {
+            try {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                val output = launch(
+                    listOf(
+                        binary.toAbsolutePath().toString(),
+                        "--config",
+                        config.toString(),
+                        "register",
+                        "--accept-tos",
+                    ),
+                    workspace,
                 )
+                val process = output.process
+                child = process
+                if (!process.waitFor(REGISTRATION_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                    throw MasqueException("MASQUE registration timed out (${output.lastLine() ?: "no output"})")
+                }
+                if (process.exitValue() != 0) {
+                    throw MasqueException(
+                        "MASQUE registration failed (exit ${process.exitValue()}: " +
+                            "${output.lastLine() ?: "no output"})",
+                    )
+                }
+                val json = Files.readString(config)
+                restrictExistingFile(config)
+                MasqueProfile.parse(json)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw MasqueException("MASQUE registration interrupted", e)
+            } catch (e: IOException) {
+                throw MasqueException("MASQUE registration could not access its private workspace", e)
             }
-            val json = Files.readString(config)
-            restrictExistingFile(config)
-            return MasqueProfile.parse(json)
-        } catch (e: InterruptedException) {
-            Thread.currentThread().interrupt()
-            throw MasqueException("MASQUE registration interrupted", e)
-        } catch (e: IOException) {
-            throw MasqueException("MASQUE registration could not access its private workspace", e)
-        } finally {
-            cleanup.clean(child, workspace)
         }
+        val retirement = runCatching { cleanup.clean(child, workspace) }
+        registration.exceptionOrNull()?.let { original ->
+            retirement.exceptionOrNull()?.takeIf { it !== original }?.let(original::addSuppressed)
+            throw original
+        }
+        retirement.getOrThrow()
+        return registration.getOrThrow()
     }
+
+    internal val hasPendingRegistrationCleanup: Boolean
+        @Synchronized get() = cleanup.pending
 
     /**
      * Starts usque and waits for both its readiness marker and a TLS request through SOCKS5.

@@ -101,7 +101,9 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
     fun `explicit connection verifies the WARP bridge and releases it after policy routes`() {
         egressOutcome = { _, consent ->
             events += "request:$consent"
-            check(consent)
+            // No confirmed competing route was observed by the fixture: a normal explicit
+            // connection is not permission to disconnect an arbitrary other VPN.
+            check(!consent)
             started()
         }
         withWarp {
@@ -111,7 +113,7 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
             settle()
             onNodeWithText(title).assertDoesNotExist()
             assertEquals("warp", runtime.currentPolicySession?.engineId)
-            assertEquals(listOf("request:true"), events.filter { it.startsWith("request:") })
+            assertEquals(listOf("request:false"), events.filter { it.startsWith("request:") })
             assertTrue(connection.snapshot().peerHandshakeConfirmed)
             awaitState {
                 onAllNodes(hasText("Отключить") and hasClickAction() and isEnabled()).fetchSemanticsNodes().size == 1
@@ -142,7 +144,7 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
             assertFalse(connection.snapshot().sessionPresent)
             assertNull(runtime.currentPolicySession)
         }
-        assertEquals(listOf("request:true", "cleanup"), events.toList())
+        assertEquals(listOf("request:false", "cleanup"), events.toList())
     }
 
     @Test

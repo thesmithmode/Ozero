@@ -133,6 +133,7 @@ internal fun DesktopBackupScreen(
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(desktopString("desktop_backup_restore_scope"))
+                    Text(desktopString("desktop_android_backup_import_note"))
                     if (BackupCategory.CORE in restore) {
                         Text(desktopString("desktop_backup_autostart"))
                     }

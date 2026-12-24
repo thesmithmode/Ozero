@@ -43,7 +43,10 @@ data class DesktopSubscriptionGroup(
     val expiryDate: Long = 0,
     val userOrder: Int = 0,
     val profiles: List<DesktopSubscriptionProfile> = emptyList(),
-)
+) {
+    /** Android local catalogues have no subscription URL and never fetch remotely. */
+    val local: Boolean get() = url.isEmpty()
+}
 
 /** Stores subscription URLs and generated proxy credentials in a private, atomic file. */
 class DesktopSubscriptionStore(
@@ -237,9 +240,10 @@ class DesktopSubscriptionStore(
     private fun validateGroup(group: DesktopSubscriptionGroup) {
         require(ID.matches(group.id)) { "Subscription ID is invalid" }
         require(group.name.isNotBlank() && group.name.length <= MAX_NAME_LENGTH) { "Subscription name is invalid" }
-        require(group.url.length <= MAX_URL_LENGTH && isSupportedSubscriptionUrl(group.url)) {
+        require(group.local || group.url.length <= MAX_URL_LENGTH && isSupportedSubscriptionUrl(group.url)) {
             "Subscription URL must be a valid HTTP or HTTPS URL"
         }
+        require(!group.local || !group.autoUpdate && !group.allowInsecureTls) { "Local catalogue cannot refresh" }
         require(group.autoUpdateDelayMinutes in MIN_UPDATE_MINUTES..MAX_UPDATE_MINUTES) {
             "Subscription update interval is invalid"
         }

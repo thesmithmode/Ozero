@@ -741,6 +741,25 @@ class SingboxSubscriptionSettingsScreenTest {
     }
 
     @Test
+    fun `imported Android local group permits rename and selection but has no network refresh controls`() =
+        runComposeUiTest {
+            val events = mutableListOf<String>()
+            val profile = DesktopSubscriptionProfile("local-node", "Local node", profileJson("local.example"))
+            val source = group("local", "Android local", 0, profiles = listOf(profile))
+                .copy(url = "", autoUpdate = false)
+            render(Model(snapshot = stopped, subscriptions = listOf(source)), events)
+            singboxText("Локальная группа").assertIsDisplayed()
+            singboxGroupText("local", "Изменить").assertIsEnabled().performClick()
+            onAllNodesWithText("Обновить").assertCountEquals(0)
+            onAllNodesWithText("Обновлять автоматически").assertCountEquals(0)
+            singboxNode(hasSetTextAction() and hasText("Android local")).performTextReplacement("Renamed local")
+            click("Сохранить подписку")
+            assertTrue("edit:local:Renamed local:" in events, events.toString())
+            click("Local node")
+            assertTrue(events.any { "local-node" in it }, events.toString())
+        }
+
+    @Test
     fun `subscription editing cannot overwrite a replaced or removed source`() = runComposeUiTest {
         val events = mutableListOf<String>()
         val source = group("one", "Personal", 0)

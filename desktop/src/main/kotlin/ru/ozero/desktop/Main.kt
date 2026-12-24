@@ -54,6 +54,7 @@ import ru.ozero.desktop.settings.DesktopRuleSetAutoUpdate
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
+import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
 
 fun main(args: Array<String>) {
@@ -335,6 +336,7 @@ internal fun runDesktopApplication(
                 DesktopShutdownSequence(
                     stopPolicy = { policyRuntime.stopAndClose() },
                     stopEngines = listOf(
+                        DesktopProxyEngineFactory::stopMasqueRegistrationAndClose,
                         uiOverrides.singboxServerProbe::stopAndClose,
                         uiOverrides.byeDpiStrategyScan::stopAndClose,
                         connection::stopAndClose,

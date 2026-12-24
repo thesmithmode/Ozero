@@ -1,0 +1,206 @@
+package ru.ozero.desktop
+
+import java.nio.ByteBuffer
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.util.UUID
+import org.json.JSONObject
+import ru.ozero.corebackup.AppBackupData
+import ru.ozero.corebackup.BackupCipher
+import ru.ozero.corebackup.BackupWarpSerializer
+import ru.ozero.corebackup.BackupWarpSlot
+import ru.ozero.corebackup.toConnectionWarpConfig
+import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
+import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
+import ru.ozero.desktop.engines.masque.MasqueProfile
+import ru.ozero.desktop.engines.masque.MasqueTransport
+import ru.ozero.desktop.engines.opera.OperaDesktopConfig
+import ru.ozero.desktop.engines.warp.DesktopWarpProfile
+import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
+import ru.ozero.desktop.settings.BackupCategory
+import ru.ozero.desktop.settings.DesktopBackupData
+import ru.ozero.desktop.settings.DesktopUserPreferences
+import ru.ozero.desktop.settings.DesktopWarpProfileSlot
+import ru.ozero.desktop.settings.isSafeDesktopWarpProfileName
+import ru.ozero.enginewarp.WarpIniBuilder
+
+/**
+ * Read-only interoperability with Android's legacy, static-key OZRB export.
+ * It is NOT password-protected desktop OZBK. Only explicitly selected,
+ * validated connection settings are transferred; no device identity or consent.
+ */
+internal object AndroidConnectionBackup {
+    private const val MAX_BYTES = 10 * 1024 * 1024
+    private const val ENVELOPE_VERSION = 1
+    private const val HEADER_BYTES = 5
+
+    fun isAndroidArchive(path: Path): Boolean = runCatching {
+        require(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+        Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use {
+            BackupCipher.isEncrypted(it.readNBytes(HEADER_BYTES))
+        }
+    }.getOrDefault(false)
+
+    fun read(path: Path, existing: DesktopBackupData, requested: Set<BackupCategory>): AndroidConnectionTransfer {
+        require(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+        require(Files.size(path) <= MAX_BYTES)
+        val bytes = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { it.readNBytes(MAX_BYTES + 1) }
+        return try {
+            decode(bytes, existing, requested)
+        } finally {
+            bytes.fill(0)
+        }
+    }
+
+    fun decode(
+        bytes: ByteArray,
+        existing: DesktopBackupData,
+        requested: Set<BackupCategory>,
+    ): AndroidConnectionTransfer {
+        require(bytes.size in HEADER_BYTES..MAX_BYTES && BackupCipher.isEncrypted(bytes))
+        require(bytes[4].toInt() == ENVELOPE_VERSION) { "Unsupported Android backup envelope" }
+        val plaintext = BackupCipher.decrypt(bytes)
+        return try {
+            val root = JSONObject(Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(plaintext)).toString())
+            val version = root.get("version") as? Int ?: error("Invalid Android backup version")
+            require(version in 1..AppBackupData.CURRENT_VERSION)
+            transfer(root, existing, requested)
+        } finally {
+            plaintext.fill(0)
+        }
+    }
+
+    private fun transfer(
+        root: JSONObject,
+        existing: DesktopBackupData,
+        requested: Set<BackupCategory>,
+    ): AndroidConnectionTransfer {
+        var restored = existing.copy(categories = emptySet())
+        var pausedRefresh = false
+        var omittedProfiles = 0
+        var byeDpiSkipped = 0
+        if (BackupCategory.CORE in requested) {
+            val core = transferCore(root, restored)
+            if (core != null) {
+                restored = core.data.copy(categories = setOf(BackupCategory.CORE))
+                pausedRefresh = core.pausedConnectedOnlyRefresh
+                omittedProfiles = core.omittedProfiles
+            }
+        }
+        if (BackupCategory.MASQUE in requested && root.has("masque")) {
+            val masque = root.getJSONObject("masque")
+            val transport = MasqueTransport.valueOf(masque.getString("transport").uppercase(java.util.Locale.ROOT))
+            val profile = masque.optionalText("profileJson")?.let { MasqueProfile.parse(it).exportJson() }
+            restored = restored.copy(
+                categories = restored.categories + BackupCategory.MASQUE,
+                masqueProfileJson = profile,
+                masqueTransport = transport.name,
+            )
+        }
+        if (BackupCategory.BYEDPI in requested) {
+            val byeDpi = AndroidByeDpiBackup.restore(root, existing.byeDpiSettings)
+            byeDpiSkipped = byeDpi.skipped
+            if (byeDpi.settings != null) {
+                restored = restored.copy(
+                    categories = restored.categories + BackupCategory.BYEDPI,
+                    byeDpiSettings = byeDpi.settings,
+                )
+            }
+        }
+        if (restored.categories.isEmpty()) throw NoPortableAndroidConnectionsException()
+        return AndroidConnectionTransfer(restored, pausedRefresh, omittedProfiles, byeDpiSkipped)
+    }
+
+    private fun transferCore(root: JSONObject, existing: DesktopBackupData): AndroidConnectionTransfer? {
+        val settings = if (root.has("settings")) root.getJSONObject("settings") else JSONObject()
+        val singbox = if (root.has("singbox")) AndroidSingboxBackup.parse(root.getJSONObject("singbox")) else null
+        val slots = if (root.has("warpSlots")) root.getJSONArray("warpSlots") else null
+        val warp = slots?.takeIf { it.length() > 0 }?.let { slots ->
+            require(slots.length() <= 50)
+            val rows = (0 until slots.length()).map { BackupWarpSerializer.fromJson(slots.getJSONObject(it)) }
+            require(rows.count { it.isActive } <= 1 && rows.map { it.id }.distinct().size == rows.size)
+            rows.sortedByDescending { it.isActive }.map(::restoreWarpSlot)
+        }
+        val fptn = settings.optionalText("fptnToken")?.also {
+            require(FptnDesktopTokenParser.parse(it) is FptnTokenParseResult.Parsed) { "Invalid Android FPTN token" }
+        }
+        val opera = restoreOpera(settings, existing.preferences)
+        val hasConnectionProfiles = singbox != null || warp != null || fptn != null
+        if (!hasConnectionProfiles && opera == null) return null
+        val preferences = singbox?.preferences(opera ?: existing.preferences) ?: (opera ?: existing.preferences)
+        val selection = if (singbox == null && warp != null && preferences.lastEngineId == WARP_ENGINE_ID) {
+            preferences.copy(selectedServerId = WARP_PROFILE_ID_PREFIX + warp.first().id)
+        } else {
+            preferences
+        }
+        val data = existing.copy(
+            preferences = selection,
+            warpProfiles = warp ?: existing.warpProfiles,
+            singboxProfileJson = if (singbox !=
+                null
+            ) {
+                singbox.selectedProfile?.sourceJson
+            } else {
+                existing.singboxProfileJson
+            },
+            localSingboxProfileJson = if (singbox !=
+                null
+            ) {
+                singbox.localProfile?.sourceJson
+            } else {
+                existing.localSingboxProfileJson
+            },
+            subscriptionGroups = singbox?.groups ?: existing.subscriptionGroups,
+            containsSubscriptionSection = singbox != null,
+            fptnToken = fptn ?: existing.fptnToken,
+            containsFptnTokenSection = fptn != null,
+        )
+        return AndroidConnectionTransfer(
+            data, singbox?.pausedConnectedOnlyRefresh == true,
+            singbox?.omittedProfiles ?: 0
+        )
+    }
+
+    private fun restoreOpera(settings: JSONObject, existing: DesktopUserPreferences): DesktopUserPreferences? {
+        if (listOf("operaRegion", "operaSelection", "operaServerAddress").none(settings::has)) return null
+        val config = OperaDesktopConfig.parse(
+            JSONObject().put("region", settings.optionalText("operaRegion") ?: existing.operaRegion)
+                .put("selection", settings.optionalText("operaSelection") ?: existing.operaSelection)
+                .put("serverAddress", settings.optionalText("operaServerAddress"))
+                .toString(),
+        )
+        return existing.copy(
+            operaRegion = config.region.name,
+            operaSelection = config.selection.name,
+            operaServerAddress = config.serverAddress,
+        )
+    }
+
+    private fun restoreWarpSlot(slot: BackupWarpSlot): DesktopWarpProfileSlot {
+        require(UUID.fromString(slot.id).toString() == slot.id.lowercase(java.util.Locale.ROOT))
+        require(isSafeDesktopWarpProfileName(slot.name))
+        val config = slot.toConnectionWarpConfig()
+        val tokens = listOf(
+            config.privateKey, config.peerPublicKey, config.peerEndpoint,
+            config.interfaceAddressV4, config.interfaceAddressV6,
+            slot.awgI1Hex, slot.awgI2Hex, slot.awgI3Hex, slot.awgI4Hex, slot.awgI5Hex,
+        ).filterNotNull() + config.dnsServers
+        require(tokens.none { text -> text.any(Char::isISOControl) || '#' in text }) { "Invalid Android WARP field" }
+        val profile = (DesktopWarpProfile.parse(WarpIniBuilder.build(config)) as? DesktopWarpProfileResult.Parsed)
+            ?.profile ?: throw IllegalArgumentException("Invalid Android WARP profile")
+        return DesktopWarpProfileSlot(slot.id, slot.name, profile)
+    }
+
+    private fun JSONObject.optionalText(key: String): String? =
+        if (has(key) && !isNull(key)) getString(key).takeIf(String::isNotBlank) else null
+}
+
+internal class AndroidConnectionTransfer(
+    val data: DesktopBackupData,
+    val pausedConnectedOnlyRefresh: Boolean,
+    val omittedProfiles: Int,
+    val byeDpiSkipped: Int = 0,
+)
+
+internal class NoPortableAndroidConnectionsException : IllegalArgumentException("No selected portable connections")
