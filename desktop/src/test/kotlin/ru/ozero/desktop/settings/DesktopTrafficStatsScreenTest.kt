@@ -251,6 +251,27 @@ class DesktopTrafficStatsScreenTest {
     }
 
     @Test
+    fun `unknown counters never look like measured zero traffic`() = runComposeUiTest {
+        var history by mutableStateOf(listOf(session("unknown", "FPTN", hour, null, null, 30_000)))
+        setContent {
+            Box(Modifier.size(560.dp, 800.dp)) {
+                OzeroDesktopTheme {
+                    DesktopTrafficStatsScreen(sessions = history, liveWarpSnapshot = stopped)
+                }
+            }
+        }
+        onNodeWithText("↓ —").assertExists()
+        onNodeWithText("↑ —").assertExists()
+        onNodeWithText("↓ 0 B").assertDoesNotExist()
+        onNodeWithText("Объём данных не подменяется нулями.", substring = true).assertExists()
+        history = listOf(session("zero", "FPTN", hour, 0L, 0L, 30_000))
+        waitForIdle()
+        onNodeWithText("↓ 0 B").assertExists()
+        onNodeWithText("↑ 0 B").assertExists()
+        onNodeWithText("↓ —").assertDoesNotExist()
+    }
+
+    @Test
     fun `deleting the last filtered session reveals the remaining history`() = runComposeUiTest {
         var remaining by mutableStateOf(sessions.take(2))
         val listState = LazyListState()

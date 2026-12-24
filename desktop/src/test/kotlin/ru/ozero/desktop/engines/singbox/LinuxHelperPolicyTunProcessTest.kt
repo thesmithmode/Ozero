@@ -7,6 +7,7 @@ import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -133,6 +134,41 @@ class LinuxHelperPolicyTunProcessTest {
         assertSame(secondExit, process.exitSignal())
         assertEquals(PolicyTunProcess.State.Stopped, process.stop())
         assertEquals(starts, stops)
+    }
+
+    @Test
+    fun `quiescence retains the exact lease on failure and never allows restart`() {
+        val startIds = mutableListOf<String>()
+        val quiesceIds = mutableListOf<String>()
+        val stopped = mutableListOf<String>()
+        val exit = CompletableFuture<Int>()
+        var quiesceFails = true
+        val process = LinuxHelperPolicyTunProcess(
+            restartLease = { _, _ -> error("A target-loss classifier cannot restart") },
+            quiesceLease = { id, _ ->
+                quiesceIds += id
+                if (quiesceFails) error("termination failed")
+                exit.complete(-15)
+            },
+            startLease = { id, _ ->
+                startIds += id
+                LinuxHelperSessionLease(id, LinuxHelperReady("READY", pid = 7), exit) { stopped += id }
+            },
+        )
+        assertTrue(process.quiesceRetained())
+        assertEquals(PolicyTunProcess.State.Running(7), process.start("{}", directory))
+        assertFalse(process.quiesceRetained())
+        assertTrue(process.state() is PolicyTunProcess.State.Failed)
+        assertTrue(stopped.isEmpty())
+        assertTrue(process.restartRetained() is PolicyTunProcess.State.Failed)
+        quiesceFails = false
+        assertTrue(process.quiesceRetained())
+        assertEquals(-15, exit.get(2, TimeUnit.SECONDS))
+        assertTrue(process.restartRetained() is PolicyTunProcess.State.Failed)
+        assertEquals(listOf(startIds.single(), startIds.single()), quiesceIds)
+        assertTrue(stopped.isEmpty())
+        assertEquals(PolicyTunProcess.State.Stopped, process.stop())
+        assertEquals(startIds, stopped)
     }
 
     @Test

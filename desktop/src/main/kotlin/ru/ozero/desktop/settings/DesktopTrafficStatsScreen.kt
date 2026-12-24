@@ -114,11 +114,10 @@ internal fun DesktopTrafficStatsScreen(
                     val status = LocalDesktopSessionStatus.current
                     val message = when {
                         status == null ->
-                            "Текущий WARP-сеанс подключён, но runtime этой платформы " +
-                                "не предоставляет доступные счётчики трафика."
+                            desktopString("desktop_stats_warp_no_counters")
                         liveWarpSnapshot.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED ->
-                            "Проверка подключения WARP… Счётчики трафика недоступны."
-                        else -> "WARP · $status. Счётчики трафика недоступны."
+                            desktopString("desktop_stats_warp_verifying")
+                        else -> desktopString("desktop_stats_warp_status", status)
                     }
                     TrafficInfoCard(message)
                 }
@@ -127,8 +126,7 @@ internal fun DesktopTrafficStatsScreen(
         if (liveEngineId != null && !liveEngineId.equals("WARP", ignoreCase = true)) {
             item {
                 TrafficInfoCard(
-                    "Сеанс ${liveEngineId.uppercase(Locale.ROOT)} активен. " +
-                        "После завершения в истории появятся длительность и доступные счётчики трафика.",
+                    desktopString("desktop_stats_active_engine", liveEngineId.uppercase(Locale.ROOT)),
                 )
             }
         }
@@ -182,7 +180,7 @@ internal fun DesktopTrafficStatsScreen(
         }
         if (sessionsExpanded) {
             if (stats.sessions.isEmpty()) {
-                item { TrafficInfoCard("Нет сохранённых сессий за выбранный период.") }
+                item { TrafficInfoCard(desktopString("desktop_stats_empty_period")) }
             } else {
                 items(stats.sessions, key = DesktopTrafficSession::id) { session ->
                     SessionCard(session) { onDeleteSession(session.id) }
@@ -196,9 +194,7 @@ internal fun DesktopTrafficStatsScreen(
 @Composable
 private fun TrafficCounterScopeNote() {
     TrafficInfoCard(
-        "Объёмы учитывают только сохранённые runtime-счётчики: WARP, суммарный " +
-            "трафик Linux policy-TUN-сессии и отдельный ByeDPI. В policy-TUN-сессию " +
-            "могут входить маршруты FPTN и URnetwork; разбивки по маршрутам нет.",
+        desktopString("desktop_stats_counter_scope"),
     )
 }
 
@@ -233,7 +229,7 @@ private fun EngineFilterRow(
         }
         if (selected.isNotEmpty()) {
             TextButton(onClick = onClear, colors = desktopSurfaceTextButtonColors()) {
-                Text("Сбросить фильтры")
+                Text(desktopString("stats_history_filter_clear"))
             }
         }
     }
@@ -263,9 +259,10 @@ private fun AdaptiveTrafficRow(
 
 @Composable
 private fun SummaryRow(stats: DesktopTrafficStats) {
+    val countersUnavailable = stats.sessionCount > 0 && stats.measuredSessionCount == 0
     StatsSummary(
-        formatTrafficBytes(stats.totalRxBytes),
-        formatTrafficBytes(stats.totalTxBytes),
+        if (countersUnavailable) "—" else formatTrafficBytes(stats.totalRxBytes),
+        if (countersUnavailable) "—" else formatTrafficBytes(stats.totalTxBytes),
         "${stats.sessionCount} ${desktopString("stats_traffic_sessions")}",
     )
 }
@@ -273,7 +270,10 @@ private fun SummaryRow(stats: DesktopTrafficStats) {
 @Composable
 private fun LiveTrafficRow(receivedBytes: Long, sentBytes: Long) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Текущий WARP-сеанс", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+        Text(
+            desktopString("desktop_stats_current_warp"),
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+        )
         AdaptiveTrafficRow(Arrangement.spacedBy(12.dp)) {
             Text("↓ ${formatTrafficBytes(receivedBytes)}", color = OzeroDesktopPalette.Aqua)
             Text("↑ ${formatTrafficBytes(sentBytes)}", color = OzeroDesktopPalette.Amber)
@@ -352,7 +352,7 @@ private fun ChartLegend(engineIds: List<String>, showAll: Boolean) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (showAll) LegendItem(OzeroDesktopPalette.Text, "Все")
+        if (showAll) LegendItem(OzeroDesktopPalette.Text, desktopString("stats_traffic_all_engines"))
         engineIds.forEach { LegendItem(engineColor(it), it) }
     }
 }
@@ -410,7 +410,7 @@ private fun SessionsHeader(
     AdaptiveTrafficRow {
         TextButton(onClick = onToggle, colors = desktopSurfaceTextButtonColors()) {
             Text(
-                "${if (expanded) "⌃" else "⌄"} История сессий" +
+                "${if (expanded) "⌃" else "⌄"} ${desktopString("stats_history_title")}" +
                     "${if (sessions.isNotEmpty()) " (${sessions.size})" else ""}",
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -421,7 +421,7 @@ private fun SessionsHeader(
                     TextButton(onClick = {
                         showClearConfirm = true
                     }, colors = desktopSurfaceTextButtonColors()) {
-                        Text("Очистить", color = OzeroDesktopPalette.StateDanger)
+                        Text(desktopString("stats_history_clear_confirm"), color = OzeroDesktopPalette.StateDanger)
                     }
                 }
                 SessionSortMenu(sort, onSortSelect)
@@ -431,17 +431,19 @@ private fun SessionsHeader(
     if (showClearConfirm) {
         AlertDialog(
             onDismissRequest = { showClearConfirm = false },
-            title = { Text("Очистить историю сессий?") },
-            text = { Text("Все завершённые сессии будут удалены из истории.") },
+            title = { Text(desktopString("stats_history_clear_title")) },
+            text = { Text(desktopString("stats_history_clear_message")) },
             confirmButton = {
                 TextButton(onClick = {
                     showClearConfirm = false
                     onClear()
                 }) {
-                    Text("Очистить", color = OzeroDesktopPalette.StateDanger)
+                    Text(desktopString("stats_history_clear_confirm"), color = OzeroDesktopPalette.StateDanger)
                 }
             },
-            dismissButton = { TextButton(onClick = { showClearConfirm = false }) { Text("Отмена") } },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) { Text(desktopString("stats_history_clear_cancel")) }
+            },
         )
     }
 }
@@ -451,7 +453,7 @@ private fun SessionSortMenu(current: DesktopSessionSort, onSelect: (DesktopSessi
     var expanded by remember { mutableStateOf(false) }
     Box {
         TextButton(onClick = { expanded = true }, colors = desktopSurfaceTextButtonColors()) {
-            Text("↕ Сортировка")
+            Text("↕ ${desktopString("stats_history_sort_cd")}")
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             DesktopSessionSort.entries.forEach { sort ->
@@ -488,15 +490,17 @@ private fun SessionCard(session: DesktopTrafficSession, onDelete: () -> Unit) {
                     "$date · ${session.engineId} · ${formatDuration(session.durationMs)}",
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                val traffic = if (session.hasTraffic) {
-                    "↓ ${formatTrafficBytes(session.rxBytes!!)}   ↑ ${formatTrafficBytes(session.txBytes!!)}"
+                val rx = session.rxBytes
+                val tx = session.txBytes
+                val traffic = if (rx != null && tx != null) {
+                    "↓ ${formatTrafficBytes(rx)}   ↑ ${formatTrafficBytes(tx)}"
                 } else {
-                    "Счётчики трафика для этой сессии недоступны"
+                    desktopString("desktop_stats_no_session_counters")
                 }
                 Text(traffic, style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text2)
                 if (session.status == DesktopSessionStatus.FAILED) {
                     Text(
-                        "Сеанс завершился с ошибкой или приложение было закрыто.",
+                        desktopString("desktop_stats_session_failed"),
                         style = MaterialTheme.typography.labelSmall,
                         color = OzeroDesktopPalette.Amber,
                     )
@@ -563,11 +567,12 @@ internal fun niceMaximum(value: Double): Double {
     return step * power
 }
 
+@Composable
 private fun sortLabel(sort: DesktopSessionSort): String = when (sort) {
-    DesktopSessionSort.TIME_DESC -> "Сначала новые"
-    DesktopSessionSort.TIME_ASC -> "Сначала старые"
-    DesktopSessionSort.TRAFFIC_DESC -> "По объёму трафика"
-    DesktopSessionSort.DURATION_DESC -> "По длительности"
+    DesktopSessionSort.TIME_DESC -> desktopString("stats_history_sort_time_desc")
+    DesktopSessionSort.TIME_ASC -> desktopString("stats_history_sort_time_asc")
+    DesktopSessionSort.TRAFFIC_DESC -> desktopString("stats_history_sort_traffic_desc")
+    DesktopSessionSort.DURATION_DESC -> desktopString("stats_history_sort_duration_desc")
 }
 
 internal fun formatTrafficBytes(value: Long): String {
@@ -600,16 +605,16 @@ private fun LazyListScope.trafficCoverageNotes(stats: DesktopTrafficStats) {
         item {
             TrafficInfoCard(
                 if (stats.sessionCount == 0) {
-                    "Нет сохранённых завершённых сессий за этот период. Статистика появится после первой поддерживаемой desktop-сессии."
+                    desktopString("desktop_stats_no_history")
                 } else {
-                    "История содержит ${stats.sessionCount} сессий, но runtime не предоставил счётчики трафика. Объём данных не подменяется нулями."
+                    desktopString("desktop_stats_no_measured", stats.sessionCount)
                 },
             )
         }
     } else if (stats.measuredSessionCount < stats.sessionCount) {
         item {
             TrafficInfoCard(
-                "Счётчики трафика доступны для ${stats.measuredSessionCount} из ${stats.sessionCount} сессий. Для остальных runtime не предоставил данные, поэтому они не включены в объёмы.",
+                desktopString("desktop_stats_partial_measured", stats.measuredSessionCount, stats.sessionCount),
             )
         }
     }

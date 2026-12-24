@@ -11,15 +11,6 @@ import ru.ozero.desktop.engines.byedpi.ByeDpiStrategyScanUnavailable
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyCatalog
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyResult
 
-internal data class DesktopByeDpiStrategyState(
-    val running: Boolean = false,
-    val cleanupPending: Boolean = false,
-    val groupName: String? = null,
-    val total: Int = 0,
-    val results: List<DesktopByeDpiStrategyResult> = emptyList(),
-    val error: String? = null,
-)
-
 private const val BYEDPI_PROBE_BUSY_MESSAGE =
     "Идёт подбор стратегий ByeDPI. Остановите его перед подключением VPN."
 
@@ -33,13 +24,8 @@ internal val DesktopAppState.desktopProbeBusyMessage: String
     get() = if (byeDpiStrategyBlocksConnection) BYEDPI_PROBE_BUSY_MESSAGE else SINGBOX_PROBE_BUSY_MESSAGE
 
 internal fun DesktopAppState.startByeDpiStrategyProbe(groupId: String) {
-    if (desktopBackupRecoveryRequired ||
-        desktopProbeBlocksConnection ||
-        cachedSingboxSelectionBlocked(includeLive = true) ||
-        !byeDpiCapabilities.availableForFullTunnel
-    ) {
-        return
-    }
+    if (desktopBackupRecoveryRequired || !byeDpiCapabilities.availableForFullTunnel) return
+    if (desktopProbeBlocksConnection || cachedSingboxSelectionBlocked(includeLive = true)) return
     if (!System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) return
     val groupName = DesktopByeDpiStrategyCatalog.choices.firstOrNull { it.first == groupId }?.second ?: return
     val reservation = engineSwitch.reserveIdleProbe() ?: return
@@ -120,13 +106,8 @@ internal fun DesktopAppState.stopByeDpiStrategyProbe() {
 }
 
 internal fun DesktopAppState.applyByeDpiStrategyResult(result: DesktopByeDpiStrategyResult) {
-    if (desktopProbeBlocksConnection ||
-        settingsChangeBlocked ||
-        result !in byeDpiStrategyState.results ||
-        result.successfulSites == 0
-    ) {
-        return
-    }
+    if (desktopProbeBlocksConnection || settingsChangeBlocked) return
+    if (result !in byeDpiStrategyState.results || result.successfulSites == 0) return
     val arguments = result.candidate.arguments ?: return
     val updated = byeDpiSettings.copy(args = arguments)
     runCatching { byeDpiSettingsStore.save(updated) }

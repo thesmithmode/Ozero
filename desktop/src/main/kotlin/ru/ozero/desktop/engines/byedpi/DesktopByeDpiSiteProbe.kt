@@ -69,16 +69,26 @@ internal class DesktopByeDpiSiteProbe(
                 host, elapsed(started), status,
                 if (status in 200..399) null else DesktopByeDpiProbeFailure.HTTP,
             )
-        } catch (failure: Exception) {
-            val elapsed = elapsed(started)
-            val reason = when {
-                failure is SocketTimeoutException || elapsed >= timeoutMillis -> DesktopByeDpiProbeFailure.TIMEOUT
-                failure is SSLException -> DesktopByeDpiProbeFailure.TLS
-                failure is InvalidProbeHttpException -> DesktopByeDpiProbeFailure.HTTP
-                else -> DesktopByeDpiProbeFailure.CONNECTION
-            }
-            DesktopByeDpiSiteResult(host, elapsed, failure = reason)
+        } catch (_: SocketTimeoutException) {
+            failedResult(host, started, timeoutMillis, DesktopByeDpiProbeFailure.TIMEOUT)
+        } catch (_: SSLException) {
+            failedResult(host, started, timeoutMillis, DesktopByeDpiProbeFailure.TLS)
+        } catch (_: InvalidProbeHttpException) {
+            failedResult(host, started, timeoutMillis, DesktopByeDpiProbeFailure.HTTP)
+        } catch (_: Exception) {
+            failedResult(host, started, timeoutMillis, DesktopByeDpiProbeFailure.CONNECTION)
         }
+    }
+
+    private fun failedResult(
+        host: String,
+        started: Long,
+        timeoutMillis: Int,
+        reason: DesktopByeDpiProbeFailure,
+    ): DesktopByeDpiSiteResult {
+        val elapsed = elapsed(started)
+        val failure = if (elapsed >= timeoutMillis) DesktopByeDpiProbeFailure.TIMEOUT else reason
+        return DesktopByeDpiSiteResult(host, elapsed, failure = failure)
     }
 
     private fun elapsed(started: Long): Long = TimeUnit.NANOSECONDS.toMillis((clock() - started).coerceAtLeast(0))
@@ -158,7 +168,8 @@ internal fun readHttpsResponse(input: DataInputStream): Int {
         }
     }
     if (remaining <= 0 || chunked && contentLength != null) invalidProbeHttp()
-    if (status in 200..299 && status != 204 && status != 205 && contentLength != 0L) {
+    val successfulWithBody = status in 200..299 && status != 204 && status != 205
+    if (successfulWithBody && contentLength != 0L) {
         readProbeBodySample(input, contentLength, chunked)
     }
     return status

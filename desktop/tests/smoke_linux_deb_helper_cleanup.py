@@ -571,18 +571,8 @@ def await_classifier_exit(broker, run_id):
             raise RuntimeError("The installed broker did not report classifier exit")
 
 
-def verify_classifier_exit_retains_protection(namespace, broker, tun_id, port, dns_state):
-    """Kill only the exact installed classifier in this disposable namespace."""
-    physical = "lab-decoy"
-    route_id, run_id, duplicate_live, duplicate_exited = (str(uuid.uuid4()) for _ in range(4))
-    run_ip(namespace, "link", "add", physical, "type", "dummy")
-    run_ip(namespace, "address", "add", "192.0.2.10/24", "dev", physical)
-    run_ip(namespace, "-6", "address", "add", "fd42:1234::10/64", "dev", physical, "nodad")
-    run_ip(namespace, "link", "set", physical, "up")
-    for family in ("-4", "-6"):
-        run_ip(namespace, family, "route", "add", "default", "dev", physical)
-    addresses = ["10.89.0.1/30", "fd89::1/126"]
-    config = {
+def classifier_smoke_config(port, addresses):
+    return {
         "log": {"level": "warn"},
         "inbounds": [{"type": "tun", "interface_name": "ozero-sbox", "address": addresses,
                       "mtu": 1280, "auto_route": False, "strict_route": True, "stack": "mixed"}],
@@ -604,6 +594,20 @@ def verify_classifier_exit_retains_protection(namespace, broker, tun_id, port, d
                                               {"action": "resolve", "server": "ozero-engine-dns"},
                                               {"action": "route", "outbound": "engine"}]},
     }
+
+
+def verify_classifier_exit_retains_protection(namespace, broker, tun_id, port, dns_state):
+    """Kill only the exact installed classifier in this disposable namespace."""
+    physical = "lab-decoy"
+    route_id, run_id, duplicate_live, duplicate_exited = (str(uuid.uuid4()) for _ in range(4))
+    run_ip(namespace, "link", "add", physical, "type", "dummy")
+    run_ip(namespace, "address", "add", "192.0.2.10/24", "dev", physical)
+    run_ip(namespace, "-6", "address", "add", "fd42:1234::10/64", "dev", physical, "nodad")
+    run_ip(namespace, "link", "set", physical, "up")
+    for family in ("-4", "-6"):
+        run_ip(namespace, family, "route", "add", "default", "dev", physical)
+    addresses = ["10.89.0.1/30", "fd89::1/126"]
+    config = classifier_smoke_config(port, addresses)
     destinations = (("-4", "198.51.100.77"), ("-6", "2001:db8::77"))
     try:
         for family, address in destinations:
@@ -716,6 +720,45 @@ def verify_classifier_exit_retains_protection(namespace, broker, tun_id, port, d
             if "dev ozero-sbox" not in run_ip(namespace, family, "route", "get", address):
                 raise RuntimeError("Graceful classifier restart did not retain guarded routes")
         print("OZERO_INSTALLED_CLASSIFIER_GRACEFUL_EXIT_RESTART_OK", flush=True)
+
+        # A selected target failure must be able to stop only the currently
+        # owned classifier. Keep the exact original protection and never allow
+        # the quiesced classifier to restart against the stale SOCKS endpoint.
+        quiesce_pid = response.get("result", {}).get("pid")
+        if type(quiesce_pid) is not int or quiesce_pid <= 1:
+            raise RuntimeError("The recovered classifier identity is unavailable for quiescence")
+        identity = os.pidfd_open(quiesce_pid)
+        try:
+            if os.stat(f"/proc/{quiesce_pid}/ns/net").st_ino != os.stat(f"/run/netns/{namespace}").st_ino:
+                raise RuntimeError("The quiesced classifier is not in the isolated namespace")
+            if os.path.realpath(f"/proc/{quiesce_pid}/exe") != "/usr/libexec/ozero/sing-box":
+                raise RuntimeError("The quiesced classifier has an unexpected executable")
+            halted = broker.request("quiesce-singbox", run_id, None)
+            exit_code = halted.get("result", {}).get("exitCode")
+            if halted.get("ok") is not True or type(exit_code) is not int:
+                raise RuntimeError("Installed helper did not confirm retained classifier quiescence")
+            if not select.select([identity], [], [], 5)[0]:
+                raise RuntimeError("Quiescence did not stop the exact classifier process")
+        finally:
+            os.close(identity)
+        repeated = broker.request("quiesce-singbox", run_id, None)
+        if repeated.get("ok") is not True or repeated.get("result", {}).get("exitCode") != exit_code:
+            raise RuntimeError("Repeated quiescence did not preserve the verified exit")
+        if broker.request("restart-singbox", run_id, None).get("ok") is not False:
+            raise RuntimeError("A classifier quiesced after target loss was permitted to restart")
+        state = json.loads((STATE_DIRECTORY / (tun_id + ".json")).read_text(encoding="utf-8"))
+        if state.get("classifierUuid") != run_id or not dns_state.exists():
+            raise RuntimeError("Quiescence released the original classifier or DNS lease")
+        assert_network_state(namespace, clean=False)
+        for family, address in destinations:
+            routes = route_table_routes(namespace, family, ROUTE_TABLE)
+            if not any(route.get("type") == "unreachable" and route.get("dst") == "default" for route in routes):
+                raise RuntimeError("Quiescence removed the unreachable default guard")
+            result = subprocess.run([IP, "netns", "exec", namespace, IP, family, "route", "get", address],
+                                    capture_output=True, text=True, timeout=10)
+            if result.returncode == 0 and "dev ozero-sbox" not in result.stdout:
+                raise RuntimeError("Quiescence permitted egress through the isolated physical decoy")
+        print("OZERO_INSTALLED_CLASSIFIER_TARGET_LOSS_QUIESCED_GUARD_OK", flush=True)
     finally:
         for lease_id in (duplicate_exited, duplicate_live, run_id, route_id, tun_id):
             stop_lease_twice(broker, lease_id)
@@ -727,6 +770,129 @@ def verify_classifier_exit_retains_protection(namespace, broker, tun_id, port, d
     if dns_state.exists():
         raise RuntimeError("Explicit Stop did not restore DNS after classifier exit")
     print("OZERO_INSTALLED_CLASSIFIER_EXIT_EXPLICIT_CLEANUP_OK", flush=True)
+
+
+def start_isolated_socks_marker(namespace, port=0):
+    # This is a disposable listener in the smoke namespace, not an external
+    # proxy or a real credential-bearing endpoint.
+    program = """import socket, sys
+listener = socket.socket()
+listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+listener.bind(("127.0.0.1", int(sys.argv[1])))
+listener.listen(8)
+print("PORT=" + str(listener.getsockname()[1]), flush=True)
+while True:
+    client, _ = listener.accept()
+    print("ACCEPT", flush=True)
+    client.close()
+"""
+    process = subprocess.Popen(
+        [IP, "netns", "exec", namespace, sys.executable, "-u", "-c", program, str(port)],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
+    )
+    if not select.select([process.stdout], [], [], 5)[0]:
+        process.terminate()
+        process.wait(timeout=5)
+        raise RuntimeError("The isolated SOCKS marker did not start")
+    line = process.stdout.readline().strip()
+    if not line.startswith(b"PORT="):
+        process.terminate()
+        process.wait(timeout=5)
+        raise RuntimeError("The isolated SOCKS marker returned an invalid port")
+    return process, int(line.removeprefix(b"PORT="))
+
+
+def stop_isolated_socks_marker(process):
+    if process is None:
+        return
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+    process.stdout.close()
+    process.stderr.close()
+
+
+def request_isolated_protected_connection(namespace, address, require_failure=False):
+    # Documentation-only destination in a namespace whose physical default is
+    # a dummy interface; no route to real provider or public internet.
+    program = """import socket, sys
+family = socket.AF_INET6 if ":" in sys.argv[1] else socket.AF_INET
+with socket.socket(family) as client:
+    client.settimeout(0.8)
+    try:
+        client.connect((sys.argv[1], 443))
+    except OSError:
+        pass
+    else:
+        if sys.argv[2] == "1":
+            raise RuntimeError("Unexpected successful connection after quiescence")
+"""
+    subprocess.run(
+        [IP, "netns", "exec", namespace, sys.executable, "-c", program, address, str(int(require_failure))],
+        check=True, timeout=5,
+    )
+
+
+def verify_quiesced_classifier_ignores_rebound_port(namespace, broker, dns_state):
+    tun_id, route_id, run_id = (str(uuid.uuid4()) for _ in range(3))
+    addresses = ["10.89.0.1/30", "fd89::1/126"]
+    physical = "lab-rebind"
+    first = replacement = None
+    run_ip(namespace, "link", "add", physical, "type", "dummy")
+    run_ip(namespace, "address", "add", "192.0.2.10/24", "dev", physical)
+    run_ip(namespace, "-6", "address", "add", "fd42:1234::10/64", "dev", physical, "nodad")
+    run_ip(namespace, "link", "set", physical, "up")
+    for family in ("-4", "-6"):
+        run_ip(namespace, family, "route", "add", "default", "dev", physical)
+    try:
+        first, port = start_isolated_socks_marker(namespace)
+        tun = {"version": 1, "mode": "singbox-tun", "interfaceName": "ozero-sbox",
+               "addresses": addresses, "mtu": 1280}
+        if start_lease(broker, tun_id, tun).get("ok") is not True:
+            raise RuntimeError("The rebound-port fixture could not own its TUN")
+        config = classifier_smoke_config(port, addresses)
+        classifier = {"version": 1, "mode": "singbox-run", "config": json.dumps(config)}
+        if start_lease(broker, run_id, classifier).get("ok") is not True:
+            raise RuntimeError("The rebound-port fixture could not start its classifier")
+        route = dict(route_plan(), interfaceName="ozero-sbox", addresses=addresses, mtu=1280,
+                     tunnelRoutes=["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"],
+                     dnsServers=["1.1.1.1"])
+        if start_lease(broker, route_id, route).get("ok") is not True:
+            raise RuntimeError("The rebound-port fixture could not acquire its route guard")
+        request_isolated_protected_connection(namespace, "198.51.100.77")
+        if not select.select([first.stdout], [], [], 5)[0] or first.stdout.readline().strip() != b"ACCEPT":
+            raise RuntimeError("The original selected SOCKS listener was not exercised")
+        stop_isolated_socks_marker(first)
+        first = None
+        if broker.request("quiesce-singbox", run_id, None).get("ok") is not True:
+            raise RuntimeError("The rebound-port fixture could not quiesce the classifier")
+        replacement, rebound_port = start_isolated_socks_marker(namespace, port)
+        if rebound_port != port:
+            raise RuntimeError("The marker did not bind the original selected port")
+        for address in ("198.51.100.77", "2001:db8::77"):
+            request_isolated_protected_connection(namespace, address, require_failure=True)
+        if select.select([replacement.stdout], [], [], 0.6)[0]:
+            raise RuntimeError("Traffic reached a rebound local SOCKS endpoint after classifier quiescence")
+        if replacement.poll() is not None or not dns_state.exists():
+            raise RuntimeError("The replacement marker or protected DNS lease disappeared")
+        assert_network_state(namespace, clean=False)
+        print("OZERO_INSTALLED_QUIESCED_CLASSIFIER_REBOUND_PORT_SAFE", flush=True)
+    finally:
+        stop_isolated_socks_marker(first)
+        stop_isolated_socks_marker(replacement)
+        for lease_id in (run_id, route_id, tun_id):
+            stop_lease_twice(broker, lease_id)
+        run_ip(namespace, "link", "del", physical)
+    assert_network_state(namespace, clean=True)
+    assert_state_absent(run_id, route_id, tun_id)
+    assert_classifier_auxiliary_clean(namespace)
+    assert_interface_absent(namespace, "ozero-sbox")
+    if dns_state.exists():
+        raise RuntimeError("The rebound-port fixture left protected DNS state")
 
 
 def verify_installed_bridge_classifier_restart(namespace, broker, dns_state):
@@ -988,6 +1154,7 @@ def main():
             broker = start_broker(namespace, arguments.owner_uid, shim)
             register_broker_cleanup(cleanup_stack, broker, release)
             verify_marked_proxy_policy_admission(namespace, broker, dns_state)
+            verify_quiesced_classifier_ignores_rebound_port(namespace, broker, dns_state)
             verify_installed_bridge_classifier_restart(namespace, broker, dns_state)
             tunnel_id = str(uuid.uuid4())
             tunnel = start_lease(

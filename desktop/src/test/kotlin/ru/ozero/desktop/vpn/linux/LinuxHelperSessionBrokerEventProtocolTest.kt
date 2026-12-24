@@ -77,6 +77,77 @@ class LinuxHelperSessionBrokerEventProtocolTest {
     }
 
     @Test
+    fun `quiescence verifies actual exit and forbids restart without implicit stop`() {
+        val requests = mutableListOf<JSONObject>()
+        var attempts = 0
+        val process = FakeBrokerProcess(responseOverride = { request ->
+            requests += request
+            val response = JSONObject().put("requestId", request.getString("requestId"))
+            val result = when (request.getString("operation")) {
+                "start" -> JSONObject().put("ready", "READY").put("pid", 42)
+                "quiesce-singbox" -> when (++attempts) {
+                    1 -> JSONObject().put("exitCode", "0")
+                    2 -> JSONObject().put("exitCode", 256)
+                    else -> JSONObject().put("exitCode", -15)
+                }
+                else -> JSONObject()
+            }
+            response.put("ok", true).put("result", result)
+        })
+        newClient(process).use { client ->
+            val id = uuid()
+            val lease = client.start(id, JSONObject().put("mode", "singbox-run"))
+            repeat(2) {
+                assertThrows(IllegalArgumentException::class.java) { client.quiesceClassifier(id, 2_000) }
+                assertFalse(lease.exitSignal.isDone)
+                assertThrows(IllegalArgumentException::class.java) { client.restartClassifier(id, 2_000) }
+            }
+            client.quiesceClassifier(id, 2_000)
+            assertEquals(-15, lease.exitSignal.get(2, TimeUnit.SECONDS))
+            assertThrows(IllegalArgumentException::class.java) { client.restartClassifier(id, 2_000) }
+            assertEquals(
+                listOf("start", "quiesce-singbox", "quiesce-singbox", "quiesce-singbox"),
+                requests.map { it.getString("operation") }
+            )
+            lease.stop()
+            assertEquals("stop", requests.last().getString("operation"))
+            assertTrue(requests.all { it.getString("leaseId") == id })
+            assertTrue(requests.drop(1).all { it.isNull("payload") })
+        }
+    }
+
+    @Test
+    fun `quiescence confirms exact retained lease after a failed restart without a known exit status`() {
+        val requests = mutableListOf<JSONObject>()
+        val process = FakeBrokerProcess(responseOverride = { request ->
+            requests += request
+            val response = JSONObject().put("requestId", request.getString("requestId"))
+            when (request.getString("operation")) {
+                "start" -> response.put("ok", true).put("result", JSONObject().put("ready", "READY").put("pid", 42))
+                "restart-singbox" -> response.put("ok", false).put("error", "retry failed")
+                    .put("error_code", "HELPER_FAILED").put("error_params", JSONObject())
+                "quiesce-singbox" -> response.put("ok", true).put("result", JSONObject().put("exitCode", -9))
+                else -> response.put("ok", true).put("result", JSONObject())
+            }
+        })
+        newClient(process).use { client ->
+            val id = uuid()
+            val lease = client.start(id, JSONObject().put("mode", "singbox-run"))
+            process.send(exitEvent(id, 17))
+            assertEquals(17, lease.exitSignal.get(2, TimeUnit.SECONDS))
+            assertThrows(LinuxHelperBrokerException::class.java) { client.restartClassifier(id, 2_000) }
+            client.quiesceClassifier(id, 2_000)
+            assertThrows(IllegalArgumentException::class.java) { client.restartClassifier(id, 2_000) }
+            lease.stop()
+            assertEquals(
+                listOf("start", "restart-singbox", "quiesce-singbox", "stop"),
+                requests.map { it.getString("operation") },
+            )
+            assertTrue(requests.all { it.getString("leaseId") == id })
+        }
+    }
+
+    @Test
     fun `malformed lease exit events fail the broker and active lease`() {
         val invalidEvents = listOf(
             JSONObject().put("event", "unknown"),

@@ -53,6 +53,7 @@ internal class SingboxPolicyTunRunner(
     @Volatile private var targets: List<PolicyTunTarget> = emptyList()
     private var closed = false
     private var observedSession = 0L
+    private val targetQuiescence = RetainedTargetQuiescence(lock, process)
 
     @Volatile private var classifierFailure = false
 
@@ -263,6 +264,9 @@ internal class SingboxPolicyTunRunner(
             )
             return@withLock failedState("sing-box did not stop; route protection remains active.", failure)
         }
+        // Only a confirmed classifier stop makes its previous exit observers
+        // stale. A failed Stop may still need target-loss quiescence.
+        observedSession++
         try {
             routeLease?.close()
             routeLease = null
@@ -337,6 +341,21 @@ internal class SingboxPolicyTunRunner(
             } else if (!classifier) {
                 // A retained native target loss cannot be repaired by restarting the classifier.
                 classifierFailure = false
+            }
+            if (!classifier) {
+                targetQuiescence.schedule(
+                    session,
+                    isCurrent = {
+                        val guardHeld = routeLease != null && currentState is State.Failed
+                        session == observedSession && !closed && guardHeld
+                    },
+                    onFailure = {
+                        failedState(
+                            "Target lost; classifier quiescence failed. Retry Stop; route leases remain held.",
+                            it,
+                        )
+                    },
+                )
             }
         }
         if (lock.tryLock()) {
@@ -656,6 +675,56 @@ internal class RetryableWindowsDeviceLease(
     }
 }
 
+/** The target-loss operation is scoped to one protected runner generation, never the broker reader. */
+private class RetainedTargetQuiescence(
+    private val lock: ReentrantLock,
+    private val process: PolicyTunProcess,
+) {
+    private var requestedSession: Long? = null
+
+    // Called with the runner lock held. The worker reacquires it before any I/O.
+    fun schedule(session: Long, isCurrent: () -> Boolean, onFailure: (Throwable) -> Unit) {
+        if (!process.supportsRetainedQuiesce || requestedSession == session || !isCurrent()) return
+        requestedSession = session
+        // Never wait for the helper's reply on the reader delivering a target
+        // exit, and don't make explicit Stop compete with a replacement owner.
+        runCatching {
+            Thread(
+                { retryQuiescence(isCurrent, onFailure) }, "ozero-policy-target-loss",
+            ).apply { isDaemon = true }.start()
+        }.onFailure {
+            // If thread creation itself failed, use an existing executor
+            // worker rather than abandoning the protected session.
+            runCatching { CompletableFuture.runAsync { retryQuiescence(isCurrent, onFailure) } }
+                .onFailure(onFailure)
+        }
+    }
+
+    private fun retryQuiescence(isCurrent: () -> Boolean, onFailure: (Throwable) -> Unit) {
+        var failure: Throwable = IllegalStateException("Retained classifier quiescence could not be confirmed.")
+        for (backoff in longArrayOf(0, 150, 600)) {
+            // A successful explicit Stop invalidates this worker during its
+            // backoff; never hold the runner lock while waiting to retry.
+            try {
+                if (backoff > 0) Thread.sleep(backoff)
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                failure = interrupted
+                break
+            }
+            failure = lock.withLock {
+                if (!isCurrent()) return
+                val result = runCatching { process.quiesceRetained() }
+                if (result.getOrDefault(false)) return
+                result.exceptionOrNull()
+                    ?: (process.state() as? PolicyTunProcess.State.Failed)?.cause
+                    ?: failure
+            }
+        }
+        lock.withLock { if (isCurrent()) onFailure(failure) }
+    }
+}
+
 internal interface PolicyTunProcess {
     fun start(configJson: String, privateDataDirectory: Path): State
     fun start(
@@ -668,6 +737,8 @@ internal interface PolicyTunProcess {
     fun exitSignal(): CompletionStage<Int>?
     val supportsRetainedRestart: Boolean get() = false
     fun restartRetained(): State = State.Failed("Classifier recovery is unavailable on this platform.")
+    val supportsRetainedQuiesce: Boolean get() = false
+    fun quiesceRetained(): Boolean = false
     fun stop(): State
 
     sealed interface State {

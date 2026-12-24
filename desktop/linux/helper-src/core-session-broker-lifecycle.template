@@ -211,7 +211,7 @@
             if set(value) != {"requestId", "operation", "leaseId", "payload"}:
                 raise HelperError("Request schema is invalid")
             operation = value["operation"]
-            if operation not in {"start", "stop", "karing-preflight", "restart-singbox"}:
+            if operation not in {"start", "stop", "karing-preflight", "restart-singbox", "quiesce-singbox"}:
                 raise HelperError("Request operation is unsupported")
             lease_id = validate_uuid(value["leaseId"])
             if operation == "karing-preflight":
@@ -228,6 +228,11 @@
                     self._handle_stop(request_id, lease_id, True)
                 else:
                     self._handle_stop(request_id, lease_id)
+                return True
+            if operation == "quiesce-singbox":
+                if value["payload"] is not None:
+                    raise HelperError("Classifier quiescence does not accept a payload")
+                self._handle_quiesce(request_id, lease_id)
                 return True
             if operation == "restart-singbox":
                 if value["payload"] is not None:
@@ -255,6 +260,48 @@
         finally:
             self._worker_finished(threading.current_thread())
 
+    def _quiesce_worker(self, request_id, lease_id, lease):
+        failure = None
+        try:
+            try:
+                exit_code = lease.quiesce()
+            except Exception as error:
+                failure = error
+            finally:
+                with self._lock:
+                    self._quiescing.discard(lease_id)
+            if failure is None:
+                self._respond_success(request_id, {"exitCode": exit_code})
+            else:
+                self._emit_diagnostic("quiesce", failure, request_id, "singbox-run")
+                self._respond_failure(request_id, self._safe_failure_message(failure), failure)
+        finally:
+            self._worker_finished(threading.current_thread())
+
+    def _handle_quiesce(self, request_id, lease_id):
+        rejected = False
+        failure = None
+        with self._lock:
+            lease = self._leases.get(lease_id)
+            if (self._closing or lease_id in self._pending or lease_id in self._stopping
+                    or lease_id in self._quiescing or lease is None or not lease.can_quiesce()):
+                rejected = True
+            else:
+                self._quiescing.add(lease_id)
+                try:
+                    self._track_worker(
+                        lambda: self._quiesce_worker(request_id, lease_id, lease),
+                        "ozero-helper-classifier-quiesce",
+                    )
+                except Exception as error:
+                    self._quiescing.discard(lease_id)
+                    failure = error
+        if failure is not None:
+            self._emit_diagnostic("quiesce", failure, request_id, "singbox-run")
+            self._respond_failure(request_id, self._safe_failure_message(failure), failure)
+        elif rejected:
+            self._respond_failure(request_id)
+
     def _handle_start(self, request_id, lease_id, payload, restart=False):
         failure = None
         rejected = False
@@ -262,6 +309,7 @@
             restart_lease = self._leases.get(lease_id) if restart else None
             if (
                 self._closing or lease_id in self._pending or lease_id in self._stopping
+                or lease_id in self._quiescing
                 or restart and (restart_lease is None or not restart_lease.can_restart())
                 or not restart and (lease_id in self._leases or len(self._leases) + len(self._pending) >= MAX_SESSION_LEASES)
             ):

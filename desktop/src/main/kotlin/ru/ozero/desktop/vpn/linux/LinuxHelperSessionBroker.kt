@@ -661,6 +661,7 @@ internal class LinuxHelperSessionBrokerClient(
         var stopped = false
         var startPending = true
         var startRequestSent = false
+        var classifierQuiesceRequested = false
         val cancelledBeforeRequest = CompletableFuture<Unit>()
         var cancellationFailure: LinuxHelperBrokerException? = null
     }
@@ -791,6 +792,7 @@ internal class LinuxHelperSessionBrokerClient(
             require(
                 previous.mode == "singbox-run" &&
                     previous.exitSignal.isDone &&
+                    !previous.classifierQuiesceRequested &&
                     !previous.stopped &&
                     !previous.startPending &&
                     previous.stopFuture == null
@@ -810,6 +812,34 @@ internal class LinuxHelperSessionBrokerClient(
             // still owns the classifier slot and protected route/device leases.
             replacement.exitSignal.completeExceptionally(restartFailure)
             throw restartFailure
+        }
+    }
+
+    /** Terminally stop the exact owned classifier while retaining its route and device leases. */
+    fun quiesceClassifier(leaseId: String, timeoutMillis: Long) {
+        validateLinuxHelperLeaseId(leaseId)
+        require(timeoutMillis > 0)
+        val owned = synchronized(stateLock) {
+            checkAvailable()
+            val previous = leases[leaseId] ?: error("The owned Linux classifier is unavailable")
+            val ownedClassifier = previous.mode == "singbox-run" && !previous.stopped
+            val settled = !previous.startPending && previous.stopFuture == null
+            require(ownedClassifier && settled) { "Only the owned Linux policy classifier can be quiesced" }
+            // Even a lost response must not permit restarting a dead target's
+            // classifier. Explicit Stop still owns complete cleanup.
+            previous.classifierQuiesceRequested = true
+            previous
+        }
+        val reply = request("quiesce-singbox", leaseId, null, timeoutMillis, owned)
+        val code = reply.opt("exitCode")
+        require(reply.length() == 1 && code is Int && code in -255..255) {
+            "The classifier exit response is invalid"
+        }
+        if (!owned.exitSignal.complete(code) && !owned.exitSignal.isCompletedExceptionally) {
+            // A failed restart may have completed the signal without a real
+            // exit status. The exact retained lease reply establishes that
+            // status now; only a previous confirmed status can contradict it.
+            require(owned.exitSignal.getNow(null) == code) { "The classifier exit identity changed" }
         }
     }
 
@@ -999,7 +1029,7 @@ internal class LinuxHelperSessionBrokerClient(
         timeoutMillis: Long,
         leaseState: LeaseState? = null,
     ): JSONObject {
-        require(operation in setOf("start", "stop", "karing-preflight", "restart-singbox"))
+        require(operation in setOf("start", "stop", "karing-preflight", "restart-singbox", "quiesce-singbox"))
         require(timeoutMillis > 0)
         ensureReady(leaseState)
         checkAvailable()
@@ -1771,6 +1801,11 @@ internal object LinuxHelperSessionBroker {
         // Recovery belongs to the existing privileged broker, never a fresh helper.
         val active = checkNotNull(client) { "The owned Linux helper is unavailable" }
         active.restartClassifier(leaseId, timeoutMillis)
+    }
+
+    val quiesceClassifier: (String, Long) -> Unit = { leaseId, timeoutMillis ->
+        val active = checkNotNull(client) { "The owned Linux helper is unavailable" }
+        active.quiesceClassifier(leaseId, timeoutMillis)
     }
 
     fun markYieldForActiveLeases() {

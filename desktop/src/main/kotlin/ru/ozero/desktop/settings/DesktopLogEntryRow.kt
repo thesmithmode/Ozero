@@ -31,7 +31,7 @@ internal fun DesktopLogEntryRow(
 ) {
     val time = DesktopLogTimestampFormatter.format(timestamp)
     val componentLabel = component.take(12)
-    val label = DesktopLogFilter.levelLabel(level)
+    val label = DesktopLogFilter.levelLabel(level, LocalDesktopLanguageTag.current)
     val levelColor = when (level) {
         DesktopLogStore.Level.ERROR -> OzeroDesktopPalette.StateDanger
         DesktopLogStore.Level.WARN -> OzeroDesktopPalette.Amber

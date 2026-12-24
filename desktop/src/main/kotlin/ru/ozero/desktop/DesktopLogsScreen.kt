@@ -43,6 +43,8 @@ import ru.ozero.desktop.settings.DesktopLogExport
 import ru.ozero.desktop.settings.DesktopLogEntry
 import ru.ozero.desktop.settings.DesktopLogEntryRow
 import ru.ozero.desktop.settings.DesktopLogFilter
+import ru.ozero.desktop.settings.LocalDesktopLanguageTag
+import ru.ozero.desktop.settings.desktopString
 
 @Composable
 internal fun DesktopLogsScreen(
@@ -74,22 +76,22 @@ internal fun DesktopLogsScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                "Файл: $logLocation",
+                desktopString("desktop_logs_file", logLocation),
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text2,
             )
-            TextButton(onClick = onRefresh) { Text("Обновить") }
+            TextButton(onClick = onRefresh) { Text(desktopString("ip_card_refresh")) }
             TextButton(
                 onClick = { onCopy(DesktopLogExport.sanitize(entries.joinToString("\n") { it })) },
                 enabled = entries.isNotEmpty(),
-            ) { Text("Копировать всё") }
+            ) { Text(desktopString("desktop_logs_copy_all")) }
             TextButton(
                 onClick = {
                     onCopy(DesktopLogExport.sanitize(filteredEntries.joinToString("\n") { it.source }))
                 },
                 enabled = filteredEntries.isNotEmpty(),
-            ) { Text("Копировать") }
+            ) { Text(desktopString("logs_copy")) }
         }
         error?.let { InfoCard(it) }
         DesktopLogFilterRow(
@@ -132,14 +134,22 @@ internal fun DesktopLogsScreen(
                 enabled = filteredEntries.isNotEmpty(),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
             ) {
-                Text("Экспорт .log", style = MaterialTheme.typography.labelSmall, color = OzeroDesktopPalette.Text2)
+                Text(
+                    desktopString("logs_export"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = OzeroDesktopPalette.Text2,
+                )
             }
             TextButton(
                 onClick = { showClearConfirmation = true },
                 enabled = entries.isNotEmpty(),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
             ) {
-                Text("Очистить", style = MaterialTheme.typography.labelSmall, color = OzeroDesktopPalette.StateDanger)
+                Text(
+                    desktopString("logs_clear_cd"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = OzeroDesktopPalette.StateDanger,
+                )
             }
         }
         actionMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text2) }
@@ -147,16 +157,16 @@ internal fun DesktopLogsScreen(
     if (showClearConfirmation) {
         AlertDialog(
             onDismissRequest = { showClearConfirmation = false },
-            title = { Text("Очистить журнал?") },
-            text = { Text("Все сохранённые записи журнала будут удалены.") },
+            title = { Text(desktopString("desktop_logs_clear_title")) },
+            text = { Text(desktopString("desktop_logs_clear_message")) },
             confirmButton = {
                 TextButton(onClick = {
                     showClearConfirmation = false
                     onClear()
-                }) { Text("Очистить журнал") }
+                }) { Text(desktopString("desktop_logs_clear_confirm")) }
             },
             dismissButton = {
-                TextButton(onClick = { showClearConfirmation = false }) { Text("Отмена") }
+                TextButton(onClick = { showClearConfirmation = false }) { Text(desktopString("backup_cancel")) }
             },
         )
     }
@@ -183,7 +193,7 @@ private fun DesktopLogList(
         if (filteredEntries.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    "Нет событий для выбранных фильтров.",
+                    desktopString("desktop_logs_no_filtered"),
                     style = MaterialTheme.typography.bodySmall,
                     color = OzeroDesktopPalette.Text3,
                     fontFamily = FontFamily.Monospace,
@@ -239,7 +249,11 @@ private fun DesktopLogFilterRow(
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             ) {
                 Text(
-                    if (displayLevelLabels) DesktopLogFilter.levelFilterLabel(item) else item,
+                    if (displayLevelLabels || item == DesktopLogFilter.ALL) {
+                        DesktopLogFilter.levelFilterLabel(item, LocalDesktopLanguageTag.current)
+                    } else {
+                        item
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = if (active) OzeroDesktopPalette.Ink else OzeroDesktopPalette.Text2,
                     fontFamily = FontFamily.Monospace,

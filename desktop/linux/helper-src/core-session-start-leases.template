@@ -494,13 +494,17 @@ def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
             monitor_managed_process(lease_id, uid, process, "singbox-run"),
         )
 
+    def abort_classifier_process():
+        terminate_started_process(process)
+        return process.poll()
+
     return SessionBrokerLease(
         {"ready": "READY", "pid": process.pid},
         cleanup_singbox_run,
         monitor_managed_process(lease_id, uid, process, "singbox-run"),
         retain_on_exit=True,
         restart=restart_classifier,
-        abort_restart=lambda: terminate_started_process(process),
+        abort_restart=abort_classifier_process,
     )
 
 

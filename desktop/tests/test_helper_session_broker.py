@@ -1020,6 +1020,135 @@ class HelperSessionBrokerTest(unittest.TestCase):
         self.assertTrue(output.wait_for(REQUEST_B))
         cleanup.assert_called_once()
 
+    def test_quiesce_classifier_is_terminal_and_does_not_release_owned_guard(self):
+        output = ResponseOutput()
+        cleanup = mock.Mock()
+        terminate = mock.Mock(return_value=-15)
+        restart = mock.Mock()
+        lease = helper.SessionBrokerLease(
+            {"ready": "READY", "pid": 42}, cleanup, retain_on_exit=True,
+            restart=restart, abort_restart=terminate,
+        )
+        other = helper.SessionBrokerLease({"ready": "READY"}, mock.Mock(), retain_on_exit=True)
+        broker = helper.SessionBroker(1000, 1000, 0, output, persistent_recovery=False)
+        broker._leases.update({LEASE_A: lease, LEASE_B: other})
+
+        def request(index, operation, lease_id, payload=None):
+            request_id = f"32345678-1234-4234-8234-{index:012x}"
+            self.assertTrue(broker._handle_request(json.loads(frame(request_id, operation, lease_id, payload))))
+            self.assertTrue(output.wait_for(request_id))
+            return next(item for item in read_frames(output) if item.get("requestId") == request_id)
+
+        self.assertFalse(request(1, "quiesce-singbox", LEASE_B)["ok"])
+        self.assertFalse(request(2, "quiesce-singbox", LEASE_A, {})["ok"])
+        self.assertEqual({"exitCode": -15}, request(3, "quiesce-singbox", LEASE_A)["result"])
+        self.assertEqual({"exitCode": -15}, request(4, "quiesce-singbox", LEASE_A)["result"])
+        terminate.assert_called_once()
+        cleanup.assert_not_called()
+        self.assertIs(lease, broker._leases[LEASE_A])
+        self.assertFalse(lease.can_restart())
+        self.assertFalse(request(5, "restart-singbox", LEASE_A)["ok"])
+        restart.assert_not_called()
+        broker._on_exit(LEASE_A, -15, lease, lease._stop_requested)
+        self.assertFalse(any(item.get("event") == "exit" for item in read_frames(output)))
+        self.assertTrue(request(6, "stop", LEASE_A)["ok"])
+        cleanup.assert_called_once()
+        self.assertNotIn(LEASE_A, broker._leases)
+        self.assertFalse(request(7, "quiesce-singbox", LEASE_A)["ok"])
+
+    def test_failed_quiescence_can_retry_exact_process_but_never_restart(self):
+        cleanup = mock.Mock()
+        terminate = mock.Mock(side_effect=[helper.HelperError("still running"), None, -9])
+        restart = mock.Mock()
+        lease = helper.SessionBrokerLease(
+            {"ready": "READY", "pid": 42}, cleanup, retain_on_exit=True,
+            restart=restart, abort_restart=terminate,
+        )
+        output = ResponseOutput()
+        broker = helper.SessionBroker(1000, 1000, 0, output, persistent_recovery=False)
+        broker._leases[LEASE_A] = lease
+        for index in range(3):
+            request_id = f"42345678-1234-4234-8234-{index:012x}"
+            broker._handle_request(json.loads(frame(request_id, "quiesce-singbox", LEASE_A, None)))
+            self.assertTrue(output.wait_for(request_id))
+            response = next(value for value in read_frames(output) if value.get("requestId") == request_id)
+            self.assertEqual(index == 2, response["ok"])
+            self.assertFalse(lease.can_restart())
+            cleanup.assert_not_called()
+        self.assertEqual(-9, response["result"]["exitCode"])
+        self.assertIs(lease, broker._leases[LEASE_A])
+        self.assertEqual(3, terminate.call_count)
+        restart.assert_not_called()
+        lease.stop()
+        cleanup.assert_called_once()
+
+    def test_failed_explicit_stop_still_allows_exact_terminal_quiescence(self):
+        cleanup = mock.Mock(side_effect=[helper.HelperError("still running"), None])
+        terminate = mock.Mock(return_value=-15)
+        restart = mock.Mock()
+        lease = helper.SessionBrokerLease(
+            {"ready": "READY", "pid": 42}, cleanup, retain_on_exit=True,
+            restart=restart, abort_restart=terminate,
+        )
+        output = ResponseOutput()
+        broker = helper.SessionBroker(1000, 1000, 0, output, persistent_recovery=False)
+        broker._leases[LEASE_A] = lease
+
+        def request(index, operation):
+            request_id = f"52345678-1234-4234-8234-{index:012x}"
+            broker._handle_request(json.loads(frame(request_id, operation, LEASE_A, None)))
+            self.assertTrue(output.wait_for(request_id))
+            return next(value for value in read_frames(output) if value.get("requestId") == request_id)
+
+        self.assertFalse(request(1, "stop")["ok"])
+        self.assertIs(lease, broker._leases[LEASE_A])
+        self.assertFalse(lease.can_restart())
+        self.assertEqual({"exitCode": -15}, request(2, "quiesce-singbox")["result"])
+        terminate.assert_called_once()
+        cleanup.assert_called_once()
+        self.assertFalse(request(3, "restart-singbox")["ok"])
+        restart.assert_not_called()
+        self.assertTrue(request(4, "stop")["ok"])
+        self.assertEqual(2, cleanup.call_count)
+        self.assertNotIn(LEASE_A, broker._leases)
+
+    def test_explicit_stop_waits_for_quiescence_and_capacity_rejection_keeps_lease(self):
+        entered = threading.Event()
+        release = threading.Event()
+        cleanup = mock.Mock()
+
+        def terminate():
+            entered.set()
+            if not release.wait(3):
+                raise helper.HelperError("test did not release quiescence")
+            return -15
+
+        lease = helper.SessionBrokerLease(
+            {"ready": "READY", "pid": 42}, cleanup, retain_on_exit=True,
+            restart=mock.Mock(), abort_restart=terminate,
+        )
+        output = ResponseOutput()
+        broker = helper.SessionBroker(1000, 1000, 0, output, persistent_recovery=False)
+        broker._leases[LEASE_A] = lease
+        with mock.patch.object(broker, "_track_worker", side_effect=helper.SessionCapacityError("busy")):
+            broker._handle_request(json.loads(frame(REQUEST_A, "quiesce-singbox", LEASE_A, None)))
+            self.assertTrue(output.wait_for(REQUEST_A))
+        self.assertFalse(broker._quiescing)
+        self.assertFalse(read_frames(output)[-1]["ok"])
+        try:
+            broker._handle_request(json.loads(frame(REQUEST_B, "quiesce-singbox", LEASE_A, None)))
+            self.assertTrue(entered.wait(1))
+            broker._handle_request(json.loads(frame(REQUEST_C, "stop", LEASE_A, None)))
+            self.assertFalse(output.wait_for(REQUEST_C, timeout=0.05))
+            cleanup.assert_not_called()
+            release.set()
+            self.assertTrue(output.wait_for(REQUEST_B, timeout=3))
+            self.assertTrue(output.wait_for(REQUEST_C, timeout=3))
+            cleanup.assert_called_once()
+            self.assertNotIn(LEASE_A, broker._leases)
+        finally:
+            release.set()
+
     def test_explicit_stop_failure_cannot_resurrect_classifier(self):
         cleanup = mock.Mock(side_effect=helper.HelperError("cleanup incomplete"))
         restart = mock.Mock()

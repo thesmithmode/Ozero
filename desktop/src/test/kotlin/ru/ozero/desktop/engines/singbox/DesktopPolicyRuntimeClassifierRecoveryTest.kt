@@ -3,6 +3,7 @@ package ru.ozero.desktop.engines.singbox
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Job
@@ -110,11 +111,12 @@ class DesktopPolicyRuntimeClassifierRecoveryTest {
                 reader.join(1_000)
                 assertFalse(reader.isAlive)
                 assertTrue(reply.await(1, TimeUnit.SECONDS))
-                assertTrue(await { fixture.process.state() is PolicyTunProcess.State.Running })
+                assertTrue(await { fixture.process.quiesces.get() == 1 })
+                assertTrue(fixture.process.state() is PolicyTunProcess.State.Failed)
                 assertEquals(DesktopVpnController.State.FAILED, runtime.snapshot().state)
-                assertTrue(fixture.events.isEmpty())
+                assertEquals(listOf("quiesce"), fixture.events)
                 assertTrue(runtime.disconnect().get(3, TimeUnit.SECONDS))
-                assertEquals(listOf("process", "routes", "device", "target:masque"), fixture.events)
+                assertEquals(listOf("quiesce", "process", "routes", "device", "target:masque"), fixture.events)
             } finally {
                 reply.countDown()
                 reader.join(1_000)
@@ -136,18 +138,98 @@ class DesktopPolicyRuntimeClassifierRecoveryTest {
             assertEquals(DesktopVpnController.State.FAILED, runtime.snapshot().state)
             assertFalse(runtime.recheck(session))
             assertEquals(0, fixture.process.restarts.get())
-            assertTrue(fixture.events.isEmpty())
+            assertTrue(await { fixture.process.quiesces.get() == 1 })
+            assertTrue(fixture.process.state() is PolicyTunProcess.State.Failed)
+            assertEquals(listOf("quiesce"), fixture.events)
+            assertEquals(listOf("masque"), runtime.snapshot().reservedEngineIds)
             assertTrue(runtime.disconnect().get(3, TimeUnit.SECONDS))
+            assertEquals(listOf("quiesce", "process", "routes", "device", "target:masque"), fixture.events)
+        }
+    }
+
+    @Test
+    fun `a target exit during explicit Stop cannot queue a stale quiescence`() {
+        val stopping = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val fixture = Fixture(beforeStop = {
+            stopping.countDown()
+            check(release.await(3, TimeUnit.SECONDS))
+            true
+        })
+        val targetExit = CompletableFuture<Int>()
+        val target = object : PolicyTunTarget by fixture.target {
+            override fun exitSignal() = targetExit
+            override fun isExited() = targetExit.isDone
+        }
+        fixture.runtime.use { runtime ->
+            fixture.start(target)
+            val stop = runtime.disconnect()
+            try {
+                assertTrue(stopping.await(2, TimeUnit.SECONDS))
+                targetExit.complete(2)
+                release.countDown()
+                assertTrue(stop.get(3, TimeUnit.SECONDS))
+                assertEquals(0, fixture.process.quiesces.get())
+                assertEquals(listOf("process", "routes", "device", "target:masque"), fixture.events)
+            } finally {
+                release.countDown()
+            }
+        }
+    }
+
+    @Test
+    fun `target loss retries transient quiescence without releasing protection`() {
+        val fixture = Fixture(beforeQuiesce = { attempt -> attempt > 1 })
+        val targetExit = CompletableFuture<Int>()
+        val target = object : PolicyTunTarget by fixture.target {
+            override fun exitSignal() = targetExit
+            override fun isExited() = targetExit.isDone
+        }
+        fixture.runtime.use { runtime ->
+            fixture.start(target)
+            targetExit.complete(2)
+            assertTrue(await { fixture.events == listOf("quiesce") })
+            assertEquals(2, fixture.process.quiesces.get())
+            assertEquals(0, fixture.process.restarts.get())
+            assertEquals(DesktopVpnController.State.FAILED, runtime.snapshot().state)
+            assertEquals(listOf("masque"), runtime.snapshot().reservedEngineIds)
+            assertTrue(runtime.disconnect().get(3, TimeUnit.SECONDS))
+            assertEquals(listOf("quiesce", "process", "routes", "device", "target:masque"), fixture.events)
+        }
+    }
+
+    @Test
+    fun `failed explicit stop retains target exit observation and exact quiescence`() {
+        val stopAttempts = AtomicInteger()
+        val fixture = Fixture(beforeStop = { stopAttempts.incrementAndGet() > 1 })
+        val targetExit = CompletableFuture<Int>()
+        val target = object : PolicyTunTarget by fixture.target {
+            override fun exitSignal() = targetExit
+            override fun isExited() = targetExit.isDone
+        }
+        fixture.runtime.use { runtime ->
+            fixture.start(target)
+            assertFalse(runtime.disconnect().get(3, TimeUnit.SECONDS))
+            assertTrue(fixture.events.isEmpty())
+            targetExit.complete(2)
+            assertTrue(await { fixture.events == listOf("quiesce") })
+            assertEquals(1, fixture.process.quiesces.get())
+            assertEquals(DesktopVpnController.State.FAILED, runtime.snapshot().state)
+            assertEquals(listOf("masque"), runtime.snapshot().reservedEngineIds)
+            assertTrue(runtime.disconnect().get(3, TimeUnit.SECONDS))
+            assertEquals(listOf("quiesce", "process", "routes", "device", "target:masque"), fixture.events)
         }
     }
 
     private inner class Fixture(
         beforeRestart: () -> Boolean = { true },
         onCancel: (Set<String>) -> Unit = {},
+        beforeStop: () -> Boolean = { true },
+        beforeQuiesce: (Int) -> Boolean = { true },
     ) {
-        val events = mutableListOf<String>()
+        val events = CopyOnWriteArrayList<String>()
         val target = DesktopPolicyRuntimeTestTarget("masque", 24001, events)
-        val process = RecoverableProcess(events, beforeRestart)
+        val process = RecoverableProcess(events, beforeRestart, beforeStop, beforeQuiesce)
         val runtime = DesktopPolicyRuntime(
             policyStore = desktopPolicyTestStore(directory.resolve("policy.json")),
             cancelPendingStarts = onCancel,
@@ -174,11 +256,14 @@ class DesktopPolicyRuntimeClassifierRecoveryTest {
     private class RecoverableProcess(
         private val events: MutableList<String>,
         private val beforeRestart: () -> Boolean,
+        private val beforeStop: () -> Boolean,
+        private val beforeQuiesce: (Int) -> Boolean,
     ) : PolicyTunProcess {
         @Volatile private var current: PolicyTunProcess.State = PolicyTunProcess.State.Stopped
 
         @Volatile var exit = CompletableFuture<Int>()
         val restarts = AtomicInteger()
+        val quiesces = AtomicInteger()
 
         override fun start(configJson: String, privateDataDirectory: Path): PolicyTunProcess.State =
             PolicyTunProcess.State.Running(77).also { current = it }
@@ -186,6 +271,15 @@ class DesktopPolicyRuntimeClassifierRecoveryTest {
         override fun state() = current
         override fun exitSignal() = exit
         override val supportsRetainedRestart = true
+        override val supportsRetainedQuiesce = true
+
+        override fun quiesceRetained(): Boolean {
+            if (!beforeQuiesce(quiesces.incrementAndGet())) return false
+            events += "quiesce"
+            current = PolicyTunProcess.State.Failed("quiesced")
+            exit.complete(-15)
+            return true
+        }
 
         override fun restartRetained(): PolicyTunProcess.State {
             restarts.incrementAndGet()
@@ -200,6 +294,7 @@ class DesktopPolicyRuntimeClassifierRecoveryTest {
         }
 
         override fun stop(): PolicyTunProcess.State {
+            if (!beforeStop()) return PolicyTunProcess.State.Failed("stop failed")
             events += "process"
             return PolicyTunProcess.State.Stopped.also { current = it }
         }

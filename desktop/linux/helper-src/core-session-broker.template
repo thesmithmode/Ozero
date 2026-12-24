@@ -10,6 +10,8 @@ class SessionBrokerLease:
         self._stop_requested = threading.Event()
         self._stopped = False
         self._explicit_stop_requested = False
+        self._quiesced = False
+        self._quiesce_exit_code = None
         self.monitor_thread = None
 
     @property
@@ -39,8 +41,31 @@ class SessionBrokerLease:
     def can_restart(self):
         return (
             self._restart is not None and self._retain_on_exit and self.stop_requested
-            and not self._stopped and not self._explicit_stop_requested
+            and not self._stopped and not self._explicit_stop_requested and not self._quiesced
         )
+
+    def can_quiesce(self):
+        return (
+            self._restart is not None and self._abort_restart is not None and self._retain_on_exit
+            and not self._stopped
+        )
+
+    def quiesce(self):
+        """Stop only this retained classifier after a target loss; never release its protection."""
+        with self._lock:
+            if not self.can_quiesce():
+                raise HelperError("Only an owned retained policy classifier can be quiesced")
+            if self._quiesce_exit_code is not None:
+                return self._quiesce_exit_code
+            # A target-loss quiescence is terminal for this configuration even
+            # if termination fails. The exact lease is still available for Stop.
+            self._quiesced = True
+            self._stop_requested.set()
+            exit_code = self._abort_restart()
+            if type(exit_code) is not int:
+                raise HelperError("The classifier exit could not be verified")
+            self._quiesce_exit_code = exit_code
+            return exit_code
 
     def restart_after_exit(self, cancel_event):
         with self._lock:
@@ -170,6 +195,7 @@ class SessionBroker:
         self._leases = {}
         self._pending = {}
         self._stopping = set()
+        self._quiescing = set()
         self._stop_waiters = {}
         self._workers = set()
         self._closing = False
