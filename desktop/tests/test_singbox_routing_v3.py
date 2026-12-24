@@ -284,6 +284,7 @@ class RoutingV3ValidationTest(unittest.TestCase):
             lambda c: c["route"]["rules"].extend([c["route"]["rules"][-1]] * 1024),
             lambda c: c["route"]["rules"][3].update(ip_cidr=["203.0.113.0/24"]),
             lambda c: c["route"]["rules"][8].update(outbound="engine"),
+            lambda c: c["outbounds"][-1].update(server="::1"),
         ):
             invalid = copy.deepcopy(config)
             mutate(invalid)

@@ -437,9 +437,9 @@ internal fun OzeroDesktopApp(
 ) {
     val ui = LocalDesktopAppUiOverrides.current
     val settingsScrollState = ui.settingsScrollState ?: rememberScrollState()
-    val singboxSettingsScrollState = ui.singboxSettingsScrollState ?: rememberScrollState()
+    val singboxSettingsScrollState = ui.singboxSettingsScrollState ?: rememberLazyListState()
     val fptnSettingsScrollState = ui.fptnSettingsScrollState ?: rememberScrollState()
-    val gfVpnSettingsScrollState = rememberScrollState()
+    val gfVpnSettingsScrollState = rememberLazyListState()
     val warpSettingsScrollState = ui.warpSettingsScrollState ?: rememberScrollState()
     val masqueSettingsScrollState = ui.masqueSettingsScrollState ?: rememberScrollState()
     val splitTunnelScrollState = ui.splitTunnelScrollState ?: rememberScrollState()

@@ -102,9 +102,9 @@ internal class DesktopAppState(
             uiState.value = value
         }
     lateinit var settingsScrollState: ScrollState
-    lateinit var singboxSettingsScrollState: ScrollState
+    lateinit var singboxSettingsScrollState: LazyListState
     lateinit var fptnSettingsScrollState: ScrollState
-    lateinit var gfVpnSettingsScrollState: ScrollState
+    lateinit var gfVpnSettingsScrollState: LazyListState
     lateinit var warpSettingsScrollState: ScrollState
     lateinit var masqueSettingsScrollState: ScrollState
     lateinit var splitTunnelScrollState: ScrollState

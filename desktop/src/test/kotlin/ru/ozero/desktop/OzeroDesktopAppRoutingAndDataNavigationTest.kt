@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -227,7 +228,7 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
     fun `root subscription add rejects local URL before persisting an entry`() {
-        val singboxScroll = ScrollState(0)
+        val singboxScroll = LazyListState()
         withApp(singboxSettingsScrollState = singboxScroll) {
             clickDock("Настройки")
             clickText("Sing-box")

@@ -1,13 +1,16 @@
 package ru.ozero.desktop.settings
 
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
@@ -34,6 +37,7 @@ import ru.ozero.desktop.engines.gfvpn.GfVpnTcpLatencyProbe
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
+internal const val DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG = "desktop-gfvpn-settings-scroll"
 internal const val DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX = "desktop-gfvpn-node-"
 
 /** Connection status, action and label for gfVPN v2. */
@@ -105,7 +109,7 @@ fun DesktopGfVpnSettingsScreen(
     operationPending: Boolean,
     actions: DesktopGfVpnActions,
     modifier: Modifier = Modifier,
-    scrollState: ScrollState = rememberScrollState(),
+    scrollState: LazyListState = rememberLazyListState(),
     showTitle: Boolean = true,
     runtimeSupported: Boolean = true,
 ) {
@@ -122,78 +126,97 @@ fun DesktopGfVpnSettingsScreen(
     val editingEnabled = state == DesktopVpnController.State.STOPPED && !operationPending && !busy
     val presentation = desktopGfVpnPresentation(state, LocalDesktopLanguageTag.current)
     val configured = hasGfVpnStartInput(settings, nodes)
-    Column(
-        modifier = modifier.fillMaxWidth().padding(16.dp).verticalScroll(scrollState),
+    LazyColumn(
+        modifier = modifier.fillMaxWidth().testTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG),
+        state = scrollState,
+        contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        if (showTitle) Text("gfVPN", style = MaterialTheme.typography.titleLarge)
-        DesktopGfVpnConnectionCard(
-            presentation = presentation,
-            state = state,
-            connectEnabled = runtimeSupported && configured && !unsaved && !operationPending && !busy,
-            runtimeSupported = runtimeSupported,
-            disconnectEnabled = !operationPending,
-            autoEnabled = autoEnabled,
-            autoToggleEnabled = editingEnabled && (runtimeSupported || autoEnabled),
-            onConnect = actions.onConnect,
-            onDisconnect = actions.onDisconnect,
-            onAutoEnabled = actions.onAutoEnabled,
-        )
-        message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        DesktopGfVpnServerList(
+        if (showTitle) item("title") { Text("gfVPN", style = MaterialTheme.typography.titleLarge) }
+        item("connection") {
+            DesktopGfVpnConnectionCard(
+                presentation = presentation,
+                state = state,
+                connectEnabled = runtimeSupported && configured && !unsaved && !operationPending && !busy,
+                runtimeSupported = runtimeSupported,
+                disconnectEnabled = !operationPending,
+                autoEnabled = autoEnabled,
+                autoToggleEnabled = editingEnabled && (runtimeSupported || autoEnabled),
+                onConnect = actions.onConnect,
+                onDisconnect = actions.onDisconnect,
+                onAutoEnabled = actions.onAutoEnabled,
+            )
+        }
+        message?.let { item("message") { Text(it, style = MaterialTheme.typography.bodySmall) } }
+        gfVpnServerItems(
             selection = GfVpnNodeSelector.canonicalSelection(nodes, settings.selection),
             nodes = nodes,
-            emptyText = desktopString(if (configured) "desktop_gfvpn_load_source" else "desktop_gfvpn_add_source"),
+            emptyTextKey = if (configured) "desktop_gfvpn_load_source" else "desktop_gfvpn_add_source",
             latencies = latencies,
             enabled = editingEnabled,
             onSelect = actions.onSelect,
             onMeasure = actions.onMeasure,
         )
-        Text(desktopString("desktop_gfvpn_sources"), style = MaterialTheme.typography.titleMedium)
-        OutlinedTextField(
-            value = manual,
-            onValueChange = { manual = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text(desktopString("desktop_gfvpn_links")) },
-            supportingText = {
-                Text(desktopString("desktop_gfvpn_links_hint"))
-            },
-            minLines = 4,
-            enabled = editingEnabled,
-        )
-        OutlinedTextField(
-            value = subscriptions,
-            onValueChange = { subscriptions = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text(desktopString("desktop_gfvpn_subscription_urls")) },
-            supportingText = { Text(desktopString("desktop_gfvpn_subscription_hint")) },
-            minLines = 2,
-            enabled = editingEnabled,
-        )
-        OutlinedTextField(
-            value = backend,
-            onValueChange = { backend = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text(desktopString("desktop_gfvpn_backend")) },
-            singleLine = true,
-            enabled = editingEnabled,
-        )
-        OutlinedTextField(
-            value = apiKey,
-            onValueChange = { apiKey = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text(desktopString("desktop_gfvpn_api_key")) },
-            visualTransformation = PasswordVisualTransformation(),
-            singleLine = true,
-            enabled = editingEnabled,
-        )
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        if (unsaved) {
-            Text(desktopString("desktop_gfvpn_save_before_connect"), style = MaterialTheme.typography.bodySmall)
+        item("sources") { Text(desktopString("desktop_gfvpn_sources"), style = MaterialTheme.typography.titleMedium) }
+        item("manual") {
+            OutlinedTextField(
+                value = manual,
+                onValueChange = { manual = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(desktopString("desktop_gfvpn_links")) },
+                supportingText = {
+                    Text(desktopString("desktop_gfvpn_links_hint"))
+                },
+                minLines = 4,
+                enabled = editingEnabled,
+            )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = {
+        item("subscriptions") {
+            OutlinedTextField(
+                value = subscriptions,
+                onValueChange = { subscriptions = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(desktopString("desktop_gfvpn_subscription_urls")) },
+                supportingText = { Text(desktopString("desktop_gfvpn_subscription_hint")) },
+                minLines = 2,
+                enabled = editingEnabled,
+            )
+        }
+        item("backend") {
+            OutlinedTextField(
+                value = backend,
+                onValueChange = { backend = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(desktopString("desktop_gfvpn_backend")) },
+                singleLine = true,
+                enabled = editingEnabled,
+            )
+        }
+        item("api-key") {
+            OutlinedTextField(
+                value = apiKey,
+                onValueChange = { apiKey = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(desktopString("desktop_gfvpn_api_key")) },
+                visualTransformation = PasswordVisualTransformation(),
+                singleLine = true,
+                enabled = editingEnabled,
+            )
+        }
+        error?.let { item("error") { Text(it, color = MaterialTheme.colorScheme.error) } }
+        if (unsaved) {
+            item("unsaved") {
+                Text(desktopString("desktop_gfvpn_save_before_connect"), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        item("source-actions") {
+            GfVpnSourceActions(
+                canSave = editingEnabled && unsaved,
+                canRefresh = editingEnabled &&
+                    actions.onRefresh != null &&
+                    !unsaved &&
+                    (settings.subscriptionUrls.isNotEmpty() || settings.backendSpec.isNotBlank()),
+                onSave = {
                     actions.onSave(
                         settings.withEditedSources(
                             manualLinks = manual.trim(),
@@ -203,17 +226,21 @@ fun DesktopGfVpnSettingsScreen(
                         ),
                     )
                 },
-                enabled = editingEnabled && unsaved,
-            ) { Text(desktopString("singbox_save_button")) }
-            OutlinedButton(
-                onClick = { actions.onRefresh?.invoke() },
-                enabled = editingEnabled &&
-                    actions.onRefresh != null &&
-                    !unsaved &&
-                    (settings.subscriptionUrls.isNotEmpty() || settings.backendSpec.isNotBlank()),
-                colors = desktopSurfaceOutlinedButtonColors(),
-            ) { Text(desktopString("desktop_gfvpn_refresh")) }
+                onRefresh = { actions.onRefresh?.invoke() },
+            )
         }
+    }
+}
+
+@Composable
+private fun GfVpnSourceActions(canSave: Boolean, canRefresh: Boolean, onSave: () -> Unit, onRefresh: () -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = onSave, enabled = canSave) { Text(desktopString("singbox_save_button")) }
+        OutlinedButton(
+            onClick = onRefresh,
+            enabled = canRefresh,
+            colors = desktopSurfaceOutlinedButtonColors(),
+        ) { Text(desktopString("desktop_gfvpn_refresh")) }
     }
 }
 
@@ -263,45 +290,57 @@ private fun DesktopGfVpnConnectionCard(
     }
 }
 
-@Composable
-private fun DesktopGfVpnServerList(
+private fun LazyListScope.gfVpnServerItems(
     selection: String,
     nodes: List<GfVpnNode>,
-    emptyText: String,
+    emptyTextKey: String,
     latencies: Map<String, Long?>,
     enabled: Boolean,
     onSelect: (String) -> Unit,
     onMeasure: () -> Unit,
 ) {
-    Text(desktopString("desktop_servers_heading"), style = MaterialTheme.typography.titleMedium)
+    item("server-heading") {
+        Text(desktopString("desktop_servers_heading"), style = MaterialTheme.typography.titleMedium)
+    }
     if (nodes.isEmpty()) {
-        Text(emptyText, style = MaterialTheme.typography.bodyMedium)
+        item("empty") { Text(desktopString(emptyTextKey), style = MaterialTheme.typography.bodyMedium) }
         return
     }
-    val countries = nodes.mapNotNull(GfVpnNode::country).distinct().sorted()
-    val options = listOf(GfVpnNodeSelector.AUTO to desktopString("desktop_gfvpn_fastest")) +
-        countries.map { "country:$it" to desktopString("desktop_gfvpn_country_label", it) } +
-        nodes.map { node ->
-            val latency = desktopGfVpnLatencyLabel(node, latencies, LocalDesktopLanguageTag.current)?.let {
-                " · $it"
-            }.orEmpty()
-            val addressLabel = if (node.protocol == GfVpnProtocol.WIREGUARD) {
-                " · " + node.localAddresses.joinToString(", ")
-            } else {
-                ""
-            }
-            node.key to node.label + " · " + node.protocol.scheme + addressLabel + latency
+    item("measure") {
+        OutlinedButton(onClick = onMeasure, enabled = enabled, colors = desktopSurfaceOutlinedButtonColors()) {
+            Text(desktopString("desktop_gfvpn_measure"))
         }
-    options.forEach { (key, label) ->
-        SettingsOptionCard(
-            label = label,
-            selected = selection == key,
-            enabled = enabled,
-            onClick = { onSelect(key) },
-            modifier = Modifier.testTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + key),
+    }
+    item("fastest") {
+        GfVpnOption(GfVpnNodeSelector.AUTO, desktopString("desktop_gfvpn_fastest"), selection, enabled, onSelect)
+    }
+    items(nodes.mapNotNull(GfVpnNode::country).distinct().sorted(), key = { "country:$it" }) { country ->
+        GfVpnOption(
+            "country:$country", desktopString("desktop_gfvpn_country_label", country), selection, enabled, onSelect,
         )
     }
-    OutlinedButton(onClick = onMeasure, enabled = enabled, colors = desktopSurfaceOutlinedButtonColors()) {
-        Text(desktopString("desktop_gfvpn_measure"))
+    items(nodes, key = { "node:" + it.key }) { node ->
+        val latency = desktopGfVpnLatencyLabel(node, latencies, LocalDesktopLanguageTag.current)?.let {
+            " · $it"
+        }.orEmpty()
+        val addressLabel = if (node.protocol == GfVpnProtocol.WIREGUARD) {
+            " · " + node.localAddresses.joinToString(", ")
+        } else {
+            ""
+        }
+        GfVpnOption(
+            node.key, node.label + " · " + node.protocol.scheme + addressLabel + latency, selection, enabled, onSelect,
+        )
     }
+}
+
+@Composable
+private fun GfVpnOption(key: String, label: String, selection: String, enabled: Boolean, onSelect: (String) -> Unit) {
+    SettingsOptionCard(
+        label = label,
+        selected = selection == key,
+        enabled = enabled,
+        onClick = { onSelect(key) },
+        modifier = Modifier.testTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + key),
+    )
 }

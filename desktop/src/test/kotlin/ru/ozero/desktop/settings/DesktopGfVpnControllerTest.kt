@@ -15,6 +15,8 @@ import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.gfvpn.GfVpnBackendSource
 import ru.ozero.desktop.engines.gfvpn.GfVpnCachedLink
 import ru.ozero.desktop.engines.gfvpn.GfVpnLatencyProbe
+import ru.ozero.desktop.engines.gfvpn.GfVpnShareLinks
+import ru.ozero.desktop.engines.gfvpn.GfVpnNodeSelector
 import ru.ozero.desktop.engines.gfvpn.GfVpnSubscriptionSource
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Catalog
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
@@ -95,6 +97,37 @@ class DesktopGfVpnControllerTest {
         assertEquals(7L, refreshed.lastRefreshMs)
         assertEquals(listOf("🇳🇱 Slow", "🇩🇪 Fast"), controller.nodes(refreshed).map { it.name })
         assertEquals(refreshed, controller.load().getOrThrow())
+    }
+
+    @Test
+    fun individuallyValidLargeSourcesFitTheStoreAndKeepTheExactSelectedServer() {
+        val path = dir.resolve("bounded-gfvpn.json")
+        val urls = (1..3).map { "https://source$it.example/list" }
+        val longPath = "p".repeat(2500)
+        fun link(source: String, index: Int) =
+            "trojan://pw@n$index.$source:443?type=ws&path=/$longPath#Node$index"
+        val selected = GfVpnShareLinks.parse(link("source3.example", 600))
+        val catalogue = GfVpnV2Catalog(
+            GfVpnSubscriptionSource { uri, _ ->
+                (1..600).joinToString("\n") { link(uri.host, it) }.also {
+                    assertTrue(it.toByteArray(Charsets.UTF_8).size <= 2 * 1024 * 1024)
+                }
+            }
+        )
+        val controller = DesktopGfVpnController(
+            store = DesktopGfVpnSettingsStore(path),
+            catalog = catalogue,
+            clock = { 7L },
+        )
+        val requested = GfVpnV2Settings(subscriptionUrls = urls, selection = selected.key)
+        val (result, warnings) = controller.refresh(requested).getOrThrow()
+        assertTrue(warnings.single().contains("Кэш gfVPN ограничен"))
+        assertTrue(Files.size(path) <= 4L * 1024 * 1024)
+        assertTrue(result.cachedLinks.size < 1800)
+        assertEquals(urls.map { "sub:$it" }.toSet(), result.cachedLinks.map { it.source }.toSet())
+        assertEquals(selected.key, GfVpnNodeSelector.filter(controller.nodes(result), selected.key).single().key)
+        assertEquals(result, controller.load().getOrThrow())
+        assertFalse(result.lastRefreshIncomplete)
     }
 
     @Test

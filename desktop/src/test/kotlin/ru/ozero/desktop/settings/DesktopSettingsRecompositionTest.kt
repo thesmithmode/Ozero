@@ -2,6 +2,7 @@ package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -82,7 +83,7 @@ class DesktopSettingsRecompositionTest {
             OzeroDesktopTheme {
                 SingboxProfileSettingsScreen(
                     modifier = Modifier.size(900.dp, 900.dp),
-                    scrollState = rememberScrollState(),
+                    scrollState = rememberLazyListState(),
                     profile = profile,
                     profileId = id,
                     savedProfileId = "saved",

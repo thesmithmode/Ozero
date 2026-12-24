@@ -6,9 +6,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -46,11 +44,11 @@ internal class DesktopGfVpnLocalizedScreenTest {
                 }
             }
         }
-        onNodeWithText("Connect gfVPN").assertIsNotEnabled()
-        onNodeWithText("Add a server or subscription link.").assertExists()
-        onNodeWithText("Server links (one per line)").performScrollTo().assertExists()
-        onNodeWithText("Subscription URLs (one per line)").performScrollTo().assertExists()
-        onNodeWithText("Save").performScrollTo().assertIsNotEnabled()
+        gfVpnText("Connect gfVPN").assertIsNotEnabled()
+        gfVpnText("Add a server or subscription link.").assertExists()
+        gfVpnText("Server links (one per line)").assertExists()
+        gfVpnText("Subscription URLs (one per line)").assertExists()
+        gfVpnText("Save").assertIsNotEnabled()
         onNodeWithText("Подключить gfVPN").assertDoesNotExist()
     }
 
@@ -84,9 +82,9 @@ internal class DesktopGfVpnLocalizedScreenTest {
                 }
             }
         }
-        onNodeWithText("WARP · wireguard · 2001:db8::1/128").assertExists()
-        onNodeWithText("WARP · wireguard · 192.0.2.20/32").assertExists()
-        onNodeWithTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + v6.key).assertIsSelected()
+        gfVpnText("WARP · wireguard · 2001:db8::1/128").assertExists()
+        gfVpnText("WARP · wireguard · 192.0.2.20/32").assertExists()
+        gfVpnNodeTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + v6.key).assertIsSelected()
     }
 
     @Test

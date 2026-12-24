@@ -118,9 +118,9 @@ internal class DesktopAppTestFixture(
         warpRuntimeSupport = windowsWarpSupport(serviceAvailable = false)
         backupDialogLauncher = this@DesktopAppTestFixture.backupDialogLauncher
         settingsScrollState = ScrollState(0)
-        singboxSettingsScrollState = ScrollState(0)
+        singboxSettingsScrollState = LazyListState()
         fptnSettingsScrollState = ScrollState(0)
-        gfVpnSettingsScrollState = ScrollState(0)
+        gfVpnSettingsScrollState = LazyListState()
         warpSettingsScrollState = ScrollState(0)
         masqueSettingsScrollState = ScrollState(0)
         splitTunnelScrollState = ScrollState(0)
@@ -133,7 +133,7 @@ internal class DesktopAppTestFixture(
     @Composable
     fun Content(
         settingsScrollState: ScrollState? = null,
-        singboxSettingsScrollState: ScrollState? = null,
+        singboxSettingsScrollState: LazyListState? = null,
         fptnSettingsScrollState: ScrollState? = null,
         trafficStatsListState: LazyListState? = null,
         splitTunnelScrollState: ScrollState? = null,

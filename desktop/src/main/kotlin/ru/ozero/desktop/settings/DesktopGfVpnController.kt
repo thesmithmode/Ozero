@@ -60,9 +60,31 @@ class DesktopGfVpnController(
         persist: Boolean = true,
         ipv6Enabled: Boolean = true,
     ): Result<Pair<GfVpnV2Settings, List<String>>> = runCatching {
-        val result = catalog.refresh(settings, clock(), ipv6Enabled)
+        val result = refreshBounded(settings, ipv6Enabled)
         if (persist) store.save(result.settings)
         result.settings to result.errors
+    }
+
+    private fun refreshBounded(settings: GfVpnV2Settings, ipv6Enabled: Boolean): GfVpnRefreshResult {
+        val result = catalog.refresh(settings, clock(), ipv6Enabled)
+        val selection = settings.selection
+        val selectedLink = if (selection.isBlank() ||
+            selection == GfVpnNodeSelector.AUTO ||
+            selection.startsWith("country:")
+        ) {
+            null
+        } else {
+            GfVpnNodeSelector.filter(catalog.nodes(result.settings), selection).firstOrNull()?.link
+        }
+        val bounded = DesktopGfVpnSettingsStore.boundRefreshedCache(result.settings, selectedLink)
+        val dropped = result.settings.cachedLinks.size - bounded.cachedLinks.size
+        return if (dropped == 0) {
+            result
+        } else {
+            GfVpnRefreshResult(
+                bounded, result.errors + "Кэш gfVPN ограничен размером: пропущено серверов — $dropped.",
+            )
+        }
     }
 
     fun measure(settings: GfVpnV2Settings, ipv6Enabled: Boolean = true): Map<String, Long?> {
@@ -91,7 +113,7 @@ class DesktopGfVpnController(
     ): Result<DesktopGfVpnStartPlan> = runCatching {
         val bundled = supportedRuntime()
         val initialRefresh = if (needsInitialRefresh(settings, catalog.nodes(settings))) {
-            catalog.refresh(settings, clock(), ipv6Enabled)
+            refreshBounded(settings, ipv6Enabled)
         } else {
             null
         }

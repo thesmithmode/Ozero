@@ -69,9 +69,7 @@ class DesktopGfVpnSettingsStore(file: Path = DesktopPaths.current.gfVpn()) {
 
     @Synchronized
     fun save(settings: GfVpnV2Settings) {
-        val content = encode(settings).apply {
-            if (settings.lastRefreshIncomplete) put("lastRefreshIncomplete", true)
-        }.toString().toByteArray(Charsets.UTF_8)
+        val content = encodeLocal(settings).toString().toByteArray(Charsets.UTF_8)
         try {
             writePrivate(content)
         } finally {
@@ -117,13 +115,46 @@ class DesktopGfVpnSettingsStore(file: Path = DesktopPaths.current.gfVpn()) {
             .put("lastRefreshMs", settings.lastRefreshMs)
             .put(
                 "cachedLinks",
-                JSONArray(
-                    settings.cachedLinks.map { entry ->
-                        JSONObject().put("link", entry.link).put("source", entry.source)
-                            .apply { entry.country?.let { put("country", it) } }
-                    },
-                ),
+                JSONArray(settings.cachedLinks.map(::encodeLink)),
             )
+
+        private fun encodeLink(entry: GfVpnCachedLink): JSONObject =
+            JSONObject().put("link", entry.link).put("source", entry.source)
+                .apply { entry.country?.let { put("country", it) } }
+
+        private fun encodeLocal(settings: GfVpnV2Settings): JSONObject = encode(settings).apply {
+            if (settings.lastRefreshIncomplete) put("lastRefreshIncomplete", true)
+        }
+
+        // The persisted UTF-8 JSON can exceed the store cap even when every individual
+        // source body was within its limit. Preserve the exact selected node and
+        // distribute the available space among configured sources without changing provider order.
+        internal fun boundRefreshedCache(settings: GfVpnV2Settings, selectedLink: String?): GfVpnV2Settings {
+            val links = settings.cachedLinks
+            val baseSize = encodeLocal(settings.copy(cachedLinks = emptyList()))
+                .toString().toByteArray(Charsets.UTF_8).size
+            var remaining = MAX_FILE_BYTES - baseSize
+            if (remaining < 0) throw IOException("Настройки gfVPN слишком большие")
+            val sizes = links.map { encodeLink(it).toString().toByteArray(Charsets.UTF_8).size }
+            if (sizes.sumOf(Int::toLong) + (links.size - 1).coerceAtLeast(0) <= remaining) return settings
+            val kept = mutableSetOf<Int>()
+            fun admit(index: Int): Boolean {
+                if (index in kept) return true
+                val cost = sizes[index] + if (kept.isEmpty()) 0 else 1
+                if (cost > remaining) return false
+                kept += index
+                remaining -= cost
+                return true
+            }
+            val selected = selectedLink?.let { link -> links.indexOfFirst { it.link == link } } ?: -1
+            if (selected >= 0 && !admit(selected)) throw IOException("Выбранный сервер gfVPN не помещается в кэш")
+            val queues = links.indices.groupBy { links[it].source }.values.map { ArrayDeque(it) }
+            // Round-robin admission avoids a single large source filling the whole cache.
+            while (remaining > 0 && queues.any { it.isNotEmpty() }) {
+                queues.forEach { queue -> if (queue.isNotEmpty()) admit(queue.removeFirst()) }
+            }
+            return settings.copy(cachedLinks = links.filterIndexed { index, _ -> index in kept })
+        }
 
         // This is operational metadata, not portable configuration. Older archive readers keep
         // the same strict schema; only a locally stored file may include the retry state.

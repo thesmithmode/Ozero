@@ -223,13 +223,15 @@ class DesktopSubscriptionStore(
 
     private fun validateGroups(groups: List<DesktopSubscriptionGroup>) {
         require(groups.size <= MAX_GROUPS) { "Too many desktop subscriptions" }
+        // Preserve the specific per-entry diagnostic before aggregate order admission,
+        // while validating each profile only once (not both in decode and here).
+        groups.forEach(::validateGroup)
         require(groups.map(DesktopSubscriptionGroup::id).distinct().size == groups.size) {
             "Subscription IDs must be unique"
         }
         require(groups.map(DesktopSubscriptionGroup::userOrder).sorted() == groups.indices.toList()) {
             "Subscription order must be contiguous"
         }
-        groups.forEach(::validateGroup)
     }
 
     private fun validateGroup(group: DesktopSubscriptionGroup) {

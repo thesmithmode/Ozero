@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -123,7 +124,7 @@ class DesktopAppSubscriptionRefreshRecoveryTest {
                 runComposeUiTest {
                     mainClock.autoAdvance = false
                     val settingsScroll = ScrollState(0)
-                    val singboxScroll = ScrollState(0)
+                    val singboxScroll = LazyListState()
                     setContent {
                         fixture.Content(
                             settingsScrollState = settingsScroll,
@@ -141,7 +142,7 @@ class DesktopAppSubscriptionRefreshRecoveryTest {
                         responseWritten.await(5, TimeUnit.SECONDS),
                         "Manual refresh should finish its loopback response",
                     )
-                    awaitText("FreshPrimary")
+                    awaitText(singboxScroll, "FreshPrimary")
                     scrollToEnd(singboxScroll)
                     onNodeWithText("FreshPrimary").assertIsDisplayed()
                     assertTrue(
@@ -178,16 +179,24 @@ class DesktopAppSubscriptionRefreshRecoveryTest {
         waitForIdle()
     }
 
-    private fun ComposeUiTest.awaitText(text: String) {
+    private fun ComposeUiTest.awaitText(scrollState: LazyListState, text: String) {
+        scrollToEnd(scrollState)
         waitUntil(timeoutMillis = 10_000) {
             mainClock.advanceTimeByFrame()
+            if (scrollState.canScrollForward) {
+                runOnIdle { scrollState.dispatchRawDelta(600f) }
+                mainClock.advanceTimeByFrame()
+            }
             onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
         }
     }
 
-    private fun ComposeUiTest.scrollToEnd(scrollState: ScrollState) {
+    private fun ComposeUiTest.scrollToEnd(scrollState: LazyListState) {
         mainClock.advanceTimeBy(100)
-        runOnIdle { scrollState.dispatchRawDelta(scrollState.maxValue.toFloat()) }
-        mainClock.advanceTimeBy(100)
+        repeat(50) {
+            if (!scrollState.canScrollForward) return
+            runOnIdle { scrollState.dispatchRawDelta(600f) }
+            mainClock.advanceTimeBy(16)
+        }
     }
 }

@@ -13,7 +13,7 @@ import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 internal data class DesktopAppUiOverrides(
     val settingsScrollState: ScrollState? = null,
     val homeScrollState: ScrollState? = null,
-    val singboxSettingsScrollState: ScrollState? = null,
+    val singboxSettingsScrollState: LazyListState? = null,
     val fptnSettingsScrollState: ScrollState? = null,
     val warpSettingsScrollState: ScrollState? = null,
     val masqueSettingsScrollState: ScrollState? = null,

@@ -484,9 +484,11 @@ def validate_singbox_policy_config(config, scoped_ports=None):
                     raise HelperError("sing-box numeric SOCKS route requires its scoped protected resolver")
         if route["final"] == scoped_tag and rules[-1] != {"action": "route", "outbound": scoped_tag}:
             raise HelperError("sing-box numeric SOCKS default requires its explicit scoped protected resolver")
+        scoped_outbound = next(outbound for outbound in outbounds if outbound["tag"] == scoped_tag)
+        if scoped_outbound["server"] != "127.0.0.1":
+            raise HelperError("sing-box numeric SOCKS route requires the exact marked IPv4 loopback listener")
         if scoped_ports is not None:
-            scoped_ports.append(next(outbound["server_port"] for outbound in outbounds
-                                     if outbound["tag"] == scoped_tag))
+            scoped_ports.append(scoped_outbound["server_port"])
     return bridge_interfaces if len(bridge_interfaces) > 1 else next(iter(bridge_interfaces), None)
 
 
