@@ -7,6 +7,7 @@ import ru.ozero.desktop.vpn.linux.linuxHelperInstallHint
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionStarting
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
+import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlan
 import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.routing.WindowsRouteSafety
@@ -207,7 +208,10 @@ class DesktopWarpConnection internal constructor(
     fun egressTarget(): DesktopWarpEgressTarget? = activeEgressTarget
 
     internal fun fullLinuxFallbackIpv6Available(): Boolean = synchronized(lock) {
-        activeEgressTarget != null && routedSocksFullFallback && !routedSocksIpv4Only
+        activeEgressTarget != null &&
+            routedSocksServer?.isClosed() == false &&
+            routedSocksFullFallback &&
+            !routedSocksIpv4Only
     }
 
     private fun ownsConnect(attempt: Long): Boolean = generation == attempt && operation == Operation.CONNECT
@@ -265,6 +269,9 @@ class DesktopWarpConnection internal constructor(
                     check(session is LinuxWarpSessionProvider.LinuxWarpSession) {
                         "A live Linux WARP session is required for Telegram egress routing."
                     }
+                    check(target.addresses.any { ':' !in it }) {
+                        "Telegram WSS requires a complete IPv4 WARP peer route."
+                    }
                     val parentLeaseId = target.parentHelperLeaseId
                         ?: error("The Linux WARP route lease is unavailable for Telegram egress.")
                     if (fullLinuxFallback) {
@@ -278,7 +285,9 @@ class DesktopWarpConnection internal constructor(
             WarpRoutedSocksServer(
                 ::isTelegramWssLeaseActive,
                 warpTargetSocketConnector = targetConnector,
-                ipv4Only = routedSocksIpv4Only,
+                // The old narrow Telegram connector remains IPv4-only. Egress
+                // family capability is advertised only to the explicit full relay.
+                ipv4Only = routedSocksIpv4Only || (activeEgressTarget != null && !fullLinuxFallback),
             ).also {
                 routedSocksServer = it
                 routedSocksFullFallback = fullLinuxFallback
@@ -614,7 +623,10 @@ class DesktopWarpConnection internal constructor(
                 } else {
                     shouldEnableWindowsWarpSocks(resolved.routePlan)
                 },
-                routedSocksIpv4Only = !hasFullWarpIpv6Route(resolved.routePlan),
+                // An egress-only adapter intentionally owns no system routes.
+                // Its scoped full relay must use the peer's actually admitted
+                // full address families, not the empty system-route list.
+                routedSocksIpv4Only = !hasFullWarpSocksIpv6Capability(resolved, linux, ipv6Enabled),
             )
         } catch (failure: Throwable) {
             StartupOutcome.Failed(
@@ -903,6 +915,18 @@ class DesktopWarpConnection internal constructor(
         private const val STOP_TIMEOUT_SECONDS = 20L
         const val TRAFFIC_SAMPLE_INTERVAL_SECONDS = 1L
     }
+}
+
+internal fun hasFullWarpSocksIpv6Capability(
+    resolved: DesktopWarpRoutePlan,
+    linux: Boolean,
+    ipv6Enabled: Boolean,
+): Boolean = if (linux && resolved.routePlan.egressOnly) {
+    ipv6Enabled &&
+        resolved.routePlan.addresses.any { ':' in it } &&
+        DesktopWarpRoutePlanFactory.egressAddresses(resolved.config, ipv6Enabled).any { ':' in it }
+} else {
+    hasFullWarpIpv6Route(resolved.routePlan)
 }
 
 private fun hasFullWarpIpv6Route(routePlan: RoutePlan): Boolean =

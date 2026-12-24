@@ -79,6 +79,14 @@ internal object InstalledLinuxTelegramMixedSmoke {
                             bypassLan = false, additionalTargetFactories = listOf(secondary.factory),
                             ipv6Enabled = true,
                         ).get(100, TimeUnit.SECONDS)
+                        if (outcome is DesktopProxyConnection.StartOutcome.Failed) {
+                            val cause = outcome.failure
+                            val origin = cause?.stackTrace?.firstOrNull()
+                            println(
+                                "OZERO_INSTALLED_TGWSS_START_CAUSE=" +
+                                    "${cause?.javaClass?.simpleName}:${origin?.fileName}:${origin?.lineNumber}"
+                            )
+                        }
                         check(outcome == DesktopProxyConnection.StartOutcome.Started) {
                             "Installed secondary Telegram policy failed: $outcome"
                         }
@@ -127,13 +135,18 @@ internal object InstalledLinuxTelegramMixedSmoke {
         private var proxy: TelegramWssProxy? = null
 
         val factory = PolicyTunTargetFactory("tgwss", this) {
-            check(
-                warp.connectEgressOnly(profile, "Isolated TGWSS WARP peer", ipv6Enabled = true)
-                    .get(60, TimeUnit.SECONDS) == DesktopWarpConnection.StartupAttemptResult.Active
-            )
-            val target = checkNotNull(warp.egressTarget())
+            val startup = warp.connectEgressOnly(profile, "Isolated TGWSS WARP peer", ipv6Enabled = true)
+                .get(60, TimeUnit.SECONDS)
+            check(startup == DesktopWarpConnection.StartupAttemptResult.Active) {
+                "The isolated WARP egress start returned $startup"
+            }
+            println("OZERO_INSTALLED_TGWSS_WARP_EGRESS_READY")
+            val target = checkNotNull(warp.egressTarget()) { "The isolated WARP parent has no egress identity" }
             val fallback = JSONObject(warp.createTelegramWssEngineConfig("{}", fullLinuxFallback = true))
-            check(warp.fullLinuxFallbackIpv6Available())
+            check(warp.fullLinuxFallbackIpv6Available()) {
+                "The full scoped WARP relay did not admit the dual-stack leased address families"
+            }
+            println("OZERO_INSTALLED_TGWSS_WARP_FULL_RELAY_READY")
             // Numeric non-Telegram addresses exercise the full fallback using
             // the actual WARP routed SOCKS server and authenticated connector.
             // There is deliberately no actual external WSS/DNS resolution.
@@ -147,8 +160,10 @@ internal object InstalledLinuxTelegramMixedSmoke {
                 },
                 protectSocket = { false },
             ).also { proxy = it }
+            val port = relay.start()
+            println("OZERO_INSTALLED_TGWSS_JVM_LISTENER_READY")
             LinuxTelegramWssPolicyTarget(
-                relay.start(), target, supportsIpv6 = true, owner = this,
+                port, target, supportsIpv6 = true, owner = this,
                 isAlive = { !closed.get() && proxy != null && warp.egressTarget()?.ready == true },
                 exit = checkNotNull(relay.exitSignal()),
             )

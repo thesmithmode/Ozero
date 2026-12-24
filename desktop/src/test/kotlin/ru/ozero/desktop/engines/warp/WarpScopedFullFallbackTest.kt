@@ -1,6 +1,8 @@
 package ru.ozero.desktop.engines.warp
 
+import java.io.ByteArrayInputStream
 import java.io.DataInputStream
+import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -23,6 +25,33 @@ class WarpScopedFullFallbackTest {
     private val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
     private val publicIp = InetAddress.getByAddress(byteArrayOf(1, 1, 1, 1))
     private val domain = "test.example".toByteArray(Charsets.US_ASCII)
+
+    @Test
+    fun `closed UDP control socket never acquires an untracked downstream channel`() {
+        val control = Socket().apply { close() }
+        val allocated = AtomicInteger()
+        val owner = object : ScopedWarpUdpOwner {
+            override fun isActive(): Boolean = error("No lease can be consulted")
+            override fun acquire(): WarpScopedDatagramAssociation = error("No remote association can be acquired")
+            override fun trackLocal(socket: DatagramSocket) = error("No downstream can be tracked")
+            override fun releaseLocal(socket: DatagramSocket) = error("No downstream was acquired")
+            override fun releaseRemote(association: WarpScopedDatagramAssociation) = error("No upstream was acquired")
+            override fun decode(frame: ByteArray): WarpSocksUdpRequest? = error("No datagram can be decoded")
+            override fun resolve(host: String, port: Int): List<InetSocketAddress> =
+                error("No destination can be resolved")
+            override fun watch(name: String, action: () -> Unit) = error("No watcher can start")
+        }
+        assertThrows(IOException::class.java) {
+            relayScopedWarpUdpAssociation(
+                control, DataInputStream(ByteArrayInputStream(byteArrayOf())), 0, owner,
+                openDownstream = {
+                    allocated.incrementAndGet()
+                    error("The closed control socket must fail before opening a channel")
+                },
+            )
+        }
+        assertEquals(0, allocated.get())
+    }
 
     @Test
     fun `full scoped UDP resolves through WARP and retains the client's domain framing`() {

@@ -83,6 +83,34 @@ class WarpRoutedSocksServerUdpAddressTest {
     }
 
     @Test
+    @Suppress("NestedBlockDepth")
+    fun `reused UDP buffer preserves longer requests and responses after shorter packets`() {
+        DatagramSocket(0, LOOPBACK).use { upstream ->
+            upstream.soTimeout = SOCKET_TIMEOUT_MS
+            WarpRoutedSocksServer(routeActive = { true }, destinationAllowed = { it.isLoopbackAddress }).use { server ->
+                association(server.start()).use { session ->
+                    DatagramSocket(0, LOOPBACK).use { client ->
+                        client.soTimeout = SOCKET_TIMEOUT_MS
+                        val prefix = byteArrayOf(0, 0, 0, 1, 127, 0, 0, 1) + portBytes(upstream.localPort)
+                        for (length in listOf(1, 2048, 3, 4096)) {
+                            val payload = ByteArray(length) { (it % 251).toByte() }
+                            val frame = prefix + payload
+                            client.send(DatagramPacket(frame, frame.size, LOOPBACK, session.relayPort))
+                            val incoming = DatagramPacket(ByteArray(8192), 8192)
+                            upstream.receive(incoming)
+                            assertArrayEquals(payload, incoming.data.copyOf(incoming.length))
+                            upstream.send(DatagramPacket(payload, payload.size, incoming.socketAddress))
+                            val response = DatagramPacket(ByteArray(8192), 8192)
+                            client.receive(response)
+                            assertArrayEquals(frame, response.data.copyOf(response.length))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun `a UDP request with two DNS answers sends only once`() {
         val other = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 2))
         DatagramSocket(0, LOOPBACK).use { primary ->

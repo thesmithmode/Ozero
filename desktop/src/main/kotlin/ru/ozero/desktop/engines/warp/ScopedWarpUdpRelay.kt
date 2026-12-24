@@ -36,11 +36,22 @@ internal fun relayScopedWarpUdpAssociation(
     input: DataInputStream,
     requestedPort: Int,
     owner: ScopedWarpUdpOwner,
+) = relayScopedWarpUdpAssociation(client, input, requestedPort, owner) {
+    DatagramChannel.open(StandardProtocolFamily.INET)
+}
+
+internal fun relayScopedWarpUdpAssociation(
+    client: Socket,
+    input: DataInputStream,
+    requestedPort: Int,
+    owner: ScopedWarpUdpOwner,
+    openDownstream: () -> DatagramChannel,
 ) {
-    val downstream = DatagramChannel.open(StandardProtocolFamily.INET)
+    // A disconnected control socket must not leak an untracked UDP file descriptor.
+    val output = client.getOutputStream()
+    val downstream = openDownstream()
     var association: WarpScopedDatagramAssociation? = null
     var replied = false
-    val output = client.getOutputStream()
     try {
         downstream.bind(InetSocketAddress("127.0.0.1", 0))
         downstream.configureBlocking(false)
@@ -87,9 +98,24 @@ internal fun relayScopedWarpUdpAssociation(
             }
         }
     } finally {
-        owner.releaseLocal(downstream.socket())
-        association?.let(owner::releaseRemote)
-        runCatching(client::close)
+        releaseScopedUdpAssociation(owner, downstream, association, client)
+    }
+}
+
+private fun releaseScopedUdpAssociation(
+    owner: ScopedWarpUdpOwner,
+    downstream: DatagramChannel,
+    association: WarpScopedDatagramAssociation?,
+    client: Socket,
+) {
+    try {
+        downstream.use { owner.releaseLocal(it.socket()) }
+    } finally {
+        try {
+            association?.let(owner::releaseRemote)
+        } finally {
+            runCatching(client::close)
+        }
     }
 }
 

@@ -1,11 +1,13 @@
 package ru.ozero.desktop.vpn.routing
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.tgwss.TelegramDestination
+import ru.ozero.desktop.engines.warp.hasFullWarpSocksIpv6Capability
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import java.net.InetAddress
@@ -115,6 +117,38 @@ class DesktopWarpRoutePlanFactoryTest {
 
         assertTrue(plan.egressOnly)
         assertTrue(plan.tunnelRoutes.isEmpty())
+    }
+
+    @Test
+    fun `Linux egress SOCKS IPv6 capability follows complete peer routes not the empty system routing lease`() {
+        val config = parseProfile().copy(
+            interfaceAddressV6 = "fd00::2/128", allowedIps = listOf("0.0.0.0/0", "::/0"),
+        )
+        val cases = listOf(
+            Triple(listOf("0.0.0.0/0", "::/0"), true, true),
+            Triple(listOf("0.0.0.0/0", "::/1", "8000::/1"), true, true),
+            Triple(listOf("::/0"), true, true),
+            Triple(listOf("0.0.0.0/0", "::/1"), true, false),
+            Triple(listOf("0.0.0.0/0"), true, false),
+            Triple(listOf("0.0.0.0/0", "::/0"), false, false),
+        )
+        for ((allowed, enabled, expected) in cases) {
+            val resolved = DesktopWarpRoutePlanFactory.create(
+                config.copy(allowedIps = allowed), linux = true, egressOnly = true, ipv6Enabled = enabled,
+            )
+            assertTrue(resolved.routePlan.egressOnly)
+            assertTrue(resolved.routePlan.tunnelRoutes.isEmpty())
+            assertEquals(expected, hasFullWarpSocksIpv6Capability(resolved, linux = true, ipv6Enabled = enabled))
+        }
+        val noIpv6Address = DesktopWarpRoutePlanFactory.create(
+            config.copy(interfaceAddressV6 = "", allowedIps = listOf("0.0.0.0/0", "::/0")),
+            linux = true, egressOnly = true,
+        )
+        assertFalse(hasFullWarpSocksIpv6Capability(noIpv6Address, linux = true, ipv6Enabled = true))
+        val windows = DesktopWarpRoutePlanFactory.create(config, linux = false, egressOnly = true, ipv6Enabled = true)
+        assertFalse(hasFullWarpSocksIpv6Capability(windows, linux = false, ipv6Enabled = true))
+        val normal = DesktopWarpRoutePlanFactory.create(config, linux = true)
+        assertTrue(hasFullWarpSocksIpv6Capability(normal, linux = true, ipv6Enabled = true))
     }
 
     @Test

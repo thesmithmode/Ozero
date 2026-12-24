@@ -425,40 +425,41 @@ internal class WarpRoutedSocksServer(
             return
         }
         val relay = DatagramSocket(null)
-        relay.reuseAddress = false
-        relay.bind(InetSocketAddress(LOOPBACK, 0))
-        relay.soTimeout = ROUTE_POLL_TIMEOUT_MS
-        datagrams += relay
-        if (!isRouteActive()) {
-            release(relay)
-            reply(output, SOCKS_GENERAL_FAILURE)
-            return
-        }
-        output.write(
-            byteArrayOf(
-                SOCKS_VERSION.toByte(), SOCKS_OK.toByte(), 0, SOCKS_IPV4.toByte(),
-                127, 0, 0, 1, (relay.localPort shr 8).toByte(), relay.localPort.toByte(),
-            ),
-        )
-        output.flush()
-
-        val controlClosed = AtomicBoolean(false)
-        val watcher = startTrackedThread("ozero-warp-socks-udp-control") {
-            try {
-                input.read()
-            } catch (_: IOException) {
-                Unit
-            } finally {
-                controlClosed.set(true)
-            }
-        }
+        var watcher: Thread? = null
         try {
+            relay.reuseAddress = false
+            relay.bind(InetSocketAddress(LOOPBACK, 0))
+            relay.soTimeout = ROUTE_POLL_TIMEOUT_MS
+            datagrams += relay
+            if (!isRouteActive()) {
+                reply(output, SOCKS_GENERAL_FAILURE)
+                return
+            }
+            output.write(
+                byteArrayOf(
+                    SOCKS_VERSION.toByte(), SOCKS_OK.toByte(), 0, SOCKS_IPV4.toByte(),
+                    127, 0, 0, 1, (relay.localPort shr 8).toByte(), relay.localPort.toByte(),
+                ),
+            )
+            output.flush()
+
+            val controlClosed = AtomicBoolean(false)
+            watcher = startTrackedThread("ozero-warp-socks-udp-control") {
+                try {
+                    input.read()
+                } catch (_: IOException) {
+                    Unit
+                } finally {
+                    controlClosed.set(true)
+                }
+            }
             receiveUdp(client, relay, controlClosed, request)
         } finally {
+            // Also release the socket when bind, the SOCKS reply or watcher startup fails.
             release(relay)
             runCatching { client.close() }
             try {
-                watcher.join(CLOSE_WAIT_MS)
+                watcher?.join(CLOSE_WAIT_MS)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             }
@@ -473,10 +474,13 @@ internal class WarpRoutedSocksServer(
     ) {
         var clientEndpoint: SocketAddress? = null
         val remoteMappings = WarpUdpMappings(MAX_UDP_DESTINATIONS)
+        // Reuse the packet buffer even while the association is idle. DatagramSocket
+        // mutates the packet length after receive, so restore capacity for every packet.
+        val data = ByteArray(MAX_UDP_PACKET_BYTES)
+        val packet = DatagramPacket(data, data.size)
         while (isRouteActive() && !client.isClosed && !controlClosed.get()) {
-            val data = ByteArray(MAX_UDP_PACKET_BYTES)
-            val packet = DatagramPacket(data, data.size)
             try {
+                packet.length = data.size
                 relay.receive(packet)
             } catch (_: SocketTimeoutException) {
                 continue
