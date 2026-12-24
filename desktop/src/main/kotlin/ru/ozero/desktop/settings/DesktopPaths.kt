@@ -68,6 +68,7 @@ internal class DesktopPaths(
     }
 
     fun trafficHistory(): Path = stateFile("traffic-history.json")
+    fun byeDpiStrategyHistory(): Path = stateFile("byedpi-strategy-history.json")
 
     /** Cache of refreshed sing-box rule-sets; the root helper accepts only a directory ending in ozero/rulesets. */
     fun ruleSets(): Path = stateHome.resolve("ozero/rulesets")

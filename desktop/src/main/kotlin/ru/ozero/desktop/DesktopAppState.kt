@@ -101,6 +101,10 @@ internal class DesktopAppState(
     var byeDpiStrategyScan = ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyScan()
         private set
     var byeDpiStrategyState by mutableStateOf(DesktopByeDpiStrategyState())
+    val byeDpiStrategyHistoryStore by lazy {
+        ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyHistoryStore()
+    }
+    var byeDpiStrategyHistoryChecked = false
     var byeDpiStrategyJob: Job? = null
     var byeDpiStrategyReservation: AutoCloseable? = null
     var ui: DesktopAppUiOverrides

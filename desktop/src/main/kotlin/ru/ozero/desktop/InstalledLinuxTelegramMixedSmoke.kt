@@ -125,16 +125,38 @@ internal object InstalledLinuxTelegramMixedSmoke {
                         // distinguish the ordinary policy path from the new target.
                         InstalledLinuxPolicyTunSmoke.verifySession(dependencies)
                         secondary.stopProxy()
-                        InstalledLinuxPolicyTunSmoke.requireUnavailable {
-                            requestInstalledHttpMarker(SECONDARY_V4, PORT)
-                        }
-                        InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, SECONDARY_V4, "ozero-sbox")
-                        println("OZERO_INSTALLED_TGWSS_SECONDARY_FAILURE_GUARD_OK")
+                        verifySecondaryLoss(dependencies, runtime, expectedTargets)
                     }
                 }
             }
         }
         println("OZERO_INSTALLED_TGWSS_SECONDARY_TRAFFIC_CLEANUP_OK")
+    }
+
+    private fun verifySecondaryLoss(
+        dependencies: RunDependencies,
+        runtime: DesktopPolicyRuntime,
+        expectedTargets: List<String>,
+    ) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (runtime.snapshot().state != DesktopVpnController.State.FAILED && System.nanoTime() < deadline) {
+            Thread.sleep(20)
+        }
+        check(runtime.snapshot().state == DesktopVpnController.State.FAILED) {
+            "The terminated secondary target did not invalidate the policy session"
+        }
+        check(runtime.snapshot().reservedEngineIds == expectedTargets) {
+            "Failed secondary policy did not retain exact owned targets for explicit cleanup"
+        }
+        for (address in listOf(SECONDARY_V4, SECONDARY_V6)) {
+            InstalledLinuxRetainedGuardSmoke.requireProtectedDestination(dependencies, address)
+            InstalledLinuxPolicyTunSmoke.requireUnavailable { requestInstalledHttpMarker(address, PORT) }
+            InstalledLinuxRetainedGuardSmoke.requireProtectedDestination(dependencies, address)
+        }
+        InstalledLinuxRetainedGuardSmoke.requireProtectedDestination(
+            dependencies, ru.ozero.desktop.engines.singbox.SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS,
+        )
+        println("OZERO_INSTALLED_TGWSS_SECONDARY_FAILURE_GUARD_OK")
     }
 
     private fun verifySecondary(dependencies: RunDependencies) {

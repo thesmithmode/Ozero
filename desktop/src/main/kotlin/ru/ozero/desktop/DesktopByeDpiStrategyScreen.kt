@@ -16,6 +16,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,7 +27,13 @@ import androidx.compose.ui.unit.dp
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyCatalog
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyResult
 import ru.ozero.desktop.engines.byedpi.desktopByeDpiStrategyRank
+import ru.ozero.desktop.settings.LocalDesktopLanguageTag
 import ru.ozero.desktop.settings.desktopString
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
 
 @Composable
 internal fun DesktopByeDpiStrategyScreen(
@@ -38,8 +45,17 @@ internal fun DesktopByeDpiStrategyScreen(
     onStart: (String) -> Unit,
     onStop: () -> Unit,
     onApply: (DesktopByeDpiStrategyResult) -> Unit,
+    onShowPrevious: () -> Unit = {},
 ) {
     var group by remember { mutableStateOf(DesktopByeDpiStrategyCatalog.choices.first()) }
+    var groupPicked by remember { mutableStateOf(false) }
+    LaunchedEffect(state.groupId, groupPicked) {
+        if (!groupPicked) {
+            DesktopByeDpiStrategyCatalog.choices.firstOrNull { it.first == state.groupId }?.let {
+                group = it
+            }
+        }
+    }
     var chooseGroup by remember { mutableStateOf(false) }
     val busy = state.running || state.cleanupPending
     val ranked = remember(state.results) { state.results.sortedWith(desktopByeDpiStrategyRank) }
@@ -68,6 +84,7 @@ internal fun DesktopByeDpiStrategyScreen(
                     DesktopByeDpiStrategyCatalog.choices.forEach {
                         DropdownMenuItem(text = { Text(it.second) }, onClick = {
                             group = it
+                            groupPicked = true
                             chooseGroup = false
                         })
                     }
@@ -88,6 +105,20 @@ internal fun DesktopByeDpiStrategyScreen(
                 if (state.total > 0) {
                     Text("${state.groupName.orEmpty()} · ${state.results.size} / ${state.total}")
                 }
+                StrategyHistoryNote(state)
+                val currentIncomplete = state.groupId != null && state.completedAtMillis == null
+                val saveFailed = state.historyWarning == DesktopByeDpiStrategyState.HistoryWarning.SAVE_FAILED
+                if (!busy && (currentIncomplete || saveFailed)) {
+                    TextButton(
+                        onClick = {
+                            groupPicked = false
+                            onShowPrevious()
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("desktop-byedpi-strategy-previous"),
+                    ) {
+                        Text(desktopString("desktop_bye_strategy_previous"))
+                    }
+                }
                 if (state.cleanupPending) {
                     Text(
                         desktopString("desktop_bye_strategy_cleanup"),
@@ -100,6 +131,28 @@ internal fun DesktopByeDpiStrategyScreen(
         items(ranked, key = { it.candidate.original }) { result ->
             StrategyResultCard(result, canApply && !busy, onApply)
         }
+    }
+}
+
+@Composable
+private fun StrategyHistoryNote(state: DesktopByeDpiStrategyState) {
+    state.completedAtMillis?.let {
+        val date = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT)
+            .withLocale(Locale.forLanguageTag(LocalDesktopLanguageTag.current))
+            .withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(it))
+        Text(
+            desktopString("desktop_bye_strategy_history", date),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    state.historyWarning?.let { warning ->
+        val key = when (warning) {
+            DesktopByeDpiStrategyState.HistoryWarning.READ_FAILED -> "desktop_bye_strategy_history_read_failed"
+            DesktopByeDpiStrategyState.HistoryWarning.SAVE_FAILED -> "desktop_bye_strategy_history_save_failed"
+            DesktopByeDpiStrategyState.HistoryWarning.NO_SAVED_SCAN -> "desktop_bye_strategy_history_empty"
+        }
+        InfoCard(desktopString(key))
     }
 }
 

@@ -10,6 +10,8 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.InstalledLinuxVpnLifecycleSmoke.CommandResult
 import ru.ozero.desktop.InstalledLinuxVpnLifecycleSmoke.RunDependencies
 
@@ -69,6 +71,73 @@ class InstalledPackageSmokeDiagnosticsTest {
             assertTrue(dependencies.commands.takeLast(8).all { it == command })
         }
         assertEquals(16, dependencies.commands.size)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["-4", "-6"])
+    fun `target loss verifies guard before accepting a retained TUN or exact unreachable result`(family: String) {
+        val destination = if (family == "-4") "93.184.216.34" else "2606:4700:4700::1111"
+        val dependencies = RouteInspection()
+        val routes = listOf("-j", family, "route", "show", "table", "20280")
+        val rules = listOf("-j", "-N", family, "rule", "show")
+        val lookup = listOf(family, "route", "get", destination)
+        val device = if (family == "-6") ",\"dev\":\"lo\"" else ""
+        val guard = """{"type":"unreachable","dst":"default","metric":32767$device}"""
+        val validRoutes = "[$guard]"
+        val validRules = """[{"priority":19000,"src":"all","table":"20280"}]"""
+        val baseline = mapOf(
+            routes to CommandResult(0, validRoutes),
+            rules to CommandResult(0, validRules),
+            lookup to CommandResult(2, "RTNETLINK answers: Network is unreachable"),
+        )
+        dependencies.responses = baseline
+        InstalledLinuxRetainedGuardSmoke.requireProtectedDestination(dependencies, destination)
+        for (legitimate in listOf(
+            CommandResult(0, "$destination dev ozero-sbox"),
+            CommandResult(2, "RTNETLINK answers: No route to host"),
+        )) {
+            dependencies.responses = baseline + (lookup to legitimate)
+            InstalledLinuxRetainedGuardSmoke.requireProtectedDestination(dependencies, destination)
+        }
+        for (invalid in listOf(
+            CommandResult(0, "$destination dev lab0"),
+            CommandResult(2, "RTNETLINK answers: Operation not permitted"),
+            CommandResult(1, "RTNETLINK answers: Network is unreachable"),
+            CommandResult(2, ""),
+        )) {
+            dependencies.responses = baseline + (lookup to invalid)
+            assertThrows(IllegalStateException::class.java) {
+                InstalledLinuxRetainedGuardSmoke.requireProtectedDestination(dependencies, destination)
+            }
+        }
+        val split = if (family == "-4") "0.0.0.0/1" else "::/1"
+        val expectedRoute = """{"dst":"$split","dev":"ozero-sbox"}"""
+        dependencies.responses = baseline + (routes to CommandResult(0, "[$guard,$expectedRoute]"))
+        InstalledLinuxRetainedGuardSmoke.requireProtectedDestination(dependencies, destination)
+        for (missing in listOf(
+            "[]", "[${guard.replace("32767", "1")}]",
+            """[$guard,{"dst":"$destination","dev":"lab0"}]""",
+            """[$guard,{"dst":"$destination","dev":"ozero-sbox"}]""",
+            """[$guard,{"dst":"$split","dev":"ozero-sbox","nhid":42}]""",
+            """[$guard,{"dst":"$split","dev":"ozero-sbox","type":"blackhole"}]""",
+            "[$guard,$expectedRoute,$expectedRoute]",
+            "[${guard.dropLast(1)},\"from\":\"192.0.2.0/24\"}]",
+        )) {
+            dependencies.responses = baseline + (routes to CommandResult(0, missing))
+            assertThrows(IllegalStateException::class.java) {
+                InstalledLinuxRetainedGuardSmoke.requireProtectedDestination(dependencies, destination)
+            }
+        }
+        for (wrong in listOf(
+            "[]", validRules.replace("19000", "19001"), validRules.replace("20280", "254"),
+            validRules.replace("all", "192.0.2.2"),
+            """[{"priority":19000,"src":"all","table":"20280","fwmark":"0x10"}]""",
+        )) {
+            dependencies.responses = baseline + (rules to CommandResult(0, wrong))
+            assertThrows(IllegalStateException::class.java) {
+                InstalledLinuxRetainedGuardSmoke.requireProtectedDestination(dependencies, destination)
+            }
+        }
     }
 
     @Test
@@ -153,11 +222,12 @@ class InstalledPackageSmokeDiagnosticsTest {
         override var osName = "Linux"
         override var helperAvailable = false
         var response = CommandResult(1, "")
+        var responses: Map<List<String>, CommandResult> = emptyMap()
         val commands = mutableListOf<List<String>>()
 
         override fun ip(vararg arguments: String): CommandResult {
             commands += arguments.toList()
-            return response
+            return responses[arguments.toList()] ?: response
         }
 
         override fun pkexecAuthorizationAvailable(): Boolean = error("Unexpected authorization probe")

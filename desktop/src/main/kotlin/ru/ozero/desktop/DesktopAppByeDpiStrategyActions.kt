@@ -8,6 +8,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.byedpi.ByeDpiStrategyScanUnavailable
+import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyHistory
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyCatalog
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyResult
 
@@ -23,6 +24,41 @@ internal val DesktopAppState.desktopProbeBlocksConnection: Boolean
 internal val DesktopAppState.desktopProbeBusyMessage: String
     get() = if (byeDpiStrategyBlocksConnection) BYEDPI_PROBE_BUSY_MESSAGE else SINGBOX_PROBE_BUSY_MESSAGE
 
+/** Load historical results without overwriting a scan that started while the file was being read. */
+internal suspend fun DesktopAppState.loadByeDpiStrategyHistory(explicit: Boolean = false) {
+    val before = byeDpiStrategyState
+    if (byeDpiStrategyBlocksConnection) return
+    if (!explicit && (byeDpiStrategyHistoryChecked || before.groupId != null)) return
+    val loaded = try {
+        withContext(Dispatchers.IO) { byeDpiStrategyHistoryStore.load() }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        if (byeDpiStrategyState === before) {
+            byeDpiStrategyState = before.copy(historyWarning = DesktopByeDpiStrategyState.HistoryWarning.READ_FAILED)
+        }
+        byeDpiStrategyHistoryChecked = true
+        return
+    }
+    byeDpiStrategyHistoryChecked = true
+    if (byeDpiStrategyState !== before || byeDpiStrategyBlocksConnection) return
+    if (loaded == null) {
+        if (explicit) {
+            byeDpiStrategyState = before.copy(historyWarning = DesktopByeDpiStrategyState.HistoryWarning.NO_SAVED_SCAN)
+        }
+        return
+    }
+    val groupName = DesktopByeDpiStrategyCatalog.choices.firstOrNull { it.first == loaded.groupId }?.second ?: return
+    byeDpiStrategyState = DesktopByeDpiStrategyState(
+        groupName = groupName, groupId = loaded.groupId,
+        completedAtMillis = loaded.completedAtMillis, total = loaded.results.size, results = loaded.results,
+    )
+}
+
+internal fun DesktopAppState.showPreviousByeDpiStrategyHistory() {
+    coroutineScope.launch { loadByeDpiStrategyHistory(explicit = true) }
+}
+
 internal fun DesktopAppState.startByeDpiStrategyProbe(groupId: String) {
     if (desktopBackupRecoveryRequired || !byeDpiCapabilities.availableForFullTunnel) return
     if (desktopProbeBlocksConnection || cachedSingboxSelectionBlocked(includeLive = true)) return
@@ -30,7 +66,7 @@ internal fun DesktopAppState.startByeDpiStrategyProbe(groupId: String) {
     val groupName = DesktopByeDpiStrategyCatalog.choices.firstOrNull { it.first == groupId }?.second ?: return
     val reservation = engineSwitch.reserveIdleProbe() ?: return
     byeDpiStrategyReservation = reservation
-    byeDpiStrategyState = DesktopByeDpiStrategyState(running = true, groupName = groupName)
+    byeDpiStrategyState = DesktopByeDpiStrategyState(running = true, groupName = groupName, groupId = groupId)
     byeDpiStrategyJob = coroutineScope.launch(start = CoroutineStart.LAZY) {
         try {
             runInterruptible(Dispatchers.IO) {
@@ -41,13 +77,18 @@ internal fun DesktopAppState.startByeDpiStrategyProbe(groupId: String) {
                         byeDpiStrategyState = byeDpiStrategyState.copy(total = candidates.size)
                     }
                 }
+                val measured = mutableListOf<DesktopByeDpiStrategyResult>()
                 byeDpiStrategyScan.run(candidates, hosts, timeoutSeconds = 5) { result ->
+                    measured += result
                     SwingUtilities.invokeLater {
                         if (byeDpiStrategyReservation === reservation) {
                             byeDpiStrategyState =
                                 byeDpiStrategyState.copy(results = byeDpiStrategyState.results + result)
                         }
                     }
+                }
+                if (measured.size == candidates.size) {
+                    saveCompletedByeDpiStrategyHistory(reservation, groupId, measured)
                 }
             }
         } catch (cancelled: CancellationException) {
@@ -68,6 +109,24 @@ internal fun DesktopAppState.startByeDpiStrategyProbe(groupId: String) {
         SwingUtilities.invokeLater { finishByeDpiStrategyProbe(reservation) }
     }
     byeDpiStrategyJob?.start()
+}
+
+private fun DesktopAppState.saveCompletedByeDpiStrategyHistory(
+    reservation: AutoCloseable,
+    groupId: String,
+    measured: List<DesktopByeDpiStrategyResult>,
+) {
+    val snapshot = DesktopByeDpiStrategyHistory(groupId, System.currentTimeMillis(), measured.toList())
+    val saved = runCatching { byeDpiStrategyHistoryStore.save(snapshot) }.isSuccess
+    SwingUtilities.invokeLater {
+        if (byeDpiStrategyReservation === reservation) {
+            byeDpiStrategyHistoryChecked = true
+            byeDpiStrategyState = byeDpiStrategyState.copy(
+                completedAtMillis = snapshot.completedAtMillis,
+                historyWarning = if (saved) null else DesktopByeDpiStrategyState.HistoryWarning.SAVE_FAILED,
+            )
+        }
+    }
 }
 
 private fun DesktopAppState.finishByeDpiStrategyProbe(reservation: AutoCloseable) {

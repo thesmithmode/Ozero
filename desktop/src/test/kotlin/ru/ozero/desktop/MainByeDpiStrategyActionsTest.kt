@@ -6,6 +6,9 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.SwingUtilities
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -16,6 +19,7 @@ import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopCapabilities
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiProbeFailure
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiScanRuntime
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiSiteResult
+import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyCatalog
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyCandidate
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyResult
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyScan
@@ -84,11 +88,83 @@ internal class MainByeDpiStrategyActionsTest : MainDesktopActionFixture() {
                 SwingUtilities.invokeAndWait {
                     checkNotNull(engineSwitch.reserveIdleProbe()).close()
                     assertEquals(1, starts.get())
+                    assertNull(byeDpiStrategyHistoryStore.load())
+                }
+                runBlocking {
+                    withContext(Dispatchers.Main) {
+                        loadByeDpiStrategyHistory(explicit = true)
+                        assertEquals(
+                            DesktopByeDpiStrategyState.HistoryWarning.NO_SAVED_SCAN,
+                            byeDpiStrategyState.historyWarning,
+                        )
+                    }
                 }
             }
         } finally {
             release.countDown()
             scanner.cancel()
+            scanner.stopAndClose()
+        }
+    }
+
+    @Test
+    fun `complete scan is saved only after cleanup and restores results without changing engine settings`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        val closed = AtomicInteger()
+        val engine = object : DesktopProxyEngine {
+            override val id = "byedpi"
+            override fun start(configJson: String): ProxyEngineSession = ProxyEngineSession("127.0.0.1", 24000) {}
+        }
+        val scanner = DesktopByeDpiStrategyScan(
+            openRuntime = { DesktopByeDpiScanRuntime(engine, AutoCloseable { closed.incrementAndGet() }) },
+            resolve = { InetAddress.getByAddress(byteArrayOf(1, 2, 3, 4)) as Inet4Address },
+            idleNetwork = { true },
+            cancelPendingNativeStart = {},
+            probe = { host, _, _, _, _, _ -> DesktopByeDpiSiteResult(host, 5, 204) },
+        )
+        try {
+            with(desktop) {
+                SwingUtilities.invokeAndWait {
+                    ui = DesktopAppUiOverrides(byeDpiStrategyScan = scanner)
+                    startByeDpiStrategyProbe("telegram_lite")
+                    assertTrue(byeDpiStrategyState.running)
+                }
+                awaitUi { !byeDpiStrategyBlocksConnection && byeDpiStrategyReservation == null }
+                val previous = checkNotNull(byeDpiStrategyHistoryStore.load())
+                assertEquals(1, closed.get())
+                assertEquals("telegram_lite", previous.groupId)
+                assertEquals(DesktopByeDpiStrategyCatalog.candidates().size, previous.results.size)
+                assertTrue(previous.results.any { it.successfulSites > 0 })
+                val settingsBefore = byeDpiSettingsStore.load()
+                runBlocking {
+                    withContext(Dispatchers.Main) {
+                        // Model reopening the app: load from the durable file,
+                        // not the scan job, without automatically applying a winner.
+                        byeDpiStrategyState = DesktopByeDpiStrategyState()
+                        byeDpiStrategyHistoryChecked = false
+                        loadByeDpiStrategyHistory()
+                        assertEquals(previous.results, byeDpiStrategyState.results)
+                        assertEquals(previous.completedAtMillis, byeDpiStrategyState.completedAtMillis)
+                        assertEquals(previous.groupId, byeDpiStrategyState.groupId)
+                        assertFalse(byeDpiStrategyState.running)
+                        assertEquals(settingsBefore, byeDpiSettingsStore.load())
+                        byeDpiStrategyState = DesktopByeDpiStrategyState(running = true, groupId = "general")
+                        byeDpiStrategyHistoryChecked = false
+                        loadByeDpiStrategyHistory()
+                        assertTrue(byeDpiStrategyState.running)
+                        assertEquals("general", byeDpiStrategyState.groupId)
+                        assertTrue(byeDpiStrategyState.results.isEmpty())
+                        loadByeDpiStrategyHistory(explicit = true)
+                        assertTrue(byeDpiStrategyState.running)
+                        byeDpiStrategyState = byeDpiStrategyState.copy(running = false)
+                        loadByeDpiStrategyHistory(explicit = true)
+                        assertEquals(previous.results, byeDpiStrategyState.results)
+                        assertEquals(previous.groupId, byeDpiStrategyState.groupId)
+                        assertEquals(settingsBefore, byeDpiSettingsStore.load())
+                    }
+                }
+            }
+        } finally {
             scanner.stopAndClose()
         }
     }

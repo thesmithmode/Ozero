@@ -308,6 +308,7 @@ private fun DesktopAppState.AppSettingsFptn(modifier: Modifier) {
 private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
     var strategyOpen by remember { mutableStateOf(false) }
     if (strategyOpen) {
+        LaunchedEffect(Unit) { loadByeDpiStrategyHistory() }
         DesktopByeDpiStrategyScreen(
             modifier, byeDpiStrategyState,
             canStart = !settingsChangeBlocked && byeDpiCapabilities.availableForFullTunnel,
@@ -316,6 +317,7 @@ private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
             onStart = ::startByeDpiStrategyProbe,
             onStop = ::stopByeDpiStrategyProbe,
             onApply = ::applyByeDpiStrategyResult,
+            onShowPrevious = ::showPreviousByeDpiStrategyHistory,
         )
         return
     }
