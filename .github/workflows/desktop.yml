@@ -1891,7 +1891,8 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/desktop/build/compose/binaries/main/deb"
           cp -- *.deb THIRD-PARTY-SOURCE.txt OZERO-BUILD.txt SHA256SUMS "$GITHUB_WORKSPACE/desktop/build/compose/binaries/main/deb/"
       - name: Refresh Debian dependency indexes
-        run: timeout 5m sudo apt-get update
+        timeout-minutes: 9
+        run: timeout 8m sudo apt-get -o Acquire::Languages=none -o Acquire::Retries=2 update
       - name: Install Debian package and verify its launcher opens
         id: installed-deb
         timeout-minutes: 10
