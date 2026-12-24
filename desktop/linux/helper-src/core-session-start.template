@@ -197,28 +197,31 @@ def wait_for_managed_process_ready(lease_id, uid, gid, process, start_ticks, mod
     raise HelperError("The tunnel process did not become ready")
 
 
+def mark_monitored_lease_failed(lease_id, uid):
+    with lease_lock():
+        state = read_state(lease_id)
+        if state is not None and state["uid"] == uid and state["phase"] != "stopping":
+            state["phase"] = "failed"
+            write_state(state)
+
+
 def monitor_managed_process(lease_id, uid, process, mode, interface_name=None):
     def monitor(on_exit, stop_requested):
         next_health_check = time.monotonic() + HEV_HEALTH_CHECK_INTERVAL_SECONDS
         while not stop_requested.is_set():
             exit_code = process.poll()
             if exit_code is not None:
-                with lease_lock():
-                    state = read_state(lease_id)
-                    if state is not None and state["uid"] == uid and state["phase"] != "stopping":
-                        state["phase"] = "failed"
-                        write_state(state)
+                mark_monitored_lease_failed(lease_id, uid)
                 on_exit(exit_code)
                 return
             if mode == "hev" and time.monotonic() >= next_health_check:
-                next_health_check = time.monotonic() + HEV_HEALTH_CHECK_INTERVAL_SECONDS
                 if not active_interface(interface_name):
-                    try:
-                        stop_owned_lease(lease_id, uid)
-                    except Exception:
-                        pass
+                    # Losing a TUN device must never remove the unreachable route
+                    # guard. The UI sees failure and explicit Stop owns cleanup.
+                    mark_monitored_lease_failed(lease_id, uid)
                     on_exit(1)
                     return
+                next_health_check = time.monotonic() + HEV_HEALTH_CHECK_INTERVAL_SECONDS
             stop_requested.wait(0.2)
     return monitor
 
@@ -474,6 +477,7 @@ def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
         {"ready": "READY", "pid": process.pid},
         cleanup_singbox_run,
         monitor_managed_process(lease_id, uid, process, "singbox-run"),
+        retain_on_exit=True,
     )
 
 
@@ -565,6 +569,7 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
             {"ready": "READY"},
             cleanup,
             monitor_managed_process(lease_id, uid, process, mode),
+            retain_on_exit=True,
         )
     if mode == "byedpi":
         validate_installation(require_bydpi=True)
@@ -608,6 +613,7 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
             {"ready": ready},
             cleanup,
             monitor_managed_process(lease_id, uid, process, mode, request["interfaceName"]),
+            retain_on_exit=True,
         )
     raise HelperError("Request mode is unsupported")
 

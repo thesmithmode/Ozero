@@ -178,7 +178,7 @@ private fun validateEnabledAutomaticTls(tls: JSONObject) {
     }
     val reality = tls.optJSONObject("reality")
     if (reality?.opt("enabled") == true) {
-        require(utlsEnabled)
+        require(utlsEnabled && tls.opt("disable_sni") != true)
         val key = reality.optionalString("public_key").replace("\r", "").replace("\n", "")
         // Native Reality uses RawURLEncoding, not the tolerant share-link canonicalizer.
         require('=' !in key && Base64.getUrlDecoder().decode(key).size == 32)

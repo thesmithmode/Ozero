@@ -158,6 +158,7 @@ internal class DesktopSingboxAutomaticProfileTest {
         """.trimIndent()
         val valid = listOf(
             tls().put("utls", utls("chrome_psk")),
+            tls().put("disable_sni", true).put("utls", utls()),
             tls().put("utls", utls("bogus", enabled = false)),
             tls().put("utls", utls()).put("reality", reality(shortId = "")),
             tls().put("certificate", certificate),
@@ -167,6 +168,7 @@ internal class DesktopSingboxAutomaticProfileTest {
         val invalid = listOf(
             tls().put("utls", utls("bogus")),
             tls().put("reality", reality()),
+            tls().put("disable_sni", true).put("utls", utls()).put("reality", reality()),
             tls().put("utls", utls()).put("reality", reality(key = "bogus")),
             tls().put("utls", utls()).put("reality", reality(key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")),
             tls().put("utls", utls()).put("reality", reality(shortId = "bogus")),

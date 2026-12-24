@@ -1,8 +1,9 @@
 class SessionBrokerLease:
-    def __init__(self, result, cleanup, monitor=None):
+    def __init__(self, result, cleanup, monitor=None, retain_on_exit=False):
         self.result = result
         self._cleanup = cleanup
         self._monitor = monitor
+        self._retain_on_exit = retain_on_exit
         self._lock = threading.Lock()
         self._stop_requested = threading.Event()
         self._stopped = False
@@ -32,13 +33,14 @@ class SessionBrokerLease:
             self._stopped = True
 
     def cleanup_after_exit(self):
-        """Release this lease when its monitored child exits unexpectedly."""
+        """Report an unexpected exit once; protected tunnel ownership may require explicit stop."""
         with self._lock:
             if self._stopped or self._stop_requested.is_set():
                 return False
             self._stop_requested.set()
-            self._cleanup()
-            self._stopped = True
+            if not self._retain_on_exit:
+                self._cleanup()
+                self._stopped = True
             return True
 
 

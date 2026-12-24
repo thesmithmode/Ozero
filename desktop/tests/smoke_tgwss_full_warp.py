@@ -187,9 +187,20 @@ def inside():
                     raise
                 time.sleep(0.1)
         warp_if = INTERFACES[0][0]
+        group = str(uuid.uuid4())
         parent = {
             "uuid": str(uuid.uuid4()), "interfaceName": warp_if,
+            "uid": 1000, "mode": "warp", "phase": "active", "policyGroupId": group,
             "plan": {"egressOnly": True, "addresses": [INTERFACES[0][2] + "/24", INTERFACES[0][4] + "/64"]},
+        }
+        # A second native parent exists in the same isolated group. It is never
+        # used by the scoped WARP relay or the physical decoy.
+        native_device = "ozero-fptn"
+        run(["link", "add", native_device, "type", "dummy"])
+        run(["link", "set", native_device, "up"])
+        native = {
+            "uuid": str(uuid.uuid4()), "interfaceName": native_device,
+            "uid": 1000, "mode": "fptn-tun", "phase": "active", "policyGroupId": group,
         }
         with tempfile.TemporaryDirectory(prefix="ozero-scoped-warp-") as directory, \
                 mock.patch.object(helper, "STATE_DIRECTORY", directory), \
@@ -205,8 +216,22 @@ def inside():
                 # The runner host resolver is outside this private network namespace.
                 # Route/rule admission is real; unrelated host DBus DNS observation is
                 # isolated here just as in the existing RPDB namespace smoke.
-                with mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None):
-                    helper.validate_route_network_state("ozero-sbox", owned_warp_relay=state)
+                actual_read = helper.read_state
+                actual_files = helper.lease_files
+                parents = {item["uuid"]: item for item in (parent, native)}
+                # Only the native parent journal fixtures are synthetic. The
+                # child relay journal, link identity and kernel routes are real.
+                with mock.patch.object(helper, "read_state", side_effect=lambda key: parents.get(key) or actual_read(key)), \
+                        mock.patch.object(helper, "lease_files", side_effect=lambda: list(parents) + actual_files()), \
+                        mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None):
+                    parent_ids = list(parents)
+                    if helper.validate_singbox_parent_group(parent_ids, 1000) != parent_ids:
+                        raise RuntimeError("Grouped WARP relay admission did not retain both native parents")
+                    owned = helper.find_owned_full_warp_relay({"mode": "singbox-tun", "parentUuids": parent_ids}, 1000)
+                    if owned is None or owned["uuid"] != lease_id:
+                        raise RuntimeError("Group policy route guard did not identify its exact WARP relay")
+                    helper.validate_route_network_state("ozero-sbox", owned_warp_relay=owned)
+                print("OZERO_GROUPED_WARP_RELAY_KERNEL_GUARD_OK")
                 scope = helper.WarpRelayScope(warp_if, state["linkIndex"], True, True)
                 session = helper.TgwssRelaySession(helper.TGWSS_FWMARK, scope)
                 session.monitor(lambda code: None, stop)

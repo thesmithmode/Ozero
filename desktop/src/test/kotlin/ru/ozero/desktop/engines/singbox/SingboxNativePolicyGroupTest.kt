@@ -19,6 +19,8 @@ import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.api.parallel.ResourceLock
 import org.junit.jupiter.api.parallel.Resources
 import ru.ozero.desktop.NativeAttemptOwner
+import ru.ozero.desktop.LinuxTelegramWssPolicyTarget
+import ru.ozero.desktop.engines.warp.DesktopWarpEgressTarget
 import ru.ozero.desktop.awaitNativeStart
 import ru.ozero.desktop.desktopPolicyTestStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
@@ -91,21 +93,38 @@ class SingboxNativePolicyGroupTest {
 
     @Tag("native")
     @Test
-    fun `bundled sing-box admits multiple grouped Linux Bridge outbounds`() {
+    fun `bundled sing-box admits native Bridge and grouped Telegram routing configurations`() {
         val path = Path.of("src/main/resources/native/singbox/linux-x86_64/sing-box")
         val executable = if (Files.isExecutable(path)) path else Path.of("desktop").resolve(path)
         assumeTrue(Files.isExecutable(executable), "Packaged native sing-box is not staged")
-        val config = directory.resolve("group.json")
+        val bridge = bridgeTargets.first()
+        val warp = DesktopWarpEgressTarget(
+            bridge.interfaceName, 1280, listOf("10.4.0.2/32"), bridge.upstreamHosts,
+            bridge.parentHelperLeaseId, ready = true, peerHandshakeConfirmed = true,
+        )
+        val tg = LinuxTelegramWssPolicyTarget(
+            24000, warp, false, AutoCloseable {}, { true }, CompletableFuture<Throwable>(), group,
+        )
+        val configs = listOf(directory.resolve("group-bridge.json"), directory.resolve("group-tgwss.json"))
         withRoutingHost("Linux") {
-            Files.writeString(config, SingboxPolicyTunConfig.build(policy, bridgeTargets.first(), bridgeTargets))
+            Files.writeString(configs[0], SingboxPolicyTunConfig.build(policy, bridge, bridgeTargets))
+            Files.writeString(
+                configs[1],
+                SingboxPolicyTunConfig.build(
+                    policy.copy(defaultEngineId = "tgwss"), tg,
+                    listOf(tg) + bridgeTargets
+                ),
+            )
         }
-        val process = ProcessBuilder(executable.toAbsolutePath().toString(), "check", "-c", config.toString())
-            .redirectErrorStream(true).start()
-        try {
-            assertTrue(process.waitFor(15, TimeUnit.SECONDS), "native config check timed out")
-            assertEquals(0, process.exitValue(), process.inputStream.bufferedReader().readText())
-        } finally {
-            if (process.isAlive) process.destroyForcibly()
+        for (config in configs) {
+            val process = ProcessBuilder(executable.toAbsolutePath().toString(), "check", "-c", config.toString())
+                .redirectErrorStream(true).start()
+            try {
+                assertTrue(process.waitFor(15, TimeUnit.SECONDS), "native config check timed out")
+                assertEquals(0, process.exitValue(), process.inputStream.bufferedReader().readText())
+            } finally {
+                if (process.isAlive) process.destroyForcibly()
+            }
         }
     }
 

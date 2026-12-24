@@ -113,6 +113,7 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
     ipv6Enabled: Boolean,
     consentHandover: Boolean = false,
     warpSlot: ru.ozero.desktop.settings.DesktopWarpProfileSlot? = selectedWarpProfile,
+    nativePolicyGroupId: String? = null,
 ): List<PolicyTunTargetFactory> {
     val configured = configuredProxyEngineIds(warpSlot)
     val needed = DesktopPolicyEnginePlan.additionalTargetIds(
@@ -121,7 +122,7 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
         configured = configured,
     ).toSet()
     val factories = buildList {
-        addAll(configuredLinuxNativeFactories(needed, ipv6Enabled, consentHandover, warpSlot))
+        addAll(configuredLinuxNativeFactories(needed, ipv6Enabled, consentHandover, warpSlot, nativePolicyGroupId))
         // Resolve the same subscription wrappers as the primary target before any native runtime
         // is allocated. Never substitute the unwrapped profile for a missing configured hop.
         val selected = if ("singbox" in needed || "byedpi-singbox" in needed) {

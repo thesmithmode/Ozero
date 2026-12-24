@@ -354,8 +354,12 @@ class DesktopGfVpnSettingsScreenTest {
             }
         )
         var selection by mutableStateOf("auto")
+        var error by mutableStateOf<String?>(null)
         setContent {
-            Screen(GfVpnV2Settings(selection = selection), full, onSelect = { selection = it })
+            Screen(
+                GfVpnV2Settings(selection = selection, subscriptionUrls = listOf("https://source.example/catalog")),
+                full, error = error, onSelect = { selection = it }, onRefresh = { error = "Refresh failed" },
+            )
         }
         val rows = SemanticsMatcher("gfVPN option rows") {
             it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX) == true
@@ -371,6 +375,11 @@ class DesktopGfVpnSettingsScreenTest {
         assertTrue(onAllNodes(rows).fetchSemanticsNodes().size < 50)
         onNodeWithTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("source-actions")
         gfVpnText("Сохранить").assertIsNotEnabled()
+        gfVpnText("Обновить подписки").assertIsEnabled().performClick()
+        waitForIdle()
+        // A source failure must be immediately visible at the controls, not
+        // 1024 rows away at the connection status.
+        onNodeWithText("Refresh failed").assertIsDisplayed()
     }
 
     private fun androidx.compose.ui.test.ComposeUiTest.setText(label: String, value: String) {

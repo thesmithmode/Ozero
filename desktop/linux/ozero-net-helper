@@ -2768,26 +2768,31 @@ def validate_native_policy_group_start(uid, mode, group_id):
             raise HelperError("Another Ozero tunnel session is already active")
 
 
-def find_owned_full_warp_relay(policy_state, uid):
-    # A full WARP relay is private to exactly the policy TUN's single
-    # attached WARP parent. Do not accept a mark owned by another process.
-    if policy_state.get("mode") != "singbox-tun":
-        return None
-    parent_ids = policy_parent_ids(policy_state)
-    if len(parent_ids) != 1:
-        return None
-    parent = read_state(parent_ids[0])
-    if (
-        parent is None or parent["mode"] != "warp" or parent["uid"] != uid or parent["phase"] != "active"
-        or not parent["plan"]["egressOnly"]
-    ):
-        return None
-    candidates = [
-        state for lease_id in lease_files()
-        if (state := read_state(lease_id)) is not None and state["mode"] == "tgwss-warp-egress"
-        and state["uid"] == uid and state["phase"] == "active" and state.get("parentUuid") == parent["uuid"]
+def matches_full_warp_relay(state, parent, uid):
+    return (
+        state["mode"] == "tgwss-warp-egress" and state["uid"] == uid and state["phase"] == "active"
+        and parent["mode"] == "warp" and parent["uid"] == uid and parent["phase"] == "active"
+        and parent["plan"]["egressOnly"] and state.get("parentUuid") == parent["uuid"]
         and state.get("fullFallback") is True and state["interfaceName"] == parent["interfaceName"]
         and tunnel_link_matches(state["interfaceName"], state.get("linkIndex"))
+    )
+
+
+def find_owned_full_warp_relay(policy_state, uid):
+    # A full WARP relay is private to exactly one attached WARP parent,
+    # even when that parent also shares ownership with other native Bridges.
+    if policy_state.get("mode") != "singbox-tun":
+        return None
+    parents = [
+        parent for parent_id in policy_parent_ids(policy_state)
+        if (parent := read_state(parent_id)) is not None and parent["mode"] == "warp"
+    ]
+    if len(parents) != 1:
+        return None
+    parent = parents[0]
+    candidates = [
+        state for lease_id in lease_files()
+        if (state := read_state(lease_id)) is not None and matches_full_warp_relay(state, parent, uid)
     ]
     if len(candidates) > 1:
         raise HelperError("The policy TUN has ambiguous WARP relay ownership")
@@ -2809,7 +2814,7 @@ def validate_singbox_parent_group(parent_ids, uid, byedpi_id=None):
     states = policy_native_states(uid, byedpi_id)
     parents = [state for state in states if state["uuid"] in parent_ids]
     if (
-        len(parents) != len(parent_ids) or len(states) != len(parents)
+        len(parents) != len(parent_ids)
         or len({state["mode"] for state in parents}) != len(parents)
         or not parents or not parents[0].get("policyGroupId")
         or any(
@@ -2819,6 +2824,12 @@ def validate_singbox_parent_group(parent_ids, uid, byedpi_id=None):
         )
     ):
         raise HelperError("The policy TUN egress group must contain exactly the active same-user native leases")
+    auxiliary = [state for state in states if state["uuid"] not in parent_ids]
+    if len(auxiliary) > 1 or any(
+        not any(matches_full_warp_relay(state, parent, uid) for parent in parents)
+        for state in auxiliary
+    ):
+        raise HelperError("The policy TUN egress group has an unrelated or inactive WARP relay")
     return parent_ids
 
 
@@ -8373,10 +8384,11 @@ def validate_singbox_run_leases(uid, bridge_interface):
 
 
 class SessionBrokerLease:
-    def __init__(self, result, cleanup, monitor=None):
+    def __init__(self, result, cleanup, monitor=None, retain_on_exit=False):
         self.result = result
         self._cleanup = cleanup
         self._monitor = monitor
+        self._retain_on_exit = retain_on_exit
         self._lock = threading.Lock()
         self._stop_requested = threading.Event()
         self._stopped = False
@@ -8406,13 +8418,14 @@ class SessionBrokerLease:
             self._stopped = True
 
     def cleanup_after_exit(self):
-        """Release this lease when its monitored child exits unexpectedly."""
+        """Report an unexpected exit once; protected tunnel ownership may require explicit stop."""
         with self._lock:
             if self._stopped or self._stop_requested.is_set():
                 return False
             self._stop_requested.set()
-            self._cleanup()
-            self._stopped = True
+            if not self._retain_on_exit:
+                self._cleanup()
+                self._stopped = True
             return True
 
 
@@ -9356,28 +9369,31 @@ def wait_for_managed_process_ready(lease_id, uid, gid, process, start_ticks, mod
     raise HelperError("The tunnel process did not become ready")
 
 
+def mark_monitored_lease_failed(lease_id, uid):
+    with lease_lock():
+        state = read_state(lease_id)
+        if state is not None and state["uid"] == uid and state["phase"] != "stopping":
+            state["phase"] = "failed"
+            write_state(state)
+
+
 def monitor_managed_process(lease_id, uid, process, mode, interface_name=None):
     def monitor(on_exit, stop_requested):
         next_health_check = time.monotonic() + HEV_HEALTH_CHECK_INTERVAL_SECONDS
         while not stop_requested.is_set():
             exit_code = process.poll()
             if exit_code is not None:
-                with lease_lock():
-                    state = read_state(lease_id)
-                    if state is not None and state["uid"] == uid and state["phase"] != "stopping":
-                        state["phase"] = "failed"
-                        write_state(state)
+                mark_monitored_lease_failed(lease_id, uid)
                 on_exit(exit_code)
                 return
             if mode == "hev" and time.monotonic() >= next_health_check:
-                next_health_check = time.monotonic() + HEV_HEALTH_CHECK_INTERVAL_SECONDS
                 if not active_interface(interface_name):
-                    try:
-                        stop_owned_lease(lease_id, uid)
-                    except Exception:
-                        pass
+                    # Losing a TUN device must never remove the unreachable route
+                    # guard. The UI sees failure and explicit Stop owns cleanup.
+                    mark_monitored_lease_failed(lease_id, uid)
                     on_exit(1)
                     return
+                next_health_check = time.monotonic() + HEV_HEALTH_CHECK_INTERVAL_SECONDS
             stop_requested.wait(0.2)
     return monitor
 
@@ -9633,6 +9649,7 @@ def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
         {"ready": "READY", "pid": process.pid},
         cleanup_singbox_run,
         monitor_managed_process(lease_id, uid, process, "singbox-run"),
+        retain_on_exit=True,
     )
 
 
@@ -9724,6 +9741,7 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
             {"ready": "READY"},
             cleanup,
             monitor_managed_process(lease_id, uid, process, mode),
+            retain_on_exit=True,
         )
     if mode == "byedpi":
         validate_installation(require_bydpi=True)
@@ -9767,6 +9785,7 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
             {"ready": ready},
             cleanup,
             monitor_managed_process(lease_id, uid, process, mode, request["interfaceName"]),
+            retain_on_exit=True,
         )
     raise HelperError("Request mode is unsupported")
 

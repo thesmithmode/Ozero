@@ -73,6 +73,42 @@ class NativePolicyGroupTest(unittest.TestCase):
             with read_files, read_state, self.assertRaises(helper.HelperError):
                 helper.validate_singbox_parent_group([WARP, FPTN, UR], 1000)
 
+    def test_group_accepts_only_exact_active_full_warp_child_and_route_guard(self):
+        relay_id = "66666666-6666-4666-8666-666666666666"
+        relay = {
+            "uuid": relay_id, "uid": 1000, "mode": "tgwss-warp-egress", "phase": "active",
+            "parentUuid": WARP, "interfaceName": self.warp["interfaceName"],
+            "linkIndex": 42, "fullFallback": True,
+        }
+        parent_ids = [WARP, FPTN, UR]
+        states = {**self.states, relay_id: relay}
+        policy = {"mode": "singbox-tun", "parentUuids": parent_ids}
+        read_files, read_state = self.journal(states)
+        with read_files, read_state, mock.patch.object(helper, "tunnel_link_matches", return_value=True) as matches:
+            self.assertEqual(parent_ids, helper.validate_singbox_parent_group(parent_ids, 1000))
+            self.assertEqual(relay, helper.find_owned_full_warp_relay(policy, 1000))
+            matches.assert_called_with(self.warp["interfaceName"], 42)
+            matches.return_value = False
+            with self.assertRaises(helper.HelperError):
+                helper.validate_singbox_parent_group(parent_ids, 1000)
+            self.assertIsNone(helper.find_owned_full_warp_relay(policy, 1000))
+        for bad in [
+            dict(relay, uid=1001), dict(relay, phase="stopping"), dict(relay, fullFallback=False),
+            dict(relay, parentUuid=FPTN), dict(relay, interfaceName=self.fptn["interfaceName"]),
+        ]:
+            read_files, read_state = self.journal({**self.states, relay_id: bad})
+            with read_files, read_state, mock.patch.object(helper, "tunnel_link_matches", return_value=True):
+                with self.assertRaises(helper.HelperError):
+                    helper.validate_singbox_parent_group(parent_ids, 1000)
+                self.assertIsNone(helper.find_owned_full_warp_relay(policy, 1000))
+        duplicate = dict(relay, uuid="77777777-7777-4777-8777-777777777777")
+        read_files, read_state = self.journal({**states, duplicate["uuid"]: duplicate})
+        with read_files, read_state, mock.patch.object(helper, "tunnel_link_matches", return_value=True):
+            with self.assertRaises(helper.HelperError):
+                helper.validate_singbox_parent_group(parent_ids, 1000)
+            with self.assertRaisesRegex(helper.HelperError, "ambiguous"):
+                helper.find_owned_full_warp_relay(policy, 1000)
+
     def test_group_request_and_journal_preserve_old_shape_and_reject_duplicates(self):
         request = {
             "version": helper.PLAN_VERSION, "mode": "singbox-tun", "interfaceName": helper.POLICY_TUN_INTERFACE,

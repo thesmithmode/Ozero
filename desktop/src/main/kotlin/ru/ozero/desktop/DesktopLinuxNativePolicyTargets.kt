@@ -68,9 +68,10 @@ internal fun DesktopAppState.configuredLinuxNativeFactories(
     ipv6: Boolean,
     consentHandover: Boolean,
     warpSlot: DesktopWarpProfileSlot?,
+    policyGroupId: String? = null,
 ): List<PolicyTunTargetFactory> = buildList {
     if (required.none { it in LINUX_NATIVE_POLICY_ENGINES }) return@buildList
-    val group = java.util.UUID.randomUUID().toString()
+    val group = policyGroupId ?: java.util.UUID.randomUUID().toString()
     if ("warp" in required) {
         add(warpPolicyFactory(checkNotNull(warpSlot), group, ipv6, consentHandover))
     }

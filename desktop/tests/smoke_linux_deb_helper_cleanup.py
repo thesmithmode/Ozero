@@ -9,6 +9,7 @@ from pathlib import Path
 import runpy
 import socket
 import select
+import signal
 import subprocess
 import sys
 import tempfile
@@ -490,7 +491,98 @@ def stop_lease_twice(broker, lease_id):
         raise RuntimeError("Installed helper did not accept repeated stop requests")
 
 
-def verify_marked_proxy_policy_admission(namespace, broker):
+def verify_classifier_exit_retains_protection(namespace, broker, tun_id, port, dns_state):
+    """Kill only the exact installed classifier in this disposable namespace."""
+    physical = "lab-decoy"
+    route_id, run_id = (str(uuid.uuid4()) for _ in range(2))
+    run_ip(namespace, "link", "add", physical, "type", "dummy")
+    run_ip(namespace, "address", "add", "192.0.2.10/24", "dev", physical)
+    run_ip(namespace, "-6", "address", "add", "fd42:1234::10/64", "dev", physical, "nodad")
+    run_ip(namespace, "link", "set", physical, "up")
+    for family in ("-4", "-6"):
+        run_ip(namespace, family, "route", "add", "default", "dev", physical)
+    addresses = ["10.89.0.1/30", "fd89::1/126"]
+    config = {
+        "log": {"level": "warn"},
+        "inbounds": [{"type": "tun", "interface_name": "ozero-sbox", "address": addresses,
+                      "mtu": 1280, "auto_route": False, "strict_route": True, "stack": "mixed"}],
+        "outbounds": [{"type": "socks", "tag": "engine", "server": "127.0.0.1", "server_port": port},
+                      {"type": "direct", "tag": "direct"}, {"type": "block", "tag": "block"}],
+        "dns": {
+            "servers": [{"type": "fakeip", "tag": "ozero-fakeip",
+                         "inet4_range": "198.18.0.0/15", "inet6_range": "fc00::/18"},
+                        {"type": "udp", "tag": "ozero-engine-dns", "server": "1.1.1.1",
+                         "server_port": 53, "detour": "engine"}],
+            "rules": [{"query_type": [65, 64], "action": "predefined", "rcode": "NOERROR"},
+                      {"query_type": ["A", "AAAA"], "invert": True, "action": "route", "server": "ozero-engine-dns"},
+                      {"action": "route", "server": "ozero-fakeip"}],
+            "final": "ozero-engine-dns",
+        },
+        "route": {"find_process": True, "auto_detect_interface": True, "default_domain_resolver": "ozero-engine-dns",
+                  "final": "engine", "rules": [{"action": "sniff"}, {"protocol": ["dns"], "action": "hijack-dns"},
+                                              {"port": [53], "action": "hijack-dns"},
+                                              {"action": "resolve", "server": "ozero-engine-dns"},
+                                              {"action": "route", "outbound": "engine"}]},
+    }
+    destinations = (("-4", "198.51.100.77"), ("-6", "2001:db8::77"))
+    try:
+        for family, address in destinations:
+            if f"dev {physical}" not in run_ip(namespace, family, "route", "get", address):
+                raise RuntimeError("The isolated physical decoy route is not observable")
+        response = start_lease(broker, run_id, {"version": 1, "mode": "singbox-run", "config": json.dumps(config)})
+        pid = response.get("result", {}).get("pid")
+        if response.get("ok") is not True or type(pid) is not int or pid <= 1:
+            raise RuntimeError("Installed policy classifier did not start")
+        route = dict(route_plan(), interfaceName="ozero-sbox", addresses=addresses, mtu=1280,
+                     tunnelRoutes=["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"],
+                     dnsServers=["1.1.1.1"])
+        if start_lease(broker, route_id, route).get("ok") is not True:
+            raise RuntimeError("Installed classifier did not acquire the full routing guard")
+        assert_network_state(namespace, clean=False)
+        if not dns_state.exists():
+            raise RuntimeError("Classifier guard did not own DNS before failure")
+        identity = os.pidfd_open(pid)
+        try:
+            if os.stat(f"/proc/{pid}/ns/net").st_ino != os.stat(f"/run/netns/{namespace}").st_ino:
+                raise RuntimeError("Refusing to signal a process outside the isolated namespace")
+            if os.path.realpath(f"/proc/{pid}/exe") != "/usr/libexec/ozero/sing-box":
+                raise RuntimeError("Refusing to signal an unexpected process")
+            signal.pidfd_send_signal(identity, signal.SIGKILL)
+        finally:
+            os.close(identity)
+        deadline = time.monotonic() + 15
+        while True:
+            frame = broker.read_frame(max(0.1, deadline - time.monotonic()))
+            if frame.get("event") == "exit" and frame.get("leaseId") == run_id:
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError("The installed broker did not report classifier exit")
+        # The event itself must be emitted before any protected route/DNS cleanup.
+        assert_network_state(namespace, clean=False)
+        if not dns_state.exists() or not (STATE_DIRECTORY / (tun_id + ".json")).exists():
+            raise RuntimeError("Classifier failure removed its protected DNS or TUN lease")
+        for family, address in destinations:
+            routes = route_table_routes(namespace, family, ROUTE_TABLE)
+            if not any(route.get("type") == "unreachable" and route.get("dst") == "default" for route in routes):
+                raise RuntimeError("Classifier failure removed its unreachable default guard")
+            result = subprocess.run([IP, "netns", "exec", namespace, IP, family, "route", "get", address],
+                                    capture_output=True, text=True, timeout=10)
+            if result.returncode == 0 and "dev ozero-sbox" not in result.stdout:
+                raise RuntimeError("Unexpected classifier exit permitted physical egress")
+        print("OZERO_INSTALLED_CLASSIFIER_EXIT_GUARD_RETAINED", flush=True)
+    finally:
+        for lease_id in (run_id, route_id, tun_id):
+            stop_lease_twice(broker, lease_id)
+        run_ip(namespace, "link", "del", physical)
+    assert_network_state(namespace, clean=True)
+    assert_state_absent(run_id, route_id, tun_id)
+    assert_interface_absent(namespace, "ozero-sbox")
+    if dns_state.exists():
+        raise RuntimeError("Explicit Stop did not restore DNS after classifier exit")
+    print("OZERO_INSTALLED_CLASSIFIER_EXIT_EXPLICIT_CLEANUP_OK", flush=True)
+
+
+def verify_marked_proxy_policy_admission(namespace, broker, dns_state):
     # Run through the installed privileged broker, not a directly launched CIADPI binary.
     helper = runpy.run_path(HELPER)
     proxy_id, tun_id, rejected_id = (str(uuid.uuid4()) for _ in range(3))
@@ -517,6 +609,7 @@ def verify_marked_proxy_policy_admission(namespace, broker):
         state = helper["read_state"](tun_id)
         if not state or state.get("byeDpiUuid") != proxy_id:
             raise RuntimeError("The installed policy TUN did not persist the marked process identity")
+        verify_classifier_exit_retains_protection(namespace, broker, tun_id, port, dns_state)
     finally:
         for lease_id in (tun_id, rejected_id, proxy_id):
             stop_lease_twice(broker, lease_id)
@@ -558,7 +651,7 @@ def main():
             calls, block, entered, release, fail_domain, dns_state, shim = write_resolvectl_shim(directory)
             broker = start_broker(namespace, arguments.owner_uid, shim)
             register_broker_cleanup(cleanup_stack, broker, release)
-            verify_marked_proxy_policy_admission(namespace, broker)
+            verify_marked_proxy_policy_admission(namespace, broker, dns_state)
             tunnel_id = str(uuid.uuid4())
             tunnel = start_lease(
                 broker,

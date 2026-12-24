@@ -694,6 +694,33 @@ class SingboxRunLeaseTest(unittest.TestCase):
         terminate.assert_called_once_with(process)
         cleanup_policy.assert_called_once_with("policy", 1000)
 
+    def test_classifier_exit_reports_failure_without_removing_routes_until_explicit_stop(self):
+        process = mock.Mock(pid=4321)
+        process.poll.return_value = 17
+        request = helper.validate_singbox_run_request(run_request(socks_config()))
+        output = io.StringIO()
+        broker = helper.SessionBroker(1000, 1000, 0, output)
+        with mock.patch.object(helper, "validate_installation"), \
+                mock.patch.object(helper, "lease_lock", side_effect=lambda: contextlib.nullcontext()), \
+                mock.patch.object(helper, "validate_singbox_run_leases", return_value={"uuid": "policy"}), \
+                mock.patch.object(helper, "start_singbox_process", return_value=(process, 77)), \
+                mock.patch.object(helper, "wait_for_singbox_process_privileges", return_value=True), \
+                mock.patch.object(helper, "terminate_started_process") as terminate, \
+                mock.patch.object(helper, "cleanup_singbox_policy_tun") as cleanup:
+            lease = helper.start_singbox_run_lease("lease", 1000, 1000, request, threading.Event())
+            broker._leases["lease"] = lease
+            broker._on_exit("lease", 17, lease)
+            broker._on_exit("lease", 17, lease)
+            terminate.assert_not_called()
+            cleanup.assert_not_called()
+            self.assertIs(lease, broker._leases["lease"])
+            self.assertEqual([{"event": "exit", "leaseId": "lease", "exitCode": 17}],
+                             [json.loads(line) for line in output.getvalue().splitlines()])
+            lease.stop()
+            lease.stop()
+            terminate.assert_called_once_with(process)
+            cleanup.assert_called_once_with("policy", 1000)
+
     def test_scoped_numeric_socks_launch_requires_the_exact_active_marked_listener(self):
         request = helper.validate_singbox_run_request(run_request(socks_config()))
         request["numericSocksPort"] = 24001

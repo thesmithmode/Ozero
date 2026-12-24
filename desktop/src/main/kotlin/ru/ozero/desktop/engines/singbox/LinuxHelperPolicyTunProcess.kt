@@ -26,7 +26,9 @@ internal class LinuxHelperPolicyTunProcess(
     private var failure: Exception? = null
 
     override fun start(configJson: String, privateDataDirectory: Path): PolicyTunProcess.State = synchronized(lock) {
-        lease?.let { if (!it.exitSignal.isDone) return@synchronized stateLocked() }
+        // An exited process still owns its helper lease and protected routes.
+        // Do not overwrite that ownership before an explicit Stop retires it.
+        if (lease != null) return@synchronized stateLocked()
         if (pendingLeaseId != null) return@synchronized stateLocked()
         failure = null
         val payload = JSONObject()

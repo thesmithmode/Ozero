@@ -544,7 +544,7 @@ internal class SingboxPolicyTunConfig private constructor(
                 }.filter {
                     it.policyGroupId == null
                 }.mapNotNull(DesktopPolicyTunOutboundTarget::parentHelperLeaseId).singleOrNull(),
-                groupedParentHelperLeaseIds = targets.filter { it.policyGroupId != null }
+                groupedParentHelperLeaseIds = targets.filter { it.policyGroupId != null && it.isBridge }
                     .map { checkNotNull(it.parentHelperLeaseId) },
                 linuxByeDpiLeaseId = targets.mapNotNull { it.linuxByeDpiLeaseId }.let { leases ->
                     require(leases.size <= 1) { "Only one marked ByeDPI process can own the policy egress." }
@@ -896,6 +896,18 @@ private fun normalizeTargets(
     val targets = listOf(activeTarget) + availableTargets.filterNot { it.engineId == activeTarget.engineId }
     val bridges = targets.filter(DesktopPolicyTunOutboundTarget::isBridge)
     val grouped = bridges.filter { it.policyGroupId != null }
+    val groupedProxies = targets.filter { !it.isBridge && it.policyGroupId != null }
+    require(
+        groupedProxies.size <= 1 &&
+            groupedProxies.all { proxy ->
+                proxy.engineId == "tgwss" &&
+                    grouped.any { bridge ->
+                        bridge.engineId == "warp" &&
+                            proxy.policyGroupId == bridge.policyGroupId &&
+                            proxy.parentHelperLeaseId == bridge.parentHelperLeaseId
+                    }
+            }
+    ) { "A grouped Telegram WSS target must use the exact owned WARP Bridge parent." }
     if (grouped.isEmpty()) {
         require(bridges.count { it.parentHelperLeaseId != null } <= 1) {
             "Linux policy TUN supports one helper-owned egress target at a time."
@@ -911,7 +923,8 @@ private fun normalizeTargets(
                 grouped.map { it.policyGroupId }.distinct().size == 1 &&
                 grouped.all { it.parentHelperLeaseId != null } &&
                 grouped.map { it.parentHelperLeaseId }.distinct().size == grouped.size &&
-                grouped.map { it.interfaceName }.distinct().size == grouped.size
+                grouped.map { it.interfaceName }.distinct().size == grouped.size &&
+                targets.none { !it.isBridge && it.policyGroupId == null && it.parentHelperLeaseId != null }
         ) {
             "Linux native egress targets must belong to the same bounded policy group."
         }

@@ -39,6 +39,27 @@ class TelegramWssRuntimeTest {
         ).profile
 
     @Test
+    fun `grouped Telegram start forwards only its explicit WARP ownership and closes once`() {
+        val group = "09c7ef09-5515-4d22-91cf-5fce81df09b4"
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val egress = FakeEgress(events)
+        val runtime = TelegramWssRuntime(egress, FakeProxy(events))
+        try {
+            assertEquals(
+                TelegramWssRuntime.Result.Active,
+                runtime.start(profile, "grouped", false, true, group).get(5, TimeUnit.SECONDS),
+            )
+            assertEquals(group, egress.admittedGroup)
+            assertTrue(runtime.stop().get(5, TimeUnit.SECONDS))
+            assertEquals(1, events.count { it == "egress.start" })
+            assertEquals(1, events.count { it == "egress.close" })
+            assertTrue(events.indexOf("proxy.close") < events.indexOf("egress.close"))
+        } finally {
+            assertTrue(runtime.stopAndClose())
+        }
+    }
+
+    @Test
     fun `interrupted close preserves interruption and permits cleanup retry`() {
         val events = Collections.synchronizedList(mutableListOf<String>())
         val proxy = FakeProxy(events).apply { blockClose = true }
@@ -569,12 +590,15 @@ class TelegramWssRuntimeTest {
         var failClose = false
         var loss: (() -> Unit)? = null
         var result = TelegramWssRuntime.LeaseResult.ACTIVE
+        var admittedGroup: String? = null
         override fun start(
             profile: DesktopWarpProfile,
             name: String,
             consent: Boolean,
             ipv6: Boolean,
+            policyGroupId: String?,
         ): TelegramWssRuntime.LeaseResult {
+            admittedGroup = policyGroupId
             events += "egress.start"
             entered.countDown()
             if (blockStart) check(release.await(5, TimeUnit.SECONDS))

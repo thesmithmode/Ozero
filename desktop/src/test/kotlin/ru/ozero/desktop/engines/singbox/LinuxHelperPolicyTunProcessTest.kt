@@ -80,6 +80,31 @@ class LinuxHelperPolicyTunProcessTest {
     }
 
     @Test
+    fun `exited classifier preserves its helper lease until explicit cleanup`() {
+        val starts = mutableListOf<String>()
+        val stops = mutableListOf<String>()
+        val exits = mutableListOf<CompletableFuture<Int>>()
+        val process = LinuxHelperPolicyTunProcess { leaseId, _ ->
+            starts += leaseId
+            val exit = CompletableFuture<Int>().also(exits::add)
+            LinuxHelperSessionLease(leaseId, LinuxHelperReady("READY"), exit) { stops += leaseId }
+        }
+        assertEquals(PolicyTunProcess.State.Running(0), process.start("{}", directory))
+        exits.single().complete(17)
+        assertTrue(process.state() is PolicyTunProcess.State.Failed)
+        assertTrue(process.start("{}", directory) is PolicyTunProcess.State.Failed)
+        assertEquals(1, starts.size)
+        assertSame(exits.single(), process.exitSignal())
+        assertTrue(stops.isEmpty())
+        assertEquals(PolicyTunProcess.State.Stopped, process.stop())
+        assertEquals(starts, stops)
+        assertEquals(PolicyTunProcess.State.Running(0), process.start("{}", directory))
+        assertEquals(2, starts.distinct().size)
+        assertEquals(PolicyTunProcess.State.Stopped, process.stop())
+        assertEquals(starts, stops)
+    }
+
+    @Test
     fun `failed start retries cleanup for the same lease before another start`() {
         val starts = mutableListOf<String>()
         val stops = mutableListOf<String>()

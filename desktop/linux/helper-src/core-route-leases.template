@@ -286,26 +286,31 @@ def validate_native_policy_group_start(uid, mode, group_id):
             raise HelperError("Another Ozero tunnel session is already active")
 
 
-def find_owned_full_warp_relay(policy_state, uid):
-    # A full WARP relay is private to exactly the policy TUN's single
-    # attached WARP parent. Do not accept a mark owned by another process.
-    if policy_state.get("mode") != "singbox-tun":
-        return None
-    parent_ids = policy_parent_ids(policy_state)
-    if len(parent_ids) != 1:
-        return None
-    parent = read_state(parent_ids[0])
-    if (
-        parent is None or parent["mode"] != "warp" or parent["uid"] != uid or parent["phase"] != "active"
-        or not parent["plan"]["egressOnly"]
-    ):
-        return None
-    candidates = [
-        state for lease_id in lease_files()
-        if (state := read_state(lease_id)) is not None and state["mode"] == "tgwss-warp-egress"
-        and state["uid"] == uid and state["phase"] == "active" and state.get("parentUuid") == parent["uuid"]
+def matches_full_warp_relay(state, parent, uid):
+    return (
+        state["mode"] == "tgwss-warp-egress" and state["uid"] == uid and state["phase"] == "active"
+        and parent["mode"] == "warp" and parent["uid"] == uid and parent["phase"] == "active"
+        and parent["plan"]["egressOnly"] and state.get("parentUuid") == parent["uuid"]
         and state.get("fullFallback") is True and state["interfaceName"] == parent["interfaceName"]
         and tunnel_link_matches(state["interfaceName"], state.get("linkIndex"))
+    )
+
+
+def find_owned_full_warp_relay(policy_state, uid):
+    # A full WARP relay is private to exactly one attached WARP parent,
+    # even when that parent also shares ownership with other native Bridges.
+    if policy_state.get("mode") != "singbox-tun":
+        return None
+    parents = [
+        parent for parent_id in policy_parent_ids(policy_state)
+        if (parent := read_state(parent_id)) is not None and parent["mode"] == "warp"
+    ]
+    if len(parents) != 1:
+        return None
+    parent = parents[0]
+    candidates = [
+        state for lease_id in lease_files()
+        if (state := read_state(lease_id)) is not None and matches_full_warp_relay(state, parent, uid)
     ]
     if len(candidates) > 1:
         raise HelperError("The policy TUN has ambiguous WARP relay ownership")
@@ -327,7 +332,7 @@ def validate_singbox_parent_group(parent_ids, uid, byedpi_id=None):
     states = policy_native_states(uid, byedpi_id)
     parents = [state for state in states if state["uuid"] in parent_ids]
     if (
-        len(parents) != len(parent_ids) or len(states) != len(parents)
+        len(parents) != len(parent_ids)
         or len({state["mode"] for state in parents}) != len(parents)
         or not parents or not parents[0].get("policyGroupId")
         or any(
@@ -337,6 +342,12 @@ def validate_singbox_parent_group(parent_ids, uid, byedpi_id=None):
         )
     ):
         raise HelperError("The policy TUN egress group must contain exactly the active same-user native leases")
+    auxiliary = [state for state in states if state["uuid"] not in parent_ids]
+    if len(auxiliary) > 1 or any(
+        not any(matches_full_warp_relay(state, parent, uid) for parent in parents)
+        for state in auxiliary
+    ):
+        raise HelperError("The policy TUN egress group has an unrelated or inactive WARP relay")
     return parent_ids
 
 

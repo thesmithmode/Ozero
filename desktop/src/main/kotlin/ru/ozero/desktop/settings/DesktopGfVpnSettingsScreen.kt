@@ -119,6 +119,9 @@ fun DesktopGfVpnSettingsScreen(
     }
     var backend by remember(settings.backendSpec) { mutableStateOf(settings.backendSpec) }
     var apiKey by remember(settings.backendApiKey) { mutableStateOf(settings.backendApiKey) }
+    var sourceFeedback by remember { mutableStateOf(false) }
+    val feedbackNearSources = sourceFeedback && state == DesktopVpnController.State.STOPPED
+    val callbacks = actions.withSourceFeedback { sourceFeedback = it }
     val unsaved = manual != settings.manualLinks ||
         lines(subscriptions) != settings.subscriptionUrls ||
         backend != settings.backendSpec ||
@@ -142,20 +145,20 @@ fun DesktopGfVpnSettingsScreen(
                 disconnectEnabled = !operationPending,
                 autoEnabled = autoEnabled,
                 autoToggleEnabled = editingEnabled && (runtimeSupported || autoEnabled),
-                onConnect = actions.onConnect,
-                onDisconnect = actions.onDisconnect,
-                onAutoEnabled = actions.onAutoEnabled,
+                onConnect = callbacks.onConnect,
+                onDisconnect = callbacks.onDisconnect,
+                onAutoEnabled = callbacks.onAutoEnabled,
             )
         }
-        gfVpnStatusItems(message, error)
+        if (!feedbackNearSources) gfVpnStatusItems(message, error)
         gfVpnServerItems(
             selection = GfVpnNodeSelector.canonicalSelection(nodes, settings.selection),
             nodes = nodes,
             emptyTextKey = if (configured) "desktop_gfvpn_load_source" else "desktop_gfvpn_add_source",
             latencies = latencies,
             enabled = editingEnabled,
-            onSelect = actions.onSelect,
-            onMeasure = actions.onMeasure,
+            onSelect = callbacks.onSelect,
+            onMeasure = callbacks.onMeasure,
         )
         item("sources") { Text(desktopString("desktop_gfvpn_sources"), style = MaterialTheme.typography.titleMedium) }
         item("manual") {
@@ -192,17 +195,7 @@ fun DesktopGfVpnSettingsScreen(
                 enabled = editingEnabled,
             )
         }
-        item("api-key") {
-            OutlinedTextField(
-                value = apiKey,
-                onValueChange = { apiKey = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text(desktopString("desktop_gfvpn_api_key")) },
-                visualTransformation = PasswordVisualTransformation(),
-                singleLine = true,
-                enabled = editingEnabled,
-            )
-        }
+        item("api-key") { GfVpnBackendKeyField(apiKey, { apiKey = it }, editingEnabled) }
         if (unsaved) {
             item("unsaved") {
                 Text(desktopString("desktop_gfvpn_save_before_connect"), style = MaterialTheme.typography.bodySmall)
@@ -212,11 +205,13 @@ fun DesktopGfVpnSettingsScreen(
             GfVpnSourceActions(
                 canSave = editingEnabled && unsaved,
                 canRefresh = editingEnabled &&
-                    actions.onRefresh != null &&
+                    callbacks.onRefresh != null &&
                     !unsaved &&
                     (settings.subscriptionUrls.isNotEmpty() || settings.backendSpec.isNotBlank()),
+                message = message.takeIf { feedbackNearSources },
+                error = error.takeIf { feedbackNearSources },
                 onSave = {
-                    actions.onSave(
+                    callbacks.onSave(
                         settings.withEditedSources(
                             manualLinks = manual.trim(),
                             subscriptionUrls = lines(subscriptions),
@@ -225,31 +220,90 @@ fun DesktopGfVpnSettingsScreen(
                         ),
                     )
                 },
-                onRefresh = { actions.onRefresh?.invoke() },
+                onRefresh = { callbacks.onRefresh?.invoke() },
             )
         }
     }
 }
 
+private fun DesktopGfVpnActions.withSourceFeedback(onLocation: (Boolean) -> Unit) = DesktopGfVpnActions(
+    onSave = {
+        onLocation(true)
+        onSave(it)
+    },
+    onRefresh = onRefresh?.let { refresh ->
+        {
+            onLocation(true)
+            refresh()
+        }
+    },
+    onMeasure = {
+        onLocation(false)
+        onMeasure()
+    },
+    onSelect = {
+        onLocation(false)
+        onSelect(it)
+    },
+    onAutoEnabled = {
+        onLocation(false)
+        onAutoEnabled(it)
+    },
+    onConnect = {
+        onLocation(false)
+        onConnect()
+    },
+    onDisconnect = {
+        onLocation(false)
+        onDisconnect()
+    },
+)
+
 private fun LazyListScope.gfVpnStatusItems(message: String?, error: String?) {
     if (message == null && error == null) return
-    item("messages") {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        }
+    item("messages") { GfVpnStatusText(message, error) }
+}
+
+@Composable
+private fun GfVpnStatusText(message: String?, error: String?) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
 }
 
 @Composable
-private fun GfVpnSourceActions(canSave: Boolean, canRefresh: Boolean, onSave: () -> Unit, onRefresh: () -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = onSave, enabled = canSave) { Text(desktopString("singbox_save_button")) }
-        OutlinedButton(
-            onClick = onRefresh,
-            enabled = canRefresh,
-            colors = desktopSurfaceOutlinedButtonColors(),
-        ) { Text(desktopString("desktop_gfvpn_refresh")) }
+private fun GfVpnBackendKeyField(value: String, onChange: (String) -> Unit, enabled: Boolean) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(desktopString("desktop_gfvpn_api_key")) },
+        visualTransformation = PasswordVisualTransformation(),
+        singleLine = true,
+        enabled = enabled,
+    )
+}
+
+@Composable
+private fun GfVpnSourceActions(
+    canSave: Boolean,
+    canRefresh: Boolean,
+    message: String?,
+    error: String?,
+    onSave: () -> Unit,
+    onRefresh: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (message != null || error != null) GfVpnStatusText(message, error)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onSave, enabled = canSave) { Text(desktopString("singbox_save_button")) }
+            OutlinedButton(
+                onClick = onRefresh,
+                enabled = canRefresh,
+                colors = desktopSurfaceOutlinedButtonColors(),
+            ) { Text(desktopString("desktop_gfvpn_refresh")) }
+        }
     }
 }
 

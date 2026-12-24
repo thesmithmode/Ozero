@@ -29,7 +29,13 @@ internal class TelegramWssRuntime internal constructor(
     constructor(warp: DesktopWarpConnection) : this(WarpEgress(warp), DesktopProxy())
 
     internal interface Egress {
-        fun start(profile: DesktopWarpProfile, name: String, consent: Boolean, ipv6: Boolean): LeaseResult
+        fun start(
+            profile: DesktopWarpProfile,
+            name: String,
+            consent: Boolean,
+            ipv6: Boolean,
+            policyGroupId: String?,
+        ): LeaseResult
         fun cancel()
         fun config(): String
         fun watchLoss(onLoss: () -> Unit): AutoCloseable
@@ -83,6 +89,7 @@ internal class TelegramWssRuntime internal constructor(
         name: String,
         consent: Boolean,
         ipv6: Boolean,
+        policyGroupId: String? = null,
     ): CompletableFuture<Result> = synchronized(lock) {
         if (closed || state != State.STOPPED || cancellationRequests != 0) {
             return@synchronized CompletableFuture.completedFuture(Result.Rejected)
@@ -95,7 +102,7 @@ internal class TelegramWssRuntime internal constructor(
         val result = CompletableFuture<Result>()
         executor.execute {
             val outcome = try {
-                startOwned(attempt, profile, name, consent, ipv6)
+                startOwned(attempt, profile, name, consent, ipv6, policyGroupId)
             } catch (_: Exception) {
                 finishFailed()
             }
@@ -110,9 +117,10 @@ internal class TelegramWssRuntime internal constructor(
         name: String,
         consent: Boolean,
         ipv6: Boolean,
+        policyGroupId: String?,
     ): Result {
         if (isCancelled(attempt)) return finishCancelled()
-        return when (egress.start(profile, name, consent, ipv6)) {
+        return when (egress.start(profile, name, consent, ipv6, policyGroupId)) {
             LeaseResult.ACTIVE -> {
                 ownsEgress = true
                 startProxy(attempt)
@@ -277,8 +285,14 @@ internal class TelegramWssRuntime internal constructor(
         private val warp: DesktopWarpConnection,
         private val watchDispatcher: CoroutineDispatcher = Dispatchers.Default,
     ) : Egress {
-        override fun start(profile: DesktopWarpProfile, name: String, consent: Boolean, ipv6: Boolean): LeaseResult =
-            when (warp.connectEgressOnly(profile, name, consent, ipv6).join()) {
+        override fun start(
+            profile: DesktopWarpProfile,
+            name: String,
+            consent: Boolean,
+            ipv6: Boolean,
+            policyGroupId: String?,
+        ): LeaseResult =
+            when (warp.connectEgressOnly(profile, name, consent, ipv6, policyGroupId).join()) {
                 DesktopWarpConnection.StartupAttemptResult.Active -> LeaseResult.ACTIVE
                 DesktopWarpConnection.StartupAttemptResult.Cancelled -> LeaseResult.CANCELLED
                 DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete -> LeaseResult.FAILED
