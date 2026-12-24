@@ -156,6 +156,7 @@ private class LinuxManagedByeDpiProcess(
     override val pid: Long,
     private val processAlive: (Long) -> Boolean,
 ) : ByeDpiManagedProcess {
+    override val linuxHelperLeaseId: String get() = lease.leaseId
     override val exitSignal = lease.exitSignal
 
     override fun isAlive(): Boolean = !exitSignal.isDone && processAlive(pid)

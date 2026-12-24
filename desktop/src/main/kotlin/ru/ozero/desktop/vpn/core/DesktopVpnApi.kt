@@ -49,6 +49,8 @@ class ProxyEngineSession(
     val socksCredentials: SocksCredentials? = null,
     /** A local revision of the upstream connection, when the engine exposes one. */
     val readRevision: (() -> String?)? = null,
+    /** Exact root-helper identity of an owned marked ByeDPI process, if present. */
+    val linuxByeDpiLeaseId: String? = null,
     private val closeAction: () -> Unit,
 ) : AutoCloseable {
     private val closeLock = Any()

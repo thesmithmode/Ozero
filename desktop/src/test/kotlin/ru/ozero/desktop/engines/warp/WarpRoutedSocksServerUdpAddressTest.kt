@@ -83,6 +83,40 @@ class WarpRoutedSocksServerUdpAddressTest {
     }
 
     @Test
+    fun `a UDP request with two DNS answers sends only once`() {
+        val other = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 2))
+        DatagramSocket(0, LOOPBACK).use { primary ->
+            DatagramSocket(primary.localPort, other).use { secondary ->
+                WarpRoutedSocksServer(
+                    routeActive = { true },
+                    hostnameResolver = { arrayOf(LOOPBACK, other) },
+                    destinationAllowed = { it.isLoopbackAddress },
+                ).use { server ->
+                    verifySingleUdpDestination(server.start(), primary, secondary)
+                }
+            }
+        }
+    }
+
+    private fun verifySingleUdpDestination(
+        endpoint: WarpRoutedSocksEndpoint,
+        primary: DatagramSocket,
+        secondary: DatagramSocket,
+    ) {
+        association(endpoint).use { session ->
+            DatagramSocket(0, LOOPBACK).use { client ->
+                val frame = udpDomainFrame("test.example".toByteArray(), primary.localPort, byteArrayOf(7))
+                client.send(DatagramPacket(frame, frame.size, LOOPBACK, session.relayPort))
+                primary.soTimeout = SOCKET_TIMEOUT_MS
+                val packet = DatagramPacket(ByteArray(10), 10)
+                primary.receive(packet)
+                assertArrayEquals(byteArrayOf(7), packet.data.copyOf(packet.length))
+                assertNoUdpPacket(secondary)
+            }
+        }
+    }
+
+    @Test
     @Suppress("NestedBlockDepth")
     fun `malformed UDP domain requests are dropped before DNS or route policy`() {
         DatagramSocket(0, LOOPBACK).use { upstream ->
@@ -184,7 +218,7 @@ class WarpRoutedSocksServerUdpAddressTest {
     }
 
     @Test
-    fun `UDP mapping limit preserves existing destinations without admitting a new one`() {
+    fun `UDP mapping limit evicts the oldest destination and permits new requests`() {
         val server = WarpRoutedSocksServer(
             routeActive = { true },
             destinationAllowed = { it.isLoopbackAddress },
@@ -204,22 +238,25 @@ class WarpRoutedSocksServerUdpAddressTest {
             val frame = byteArrayOf(0, 0, 0, 1) + LOOPBACK.address + portBytes(target.localPort) + value
             client.send(DatagramPacket(frame, frame.size, LOOPBACK, relayPort))
         }
-        fun verify(target: DatagramSocket, expected: Byte) {
+        fun verify(target: DatagramSocket, expected: Byte): java.net.SocketAddress {
             target.soTimeout = SOCKET_TIMEOUT_MS
             val packet = DatagramPacket(ByteArray(2), 2)
             target.receive(packet)
             assertArrayEquals(byteArrayOf(expected), packet.data.copyOf(packet.length))
+            return packet.socketAddress
         }
         DatagramSocket(0, LOOPBACK).use { extra ->
             DatagramSocket(0, LOOPBACK).use { first ->
                 used += first.localPort
                 send(first, 1)
-                verify(first, 1)
-                fillMappings(used, ::send, ::verify)
+                val relayAddress = verify(first, 1)
+                fillMappings(used, ::send) { socket, value -> verify(socket, value) }
                 send(extra, 3)
+                verify(extra, 3)
+                first.send(DatagramPacket(byteArrayOf(99), 1, relayAddress))
+                assertNoUdpPacket(client)
                 send(first, 4)
                 verify(first, 4)
-                assertNoUdpPacket(extra)
             }
         }
     }

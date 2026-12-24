@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import socket
 import select
 import subprocess
 import sys
@@ -489,6 +490,41 @@ def stop_lease_twice(broker, lease_id):
         raise RuntimeError("Installed helper did not accept repeated stop requests")
 
 
+def verify_marked_proxy_policy_admission(namespace, broker):
+    # Run through the installed privileged broker, not a directly launched CIADPI binary.
+    helper = runpy.run_path(HELPER)
+    proxy_id, tun_id, rejected_id = (str(uuid.uuid4()) for _ in range(3))
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = reservation.getsockname()[1]
+    proxy = {
+        "version": 1, "mode": "byedpi", "runtimeVersion": helper["BYEDPI_VERSION"],
+        "sourceCommit": helper["BYEDPI_SOURCE_COMMIT"], "patchSha256": helper["BYEDPI_PATCH_SHA256"],
+        "socketMark": helper["FWMARK"], "listenPort": port, "arguments": [],
+    }
+    tun = {
+        "version": 1, "mode": "singbox-tun", "interfaceName": "ozero-sbox",
+        "addresses": ["10.89.0.1/30", "fd89::1/126"], "mtu": 1280,
+    }
+    try:
+        if start_lease(broker, proxy_id, proxy).get("ok") is not True:
+            raise RuntimeError("Installed marked ByeDPI process did not start")
+        if start_lease(broker, rejected_id, tun).get("ok") is not False:
+            raise RuntimeError("Policy TUN unexpectedly admitted an undisclosed ByeDPI process")
+        assert_state_absent(rejected_id)
+        if start_lease(broker, tun_id, dict(tun, byeDpiLeaseId=proxy_id)).get("ok") is not True:
+            raise RuntimeError("Policy TUN did not admit its exact marked ByeDPI lease")
+        state = helper["read_state"](tun_id)
+        if not state or state.get("byeDpiUuid") != proxy_id:
+            raise RuntimeError("The installed policy TUN did not persist the marked process identity")
+    finally:
+        for lease_id in (tun_id, rejected_id, proxy_id):
+            stop_lease_twice(broker, lease_id)
+    assert_state_absent(tun_id, rejected_id, proxy_id)
+    assert_interface_absent(namespace, "ozero-sbox")
+    print("OZERO_INSTALLED_BYEDPI_POLICY_LEASE_OK", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--owner-uid", type=int, required=True)
@@ -522,6 +558,7 @@ def main():
             calls, block, entered, release, fail_domain, dns_state, shim = write_resolvectl_shim(directory)
             broker = start_broker(namespace, arguments.owner_uid, shim)
             register_broker_cleanup(cleanup_stack, broker, release)
+            verify_marked_proxy_policy_admission(namespace, broker)
             tunnel_id = str(uuid.uuid4())
             tunnel = start_lease(
                 broker,

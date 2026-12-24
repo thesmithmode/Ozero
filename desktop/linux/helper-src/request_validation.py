@@ -260,7 +260,7 @@ def validate_urnetwork_tun_request(value):
 
 def validate_singbox_tun_request(value):
     fields = {"version", "mode", "interfaceName", "addresses", "mtu"}
-    optional_fields = {"parentLeaseId", "parentLeaseIds"}
+    optional_fields = {"parentLeaseId", "parentLeaseIds", "byeDpiLeaseId"}
     if not isinstance(value, dict) or not fields.issubset(value) or not set(value).issubset(fields | optional_fields):
         raise HelperError("sing-box TUN request schema is invalid")
     if type(value["version"]) is not int or value["version"] != PLAN_VERSION or value["mode"] != "singbox-tun":
@@ -300,4 +300,5 @@ def validate_singbox_tun_request(value):
         "addresses": canonical,
         "mtu": POLICY_TUN_MTU,
         **({"parentLeaseIds": parents} if parents is not None else {"parentLeaseId": parent_lease_id}),
+        **({"byeDpiLeaseId": validate_uuid(value["byeDpiLeaseId"])} if "byeDpiLeaseId" in value else {}),
     }

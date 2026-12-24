@@ -1,3 +1,17 @@
+def verify_policy_bydpi_lease(lease_id, uid):
+    state = read_state(lease_id)
+    if (state is None or state["uid"] != uid or state["mode"] != "byedpi" or state["phase"] != "active"
+            or bydpi_listener_state(state["pid"], state["startTicks"], state["listenPort"]) != "owned"):
+        raise HelperError("The policy TUN requires its exact active ByeDPI process lease")
+
+
+def policy_native_states(uid, byedpi_id=None):
+    if byedpi_id is not None:
+        verify_policy_bydpi_lease(byedpi_id, uid)
+    return [state for lease_id in lease_files() if (state := read_state(lease_id)) is not None
+            and lease_id != byedpi_id]
+
+
 def create_bydpi_lease(lease_id, uid, gid, request):
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A ByeDPI lease with this ID already exists")

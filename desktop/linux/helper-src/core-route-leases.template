@@ -73,6 +73,8 @@ def find_active_singbox_tun_lease(uid, interface_name):
             matches.append(state)
     if len(matches) != 1:
         raise HelperError("An active Ozero sing-box TUN device lease is required before routes can be installed")
+    if matches[0].get("byeDpiUuid") is not None:
+        verify_policy_bydpi_lease(matches[0]["byeDpiUuid"], uid)
     return matches[0]
 
 
@@ -321,8 +323,8 @@ def validate_policy_group_route_plan(tunnel_state, plan):
         raise HelperError("Multiple Bridge tables require a grouped policy lease")
 
 
-def validate_singbox_parent_group(parent_ids, uid):
-    states = [state for existing_id in lease_files() if (state := read_state(existing_id)) is not None]
+def validate_singbox_parent_group(parent_ids, uid, byedpi_id=None):
+    states = policy_native_states(uid, byedpi_id)
     parents = [state for state in states if state["uuid"] in parent_ids]
     if (
         len(parents) != len(parent_ids) or len(states) != len(parents)
@@ -338,12 +340,8 @@ def validate_singbox_parent_group(parent_ids, uid):
     return parent_ids
 
 
-def validate_singbox_parent_lease(parent_lease_id, uid):
-    states = []
-    for existing_id in lease_files():
-        existing = read_state(existing_id)
-        if existing is not None:
-            states.append(existing)
+def validate_singbox_parent_lease(parent_lease_id, uid, byedpi_id=None):
+    states = policy_native_states(uid, byedpi_id)
     if parent_lease_id is None:
         if states:
             raise HelperError("A policy TUN target lease is required when another Ozero session is active")

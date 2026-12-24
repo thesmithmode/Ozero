@@ -107,7 +107,7 @@ internal class ScopedWarpUdpRelay(
     private val resolve: (String, Int) -> List<InetSocketAddress>,
 ) {
     private var client: InetSocketAddress? = null
-    private val mappings = linkedMapOf<InetSocketAddress, ByteArray>()
+    private val mappings = WarpUdpMappings(MAX_DESTINATIONS)
 
     fun run() {
         Selector.open().use { selector ->
@@ -147,7 +147,6 @@ internal class ScopedWarpUdpRelay(
         val request = decode(data) ?: return
         for (target in resolve(request.host, request.port)) {
             if (!isActive()) break
-            if (target !in mappings && mappings.size >= MAX_DESTINATIONS) continue
             val address = target.address.address
             val type = if (address.size == 4) 1 else 4
             val port = byteArrayOf((target.port shr 8).toByte(), target.port.toByte())
@@ -155,7 +154,8 @@ internal class ScopedWarpUdpRelay(
             if (frame.size > MAX_FRAME) continue
             if (upstream.write(ByteBuffer.wrap(frame)) == frame.size) {
                 client = source
-                mappings[target] = request.encodedAddress + port
+                mappings.record(target, request.encodedAddress + port)
+                return // UDP must not duplicate a datagram across DNS answers.
             }
         }
     }
@@ -172,7 +172,7 @@ internal class ScopedWarpUdpRelay(
         val bytes = decoded.encodedAddress.drop(1).toByteArray()
         if (bytes.size != addressLength) return
         val remote = InetSocketAddress(InetAddress.getByAddress(bytes), decoded.port)
-        val original = mappings[remote] ?: return
+        val original = mappings.replyAddress(remote) ?: return
         val frame = byteArrayOf(0, 0, 0) + original + decoded.payload
         if (frame.size <= MAX_FRAME && isActive()) downstream.send(ByteBuffer.wrap(frame), destination)
     }

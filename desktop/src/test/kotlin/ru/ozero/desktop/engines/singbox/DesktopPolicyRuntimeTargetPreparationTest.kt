@@ -9,6 +9,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.desktopPolicyTestStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
@@ -45,6 +47,32 @@ class DesktopPolicyRuntimeTargetPreparationTest {
             assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
             assertEquals(3, attempts)
             assertEquals(DesktopVpnController.State.STOPPED, runtime.snapshot().state)
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `marked chain is prepared after other targets but remains active`(@TempDir directory: Path) {
+        val events = mutableListOf<String>()
+        val runtime = DesktopPolicyRuntime(
+            policyStore = desktopPolicyTestStore(directory.resolve("routing.json")),
+            runnerFactory = { desktopPolicyRuntimeFakeRunner(directory, events) },
+        )
+        runtime.use {
+            val result = runtime.startTargets(
+                emptyList(), false,
+                listOf("byedpi-singbox", "opera").mapIndexed { index, id ->
+                    PolicyTunTargetFactory(id) {
+                        events += "prepare:$id"
+                        DesktopPolicyRuntimeTestTarget(id, 24001 + index, events)
+                    }
+                },
+                activeEngineId = "byedpi-singbox",
+            ).get(5, TimeUnit.SECONDS)
+            assertEquals(DesktopProxyConnection.StartOutcome.Started, result)
+            assertEquals(listOf("prepare:opera", "prepare:byedpi-singbox"), events.take(2))
+            assertEquals(listOf("byedpi-singbox", "opera"), runtime.snapshot().liveEngineIds)
+            assertEquals(SocksEndpoint("127.0.0.1", 24001), runtime.snapshot().activeProxyEndpoint)
         }
     }
 

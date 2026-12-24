@@ -536,12 +536,21 @@ def ensure_state_directory():
     validate_root_directory(STATE_DIRECTORY, 0o700)
 
 
-@contextlib.contextmanager
 def lease_lock():
+    return trusted_state_lock(LOCK_PATH)
+
+
+def broker_admission_lock():
+    # Separate from lease_lock: recovery itself must acquire lease_lock to stop leases.
+    return trusted_state_lock(STATE_DIRECTORY + "/broker-admission.lock")
+
+
+@contextlib.contextmanager
+def trusted_state_lock(path):
     ensure_state_directory()
     flags = os.O_CREAT | os.O_RDWR | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
     try:
-        descriptor = os.open(LOCK_PATH, flags, 0o600)
+        descriptor = os.open(path, flags, 0o600)
     except OSError:
         raise HelperError("The route lease lock is unavailable") from None
     try:
@@ -891,7 +900,7 @@ def validate_urnetwork_tun_request(value):
 
 def validate_singbox_tun_request(value):
     fields = {"version", "mode", "interfaceName", "addresses", "mtu"}
-    optional_fields = {"parentLeaseId", "parentLeaseIds"}
+    optional_fields = {"parentLeaseId", "parentLeaseIds", "byeDpiLeaseId"}
     if not isinstance(value, dict) or not fields.issubset(value) or not set(value).issubset(fields | optional_fields):
         raise HelperError("sing-box TUN request schema is invalid")
     if type(value["version"]) is not int or value["version"] != PLAN_VERSION or value["mode"] != "singbox-tun":
@@ -931,6 +940,7 @@ def validate_singbox_tun_request(value):
         "addresses": canonical,
         "mtu": POLICY_TUN_MTU,
         **({"parentLeaseIds": parents} if parents is not None else {"parentLeaseId": parent_lease_id}),
+        **({"byeDpiLeaseId": validate_uuid(value["byeDpiLeaseId"])} if "byeDpiLeaseId" in value else {}),
     }
 
 
@@ -1840,7 +1850,36 @@ def recover_unowned_lease_state():
     return True
 
 
+def admit_persistent_broker(broker):
+    # No new broker can publish a manifest or start leases between the
+    # no-live-owner check and stale lease recovery. The lease lock remains
+    # separately available for recovery's stop operations.
+    with broker_admission_lock():
+        with lease_lock():
+            if package_shutdown_in_progress():
+                raise HelperError("The VPN helper is stopped for package maintenance")
+        recover_orphaned_broker_manifests()
+        try:
+            recover_unowned_lease_state()
+        except HelperError as failure:
+            broker._emit_diagnostic("stop", failure)
+        with lease_lock():
+            if package_shutdown_in_progress():
+                raise HelperError("The VPN helper is stopped for package maintenance")
+            broker._manifest_pid = os.getpid()
+            broker._manifest_start_ticks = proc_start_ticks(broker._manifest_pid)
+            if broker._manifest_start_ticks is None:
+                raise HelperError("The helper session identity is unavailable")
+            with broker._manifest_lock:
+                broker._write_manifest()
+
+
 def shutdown_package_sessions():
+    with broker_admission_lock():
+        shutdown_admitted_package_sessions()
+
+
+def shutdown_admitted_package_sessions():
     ensure_state_directory()
     with lease_lock():
         write_package_shutdown_marker()
@@ -1866,6 +1905,11 @@ def shutdown_package_sessions():
 
 
 def resume_package_sessions():
+    with broker_admission_lock():
+        resume_admitted_package_sessions()
+
+
+def resume_admitted_package_sessions():
     if not package_shutdown_in_progress():
         return
     for manifest in read_broker_manifests():
@@ -2115,8 +2159,12 @@ def policy_parent_ids(state):
 
 def validate_singbox_tun_state(value, lease_id):
     fields = {"version", "uuid", "uid", "mode", "phase", "interfaceName", "addresses", "mtu"}
-    if not isinstance(value, dict) or set(value) not in (fields | {"parentUuid"}, fields | {"parentUuids"}):
+    if not isinstance(value, dict) or set(value) - {"byeDpiUuid"} not in (fields | {"parentUuid"}, fields | {"parentUuids"}):
         raise HelperError("The sing-box TUN lease state is invalid")
+    parents = policy_parent_journal(value, lease_id)
+    byedpi = validate_uuid(value["byeDpiUuid"]) if "byeDpiUuid" in value else None
+    if byedpi is not None and (byedpi == lease_id or byedpi in policy_parent_ids(parents)):
+        raise HelperError("The sing-box TUN ByeDPI lease identity is invalid")
     request = validate_singbox_tun_request({
         "version": PLAN_VERSION,
         "mode": "singbox-tun",
@@ -2143,7 +2191,8 @@ def validate_singbox_tun_state(value, lease_id):
         "interfaceName": request["interfaceName"],
         "addresses": request["addresses"],
         "mtu": request["mtu"],
-        **policy_parent_journal(value, lease_id),
+        **parents,
+        **({"byeDpiUuid": byedpi} if byedpi is not None else {}),
     }
 
 
@@ -2506,6 +2555,8 @@ def find_active_singbox_tun_lease(uid, interface_name):
             matches.append(state)
     if len(matches) != 1:
         raise HelperError("An active Ozero sing-box TUN device lease is required before routes can be installed")
+    if matches[0].get("byeDpiUuid") is not None:
+        verify_policy_bydpi_lease(matches[0]["byeDpiUuid"], uid)
     return matches[0]
 
 
@@ -2754,8 +2805,8 @@ def validate_policy_group_route_plan(tunnel_state, plan):
         raise HelperError("Multiple Bridge tables require a grouped policy lease")
 
 
-def validate_singbox_parent_group(parent_ids, uid):
-    states = [state for existing_id in lease_files() if (state := read_state(existing_id)) is not None]
+def validate_singbox_parent_group(parent_ids, uid, byedpi_id=None):
+    states = policy_native_states(uid, byedpi_id)
     parents = [state for state in states if state["uuid"] in parent_ids]
     if (
         len(parents) != len(parent_ids) or len(states) != len(parents)
@@ -2771,12 +2822,8 @@ def validate_singbox_parent_group(parent_ids, uid):
     return parent_ids
 
 
-def validate_singbox_parent_lease(parent_lease_id, uid):
-    states = []
-    for existing_id in lease_files():
-        existing = read_state(existing_id)
-        if existing is not None:
-            states.append(existing)
+def validate_singbox_parent_lease(parent_lease_id, uid, byedpi_id=None):
+    states = policy_native_states(uid, byedpi_id)
     if parent_lease_id is None:
         if states:
             raise HelperError("A policy TUN target lease is required when another Ozero session is active")
@@ -5203,10 +5250,12 @@ def start_urnetwork_tun(lease_id, uid, gid, request):
 def start_singbox_tun(lease_id, uid, gid, request):
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A sing-box TUN lease with this ID already exists")
+    byedpi = request.get("byeDpiLeaseId")
+    auxiliary = {"byedpi_id": byedpi} if byedpi is not None else {}
     parents = (
-        {"parentUuids": validate_singbox_parent_group(request["parentLeaseIds"], uid)}
+        {"parentUuids": validate_singbox_parent_group(request["parentLeaseIds"], uid, **auxiliary)}
         if "parentLeaseIds" in request
-        else {"parentUuid": validate_singbox_parent_lease(request.get("parentLeaseId"), uid)}
+        else {"parentUuid": validate_singbox_parent_lease(request.get("parentLeaseId"), uid, **auxiliary)}
     )
     if os.path.lexists("/sys/class/net/" + POLICY_TUN_INTERFACE):
         raise HelperError("The sing-box TUN interface is already in use")
@@ -5220,6 +5269,7 @@ def start_singbox_tun(lease_id, uid, gid, request):
         "addresses": request["addresses"],
         "mtu": request["mtu"],
         **parents,
+        **({"byeDpiUuid": byedpi} if byedpi is not None else {}),
     }
     write_state(state, create=True)
     try:
@@ -6544,6 +6594,20 @@ def tunnel_process_exit_error(process):
     return HelperError(message)
 
 
+def verify_policy_bydpi_lease(lease_id, uid):
+    state = read_state(lease_id)
+    if (state is None or state["uid"] != uid or state["mode"] != "byedpi" or state["phase"] != "active"
+            or bydpi_listener_state(state["pid"], state["startTicks"], state["listenPort"]) != "owned"):
+        raise HelperError("The policy TUN requires its exact active ByeDPI process lease")
+
+
+def policy_native_states(uid, byedpi_id=None):
+    if byedpi_id is not None:
+        verify_policy_bydpi_lease(byedpi_id, uid)
+    return [state for lease_id in lease_files() if (state := read_state(lease_id)) is not None
+            and lease_id != byedpi_id]
+
+
 def create_bydpi_lease(lease_id, uid, gid, request):
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A ByeDPI lease with this ID already exists")
@@ -7337,6 +7401,7 @@ def relay_tgwss_socks_connection(client, token, socket_mark, closing, connection
 
 
 WARP_UDP_MAX_DESTINATIONS = 64
+WARP_UDP_IDLE_SECONDS = 120
 WARP_UDP_MAX_FRAME = 65507
 
 
@@ -7391,7 +7456,7 @@ def relay_warp_udp_association(client, requested_port, scope, closing, connectio
         replied = True
         client.settimeout(None)
         client_endpoint = None
-        destinations = set()
+        destinations = {}
         while not closing.is_set():
             sockets = [client, local, *remotes.values()]
             ready, _, exceptional = select.select(sockets, [], sockets, 0.2)
@@ -7414,20 +7479,25 @@ def relay_warp_udp_association(client, requested_port, scope, closing, connectio
                         if not scope.allows(host, port):
                             continue
                         key = (family, host, port)
-                        if key not in destinations and len(destinations) >= WARP_UDP_MAX_DESTINATIONS:
-                            continue
-                        if key not in destinations:
+                        last_sent = destinations.get(key)
+                        if last_sent is None or time.monotonic() - last_sent >= WARP_UDP_IDLE_SECONDS:
                             scope.verify_destination_route(host)
                         if family not in remotes:
                             remotes[family] = tracked_warp_udp_socket(family, scope, closing, connections)
                         remotes[family].sendto(payload, (host, port))
                         client_endpoint = address
-                        destinations.add(key)
+                        destinations.pop(key, None)
+                        if len(destinations) >= WARP_UDP_MAX_DESTINATIONS:
+                            destinations.pop(next(iter(destinations)))
+                        destinations[key] = time.monotonic()
                     elif client_endpoint is not None:
                         family = source.family
                         host = str(ipaddress.ip_address(address[0]))
                         port = address[1]
-                        if (family, host, port) not in destinations:
+                        key = (family, host, port)
+                        last_sent = destinations.get(key)
+                        if last_sent is None or time.monotonic() - last_sent >= WARP_UDP_IDLE_SECONDS:
+                            destinations.pop(key, None)
                             continue
                         frame = encode_warp_udp_frame(family, host, port, data)
                         if len(frame) <= WARP_UDP_MAX_FRAME:
@@ -9041,27 +9111,21 @@ class SessionBroker:
 
     def run(self):
         if self.persistent_recovery:
-            recover_orphaned_broker_manifests()
-            try:
-                recover_unowned_lease_state()
-            except HelperError as failure:
-                # The next start reports the leftover lease with a specific code.
-                self._emit_diagnostic("stop", failure)
-            with lease_lock():
-                if package_shutdown_in_progress():
-                    raise HelperError("The VPN helper is stopped for package maintenance")
-                self._manifest_pid = os.getpid()
-                self._manifest_start_ticks = proc_start_ticks(self._manifest_pid)
-                if self._manifest_start_ticks is None:
-                    raise HelperError("The helper session identity is unavailable")
-                with self._manifest_lock:
-                    self._write_manifest()
+            admit_persistent_broker(self)
         self._write_frame({"event": "ready", "version": 1, "uid": self.uid})
         try:
             self._read_and_dispatch()
         finally:
             self._close_owned_leases()
         return 1 if self._cleanup_failed else 0
+
+
+def append_cleanup_note(failure, message):
+    notes = getattr(failure, "__notes__", None)
+    if notes is None:
+        failure.__notes__ = [message]
+    else:
+        notes.append(message)
 
 
 def cleanup_singbox_policy_tun(policy_lease_id, uid):
@@ -9493,7 +9557,7 @@ def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
         try:
             terminate_started_process(process)
         except BaseException as cleanup_failure:
-            start_failure.add_note("sing-box process cleanup also failed")
+            append_cleanup_note(start_failure, "sing-box process cleanup also failed")
             start_failure.__context__ = cleanup_failure
             process_stopped = process.poll() is not None
         else:
@@ -9502,7 +9566,7 @@ def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
             try:
                 cleanup_singbox_policy_tun(policy_tun_state["uuid"], uid)
             except BaseException as cleanup_failure:
-                start_failure.add_note("Policy TUN cleanup also failed")
+                append_cleanup_note(start_failure, "Policy TUN cleanup also failed")
                 start_failure.__context__ = cleanup_failure
         raise
 
@@ -9519,7 +9583,7 @@ def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
                 if process_failure is None:
                     process_failure = failure
                 else:
-                    process_failure.add_note("Policy TUN cleanup also failed")
+                    append_cleanup_note(process_failure, "Policy TUN cleanup also failed")
                     process_failure.__context__ = failure
         if process_failure is not None:
             raise process_failure
@@ -9586,7 +9650,7 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
                 if failure is None:
                     failure = route_failure
                 else:
-                    failure.add_note("TGWSS route cleanup also failed")
+                    append_cleanup_note(failure, "TGWSS route cleanup also failed")
                     failure.__context__ = route_failure
             if failure is not None:
                 raise failure
@@ -9607,7 +9671,7 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
             try:
                 cleanup_warp_egress_tgwss()
             except BaseException as cleanup_failure:
-                start_failure.add_note("TGWSS startup rollback also failed")
+                append_cleanup_note(start_failure, "TGWSS startup rollback also failed")
                 start_failure.__context__ = cleanup_failure
             raise
     if mode == "warp":
@@ -9633,7 +9697,7 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
             try:
                 cleanup_failed_managed_start(lease_id, uid, mode, process, start_ticks)
             except BaseException as cleanup_failure:
-                start_failure.add_note("ByeDPI startup cleanup also failed")
+                append_cleanup_note(start_failure, "ByeDPI startup cleanup also failed")
                 start_failure.__context__ = cleanup_failure
             raise
         return SessionBrokerLease(
@@ -9655,7 +9719,7 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
             try:
                 cleanup_failed_managed_start(lease_id, uid, mode, process, start_ticks)
             except BaseException as cleanup_failure:
-                start_failure.add_note("HEV startup cleanup also failed")
+                append_cleanup_note(start_failure, "HEV startup cleanup also failed")
                 start_failure.__context__ = cleanup_failure
             raise
         return SessionBrokerLease(

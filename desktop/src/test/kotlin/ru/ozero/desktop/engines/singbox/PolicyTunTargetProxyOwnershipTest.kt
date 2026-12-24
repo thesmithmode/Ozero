@@ -162,13 +162,20 @@ class PolicyTunTargetProxyOwnershipTest {
 
     @Test
     fun `chained engine is admitted under its routing alias and both sessions follow target ownership`() {
-        val head = Engine("byedpi")
+        val lease = "11111111-1111-4111-8111-111111111111"
+        val head = Engine("byedpi").apply { byeDpiLease = lease }
         val tail = Engine("singbox")
         val hosts = listOf("192.0.2.1")
         val profile = """{"outbounds":[{"type":"socks","server":"192.0.2.1","server_port":1080}]}"""
         val chain = DesktopProxyChainEngine(head, tail, "{}", profile)
         PolicyTunTargetProxy.start(chain, "{}", hosts, "byedpi-singbox").use { target ->
             assertEquals("byedpi-singbox", target.engineId)
+            assertEquals(lease, target.linuxByeDpiLeaseId)
+            val policy = ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy(
+                ru.ozero.desktop.vpn.routing.DesktopRoutingAction.ENGINE, emptyList(), "byedpi-singbox",
+            )
+            val config = SingboxPolicyTunConfig.build(policy, target)
+            assertEquals(lease, SingboxPolicyTunConfig.parse(config, target).linuxByeDpiLeaseId)
             assertFalse(target.isExited())
             head.exit.complete(3)
             assertTrue(target.isExited())
@@ -181,6 +188,7 @@ class PolicyTunTargetProxyOwnershipTest {
         val events = mutableListOf<String>()
         val exit = CompletableFuture<Int>()
         var host = "127.0.0.1"
+        var byeDpiLease: String? = null
         var startError: Exception? = null
         var sessionError: Exception? = null
         var ownerError: Exception? = null
@@ -191,7 +199,7 @@ class PolicyTunTargetProxyOwnershipTest {
         override fun start(configJson: String): ProxyEngineSession {
             events += "start"
             startError?.let { throw it }
-            return ProxyEngineSession(host, 24000, exit) {
+            return ProxyEngineSession(host, 24000, exit, linuxByeDpiLeaseId = byeDpiLease) {
                 events += "session"
                 sessionError?.let { throw it }
             }

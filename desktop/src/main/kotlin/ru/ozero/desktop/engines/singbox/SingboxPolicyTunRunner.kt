@@ -467,6 +467,7 @@ internal class SingboxPolicyTunRunner(
                             config.mtu,
                             config.parentHelperLeaseId,
                             config.groupedParentHelperLeaseIds,
+                            config.linuxByeDpiLeaseId,
                         )
                     }
                 } else {
@@ -726,6 +727,7 @@ internal class PolicyTunTargetProxy private constructor(
     override val supportsIpv6: Boolean = engineId.lowercase() in IPV6_PROXY_ENGINES
     override val interfaceName: String? = null
     override val parentHelperLeaseId: String? = null
+    override val linuxByeDpiLeaseId: String? get() = session.linuxByeDpiLeaseId
     override val startsAfterProtectedRoutes: Boolean = false
     override fun startAfterProtectedRoutes(bypassRoutes: Collection<String>) = Unit
     override fun outboundJson(): JSONObject = JSONObject(routingTarget.singboxOutboundJson()).put("tag", "engine")

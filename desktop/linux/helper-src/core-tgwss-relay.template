@@ -198,6 +198,7 @@ def relay_tgwss_socks_connection(client, token, socket_mark, closing, connection
 
 
 WARP_UDP_MAX_DESTINATIONS = 64
+WARP_UDP_IDLE_SECONDS = 120
 WARP_UDP_MAX_FRAME = 65507
 
 
@@ -252,7 +253,7 @@ def relay_warp_udp_association(client, requested_port, scope, closing, connectio
         replied = True
         client.settimeout(None)
         client_endpoint = None
-        destinations = set()
+        destinations = {}
         while not closing.is_set():
             sockets = [client, local, *remotes.values()]
             ready, _, exceptional = select.select(sockets, [], sockets, 0.2)
@@ -275,20 +276,25 @@ def relay_warp_udp_association(client, requested_port, scope, closing, connectio
                         if not scope.allows(host, port):
                             continue
                         key = (family, host, port)
-                        if key not in destinations and len(destinations) >= WARP_UDP_MAX_DESTINATIONS:
-                            continue
-                        if key not in destinations:
+                        last_sent = destinations.get(key)
+                        if last_sent is None or time.monotonic() - last_sent >= WARP_UDP_IDLE_SECONDS:
                             scope.verify_destination_route(host)
                         if family not in remotes:
                             remotes[family] = tracked_warp_udp_socket(family, scope, closing, connections)
                         remotes[family].sendto(payload, (host, port))
                         client_endpoint = address
-                        destinations.add(key)
+                        destinations.pop(key, None)
+                        if len(destinations) >= WARP_UDP_MAX_DESTINATIONS:
+                            destinations.pop(next(iter(destinations)))
+                        destinations[key] = time.monotonic()
                     elif client_endpoint is not None:
                         family = source.family
                         host = str(ipaddress.ip_address(address[0]))
                         port = address[1]
-                        if (family, host, port) not in destinations:
+                        key = (family, host, port)
+                        last_sent = destinations.get(key)
+                        if last_sent is None or time.monotonic() - last_sent >= WARP_UDP_IDLE_SECONDS:
+                            destinations.pop(key, None)
                             continue
                         frame = encode_warp_udp_frame(family, host, port, data)
                         if len(frame) <= WARP_UDP_MAX_FRAME:

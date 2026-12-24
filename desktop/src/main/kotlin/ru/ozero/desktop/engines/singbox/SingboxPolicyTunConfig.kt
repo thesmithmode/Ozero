@@ -33,6 +33,7 @@ internal class SingboxPolicyTunConfig private constructor(
     val upstreamHosts: List<String>,
     val parentHelperLeaseId: String?,
     val groupedParentHelperLeaseIds: List<String>,
+    val linuxByeDpiLeaseId: String?,
     val permittedEgressInterfaces: List<String>,
     val bridgeRouteTables: List<Int>,
     val warpTelegramRoutes: List<WarpTelegramRoute>,
@@ -542,6 +543,10 @@ internal class SingboxPolicyTunConfig private constructor(
                 }.mapNotNull(DesktopPolicyTunOutboundTarget::parentHelperLeaseId).singleOrNull(),
                 groupedParentHelperLeaseIds = targets.filter { it.policyGroupId != null }
                     .map { checkNotNull(it.parentHelperLeaseId) },
+                linuxByeDpiLeaseId = targets.mapNotNull { it.linuxByeDpiLeaseId }.let { leases ->
+                    require(leases.size <= 1) { "Only one marked ByeDPI process can own the policy egress." }
+                    leases.singleOrNull()
+                },
                 permittedEgressInterfaces = expectedTargets.filter { (tag, engineTarget) ->
                     engineTarget.isBridge && tag in effectiveTags
                 }.values.mapNotNull(DesktopPolicyTunOutboundTarget::interfaceName),
@@ -699,6 +704,7 @@ internal interface DesktopPolicyTunOutboundTarget {
     val host: String?
     val port: Int?
     val parentHelperLeaseId: String?
+    val linuxByeDpiLeaseId: String? get() = null
     val policyGroupId: String? get() = null
     val supportsIpv6: Boolean get() = false
     fun outboundJson(): JSONObject

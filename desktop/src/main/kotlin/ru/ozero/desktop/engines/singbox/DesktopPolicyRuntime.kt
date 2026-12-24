@@ -300,7 +300,7 @@ internal class DesktopPolicyRuntime(
             val startupResources = targets.toMutableList<AutoCloseable>()
             var targetOwnershipTransferred = false
             val startupOutcome = try {
-                createTargets(targetFactories, liveTargets, startupResources) { cancelStartRequested }
+                preparePolicyTargets(targetFactories, liveTargets, startupResources, engineId) { cancelStartRequested }
                 require(liveTargets.first().engineId == engineId) {
                     "The active routing engine does not match the first policy target."
                 }
@@ -628,6 +628,20 @@ private class PolicyRuntimeDiagnostics(private val lock: Any) {
             addSuppressedFailure(primary, failure)
         }
     }
+}
+
+private fun preparePolicyTargets(
+    factories: List<PolicyTunTargetFactory>,
+    liveTargets: MutableList<PolicyTunTarget>,
+    startupResources: MutableList<AutoCloseable>,
+    activeEngineId: String?,
+    isCancelled: () -> Boolean,
+) {
+    // The marked ByeDPI helper must not precede native egress group admission.
+    val linux = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
+    val ordered = if (linux) factories.sortedBy { if (it.engineId == "byedpi-singbox") 1 else 0 } else factories
+    createTargets(ordered, liveTargets, startupResources, isCancelled)
+    if (ordered != factories) liveTargets.sortBy { if (it.engineId == activeEngineId) 0 else 1 }
 }
 
 private fun createTargets(

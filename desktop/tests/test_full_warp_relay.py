@@ -102,6 +102,56 @@ class FullWarpRelayTest(unittest.TestCase):
             self.assertIsNone(helper.decode_warp_udp_frame(frame[:3] + b"\x03" + frame[4:]))
             self.assertIsNone(helper.decode_warp_udp_frame(frame[:7]))
 
+    def test_udp_relay_reuses_bounded_slots_without_accepting_evicted_replies(self):
+        scope = mock.Mock()
+        scope.allows.return_value = True
+        closing = threading.Event()
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            control = socket.create_connection(listener.getsockname(), timeout=2)
+            server, _ = listener.accept()
+        thread = threading.Thread(target=helper.relay_warp_udp_association,
+                                  args=(server, 0, scope, closing, set()), daemon=True)
+        with mock.patch.object(helper, "WARP_UDP_MAX_DESTINATIONS", 2):
+            thread.start()
+            try:
+                control.settimeout(2)
+                reply = helper.read_socks_exact(control, 10)
+                endpoint = ("127.0.0.1", int.from_bytes(reply[-2:], "big"))
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client, \
+                     socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as first, \
+                     socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as second, \
+                     socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as third:
+                    for peer in (client, first, second, third):
+                        peer.bind(("127.0.0.1", 0))
+                        peer.settimeout(2)
+                    def send(peer):
+                        client.sendto(helper.encode_warp_udp_frame(
+                            socket.AF_INET, "127.0.0.1", peer.getsockname()[1], b"payload"), endpoint)
+                        body, source = peer.recvfrom(100)
+                        self.assertEqual(b"payload", body)
+                        return source
+                    first_source = send(first)
+                    send(second)
+                    third_source = send(third)
+                    first.sendto(b"evicted", first_source)
+                    third.sendto(b"active", third_source)
+                    frame, _ = client.recvfrom(100)
+                    self.assertEqual((socket.AF_INET, "127.0.0.1", third.getsockname()[1], b"active"),
+                                     helper.decode_warp_udp_frame(frame))
+                    client.settimeout(0.1)
+                    with self.assertRaises(socket.timeout):
+                        client.recvfrom(100)
+                    send(first)
+                    self.assertEqual(4, scope.verify_destination_route.call_count)
+            finally:
+                control.close()
+                closing.set()
+                thread.join(2)
+                server.close()
+        self.assertFalse(thread.is_alive())
+
     def test_real_udp_control_pins_source_port_and_relays_only_requested_peer(self):
         # Loopback-only protocol fixture; real device-bound routing is covered
         # independently by the isolated native CI smoke.

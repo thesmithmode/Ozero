@@ -1,3 +1,11 @@
+def append_cleanup_note(failure, message):
+    notes = getattr(failure, "__notes__", None)
+    if notes is None:
+        failure.__notes__ = [message]
+    else:
+        notes.append(message)
+
+
 def cleanup_singbox_policy_tun(policy_lease_id, uid):
     """Remove only the policy TUN and route leases owned by its recorded lease."""
     with lease_lock():
@@ -427,7 +435,7 @@ def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
         try:
             terminate_started_process(process)
         except BaseException as cleanup_failure:
-            start_failure.add_note("sing-box process cleanup also failed")
+            append_cleanup_note(start_failure, "sing-box process cleanup also failed")
             start_failure.__context__ = cleanup_failure
             process_stopped = process.poll() is not None
         else:
@@ -436,7 +444,7 @@ def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
             try:
                 cleanup_singbox_policy_tun(policy_tun_state["uuid"], uid)
             except BaseException as cleanup_failure:
-                start_failure.add_note("Policy TUN cleanup also failed")
+                append_cleanup_note(start_failure, "Policy TUN cleanup also failed")
                 start_failure.__context__ = cleanup_failure
         raise
 
@@ -453,7 +461,7 @@ def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
                 if process_failure is None:
                     process_failure = failure
                 else:
-                    process_failure.add_note("Policy TUN cleanup also failed")
+                    append_cleanup_note(process_failure, "Policy TUN cleanup also failed")
                     process_failure.__context__ = failure
         if process_failure is not None:
             raise process_failure
@@ -520,7 +528,7 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
                 if failure is None:
                     failure = route_failure
                 else:
-                    failure.add_note("TGWSS route cleanup also failed")
+                    append_cleanup_note(failure, "TGWSS route cleanup also failed")
                     failure.__context__ = route_failure
             if failure is not None:
                 raise failure
@@ -541,7 +549,7 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
             try:
                 cleanup_warp_egress_tgwss()
             except BaseException as cleanup_failure:
-                start_failure.add_note("TGWSS startup rollback also failed")
+                append_cleanup_note(start_failure, "TGWSS startup rollback also failed")
                 start_failure.__context__ = cleanup_failure
             raise
     if mode == "warp":
@@ -567,7 +575,7 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
             try:
                 cleanup_failed_managed_start(lease_id, uid, mode, process, start_ticks)
             except BaseException as cleanup_failure:
-                start_failure.add_note("ByeDPI startup cleanup also failed")
+                append_cleanup_note(start_failure, "ByeDPI startup cleanup also failed")
                 start_failure.__context__ = cleanup_failure
             raise
         return SessionBrokerLease(
@@ -589,7 +597,7 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
             try:
                 cleanup_failed_managed_start(lease_id, uid, mode, process, start_ticks)
             except BaseException as cleanup_failure:
-                start_failure.add_note("HEV startup cleanup also failed")
+                append_cleanup_note(start_failure, "HEV startup cleanup also failed")
                 start_failure.__context__ = cleanup_failure
             raise
         return SessionBrokerLease(

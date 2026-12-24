@@ -202,7 +202,11 @@ def inside():
             try:
                 run(["tuntap", "add", "dev", "ozero-sbox", "mode", "tun"])
                 run(["link", "set", "ozero-sbox", "up"])
-                helper.validate_route_network_state("ozero-sbox", owned_warp_relay=state)
+                # The runner host resolver is outside this private network namespace.
+                # Route/rule admission is real; unrelated host DBus DNS observation is
+                # isolated here just as in the existing RPDB namespace smoke.
+                with mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None):
+                    helper.validate_route_network_state("ozero-sbox", owned_warp_relay=state)
                 scope = helper.WarpRelayScope(warp_if, state["linkIndex"], True, True)
                 session = helper.TgwssRelaySession(helper.TGWSS_FWMARK, scope)
                 session.monitor(lambda code: None, stop)

@@ -12,6 +12,7 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.security.SecureRandom
 import java.util.Comparator
 import java.util.HexFormat
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONException
@@ -83,10 +84,15 @@ class GfVpnV2Engine(
         val eligible = nodes.filter { node ->
             node.supportsAddressFamily(ipv6Enabled) && (ipv4Hosts == null || !ipv4Hosts[node.host].isNullOrEmpty())
         }
-        val probe = if (ipv4Hosts == null) latencyProbe else ipv4Probe(ipv4Hosts, latencyProbe)
+        val reachableAddresses = ConcurrentHashMap<String, String>()
+        val probe = if (ipv4Hosts == null) {
+            latencyProbe
+        } else {
+            ipv4Probe(ipv4Hosts, latencyProbe) { node, address -> reachableAddresses[node.key] = address }
+        }
         val candidates = GfVpnNodeSelector.candidates(eligible, selectedKey, probe)
         check(candidates.isNotEmpty()) { "Нет доступных серверов gfVPN для выбранного режима" }
-        val attempts = ArrayDeque(candidateAttempts(candidates))
+        val attempts = ArrayDeque(candidateAttempts(candidates, reachableAddresses))
         var lastFailure: Exception? = null
         var retriedLocalBind = false
         while (attempts.isNotEmpty()) {
@@ -129,9 +135,16 @@ class GfVpnV2Engine(
         }
     }
 
-    private fun candidateAttempts(nodes: List<GfVpnNode>): List<Pair<GfVpnNode, GfVpnNode>> {
+    private fun candidateAttempts(
+        nodes: List<GfVpnNode>,
+        reachableAddresses: Map<String, String>,
+    ): List<Pair<GfVpnNode, GfVpnNode>> {
         val addresses = nodes.map { node ->
-            ipv4Hosts?.get(node.host)?.map { node to node.withIpv4Address(it) } ?: listOf(node to node)
+            ipv4Hosts?.get(node.host)?.let { resolved ->
+                // Prefer the actual IP whose probe ranked this node, not its first DNS answer.
+                resolved.sortedBy { if (it == reachableAddresses[node.key]) 0 else 1 }
+                    .map { node to node.withIpv4Address(it) }
+            } ?: listOf(node to node)
         }
         val count = addresses.maxOfOrNull { it.size } ?: 0
         return (0 until count).flatMap { index -> addresses.mapNotNull { it.getOrNull(index) } }.take(maxAttempts)

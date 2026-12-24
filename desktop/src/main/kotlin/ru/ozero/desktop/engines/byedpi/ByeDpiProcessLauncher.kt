@@ -10,6 +10,7 @@ import ru.ozero.desktop.settings.startParentBoundProcess
 
 internal interface ByeDpiManagedProcess {
     val pid: Long
+    val linuxHelperLeaseId: String? get() = null
     val exitSignal: CompletableFuture<Int>
     fun isAlive(): Boolean
     fun drainOutputWithoutLogging()

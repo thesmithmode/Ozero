@@ -774,21 +774,7 @@ class SessionBroker:
 
     def run(self):
         if self.persistent_recovery:
-            recover_orphaned_broker_manifests()
-            try:
-                recover_unowned_lease_state()
-            except HelperError as failure:
-                # The next start reports the leftover lease with a specific code.
-                self._emit_diagnostic("stop", failure)
-            with lease_lock():
-                if package_shutdown_in_progress():
-                    raise HelperError("The VPN helper is stopped for package maintenance")
-                self._manifest_pid = os.getpid()
-                self._manifest_start_ticks = proc_start_ticks(self._manifest_pid)
-                if self._manifest_start_ticks is None:
-                    raise HelperError("The helper session identity is unavailable")
-                with self._manifest_lock:
-                    self._write_manifest()
+            admit_persistent_broker(self)
         self._write_frame({"event": "ready", "version": 1, "uid": self.uid})
         try:
             self._read_and_dispatch()

@@ -316,10 +316,12 @@ def start_urnetwork_tun(lease_id, uid, gid, request):
 def start_singbox_tun(lease_id, uid, gid, request):
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A sing-box TUN lease with this ID already exists")
+    byedpi = request.get("byeDpiLeaseId")
+    auxiliary = {"byedpi_id": byedpi} if byedpi is not None else {}
     parents = (
-        {"parentUuids": validate_singbox_parent_group(request["parentLeaseIds"], uid)}
+        {"parentUuids": validate_singbox_parent_group(request["parentLeaseIds"], uid, **auxiliary)}
         if "parentLeaseIds" in request
-        else {"parentUuid": validate_singbox_parent_lease(request.get("parentLeaseId"), uid)}
+        else {"parentUuid": validate_singbox_parent_lease(request.get("parentLeaseId"), uid, **auxiliary)}
     )
     if os.path.lexists("/sys/class/net/" + POLICY_TUN_INTERFACE):
         raise HelperError("The sing-box TUN interface is already in use")
@@ -333,6 +335,7 @@ def start_singbox_tun(lease_id, uid, gid, request):
         "addresses": request["addresses"],
         "mtu": request["mtu"],
         **parents,
+        **({"byeDpiUuid": byedpi} if byedpi is not None else {}),
     }
     write_state(state, create=True)
     try:

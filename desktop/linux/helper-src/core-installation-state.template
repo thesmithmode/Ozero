@@ -246,12 +246,21 @@ def ensure_state_directory():
     validate_root_directory(STATE_DIRECTORY, 0o700)
 
 
-@contextlib.contextmanager
 def lease_lock():
+    return trusted_state_lock(LOCK_PATH)
+
+
+def broker_admission_lock():
+    # Separate from lease_lock: recovery itself must acquire lease_lock to stop leases.
+    return trusted_state_lock(STATE_DIRECTORY + "/broker-admission.lock")
+
+
+@contextlib.contextmanager
+def trusted_state_lock(path):
     ensure_state_directory()
     flags = os.O_CREAT | os.O_RDWR | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
     try:
-        descriptor = os.open(LOCK_PATH, flags, 0o600)
+        descriptor = os.open(path, flags, 0o600)
     except OSError:
         raise HelperError("The route lease lock is unavailable") from None
     try:

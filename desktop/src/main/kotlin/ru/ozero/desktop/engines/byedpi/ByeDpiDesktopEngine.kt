@@ -174,7 +174,7 @@ class ByeDpiDesktopEngine private constructor(
             throw IllegalStateException("ByeDPI exited during startup")
         }
         currentState = State.Running(launched.pid, port)
-        return ProxyEngineSession(LOOPBACK_HOST, port, exitSignal) {
+        return ProxyEngineSession(LOOPBACK_HOST, port, exitSignal, linuxByeDpiLeaseId = launched.linuxHelperLeaseId) {
             synchronized(this) { stopProcess(launched) }
         }
     }

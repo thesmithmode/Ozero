@@ -383,7 +383,36 @@ def recover_unowned_lease_state():
     return True
 
 
+def admit_persistent_broker(broker):
+    # No new broker can publish a manifest or start leases between the
+    # no-live-owner check and stale lease recovery. The lease lock remains
+    # separately available for recovery's stop operations.
+    with broker_admission_lock():
+        with lease_lock():
+            if package_shutdown_in_progress():
+                raise HelperError("The VPN helper is stopped for package maintenance")
+        recover_orphaned_broker_manifests()
+        try:
+            recover_unowned_lease_state()
+        except HelperError as failure:
+            broker._emit_diagnostic("stop", failure)
+        with lease_lock():
+            if package_shutdown_in_progress():
+                raise HelperError("The VPN helper is stopped for package maintenance")
+            broker._manifest_pid = os.getpid()
+            broker._manifest_start_ticks = proc_start_ticks(broker._manifest_pid)
+            if broker._manifest_start_ticks is None:
+                raise HelperError("The helper session identity is unavailable")
+            with broker._manifest_lock:
+                broker._write_manifest()
+
+
 def shutdown_package_sessions():
+    with broker_admission_lock():
+        shutdown_admitted_package_sessions()
+
+
+def shutdown_admitted_package_sessions():
     ensure_state_directory()
     with lease_lock():
         write_package_shutdown_marker()
@@ -409,6 +438,11 @@ def shutdown_package_sessions():
 
 
 def resume_package_sessions():
+    with broker_admission_lock():
+        resume_admitted_package_sessions()
+
+
+def resume_admitted_package_sessions():
     if not package_shutdown_in_progress():
         return
     for manifest in read_broker_manifests():

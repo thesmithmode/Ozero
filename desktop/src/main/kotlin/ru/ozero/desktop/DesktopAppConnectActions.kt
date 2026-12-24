@@ -270,7 +270,8 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                         shouldUseByeDpiSingboxChain(
                             singboxConfiguredForStart, userPreferences.desktopProxyChainEnabled,
                         ),
-                    telegramWssPolicySupported = desktopEngineReadiness.isSupported(DesktopEngineOption.TGWSS.name),
+                    telegramWssPolicySupported = engineId == DesktopEngineOption.TGWSS.name &&
+                        desktopEngineReadiness.isSupported(engineId),
                 )
                 val systemVpn = requiresDesktopSystemVpn(
                     engineId,

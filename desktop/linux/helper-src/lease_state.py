@@ -236,8 +236,12 @@ def policy_parent_ids(state):
 
 def validate_singbox_tun_state(value, lease_id):
     fields = {"version", "uuid", "uid", "mode", "phase", "interfaceName", "addresses", "mtu"}
-    if not isinstance(value, dict) or set(value) not in (fields | {"parentUuid"}, fields | {"parentUuids"}):
+    if not isinstance(value, dict) or set(value) - {"byeDpiUuid"} not in (fields | {"parentUuid"}, fields | {"parentUuids"}):
         raise HelperError("The sing-box TUN lease state is invalid")
+    parents = policy_parent_journal(value, lease_id)
+    byedpi = validate_uuid(value["byeDpiUuid"]) if "byeDpiUuid" in value else None
+    if byedpi is not None and (byedpi == lease_id or byedpi in policy_parent_ids(parents)):
+        raise HelperError("The sing-box TUN ByeDPI lease identity is invalid")
     request = validate_singbox_tun_request({
         "version": PLAN_VERSION,
         "mode": "singbox-tun",
@@ -264,7 +268,8 @@ def validate_singbox_tun_state(value, lease_id):
         "interfaceName": request["interfaceName"],
         "addresses": request["addresses"],
         "mtu": request["mtu"],
-        **policy_parent_journal(value, lease_id),
+        **parents,
+        **({"byeDpiUuid": byedpi} if byedpi is not None else {}),
     }
 
 

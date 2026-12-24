@@ -472,7 +472,7 @@ internal class WarpRoutedSocksServer(
         request: SocksRequest,
     ) {
         var clientEndpoint: SocketAddress? = null
-        val remoteMappings = LinkedHashMap<InetSocketAddress, ByteArray>()
+        val remoteMappings = WarpUdpMappings(MAX_UDP_DESTINATIONS)
         while (isRouteActive() && !client.isClosed && !controlClosed.get()) {
             val data = ByteArray(MAX_UDP_PACKET_BYTES)
             val packet = DatagramPacket(data, data.size)
@@ -502,19 +502,19 @@ internal class WarpRoutedSocksServer(
                 val targets = resolve(decoded.host, decoded.port).filter { it.address is Inet4Address }
                 for (target in targets) {
                     if (!isRouteActive()) break
-                    if (remoteMappings.size >= MAX_UDP_DESTINATIONS && target !in remoteMappings) continue
-                    remoteMappings[target] = decoded.encodedAddress + byteArrayOf(
-                        (target.port shr 8).toByte(),
-                        target.port.toByte(),
-                    )
                     try {
                         relay.send(DatagramPacket(decoded.payload, decoded.payload.size, target))
+                        remoteMappings.record(
+                            target,
+                            decoded.encodedAddress + byteArrayOf((target.port shr 8).toByte(), target.port.toByte()),
+                        )
+                        break // One datagram, one destination; do not fan out on a successful send.
                     } catch (_: IOException) {
                         Unit
                     }
                 }
             } else {
-                val encodedAddress = remoteMappings[source] ?: continue
+                val encodedAddress = remoteMappings.replyAddress(source) ?: continue
                 if (!isRouteActive()) return
                 val frame = byteArrayOf(0, 0, 0) + encodedAddress +
                     packet.data.copyOfRange(packet.offset, packet.offset + packet.length)

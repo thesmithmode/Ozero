@@ -16,6 +16,34 @@ import org.junit.jupiter.api.io.TempDir
 class GfVpnV2AttemptMatrixTest {
     @Test
     @EnabledOnOs(OS.LINUX)
+    fun `startup attempts use the reachable IP that ranked each node`(@TempDir temp: Path) {
+        val id = "b831381d-6324-4d53-ad4f-8cda48b30811"
+        val hosts = (1..5).map { "node$it.example" }
+        val links = hosts.map { "vless://$id@$it:443?type=tcp&security=none#$it" }
+        val attempted = mutableListOf<String>()
+        val good = (1..5).map { "198.51.100.$it" }
+        val addresses = hosts.mapIndexed { index, host ->
+            host to listOf("192.0.2.${index + 1}", good[index])
+        }.toMap()
+        val engine = GfVpnV2Engine(
+            binaries = { Path.of("/bin/true") },
+            workingRoot = temp,
+            latencyProbe = GfVpnLatencyProbe { node -> if (node.host in good) 1L else null },
+            ipv4Hosts = addresses,
+            processStarter = { builder ->
+                val config = JSONObject(Files.readString(builder.directory().toPath().resolve("config.json")))
+                attempted += config.getJSONArray("outbounds").getJSONObject(0)
+                    .getJSONObject("settings").getJSONArray("vnext").getJSONObject(0).getString("address")
+                throw IOException("Stop after observing each actual dial address")
+            },
+        )
+        assertThrows(IllegalStateException::class.java) { engine.start(GfVpnV2Engine.configJson(links)) }
+        assertEquals(good, attempted)
+        assertTrue(Files.list(temp).use { it.findAny().isEmpty })
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
     fun `failed attempts alternate selected hosts and clean each private config before retry`(@TempDir temp: Path) {
         val id = "b831381d-6324-4d53-ad4f-8cda48b30811"
         val links = listOf(

@@ -69,6 +69,11 @@ class ResponseOutput(io.StringIO):
 
 
 class HelperSessionBrokerTest(unittest.TestCase):
+    def setUp(self):
+        patch = mock.patch.object(helper, "broker_admission_lock", side_effect=contextlib.nullcontext)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def test_package_shutdown_stops_brokers_before_recovering_orphaned_leases(self):
         manifests = [
             {"pid": 4321, "uid": 1000, "startTicks": 77, "leaseIds": [LEASE_A]},

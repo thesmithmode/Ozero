@@ -16,6 +16,11 @@ MANIFEST = {"pid": 42, "startTicks": 100, "uid": 1000, "leaseIds": []}
 
 
 class HelperPackageRecoveryBoundariesTest(unittest.TestCase):
+    def setUp(self):
+        patch = mock.patch.object(helper, "broker_admission_lock", side_effect=contextlib.nullcontext)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def test_shutdown_closes_all_handles_when_a_broker_does_not_exit(self):
         manifests = [MANIFEST, dict(MANIFEST, pid=43)]
         with mock.patch.object(helper, "ensure_state_directory"), \

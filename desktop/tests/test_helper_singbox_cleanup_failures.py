@@ -37,7 +37,10 @@ class HelperSingboxCleanupFailuresTest(unittest.TestCase):
     def test_process_failure_keeps_policy_failure_as_context(self):
         process = mock.Mock(pid=42)
         process.poll.return_value = 0
-        failure = helper.HelperError("process failure")
+        class LegacyPythonError(helper.HelperError):
+            add_note = None  # packaged Ubuntu 22.04 Python 3.10 has no BaseException.add_note
+
+        failure = LegacyPythonError("process failure")
         with contextlib.ExitStack() as stack:
             lease = self.make_lease(stack, process)
             stack.enter_context(mock.patch.object(helper, "terminate_started_process", side_effect=failure))

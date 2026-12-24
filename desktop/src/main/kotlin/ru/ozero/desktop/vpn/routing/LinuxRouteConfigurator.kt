@@ -25,6 +25,7 @@ class LinuxRouteConfigurator : RouteConfigurator {
         mtu: Int,
         parentLeaseId: String? = null,
         groupedParentLeaseIds: List<String> = emptyList(),
+        byeDpiLeaseId: String? = null,
     ): AutoCloseable {
         require(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             "Linux sing-box TUN provisioning can only run on Linux"
@@ -53,6 +54,10 @@ class LinuxRouteConfigurator : RouteConfigurator {
             }
             if (groupedParentLeaseIds.isNotEmpty()) {
                 append(",\"parentLeaseIds\":").append(jsonArray(groupedParentLeaseIds))
+            }
+            byeDpiLeaseId?.let {
+                validateLinuxHelperLeaseId(it)
+                append(",\"byeDpiLeaseId\":").append(jsonString(it))
             }
             append('}')
         }
