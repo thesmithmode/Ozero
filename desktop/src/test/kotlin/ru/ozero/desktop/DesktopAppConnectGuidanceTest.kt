@@ -53,7 +53,7 @@ class DesktopAppConnectGuidanceTest {
         preferencesStore.save(
             DesktopUserPreferences(
                 autoConnect = true,
-                engineAutoPriority = listOf("OPERA"),
+                engineAutoPriority = listOf("MASQUE"),
             ),
         )
 
@@ -71,7 +71,7 @@ class DesktopAppConnectGuidanceTest {
                 onNodeWithText("Автоподключение не выполнено: настройте выбранный движок и его профиль.")
                     .assertIsDisplayed()
                 assertEquals(true, preferencesStore.load().autoConnect)
-                assertEquals(listOf("OPERA"), preferencesStore.load().engineAutoPriority)
+                assertEquals(listOf("MASQUE"), preferencesStore.load().engineAutoPriority)
             }
         }
     }
@@ -81,7 +81,7 @@ class DesktopAppConnectGuidanceTest {
     fun `manual connection attempt explains missing engine setup without starting a session`() {
         DesktopPreferencesStore().save(
             DesktopUserPreferences(
-                manualEngineId = "OPERA",
+                manualEngineId = "MASQUE",
             ),
         )
 
@@ -95,9 +95,9 @@ class DesktopAppConnectGuidanceTest {
                 settle()
                 onNodeWithText("Подробнее").assertDoesNotExist()
                 waitUntil(timeoutMillis = 5_000) {
-                    fixture.logStore.readRecent().any { "Добавьте адрес сервера Opera Proxy" in it }
+                    fixture.logStore.readRecent().any { "Добавьте профиль WARP 2 (MASQUE)" in it }
                 }
-                assertEquals("OPERA", DesktopPreferencesStore().load().manualEngineId)
+                assertEquals("MASQUE", DesktopPreferencesStore().load().manualEngineId)
             }
         }
     }

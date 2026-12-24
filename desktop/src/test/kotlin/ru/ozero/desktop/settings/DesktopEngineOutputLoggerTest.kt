@@ -99,6 +99,23 @@ class DesktopEngineOutputLoggerTest {
     }
 
     @Test
+    fun `native protocol mode never records raw output and ignores truncated markers`() {
+        val recorded = mutableListOf<String>()
+        val forwarded = mutableListOf<String>()
+        var finished = false
+        val logger = DesktopEngineOutputLogger("OPERA") { _, _, line -> recorded += line }
+        val input = "complete\n" + "x".repeat(3000) + "\nlast"
+        val reader = logger.drainProtocol(ByteArrayInputStream(input.toByteArray()), {
+            finished = true
+        }, forwarded::add)
+        reader.join(2_000)
+        assertFalse(reader.isAlive)
+        assertTrue(finished)
+        assertEquals(listOf("complete", "last"), forwarded)
+        assertTrue(recorded.isEmpty())
+    }
+
+    @Test
     fun `closed process stream is contained by the daemon reader`() {
         val logged = mutableListOf<String>()
         val logger = DesktopEngineOutputLogger("sing-box") { _, _, message -> logged += message }

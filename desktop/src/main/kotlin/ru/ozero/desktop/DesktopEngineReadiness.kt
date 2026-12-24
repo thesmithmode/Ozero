@@ -12,7 +12,6 @@ internal data class DesktopEngineReadiness(
     val byeDpiSupported: Boolean = false,
     val byeDpiUnavailableReason: String? = null,
     val singboxConfigured: Boolean = false,
-    val operaConfigured: Boolean = false,
     val masqueConfigured: Boolean = false,
     val fptnConfigured: Boolean = false,
     val urNetworkSupported: Boolean = false,
@@ -23,7 +22,7 @@ internal data class DesktopEngineReadiness(
         DesktopEngineOption.WARP.name -> warpSupported
         DesktopEngineOption.BYEDPI.name -> byeDpiSupported
         DesktopEngineOption.SINGBOX.name -> singboxConfigured
-        DesktopEngineOption.OPERA.name -> operaConfigured
+        DesktopEngineOption.OPERA.name -> true
         DesktopEngineOption.MASQUE.name -> masqueConfigured
         DesktopEngineOption.FPTN.name -> fptnConfigured
         DesktopEngineOption.URNETWORK.name -> urNetworkSupported
@@ -57,7 +56,6 @@ internal data class DesktopEngineReadiness(
         if (!isSupported(engineId) || isAvailable(engineId)) return null
         return when (engineId) {
             DesktopEngineOption.SINGBOX.name -> "Импортируйте или выберите профиль Sing-box в его настройках."
-            DesktopEngineOption.OPERA.name -> "Добавьте адрес сервера Opera Proxy в настройках движка."
             DesktopEngineOption.MASQUE.name -> "Добавьте профиль WARP 2 (MASQUE) в настройках движка."
             DesktopEngineOption.FPTN.name -> "Импортируйте токен FPTN и выберите сервер в настройках движка."
             DesktopEngineOption.GFVPN.name -> "Добавьте ссылку на сервер или подписку в настройках gfVPN."

@@ -71,6 +71,11 @@ timeout --foreground --kill-after=5s "$menu_timeout" "${display_runner[@]}" bash
       # No extra privilege, unverified process name, or fallback to any visible window.
       if [[ -n "$launch_pid" && "$pid" != "$launch_pid" ]]; then continue; fi
       if [[ "$actual" == "$expected" || ( -z "$actual" && "$pid" == "$launch_pid" ) ]]; then
+        # In the real-Polkit lab, assert this exact application PID still belongs
+        # to the actual active local logind session, not merely the caller env.
+        if [[ -n "${OZERO_MENU_SESSION_VERIFIER:-}" ]]; then
+          /usr/bin/python3 -I -B "$OZERO_MENU_SESSION_VERIFIER" --verify-session-pid "$pid"
+        fi
         # A mapped Swing window may still be blank if the installed renderer failed.
         # Capture only this fresh application window, never the desktop or other sessions.
         if ! timeout -k 2s 5s import -silent -window "$window" "PNG:$3"; then continue; fi

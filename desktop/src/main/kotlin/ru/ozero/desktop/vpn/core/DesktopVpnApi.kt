@@ -51,6 +51,8 @@ class ProxyEngineSession(
     val readRevision: (() -> String?)? = null,
     /** Exact root-helper identity of an owned marked ByeDPI process, if present. */
     val linuxByeDpiLeaseId: String? = null,
+    /** Exact selected numeric address emitted by the pinned native Opera runtime. */
+    val operaSelectedUpstreamHost: String? = null,
     private val closeAction: () -> Unit,
 ) : AutoCloseable {
     private val closeLock = Any()

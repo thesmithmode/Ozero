@@ -811,6 +811,7 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
             ("Get-NetRoute -DestinationPrefix", WINDOWS_SMOKE.FAKE_IPV4_RANGE, "route"),
             ("Get-NetRoute -DestinationPrefix", f"{WINDOWS_SMOKE.DNS_IPV4}/32", "route"),
             ("Get-NetRoute -DestinationPrefix", "192.0.2.0/30", "route"),
+            ("Get-NetRoute -DestinationPrefix", WINDOWS_SMOKE.TUN_IPV4_PREFIX, "route"),
             ("Get-NetIPAddress -IPAddress", WINDOWS_SMOKE.PEER_IPV4, "address"),
             ("Get-NetIPAddress -IPAddress", WINDOWS_SMOKE.EGRESS_IPV4, "address"),
             ("Get-NetIPAddress -IPAddress", WINDOWS_SMOKE.TUN_IPV4, "address"),

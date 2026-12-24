@@ -16,6 +16,7 @@ import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.linux.currentLinuxUid
 import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
+import ru.ozero.desktop.vpn.linux.linuxLocalAuthorizationErrorCodes
 
 private const val TEST_DESTINATION = "203.0.113.7"
 private const val TEST_DESTINATION_IPV6 = "2001:db8::7"
@@ -30,6 +31,14 @@ internal object InstalledLinuxVpnLifecycleSmoke {
 
     fun run() {
         val dependencies = RealRunDependencies()
+        if (dependencies.realPolkitRequired) {
+            check(
+                System.getenv("OZERO_INSTALLED_POLICY_LAB") != "1" &&
+                    System.getenv("OZERO_INSTALLED_IPV6_BLOCK_LAB") != "1",
+            ) {
+                "The authentic Polkit lab accepts only the loopback VPN lifecycle"
+            }
+        }
         if (System.getenv("OZERO_INSTALLED_IPV6_BLOCK_LAB") != "1") {
             return run(dependencies, System.getenv("OZERO_INSTALLED_POLICY_LAB"), ::exercisePolicy)
         }
@@ -80,8 +89,16 @@ internal object InstalledLinuxVpnLifecycleSmoke {
         check(dependencies.helperAvailable) { "Installed Linux network helper is unavailable" }
         requireLoopbackOnlyNetworkNamespace(dependencies)
         reportStage("loopback-namespace-validated")
-        val pkexecAuthorized = dependencies.pkexecAuthorizationAvailable()
-        reportStage(if (pkexecAuthorized) "pkexec-authorization-available" else "pkexec-authorization-unavailable")
+        val pkexecAuthorized = !dependencies.realPolkitRequired && dependencies.pkexecAuthorizationAvailable()
+        reportStage(
+            if (dependencies.realPolkitRequired) {
+                "real-polkit-agent-required"
+            } else if (pkexecAuthorized) {
+                "pkexec-authorization-available"
+            } else {
+                "pkexec-authorization-unavailable"
+            },
+        )
 
         val initialNetwork = networkSnapshot(dependencies::ip)
         reportStage("initial-network-snapshot-captured")
@@ -197,6 +214,7 @@ internal object InstalledLinuxVpnLifecycleSmoke {
     internal interface RunDependencies {
         val osName: String
         val helperAvailable: Boolean
+        val realPolkitRequired: Boolean get() = false
         val labFiles: InstalledLinuxPolicyTunSmoke.LabFiles get() = InstalledLinuxPolicyTunSmoke.SystemLabFiles
         fun ip(vararg arguments: String): CommandResult
         fun pkexecAuthorizationAvailable(): Boolean
@@ -220,6 +238,7 @@ internal object InstalledLinuxVpnLifecycleSmoke {
     }
 
     internal class RealRunDependencies(
+        override val realPolkitRequired: Boolean = System.getenv("OZERO_INSTALLED_REAL_POLKIT_LAB") == "1",
         private val launch: (ProcessBuilder) -> Process = { it.start() },
     ) : RunDependencies {
         override val osName: String get() = System.getProperty("os.name")
@@ -238,7 +257,9 @@ internal object InstalledLinuxVpnLifecycleSmoke {
             val profile = SingboxDesktopProfile.parse(socksProfile(upstream.port))
             val helperProcess = AtomicReference<Process?>()
             val helperDiagnostics = InstalledHelperDiagnosticCapture()
-            val brokerClient = createInstalledBrokerClient(helperProcess, pkexecAuthorized, helperDiagnostics)
+            val brokerClient = createInstalledBrokerClient(
+                helperProcess, pkexecAuthorized, helperDiagnostics, requireRealPolkitAgent = realPolkitRequired,
+            )
             val brokerScope = LinuxHelperSessionBroker.installClientForPackageSmoke(brokerClient)
             val connection = SingboxDesktopConnection()
             val directProbe = DirectProbeServer(DIRECT_MARKER, probes = CONNECTION_CYCLES + 1)
@@ -330,6 +351,7 @@ internal object InstalledLinuxVpnLifecycleSmoke {
         helperProcess: AtomicReference<Process?>,
         pkexecAuthorized: Boolean,
         helperDiagnostics: InstalledHelperDiagnosticCapture,
+        requireRealPolkitAgent: Boolean = false,
     ): ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerClient {
         val helperPath = Path.of(HELPER_PATH)
         val uid = currentLinuxUid()
@@ -339,17 +361,27 @@ internal object InstalledLinuxVpnLifecycleSmoke {
             defaultRequestTimeoutMillis = 30_000,
             shutdownTimeoutMillis = 30_000,
             processLauncher = { command ->
-                ProcessBuilder(brokerCommand(command, pkexecAuthorized, uid)).start().also(helperProcess::set)
+                ProcessBuilder(
+                    brokerCommand(command, pkexecAuthorized, uid, requireRealPolkitAgent),
+                ).start().also(helperProcess::set)
             },
             diagnosticLogger = helperDiagnostics::record,
         )
     }
 
-    internal fun brokerCommand(command: List<String>, pkexecAuthorized: Boolean, uid: Long): List<String> {
+    internal fun brokerCommand(
+        command: List<String>,
+        pkexecAuthorized: Boolean,
+        uid: Long,
+        requireRealPolkitAgent: Boolean = false,
+    ): List<String> {
         val expected = listOf("/usr/libexec/ozero/ozero-auth-agent")
         check(command == expected) {
             "Installed helper broker did not request the standard authentication agent"
         }
+        // The authentic PAM/seat lab must exercise the real installed agent. It
+        // must never fall back to sudo or the unrelated /usr/bin/true probe.
+        if (requireRealPolkitAgent) return command
         return if (pkexecAuthorized) {
             listOf("/usr/bin/pkexec", "--disable-internal-agent", HELPER_PATH, "session")
         } else {
@@ -468,16 +500,17 @@ internal object InstalledLinuxVpnLifecycleSmoke {
 private fun failureCodeMarker(errorCode: String?): String? {
     return errorCode
         ?.takeIf {
-            it in setOf(
-                "ROUTING_POLICY_UNVERIFIED", "SESSION_ACTIVE", "STALE_SESSION", "INSTALLATION_INVALID",
-                "ENGINE_START_FAILED", "VPN_HANDOVER_FAILED", "ROUTE_SETUP_FAILED", "TUN_UNAVAILABLE",
-                "ROUTES_UNAVAILABLE", "STATE_UNAVAILABLE", "DNS_SETUP_FAILED", "START_CANCELLED",
-                "ROUTE_CONFLICT", "RESOLVER_ACCESS_DENIED", "RESOLVER_UNAVAILABLE", "TOOL_UNSUPPORTED",
-                "WORKER_START_FAILED", "DNS_REVERSE_MAPPING_INVALID", "SYSTEM_DIRECTORY_UNAVAILABLE",
-                "SYSTEM_COMPONENT_UNTRUSTED", "SYSTEM_COMPONENT_UNAVAILABLE", "ROUTE_TABLE_IN_USE",
-                "PORT_IN_USE", "DEPENDENCY_MISSING", "DNS_REDIRECT_FAILED", "HELPER_FAILED",
-                "WARP_HANDSHAKE_TIMEOUT",
-            )
+            it in linuxLocalAuthorizationErrorCodes ||
+                it in setOf(
+                    "ROUTING_POLICY_UNVERIFIED", "SESSION_ACTIVE", "STALE_SESSION", "INSTALLATION_INVALID",
+                    "ENGINE_START_FAILED", "VPN_HANDOVER_FAILED", "ROUTE_SETUP_FAILED", "TUN_UNAVAILABLE",
+                    "ROUTES_UNAVAILABLE", "STATE_UNAVAILABLE", "DNS_SETUP_FAILED", "START_CANCELLED",
+                    "ROUTE_CONFLICT", "RESOLVER_ACCESS_DENIED", "RESOLVER_UNAVAILABLE", "TOOL_UNSUPPORTED",
+                    "WORKER_START_FAILED", "DNS_REVERSE_MAPPING_INVALID", "SYSTEM_DIRECTORY_UNAVAILABLE",
+                    "SYSTEM_COMPONENT_UNTRUSTED", "SYSTEM_COMPONENT_UNAVAILABLE", "ROUTE_TABLE_IN_USE",
+                    "PORT_IN_USE", "DEPENDENCY_MISSING", "DNS_REDIRECT_FAILED", "HELPER_FAILED",
+                    "WARP_HANDSHAKE_TIMEOUT",
+                )
         }
         ?.let { "OZERO_INSTALLED_VPN_CODE $it" }
 }

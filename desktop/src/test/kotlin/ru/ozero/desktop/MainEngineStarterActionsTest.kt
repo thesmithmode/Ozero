@@ -36,7 +36,7 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
     }
 
     @ParameterizedTest
-    @EnumSource(DesktopEngineOption::class)
+    @EnumSource(value = DesktopEngineOption::class, mode = EnumSource.Mode.EXCLUDE, names = ["OPERA"])
     fun `missing credentials and unsupported engines stop before creating any session`(engine: DesktopEngineOption) {
         desktop.userPreferences = desktop.userPreferences.copy(languageTag = "ru")
         val expected = when (engine) {
@@ -44,7 +44,7 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
             DesktopEngineOption.WARP -> "Импортируйте профиль WARP перед подключением."
             DesktopEngineOption.SINGBOX -> "Импортируйте профиль sing-box в настройках движка."
             DesktopEngineOption.FPTN -> "Импортируйте токен и выберите сервер FPTN перед подключением."
-            DesktopEngineOption.OPERA -> "Закрепите сервер Opera перед подключением."
+            DesktopEngineOption.OPERA -> error("Automatic Opera is configured by default")
             DesktopEngineOption.MASQUE -> "Зарегистрируйте MASQUE-профиль перед подключением."
             DesktopEngineOption.BYEDPI -> "Offline ByeDPI"
             DesktopEngineOption.TGWSS -> DESKTOP_TGWSS_BLOCKER_UI

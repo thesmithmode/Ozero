@@ -1,17 +1,21 @@
 """Authentic installed Polkit/PAM challenge in disposable GitHub-hosted Linux.
 
-No policy overrides, no real user password, no VPN lease or external traffic.
-Use systemd/PAM for an actual active session, plus an otherwise identical
-service outside that session, reflecting both supported launch contexts.
+No policy overrides or real user password. The root fixture creates only a
+loopback-only network namespace on a disposable CI runner. Verify the ordinary
+menu launcher, actual PAM challenge/explicit cancellation, and the existing
+installed VPN lifecycle with its real packaged authentication agent, never sudo.
 """
 import contextlib
+import ctypes
 import grp
 import json
 import os
 from pathlib import Path
 import pwd
+import re
 import secrets
 import select
+import socket
 import shutil
 import subprocess
 import sys
@@ -20,6 +24,49 @@ import time
 
 AGENT = "/usr/libexec/ozero/ozero-auth-agent"
 READY = "OZERO_POLKIT_TEST_ACTIVE_SESSION_READY"
+MENU_READY = "OZERO_POLKIT_ACTUAL_SEAT_MENU_OK"
+AUTH_READY = "OZERO_POLKIT_ACTIVE_SESSION_AUTHENTICATED_REAL_PAM_OK"
+AUTH_CANCELLED = "OZERO_POLKIT_ACTIVE_SESSION_CANCELLED_NO_AUTHORIZATION"
+LIFECYCLE_READY = "OZERO_POLKIT_ACTUAL_AGENT_CONTROLLED_VPN_LIFECYCLE_OK"
+SERVICE_MARKERS = {
+    "OZERO_POLKIT_SERVICE_CONTEXT_DENIED_BY_POLICY",
+    "OZERO_POLKIT_SERVICE_CONTEXT_CANCELLED_NO_AUTHORIZATION",
+}
+NETNS_PREFIX = "ozero-polkit-"
+SAFE_MARKER = re.compile(
+    r"(?:OZERO_POLKIT_[A-Z0-9_]{1,90}(?:=-?[0-9]{1,4})?"
+    r"|OZERO_INSTALLED_LINUX_VPN_STAGE=[a-z0-9-]{1,80}"
+    r"|OZERO_INSTALLED_VPN_CODE [A-Z0-9_]{1,80}"
+    r"|OZERO_INSTALLED_VPN_STOP_KIND (?:io|timeout|cancelled|interrupted|illegal-state|other|none)"
+    r"|OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_OK"
+    r"|OZERO_ONBOARDING_TO_HOME_OK|OZERO_DESKTOP_MENU_WINDOW_OK)"
+)
+
+
+def stage(marker):
+    if not SAFE_MARKER.fullmatch(marker):
+        raise RuntimeError("Invalid fixture diagnostic marker")
+    print(marker, flush=True)
+
+
+def fixed_markers(raw):
+    # Never forward arbitrary output from application/helper/PAM/GUI tools.
+    return [line for line in raw.splitlines() if SAFE_MARKER.fullmatch(line)]
+
+
+def log_markers(path):
+    with Path(path).open("rb") as source:
+        source.seek(0, os.SEEK_END)
+        source.seek(max(0, source.tell() - 131072))
+        return fixed_markers(source.read(131072).decode("utf-8", errors="replace"))
+
+
+def relay_markers(path):
+    markers = log_markers(path)
+    for marker in markers:
+        stage(marker)
+    return set(markers)
+
 
 
 def run(command, timeout=20, **kwargs):
@@ -31,13 +78,93 @@ def fields(command):
     return dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
 
 
-def require_active_session():
+def kernel_active_vt():
+    active = Path("/sys/class/tty/tty0/active").read_text().strip()
+    if not active.startswith("tty") or not active[3:].isdecimal() or not Path("/dev/" + active).is_char_device():
+        raise RuntimeError("Runner does not have a usable active virtual terminal")
+    vt = int(active[3:])
+    if not 1 <= vt <= 63:
+        raise RuntimeError("Unexpected active virtual terminal number")
+    return vt
+
+
+def seat_vt(seat):
+    if seat.get("CanTTY") == "yes":
+        return kernel_active_vt()
+    if seat.get("CanTTY") == "no":
+        return 0
+    raise RuntimeError("Runner does not have an actual usable seat0")
+
+
+def session_for_pid(pid):
+    # Polkit's classification uses libsystemd's actual PID/session mapping, not
+    # XDG_SESSION_ID or the 'Remote' property alone.
+    systemd = ctypes.CDLL("libsystemd.so.0")
+    libc = ctypes.CDLL(None)
+    systemd.sd_pid_get_session.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_char_p)]
+    libc.free.argtypes = [ctypes.c_void_p]
+    libc.free.restype = None
+    actual = ctypes.c_char_p()
+    try:
+        if systemd.sd_pid_get_session(pid, ctypes.byref(actual)) < 0:
+            return None
+        return actual.value.decode("ascii") if actual.value else None
+    finally:
+        if actual:
+            libc.free(actual)
+
+
+def require_active_session(pid=None):
     session = os.environ.get("XDG_SESSION_ID")
     if not session:
         raise RuntimeError("PAM did not create an actual logind session")
-    status = fields(["loginctl", "show-session", session, "-p", "Active", "-p", "Remote", "-p", "User"])
-    if status != {"Active": "yes", "Remote": "no", "User": str(os.getuid())}:
-        raise RuntimeError("Synthetic PAM session is not an active local session")
+    seat = fields(["loginctl", "show-seat", "seat0", "-p", "ActiveSession", "-p", "CanTTY"])
+    status = fields(["loginctl", "show-session", session, "-p", "Active", "-p", "Remote", "-p", "User",
+                     "-p", "Seat", "-p", "VTNr"])
+    if status != {"Active": "yes", "Remote": "no", "User": str(os.getuid()),
+                  "Seat": "seat0", "VTNr": str(seat_vt(seat))} or seat.get("ActiveSession") != session:
+        raise RuntimeError("Synthetic PAM session is not an actual active local seat")
+    if session_for_pid(pid or os.getpid()) != session:
+        raise RuntimeError("The worker PID does not belong to its claimed local session")
+
+
+
+def require_private_network(namespace):
+    if not re.fullmatch(r"ozero-polkit-[0-9a-f]{10}", namespace):
+        raise RuntimeError("Unexpected fixture namespace name")
+    actual = os.stat("/proc/self/ns/net")
+    expected = os.stat("/run/netns/" + namespace)
+    if (actual.st_dev, actual.st_ino) != (expected.st_dev, expected.st_ino):
+        raise RuntimeError("The fixture process is not in its owned network namespace")
+    if {name for _, name in socket.if_nameindex()} != {"lo"}:
+        raise RuntimeError("The fixture refuses non-loopback network interfaces")
+
+
+def retire_process(process):
+    if process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=5)
+
+
+def output_windows(pid=None):
+    command = ["xdotool", "search", "--onlyvisible"]
+    if pid is not None:
+        # xdotool combines search predicates with OR unless --all is explicit.
+        command += ["--all", "--pid", str(pid)]
+    command += ["--name", "^Ozero$"]
+    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            text=True, timeout=2)
+    windows = result.stdout.split()
+    if result.returncode not in (0, 1) or any(not window.isdecimal() for window in windows):
+        raise RuntimeError("Authentication window lookup failed")
+    if len(windows) > 1:
+        raise RuntimeError("More than one authentication window is visible")
+    return windows
 
 
 def wait_prompt(process):
@@ -50,12 +177,8 @@ def wait_prompt(process):
                 raise RuntimeError("Unexpected helper output before the explicit password prompt")
             process.wait(timeout=3)
             return None
-        result = subprocess.run(
-            ["xdotool", "search", "--onlyvisible", "--pid", str(process.pid), "--name", "^Ozero$"],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=2,
-        )
-        windows = result.stdout.split()
-        if result.returncode == 0 and len(windows) == 1 and windows[0].isdecimal():
+        windows = output_windows(process.pid)
+        if windows:
             return windows[0]
         time.sleep(.15)
     raise RuntimeError("The actual authentication prompt did not become visible")
@@ -79,59 +202,217 @@ def read_protocol(process):
         raise RuntimeError("The real helper did not confirm the exact synthetic caller identity")
 
 
-def check_prompt(password_file, service):
+def focus_window(window):
+    run(["xdotool", "windowfocus", "--sync", window])
+    focused = run(["xdotool", "getwindowfocus"], capture_output=True, text=True).stdout.strip()
+    if focused != window:
+        raise RuntimeError("The exact authentication window did not receive focus")
+
+
+def respond_to_prompt(window, password_file):
+    focus_window(window)
+    # Exact synthetic fixture password, never argv, environment, screenshot or logs.
+    run(["xdotool", "type", "--clearmodifiers", "--file", "-"],
+        input=Path(password_file).read_bytes())
+    run(["xdotool", "key", "Return"])
+
+
+def check_prompt(password_file, service, cancel=False):
     with subprocess.Popen([AGENT], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, start_new_session=True) as process:
         try:
+            if not service:
+                require_active_session(process.pid)
             window = wait_prompt(process)
             if window is None:
+                stage("OZERO_POLKIT_AGENT_EXIT_BEFORE_PROMPT=" + str(process.returncode))
                 # A service may be outside every active login session. Policy
                 # must continue to deny it rather than silently relaxing access.
                 if service and process.returncode == 127 and not process.stdout.read():
-                    print("OZERO_POLKIT_SERVICE_CONTEXT_DENIED_BY_POLICY", flush=True)
+                    stage("OZERO_POLKIT_SERVICE_CONTEXT_DENIED_BY_POLICY")
                     return
-                raise RuntimeError(f"Authentication exited before a prompt (status {process.returncode})")
-            run(["xdotool", "windowfocus", "--sync", window])
-            if service:
+                raise RuntimeError("Authentication exited before a prompt")
+            stage("OZERO_POLKIT_REAL_PROMPT_VISIBLE")
+            if service or cancel:
+                focus_window(window)
                 run(["xdotool", "key", "Escape"])
-                if process.wait(timeout=15) != 126 or process.stdout.read():
-                    raise RuntimeError("Cancelled service challenge unexpectedly authorized the helper")
-                print("OZERO_POLKIT_SERVICE_CONTEXT_CANCELLED_NO_AUTHORIZATION", flush=True)
+                result = process.wait(timeout=15)
+                stage("OZERO_POLKIT_AGENT_CANCEL_EXIT=" + str(result))
+                if result != 126 or process.stdout.read():
+                    raise RuntimeError("Cancelled challenge unexpectedly authorized the helper")
+                stage("OZERO_POLKIT_SERVICE_CONTEXT_CANCELLED_NO_AUTHORIZATION"
+                      if service else AUTH_CANCELLED)
             else:
-                # Ephemeral fixture password, not in argv, environment or logs.
-                run(["xdotool", "type", "--clearmodifiers", "--file", "-"],
-                    input=Path(password_file).read_bytes())
-                run(["xdotool", "key", "Return"])
+                respond_to_prompt(window, password_file)
+                stage("OZERO_POLKIT_PASSWORD_SUBMITTED")
                 read_protocol(process)
+                stage("OZERO_POLKIT_AUTHENTICATED_BROKER_READY")
                 process.stdin.close()
-                if process.wait(timeout=15) != 0 or process.stdout.read():
+                result = process.wait(timeout=15)
+                stage("OZERO_POLKIT_AGENT_AUTHORIZED_EXIT=" + str(result))
+                if result != 0 or process.stdout.read():
                     raise RuntimeError("Authorized helper did not close its empty session cleanly")
-                print("OZERO_POLKIT_ACTIVE_SESSION_AUTHENTICATED_REAL_PAM_OK", flush=True)
+                stage(AUTH_READY)
         finally:
             if not process.stdin.closed:
                 with contextlib.suppress(BrokenPipeError):
                     process.stdin.close()
-            if process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=5)
+            retire_process(process)
 
 
-def worker(path, service):
+def process_identity(pid):
+    selected = {}
+    with Path(f"/proc/{pid}/status").open() as status:
+        for line in status:
+            name, sep, value = line.partition(":")
+            if sep and name in {"Name", "PPid", "Uid"}:
+                selected[name] = value.strip()
+    if set(selected) != {"Name", "PPid", "Uid"}:
+        raise RuntimeError("Could not verify authentication process identity")
+    return selected["Name"], int(selected["PPid"]), tuple(map(int, selected["Uid"].split()))
+
+
+def verify_lifecycle_agent(window, launcher_process):
+    pid_text = run(["xdotool", "getwindowpid", window], capture_output=True, text=True).stdout.strip()
+    if not pid_text.isdecimal():
+        raise RuntimeError("Authentication window lacks its process identity")
+    pid = int(pid_text)
+    name, parent, uids = process_identity(pid)
+    # The packaged GTK agent deliberately disables dumpability. Its /proc/exe
+    # may be inaccessible to the same user; use kernel name, exact live parent,
+    # real UID and logind membership on this isolated fixture display.
+    if (name != Path(AGENT).name[:15] or parent != launcher_process.pid
+            or len(uids) != 4 or set(uids) != {os.getuid()}):
+        raise RuntimeError("The visible authentication window is not the app's exact child")
+    if launcher_process.poll() is not None:
+        raise RuntimeError("The packaged launcher has already exited")
+    require_active_session(pid)
+    try:
+        executable = os.readlink(f"/proc/{pid}/exe")
+    except PermissionError:
+        executable = None  # PR_SET_DUMPABLE=0, never alter this security boundary.
+    if executable is not None and os.path.realpath(executable) != os.path.realpath(AGENT):
+        raise RuntimeError("The authentication window belongs to a different executable")
+    return pid
+
+
+def require_lifecycle_evidence(result, submitted, markers):
+    if (result != 0 or not submitted
+            or "OZERO_INSTALLED_LINUX_VPN_STAGE=real-polkit-agent-required" not in markers
+            or "OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_OK" not in markers):
+        raise RuntimeError("The installed VPN did not establish and clean up through actual Polkit")
+
+
+def run_lifecycle(launcher, password_file, namespace):
+    require_private_network(namespace)
+    require_active_session()
+    environment = os.environ.copy()
+    for key in ("OZERO_INSTALLED_POLICY_LAB", "OZERO_INSTALLED_IPV6_BLOCK_LAB"):
+        environment.pop(key, None)
+    environment["OZERO_INSTALLED_REAL_POLKIT_LAB"] = "1"
+    # Keep the lifecycle log local/private. Only categorical typed diagnostics
+    # and stage markers leave this synthetic user's fixture.
+    with tempfile.TemporaryDirectory(prefix="ozero-auth-lifecycle-") as directory:
+        log = Path(directory) / "lifecycle.log"
+        with log.open("wb") as output, subprocess.Popen(
+            [launcher, "--linux-installed-vpn-smoke"], stdin=subprocess.DEVNULL,
+            stdout=output, stderr=subprocess.STDOUT, env=environment, start_new_session=True,
+        ) as application:
+            submitted = {}
+            try:
+                deadline = time.monotonic() + 250
+                while application.poll() is None:
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError("Authentic Polkit VPN lifecycle did not finish")
+                    windows = output_windows()
+                    if windows:
+                        window = windows[0]
+                        try:
+                            pid = verify_lifecycle_agent(window, application)
+                        except (OSError, subprocess.CalledProcessError, RuntimeError):
+                            # A just-answered window may vanish between search and
+                            # inspection. Never submit input unless still verified.
+                            if window not in output_windows():
+                                continue
+                            raise
+                        if pid in submitted and submitted[pid] != window:
+                            raise RuntimeError("The real app authentication attempt was rejected")
+                        if pid not in submitted:
+                            respond_to_prompt(window, password_file)
+                            submitted[pid] = window
+                            stage("OZERO_POLKIT_LIFECYCLE_PROMPT_SUBMITTED")
+                    time.sleep(.1)
+                result = application.returncode
+                stage("OZERO_POLKIT_LIFECYCLE_PROCESS_EXIT=" + str(result))
+            finally:
+                retire_process(application)
+                markers = relay_markers(log)
+            require_lifecycle_evidence(result, submitted, markers)
+    require_private_network(namespace)
+    stage(LIFECYCLE_READY)
+
+
+def run_menu(launcher, menu_script):
+    require_active_session()
+    environment = os.environ.copy()
+    environment["OZERO_MENU_SESSION_VERIFIER"] = __file__
+    environment["SKIKO_RENDER_API"] = "SOFTWARE"
+    # This is the same installed GIO menu/onboarding/paint smoke used by CI,
+    # now inside the actual local graphical PAM session and private namespace.
+    with tempfile.TemporaryDirectory(prefix="ozero-auth-menu-") as directory:
+        environment["TMPDIR"] = directory
+        result = subprocess.run(["bash", menu_script, launcher], check=False, timeout=75,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=environment, text=True)
+        markers = fixed_markers(result.stdout)
+        for marker in markers:
+            stage(marker)
+        stage("OZERO_POLKIT_MENU_PROCESS_EXIT=" + str(result.returncode))
+        if (result.returncode != 0 or "OZERO_ONBOARDING_TO_HOME_OK" not in markers
+                or "OZERO_DESKTOP_MENU_WINDOW_OK" not in markers):
+            raise RuntimeError("Ordinary menu launch did not paint inside the active local session")
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline:
+            running = subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "Ozero"],
+                                     capture_output=True, timeout=2).returncode
+            if running == 1:
+                break
+            if running != 0:
+                raise RuntimeError("Could not verify isolated menu launcher retirement")
+            time.sleep(.2)
+        else:
+            raise RuntimeError("Ordinary menu launcher remained alive")
+    stage(MENU_READY)
+
+
+def probe(path, service, namespace, launcher):
+    require_private_network(namespace)
     if service:
-        if os.environ.get("XDG_SESSION_ID") or "/session-" in Path("/proc/self/cgroup").read_text():
+        check_prompt(path, service=True)
+    else:
+        require_active_session()
+        check_prompt(path, service=False, cancel=True)
+        check_prompt(path, service=False)
+        run_lifecycle(launcher, path, namespace)
+
+
+def worker(path, service, namespace, launcher, menu_script):
+    require_private_network(namespace)
+    if service:
+        if os.environ.get("XDG_SESSION_ID") or session_for_pid(os.getpid()) is not None:
             raise RuntimeError("The service launch unexpectedly inherited a login session")
     else:
         require_active_session()
-        print(READY, flush=True)
+        stage(READY)
         if sys.stdin.readline() != "go\n":
             raise RuntimeError("Synthetic login was not released")
-    # Xvfb owns an isolated display. Only the one packaged agent is opened.
-    subprocess.run(["xvfb-run", "-a", sys.executable, __file__, "--probe", path,
-                    "service" if service else "session"], check=True, timeout=65)
+        run_menu(launcher, menu_script)
+    # Separate private Xvfb: exact active seat for real PAM and the installed app.
+    result = subprocess.run(["xvfb-run", "-a", sys.executable, "-I", "-B", __file__,
+                             "--probe", path, "service" if service else "session", namespace, launcher],
+                            check=False, timeout=65 if service else 330)
+    stage("OZERO_POLKIT_PROBE_EXIT=" + str(result.returncode))
+    if result.returncode != 0:
+        raise RuntimeError("Authentic packaged authentication probe failed")
 
 
 def retire_login(login, unit):
@@ -185,13 +466,28 @@ def cleanup_account(user, service_unit, login_unit, home):
         raise RuntimeError("Synthetic authentication fixture cleanup failed: " + ", ".join(failures))
 
 
-def installed_fixture():
+def installed_fixture(launcher, menu_script):
     if os.geteuid() != 0 or os.environ.get("GITHUB_ACTIONS") != "true" or Path("/proc/1/comm").read_text().strip() != "systemd":
         raise RuntimeError("This fixture may only run on a disposable GitHub systemd runner")
+    launcher = str(Path(launcher).resolve(strict=True))
+    menu_script = Path(menu_script).resolve(strict=True)
+    if not launcher.endswith("/bin/Ozero") or not os.access(launcher, os.X_OK):
+        raise RuntimeError("Expected the installed Ozero package launcher")
+    if not menu_script.is_file():
+        raise RuntimeError("Expected the existing installed desktop menu smoke")
     state = Path("/run/ozero-vpn")
     if state.exists() and any(entry.name not in {"lock", "broker-admission.lock"} for entry in state.iterdir()):
         raise RuntimeError("Refusing authentication smoke while VPN state exists")
+    seat = fields(["loginctl", "show-seat", "seat0", "-p", "ActiveSession", "-p", "CanTTY"])
+    if seat.get("ActiveSession"):
+        raise RuntimeError("Refusing to take over an existing active seat login")
+    vt = seat_vt(seat)
+    stage("OZERO_POLKIT_FIXTURE_REAL_SEAT_AVAILABLE")
     suffix = secrets.token_hex(5)
+    namespace = NETNS_PREFIX + suffix
+    namespace_path = "/run/netns/" + namespace
+    if Path(namespace_path).exists():
+        raise RuntimeError("Refusing to reuse a network namespace")
     user = "ozeroauth" + suffix
     login_unit = "ozero-auth-login-" + suffix + ".service"
     service_unit = "ozero-auth-service-" + suffix + ".service"
@@ -201,11 +497,17 @@ def installed_fixture():
         script = root / "smoke.py"
         shutil.copyfile(__file__, script)
         script.chmod(0o644)
+        menu = root / "menu.sh"
+        shutil.copyfile(menu_script, menu)
+        menu.chmod(0o644)
         home = root / "home"
         home.mkdir(mode=0o700)
         if synthetic_account(user, home) is not None:
             raise RuntimeError("Unexpected preexisting synthetic account name")
         try:
+            run(["ip", "netns", "add", namespace])
+            run(["ip", "-n", namespace, "link", "set", "lo", "up"])
+            stage("OZERO_POLKIT_PRIVATE_NAMESPACE_READY")
             # Avoid copying /etc/skel, login database initialization and
             # creating a new group; none are needed for this one login.
             run(["useradd", "--no-log-init", "--no-create-home", "--no-user-group",
@@ -226,17 +528,20 @@ def installed_fixture():
                 output.write(password)
                 os.fchown(output.fileno(), account.pw_uid, account.pw_gid)
             del password
-            command = ["systemd-run", "--quiet", "--collect", "--wait", "--pipe", "--uid", user]
+            command = ["systemd-run", "--quiet", "--collect", "--wait", "--pipe", "--uid", user,
+                       "--property=NetworkNamespacePath=" + namespace_path]
             login_log = root / "session.log"
-            with login_log.open("wb") as output, subprocess.Popen(
+            with os.fdopen(os.open(login_log, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as output, subprocess.Popen(
                 [*command, "--unit", login_unit, "--property=PAMName=login",
                  "--setenv=XDG_SESSION_TYPE=x11", "--setenv=XDG_SESSION_CLASS=user",
-                 sys.executable, str(script), "--worker", str(password_file), "session"],
+                 "--setenv=XDG_SEAT=seat0", f"--setenv=XDG_VTNR={vt}",
+                 sys.executable, "-I", "-B", str(script), "--worker", str(password_file), "session",
+                 namespace, launcher, str(menu)],
                 stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT,
             ) as login:
                 try:
                     deadline = time.monotonic() + 20
-                    while READY not in login_log.read_text(errors="replace"):
+                    while READY not in log_markers(login_log):
                         if login.poll() is not None or time.monotonic() >= deadline:
                             raise RuntimeError("The synthetic actual login did not become active")
                         time.sleep(.1)
@@ -245,33 +550,91 @@ def installed_fixture():
                     # cgroup and no XDG_SESSION_ID, matching the reported context.
                     service = subprocess.run(
                         [*command, "--unit", service_unit,
-                         sys.executable, str(script), "--worker", str(password_file), "service"],
-                        check=True, timeout=70, capture_output=True, text=True,
+                         sys.executable, "-I", "-B", str(script), "--worker", str(password_file), "service",
+                         namespace, launcher, str(menu)],
+                        check=False, timeout=70, capture_output=True, text=True,
                     )
-                    markers = {"OZERO_POLKIT_SERVICE_CONTEXT_DENIED_BY_POLICY",
-                               "OZERO_POLKIT_SERVICE_CONTEXT_CANCELLED_NO_AUTHORIZATION"}
-                    observed = markers.intersection(service.stdout.splitlines())
-                    if len(observed) != 1:
+                    for marker in fixed_markers(service.stdout):
+                        stage(marker)
+                    observed = SERVICE_MARKERS.intersection(service.stdout.splitlines())
+                    if service.returncode != 0 or len(observed) != 1:
                         raise RuntimeError("Service context authorization outcome was not observed")
-                    print(observed.pop(), flush=True)
                     login.stdin.write(b"go\n")
                     login.stdin.flush()
-                    if login.wait(timeout=70) != 0:
-                        raise RuntimeError("Real PAM authorization failed in the active session")
-                    if "OZERO_POLKIT_ACTIVE_SESSION_AUTHENTICATED_REAL_PAM_OK" not in login_log.read_text():
-                        raise RuntimeError("Missing actual authorization and empty broker cleanup evidence")
-                    print("OZERO_POLKIT_ACTIVE_SESSION_AUTHENTICATED_REAL_PAM_OK", flush=True)
+                    result = login.wait(timeout=420)
+                    if result != 0 or not {MENU_READY, AUTH_CANCELLED, AUTH_READY, LIFECYCLE_READY} <= set(log_markers(login_log)):
+                        raise RuntimeError("Missing actual seat/menu/authentication/VPN acceptance evidence")
                 finally:
-                    retire_login(login, login_unit)
+                    try:
+                        retire_login(login, login_unit)
+                    finally:
+                        relay_markers(login_log)
         finally:
-            cleanup_account(user, service_unit, login_unit, home)
+            try:
+                cleanup_account(user, service_unit, login_unit, home)
+            finally:
+                # Even ip-netns-add can fail after creating the new path.
+                # Its random name was verified absent before this fixture.
+                if Path(namespace_path).exists():
+                    try:
+                        result = run(["ip", "netns", "pids", namespace], capture_output=True, text=True)
+                        if result.stdout.strip():
+                            raise RuntimeError("Owned fixture namespace retained processes after account retirement")
+                    finally:
+                        run(["ip", "netns", "del", namespace])
+                if state.exists() and any(entry.name not in {"lock", "broker-admission.lock"} for entry in state.iterdir()):
+                    raise RuntimeError("Authentic Polkit VPN fixture left helper journal state")
+                stage("OZERO_POLKIT_PRIVATE_NAMESPACE_RETIRED")
+
+
+def main(args):
+    if len(args) == 2 and args[0] == "--verify-session-pid":
+        require_active_session(int(args[1]))
+    elif len(args) == 6 and args[0] == "--worker":
+        worker(args[1], args[2] == "service", args[3], args[4], args[5])
+    elif len(args) == 5 and args[0] == "--probe":
+        probe(args[1], args[2] == "service", args[3], args[4])
+    elif len(args) == 2:
+        installed_fixture(*args)
+    else:
+        raise SystemExit(2)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 4 and sys.argv[1] in {"--worker", "--probe"}:
-        function = worker if sys.argv[1] == "--worker" else check_prompt
-        function(sys.argv[2], sys.argv[3] == "service")
-    elif len(sys.argv) == 1:
-        installed_fixture()
-    else:
-        raise SystemExit(2)
+    # Preserve a small fixed failure category, not the potentially sensitive
+    # text/output/argv of an arbitrary subprocess exception.
+    try:
+        main(sys.argv[1:])
+    except Exception as failure:
+        stage("OZERO_POLKIT_FIXTURE_FAILED")
+        if isinstance(failure, subprocess.TimeoutExpired):
+            stage("OZERO_POLKIT_FIXTURE_TIMEOUT")
+        elif isinstance(failure, subprocess.CalledProcessError):
+            stage("OZERO_POLKIT_SUBPROCESS_EXIT=" + str(failure.returncode))
+        elif isinstance(failure, RuntimeError):
+            known_failures = {
+                "Synthetic PAM session is not an actual active local seat": "SEAT_MISMATCH",
+                "The worker PID does not belong to its claimed local session": "PID_SESSION_MISMATCH",
+                "Refusing to take over an existing active seat login": "SEAT_OCCUPIED",
+                "Runner does not have an actual usable seat0": "SEAT_UNAVAILABLE",
+                "The synthetic actual login did not become active": "SESSION_START_FAILED",
+                "Authentication exited before a prompt": "PROMPT_NOT_OPENED",
+                "The actual authentication prompt did not become visible": "PROMPT_TIMEOUT",
+                "The exact authentication window did not receive focus": "PROMPT_FOCUS_FAILED",
+                "Cancelled challenge unexpectedly authorized the helper": "CANCEL_FAILED",
+                "Authorized helper did not become ready": "BROKER_READY_TIMEOUT",
+                "Authorized helper exited before readiness": "BROKER_EXIT_BEFORE_READY",
+                "The real helper did not confirm the exact synthetic caller identity": "BROKER_IDENTITY_FAILED",
+                "The visible authentication window is not the app's exact child": "WINDOW_OWNER_MISMATCH",
+                "The real app authentication attempt was rejected": "LIFECYCLE_PASSWORD_REJECTED",
+                "The installed VPN did not establish and clean up through actual Polkit": "LIFECYCLE_EVIDENCE_MISSING",
+                "Ordinary menu launch did not paint inside the active local session": "MENU_LAUNCH_FAILED",
+                "Ordinary menu launcher remained alive": "MENU_RETIREMENT_FAILED",
+                "Missing actual seat/menu/authentication/VPN acceptance evidence": "ACCEPTANCE_INCOMPLETE",
+                "Owned fixture namespace retained processes after account retirement": "NAMESPACE_PROCESSES_RETAINED",
+                "Authentic Polkit VPN fixture left helper journal state": "HELPER_JOURNAL_RETAINED",
+                "The fixture process is not in its owned network namespace": "NAMESPACE_IDENTITY_MISMATCH",
+                "The fixture refuses non-loopback network interfaces": "UNEXPECTED_NETWORK_INTERFACE",
+            }
+            stage("OZERO_POLKIT_ERROR_" + known_failures.get(str(failure), "OTHER"))
+        raise SystemExit(1) from None

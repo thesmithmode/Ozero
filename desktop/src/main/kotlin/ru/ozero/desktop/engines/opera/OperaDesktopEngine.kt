@@ -22,18 +22,18 @@ class OperaDesktopEngine internal constructor(
     private val workingRoot: Path,
     private val startupTimeoutMs: Long,
     private val runtime: OperaDesktopRuntime,
-) : DesktopLoopbackOnlyProxyEngine {
+) : DesktopLoopbackOnlyProxyEngine, AutoCloseable {
     constructor(binary: Path, workingRoot: Path, startupTimeoutMs: Long = 25_000) :
         this(binary, workingRoot, startupTimeoutMs, OperaDesktopRuntime.system())
 
     override val id: String = "OPERA"
-    private var activeProcess: Process? = null
+    private var activeRuntime: OwnedRuntime? = null
     private var pendingCleanup: OwnedRuntime? = null
 
     @Synchronized
     override fun start(configJson: String): ProxyEngineSession {
         pendingCleanup?.let(::cleanOwned)
-        check(activeProcess == null) { "Previous Opera runtime is still owned" }
+        check(activeRuntime == null) { "Previous Opera runtime is still owned" }
         val config = OperaDesktopConfig.parse(configJson)
         check(Files.isRegularFile(binary)) { "Opera desktop binary is missing: $binary" }
         if (!runtime.isWindows() && !Files.isExecutable(binary)) {
@@ -49,44 +49,65 @@ class OperaDesktopEngine internal constructor(
 
     private fun startOn(config: OperaDesktopConfig, port: Int): ProxyEngineSession {
         val workDir = Files.createTempDirectory(workingRoot, "opera-")
-        var serverCsv: Path? = null
-        var process: Process? = null
+        var owned = OwnedRuntime(null, null, workDir, null)
         try {
-            serverCsv = createServerCsv(config, workDir)
-            val command = buildCommand(config, port, serverCsv)
-            val launched = runtime.launch(command, workDir)
-            process = launched
-            DesktopEngineOutputLogger(id).drain(launched.inputStream)
-            awaitSocksReady(launched, port)
-            activeProcess = launched
+            val csv = createServerCsv(config, workDir)
+            owned = owned.copy(serverCsv = csv)
+            val launched = runtime.launch(buildCommand(config, port, csv), workDir)
+            owned = owned.copy(process = launched)
+            val observation = if (csv == null) {
+                OperaEndpointObservation { launched.destroyForcibly() }
+            } else {
+                null
+            }
+            val logger = DesktopEngineOutputLogger(id)
+            val reader = if (observation == null) {
+                logger.drain(launched.inputStream)
+            } else {
+                logger.drainProtocol(launched.inputStream, observation::finish, observation::accept)
+            }
+            owned = owned.copy(reader = reader)
+            val deadline = runtime.nanoTime() + TimeUnit.MILLISECONDS.toNanos(startupTimeoutMs)
+            awaitSocksReady(launched, port, deadline)
+            val selected = observation?.await(deadline - runtime.nanoTime())
+            check(launched.isAlive) { "Opera process exited during startup" }
+            val exactOwner = owned
+            activeRuntime = exactOwner
             return ProxyEngineSession(
                 "127.0.0.1",
                 port,
                 onExit = launched.onExit().thenApply { it.exitValue() },
+                operaSelectedUpstreamHost = selected,
             ) {
                 synchronized(this) {
-                    if (activeProcess === launched || pendingCleanup?.process === launched) {
-                        cleanOwned(OwnedRuntime(launched, serverCsv, workDir))
-                    }
+                    if (activeRuntime === exactOwner || pendingCleanup === exactOwner) cleanOwned(exactOwner)
                 }
             }
         } catch (interrupted: InterruptedException) {
-            runCatching { cleanOwned(OwnedRuntime(process, serverCsv, workDir)) }.onFailure(interrupted::addSuppressed)
+            runCatching { cleanOwned(owned) }.onFailure(interrupted::addSuppressed)
             Thread.currentThread().interrupt()
             throw IllegalStateException("Opera desktop process failed to become ready", interrupted)
         } catch (error: Exception) {
-            runCatching { cleanOwned(OwnedRuntime(process, serverCsv, workDir)) }.onFailure(error::addSuppressed)
+            runCatching { cleanOwned(owned) }.onFailure(error::addSuppressed)
             throw IllegalStateException("Opera desktop process failed to become ready", error)
         }
+    }
+
+    @Synchronized
+    override fun close() {
+        (pendingCleanup ?: activeRuntime)?.let(::cleanOwned)
     }
 
     private fun cleanOwned(owned: OwnedRuntime) {
         try {
             owned.process?.let(runtime.stopProcess)
             check(owned.process?.isAlive != true) { "Opera process did not stop" }
+            owned.process?.inputStream?.close()
+            owned.reader?.join(1_000)
+            check(owned.reader?.isAlive != true) { "Opera native output reader did not stop" }
             cleanup(owned.serverCsv, owned.workDir)
             pendingCleanup = null
-            if (activeProcess === owned.process) activeProcess = null
+            if (activeRuntime === owned) activeRuntime = null
         } catch (interrupted: InterruptedException) {
             pendingCleanup = owned
             Thread.currentThread().interrupt()
@@ -97,7 +118,12 @@ class OperaDesktopEngine internal constructor(
         }
     }
 
-    private data class OwnedRuntime(val process: Process?, val serverCsv: Path?, val workDir: Path)
+    private data class OwnedRuntime(
+        val process: Process?,
+        val serverCsv: Path?,
+        val workDir: Path,
+        val reader: Thread?,
+    )
 
     private fun buildCommand(config: OperaDesktopConfig, port: Int, serverCsv: Path?): List<String> {
         val selection = if (serverCsv != null) OperaDesktopSelection.FIRST else config.selection
@@ -107,7 +133,7 @@ class OperaDesktopEngine internal constructor(
             addAll(listOf("-country", config.region.name))
             addAll(listOf("-server-selection", selection.argument))
             addAll(listOf("-server-selection-timeout", "15s", "-server-selection-dl-limit", "65536"))
-            addAll(listOf("-timeout", "10s", "-init-retries", "1", "-verbosity", "40"))
+            addAll(listOf("-timeout", "10s", "-init-retries", "1", "-verbosity", if (serverCsv == null) "20" else "40"))
             // Upstream races all bootstrap resolvers; hostname URLs invoke the system resolver.
             addAll(listOf("-bootstrap-dns", "https://1.1.1.1/dns-query,https://1.0.0.1/dns-query"))
             if (config.alternateBootstrap) {
@@ -130,8 +156,7 @@ class OperaDesktopEngine internal constructor(
         return csv
     }
 
-    private fun awaitSocksReady(process: Process, port: Int) {
-        val deadline = runtime.nanoTime() + TimeUnit.MILLISECONDS.toNanos(startupTimeoutMs)
+    private fun awaitSocksReady(process: Process, port: Int, deadline: Long) {
         var lastError: Exception? = null
         while (runtime.nanoTime() < deadline) {
             if (!process.isAlive) {

@@ -45,7 +45,7 @@ internal class MainEngineSwitchLifecycleTest : MainOrchestrationFixture() {
             )
             awaitState { fixture.logStore.readRecent().any { "WARP" in it && "ACTIVE_UNVERIFIED" in it } }
             click("Подключить FPTN")
-            awaitMessage("Не удалось запустить FPTN.")
+            awaitMessage("Проверьте токен и выбранный сервер FPTN.")
             assertEquals(listOf("warp closed", "node.example:EGRESS_ONLY"), events.toList())
             assertFalse(warp.snapshot().sessionPresent)
             assertEquals(DesktopWarpConnection.State.STOPPED, warp.snapshot().state)
@@ -90,7 +90,7 @@ internal class MainEngineSwitchLifecycleTest : MainOrchestrationFixture() {
             assertEquals(DesktopVpnController.State.STOPPED, fptn.snapshot().state)
             assertEquals(null, fptn.snapshot().diagnosticFailure)
             click(onNodeWithContentDescription("Подключить VPN"))
-            awaitState { fixture.logStore.readRecent().any { "Не удалось запустить FPTN." in it } }
+            awaitState { fixture.logStore.readRecent().any { "Не удалось подключиться к серверу FPTN." in it } }
             assertEquals(2, starts.get())
             assertEquals(DesktopVpnController.State.FAILED, fptn.snapshot().state)
             assertTrue(fptn.snapshot().diagnosticFailure is IOException)

@@ -21,6 +21,22 @@ import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
 
+/** Null address is Android's native auto-selection, not missing configuration. */
+internal fun DesktopAppState.operaPolicyInput(): OperaPolicyInput {
+    val preferences = userPreferences
+    val config = org.json.JSONObject()
+        .put("region", preferences.operaRegion)
+        .put("selection", preferences.operaSelection)
+        .put("serverAddress", preferences.operaServerAddress)
+        .toString()
+    val hosts = preferences.operaServerAddress?.let {
+        listOf(ru.ozero.desktop.engines.opera.OperaServerAddress.parse(it).ipv4)
+    }.orEmpty()
+    // In automatic mode the *running* pinned native process supplies the one
+    // selected numeric upstream before policy routes can be installed.
+    return OperaPolicyInput(config, hosts)
+}
+
 internal fun masqueUpstreamHosts(
     fields: org.json.JSONObject,
     transport: MasqueTransport,
@@ -150,20 +166,14 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
         if (selected != null && "byedpi-singbox" in needed && byeDpiCapabilities.availableForFullTunnel) {
             add(byeDpiChainPolicyFactory(selected, byeDpiSettings.runtimeConfig(), ipv6Enabled))
         }
-        val operaAddress = userPreferences.operaServerAddress
-        if (operaAddress != null && "opera" in needed) {
-            val config = org.json.JSONObject()
-                .put("region", userPreferences.operaRegion)
-                .put("selection", userPreferences.operaSelection)
-                .put("serverAddress", operaAddress)
-                .toString()
-            val upstream = operaAddress.substringAfter(',').substringBefore(':')
+        if ("opera" in needed) {
+            val opera = operaPolicyInput()
             add(
                 PolicyTunTargetFactory("opera") {
                     PolicyTunTargetProxy.startOwned(
                         DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.OPERA_ID),
-                        config,
-                        listOf(upstream),
+                        opera.configJson,
+                        opera.upstreamHosts,
                         "opera",
                     )
                 }

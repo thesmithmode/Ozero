@@ -276,11 +276,15 @@ internal class DesktopAppHomeProjectionTest : MainDesktopActionFixture() {
             assertEquals("SINGBOX", model.session.switchingFrom)
             assertNull(model.controls.uiSelectedEngineId)
             homeSwitchSelection = null
-            userPreferences = userPreferences.copy(manualEngineId = null, operaServerAddress = null)
+            userPreferences = userPreferences.copy(
+                manualEngineId = null,
+                operaServerAddress = null,
+                engineAutoPriority = listOf("MASQUE"),
+            )
             model = homeModel(DesktopHomeAccess.Standard, null)
             assertFalse(model.controls.selectedEngineAvailable)
             assertFalse(model.controls.selectedEngineSupported)
-            userPreferences = userPreferences.copy(operaServerAddress = "node.example,192.0.2.1:443")
+            userPreferences = userPreferences.copy(engineAutoPriority = listOf("OPERA"))
             model = homeModel(DesktopHomeAccess.Standard, null)
             assertTrue(model.controls.selectedEngineAvailable)
         }

@@ -31,7 +31,6 @@ import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroupAction
 
 private const val FPTN_SETUP = "Импортируйте токен и выберите сервер FPTN перед подключением."
-private const val OPERA_SETUP = "Закрепите сервер Opera перед подключением."
 private const val MASQUE_SETUP = "Зарегистрируйте MASQUE-профиль перед подключением."
 private const val SINGBOX_SETUP = "Импортируйте профиль sing-box в настройках движка."
 private const val BYEDPI_CONFIG = "Параметры ByeDPI некорректны."
@@ -123,7 +122,6 @@ internal fun requiresDesktopSystemVpn(
 
 internal fun DesktopAppState.karingStartupSetupFailure(engineId: String): String? = when (engineId) {
     DesktopEngineOption.FPTN.name -> FPTN_SETUP.takeIf { fptnToken == null || selectedFptnServer == null }
-    DesktopEngineOption.OPERA.name -> OPERA_SETUP.takeIf { userPreferences.operaServerAddress == null }
     DesktopEngineOption.MASQUE.name -> MASQUE_SETUP.takeIf { masqueSettings.profile == null }
     DesktopEngineOption.GFVPN.name -> gfVpnController.validateStart(gfVpnSettings).exceptionOrNull()?.let {
         it.message ?: DesktopGfVpnController.MISSING_NODES_MESSAGE
@@ -294,22 +292,15 @@ private fun DesktopAppState.startSingleDesktopEngine(
     DesktopEngineOption.SINGBOX.name -> startConfiguredSingbox(consentHandover)
     DesktopEngineOption.FPTN.name -> startFptnEngine(consentHandover, cancellation)
     DesktopEngineOption.OPERA.name -> {
-        userPreferences.operaServerAddress?.let { serverAddress ->
-            val config = org.json.JSONObject()
-                .put("region", userPreferences.operaRegion)
-                .put("selection", userPreferences.operaSelection)
-                .put("serverAddress", serverAddress)
-                .toString()
-            val upstreamHost = serverAddress.substringAfter(',').substringBefore(':')
-            connectProxyEngine(
-                DesktopProxyEngineFactory.OPERA_ID,
-                config,
-                listOf(upstreamHost),
-                userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-                consentHandover,
-                userPreferences.ipv6Enabled,
-            )
-        } ?: failedBeforeStart(OPERA_SETUP)
+        val opera = operaPolicyInput()
+        connectProxyEngine(
+            DesktopProxyEngineFactory.OPERA_ID,
+            opera.configJson,
+            opera.upstreamHosts,
+            userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+            consentHandover,
+            userPreferences.ipv6Enabled,
+        )
     }
     DesktopEngineOption.MASQUE.name -> {
         val masqueProfile = masqueSettings.profile

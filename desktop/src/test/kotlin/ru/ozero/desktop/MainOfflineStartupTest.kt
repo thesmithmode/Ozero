@@ -140,7 +140,7 @@ internal class MainOfflineStartupTest : MainOrchestrationFixture() {
             click("Блокировать")
             assertEquals(migrated.copy(finalAction = RoutingGroupAction.Block), store.loadConfig())
             connect()
-            awaitMessage("Не удалось запустить FPTN.")
+            awaitMessage("Не удалось подключить FPTN. Проверьте настройки и повторите попытку.")
             assertEquals(1, starts.get())
         }
     }

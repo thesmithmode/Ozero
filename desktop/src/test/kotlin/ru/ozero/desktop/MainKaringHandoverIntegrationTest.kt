@@ -110,7 +110,7 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
         )
         try {
             val result = state.startDesktopEngine("FPTN").get(5, TimeUnit.SECONDS)
-            assertEquals(DesktopEngineStartOutcome.Failed(true, "Не удалось запустить FPTN."), result)
+            assertEquals(DesktopEngineStartOutcome.Failed(true, OFFLINE_FPTN_MESSAGE), result)
             assertEquals(
                 listOf(
                     "observe:0", "verify", "verify", "observe:1", "disconnect", "observe:2", "observe:3",
@@ -181,7 +181,7 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
             restorePause = {},
         )
         try {
-            val failure = DesktopEngineStartOutcome.Failed(true, "Не удалось запустить FPTN.")
+            val failure = DesktopEngineStartOutcome.Failed(true, OFFLINE_FPTN_MESSAGE)
             assertEquals(failure, state.startDesktopEngine("FPTN").get(5, TimeUnit.SECONDS))
             assertFalse(routeActive.get())
             fun warnings() = runBlocking {
@@ -221,7 +221,7 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
         )
         try {
             assertEquals(
-                DesktopEngineStartOutcome.Failed(true, "Не удалось запустить FPTN."),
+                DesktopEngineStartOutcome.Failed(true, OFFLINE_FPTN_MESSAGE),
                 state.startDesktopEngineAttempt("FPTN", false).get(5, TimeUnit.SECONDS),
             )
             state.fptnToken = null
@@ -244,3 +244,5 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
         assertTrue(requiresDesktopSystemVpn("BYEDPI", "byedpi-singbox", linux = true, byeDpiFullTunnelAvailable = true))
     }
 }
+
+private const val OFFLINE_FPTN_MESSAGE = "Не удалось подключить FPTN. Проверьте настройки и повторите попытку."

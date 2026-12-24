@@ -52,6 +52,24 @@ class PolicyTunTargetProxyOwnershipTest {
     }
 
     @Test
+    fun `automatic Opera binds exactly the selected upstream before policy installation`() {
+        val engine = Engine()
+        engine.operaSelected = "93.184.216.34"
+        val target = engine.open(identifier = "opera", hosts = emptyList())
+        assertEquals(listOf("93.184.216.34"), target.upstreamHosts)
+        target.close()
+        assertEquals(listOf("start", "session", "owner"), engine.events)
+
+        for (invalid in listOf(null, "127.0.0.1", "hostname.example")) {
+            val missing = Engine().apply { operaSelected = invalid }
+            assertThrows(IllegalArgumentException::class.java) {
+                missing.open(identifier = "opera", hosts = emptyList())
+            }
+            assertEquals(listOf("start", "session", "owner"), missing.events)
+        }
+    }
+
+    @Test
     fun `startup failure preserves the primary error and suppressed owner cleanup`() {
         val engine = Engine()
         val failure = IllegalArgumentException("startup")
@@ -332,6 +350,7 @@ class PolicyTunTargetProxyOwnershipTest {
         var host = "127.0.0.1"
         var port = 24000
         var byeDpiLease: String? = null
+        var operaSelected: String? = null
         var startError: Exception? = null
         var sessionError: Exception? = null
         var ownerError: Exception? = null
@@ -342,7 +361,9 @@ class PolicyTunTargetProxyOwnershipTest {
         override fun start(configJson: String): ProxyEngineSession {
             events += "start"
             startError?.let { throw it }
-            return ProxyEngineSession(host, port, exit, linuxByeDpiLeaseId = byeDpiLease) {
+            return ProxyEngineSession(
+                host, port, exit, linuxByeDpiLeaseId = byeDpiLease, operaSelectedUpstreamHost = operaSelected,
+            ) {
                 events += "session"
                 sessionError?.let { throw it }
             }

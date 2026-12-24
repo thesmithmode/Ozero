@@ -231,22 +231,26 @@ private class ManagedDesktopProxyEngine(
     private val workspace: Path,
     private val deleteTree: (Path) -> Unit,
 ) : DesktopLoopbackOnlyProxyEngine, AutoCloseable {
+    private var delegateClosed = false
+    private var closed = false
     override val id: String get() = delegate.id
 
-    override fun start(configJson: String): ProxyEngineSession = delegate.start(configJson)
+    @Synchronized
+    override fun start(configJson: String): ProxyEngineSession {
+        check(!delegateClosed && !closed) { "Desktop proxy runtime is closed" }
+        return delegate.start(configJson)
+    }
 
+    @Synchronized
     override fun close() {
-        var failure: Throwable? = null
-        try {
+        if (closed) return
+        if (!delegateClosed) {
+            // Keep exact executable/session files until the actual child owner
+            // confirms retirement. Retrying Stop must preserve those resources.
             (delegate as? AutoCloseable)?.close()
-        } catch (closeFailure: Throwable) {
-            failure = closeFailure
+            delegateClosed = true
         }
-        try {
-            deleteTree(workspace)
-        } catch (cleanupFailure: Throwable) {
-            if (failure == null) failure = cleanupFailure else failure?.addSuppressed(cleanupFailure)
-        }
-        failure?.let { throw it }
+        deleteTree(workspace)
+        closed = true
     }
 }

@@ -70,17 +70,17 @@ internal class MainHomeSessionContentTest : MainAppContentFixture() {
     @Test
     fun `an unconfigured engine remains selectable after failure and opens its parameters`() {
         content(configure = {
-            userPreferences = userPreferences.copy(manualEngineId = "SINGBOX", operaServerAddress = null)
+            userPreferences = userPreferences.copy(manualEngineId = "SINGBOX")
             connectionSnapshot = connectionSnapshot.copy(state = State.FAILED, errorMessage = "route busy")
             homeFailureCleanupComplete = true
             profileError = "route busy"
         }) { state ->
-            click(onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}OPERA"))
-            assertEquals("OPERA", state.userPreferences.manualEngineId)
+            click(onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}MASQUE"))
+            assertEquals("MASQUE", state.userPreferences.manualEngineId)
             assertNull(state.profileError)
             onNodeWithText("Отключено").assertExists()
             click("Параметры")
-            assertEquals(SettingsDestination.Opera, state.settingsDestination)
+            assertEquals(SettingsDestination.Masque, state.settingsDestination)
         }
     }
 
@@ -223,19 +223,19 @@ internal class MainHomeSessionContentTest : MainAppContentFixture() {
     @Test
     fun `an unconfigured engine is saved before opening its parameters while idle`() {
         content(configure = {
-            userPreferences = userPreferences.copy(manualEngineId = "SINGBOX", operaServerAddress = null)
+            userPreferences = userPreferences.copy(manualEngineId = "SINGBOX")
             preferencesStore.save(userPreferences)
         }) { state ->
-            click(onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}OPERA"))
-            assertEquals("OPERA", state.preferencesStore.load().manualEngineId)
+            click(onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}MASQUE"))
+            assertEquals("MASQUE", state.preferencesStore.load().manualEngineId)
             assertEquals(false, state.autoConnectPending)
             assertNull(state.homeSwitchSelection)
             onNodeWithText("Отключено").assertExists()
             click("Параметры")
-            assertEquals(SettingsDestination.Opera, state.settingsDestination)
+            assertEquals(SettingsDestination.Masque, state.settingsDestination)
             click(onNodeWithContentDescription("Назад"))
             assertEquals(DesktopTab.Home, state.selectedTab)
-            assertEquals("OPERA", state.userPreferences.manualEngineId)
+            assertEquals("MASQUE", state.userPreferences.manualEngineId)
         }
     }
 
@@ -244,25 +244,25 @@ internal class MainHomeSessionContentTest : MainAppContentFixture() {
     fun `selecting an unconfigured engine preserves the active session`(sessionState: State) {
         content(configure = {
             warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true)
-            userPreferences = userPreferences.copy(manualEngineId = "WARP", operaServerAddress = null)
+            userPreferences = userPreferences.copy(manualEngineId = "WARP")
             preferencesStore.save(userPreferences)
             proxyConnectionSnapshot = proxyConnectionSnapshot.copy(engineId = "warp", state = sessionState)
         }) { state ->
-            val opera = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}OPERA")
+            val masque = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}MASQUE")
             blockWrites(DesktopPaths.current.preferences()) {
-                click(opera)
+                click(masque)
                 assertEquals("WARP", state.userPreferences.manualEngineId)
                 assertEquals("Не удалось сохранить выбранный движок в настройках ПК.", state.profileSaveError)
             }
-            click(opera)
-            assertEquals("OPERA", state.userPreferences.manualEngineId)
-            assertEquals("OPERA", state.preferencesStore.load().manualEngineId)
+            click(masque)
+            assertEquals("MASQUE", state.userPreferences.manualEngineId)
+            assertEquals("MASQUE", state.preferencesStore.load().manualEngineId)
             assertEquals(sessionState, state.proxyConnectionSnapshot.state)
             assertNull(state.homeSwitchSelection)
             assertEquals(false, state.autoConnectPending)
             onNodeWithText("Переключить движок").assertDoesNotExist()
             click("Параметры")
-            assertEquals(SettingsDestination.Opera, state.settingsDestination)
+            assertEquals(SettingsDestination.Masque, state.settingsDestination)
             assertEquals(sessionState, state.proxyConnectionSnapshot.state)
         }
     }

@@ -931,6 +931,7 @@ internal class PolicyTunTargetProxy private constructor(
             engine: DesktopProxyEngine,
             routingEngineId: String,
             upstreamHosts: List<String>,
+            configJson: String,
         ) {
             require(supportsEngine(engine)) {
                 "Only a desktop SOCKS proxy engine can be used as policy TUN egress."
@@ -941,9 +942,25 @@ internal class PolicyTunTargetProxy private constructor(
             require((engine.id == "byedpi") == (routingEngineId == "byedpi")) {
                 "Standalone ByeDPI cannot masquerade as another policy target."
             }
-            require(upstreamHosts.isNotEmpty() || engine.id == "byedpi" && routingEngineId == "byedpi") {
+            val automaticOpera = engine.id == ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory.OPERA_ID &&
+                routingEngineId == "opera" &&
+                ru.ozero.desktop.engines.opera.OperaDesktopConfig.parse(configJson).serverAddress == null
+            val standaloneByeDpi = engine.id == "byedpi" && routingEngineId == "byedpi"
+            require(upstreamHosts.isNotEmpty() || standaloneByeDpi || automaticOpera) {
                 "A proxy target must declare upstream bypass endpoints."
             }
+        }
+
+        private fun resolvedOperaUpstreamHosts(session: ProxyEngineSession, declared: List<String>): List<String> {
+            val selected = session.operaSelectedUpstreamHost ?: return declared.also {
+                require(it.isNotEmpty()) { "Automatic Opera did not report its selected endpoint" }
+            }
+            require(
+                ru.ozero.desktop.engines.opera.OperaServerAddress
+                    .parse("selected.example,$selected:1").ipv4 == selected &&
+                    ru.ozero.desktop.vpn.core.DesktopInternetVerifier.isGlobalAddress(selected)
+            ) { "Invalid selected Opera upstream address" }
+            return listOf(selected)
         }
 
         private fun startWithOwnership(
@@ -955,7 +972,7 @@ internal class PolicyTunTargetProxy private constructor(
         ): PolicyTunTargetProxy {
             val owner = engine as? AutoCloseable
             try {
-                validateAdmission(engine, routingEngineId, upstreamHosts)
+                validateAdmission(engine, routingEngineId, upstreamHosts, configJson)
             } catch (failure: Throwable) {
                 if (ownsBeforeAdmission) failPolicyTargetStartup(failure, listOfNotNull(owner))
                 throw failure
@@ -966,10 +983,12 @@ internal class PolicyTunTargetProxy private constructor(
                 failPolicyTargetStartup(failure, listOfNotNull(owner))
             }
             val (routingTarget, protectedHosts) = try {
-                val selectedHosts = if (engine is ru.ozero.desktop.engines.gfvpn.StagedGfVpnV2Engine) {
-                    engine.engine.policyUpstreamHosts(upstreamHosts)
-                } else {
-                    upstreamHosts
+                val selectedHosts = when {
+                    engine is ru.ozero.desktop.engines.gfvpn.StagedGfVpnV2Engine ->
+                        engine.engine.policyUpstreamHosts(upstreamHosts)
+                    engine.id == ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory.OPERA_ID ->
+                        resolvedOperaUpstreamHosts(session, upstreamHosts)
+                    else -> upstreamHosts
                 }
                 ru.ozero.desktop.vpn.routing.DesktopRoutingProxyTarget.fromRunningSession(
                     session = session,

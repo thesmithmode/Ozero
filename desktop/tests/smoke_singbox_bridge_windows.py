@@ -16,7 +16,9 @@ import time
 
 PEER_IPV4 = "192.0.2.2"
 EGRESS_IPV4 = "192.0.2.1"
-TUN_IPV4 = "172.20.0.1"
+# TEST-NET, disjoint from the peer and CI runner private networking.
+TUN_IPV4 = "192.0.2.5"
+TUN_IPV4_PREFIX = "192.0.2.4/30"
 FAKE_IPV4_RANGE = "198.18.0.0/15"
 DNS_IPV4 = "192.0.2.53"
 DOMAIN = "bridge.test"
@@ -390,6 +392,7 @@ def assert_names_unused(tun_name, peer_name):
         ("route", "Get-NetRoute -DestinationPrefix", FAKE_IPV4_RANGE),
         ("route", "Get-NetRoute -DestinationPrefix", f"{DNS_IPV4}/32"),
         ("route", "Get-NetRoute -DestinationPrefix", "192.0.2.0/30"),
+        ("route", "Get-NetRoute -DestinationPrefix", TUN_IPV4_PREFIX),
         ("address", "Get-NetIPAddress -IPAddress", PEER_IPV4),
         ("address", "Get-NetIPAddress -IPAddress", EGRESS_IPV4),
         ("address", "Get-NetIPAddress -IPAddress", TUN_IPV4),

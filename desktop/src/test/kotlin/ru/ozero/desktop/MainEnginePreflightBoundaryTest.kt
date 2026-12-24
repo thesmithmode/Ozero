@@ -2,6 +2,8 @@ package ru.ozero.desktop
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import ru.ozero.desktop.engines.opera.OperaDesktopConfig
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.masque.MasqueProfile
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
@@ -10,6 +12,24 @@ import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.settings.DesktopMasqueSettings
 
 internal class MainEnginePreflightBoundaryTest : MainDesktopActionFixture() {
+    @Test
+    fun `automatic Opera is available without a manually pinned address or native startup`() {
+        with(desktop) {
+            userPreferences = userPreferences.copy(operaServerAddress = null)
+            assertNull(karingStartupSetupFailure("OPERA"))
+            assertTrue(desktopEngineAvailable("OPERA"))
+            assertNull(manualEngineSetupMessage("OPERA"))
+            val input = operaPolicyInput()
+            assertTrue(input.upstreamHosts.isEmpty())
+            assertNull(OperaDesktopConfig.parse(input.configJson).serverAddress)
+            assertTrue("opera" in configuredProxyEngineIds())
+            assertEquals(
+                listOf("opera"),
+                configuredProxyTargetFactories(setOf("opera"), emptySet(), false).map { it.engineId },
+            )
+        }
+    }
+
     @Test
     fun `configured Opera and MASQUE pass preflight without opening a connection`() {
         with(desktop) {

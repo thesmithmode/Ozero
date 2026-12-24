@@ -476,7 +476,6 @@ internal val DesktopAppState.desktopEngineReadiness get() = DesktopEngineReadine
         else -> "ByeDPI поддерживается на Linux и Windows x86_64. Для полного туннеля используйте Linux x86_64."
     },
     singboxConfigured = singboxConfiguredForStart,
-    operaConfigured = userPreferences.operaServerAddress != null,
     masqueConfigured = masqueSettings.profile != null,
     fptnConfigured = fptnToken != null && selectedFptnServer != null,
     urNetworkSupported = UrnetworkDesktopHostAdapter.isSupportedPlatform(),
@@ -512,7 +511,7 @@ internal fun DesktopAppState.configuredProxyEngineIds(
             byeDpiSingbox = singboxConfiguredForStart && byeDpiCapabilities.availableForFullTunnel,
             byeDpi = byeDpiCapabilities.availableForFullTunnel &&
                 System.getProperty("os.name").startsWith("Linux", ignoreCase = true),
-            opera = userPreferences.operaServerAddress != null,
+            opera = true,
             masque = masqueSettings.profile != null,
             gfVpn = gfVpnController.supported && gfVpnController.hasStartInput(gfVpnSettings, gfVpnNodes),
         ),

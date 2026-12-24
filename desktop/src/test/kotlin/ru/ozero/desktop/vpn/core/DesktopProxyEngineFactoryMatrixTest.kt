@@ -48,7 +48,7 @@ class DesktopProxyEngineFactoryMatrixTest {
     }
 
     @Test
-    fun `workspace cleanup alone can fail after a non-closeable delegate`() = withLinuxX64 {
+    fun `workspace cleanup alone can be retried after the delegate retires`() = withLinuxX64 {
         val rig = Rig(temp.resolve("opera"))
         val id = DesktopProxyEngineFactory.OPERA_ID
         rig.resources[expectedResource(id)] = byteArrayOf(1)
@@ -60,6 +60,23 @@ class DesktopProxyEngineFactoryMatrixTest {
         rig.deleteFailure = null
         managed.close()
         assertFalse(Files.exists(rig.workspace))
+    }
+
+    @Test
+    fun `failed delegate stop retains its staged workspace for an exact cleanup retry`() = withLinuxX64 {
+        val rig = Rig(temp.resolve("opera"))
+        rig.resources[expectedResource(DesktopProxyEngineFactory.OPERA_ID)] = byteArrayOf(1)
+        val managed = rig.factory().create(DesktopProxyEngineFactory.OPERA_ID) as AutoCloseable
+        val failure = IllegalStateException("owned child did not stop")
+        rig.delegate.closeFailure = failure
+        assertSame(failure, assertThrows(IllegalStateException::class.java) { managed.close() })
+        assertTrue(Files.isDirectory(rig.workspace))
+        assertTrue(rig.deletedWorkspaces.isEmpty())
+        rig.delegate.closeFailure = null
+        managed.close()
+        managed.close()
+        assertFalse(Files.exists(rig.workspace))
+        assertEquals(listOf(rig.workspace), rig.deletedWorkspaces)
     }
 
     @Test

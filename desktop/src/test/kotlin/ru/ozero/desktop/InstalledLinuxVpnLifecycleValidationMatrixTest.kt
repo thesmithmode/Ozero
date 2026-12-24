@@ -55,18 +55,47 @@ class InstalledLinuxVpnLifecycleValidationMatrixTest {
             listOf("/usr/bin/sudo", "-n", "/usr/bin/env", "PKEXEC_UID=1000", helper, "session"),
             InstalledLinuxVpnLifecycleSmoke.brokerCommand(expected, false, 1000),
         )
+        for (authorized in listOf(true, false)) {
+            assertEquals(
+                expected,
+                InstalledLinuxVpnLifecycleSmoke.brokerCommand(
+                    expected, authorized, 1000, requireRealPolkitAgent = true,
+                ),
+            )
+        }
         val alternate = listOf("/usr/bin/pkexec", helper, "session")
         for (command in listOf(emptyList(), expected + "extra", alternate, listOf("ozero-auth-agent"))) {
             for (authorized in listOf(true, false)) {
-                val failure = assertThrows(IllegalStateException::class.java) {
-                    InstalledLinuxVpnLifecycleSmoke.brokerCommand(command, authorized, 1000)
+                for (realPolkit in listOf(false, true)) {
+                    val failure = assertThrows(IllegalStateException::class.java) {
+                        InstalledLinuxVpnLifecycleSmoke.brokerCommand(command, authorized, 1000, realPolkit)
+                    }
+                    assertEquals(
+                        "Installed helper broker did not request the standard authentication agent",
+                        failure.message,
+                    )
                 }
-                assertEquals(
-                    "Installed helper broker did not request the standard authentication agent",
-                    failure.message,
-                )
             }
         }
+    }
+
+    @Test
+    fun `authentic loopback lane never performs the generic authorization probe or sudo fallback`() {
+        val dependencies = FakeRunDependencies()
+        val authentic = object : InstalledLinuxVpnLifecycleSmoke.RunDependencies by dependencies {
+            override val realPolkitRequired = true
+            override fun pkexecAuthorizationAvailable(): Boolean = error("Generic noninteractive probe is forbidden")
+        }
+        InstalledLinuxVpnLifecycleSmoke.run(authentic)
+        assertTrue(dependencies.opened)
+        assertFalse(dependencies.openedAuthorized)
+        assertEquals(2, dependencies.session.connectCount)
+        assertEquals(
+            "OZERO_INSTALLED_VPN_CODE AUTH_AGENT_REQUEST_REJECTED",
+            InstalledLinuxVpnLifecycleSmoke.typedFailureCodeMarker(
+                DesktopEngineStartOutcome.Failed(true, "synthetic refusal", errorCode = "AUTH_AGENT_REQUEST_REJECTED"),
+            ),
+        )
     }
 
     @Test

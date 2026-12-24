@@ -14,7 +14,6 @@ internal class MainEngineStarterValidationTest : MainOrchestrationFixture() {
     @ParameterizedTest
     @CsvSource(
         "FPTN, Импортируйте токен и выберите сервер FPTN перед подключением.",
-        "OPERA, Закрепите сервер Opera перед подключением.",
         "MASQUE, Зарегистрируйте MASQUE-профиль перед подключением.",
         "URNETWORK, Подтвердите условия URnetwork перед Auto-подключением.",
     )
