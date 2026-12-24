@@ -6,7 +6,7 @@ helper smoke separately verifies that policy TUN admission requires its exact pr
 """
 
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import ipaddress
 import json
 import os
@@ -541,6 +541,69 @@ def scope_metadata(unit):
     return dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
 
 
+def require_private_mount_namespace(path):
+    parent = os.getppid()
+    if parent <= 1 or Path(f"/proc/{parent}/ns/mnt").stat().st_ino == Path("/proc/self/ns/mnt").stat().st_ino:
+        raise RuntimeError("Refusing to mount in the parent mount namespace")
+    propagation = run(["findmnt", "-n", "-T", str(path), "-o", "PROPAGATION"]).stdout.strip()
+    if propagation not in {"private", "slave"}:
+        raise RuntimeError("The disposable mount namespace could propagate changes")
+
+
+def require_readonly_cgroup_mount(path):
+    if run(["stat", "-f", "-c", "%T", str(path)]).stdout.strip() != "cgroup2fs":
+        raise RuntimeError("Expected an actual cgroup2 hierarchy")
+    if "ro" not in run(["findmnt", "-n", "-T", str(path), "-o", "VFS-OPTIONS"]).stdout.strip().split(","):
+        raise RuntimeError("The disposable hierarchy mount is not read-only")
+
+
+@contextmanager
+def readonly_cgroup_bind(source, target):
+    require_private_mount_namespace(target)
+    source_identity = source.stat()
+    run(["mount", "--bind", str(source), str(target)])
+    try:
+        run(["mount", "-o", "remount,bind,ro,nosuid,nodev,noexec", str(target)])
+        mapped = target.stat()
+        if (mapped.st_dev, mapped.st_ino) != (source_identity.st_dev, source_identity.st_ino):
+            raise RuntimeError("The visible hierarchy is not the exact cgroup2 mount")
+        require_readonly_cgroup_mount(target)
+        yield
+    finally:
+        run(["umount", str(target)])
+
+
+def run_mount_stage(byedpi, singbox):
+    # BEFORE ip netns exec can replace sysfs, stage the real hierarchy in
+    # an independently unshared, non-propagating mount namespace. A bind
+    # from another namespace's /proc/PID/root would be rejected by Linux.
+    source = Path("/sys/fs/cgroup")
+    if os.geteuid() != 0 or not (source / "cgroup.controllers").is_file():
+        raise RuntimeError("The test needs root and a unified cgroup2 hierarchy")
+    with tempfile.TemporaryDirectory(prefix="ozero-attempt-cgroup-") as directory:
+        staging = Path(directory)
+        with readonly_cgroup_bind(source, staging):
+            # Keep all real traffic and cleanup markers in the CI job log.
+            subprocess.run(
+                ["ip", "netns", "exec", NAMESPACE, sys.executable, __file__, "--inside",
+                 "--scope-hierarchy", str(staging), "--byedpi", byedpi, "--singbox", singbox],
+                check=True,
+            )
+
+
+@contextmanager
+def visible_scope_hierarchy(staging):
+    # The staging bind is now IN this namespace, inherited across the
+    # nested ip-netns mount unshare. Only this read-only view is exposed.
+    source = Path(staging)
+    target = Path("/sys/fs/cgroup")
+    require_readonly_cgroup_mount(source)
+    if not (source / "cgroup.controllers").is_file() or target.is_symlink() or not target.is_dir():
+        raise RuntimeError("Invalid disposable cgroup mount boundary")
+    with readonly_cgroup_bind(source, target):
+        yield
+
+
 def run_owned_scope_gate(byedpi, log):
     # Reuse the already-isolated peer and route setup. systemd, not an
     # arbitrary write into its cgroup hierarchy, owns the transient scope.
@@ -646,7 +709,7 @@ def run_owned_scope_gate(byedpi, log):
                 cleanup.callback(retire_child)
 
 
-def run_attempt_packet_gate(byedpi):
+def run_attempt_packet_gate(byedpi, staging):
     configure_forward_peer()
     peer = None
     candidate = None
@@ -738,7 +801,8 @@ def run_attempt_packet_gate(byedpi):
         if [path.read_text(encoding="ascii") for path in src_marks] != original_src_marks:
             raise RuntimeError("Attempt gate modified source-mark reverse validation")
         print("OZERO_ATTEMPT_PACKET_GATE_MARKED_BOOTSTRAP_AND_ROUTED_FORWARDING_OK", flush=True)
-        run_owned_scope_gate(byedpi, log)
+        with visible_scope_hierarchy(staging):
+            run_owned_scope_gate(byedpi, log)
     except BaseException:
         log.seek(0)
         print(log.read().decode(errors="replace")[-4000:], file=sys.stderr)
@@ -763,13 +827,22 @@ def main():
     parser.add_argument("--byedpi", required=True)
     parser.add_argument("--singbox", required=True)
     parser.add_argument("--inside", action="store_true")
+    parser.add_argument("--mount-stage", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--scope-hierarchy", help=argparse.SUPPRESS)
     args = parser.parse_args()
     byedpi, singbox = (str(Path(path).resolve()) for path in (args.byedpi, args.singbox))
+    if args.mount_stage:
+        if args.inside or args.scope_hierarchy is not None:
+            raise RuntimeError("Invalid disposable mount-stage invocation")
+        run_mount_stage(byedpi, singbox)
+        return
     if args.inside:
         require_isolated_client()
+        if args.scope_hierarchy is None:
+            raise RuntimeError("Missing inherited cgroup hierarchy for the scoped proof")
         create_peer()
         run_policy(byedpi, singbox)
-        run_attempt_packet_gate(byedpi)
+        run_attempt_packet_gate(byedpi, args.scope_hierarchy)
         return
     namespaces = (NAMESPACE, PEER_NAMESPACE, FORWARD_NAMESPACE)
     if os.geteuid() != 0 or any(namespace_exists(name) for name in namespaces):
@@ -779,21 +852,35 @@ def main():
         for name in namespaces:
             run(["ip", "netns", "add", name])
             created.append(name)
-        command = ["ip", "netns", "exec", NAMESPACE, sys.executable, __file__, "--inside",
+        command = ["unshare", "--mount", "--propagation", "private", sys.executable, __file__, "--mount-stage",
                    "--byedpi", byedpi, "--singbox", singbox]
         process = subprocess.Popen(command, start_new_session=True)
+        pidfd = None
         try:
-            if process.wait(timeout=180) != 0:
-                raise subprocess.CalledProcessError(process.returncode, command)
+            pidfd = os.pidfd_open(process.pid)
+            # Observe the exact session leader WITHOUT reaping it, so a
+            # failure cannot leave children behind or race reuse of its PID.
+            if not select.select([pidfd], [], [], 180)[0]:
+                raise subprocess.TimeoutExpired(command, 180)
+            result = os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+            if result.si_code != os.CLD_EXITED or result.si_status != 0:
+                raise RuntimeError(f"Disposable policy smoke failed: {result.si_code}/{result.si_status}")
+            process.wait()
         except BaseException:
-            if process.poll() is None:
+            try:
                 os.killpg(process.pid, signal.SIGTERM)
-                try:
-                    process.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    os.killpg(process.pid, signal.SIGKILL)
-                    process.wait(timeout=3)
+            except ProcessLookupError:
+                pass
+            time.sleep(.5)
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait(timeout=3)
             raise
+        finally:
+            if pidfd is not None:
+                os.close(pidfd)
     finally:
         for name in reversed(created):
             run(["ip", "netns", "del", name])

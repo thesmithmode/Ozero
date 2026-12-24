@@ -118,19 +118,20 @@ object ByeDpiDesktopArguments {
      */
     fun parse(command: String): List<String>? {
         val tokens = tokenize(command) ?: return null
-        return parseTokens(tokens, isLinux())
+        val linux = System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT).contains("linux")
+        return parseTokens(tokens, linux)
     }
+
+    // A saved library may be moved between Linux and Windows. This only
+    // validates dormant data; every executable use still goes through parse().
+    internal fun parseSavedCommand(command: String): List<String>? =
+        tokenize(command)?.let { parseTokens(it, linux = true) }
 
     private fun tokenize(command: String): List<String>? {
         if (command.length > MAX_COMMAND_LENGTH || command.any(Char::isISOControl)) return null
         val tokens = command.trim().split(Regex("\\s+")).filter(String::isNotBlank)
         return tokens.takeIf { it.isNotEmpty() && it.size <= MAX_TOKEN_COUNT }
     }
-
-    private fun isLinux(): Boolean = System.getProperty("os.name")
-        .orEmpty()
-        .lowercase(Locale.ROOT)
-        .contains("linux")
 
     private fun parseTokens(tokens: List<String>, linux: Boolean): List<String>? {
         val parsed = ArrayList<String>(tokens.size)

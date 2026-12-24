@@ -283,23 +283,29 @@ class SingboxDesktopConnection internal constructor(
         next
     }
 
-    fun snapshot(): Snapshot {
+    fun snapshot(): Snapshot = synchronized(lock) {
+        val currentOperation = operation
         val controllerState = controller.currentState
         val cleanupPending = controllerState == DesktopVpnController.State.STOPPED &&
-            operation != Operation.CONNECT &&
+            currentOperation == null &&
             (engine != null || runtime != null)
-        val currentState = if (cleanupPending) DesktopVpnController.State.FAILED else controllerState
+        val currentState = when {
+            cleanupPending -> DesktopVpnController.State.FAILED
+            controllerState == DesktopVpnController.State.STOPPED && currentOperation == Operation.DISCONNECT ->
+                DesktopVpnController.State.STOPPING
+            else -> controllerState
+        }
         val fallbackError = if (currentState == DesktopVpnController.State.FAILED) {
             "Туннель завершился с ошибкой или очистка не завершена. Нажмите «Отключить», чтобы повторить."
         } else {
             null
         }
-        return Snapshot(
+        Snapshot(
             state = currentState,
-            operationPending = operation != null,
-            disconnecting = operation == Operation.DISCONNECT,
+            operationPending = currentOperation != null,
+            disconnecting = currentOperation == Operation.DISCONNECT,
             errorMessage = errorMessage ?: fallbackError,
-            diagnosticFailure = diagnosticFailure,
+            diagnosticFailure = diagnosticFailure ?: controller.currentFailure,
         )
     }
 
@@ -458,6 +464,7 @@ class SingboxDesktopConnection internal constructor(
             if (closed || operation != null || !hasPendingCleanup()) return
             operation = Operation.DISCONNECT
             errorMessage = null
+            diagnosticFailure = null
             publishSnapshot()
             executor.execute {
                 try {
@@ -494,6 +501,8 @@ class SingboxDesktopConnection internal constructor(
             executor.submit<Boolean> {
                 synchronized(lock) {
                     operation = Operation.DISCONNECT
+                    errorMessage = null
+                    diagnosticFailure = null
                     publishSnapshot()
                 }
                 try {
@@ -614,6 +623,7 @@ class SingboxDesktopConnection internal constructor(
         private val controller: DesktopVpnController,
     ) : DesktopProxyRuntimeController {
         override val currentState: DesktopVpnController.State get() = controller.state
+        override val currentFailure: Throwable? get() = controller.failure
 
         override fun markVerified(): Boolean = controller.markVerified()
 

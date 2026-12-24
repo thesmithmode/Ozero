@@ -1,9 +1,12 @@
 package ru.ozero.desktop.engines.singbox
 
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
@@ -31,6 +34,7 @@ class SingboxDesktopConnectionCleanupRetryTest {
             )
 
             assertFalse(connection.stopAndClose())
+            assertSame(controller.stopFailure, connection.snapshot().diagnosticFailure)
             assertEquals(0, sessionCloseAttempts.get())
             assertEquals(0, engineCloseAttempts.get())
             assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, connection.snapshot().state)
@@ -39,6 +43,7 @@ class SingboxDesktopConnectionCleanupRetryTest {
             assertEquals(1, sessionCloseAttempts.get())
             assertEquals(1, engineCloseAttempts.get())
             assertEquals(DesktopVpnController.State.STOPPED, connection.snapshot().state)
+            assertNull(connection.snapshot().diagnosticFailure)
         } finally {
             connection.stopAndClose()
         }
@@ -72,6 +77,38 @@ class SingboxDesktopConnectionCleanupRetryTest {
         }
     }
 
+    @Test
+    fun `successful disconnect remains STOPPING while the exact engine is still being retired`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val engine = FakeEngine(AtomicInteger(), AtomicInteger(), beforeClose = {
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+        })
+        val controller = FakeController()
+        val connection = connection(controller, engine)
+        try {
+            assertEquals(
+                DesktopEngineStartOutcome.Started,
+                connection.connectWithOutcome(profile()).get(5, TimeUnit.SECONDS),
+            )
+            connection.disconnect()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val pending = connection.snapshot()
+            assertEquals(DesktopVpnController.State.STOPPED, controller.currentState)
+            assertEquals(DesktopVpnController.State.STOPPING, pending.state)
+            assertTrue(pending.operationPending && pending.disconnecting)
+            release.countDown()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (connection.snapshot().operationPending && System.nanoTime() < deadline) Thread.yield()
+            assertFalse(connection.snapshot().operationPending)
+            assertEquals(DesktopVpnController.State.STOPPED, connection.snapshot().state)
+        } finally {
+            release.countDown()
+            connection.stopAndClose()
+        }
+    }
+
     private fun connection(controller: FakeController, engine: FakeEngine) =
         SingboxDesktopConnection(controller) { engine }
 
@@ -88,6 +125,7 @@ class SingboxDesktopConnectionCleanupRetryTest {
         private val sessionCloseAttempts: AtomicInteger,
         private val engineCloseAttempts: AtomicInteger,
         private val closeFailures: Int = 0,
+        private val beforeClose: () -> Unit = {},
     ) : DesktopProxyEngine, AutoCloseable {
         override val id = "singbox"
 
@@ -96,6 +134,7 @@ class SingboxDesktopConnectionCleanupRetryTest {
         }
 
         override fun close() {
+            beforeClose()
             if (engineCloseAttempts.incrementAndGet() <= closeFailures) {
                 error("bundled engine cleanup failed")
             }
@@ -108,6 +147,9 @@ class SingboxDesktopConnectionCleanupRetryTest {
         override var currentState = DesktopVpnController.State.STOPPED
             private set
 
+        val stopFailure = java.io.IOException("controlled stop failure")
+        override var currentFailure: Throwable? = null
+            private set
         private var session: ProxyEngineSession? = null
         private val stopFailuresRemaining = AtomicInteger(stopFailures)
 
@@ -131,8 +173,10 @@ class SingboxDesktopConnectionCleanupRetryTest {
 
         override fun stop(): DesktopVpnController.State {
             if (stopFailuresRemaining.getAndUpdate { it.coerceAtLeast(0) - 1 } > 0) {
+                currentFailure = stopFailure
                 return currentState
             }
+            currentFailure = null
             session?.close()
             session = null
             return DesktopVpnController.State.STOPPED.also { currentState = it }

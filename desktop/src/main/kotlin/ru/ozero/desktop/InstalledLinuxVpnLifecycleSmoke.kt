@@ -15,6 +15,7 @@ import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.linux.currentLinuxUid
+import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
 
 private const val TEST_DESTINATION = "203.0.113.7"
 private const val TEST_DESTINATION_IPV6 = "2001:db8::7"
@@ -322,23 +323,8 @@ internal object InstalledLinuxVpnLifecycleSmoke {
         )
     }
 
-    internal fun typedFailureCodeMarker(outcome: DesktopEngineStartOutcome): String? {
-        val errorCode = (outcome as? DesktopEngineStartOutcome.Failed)?.errorCode
-        return errorCode
-            ?.takeIf {
-                it in setOf(
-                    "ROUTING_POLICY_UNVERIFIED", "SESSION_ACTIVE", "STALE_SESSION", "INSTALLATION_INVALID",
-                    "ENGINE_START_FAILED", "VPN_HANDOVER_FAILED", "ROUTE_SETUP_FAILED", "TUN_UNAVAILABLE",
-                    "ROUTES_UNAVAILABLE", "STATE_UNAVAILABLE", "DNS_SETUP_FAILED", "START_CANCELLED",
-                    "ROUTE_CONFLICT", "RESOLVER_ACCESS_DENIED", "RESOLVER_UNAVAILABLE", "TOOL_UNSUPPORTED",
-                    "WORKER_START_FAILED", "DNS_REVERSE_MAPPING_INVALID", "SYSTEM_DIRECTORY_UNAVAILABLE",
-                    "SYSTEM_COMPONENT_UNTRUSTED", "SYSTEM_COMPONENT_UNAVAILABLE", "ROUTE_TABLE_IN_USE",
-                    "PORT_IN_USE", "DEPENDENCY_MISSING", "DNS_REDIRECT_FAILED", "HELPER_FAILED",
-                    "WARP_HANDSHAKE_TIMEOUT",
-                )
-            }
-            ?.let { "OZERO_INSTALLED_VPN_CODE $it" }
-    }
+    internal fun typedFailureCodeMarker(outcome: DesktopEngineStartOutcome): String? =
+        failureCodeMarker((outcome as? DesktopEngineStartOutcome.Failed)?.errorCode)
 
     private fun createInstalledBrokerClient(
         helperProcess: AtomicReference<Process?>,
@@ -463,8 +449,13 @@ internal object InstalledLinuxVpnLifecycleSmoke {
             ) {
                 return
             }
-            check(!isTerminalDisconnectFailure(snapshot)) {
-                "Installed VPN disconnect failed: ${snapshot.errorMessage}"
+            if (isTerminalDisconnectFailure(snapshot)) {
+                reportStage("disconnect-failed")
+                val failure = snapshot.diagnosticFailure
+                failureCodeMarker(linuxHelperFailureDetails(failure)?.errorCode)?.let(::println)
+                println("OZERO_INSTALLED_VPN_STOP_KIND ${disconnectFailureKind(failure)}")
+                System.out.flush()
+                throw IllegalStateException("Installed VPN disconnect failed: ${snapshot.errorMessage}", failure)
             }
             sleep(25)
         }
@@ -472,6 +463,31 @@ internal object InstalledLinuxVpnLifecycleSmoke {
     }
 
     internal data class CommandResult(val exitCode: Int, val stdout: String)
+}
+
+private fun failureCodeMarker(errorCode: String?): String? {
+    return errorCode
+        ?.takeIf {
+            it in setOf(
+                "ROUTING_POLICY_UNVERIFIED", "SESSION_ACTIVE", "STALE_SESSION", "INSTALLATION_INVALID",
+                "ENGINE_START_FAILED", "VPN_HANDOVER_FAILED", "ROUTE_SETUP_FAILED", "TUN_UNAVAILABLE",
+                "ROUTES_UNAVAILABLE", "STATE_UNAVAILABLE", "DNS_SETUP_FAILED", "START_CANCELLED",
+                "ROUTE_CONFLICT", "RESOLVER_ACCESS_DENIED", "RESOLVER_UNAVAILABLE", "TOOL_UNSUPPORTED",
+                "WORKER_START_FAILED", "DNS_REVERSE_MAPPING_INVALID", "SYSTEM_DIRECTORY_UNAVAILABLE",
+                "SYSTEM_COMPONENT_UNTRUSTED", "SYSTEM_COMPONENT_UNAVAILABLE", "ROUTE_TABLE_IN_USE",
+                "PORT_IN_USE", "DEPENDENCY_MISSING", "DNS_REDIRECT_FAILED", "HELPER_FAILED",
+                "WARP_HANDSHAKE_TIMEOUT",
+            )
+        }
+        ?.let { "OZERO_INSTALLED_VPN_CODE $it" }
+}
+
+private fun disconnectFailureKind(failure: Throwable?): String = when (failure) {
+    null -> "unavailable"
+    is java.io.IOException -> "io"
+    is IllegalStateException -> "state"
+    is InterruptedException -> "interrupted"
+    else -> "other"
 }
 
 private fun requireLoopbackOnlyNetworkNamespace(dependencies: InstalledLinuxVpnLifecycleSmoke.RunDependencies) {

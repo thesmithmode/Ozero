@@ -318,6 +318,14 @@ private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
             onStop = ::stopByeDpiStrategyProbe,
             onApply = ::applyByeDpiStrategyResult,
             onShowPrevious = ::showPreviousByeDpiStrategyHistory,
+            saved = DesktopSavedByeDpiPanel(
+                entries = byeDpiSettings.savedStrategies,
+                activeArgs = byeDpiSettings.args,
+                edit = ::editByeDpiSavedStrategy,
+                pin = ::pinByeDpiSavedStrategy,
+                delete = ::deleteByeDpiSavedStrategy,
+                apply = ::applyByeDpiSavedStrategy,
+            ),
         )
         return
     }

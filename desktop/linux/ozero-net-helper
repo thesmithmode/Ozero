@@ -8108,12 +8108,12 @@ def stop_lease(lease_id, uid, started_process=None, started_mode=None, start_tic
     state["phase"] = "stopping"
     write_state(state)
     terminate_owned_process(state)
-    route_cleanup_failed = False
+    route_cleanup_failure = None
     try:
         dependent_ids = lease_files()
-    except HelperError:
+    except HelperError as failure:
         dependent_ids = []
-        route_cleanup_failed = True
+        route_cleanup_failure = failure
     for dependent_id in dependent_ids:
         if dependent_id == lease_id:
             continue
@@ -8127,12 +8127,15 @@ def stop_lease(lease_id, uid, started_process=None, started_mode=None, start_tic
                 and dependent["plan"]["interfaceName"] == state["interfaceName"]
             ):
                 rollback_routes(dependent)
-        except HelperError:
-            route_cleanup_failed = True
+        except HelperError as failure:
+            if route_cleanup_failure is None:
+                route_cleanup_failure = failure
+    if route_cleanup_failure is not None:
+        # Keep the exact stopped parent journal and config so another Stop can
+        # finish dependent route/DNS cleanup. Removing it here loses ownership.
+        raise HelperError("HEV stopped, but a dependent route lease could not be fully removed") from route_cleanup_failure
     remove_hev_config(lease_id, uid)
     remove_state(lease_id)
-    if route_cleanup_failed:
-        raise HelperError("HEV stopped, but a dependent route lease could not be fully removed")
 
 
 def signal_stop_requested(_signal, _frame):
@@ -10238,7 +10241,7 @@ class SessionBroker:
             if not self._closing:
                 try:
                     for stop_request_id in request_ids:
-                        self._respond_failure(stop_request_id)
+                        self._respond_failure(stop_request_id, failure=failure)
                 except Exception as output_failure:
                     self._emit_diagnostic("stop", output_failure, request_id)
                     self._cleanup_failed = True

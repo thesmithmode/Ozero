@@ -11,6 +11,8 @@ import ru.ozero.desktop.engines.byedpi.ByeDpiStrategyScanUnavailable
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyHistory
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyCatalog
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyResult
+import ru.ozero.desktop.settings.DesktopByeDpiSettings
+import ru.ozero.desktop.settings.DesktopSavedByeDpiStrategies
 
 private const val BYEDPI_PROBE_BUSY_MESSAGE =
     "Идёт подбор стратегий ByeDPI. Остановите его перед подключением VPN."
@@ -168,12 +170,45 @@ internal fun DesktopAppState.applyByeDpiStrategyResult(result: DesktopByeDpiStra
     if (desktopProbeBlocksConnection || settingsChangeBlocked) return
     if (result !in byeDpiStrategyState.results || result.successfulSites == 0) return
     val arguments = result.candidate.arguments ?: return
-    val updated = byeDpiSettings.copy(args = arguments)
-    runCatching { byeDpiSettingsStore.save(updated) }
-        .onSuccess {
-            byeDpiSettings = updated
-            byeDpiSettingsError = null
-            byeDpiStrategyState = byeDpiStrategyState.copy(error = null)
-        }
-        .onFailure { byeDpiStrategyState = byeDpiStrategyState.copy(error = "Не удалось сохранить стратегию ByeDPI.") }
+    if (!saveStrategySettings { it.copy(args = arguments) }) {
+        byeDpiStrategyState = byeDpiStrategyState.copy(error = "Не удалось сохранить стратегию ByeDPI.")
+    }
+}
+
+internal fun DesktopAppState.editByeDpiSavedStrategy(id: String?, name: String, arguments: String): Boolean =
+    saveStrategySettings {
+        it.copy(savedStrategies = DesktopSavedByeDpiStrategies.edit(it.savedStrategies, id, name, arguments))
+    }
+
+internal fun DesktopAppState.pinByeDpiSavedStrategy(id: String, pinned: Boolean): Boolean =
+    saveStrategySettings { settings ->
+        settings.copy(
+            savedStrategies = settings.savedStrategies.map {
+                if (it.id == id) it.copy(pinned = pinned) else it
+            }
+        )
+    }
+
+internal fun DesktopAppState.deleteByeDpiSavedStrategy(id: String): Boolean =
+    saveStrategySettings { settings ->
+        settings.copy(savedStrategies = settings.savedStrategies.filterNot { it.id == id })
+    }
+
+internal fun DesktopAppState.applyByeDpiSavedStrategy(id: String): Boolean =
+    saveStrategySettings { settings ->
+        settings.copy(args = settings.savedStrategies.single { it.id == id }.args)
+    }
+
+private fun DesktopAppState.saveStrategySettings(update: (DesktopByeDpiSettings) -> DesktopByeDpiSettings): Boolean {
+    if (desktopProbeBlocksConnection || settingsChangeBlocked || cachedSingboxSelectionBlocked(includeLive = true)) {
+        return false
+    }
+    val current = byeDpiSettings
+    return runCatching {
+        val updated = update(current)
+        if (updated != current) byeDpiSettingsStore.save(updated)
+        byeDpiSettings = updated
+        byeDpiSettingsError = null
+        byeDpiStrategyState = byeDpiStrategyState.copy(error = null)
+    }.isSuccess
 }

@@ -199,4 +199,36 @@ internal class MainByeDpiStrategyActionsTest : MainDesktopActionFixture() {
             }
         }
     }
+
+    @Test
+    fun `saved strategy actions are explicit, preserve active configuration and refuse a pending probe`() {
+        val initial = DesktopByeDpiSettings(
+            args = "-s1", hostsMode = DesktopByeDpiHostsMode.WHITELIST, hosts = listOf("allowed.example"),
+        )
+        with(desktop) {
+            SwingUtilities.invokeAndWait {
+                byeDpiSettingsStore.save(initial)
+                byeDpiSettings = initial
+                assertTrue(editByeDpiSavedStrategy(null, "Candidate", "-s2"))
+                val saved = byeDpiSettingsStore.load().savedStrategies.single()
+                assertEquals(initial.args, byeDpiSettings.args)
+                assertTrue(pinByeDpiSavedStrategy(saved.id, true))
+                assertTrue(editByeDpiSavedStrategy(saved.id, "Renamed", "-s3"))
+                assertEquals(initial.args, byeDpiSettingsStore.load().args)
+                byeDpiStrategyState = DesktopByeDpiStrategyState(running = true)
+                assertFalse(applyByeDpiSavedStrategy(saved.id))
+                assertFalse(deleteByeDpiSavedStrategy(saved.id))
+                assertFalse(editByeDpiSavedStrategy(null, "Blocked", "-s4"))
+                byeDpiStrategyState = DesktopByeDpiStrategyState()
+                assertTrue(applyByeDpiSavedStrategy(saved.id))
+                val applied = byeDpiSettingsStore.load()
+                assertEquals("-s3", applied.args)
+                assertEquals(initial.hosts, applied.hosts)
+                assertEquals(initial.hostsMode, applied.hostsMode)
+                assertTrue(applied.savedStrategies.single().pinned)
+                assertTrue(deleteByeDpiSavedStrategy(saved.id))
+                assertEquals(applied.copy(savedStrategies = emptyList()), byeDpiSettingsStore.load())
+            }
+        }
+    }
 }

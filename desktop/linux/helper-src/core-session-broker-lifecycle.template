@@ -191,7 +191,7 @@
             if not self._closing:
                 try:
                     for stop_request_id in request_ids:
-                        self._respond_failure(stop_request_id)
+                        self._respond_failure(stop_request_id, failure=failure)
                 except Exception as output_failure:
                     self._emit_diagnostic("stop", output_failure, request_id)
                     self._cleanup_failed = True

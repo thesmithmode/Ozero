@@ -27,7 +27,7 @@ LIFECYCLE_STAGES = frozenset((
     "ipv6-tunnel-route-verified", "ipv4-marker-request-started", "ipv4-marker-socket-connected",
     "ipv4-marker-response-verified", "ipv6-marker-request-started", "ipv6-marker-socket-connected",
     "ipv6-marker-response-verified", "marker-traffic-through-tunnel-verified", "dns-request-started",
-    "dns-tcp-through-tunnel-verified", "disconnect-completed", "network-restoration-verified",
+    "dns-tcp-through-tunnel-verified", "disconnect-completed", "disconnect-failed", "network-restoration-verified",
     "reconnect-and-cleanup-verified", "helper-process-exit-verified", "cleanup-verified",
     "network-mismatch-links", "network-mismatch-ipv4-routes", "network-mismatch-ipv6-routes",
     "network-mismatch-ipv4-rules", "network-mismatch-ipv6-rules",
@@ -99,6 +99,12 @@ def lifecycle_failure_diagnostics(status, output):
     summary = "exit={} marker={} stage={} code={}".format(
         "zero" if status == 0 else "nonzero", marker, stages[-1] if stages else "unavailable", code,
     )
+    if stages and stages[-1] == "disconnect-failed":
+        kinds = {"unavailable", "io", "state", "interrupted", "other"}
+        prefix = "OZERO_INSTALLED_VPN_STOP_KIND "
+        reported_kinds = [line[len(prefix):] for line in output.splitlines()
+                          if line.startswith(prefix) and line[len(prefix):] in kinds]
+        summary += " stop-kind=" + (reported_kinds[-1] if reported_kinds else "unavailable")
     if code == "RESOLVER_UNAVAILABLE":
         summary += " resolver=" + resolver_diagnostic_label(output)
         operation = resolver_failed_operation(output)

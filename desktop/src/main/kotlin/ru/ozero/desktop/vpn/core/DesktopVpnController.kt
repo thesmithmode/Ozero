@@ -12,6 +12,7 @@ import ru.ozero.desktop.vpn.routing.RoutePlan
 
 internal interface DesktopProxyRuntimeController {
     val currentState: DesktopVpnController.State
+    val currentFailure: Throwable? get() = null
 
     fun markVerified(): Boolean
 

@@ -103,6 +103,7 @@ internal object DesktopBackupArchive {
         validatePassword(password)
         val selected = data.selectedData()
         val version = when {
+            selected.byeDpiSettings.savedStrategies.isNotEmpty() -> SAVED_BYEDPI_VERSION
             selected.preferences.singboxAutoSelect -> AUTOMATIC_SELECTION_VERSION
             BackupCategory.GFVPN in selected.categories -> GFVPN_VERSION
             selected.routingConfig != null -> ROUTING_VERSION
@@ -257,7 +258,6 @@ internal object DesktopBackupArchive {
         data.singboxProfileJson?.let { SingboxDesktopProfile.parse(it) }
         data.localSingboxProfileJson?.let { SingboxDesktopProfile.parse(it) }
         data.fptnToken?.let(::validateFptnToken)
-        data.byeDpiSettings.runtimeConfig()
         val profiles = JSONArray()
         data.warpProfiles.forEach { slot ->
             profiles.put(
@@ -274,10 +274,7 @@ internal object DesktopBackupArchive {
         // Older readers require this field. Never export obsolete credentials.
         val masterDns = JSONObject().put("configToml", "").put("resolvers", JSONArray())
         val subscriptions = encodeSubscriptionGroups(data.subscriptionGroups)
-        val byeDpiSettings = JSONObject()
-            .put("args", data.byeDpiSettings.args)
-            .put("hostsMode", data.byeDpiSettings.hostsMode.name)
-            .put("hosts", JSONArray(DesktopByeDpiSettings.validateHosts(data.byeDpiSettings.hosts)))
+        val byeDpiSettings = data.byeDpiSettings.persistedJson().apply { remove("version") }
         return JSONObject()
             .put("version", version)
             .apply {
@@ -337,7 +334,7 @@ internal object DesktopBackupArchive {
             ROUTING_VERSION ->
                 BYEDPI_ROOT_FIELDS - "appMode" +
                     setOf("categories", "localSingboxProfile", "masqueTransport", "routingPolicy")
-            GFVPN_VERSION, AUTOMATIC_SELECTION_VERSION ->
+            GFVPN_VERSION, AUTOMATIC_SELECTION_VERSION, SAVED_BYEDPI_VERSION ->
                 BYEDPI_ROOT_FIELDS - "appMode" +
                     setOf("categories", "localSingboxProfile", "masqueTransport", "routingPolicy", "gfVpn")
             STANDALONE_TRANSPORT_VERSION ->
@@ -543,7 +540,8 @@ internal object DesktopBackupArchive {
         } else {
             decodeByeDpiSettings(
                 root.optJSONObject("byeDpiSettings")
-                    ?: throw IOException("Backup ByeDPI settings are invalid")
+                    ?: throw IOException("Backup ByeDPI settings are invalid"),
+                version >= SAVED_BYEDPI_VERSION,
             )
         }
         val categories = if (version == PARTIAL_VERSION || version >= LOCAL_PROFILE_PARTIAL_VERSION) {
@@ -568,6 +566,9 @@ internal object DesktopBackupArchive {
                 if (root.has("masqueProfile")) add(BackupCategory.MASQUE)
                 if (root.has("byeDpiSettings")) add(BackupCategory.BYEDPI)
             }
+        }
+        if (version >= SAVED_BYEDPI_VERSION && BackupCategory.BYEDPI !in categories) {
+            throw IOException("Missing ByeDPI category for saved strategies")
         }
         if (preferences.singboxAutoSelect && BackupCategory.CORE !in categories) {
             throw IOException("Sing-box auto-select must belong to core settings")
@@ -667,12 +668,11 @@ internal object DesktopBackupArchive {
         }
     }
 
-    private fun decodeByeDpiSettings(value: JSONObject): DesktopByeDpiSettings {
-        if (value.keys().asSequence().toSet() != BYEDPI_SETTINGS_FIELDS ||
-            value.opt("args") !is String ||
-            value.opt("hostsMode") !is String ||
-            value.opt("hosts") !is JSONArray
-        ) {
+    private fun decodeByeDpiSettings(value: JSONObject, savedLibrary: Boolean): DesktopByeDpiSettings {
+        val fields = if (savedLibrary) BYEDPI_SETTINGS_FIELDS + "savedStrategies" else BYEDPI_SETTINGS_FIELDS
+        val validTypes =
+            value.opt("args") is String && value.opt("hostsMode") is String && value.opt("hosts") is JSONArray
+        if (value.keys().asSequence().toSet() != fields || !validTypes) {
             throw IOException("Backup ByeDPI settings are invalid")
         }
         val hostsJson = value.getJSONArray("hosts")
@@ -684,8 +684,15 @@ internal object DesktopBackupArchive {
                 args = value.getString("args"),
                 hostsMode = DesktopByeDpiHostsMode.valueOf(value.getString("hostsMode")),
                 hosts = hosts,
-            ).also { it.runtimeConfig() }
-        } catch (_: IllegalArgumentException) {
+                savedStrategies = if (savedLibrary) {
+                    DesktopSavedByeDpiStrategies.decode(value.getJSONArray("savedStrategies")).also {
+                        require(it.isNotEmpty())
+                    }
+                } else {
+                    emptyList()
+                },
+            ).also { it.persistedJson() }
+        } catch (_: Exception) {
             throw IOException("Backup ByeDPI settings are invalid")
         }
     }
@@ -870,6 +877,7 @@ internal object DesktopBackupArchive {
     private const val ROUTING_VERSION = 12
     private const val GFVPN_VERSION = 13
     private const val AUTOMATIC_SELECTION_VERSION = 14
+    private const val SAVED_BYEDPI_VERSION = 15
     private val SUPPORTED_FORMAT_VERSIONS =
         setOf(
             LEGACY_FORMAT_VERSION,
@@ -886,6 +894,7 @@ internal object DesktopBackupArchive {
             ROUTING_VERSION,
             GFVPN_VERSION,
             AUTOMATIC_SELECTION_VERSION,
+            SAVED_BYEDPI_VERSION,
         )
     private const val SALT_BYTES = 16
     private const val NONCE_BYTES = 12

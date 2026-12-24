@@ -1,6 +1,7 @@
 package ru.ozero.desktop.vpn.core
 
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -117,6 +118,40 @@ class DesktopProxyConnectionDisconnectRetryTest {
         }
     }
 
+    @Test
+    fun `ordinary engine retirement stays pending until the exact owner is released`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val controller = RetryController()
+        val engine = RetryEngine().apply {
+            beforeClose = {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+            }
+        }
+        val connection = newConnection(controller)
+        try {
+            assertEquals(
+                DesktopProxyConnection.StartOutcome.Started,
+                connection.connectWithOutcome(engine, "{}", listOf(UPSTREAM_HOST)).get(5, TimeUnit.SECONDS),
+            )
+            connection.disconnect()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val pending = connection.snapshot()
+            assertEquals(DesktopVpnController.State.STOPPED, controller.currentState)
+            assertEquals(DesktopVpnController.State.STOPPING, pending.state)
+            assertTrue(pending.operationPending && pending.disconnecting)
+            assertEquals(engine.id, pending.engineId)
+            release.countDown()
+            awaitDisconnectCompletion(connection)
+            assertEquals(DesktopVpnController.State.STOPPED, connection.snapshot().state)
+            assertEquals(null, connection.snapshot().engineId)
+        } finally {
+            release.countDown()
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
     private fun newConnection(controller: RetryController) = DesktopProxyConnection(
         controller = controller,
         tunnelConfig = HevSocksTunnelConfig(),
@@ -191,6 +226,7 @@ class DesktopProxyConnectionDisconnectRetryTest {
         override val id = "retry-engine"
         val closeCalls = AtomicInteger()
         var closeFailures = 0
+        var beforeClose: () -> Unit = {}
 
         @Volatile
         var closed = false
@@ -198,6 +234,7 @@ class DesktopProxyConnectionDisconnectRetryTest {
         override fun start(configJson: String): ProxyEngineSession = error("Unexpected proxy startup")
 
         override fun close() {
+            beforeClose()
             closeCalls.incrementAndGet()
             if (closeFailures > 0) {
                 closeFailures -= 1

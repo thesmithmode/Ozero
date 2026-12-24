@@ -1473,6 +1473,38 @@ class HelperSessionBrokerTest(unittest.TestCase):
         self.assertEqual({}, failure["error_params"])
         self.assertTrue(error_output.getvalue().startswith('{"event":"diagnostic"'))
 
+    def test_stop_failure_reports_typed_cause_and_keeps_exact_lease_retryable(self):
+        output = ResponseOutput()
+        error_output = io.StringIO()
+        attempts = []
+
+        def cleanup():
+            attempts.append(True)
+            if len(attempts) == 1:
+                try:
+                    raise helper.ResolverInspectionError("controlled private resolver detail")
+                except helper.ResolverInspectionError as cause:
+                    raise helper.HelperError("dependent cleanup failed") from cause
+
+        lease = helper.SessionBrokerLease({}, cleanup)
+        broker = helper.SessionBroker(
+            1000, 1000, 0, output, error_output=error_output, persistent_recovery=False,
+        )
+        broker._leases[LEASE_A] = lease
+        broker._handle_stop(REQUEST_A, LEASE_A)
+        self.assertTrue(output.wait_for(REQUEST_A))
+        failure = next(value for value in read_frames(output) if value.get("requestId") == REQUEST_A)
+        self.assertFalse(failure["ok"])
+        self.assertEqual("RESOLVER_UNAVAILABLE", failure["error_code"])
+        self.assertNotIn("private resolver detail", failure["error"])
+        self.assertIs(lease, broker._leases[LEASE_A])
+        broker._handle_stop(REQUEST_B, LEASE_A)
+        self.assertTrue(output.wait_for(REQUEST_B))
+        response = next(value for value in read_frames(output) if value.get("requestId") == REQUEST_B)
+        self.assertTrue(response["ok"])
+        self.assertNotIn(LEASE_A, broker._leases)
+        self.assertEqual(2, len(attempts))
+
     def test_stop_thread_failure_rolls_back_stopping_marker_and_keeps_lease_retryable(self):
         output = io.StringIO()
         error_output = io.StringIO()

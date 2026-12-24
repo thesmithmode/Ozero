@@ -44,6 +44,7 @@ data class DesktopByeDpiSettings(
     val args: String = DEFAULT_ARGS,
     val hostsMode: DesktopByeDpiHostsMode = DesktopByeDpiHostsMode.DISABLED,
     val hosts: List<String> = emptyList(),
+    val savedStrategies: List<DesktopSavedByeDpiStrategy> = emptyList(),
 ) {
     fun runtimeConfig(): String {
         val validatedArgs = ByeDpiDesktopArguments.parse(args)
@@ -61,6 +62,22 @@ data class DesktopByeDpiSettings(
             .put("hostsMode", hostsMode.name)
             .put("hosts", JSONArray(validatedHosts))
             .toString()
+    }
+
+    internal fun persistedJson(): JSONObject {
+        runtimeConfig()
+        val extended = savedStrategies.isNotEmpty()
+        return JSONObject().put("version", if (extended) 2 else 1)
+            .put("args", args).put("hostsMode", hostsMode.name)
+            .put("hosts", JSONArray(validateHosts(hosts)))
+            .apply {
+                if (extended) put("savedStrategies", DesktopSavedByeDpiStrategies.encode(savedStrategies))
+            }
+            .also {
+                if (it.toString().toByteArray(Charsets.UTF_8).size > MAX_FILE_BYTES) {
+                    throw IOException("ByeDPI settings exceed size limit")
+                }
+            }
     }
 
     companion object {
@@ -104,13 +121,22 @@ internal class DesktopByeDpiSettingsStore(
         }
         return try {
             val root = JSONObject(Files.readString(settingsFile, Charsets.UTF_8))
-            require(root.keys().asSequence().toSet() == setOf("version", "args", "hostsMode", "hosts"))
-            require(root.optInt("version", -1) == 1)
+            val fields = setOf("version", "args", "hostsMode", "hosts")
+            val version = root.get("version")
+            require(version == 1 || version == 2)
+            require(root.keys().asSequence().toSet() == if (version == 1) fields else fields + "savedStrategies")
             val args = root.opt("args") as? String ?: throw IllegalArgumentException()
             val mode = DesktopByeDpiHostsMode.valueOf(root.optString("hostsMode"))
             val array = root.optJSONArray("hosts") ?: throw IllegalArgumentException()
             val hosts = (0 until array.length()).map { array.get(it) as? String ?: throw IllegalArgumentException() }
-            DesktopByeDpiSettings(args, mode, DesktopByeDpiSettings.validateHosts(hosts)).also { it.runtimeConfig() }
+            val saved = if (version == 2) {
+                DesktopSavedByeDpiStrategies.decode(root.getJSONArray("savedStrategies"))
+            } else {
+                emptyList()
+            }
+            DesktopByeDpiSettings(args, mode, DesktopByeDpiSettings.validateHosts(hosts), saved).also {
+                it.runtimeConfig()
+            }
         } catch (failure: Exception) {
             DesktopApplicationExceptionLogging.recordCaught("ByeDPI", "Read ByeDPI settings", failure)
             throw IOException("ByeDPI settings file is invalid")
@@ -118,14 +144,7 @@ internal class DesktopByeDpiSettingsStore(
     }
 
     fun save(settings: DesktopByeDpiSettings) {
-        settings.runtimeConfig()
-        val contents = JSONObject()
-            .put("version", 1)
-            .put("args", settings.args)
-            .put("hostsMode", settings.hostsMode.name)
-            .put("hosts", JSONArray(DesktopByeDpiSettings.validateHosts(settings.hosts)))
-            .toString()
-            .toByteArray(Charsets.UTF_8)
+        val contents = settings.persistedJson().toString().toByteArray(Charsets.UTF_8)
         try {
             restore(contents)
         } finally {
@@ -283,10 +302,10 @@ fun DesktopByeDpiSettingsEditor(
             Button(modifier = Modifier.weight(1f).testTag("byedpi_save_btn"), onClick = {
                 runCatching {
                     val candidate =
-                        DesktopByeDpiSettings(
-                            if (commandLineMode) args.trim() else settings.args,
-                            mode,
-                            hostsText.lineSequence().map(String::trim).filter(String::isNotEmpty).toList(),
+                        settings.copy(
+                            args = if (commandLineMode) args.trim() else settings.args,
+                            hostsMode = mode,
+                            hosts = hostsText.lineSequence().map(String::trim).filter(String::isNotEmpty).toList(),
                         )
                     candidate.runtimeConfig()
                     candidate

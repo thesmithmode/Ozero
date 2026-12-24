@@ -7,8 +7,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -28,6 +31,7 @@ import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyCatalog
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyResult
 import ru.ozero.desktop.engines.byedpi.desktopByeDpiStrategyRank
 import ru.ozero.desktop.settings.LocalDesktopLanguageTag
+import ru.ozero.desktop.settings.DesktopSavedByeDpiStrategy
 import ru.ozero.desktop.settings.desktopString
 import java.time.Instant
 import java.time.ZoneId
@@ -46,6 +50,7 @@ internal fun DesktopByeDpiStrategyScreen(
     onStop: () -> Unit,
     onApply: (DesktopByeDpiStrategyResult) -> Unit,
     onShowPrevious: () -> Unit = {},
+    saved: DesktopSavedByeDpiPanel = DesktopSavedByeDpiPanel(),
 ) {
     var group by remember { mutableStateOf(DesktopByeDpiStrategyCatalog.choices.first()) }
     var groupPicked by remember { mutableStateOf(false) }
@@ -58,6 +63,8 @@ internal fun DesktopByeDpiStrategyScreen(
     }
     var chooseGroup by remember { mutableStateOf(false) }
     val busy = state.running || state.cleanupPending
+    val editable = canApply && !busy
+    val libraryUi = remember { SavedStrategyUiState() }
     val ranked = remember(state.results) { state.results.sortedWith(desktopByeDpiStrategyRank) }
     LazyColumn(
         modifier = modifier.fillMaxWidth().testTag("desktop-byedpi-strategy-screen"),
@@ -128,9 +135,181 @@ internal fun DesktopByeDpiStrategyScreen(
                 state.error?.let { InfoCard(it) }
             }
         }
-        items(ranked, key = { it.candidate.original }) { result ->
-            StrategyResultCard(result, canApply && !busy, onApply)
+        strategyResults(saved, libraryUi, ranked, editable, onApply)
+    }
+    libraryUi.editor?.let { current ->
+        SavedStrategyEditor(current, editable, onDismiss = { libraryUi.editor = null }) { name, args ->
+            saved.edit(current.id, name, args).also { success ->
+                if (success) {
+                    libraryUi.failureKey = null
+                    libraryUi.editor = null
+                }
+            }
         }
+    }
+}
+
+private class SavedStrategyUiState {
+    var showSaved by mutableStateOf(false)
+    var editor by mutableStateOf<SavedStrategyEdit?>(null)
+    var failureKey by mutableStateOf<String?>(null)
+
+    fun report(key: String, success: Boolean) {
+        failureKey = if (success) null else key
+    }
+}
+
+private fun LazyListScope.strategyResults(
+    saved: DesktopSavedByeDpiPanel,
+    ui: SavedStrategyUiState,
+    ranked: List<DesktopByeDpiStrategyResult>,
+    editable: Boolean,
+    onApply: (DesktopByeDpiStrategyResult) -> Unit,
+) {
+    item("saved-strategies") {
+        OutlinedButton(
+            onClick = { ui.showSaved = !ui.showSaved },
+            modifier = Modifier.fillMaxWidth().testTag("desktop-byedpi-saved"),
+        ) { Text("${desktopString("saved_strategies_title")} (${saved.entries.size})") }
+    }
+    if (ui.showSaved) {
+        item("saved-add") {
+            Button(
+                onClick = { ui.editor = SavedStrategyEdit(null, "", "") },
+                enabled = editable,
+                modifier = Modifier.testTag("desktop-byedpi-saved-add"),
+            ) { Text(desktopString("saved_strategy_add_button")) }
+            if (saved.entries.isEmpty()) Text(desktopString("saved_strategies_empty"))
+        }
+        items(
+            saved.entries.sortedWith(
+                compareByDescending<DesktopSavedByeDpiStrategy> { it.pinned }.thenByDescending { it.addedAtMillis },
+            ),
+            key = { "saved-${it.id}" },
+        ) { entry ->
+            SavedStrategyRow(
+                entry, editable,
+                isActive = entry.args == saved.activeArgs,
+                failed = ui.failureKey == entry.id,
+                onApply = { ui.report(entry.id, saved.apply(entry.id)) },
+                onPin = { ui.report(entry.id, saved.pin(entry.id, !entry.pinned)) },
+                onDelete = { ui.report(entry.id, saved.delete(entry.id)) },
+                onEdit = { ui.editor = SavedStrategyEdit(entry.id, entry.name, entry.args) },
+            )
+        }
+    } else {
+        items(ranked, key = { it.candidate.original }) { result ->
+            StrategyResultCard(
+                result, editable, onApply,
+                alreadySaved = saved.entries.any { it.args == result.candidate.arguments },
+                saveFailed = ui.failureKey == result.candidate.original,
+                onSave = { args ->
+                    ui.report(result.candidate.original, saved.edit(null, "", args))
+                },
+            )
+        }
+    }
+}
+
+private data class SavedStrategyEdit(val id: String?, val name: String, val args: String)
+
+@Composable
+private fun SavedStrategyEditor(
+    entry: SavedStrategyEdit,
+    editable: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (String, String) -> Boolean,
+) {
+    var name by remember(entry) { mutableStateOf(entry.name) }
+    var args by remember(entry) { mutableStateOf(entry.args) }
+    var failed by remember(entry) { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(desktopString(if (entry.id == null) "saved_strategy_add_title" else "saved_strategy_edit_title"))
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name, onValueChange = { if (it.length <= 80) name = it },
+                    label = { Text(desktopString("saved_strategy_rename_hint")) },
+                    singleLine = true, modifier = Modifier.testTag("desktop-byedpi-saved-name"),
+                )
+                OutlinedTextField(
+                    value = args, onValueChange = { if (it.length <= 16_384) args = it },
+                    label = { Text(desktopString("saved_strategy_command_hint")) },
+                    modifier = Modifier.testTag("desktop-byedpi-saved-args"),
+                )
+                if (failed) InfoCard(desktopString("desktop_bye_strategy_library_failed"))
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { failed = !onConfirm(name, args) },
+                enabled = editable && args.isNotBlank(),
+                modifier = Modifier.testTag("desktop-byedpi-saved-confirm"),
+            ) { Text(desktopString("saved_strategy_save")) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(desktopString("saved_strategy_cancel")) } },
+    )
+}
+
+@Composable
+private fun SavedStrategyRow(
+    entry: DesktopSavedByeDpiStrategy,
+    editable: Boolean,
+    isActive: Boolean,
+    failed: Boolean,
+    onApply: () -> Unit,
+    onPin: () -> Unit,
+    onDelete: () -> Unit,
+    onEdit: () -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+        Text(
+            entry.name.ifBlank { entry.args },
+            style = MaterialTheme.typography.titleSmall,
+        )
+        if (entry.name.isNotBlank()) Text(entry.args, style = MaterialTheme.typography.bodySmall)
+        if (entry.pinned) {
+            Text(desktopString("desktop_bye_strategy_pinned"), style = MaterialTheme.typography.labelSmall)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onApply, enabled = editable && !isActive, modifier = Modifier.weight(1f)) {
+                Text(desktopString(if (isActive) "desktop_bye_strategy_active" else "saved_strategy_apply"))
+            }
+            TextButton(
+                onClick = { menu = true }, enabled = editable,
+                modifier = Modifier.testTag("desktop-byedpi-saved-menu-${entry.id}"),
+            ) {
+                Text(desktopString("desktop_bye_strategy_actions"))
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(
+                    text = { Text(desktopString("saved_strategy_edit_title")) },
+                    onClick = {
+                        menu = false
+                        onEdit()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(desktopString(if (entry.pinned) "saved_strategy_unpin" else "saved_strategy_pin")) },
+                    onClick = {
+                        menu = false
+                        onPin()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(desktopString("saved_strategy_delete")) },
+                    onClick = {
+                        menu = false
+                        onDelete()
+                    },
+                )
+            }
+        }
+        if (failed) InfoCard(desktopString("desktop_bye_strategy_library_failed"))
     }
 }
 
@@ -161,6 +340,9 @@ private fun StrategyResultCard(
     result: DesktopByeDpiStrategyResult,
     canApply: Boolean,
     onApply: (DesktopByeDpiStrategyResult) -> Unit,
+    alreadySaved: Boolean,
+    saveFailed: Boolean,
+    onSave: (String) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Column(
@@ -191,9 +373,17 @@ private fun StrategyResultCard(
             }
         }
         if (result.successfulSites > 0) {
-            OutlinedButton(onClick = { onApply(result) }, enabled = canApply, modifier = Modifier.fillMaxWidth()) {
-                Text(desktopString("strategy_test_apply"))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = { onApply(result) }, enabled = canApply, modifier = Modifier.weight(1f)) {
+                    Text(desktopString("strategy_test_apply"))
+                }
+                result.candidate.arguments?.let { args ->
+                    TextButton(onClick = { onSave(args) }, enabled = canApply && !alreadySaved) {
+                        Text(desktopString(if (alreadySaved) "desktop_bye_strategy_saved" else "saved_strategy_save"))
+                    }
+                }
             }
+            if (saveFailed) InfoCard(desktopString("desktop_bye_strategy_library_failed"))
         }
     }
 }

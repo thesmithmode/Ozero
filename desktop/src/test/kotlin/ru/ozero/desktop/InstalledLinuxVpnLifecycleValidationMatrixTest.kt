@@ -273,15 +273,19 @@ class InstalledLinuxVpnLifecycleValidationMatrixTest {
 
     @Test
     fun `disconnect waiter fails on terminal failure and timeout`() {
+        val cleanupCause = ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException(
+            "controlled cleanup failure", errorCode = "DNS_REDIRECT_FAILED",
+        )
         val terminal = snapshot(
             DesktopVpnController.State.FAILED,
             operationPending = false,
             errorMessage = "cleanup failed",
-        )
+        ).copy(diagnosticFailure = cleanupCause)
         val failure = assertThrows(IllegalStateException::class.java) {
             InstalledLinuxVpnLifecycleSmoke.awaitDisconnected({ terminal }, timeoutMillis = 50, sleep = {})
         }
         assertTrue(failure.message.orEmpty().contains("cleanup failed"))
+        assertSame(cleanupCause, failure.cause)
 
         val timeout = assertThrows(IllegalStateException::class.java) {
             InstalledLinuxVpnLifecycleSmoke.awaitDisconnected(
