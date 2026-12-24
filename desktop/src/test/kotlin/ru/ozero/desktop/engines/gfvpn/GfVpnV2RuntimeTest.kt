@@ -46,6 +46,30 @@ class GfVpnV2RuntimeTest {
     }
 
     @Test
+    fun executableWorkspaceUsesPrivateUserCacheAndRejectsUnsafeDirectory() {
+        assumeTrue(Files.getFileStore(tempDir).supportsFileAttributeView("posix"))
+        val paths = ru.ozero.desktop.settings.DesktopPaths(
+            "Linux",
+            tempDir.resolve("home"),
+            mapOf("XDG_CACHE_HOME" to tempDir.resolve("cache").toString()),
+        )
+        val root = paths.runtimeCache()
+        assertEquals(tempDir.resolve("cache/ozero/runtime"), root)
+        val workspace = GfVpnV2Runtime.createWorkspace(root)
+        assertEquals(root, workspace.parent)
+        val private = java.nio.file.attribute.PosixFilePermissions.fromString("rwx------")
+        assertEquals(private, Files.getPosixFilePermissions(root))
+        assertEquals(private, Files.getPosixFilePermissions(workspace))
+        Files.setPosixFilePermissions(root, java.nio.file.attribute.PosixFilePermissions.fromString("rwxrwx---"))
+        assertThrows(IllegalArgumentException::class.java) { GfVpnV2Runtime.createWorkspace(root) }
+        val external = Files.createDirectory(tempDir.resolve("external"))
+        val link = root.resolveSibling("untrusted")
+        Files.createSymbolicLink(link, external)
+        assertThrows(IllegalArgumentException::class.java) { GfVpnV2Runtime.createWorkspace(link) }
+        assertTrue(Files.list(external).use { it.findAny().isEmpty })
+    }
+
+    @Test
     fun missingEmptyAndOversizedRuntimesFailCleanly() {
         val link = "vless://" + UUID.randomUUID() + "@127.0.0.1:9?type=tcp#x"
         val missing = runtime({ null }).createEngine()

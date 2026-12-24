@@ -16,14 +16,13 @@ class HelperSystemdVpnUnitDiscoveryTest(unittest.TestCase):
     owner = (42, 0, "openvpn", 77)
     connection = {"unit": "openvpn-client@work.service", "device": "tun9"}
 
-    def test_openvpn_discovery_requires_unique_root_process_and_matching_unit(self):
+    def test_openvpn_discovery_requires_unique_process_and_matching_unit(self):
         with mock.patch.object(helper, "tunnel_fd_owners", return_value=[]):
             self.assertIsNone(helper.openvpn_unit_for_device("tun9"))
         with mock.patch.object(helper, "tunnel_fd_owners", return_value=[self.owner, self.owner]):
             self.assertIsNone(helper.openvpn_unit_for_device("tun9"))
-        for owner in ((42, 1000, "openvpn", 77), (42, 0, "other", 77)):
-            with self.subTest(owner=owner), mock.patch.object(helper, "tunnel_fd_owners", return_value=[owner]):
-                self.assertIsNone(helper.openvpn_unit_for_device("tun9"))
+        with mock.patch.object(helper, "tunnel_fd_owners", return_value=[(42, 0, "other", 77)]):
+            self.assertIsNone(helper.openvpn_unit_for_device("tun9"))
 
         with mock.patch.object(helper, "tunnel_fd_owners", return_value=[self.owner]), \
                 mock.patch.object(helper, "systemd_control_group", return_value="/system.slice/other.service"):
@@ -35,10 +34,22 @@ class HelperSystemdVpnUnitDiscoveryTest(unittest.TestCase):
             self.assertIsNone(helper.openvpn_unit_for_device("tun9"))
 
         properties = {"ActiveState": "active", "SubState": "running", "MainPID": "42", "ControlGroup": group}
-        with mock.patch.object(helper, "tunnel_fd_owners", return_value=[self.owner]), \
-                mock.patch.object(helper, "systemd_control_group", return_value=group), \
-                mock.patch.object(helper, "vpn_unit_properties", return_value=properties):
-            self.assertEqual((self.connection, self.owner), helper.openvpn_unit_for_device("tun9"))
+        for owner in (self.owner, (42, 1000, "openvpn", 77)):
+            with self.subTest(owner=owner), \
+                    mock.patch.object(helper, "tunnel_fd_owners", return_value=[owner]), \
+                    mock.patch.object(helper, "systemd_control_group", return_value=group), \
+                    mock.patch.object(helper, "vpn_unit_properties", return_value=properties):
+                self.assertEqual((self.connection, owner), helper.openvpn_unit_for_device("tun9"))
+
+    def test_teardown_wait_is_bounded_and_observes_delayed_release(self):
+        with mock.patch.object(helper.time, "monotonic", side_effect=[0, 0.1, 0.2]), \
+                mock.patch.object(helper.time, "sleep") as sleep:
+            self.assertTrue(helper.wait_vpn_handoff_teardown(mock.Mock(side_effect=[True, True, False])))
+            self.assertEqual(2, sleep.call_count)
+        with mock.patch.object(helper.time, "monotonic", side_effect=[0, 2, 5]), \
+                mock.patch.object(helper.time, "sleep") as sleep:
+            self.assertFalse(helper.wait_vpn_handoff_teardown(lambda: True))
+            sleep.assert_called_once_with(0.1)
 
     def test_wireguard_discovery_requires_valid_device_present_interface_and_active_unit(self):
         self.assertIsNone(helper.wgquick_unit_for_device("invalid interface"))

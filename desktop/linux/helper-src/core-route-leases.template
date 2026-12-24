@@ -521,7 +521,12 @@ def describe_tunnel_device(table, device):
     is_kernel_tun = os.path.exists("/sys/class/net/" + device + "/tun_flags")
     if kind not in {"tun", "wireguard", "ipip", "sit", "gre", "vti", "xfrm", "ip6tnl", "ip6gre"} and not is_kernel_tun:
         return None
-    owner_info = find_tunnel_fd_owner(device)
+    try:
+        owner_info = find_tunnel_fd_owner(device)
+    except AmbiguousTunnelOwnerError:
+        # The link is a real conflicting tunnel, but no process identity
+        # was established. Manual recovery is safe; picking a PID is not.
+        return table, device, None
     owner = "wireguard" if kind == "wireguard" else None
     if owner_info is not None:
         owner = f"{owner_info[1]} uid={owner_info[0]}"
@@ -551,7 +556,7 @@ def recognize_vpn_handover(device, owner):
         return None, None, None, "ambiguous"
     if network_manager_matches and network_manager_matches[0][1] == "wireguard":
         return "network-manager", network_manager_matches[0], None, "confirmed"
-    if owner == "openvpn uid=0":
+    if safe_tunnel_owner_name(owner) == "openvpn":
         try:
             systemd_vpn = openvpn_unit_for_device(device)
         except HelperError:
@@ -627,13 +632,6 @@ def describe_fakeip_address_conflict(interface_name):
         if conflict is not None:
             return conflict
     return None
-
-
-def find_tunnel_fd_owner(interface_name, proc_root="/proc"):
-    owners = list(itertools.islice(tunnel_fd_owners(interface_name, proc_root), 2))
-    if len(owners) > 1:
-        raise HelperError("The tunnel owner is ambiguous")
-    return (owners[0][1], owners[0][2]) if len(owners) == 1 else None
 
 
 def karing_packaged_executable_matches(executable, target, identity):

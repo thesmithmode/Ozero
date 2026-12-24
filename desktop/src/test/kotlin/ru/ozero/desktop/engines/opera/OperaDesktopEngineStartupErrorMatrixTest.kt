@@ -92,13 +92,54 @@ class OperaDesktopEngineStartupErrorMatrixTest {
         val runtime = runtime(process, socksReady = { throw interrupted })
 
         val failure = try {
-            assertThrows(IllegalStateException::class.java) { engine(runtime).start("{}") }
+            assertThrows(IllegalStateException::class.java) { engine(runtime).start("{}") }.also {
+                assertTrue(Thread.currentThread().isInterrupted)
+            }
         } finally {
             Thread.interrupted()
         }
 
         assertTrue(failure.cause === interrupted)
         assertFalse(process.isAlive)
+        assertTrue(Files.list(workingRoot()).use { it.findAny().isEmpty })
+    }
+
+    @Test
+    fun `failed startup cleanup keeps the exact child instead of retrying an occupied port`() {
+        val process = FakeProcess()
+        var launches = 0
+        var stops = 0
+        val runtime = OperaDesktopRuntime(
+            launch = { _, _ ->
+                launches++
+                process
+            },
+            reserveEphemeralPort = { 43_123 },
+            isSocks5Ready = { throw InterruptedException("cancelled") },
+            nanoTime = { 0L },
+            sleep = {},
+            stopProcess = {
+                stops++
+                if (stops == 1) error("stop pending")
+                it.destroy()
+            },
+            isWindows = { true },
+            isSupportedPlatform = { true },
+            isPortTaken = { true },
+        )
+        val engine = engine(runtime)
+        try {
+            assertThrows(IllegalStateException::class.java) { engine.start("{}") }
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted()
+        }
+        assertEquals(1, launches)
+        assertTrue(process.isAlive)
+        assertEquals(1, stops)
+        engine.close()
+        assertFalse(process.isAlive)
+        assertEquals(2, stops)
         assertTrue(Files.list(workingRoot()).use { it.findAny().isEmpty })
     }
 

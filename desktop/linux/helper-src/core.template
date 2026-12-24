@@ -220,6 +220,18 @@ class MissingHelperDependency(HelperError):
     pass
 
 
+class UnreachableIpv6Observation(HelperError):
+    """A known numeric IPv6 route-get probe has no route."""
+
+
+class AmbiguousTunnelObservationError(HelperError):
+    """More than one possible route owner; not authority to disconnect."""
+
+
+class AmbiguousTunnelOwnerError(HelperError):
+    """More than one process holds a tunnel descriptor."""
+
+
 class TunUnavailableError(HelperError):
     pass
 

@@ -18,7 +18,7 @@ import ru.ozero.desktop.vpn.core.cancelKaringHandover
 
 internal class DesktopConnectHandoverRollbackTest : MainDesktopActionFixture() {
     private val events = CopyOnWriteArrayList<String>()
-    private val route = DesktopVpnRouteOwner("tun0", "karing")
+    private val route = DesktopVpnRouteOwner("tun0", "karing", 7)
     private val routeActive = AtomicBoolean(true)
     private var pendingCleanup = false
     private val warp = DesktopWarpConnection(egressStartupOutcomeProvider = { _, _ ->
@@ -36,6 +36,7 @@ internal class DesktopConnectHandoverRollbackTest : MainDesktopActionFixture() {
         desktop.warpProfiles = listOf(slot)
         desktop.preferredWarpProfileId = slot.id
         desktop.warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true)
+        desktop.takeoverRouteSnapshot = { if (routeActive.get()) setOf(route) else emptySet() }
         desktop.karingHandover = KaringHandover(
             linuxPreflight = { route.takeIf { routeActive.get() } },
             snapshot = { if (routeActive.get()) setOf(route) else emptySet() },

@@ -43,7 +43,12 @@ class OperaDesktopEngine internal constructor(
         Files.createDirectories(workingRoot)
         return DesktopLoopbackPorts.withFreshPort(
             allocate = runtime.reserveEphemeralPort,
-            isTaken = runtime.isPortTaken,
+            isTaken = { port ->
+                pendingCleanup == null &&
+                    activeRuntime == null &&
+                    !Thread.currentThread().isInterrupted &&
+                    runtime.isPortTaken(port)
+            },
         ) { port -> startOn(config, port) }
     }
 
@@ -84,8 +89,13 @@ class OperaDesktopEngine internal constructor(
                 }
             }
         } catch (interrupted: InterruptedException) {
-            runCatching { cleanOwned(owned) }.onFailure(interrupted::addSuppressed)
-            Thread.currentThread().interrupt()
+            // Cancellation must not interrupt retirement of the exact child and its output reader.
+            Thread.interrupted()
+            try {
+                runCatching { cleanOwned(owned) }.onFailure(interrupted::addSuppressed)
+            } finally {
+                Thread.currentThread().interrupt()
+            }
             throw IllegalStateException("Opera desktop process failed to become ready", interrupted)
         } catch (error: Exception) {
             runCatching { cleanOwned(owned) }.onFailure(error::addSuppressed)

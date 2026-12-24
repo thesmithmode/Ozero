@@ -489,7 +489,7 @@ def disconnect_network_manager_vpn(connection_uuid, device, connection_type):
         raise HelperError("NetworkManager returned excessive handover data")
     if result.returncode != 0:
         raise HelperError("The recognized NetworkManager VPN could not be disconnected")
-    if any(row[0] == connection_uuid for row in active_network_manager_vpns()):
+    if not wait_vpn_handoff_teardown(lambda: any(row[0] == connection_uuid for row in active_network_manager_vpns())):
         raise HelperError("The recognized NetworkManager VPN is still active")
 
 
@@ -653,7 +653,7 @@ def openvpn_unit_for_device(device):
     if len(owners) != 1:
         return None
     pid, uid, name, _start_ticks = owners[0]
-    if uid != 0 or name != "openvpn":
+    if name != "openvpn":
         return None
     group = systemd_control_group(pid)
     unit = group.rsplit("/", 1)[-1] if group else ""
@@ -673,35 +673,6 @@ def openvpn_unit_for_device(device):
     return {"unit": unit, "device": device}, owners[0]
 
 
-def wireguard_interfaces():
-    try:
-        validate_installed_executable(WG_PATH)
-        result = subprocess.run(
-            [WG_PATH, "show", "interfaces"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=IP_TIMEOUT_SECONDS,
-            check=False,
-            close_fds=True,
-            env=SAFE_ENVIRONMENT,
-            shell=False,
-        )
-    except MissingHelperDependency:
-        raise
-    except (HelperError, OSError, subprocess.SubprocessError):
-        raise WireGuardObservationError("WireGuard interfaces could not be inspected") from None
-    if result.returncode != 0 or len(result.stdout) > 8192 or len(result.stderr) > 8192:
-        raise WireGuardObservationError("WireGuard interfaces could not be inspected")
-    try:
-        interfaces = result.stdout.decode("ascii", "strict").split()
-    except UnicodeDecodeError:
-        raise WireGuardObservationError("WireGuard returned invalid interface data") from None
-    if any(re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", name) is None for name in interfaces):
-        raise WireGuardObservationError("WireGuard returned invalid interface data")
-    return set(interfaces)
-
-
 def wgquick_unit_for_device(device):
     if not isinstance(device, str) or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device) is None:
         return None
@@ -714,11 +685,21 @@ def wgquick_unit_for_device(device):
     return {"unit": unit, "device": device}
 
 
+def wait_vpn_handoff_teardown(pending, timeout_seconds=5.0):
+    deadline = time.monotonic() + timeout_seconds
+    while pending():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(0.1, remaining))
+    return True
+
+
 def disconnect_openvpn_unit(connection, owner):
     if openvpn_unit_for_device(connection["device"]) != (connection, owner):
         raise HelperError("The systemd VPN identity changed before handover")
     run_systemctl(["stop", "--", connection["unit"]])
-    if os.path.exists("/sys/class/net/" + connection["device"]):
+    if not wait_vpn_handoff_teardown(lambda: os.path.exists("/sys/class/net/" + connection["device"])):
         raise HelperError("The systemd VPN interface is still present")
 
 
@@ -730,7 +711,7 @@ def disconnect_wgquick_unit(connection):
     properties = vpn_unit_properties(connection["unit"])
     if properties["ActiveState"] not in {"inactive", "failed"}:
         raise HelperError("The systemd WireGuard unit is still active")
-    if os.path.exists("/sys/class/net/" + connection["device"]):
+    if not wait_vpn_handoff_teardown(lambda: os.path.exists("/sys/class/net/" + connection["device"])):
         raise HelperError("The WireGuard interface is still present")
     if connection["device"] in wireguard_interfaces():
         raise HelperError("The systemd WireGuard interface is still present")

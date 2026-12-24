@@ -20,16 +20,28 @@ class KaringHandoverPreflightBoundaryTest {
     )
 
     @Test
-    fun `unavailable Linux route evidence prevents authorization and startup`() = runBlocking {
-        val handover = KaringHandover(
-            linuxPreflight = { error("Unexpected authorization") },
-            snapshot = { null },
-            send = { error("Unexpected command") },
-            windows = { false },
+    fun `unknown or ambiguous local evidence reaches authoritative startup without automatic handover`() = runBlocking {
+        val observations = listOf<() -> Set<DesktopVpnRouteOwner>?>(
+            { null },
+            { error("Local inspection unavailable") },
+            { setOf(route, DesktopVpnRouteOwner("tun1", "Other")) },
         )
-        val result = handover.start(true, true) { error("Unexpected start") } as DesktopEngineStartOutcome.Failed
-        assertEquals("ROUTING_POLICY_UNVERIFIED", result.errorCode)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        for (observe in observations) {
+            val handover = KaringHandover(
+                linuxPreflight = { error("Unexpected authorization") },
+                snapshot = observe,
+                send = { error("Unexpected command") },
+                windows = { false },
+            )
+            var starts = 0
+            val result = handover.start(true, true) {
+                starts++
+                conflict
+            }
+            assertEquals(conflict, result)
+            assertEquals(1, starts)
+            assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        }
     }
 
     @Test

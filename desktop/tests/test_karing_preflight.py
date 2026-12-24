@@ -34,7 +34,10 @@ class KaringPreflightTest(unittest.TestCase):
             if arguments[1:3] == ["rule", "show"]:
                 return []
             if arguments[1:3] == ["route", "get"]:
-                return [{"dev": selected.get(arguments[3], "eth0")}]
+                device = selected.get(arguments[3], "eth0")
+                if device is None:
+                    raise helper.UnreachableIpv6Observation("Network is unreachable")
+                return [{"dev": device}]
             raise AssertionError(arguments)
 
         with (
@@ -67,6 +70,16 @@ class KaringPreflightTest(unittest.TestCase):
         owner = (123, 1000, "karing", 42)
         self.assertEqual(({"interface": name, "owner": "karing"}, 1),
                          self.observe(routes, selected, [owner], links=links))
+
+    def test_ipv6_unreachable_does_not_prevent_exact_ipv4_observation(self):
+        routes = [{"dev": "tun0", "table": 2022, "dst": "default"}]
+        selected = {"1.1.1.1": "tun0", "149.112.112.112": "tun0",
+                    "2606:4700:4700::1111": None, "2620:fe::fe": None}
+        owners = [(123, 1000, "karing", 42)]
+        self.assertEqual(({"interface": "tun0", "owner": "karing"}, 1),
+                         self.observe(routes, selected, owners, routes))
+        selected["2620:fe::fe"] = "tun0"
+        self.assertEqual(({}, 0), self.observe(routes, selected, owners, routes))
 
     def test_no_tunnel_never_scans_processes(self):
         self.assertEqual(({}, 0), self.observe(
@@ -212,8 +225,7 @@ class KaringPreflightTest(unittest.TestCase):
             {"dev": "tun0", "table": 2022, "dst": "128.0.0.0/1"},
         ]
         self.assertEqual(({"interface": "tun0", "owner": "karing"}, 1), self.observe(routes, selected, [owner]))
-        with self.assertRaisesRegex(helper.HelperError, "route is ambiguous"):
-            self.observe(routes, {"1.1.1.1": "tun0"}, [owner])
+        self.assertEqual(({}, 0), self.observe(routes, {"1.1.1.1": "tun0"}, [owner]))
         routes[1]["table"] = 254
         self.assertEqual(({}, 0), self.observe(routes, selected, [owner]))
 

@@ -67,6 +67,9 @@ internal class DesktopPaths(
         return migrate(config.resolve("urnetwork"), listOf(legacy.resolve("Ozero/urnetwork")), directory = true)
     }
 
+    /** Executable runtime staging must not depend on the mount flags of java.io.tmpdir. */
+    fun runtimeCache(): Path = (absoluteEnv("XDG_CACHE_HOME") ?: home.resolve(".cache")).resolve("ozero/runtime")
+
     fun trafficHistory(): Path = stateFile("traffic-history.json")
     fun byeDpiStrategyHistory(): Path = stateFile("byedpi-strategy-history.json")
 

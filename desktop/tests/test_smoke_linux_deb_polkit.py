@@ -25,6 +25,28 @@ class PolkitFixtureTest(unittest.TestCase):
             "OZERO_INSTALLED_LINUX_VPN_STAGE=real-polkit-agent-required",
         ])
 
+    def test_helper_diagnostic_only_exposes_allowlisted_frame(self):
+        raw = ("OZERO_INSTALLED_LINUX_HELPER_DIAGNOSTIC=private credentials\n"
+               "  at validate_tun_device_access(ozero-net-helper:11234)\n"
+               "  at unknown_name(ozero-net-helper:123)\n"
+               "  at ensure_tun_interface(/tmp/private:456)\n"
+               "  at create_hev_lease(ozero-net-helper:999)\n"
+               "OZERO_POLKIT_REAL_PROMPT_VISIBLE")
+        self.assertEqual(lab.fixed_markers(raw), [
+            "OZERO_POLKIT_HELPER_FRAME_VALIDATE_TUN_DEVICE_ACCESS=11234",
+            "OZERO_POLKIT_REAL_PROMPT_VISIBLE",
+        ])
+
+    def test_synthetic_group_only_matches_required_nonroot_tun_group(self):
+        for mode, device_gid, runner_gid, expected in (
+            (0o666, 1001, 1001, 65534), (0o660, 1001, 1001, 1001),
+            (0o660, 0, 0, 65534), (0o660, 1001, 1002, 65534),
+            (0o640, 1001, 1001, 65534), (0o600, 1001, 1001, 65534),
+        ):
+            info = SimpleNamespace(st_mode=mode, st_gid=device_gid)
+            self.assertEqual(lab.fixture_primary_gid(info, 65534, runner_gid), expected)
+        self.assertEqual(lab.fixture_primary_gid(None, 65534, 1001), 65534)
+
     def test_window_search_requires_both_exact_title_and_owner(self):
         result = SimpleNamespace(stdout="123\n", returncode=0)
         with patch.object(lab.subprocess, "run", return_value=result) as command:
@@ -55,13 +77,44 @@ class PolkitFixtureTest(unittest.TestCase):
         b = SimpleNamespace(st_dev=1, st_ino=3)
         name = "ozero-polkit-0123456789"
         with patch.object(lab.os, "stat", side_effect=[a, a]), \
-             patch.object(lab.socket, "if_nameindex", return_value=[(1, "lo")]):
+             patch.object(lab.socket, "if_nameindex", return_value=[(1, "lo")]), \
+             patch.object(lab, "require_matching_net_sysfs") as matching:
             lab.require_private_network(name)
+        matching.assert_called_once_with([(1, "lo")])
         for identities, links in (([a, b], [(1, "lo")]), ([a, a], [(1, "lo"), (2, "eth0")])):
             with patch.object(lab.os, "stat", side_effect=identities), \
                  patch.object(lab.socket, "if_nameindex", return_value=links):
                 with self.assertRaises(RuntimeError):
                     lab.require_private_network(name)
+
+    def test_target_sysfs_matches_netlink_identity_and_no_host_devices(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            class_net = lab.Path(directory)
+            loopback = class_net / "lo"
+            loopback.mkdir()
+            (loopback / "ifindex").write_text("1\n")
+            lab.require_matching_net_sysfs([(1, "lo")], class_net)
+            with self.assertRaisesRegex(RuntimeError, "differs from netlink"):
+                lab.require_matching_net_sysfs([(2, "lo")], class_net)
+            host_eth = class_net / "eth0"
+            host_eth.mkdir()
+            (host_eth / "ifindex").write_text("2\n")
+            with self.assertRaisesRegex(RuntimeError, "differs from netlink"):
+                lab.require_matching_net_sysfs([(1, "lo")], class_net)
+            (host_eth / "ifindex").unlink()
+            with self.assertRaisesRegex(RuntimeError, "cannot inspect"):
+                lab.require_matching_net_sysfs([(1, "lo")], class_net)
+
+    def test_sysfs_bind_preserves_real_parent_cgroup_and_seat(self):
+        target = lab.Path("/isolated/net-sysfs")
+        value = lab.bind_private_net_sysfs(target)
+        self.assertEqual(value, "--property=BindReadOnlyPaths="
+                         "/isolated/net-sysfs/class/net:/sys/class/net "
+                         "/isolated/net-sysfs/devices/virtual/net:/sys/devices/virtual/net")
+        self.assertNotIn(":/sys ", value)
+        self.assertNotIn("cgroup", value)
+        self.assertNotIn("tty", value)
 
     def test_password_window_is_the_live_exact_installed_agent_child(self):
         launcher = SimpleNamespace(pid=100, poll=lambda: None)

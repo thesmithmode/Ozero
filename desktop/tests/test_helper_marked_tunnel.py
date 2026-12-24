@@ -20,7 +20,7 @@ MARK = {"family": "inet", "table": "sing-box", "chain": "output_udp_icmp",
 
 
 class MarkedTunnelTest(unittest.TestCase):
-    def observe(self, rule=None, marked=None, entries=None, owners=None, ipv6=None):
+    def observe(self, rule=None, marked=None, entries=None, owners=None, ipv6=None, authoritative=False):
         if rule is None:
             rule = RULE
         if marked is None:
@@ -55,7 +55,8 @@ class MarkedTunnelTest(unittest.TestCase):
                               return_value=owners if owners is not None else [(123, 0, "karingService", 42)]),
             mock.patch.object(helper, "karing_executable_verified", return_value=True),
         ):
-            result = helper.karing_preflight_route(1000)
+            result = (helper.selected_full_tunnel_devices(1000) if authoritative
+                      else helper.karing_preflight_route(1000))
             return result, run_nft.call_count
 
     def test_sing_tun_redirect_and_owner_are_both_required(self):
@@ -79,15 +80,19 @@ class MarkedTunnelTest(unittest.TestCase):
         for marked in ([{"dev": "tun0", "table": 2024}], [{"dev": "tun1", "table": 2022}],
                        [{"dev": "tun0"}], []):
             with self.subTest(marked=marked), self.assertRaises(helper.HelperError):
-                self.observe(marked=marked)
+                self.observe(marked=marked, authoritative=True)
+        self.assertEqual(({}, 0), self.observe(marked=[{"dev": "tun1", "table": 2022}]))
+        def ambiguous(address):
+            return [{"dev": "tun0" if address == "1.1.1.1" else "eth0", "table": 2022}]
         with self.assertRaisesRegex(helper.HelperError, "ambiguous"):
-            self.observe(rule=RULE, marked=lambda address: (
-                [{"dev": "tun0", "table": 2022}] if address == "1.1.1.1" else [{"dev": "eth0", "table": 2022}]
-            ))
+            self.observe(marked=ambiguous, authoritative=True)
+        self.assertEqual(({}, 0), self.observe(marked=ambiguous))
 
     def test_other_family_owner_blocks_handover(self):
+        ipv6 = [{"dev": "tun1", "dst": "default", "table": 2024}]
         with self.assertRaisesRegex(helper.HelperError, "owner is ambiguous"):
-            self.observe(ipv6=[{"dev": "tun1", "dst": "default", "table": 2024}])
+            self.observe(ipv6=ipv6, authoritative=True)
+        self.assertEqual(({}, 1), self.observe(ipv6=ipv6))
 
     def test_wrong_nft_mark_or_chain_cannot_confirm(self):
         for mark in (dict(MARK, chain="output"), dict(MARK, expr=[

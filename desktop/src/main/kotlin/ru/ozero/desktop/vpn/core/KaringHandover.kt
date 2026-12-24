@@ -441,7 +441,8 @@ internal class KaringHandover(
             start()
         }
         val failure = initial as? DesktopEngineStartOutcome.Failed ?: return initial
-        if (!canHandover(failure, consent, systemVpn)) return initial
+        val unverifiedLinuxOwner = !windows() && linuxPreflight != null && preflightOwner == null
+        if (!canHandover(failure, consent, systemVpn) || unverifiedLinuxOwner) return initial
         if (!onWaiting() || isCancelled()) return DesktopEngineStartOutcome.Cancelled
         val validationFailure = validateBeforeHandover()
         val blocked = when {
@@ -482,10 +483,19 @@ internal class KaringHandover(
         val verifiedLinuxRoute = if (shouldInspectLinux && linuxPreflight != null) {
             try {
                 withContext(Dispatchers.IO) {
-                    val localRoutes = snapshot()
-                        ?: throw IllegalStateException("Local VPN routes are unavailable")
-                    onObserved(localRoutes.singleOrNull())
-                    if (localRoutes.isEmpty()) null else linuxPreflight.invoke()
+                    // This unprivileged snapshot is an optional handover hint, not
+                    // the authoritative routing admission. Unknown or ambiguous
+                    // observations must not prevent the real helper from checking
+                    // the network. They never authorize an automatic disconnect.
+                    val localRoutes = try {
+                        snapshot()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (localRoutes != null) onObserved(localRoutes.singleOrNull())
+                    if (localRoutes?.size == 1) linuxPreflight.invoke() else null
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

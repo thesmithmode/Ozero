@@ -4,6 +4,7 @@ import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.CompletionStage
 import org.json.JSONObject
+import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
 
@@ -43,6 +44,12 @@ internal class LinuxHelperPolicyTunProcess(
         pendingLeaseId = leaseId
         lease = try {
             startLease(leaseId, payload).also { pendingLeaseId = null }
+        } catch (error: LinuxHelperBrokerException) {
+            // A broker that demonstrably never ran owns no root lease. Do not
+            // open another authentication dialog just to stop a nonexistent ID.
+            if (error.helperDidNotRun) pendingLeaseId = null
+            failure = error
+            null
         } catch (error: Exception) {
             failure = error
             null
@@ -88,7 +95,11 @@ internal class LinuxHelperPolicyTunProcess(
     override fun stop(): PolicyTunProcess.State = synchronized(lock) {
         val active = lease
         val pending = pendingLeaseId
-        if (active == null && pending == null) return@synchronized PolicyTunProcess.State.Stopped
+        if (active == null && pending == null) {
+            failure = null
+            quiesceRequested = false
+            return@synchronized PolicyTunProcess.State.Stopped
+        }
         return@synchronized try {
             if (active != null) {
                 active.stop(STOP_TIMEOUT_MILLIS)

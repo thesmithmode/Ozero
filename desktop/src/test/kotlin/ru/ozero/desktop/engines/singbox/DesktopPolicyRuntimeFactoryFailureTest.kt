@@ -137,7 +137,13 @@ class DesktopPolicyRuntimeFactoryFailureTest {
     fun `a preallocated primary rejected by validation is still owned until cleanup succeeds`() {
         val engine = StartupProxy().apply { failOwner = true }
         runtime().use { runtime ->
-            val result = runtime.connectWithOutcome(engine, "{}", emptyList(), false, "opera")
+            val result = runtime.connectWithOutcome(
+                engine,
+                """{"serverAddress":"node.example,192.0.2.1:443"}""",
+                emptyList(),
+                false,
+                "opera",
+            )
                 .get(5, TimeUnit.SECONDS) as DesktopProxyConnection.StartOutcome.Failed
             assertFalse(result.cleanupComplete)
             assertTrue(result.failure is IllegalArgumentException)

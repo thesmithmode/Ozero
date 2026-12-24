@@ -324,16 +324,26 @@ def selected_full_tunnel_devices(uid, exclude_ozero=False):
         if not eligible:
             continue
         selected = set()
+        missing_ipv6 = 0
         for destination in destinations:
-            lookup = query_ip_json(["-" + str(family), "route", "get", destination, "uid", str(uid)])
+            try:
+                lookup = query_ip_json(["-" + str(family), "route", "get", destination, "uid", str(uid)])
+            except UnreachableIpv6Observation:
+                if family != 6:
+                    raise
+                missing_ipv6 += 1
+                continue
             if not isinstance(lookup, list) or not lookup or any(
                 not isinstance(row, dict) or not isinstance(row.get("dev"), str) for row in lookup
             ):
                 raise HelperError("The local route table could not be inspected")
             selected.update(row["dev"] for row in lookup)
-        if len(selected) != 1:
-            raise HelperError("The active tunnel route is ambiguous")
-        candidates.update(eligible & selected)
+        if missing_ipv6 != len(destinations):
+            if missing_ipv6 or len(selected) != 1:
+                raise AmbiguousTunnelObservationError("The active tunnel route is ambiguous")
+            candidates.update(eligible & selected)
+        # Both unmarked IPv6 probes can have no route while a separate marked
+        # tunnel handles traffic. Always inspect marked ownership below.
         # sing-tun can redirect local traffic in nftables before its marked
         # policy lookup. An ordinary route get then still selects the uplink.
         rules = query_ip_json(["-" + str(family), "rule", "show"])
@@ -359,20 +369,26 @@ def selected_full_tunnel_devices(uid, exclude_ozero=False):
                 table = str(routing_number(row["table"]))
                 values = prefixes.get((row["dev"], table), set())
                 if not (values & {"default", "0.0.0.0/0", "::/0"} or halves <= values):
-                    raise HelperError("The marked tunnel route is ambiguous")
+                    raise AmbiguousTunnelObservationError("The marked tunnel route is ambiguous")
                 marked_selected.add(row["dev"])
         if len(marked_selected) != 1 or not marked_selected <= marked_devices:
-            raise HelperError("The marked tunnel route is ambiguous")
+            raise AmbiguousTunnelObservationError("The marked tunnel route is ambiguous")
         if not singbox_redirect_mark_present():
             raise HelperError("The marked tunnel redirect could not be verified")
         candidates.update(marked_selected)
     if len(candidates) > 1:
-        raise HelperError("The active tunnel owner is ambiguous")
+        raise AmbiguousTunnelObservationError("The active tunnel owner is ambiguous")
     return candidates
 
 
 def karing_preflight_route(uid):
-    candidates = selected_full_tunnel_devices(uid, exclude_ozero=True)
+    try:
+        candidates = selected_full_tunnel_devices(uid, exclude_ozero=True)
+    except AmbiguousTunnelObservationError:
+        # This RPC only proves whether automatic Karing handover is possible.
+        # Do not turn ambiguity into authorization, or block normal helper
+        # route admission which reports the actual conflict.
+        return {}
     if len(candidates) != 1:
         return {}
     device = next(iter(candidates))
@@ -688,3 +704,61 @@ def require_retained_guard_family(family, operations, relay, bridge_rules=(), al
     if remaining_bridge_rules or seen_bypass != bypass or mark_count != 1 or tunnel_count != 1 or relay_count != int(relay_required):
         raise HelperError("The original policy routing rules are incomplete")
     return missing
+
+
+def find_tunnel_fd_owner(interface_name, proc_root="/proc"):
+    owners = list(itertools.islice(tunnel_fd_owners(interface_name, proc_root), 2))
+    if len(owners) > 1:
+        raise AmbiguousTunnelOwnerError("The tunnel owner is ambiguous")
+    return (owners[0][1], owners[0][2]) if len(owners) == 1 else None
+
+
+def wireguard_interfaces():
+    try:
+        validate_installed_executable(WG_PATH)
+        result = subprocess.run(
+            [WG_PATH, "show", "interfaces"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+        )
+    except MissingHelperDependency:
+        # WireGuard is integrated in Linux; NetworkManager can configure a
+        # kernel device even when the separate wg userspace binary is absent.
+        return kernel_wireguard_interfaces()
+    except (HelperError, OSError, subprocess.SubprocessError):
+        raise WireGuardObservationError("WireGuard interfaces could not be inspected") from None
+    if result.returncode != 0 or len(result.stdout) > 8192 or len(result.stderr) > 8192:
+        raise WireGuardObservationError("WireGuard interfaces could not be inspected")
+    try:
+        interfaces = result.stdout.decode("ascii", "strict").split()
+    except UnicodeDecodeError:
+        raise WireGuardObservationError("WireGuard returned invalid interface data") from None
+    if any(re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", name) is None for name in interfaces):
+        raise WireGuardObservationError("WireGuard returned invalid interface data")
+    return set(interfaces)
+
+
+def kernel_wireguard_interfaces():
+    try:
+        links = query_ip_json(["-d", "link", "show", "type", "wireguard"])
+    except HelperError as failure:
+        raise WireGuardObservationError("WireGuard interfaces could not be inspected") from failure
+    if not isinstance(links, list):
+        raise WireGuardObservationError("WireGuard returned invalid interface data")
+    names = set()
+    for link in links:
+        if (
+            not isinstance(link, dict) or not isinstance(link.get("ifname"), str)
+            or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", link["ifname"]) is None
+            or not isinstance(link.get("linkinfo"), dict) or link["linkinfo"].get("info_kind") != "wireguard"
+            or link["ifname"] in names
+        ):
+            raise WireGuardObservationError("WireGuard returned invalid interface data")
+        names.add(link["ifname"])
+    return names

@@ -29,6 +29,7 @@ import (
 
 	connectip "github.com/Diniboy1123/connect-ip-go"
 	"github.com/quic-go/quic-go/http3"
+	"golang.org/x/net/http2"
 	"github.com/yosida95/uritemplate/v3"
 	"golang.zx2c4.com/wireguard/tun/netstack"
 )
@@ -64,7 +65,7 @@ func writeConfig(dir, name string, client, pin *ecdsa.PrivateKey) {
 	config := map[string]string{
 		"private_key": base64.StdEncoding.EncodeToString(der),
 		"endpoint_pub_key": publicPEM(pin),
-		"endpoint_v4": "127.0.0.1",
+		"endpoint_v4": "127.0.0.1", "endpoint_h2_v4": "127.0.0.1",
 		"ipv4": clientIP.String(), "ipv6": "fd00::2", "id": "local-fixture",
 	}
 	data := must(json.Marshal(config))
@@ -180,9 +181,10 @@ func handleTunnel(w http.ResponseWriter, r *http.Request) {
 }
 
 func main() {
-	if len(os.Args) != 2 {
+	if len(os.Args) != 3 || (os.Args[2] != "h3" && os.Args[2] != "h2") {
 		os.Exit(1)
 	}
+	useH2 := os.Args[2] == "h2"
 	client := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
 	server := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
 	wrong := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
@@ -219,9 +221,30 @@ func main() {
 		},
 	}
 	var serverHTTP *http3.Server
+	var serverHTTP2 *http.Server
 	var udp net.PacketConn
 	port := 0
 	start := func() {
+		if useH2 {
+			tcp := must(net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port)))
+			port = tcp.Addr().(*net.TCPAddr).Port
+			serverHTTP2 = &http.Server{
+				TLSConfig: tlsConfig.Clone(), Handler: http.HandlerFunc(handleH2Tunnel),
+				ReadHeaderTimeout: 5 * time.Second,
+			}
+			if err := http2.ConfigureServer(serverHTTP2, &http2.Server{}); err != nil {
+				_ = tcp.Close()
+				panic("fixture HTTP/2 setup failed")
+			}
+			current := serverHTTP2
+			go func() {
+				if err := current.ServeTLS(tcp, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+					event("ERROR serve")
+				}
+			}()
+			event("READY %d", port)
+			return
+		}
 		udp = must(net.ListenPacket("udp4", fmt.Sprintf("127.0.0.1:%d", port)))
 		port = udp.LocalAddr().(*net.UDPAddr).Port
 		serverHTTP = &http3.Server{
@@ -238,6 +261,10 @@ func main() {
 		event("READY %d", port)
 	}
 	stop := func() {
+		if serverHTTP2 != nil {
+			_ = serverHTTP2.Close()
+			serverHTTP2 = nil
+		}
 		if serverHTTP != nil {
 			_ = serverHTTP.Close()
 			_ = udp.Close()
@@ -253,7 +280,7 @@ func main() {
 			stop()
 			event("STOPPED")
 		case "start":
-			if serverHTTP != nil {
+			if serverHTTP != nil || serverHTTP2 != nil {
 				event("ERROR duplicate-start")
 				return
 			}

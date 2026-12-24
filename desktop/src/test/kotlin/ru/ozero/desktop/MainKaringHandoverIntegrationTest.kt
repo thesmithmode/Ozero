@@ -35,7 +35,7 @@ import ru.ozero.desktop.vpn.core.cancelKaringHandover
 import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
 
 internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
-    private val route = DesktopVpnRouteOwner("tun0", "tun0")
+    private val route = DesktopVpnRouteOwner("tun0", "tun0", 7)
     private val verifiedRoute = route.copy(displayName = "karing")
     private val events = CopyOnWriteArrayList<String>()
 
@@ -57,7 +57,7 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
             DesktopPolicyRuntime(policy) { error("Unexpected policy start") }, policy, DesktopLogStore(),
             DesktopAppNavigationState(), false, ByeDpiDesktopCapabilities(false, false, false, "Offline"),
         ).apply {
-            takeoverRouteSnapshot = { emptySet() }
+            takeoverRouteSnapshot = { setOf(route) }
             coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         }
     }
@@ -71,6 +71,29 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
         byeDpiRuntime.close()
         fptnConnection.stopAndClose()
         urNetworkConnection.stopAndClose()
+    }
+
+    @Test
+    fun `unknown UI route snapshot does not block actual engine admission or authorize handover`() {
+        saveLocalFptnToken()
+        val state = state()
+        state.takeoverRouteSnapshot = { null }
+        state.karingHandover = KaringHandover(
+            linuxPreflight = { error("Unexpected privileged early query") },
+            snapshot = { error("Unexpected Karing observation") },
+            send = { error("Unexpected disconnect") },
+            windows = { false },
+        )
+        try {
+            assertEquals(
+                DesktopEngineStartOutcome.Failed(true, OFFLINE_FPTN_MESSAGE),
+                state.startDesktopEngine("FPTN").get(5, TimeUnit.SECONDS),
+            )
+            assertEquals(listOf("start"), events.toList())
+            assertNull(state.policyRuntime.currentPolicySession)
+        } finally {
+            state.closeState()
+        }
     }
 
     @Test

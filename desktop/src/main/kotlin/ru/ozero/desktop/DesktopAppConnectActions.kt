@@ -293,7 +293,8 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                     }
                     val effectiveConsent = desktopConsentAfterRegistration(
                         consentHandover, registrationRequired, routesBeforeRegistration, observed,
-                    )
+                    ) &&
+                        (!systemVpn || observed?.singleOrNull()?.interfaceIndex != null)
                     if (effectiveConsent) {
                         karingStartupSetupFailure(engineId)?.let {
                             return@connect DesktopEngineStartOutcome.Failed(true, it)
@@ -490,9 +491,9 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
         engineSwitch.releaseCancellation(cancellation)
     }.whenComplete { result, _ ->
         val failedOutcome = result as? DesktopEngineStartOutcome.Failed
-        if (!consentHandover && failedOutcome != null) {
+        if (failedOutcome != null) {
             desktopObservedHandoverPrompt(engineId, failedOutcome, initialRoute.get())?.let {
-                queueDesktopHandoverPrompt(cancellation, it)
+                queueDesktopHandoverPrompt(cancellation, if (consentHandover) it.copy(observedRoute = null) else it)
             }
         }
     }
@@ -514,9 +515,15 @@ internal fun DesktopAppState.queueDesktopHandoverPrompt(
 internal fun DesktopAppState.retryDesktopHandover(
     prompt: DesktopRouteConflictPrompt,
 ): CompletableFuture<DesktopEngineStartOutcome> =
-    prompt.observedRoute?.takeIf { it.interfaceName == prompt.interfaceName && it.interfaceIndex != null }
+    prompt.observedRoute?.takeIf { prompt.canAutomaticallyHandover }
         ?.let { startRegisteredDesktopAttempt(prompt.engineId, true, it, false) { } }
         ?: CompletableFuture.completedFuture(DesktopEngineStartOutcome.Failed(true, HANDOVER_ROUTE_CHANGED))
+
+/** The user has disabled the conflicting VPN themselves; never request helper handover consent. */
+internal fun DesktopAppState.retryDesktopManualHandover(
+    prompt: DesktopRouteConflictPrompt,
+): CompletableFuture<DesktopEngineStartOutcome> =
+    startRegisteredDesktopAttempt(prompt.engineId, false, null, false) { }
 
 internal val DesktopAppState.startDesktopEngine: (String) -> CompletableFuture<DesktopEngineStartOutcome> get() = {
     startDesktopEngineAttempt(it, true)

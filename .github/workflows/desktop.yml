@@ -2025,6 +2025,11 @@ jobs:
         run: |
           /usr/bin/python3 -I -B desktop/tests/smoke_split_dns_doh.py \
             --binary /usr/libexec/ozero/sing-box --helper /usr/libexec/ozero/ozero-net-helper
+      - name: Exercise guarded parallel root-scope DNS with an isolated systemd-resolved
+        if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
+        timeout-minutes: 3
+        run: |
+          sudo env GITHUB_ACTIONS=true /usr/bin/python3 -I -B desktop/tests/smoke_resolved_root_guard.py
       - name: Start the installed application through its desktop menu entry
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         shell: bash
@@ -2141,7 +2146,7 @@ jobs:
             exec runuser -u "$1" -- /usr/bin/python3 -I -B "$2"
           ' sh "$(id -un)" "$PWD/desktop/tests/smoke_linux_deb_opera.py" 2>&1 | tee "$log"
           grep -Fqx 'OZERO_INSTALLED_LINUX_OPERA_CONNECT_OK' "$log"
-      - name: Verify installed MASQUE traffic, pinning and reconnect with a loopback peer
+      - name: Verify installed MASQUE H3 and H2 traffic, pinning and reconnect with loopback peers
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 10
         shell: bash
@@ -2149,7 +2154,7 @@ jobs:
           set -Eeuo pipefail
           fixture="$(mktemp -d "$RUNNER_TEMP/ozero-masque-peer.XXXXXX")"
           trap 'rm -rf -- "$fixture"' EXIT
-          cp desktop/scripts/native/masque/test-peer/{go.mod,main.go} "$fixture/"
+          cp desktop/scripts/native/masque/test-peer/{go.mod,main.go,h2.go} "$fixture/"
           (
             cd "$fixture"
             GOWORK=off GOTOOLCHAIN=go1.26.3 GOPROXY=https://proxy.golang.org \
@@ -2160,6 +2165,8 @@ jobs:
             ip link set lo up
             exec runuser -u "$1" -- /usr/bin/python3 -I -B "$2" "$3"
           ' sh "$(id -un)" "$PWD/desktop/tests/smoke_linux_deb_masque.py" "$fixture/peer" 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_LINUX_MASQUE_H3_CONNECT_OK' "$log"
+          grep -Fqx 'OZERO_INSTALLED_LINUX_MASQUE_H2_CONNECT_OK' "$log"
           grep -Fqx 'OZERO_INSTALLED_LINUX_MASQUE_CONNECT_OK' "$log"
       - name: Verify installed WARP handshake, traffic and reconnect with an isolated local peer
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}

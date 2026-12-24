@@ -22,11 +22,10 @@ class WarpRouteJournalTest(unittest.TestCase):
         public = base64.b64encode(bytes(range(32))).decode("ascii")
         profile = "[Interface]\nPrivateKey = unused-test-value\n[Peer]\nPublicKey = " + public
         disabled = profile + "\nPersistentKeepalive = 0\n"
-        self.assertIsNone(helper.egress_handshake_peer(disabled, False))
-        self.assertIsNone(helper.egress_handshake_peer(profile + "\nPersistentKeepalive = 10\n", True))
-        self.assertEqual(public, helper.egress_handshake_peer(disabled, True))
+        self.assertIsNone(helper.startup_handshake_peer(profile + "\nPersistentKeepalive = 10\n"))
+        self.assertEqual(public, helper.startup_handshake_peer(disabled))
         with self.assertRaises(helper.HelperError):
-            helper.egress_handshake_peer("[Peer]\nPublicKey = invalid\nPersistentKeepalive = 0\n", True)
+            helper.startup_handshake_peer("[Peer]\nPublicKey = invalid\nPersistentKeepalive = 0\n")
         with mock.patch.object(helper.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
             for seconds in (25, 0):
                 helper.set_egress_handshake_interval("ozero0", public, seconds)

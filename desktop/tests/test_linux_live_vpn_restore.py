@@ -244,8 +244,7 @@ class LiveVpnRestoreTest(unittest.TestCase):
             mock.patch.object(helper, "restore_network_manager_vpns") as restore,
             mock.patch.object(helper, "write_state") as write,
         ):
-            with self.assertRaisesRegex(helper.HelperError, "owner is ambiguous"):
-                helper.karing_preflight_route(1000)
+            self.assertEqual({}, helper.karing_preflight_route(1000))
             with self.assertRaisesRegex(helper.HelperError, "owner is ambiguous"):
                 helper.restore_managed_vpns(state)
         self.assertIn("2620:fe::fe", probes)

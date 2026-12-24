@@ -122,7 +122,8 @@ def transfer(port):
         require(receive(sock, len(payload) + 5) == b"ECHO:" + payload, "Tunnel echo mismatch")
 
 
-def run(peer, directory):
+def run(peer, directory, transport):
+    require(transport in {"h2", "h3"}, "Unknown MASQUE fixture transport")
     require(os.geteuid() != 0, "Smoke must run without root")
     require({name for _, name in socket.if_nameindex()} == {"lo"},
             "Network namespace must contain only loopback")
@@ -137,12 +138,13 @@ def run(peer, directory):
         lines = contents(events).splitlines()
         failures = [line for line in lines if line.startswith("ERROR ")]
         if failures:
-            stages = {"request", "netstack", "listener", "proxy", "capsules", "serve", "duplicate-start", "command"}
+            stages = {"request", "netstack", "listener", "proxy", "capsules", "serve",
+                      "duplicate-start", "command", "h2-capsule"}
             stage = failures[0].removeprefix("ERROR ")
             raise RuntimeError("MASQUE peer failed at " + (stage if stage in stages else "unknown"))
         return lines.count(event)
 
-    with process([str(peer), str(directory)], directory, events, stdin=subprocess.PIPE) as server:
+    with process([str(peer), str(directory), transport], directory, events, stdin=subprocess.PIPE) as server:
         wait_for(lambda: any(line.startswith("READY ") for line in contents(events).splitlines()),
                  15, "peer startup", [server])
         port = int(next(line.split()[1] for line in contents(events).splitlines() if line.startswith("READY ")))
@@ -150,10 +152,13 @@ def run(peer, directory):
         socks_port = free_port()
 
         def command(config):
-            return [str(binary), "--config", str(directory / config), "socks",
+            args = [str(binary), "--config", str(directory / config), "socks",
                     "--bind", "127.0.0.1", "--port", str(socks_port), "--connect-port", str(port),
                     "--always-reconnect", "--no-tunnel-ipv6", "--on-connect", str(hook),
                     "--on-disconnect", str(hook)]
+            if transport == "h2":
+                args.append("--http2")
+            return args
 
         # A wrong server pin must fail before CONNECT-IP and never mark readiness.
         bad_log = directory / "wrong-client.log"
@@ -202,8 +207,11 @@ def run(peer, directory):
 def main():
     require(len(sys.argv) == 2, "Expected test peer executable")
     peer = Path(sys.argv[1]).resolve(strict=True)
-    with tempfile.TemporaryDirectory(prefix="ozero-masque-") as directory:
-        run(peer, Path(directory))
+    for transport in ("h3", "h2"):
+        with tempfile.TemporaryDirectory(prefix="ozero-masque-" + transport + "-") as directory:
+            run(peer, Path(directory), transport)
+        marker = "OZERO_INSTALLED_LINUX_MASQUE_" + transport.upper() + "_CONNECT_OK"
+        print(marker, flush=True)
     print("OZERO_INSTALLED_LINUX_MASQUE_CONNECT_OK")
 
 

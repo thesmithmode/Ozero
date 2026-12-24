@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.desktop.vpn.linux.LinuxHelperReady
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
@@ -48,6 +49,24 @@ class LinuxHelperPolicyTunProcessTest {
         assertEquals(PolicyTunProcess.State.Stopped, process.stop())
         assertEquals(listOf(30_000L), stops)
         assertEquals(PolicyTunProcess.State.Stopped, process.stop())
+    }
+
+    @Test
+    fun `authorization failure before helper startup never requests a second authorization to stop`() {
+        var starts = 0
+        val process = LinuxHelperPolicyTunProcess(
+            stopLease = { _, _ -> error("No helper lease was created") },
+            startLease = { leaseId, _ ->
+                if (starts++ == 0) throw LinuxHelperBrokerException("Cancelled", helperDidNotRun = true)
+                LinuxHelperSessionLease(leaseId, LinuxHelperReady("READY", pid = 42), CompletableFuture()) {}
+            },
+        )
+        assertTrue(process.start("{}", directory) is PolicyTunProcess.State.Failed)
+        assertEquals(PolicyTunProcess.State.Stopped, process.stop())
+        assertEquals(PolicyTunProcess.State.Stopped, process.state())
+        assertEquals(PolicyTunProcess.State.Running(42), process.start("{}", directory))
+        assertEquals(PolicyTunProcess.State.Stopped, process.stop())
+        assertEquals(2, starts)
     }
 
     @Test

@@ -118,13 +118,14 @@ internal class DesktopTakeoverActionRevalidationTest : MainDesktopActionFixture(
             configureMasqueForTakeover()
             val reads = AtomicInteger()
             val commands = AtomicInteger()
+            takeoverRouteSnapshot = { setOf(DesktopVpnRouteOwner("Karing", "Karing", 7)) }
             karingHandover = KaringHandover(
                 linuxPreflight = null,
                 snapshot = {
                     if (reads.incrementAndGet() == 1) {
                         masqueSettings = masqueSettings.copy(profile = null)
                     }
-                    setOf(DesktopVpnRouteOwner("Karing", "Karing"))
+                    setOf(DesktopVpnRouteOwner("Karing", "Karing", 7))
                 },
                 send = {
                     commands.incrementAndGet()
@@ -188,6 +189,7 @@ internal class DesktopTakeoverActionRevalidationTest : MainDesktopActionFixture(
             val inspecting = CountDownLatch(1)
             val release = CountDownLatch(1)
             val commands = AtomicInteger()
+            takeoverRouteSnapshot = { setOf(DesktopVpnRouteOwner("Karing", "Karing", 7)) }
             karingHandover = KaringHandover(
                 linuxPreflight = null,
                 snapshot = {
@@ -195,7 +197,7 @@ internal class DesktopTakeoverActionRevalidationTest : MainDesktopActionFixture(
                     check(release.await(5, TimeUnit.SECONDS))
                     // Keep the real engine unconfigured even if cancellation is ignored.
                     masqueSettings = masqueSettings.copy(profile = null)
-                    setOf(DesktopVpnRouteOwner("Karing", "Karing"))
+                    setOf(DesktopVpnRouteOwner("Karing", "Karing", 7))
                 },
                 send = {
                     commands.incrementAndGet()

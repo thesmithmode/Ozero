@@ -16,6 +16,7 @@ import re
 import secrets
 import select
 import socket
+import stat
 import shutil
 import subprocess
 import sys
@@ -34,7 +35,7 @@ SERVICE_MARKERS = {
 }
 NETNS_PREFIX = "ozero-polkit-"
 SAFE_MARKER = re.compile(
-    r"(?:OZERO_POLKIT_[A-Z0-9_]{1,90}(?:=-?[0-9]{1,4})?"
+    r"(?:OZERO_POLKIT_[A-Z0-9_]{1,90}(?:=-?[0-9]{1,5})?"
     r"|OZERO_INSTALLED_LINUX_VPN_STAGE=[a-z0-9-]{1,80}"
     r"|OZERO_INSTALLED_VPN_CODE [A-Z0-9_]{1,80}"
     r"|OZERO_INSTALLED_VPN_STOP_KIND (?:io|timeout|cancelled|interrupted|illegal-state|other|none)"
@@ -51,7 +52,29 @@ def stage(marker):
 
 def fixed_markers(raw):
     # Never forward arbitrary output from application/helper/PAM/GUI tools.
-    return [line for line in raw.splitlines() if SAFE_MARKER.fullmatch(line)]
+    # The package smoke emits trusted helper stack frames as file basename,
+    # function and source line. Keep only fixed lifecycle function names.
+    allowed_frames = {
+        "validate_tun_device_access", "create_hev_lease", "find_active_hev_lease",
+        "ensure_tun_interface", "start_singbox_tun", "find_active_singbox_tun_lease",
+        "ensure_singbox_tun_interface", "start_routes", "start_warp_lease",
+        "create_persistent_tun", "start_fptn_tun", "start_urnetwork_tun",
+    }
+    markers = []
+    diagnostic = False
+    for line in raw.splitlines():
+        if SAFE_MARKER.fullmatch(line):
+            markers.append(line)
+            diagnostic = False
+        elif line.startswith("OZERO_INSTALLED_LINUX_HELPER_DIAGNOSTIC="):
+            diagnostic = True
+        elif diagnostic:
+            frame = re.fullmatch(r"  at ([a-z_]+)\(ozero-net-helper:([1-9][0-9]{0,4})\)", line)
+            if frame is None:
+                diagnostic = False
+            elif frame[1] in allowed_frames:
+                markers.append("OZERO_POLKIT_HELPER_FRAME_" + frame[1].upper() + "=" + frame[2])
+    return markers
 
 
 def log_markers(path):
@@ -136,8 +159,108 @@ def require_private_network(namespace):
     expected = os.stat("/run/netns/" + namespace)
     if (actual.st_dev, actual.st_ino) != (expected.st_dev, expected.st_ino):
         raise RuntimeError("The fixture process is not in its owned network namespace")
-    if {name for _, name in socket.if_nameindex()} != {"lo"}:
+    interfaces = socket.if_nameindex()
+    if {name for _, name in interfaces} != {"lo"}:
         raise RuntimeError("The fixture refuses non-loopback network interfaces")
+    require_matching_net_sysfs(interfaces)
+
+
+def require_matching_net_sysfs(interfaces, sysfs=Path("/sys/class/net")):
+    # setns(CLONE_NEWNET) alone does not change the sysfs superblock. The
+    # installed helper uses both netlink and /sys/class/net, so the fixture
+    # must expose precisely the same network devices in both views.
+    expected = {name: index for index, name in interfaces}
+    try:
+        actual = {entry.name: int((entry / "ifindex").read_text().strip())
+                  for entry in sysfs.iterdir()}
+    except (OSError, ValueError):
+        raise RuntimeError("The fixture cannot inspect its network sysfs view") from None
+    if actual != expected:
+        raise RuntimeError("The fixture network sysfs differs from netlink")
+
+
+def prepare_private_net_sysfs(namespace, mountpoint):
+    # nsenter selects only the network namespace. Mount the target sysfs at a
+    # unique root-owned temporary path, never over the runner's actual /sys.
+    # systemd v249 NetworkNamespacePath does not remount sysfs on its own.
+    run(["/usr/bin/nsenter", "--net=/run/netns/" + namespace,
+         "/usr/bin/mount", "-t", "sysfs", "-o", "ro,nodev,nosuid,noexec", "sysfs", str(mountpoint)])
+    entries = json.loads(run(["ip", "-n", namespace, "-j", "link", "show"],
+                             capture_output=True, text=True).stdout)
+    interfaces = [(entry["ifindex"], entry["ifname"]) for entry in entries]
+    if {name for _, name in interfaces} != {"lo"}:
+        raise RuntimeError("The fixture refuses non-loopback network interfaces")
+    require_matching_net_sysfs(interfaces, mountpoint / "class/net")
+    # class/net entries are relative symlinks into devices/virtual/net. Bind
+    # these two directories only: leave real cgroup and tty/seat sysfs intact.
+    virtual = mountpoint / "devices/virtual/net"
+    if {entry.name for entry in virtual.iterdir()} != {"lo"}:
+        raise RuntimeError("The fixture network sysfs differs from netlink")
+    stage("OZERO_POLKIT_TARGET_SYSFS_READY")
+
+
+def bind_private_net_sysfs(mountpoint):
+    return ("--property=BindReadOnlyPaths=" + str(mountpoint / "class/net") + ":/sys/class/net "
+            + str(mountpoint / "devices/virtual/net") + ":/sys/devices/virtual/net")
+
+
+
+def inspect_tun_device():
+    try:
+        info = os.lstat("/dev/net/tun")
+    except OSError as failure:
+        stage("OZERO_POLKIT_TUN_STAT_ERRNO=" + str(failure.errno or 0))
+        return None
+    if (not stat.S_ISCHR(info.st_mode) or info.st_uid != 0
+            or (os.major(info.st_rdev), os.minor(info.st_rdev)) != (10, 200)):
+        stage("OZERO_POLKIT_TUN_IDENTITY_INVALID")
+        return None
+    stage("OZERO_POLKIT_TUN_MODE=" + str(stat.S_IMODE(info.st_mode)))
+    return info
+
+
+def fixture_primary_gid(info, default_gid, runner_gid):
+    # Synthetic account should match the ordinary installed test's primary
+    # device group only when that is necessary for this exact real TUN node.
+    # Never grant group 0, mutate the character device, or add a capability.
+    if info is not None and info.st_mode & 0o006 != 0o006:
+        if info.st_gid > 0 and info.st_gid == runner_gid and info.st_mode & 0o060 == 0o060:
+            return info.st_gid
+    return default_gid
+
+
+def fixture_runner_gid():
+    uid = os.environ.get("SUDO_UID", "")
+    if not uid.isdecimal() or int(uid) <= 0:
+        return None
+    try:
+        return pwd.getpwuid(int(uid)).pw_gid
+    except KeyError:
+        return None
+
+
+def report_actual_caller_tun():
+    info = inspect_tun_device()
+    if info is None:
+        return
+    mode = stat.S_IMODE(info.st_mode)
+    if os.getuid() == info.st_uid:
+        access = mode >> 6
+    elif os.getgid() == info.st_gid:
+        access = mode >> 3
+    else:
+        access = mode
+    stage("OZERO_POLKIT_TUN_PRIMARY_ACCESS=" + str(access & 0o7))
+    try:
+        # An open alone does not create a TUN interface (TUNSETIFF is not
+        # invoked). This records actual kernel denial rather than guessing
+        # from mode bits, without mutating the namespace or device.
+        fd = os.open("/dev/net/tun", os.O_RDWR | os.O_CLOEXEC | os.O_NONBLOCK | os.O_NOFOLLOW)
+    except OSError as failure:
+        stage("OZERO_POLKIT_TUN_CALLER_OPEN_ERRNO=" + str(failure.errno or 0))
+    else:
+        os.close(fd)
+        stage("OZERO_POLKIT_TUN_CALLER_OPEN_OK")
 
 
 def retire_process(process):
@@ -306,6 +429,7 @@ def require_lifecycle_evidence(result, submitted, markers):
 def run_lifecycle(launcher, password_file, namespace):
     require_private_network(namespace)
     require_active_session()
+    report_actual_caller_tun()
     environment = os.environ.copy()
     for key in ("OZERO_INSTALLED_POLICY_LAB", "OZERO_INSTALLED_IPV6_BLOCK_LAB"):
         environment.pop(key, None)
@@ -431,7 +555,7 @@ def retire_login(login, unit):
                 login.wait(timeout=3)
 
 
-def synthetic_account(user, home):
+def synthetic_account(user, home, expected_gid):
     # Consult only the exact local fixture row, never any unrelated account data.
     rows = [line.split(":") for line in Path("/etc/passwd").read_text().splitlines()
             if line.split(":", 1)[0] == user]
@@ -441,14 +565,14 @@ def synthetic_account(user, home):
         raise RuntimeError("Synthetic account has an unexpected identity")
     account = pwd.getpwnam(user)
     if (account.pw_dir != str(home) or account.pw_uid <= 0 or str(account.pw_uid) != rows[0][2]
-            or str(account.pw_gid) != rows[0][3] or account.pw_gid != grp.getgrnam("nogroup").gr_gid):
+            or str(account.pw_gid) != rows[0][3] or account.pw_gid != expected_gid):
         raise RuntimeError("Synthetic account identity did not match the fixture")
     return account
 
 
-def cleanup_account(user, service_unit, login_unit, home):
+def cleanup_account(user, service_unit, login_unit, home, expected_gid):
     failures = []
-    if synthetic_account(user, home) is None:
+    if synthetic_account(user, home, expected_gid) is None:
         return
     for command in (
         ["systemctl", "stop", service_unit, login_unit],
@@ -483,6 +607,10 @@ def installed_fixture(launcher, menu_script):
         raise RuntimeError("Refusing to take over an existing active seat login")
     vt = seat_vt(seat)
     stage("OZERO_POLKIT_FIXTURE_REAL_SEAT_AVAILABLE")
+    default_gid = grp.getgrnam("nogroup").gr_gid
+    expected_gid = fixture_primary_gid(inspect_tun_device(), default_gid, fixture_runner_gid())
+    stage("OZERO_POLKIT_FIXTURE_TUN_PRIMARY_GROUP_MATCH" if expected_gid != default_gid
+          else "OZERO_POLKIT_FIXTURE_DEFAULT_PRIMARY_GROUP")
     suffix = secrets.token_hex(5)
     namespace = NETNS_PREFIX + suffix
     namespace_path = "/run/netns/" + namespace
@@ -502,19 +630,22 @@ def installed_fixture(launcher, menu_script):
         menu.chmod(0o644)
         home = root / "home"
         home.mkdir(mode=0o700)
-        if synthetic_account(user, home) is not None:
+        target_sysfs = root / "net-sysfs"
+        target_sysfs.mkdir(mode=0o755)
+        if synthetic_account(user, home, expected_gid) is not None:
             raise RuntimeError("Unexpected preexisting synthetic account name")
         try:
             run(["ip", "netns", "add", namespace])
             run(["ip", "-n", namespace, "link", "set", "lo", "up"])
             stage("OZERO_POLKIT_PRIVATE_NAMESPACE_READY")
+            prepare_private_net_sysfs(namespace, target_sysfs)
             # Avoid copying /etc/skel, login database initialization and
             # creating a new group; none are needed for this one login.
             run(["useradd", "--no-log-init", "--no-create-home", "--no-user-group",
-                 "--home-dir", str(home), "--gid", str(grp.getgrnam("nogroup").gr_gid),
+                 "--home-dir", str(home), "--gid", str(expected_gid),
                  "--shell", "/bin/sh", "--groups", "sudo", user],
                 timeout=60, stdin=subprocess.DEVNULL)
-            account = synthetic_account(user, home)
+            account = synthetic_account(user, home, expected_gid)
             if account is None:
                 raise RuntimeError("Account creation did not create the exact synthetic row")
             os.chown(home, account.pw_uid, account.pw_gid)
@@ -529,7 +660,8 @@ def installed_fixture(launcher, menu_script):
                 os.fchown(output.fileno(), account.pw_uid, account.pw_gid)
             del password
             command = ["systemd-run", "--quiet", "--collect", "--wait", "--pipe", "--uid", user,
-                       "--property=NetworkNamespacePath=" + namespace_path]
+                       "--property=NetworkNamespacePath=" + namespace_path,
+                       bind_private_net_sysfs(target_sysfs)]
             login_log = root / "session.log"
             with os.fdopen(os.open(login_log, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as output, subprocess.Popen(
                 [*command, "--unit", login_unit, "--property=PAMName=login",
@@ -571,20 +703,27 @@ def installed_fixture(launcher, menu_script):
                         relay_markers(login_log)
         finally:
             try:
-                cleanup_account(user, service_unit, login_unit, home)
+                cleanup_account(user, service_unit, login_unit, home, expected_gid)
             finally:
-                # Even ip-netns-add can fail after creating the new path.
-                # Its random name was verified absent before this fixture.
-                if Path(namespace_path).exists():
-                    try:
-                        result = run(["ip", "netns", "pids", namespace], capture_output=True, text=True)
-                        if result.stdout.strip():
-                            raise RuntimeError("Owned fixture namespace retained processes after account retirement")
-                    finally:
-                        run(["ip", "netns", "del", namespace])
-                if state.exists() and any(entry.name not in {"lock", "broker-admission.lock"} for entry in state.iterdir()):
-                    raise RuntimeError("Authentic Polkit VPN fixture left helper journal state")
-                stage("OZERO_POLKIT_PRIVATE_NAMESPACE_RETIRED")
+                try:
+                    # Retire only our temporary mount, after the units with
+                    # the private bind views have been retired.
+                    if target_sysfs.is_mount():
+                        run(["/usr/bin/umount", str(target_sysfs)])
+                        stage("OZERO_POLKIT_TARGET_SYSFS_RETIRED")
+                finally:
+                    # Even ip-netns-add can fail after creating the new path.
+                    # Its random name was verified absent before this fixture.
+                    if Path(namespace_path).exists():
+                        try:
+                            result = run(["ip", "netns", "pids", namespace], capture_output=True, text=True)
+                            if result.stdout.strip():
+                                raise RuntimeError("Owned fixture namespace retained processes after account retirement")
+                        finally:
+                            run(["ip", "netns", "del", namespace])
+                    if state.exists() and any(entry.name not in {"lock", "broker-admission.lock"} for entry in state.iterdir()):
+                        raise RuntimeError("Authentic Polkit VPN fixture left helper journal state")
+                    stage("OZERO_POLKIT_PRIVATE_NAMESPACE_RETIRED")
 
 
 def main(args):
@@ -635,6 +774,8 @@ if __name__ == "__main__":
                 "Authentic Polkit VPN fixture left helper journal state": "HELPER_JOURNAL_RETAINED",
                 "The fixture process is not in its owned network namespace": "NAMESPACE_IDENTITY_MISMATCH",
                 "The fixture refuses non-loopback network interfaces": "UNEXPECTED_NETWORK_INTERFACE",
+                "The fixture cannot inspect its network sysfs view": "SYSFS_INSPECTION_FAILED",
+                "The fixture network sysfs differs from netlink": "SYSFS_NETLINK_MISMATCH",
             }
             stage("OZERO_POLKIT_ERROR_" + known_failures.get(str(failure), "OTHER"))
         raise SystemExit(1) from None

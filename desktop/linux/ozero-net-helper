@@ -220,6 +220,18 @@ class MissingHelperDependency(HelperError):
     pass
 
 
+class UnreachableIpv6Observation(HelperError):
+    """A known numeric IPv6 route-get probe has no route."""
+
+
+class AmbiguousTunnelObservationError(HelperError):
+    """More than one possible route owner; not authority to disconnect."""
+
+
+class AmbiguousTunnelOwnerError(HelperError):
+    """More than one process holds a tunnel descriptor."""
+
+
 class TunUnavailableError(HelperError):
     pass
 
@@ -451,7 +463,10 @@ def validate_no_file_capabilities(path):
     try:
         capabilities = os.getxattr(path, "security.capability", follow_symlinks=False)
     except OSError as failure:
-        if failure.errno == errno.ENODATA:
+        # Linux capability loading treats an unsupported xattr exactly as
+        # an absent security.capability (commoncap.c, get_vfs_caps_from_disk).
+        # Access failures and I/O errors are not evidence of absence.
+        if failure.errno in (errno.ENODATA, errno.EOPNOTSUPP):
             return
         raise HelperError("A required executable's capabilities could not be checked") from None
     if capabilities:
@@ -493,7 +508,27 @@ def validate_installed_executable(path):
             raise HelperError("A required system component is not trusted")
         resolved = os.path.realpath(path)
         if not resolved.startswith("/usr/"):
-            raise HelperError("A required system component is not trusted")
+            # Older non-usrmerge installations may have /usr/sbin/ip
+            # symlinked directly to /bin/ip or /sbin/ip. Permit only exact
+            # aliases of a known system executable, never arbitrary /bin
+            # descendants or a mutable intermediate symlink.
+            known_paths = {IP_PATH, NFT_PATH, NMCLI_PATH, SYSTEMCTL_PATH, WG_PATH, RESOLVECTL_PATH}
+            basename = os.path.basename(path)
+            if path not in known_paths or resolved not in ("/bin/" + basename, "/sbin/" + basename):
+                raise HelperError("A required system component is not trusted")
+            try:
+                target = os.readlink(path)
+            except OSError:
+                raise HelperError("A required system component is not trusted") from None
+            if target not in (resolved, os.path.relpath(resolved, os.path.dirname(path))):
+                raise HelperError("A required system component is not trusted")
+            validate_root_directory("/")
+            validate_root_directory("/usr")
+            if os.path.dirname(path) == "/usr/sbin":
+                validate_sbin_directory()
+            else:
+                validate_root_directory("/usr/bin")
+            validate_root_directory(os.path.dirname(resolved))
         validate_installed_file(resolved, executable=True)
         validate_no_file_capabilities(resolved)
         return
@@ -1562,6 +1597,14 @@ def run_ip(arguments, allow_missing=False):
         and result.stderr == MISSING_JSON_ROUTE_TABLE_STDERR[arguments[1]]
     ):
         return b"[]"
+    if (
+        len(arguments) == 7 and arguments[:4] == ["-j", "-6", "route", "get"]
+        and arguments[4] in {"2606:4700:4700::1111", "2620:fe::fe"}
+        and arguments[5] == "uid" and re.fullmatch(r"(?:0|[1-9][0-9]{0,9})", arguments[6]) is not None
+        and result.returncode == 2 and result.stdout in MISSING_JSON_ROUTE_TABLE_STDOUT
+        and result.stderr == b"RTNETLINK answers: Network is unreachable\n"
+    ):
+        raise UnreachableIpv6Observation("The IPv6 observation has no route")
     detail = result.stderr.decode("utf-8", "replace")
     if re.fullmatch(r'Object "[A-Za-z0-9_-]{1,32}" is unknown, try "ip help"\.\s*', detail):
         raise UnsupportedHelperToolError("The installed iproute2 does not support a required operation")
@@ -3229,7 +3272,12 @@ def describe_tunnel_device(table, device):
     is_kernel_tun = os.path.exists("/sys/class/net/" + device + "/tun_flags")
     if kind not in {"tun", "wireguard", "ipip", "sit", "gre", "vti", "xfrm", "ip6tnl", "ip6gre"} and not is_kernel_tun:
         return None
-    owner_info = find_tunnel_fd_owner(device)
+    try:
+        owner_info = find_tunnel_fd_owner(device)
+    except AmbiguousTunnelOwnerError:
+        # The link is a real conflicting tunnel, but no process identity
+        # was established. Manual recovery is safe; picking a PID is not.
+        return table, device, None
     owner = "wireguard" if kind == "wireguard" else None
     if owner_info is not None:
         owner = f"{owner_info[1]} uid={owner_info[0]}"
@@ -3259,7 +3307,7 @@ def recognize_vpn_handover(device, owner):
         return None, None, None, "ambiguous"
     if network_manager_matches and network_manager_matches[0][1] == "wireguard":
         return "network-manager", network_manager_matches[0], None, "confirmed"
-    if owner == "openvpn uid=0":
+    if safe_tunnel_owner_name(owner) == "openvpn":
         try:
             systemd_vpn = openvpn_unit_for_device(device)
         except HelperError:
@@ -3335,13 +3383,6 @@ def describe_fakeip_address_conflict(interface_name):
         if conflict is not None:
             return conflict
     return None
-
-
-def find_tunnel_fd_owner(interface_name, proc_root="/proc"):
-    owners = list(itertools.islice(tunnel_fd_owners(interface_name, proc_root), 2))
-    if len(owners) > 1:
-        raise HelperError("The tunnel owner is ambiguous")
-    return (owners[0][1], owners[0][2]) if len(owners) == 1 else None
 
 
 def karing_packaged_executable_matches(executable, target, identity):
@@ -3999,7 +4040,7 @@ def disconnect_network_manager_vpn(connection_uuid, device, connection_type):
         raise HelperError("NetworkManager returned excessive handover data")
     if result.returncode != 0:
         raise HelperError("The recognized NetworkManager VPN could not be disconnected")
-    if any(row[0] == connection_uuid for row in active_network_manager_vpns()):
+    if not wait_vpn_handoff_teardown(lambda: any(row[0] == connection_uuid for row in active_network_manager_vpns())):
         raise HelperError("The recognized NetworkManager VPN is still active")
 
 
@@ -4163,7 +4204,7 @@ def openvpn_unit_for_device(device):
     if len(owners) != 1:
         return None
     pid, uid, name, _start_ticks = owners[0]
-    if uid != 0 or name != "openvpn":
+    if name != "openvpn":
         return None
     group = systemd_control_group(pid)
     unit = group.rsplit("/", 1)[-1] if group else ""
@@ -4183,35 +4224,6 @@ def openvpn_unit_for_device(device):
     return {"unit": unit, "device": device}, owners[0]
 
 
-def wireguard_interfaces():
-    try:
-        validate_installed_executable(WG_PATH)
-        result = subprocess.run(
-            [WG_PATH, "show", "interfaces"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=IP_TIMEOUT_SECONDS,
-            check=False,
-            close_fds=True,
-            env=SAFE_ENVIRONMENT,
-            shell=False,
-        )
-    except MissingHelperDependency:
-        raise
-    except (HelperError, OSError, subprocess.SubprocessError):
-        raise WireGuardObservationError("WireGuard interfaces could not be inspected") from None
-    if result.returncode != 0 or len(result.stdout) > 8192 or len(result.stderr) > 8192:
-        raise WireGuardObservationError("WireGuard interfaces could not be inspected")
-    try:
-        interfaces = result.stdout.decode("ascii", "strict").split()
-    except UnicodeDecodeError:
-        raise WireGuardObservationError("WireGuard returned invalid interface data") from None
-    if any(re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", name) is None for name in interfaces):
-        raise WireGuardObservationError("WireGuard returned invalid interface data")
-    return set(interfaces)
-
-
 def wgquick_unit_for_device(device):
     if not isinstance(device, str) or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device) is None:
         return None
@@ -4224,11 +4236,21 @@ def wgquick_unit_for_device(device):
     return {"unit": unit, "device": device}
 
 
+def wait_vpn_handoff_teardown(pending, timeout_seconds=5.0):
+    deadline = time.monotonic() + timeout_seconds
+    while pending():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(0.1, remaining))
+    return True
+
+
 def disconnect_openvpn_unit(connection, owner):
     if openvpn_unit_for_device(connection["device"]) != (connection, owner):
         raise HelperError("The systemd VPN identity changed before handover")
     run_systemctl(["stop", "--", connection["unit"]])
-    if os.path.exists("/sys/class/net/" + connection["device"]):
+    if not wait_vpn_handoff_teardown(lambda: os.path.exists("/sys/class/net/" + connection["device"])):
         raise HelperError("The systemd VPN interface is still present")
 
 
@@ -4240,7 +4262,7 @@ def disconnect_wgquick_unit(connection):
     properties = vpn_unit_properties(connection["unit"])
     if properties["ActiveState"] not in {"inactive", "failed"}:
         raise HelperError("The systemd WireGuard unit is still active")
-    if os.path.exists("/sys/class/net/" + connection["device"]):
+    if not wait_vpn_handoff_teardown(lambda: os.path.exists("/sys/class/net/" + connection["device"])):
         raise HelperError("The WireGuard interface is still present")
     if connection["device"] in wireguard_interfaces():
         raise HelperError("The systemd WireGuard interface is still present")
@@ -4635,16 +4657,26 @@ def selected_full_tunnel_devices(uid, exclude_ozero=False):
         if not eligible:
             continue
         selected = set()
+        missing_ipv6 = 0
         for destination in destinations:
-            lookup = query_ip_json(["-" + str(family), "route", "get", destination, "uid", str(uid)])
+            try:
+                lookup = query_ip_json(["-" + str(family), "route", "get", destination, "uid", str(uid)])
+            except UnreachableIpv6Observation:
+                if family != 6:
+                    raise
+                missing_ipv6 += 1
+                continue
             if not isinstance(lookup, list) or not lookup or any(
                 not isinstance(row, dict) or not isinstance(row.get("dev"), str) for row in lookup
             ):
                 raise HelperError("The local route table could not be inspected")
             selected.update(row["dev"] for row in lookup)
-        if len(selected) != 1:
-            raise HelperError("The active tunnel route is ambiguous")
-        candidates.update(eligible & selected)
+        if missing_ipv6 != len(destinations):
+            if missing_ipv6 or len(selected) != 1:
+                raise AmbiguousTunnelObservationError("The active tunnel route is ambiguous")
+            candidates.update(eligible & selected)
+        # Both unmarked IPv6 probes can have no route while a separate marked
+        # tunnel handles traffic. Always inspect marked ownership below.
         # sing-tun can redirect local traffic in nftables before its marked
         # policy lookup. An ordinary route get then still selects the uplink.
         rules = query_ip_json(["-" + str(family), "rule", "show"])
@@ -4670,20 +4702,26 @@ def selected_full_tunnel_devices(uid, exclude_ozero=False):
                 table = str(routing_number(row["table"]))
                 values = prefixes.get((row["dev"], table), set())
                 if not (values & {"default", "0.0.0.0/0", "::/0"} or halves <= values):
-                    raise HelperError("The marked tunnel route is ambiguous")
+                    raise AmbiguousTunnelObservationError("The marked tunnel route is ambiguous")
                 marked_selected.add(row["dev"])
         if len(marked_selected) != 1 or not marked_selected <= marked_devices:
-            raise HelperError("The marked tunnel route is ambiguous")
+            raise AmbiguousTunnelObservationError("The marked tunnel route is ambiguous")
         if not singbox_redirect_mark_present():
             raise HelperError("The marked tunnel redirect could not be verified")
         candidates.update(marked_selected)
     if len(candidates) > 1:
-        raise HelperError("The active tunnel owner is ambiguous")
+        raise AmbiguousTunnelObservationError("The active tunnel owner is ambiguous")
     return candidates
 
 
 def karing_preflight_route(uid):
-    candidates = selected_full_tunnel_devices(uid, exclude_ozero=True)
+    try:
+        candidates = selected_full_tunnel_devices(uid, exclude_ozero=True)
+    except AmbiguousTunnelObservationError:
+        # This RPC only proves whether automatic Karing handover is possible.
+        # Do not turn ambiguity into authorization, or block normal helper
+        # route admission which reports the actual conflict.
+        return {}
     if len(candidates) != 1:
         return {}
     device = next(iter(candidates))
@@ -4999,6 +5037,64 @@ def require_retained_guard_family(family, operations, relay, bridge_rules=(), al
     if remaining_bridge_rules or seen_bypass != bypass or mark_count != 1 or tunnel_count != 1 or relay_count != int(relay_required):
         raise HelperError("The original policy routing rules are incomplete")
     return missing
+
+
+def find_tunnel_fd_owner(interface_name, proc_root="/proc"):
+    owners = list(itertools.islice(tunnel_fd_owners(interface_name, proc_root), 2))
+    if len(owners) > 1:
+        raise AmbiguousTunnelOwnerError("The tunnel owner is ambiguous")
+    return (owners[0][1], owners[0][2]) if len(owners) == 1 else None
+
+
+def wireguard_interfaces():
+    try:
+        validate_installed_executable(WG_PATH)
+        result = subprocess.run(
+            [WG_PATH, "show", "interfaces"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+        )
+    except MissingHelperDependency:
+        # WireGuard is integrated in Linux; NetworkManager can configure a
+        # kernel device even when the separate wg userspace binary is absent.
+        return kernel_wireguard_interfaces()
+    except (HelperError, OSError, subprocess.SubprocessError):
+        raise WireGuardObservationError("WireGuard interfaces could not be inspected") from None
+    if result.returncode != 0 or len(result.stdout) > 8192 or len(result.stderr) > 8192:
+        raise WireGuardObservationError("WireGuard interfaces could not be inspected")
+    try:
+        interfaces = result.stdout.decode("ascii", "strict").split()
+    except UnicodeDecodeError:
+        raise WireGuardObservationError("WireGuard returned invalid interface data") from None
+    if any(re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", name) is None for name in interfaces):
+        raise WireGuardObservationError("WireGuard returned invalid interface data")
+    return set(interfaces)
+
+
+def kernel_wireguard_interfaces():
+    try:
+        links = query_ip_json(["-d", "link", "show", "type", "wireguard"])
+    except HelperError as failure:
+        raise WireGuardObservationError("WireGuard interfaces could not be inspected") from failure
+    if not isinstance(links, list):
+        raise WireGuardObservationError("WireGuard returned invalid interface data")
+    names = set()
+    for link in links:
+        if (
+            not isinstance(link, dict) or not isinstance(link.get("ifname"), str)
+            or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", link["ifname"]) is None
+            or not isinstance(link.get("linkinfo"), dict) or link["linkinfo"].get("info_kind") != "wireguard"
+            or link["ifname"] in names
+        ):
+            raise WireGuardObservationError("WireGuard returned invalid interface data")
+        names.add(link["ifname"])
+    return names
 
 
 def bridge_return_routes(operation, *, owned_only=False, local=False):
@@ -7122,10 +7218,10 @@ def has_warp_peer_handshake(interface_name):
     return False
 
 
-def egress_handshake_peer(profile, egress_only):
+def startup_handshake_peer(profile):
     # validate_warp_request normalizes absent and explicit zero to this exact value.
-    # Don't alter configured persistent intervals or initiate traffic on a full-tunnel lease here.
-    if not egress_only or "PersistentKeepalive = 0" not in profile.splitlines():
+    # Don't change a configured persistent interval. An idle full tunnel also needs a handshake.
+    if "PersistentKeepalive = 0" not in profile.splitlines():
         return None
     for line in profile.splitlines():
         if line.startswith("PublicKey = "):
@@ -7260,9 +7356,9 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
             state["dnsApplied"] = True
             write_state(state)
             apply_warp_dns(interface_name, state["dnsServers"], state["dnsBackend"], state["linkIndex"], state["uuid"])
-        # A bridge has no user traffic before the policy TUN is created. An idle peer with
-        # keepalive disabled would otherwise never initiate the handshake this check waits for.
-        handshake_peer = egress_handshake_peer(request["profile"], plan["egressOnly"])
+        # Neither a bridge before policy creation nor an idle full tunnel can be assumed
+        # to send user traffic. Temporarily trigger the exact configured peer handshake.
+        handshake_peer = startup_handshake_peer(request["profile"])
         if handshake_peer is not None:
             set_egress_handshake_interval(interface_name, handshake_peer, 25)
         verify_warp_handshake(interface_name, process, cancel_event)
