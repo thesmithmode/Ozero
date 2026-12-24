@@ -6,6 +6,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
+import ru.ozero.desktop.LAN_BYPASS_CONFLICT
+import ru.ozero.desktop.invalidLinuxPolicyLanBypass
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
@@ -339,14 +341,18 @@ internal class DesktopPolicyRuntime(
             val startupResources = targets.map { PolicyTargetCleanup(it.engineId, it) }.toMutableList()
             var targetOwnershipTransferred = false
             val startupOutcome = try {
-                preparePolicyTargets(targetFactories, liveTargets, startupResources, engineId) { cancelStartRequested }
+                val stored = preparePolicyTargets(
+                    targetFactories, liveTargets, startupResources, engineId,
+                    beforeStart = { loadCompatibleRoutingSnapshot(policyStore, bypassLan) },
+                    isCancelled = { cancelStartRequested },
+                )
                 require(liveTargets.first().engineId == engineId) {
                     "The active routing engine does not match the first policy target."
                 }
+                val routing = stored.config
+                requireCurrentRouting(policyStore, routing)
                 val startedRunner = runnerFactory()
                 activeRunner = startedRunner
-                val stored = policyStore.loadSnapshot()
-                val routing = stored.config
                 val policy = stored.legacy ?: publicHealthProbePolicy(routing, liveTargets.first().engineId)
                 val config = SingboxPolicyTunConfig.build(
                     routing,
@@ -755,15 +761,24 @@ private class PolicyRuntimeDiagnostics(private val lock: Any) {
     }
 }
 
+private fun loadCompatibleRoutingSnapshot(
+    store: DesktopRoutingPolicyStore,
+    bypassLan: Boolean,
+): DesktopRoutingPolicyStore.RoutingSnapshot = store.loadSnapshot().also {
+    require(!invalidLinuxPolicyLanBypass(it.config, bypassLan)) { LAN_BYPASS_CONFLICT }
+}
+
 private fun checkRoutingUnchanged(
     policyStore: DesktopRoutingPolicyStore,
     result: SingboxPolicyTunRunner.State,
     routing: RoutingConfig,
 ) {
-    if (result == SingboxPolicyTunRunner.State.Active) {
-        check(policyStore.loadConfig() == routing) {
-            "The routing policy changed during connection startup."
-        }
+    if (result == SingboxPolicyTunRunner.State.Active) requireCurrentRouting(policyStore, routing)
+}
+
+private fun requireCurrentRouting(policyStore: DesktopRoutingPolicyStore, routing: RoutingConfig) {
+    check(policyStore.loadConfig() == routing) {
+        "The routing policy changed during connection startup."
     }
 }
 
@@ -775,8 +790,9 @@ private fun preparePolicyTargets(
     liveTargets: MutableList<PolicyTunTarget>,
     startupResources: MutableList<PolicyTargetCleanup>,
     activeEngineId: String?,
+    beforeStart: () -> DesktopRoutingPolicyStore.RoutingSnapshot,
     isCancelled: () -> Boolean,
-) {
+): DesktopRoutingPolicyStore.RoutingSnapshot {
     // The marked ByeDPI helper must not precede native egress group admission.
     val linux = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
     val ordered = if (linux) {
@@ -792,27 +808,31 @@ private fun preparePolicyTargets(
     } else {
         factories
     }
-    createTargets(ordered, liveTargets, startupResources, isCancelled)
+    val stored = createTargets(ordered, liveTargets, startupResources, beforeStart, isCancelled)
     // Preparation order may differ from active routing order when the active
     // SOCKS target depends on an already admitted native egress group.
     val ownsTelegram = linux && liveTargets.any { it.engineId == "tgwss" }
     if (ordered != factories || ownsTelegram) liveTargets.sortBy { if (it.engineId == activeEngineId) 0 else 1 }
+    return stored
 }
 
 private fun createTargets(
     targetFactories: List<PolicyTunTargetFactory>,
     liveTargets: MutableList<PolicyTunTarget>,
     startupResources: MutableList<PolicyTargetCleanup>,
+    beforeStart: () -> DesktopRoutingPolicyStore.RoutingSnapshot,
     isCancelled: () -> Boolean,
-) {
+): DesktopRoutingPolicyStore.RoutingSnapshot {
     // Acquire all preallocated startup owners before cancellation or ordering can
     // skip a factory entirely (notably a primary marked ByeDPI started last).
     val registered = targetFactories.map { factory ->
         factory to factory.cleanupAfterFailedStart?.let { PolicyTargetCleanup(factory.engineId, it) }
     }
     startupResources.addAll(registered.mapNotNull { it.second })
+    requirePolicyStartupNotCancelled(isCancelled)
+    val stored = beforeStart()
     registered.forEach { (factory, failedStartCleanup) ->
-        if (isCancelled()) throw kotlinx.coroutines.CancellationException("Connection cancelled")
+        requirePolicyStartupNotCancelled(isCancelled)
         require(factory.engineId !in liveTargets.map(PolicyTunTarget::engineId)) {
             "A routing engine target was requested more than once."
         }
@@ -835,6 +855,11 @@ private fun createTargets(
             "A routing target factory returned a different engine identifier."
         }
     }
+    requirePolicyStartupNotCancelled(isCancelled)
+    return stored
+}
+
+private fun requirePolicyStartupNotCancelled(isCancelled: () -> Boolean) {
     if (isCancelled()) throw kotlinx.coroutines.CancellationException("Connection cancelled")
 }
 

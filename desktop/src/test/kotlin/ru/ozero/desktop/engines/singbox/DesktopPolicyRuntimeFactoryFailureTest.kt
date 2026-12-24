@@ -13,7 +13,11 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import ru.ozero.desktop.LAN_BYPASS_CONFLICT
 import ru.ozero.desktop.desktopPolicyTestStore
+import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
@@ -165,45 +169,100 @@ class DesktopPolicyRuntimeFactoryFailureTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    @EnabledOnOs(OS.LINUX)
+    fun `cancelling a prior native start disposes the unstarted marked primary`(cleanupFails: Boolean) {
+        val engine = StartupProxy("byedpi").apply { failOwner = cleanupFails }
+        val entered = CountDownLatch(1)
+        val hold = CountDownLatch(1)
+        runtime().use { runtime ->
+            val future = runtime.connectWithOutcome(
+                engine, "{}", emptyList(), false, "byedpi",
+                additionalTargetFactories = listOf(
+                    PolicyTunTargetFactory("warp") {
+                        entered.countDown()
+                        hold.await()
+                        error("Native target should have been interrupted")
+                    },
+                ),
+            )
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                assertTrue(runtime.cancelConnect())
+                val outcome = future.get(5, TimeUnit.SECONDS)
+                assertEquals(listOf("owner"), engine.events)
+                if (cleanupFails) {
+                    assertTrue(outcome is DesktopProxyConnection.StartOutcome.Failed)
+                    assertFalse((outcome as DesktopProxyConnection.StartOutcome.Failed).cleanupComplete)
+                    assertRetained(runtime, "byedpi")
+                    engine.failOwner = false
+                    assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
+                    assertEquals(listOf("owner", "owner"), engine.events)
+                } else {
+                    assertEquals(DesktopProxyConnection.StartOutcome.Cancelled, outcome)
+                    assertEquals(DesktopVpnController.State.STOPPED, runtime.snapshot().state)
+                }
+            } finally {
+                hold.countDown()
+                engine.failOwner = false
+            }
+        }
+    }
+
     @Test
     @EnabledOnOs(OS.LINUX)
-    fun `cancelling an earlier native start disposes the unstarted marked primary and reports cancellation`() {
-        for (cleanupFails in listOf(false, true)) {
-            val engine = StartupProxy("byedpi").apply { failOwner = cleanupFails }
-            val entered = CountDownLatch(1)
-            val hold = CountDownLatch(1)
-            runtime().use { runtime ->
-                val future = runtime.connectWithOutcome(
-                    engine, "{}", emptyList(), false, "byedpi",
-                    additionalTargetFactories = listOf(
-                        PolicyTunTargetFactory("warp") {
-                            entered.countDown()
-                            hold.await()
-                            error("Native target should have been interrupted")
-                        },
-                    ),
-                )
-                try {
-                    assertTrue(entered.await(5, TimeUnit.SECONDS))
-                    assertTrue(runtime.cancelConnect())
-                    val outcome = future.get(5, TimeUnit.SECONDS)
-                    assertEquals(listOf("owner"), engine.events)
-                    if (cleanupFails) {
-                        assertTrue(outcome is DesktopProxyConnection.StartOutcome.Failed)
-                        assertFalse((outcome as DesktopProxyConnection.StartOutcome.Failed).cleanupComplete)
-                        assertRetained(runtime, "byedpi")
-                        engine.failOwner = false
-                        assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
-                        assertEquals(listOf("owner", "owner"), engine.events)
-                    } else {
-                        assertEquals(DesktopProxyConnection.StartOutcome.Cancelled, outcome)
-                        assertEquals(DesktopVpnController.State.STOPPED, runtime.snapshot().state)
-                    }
-                } finally {
-                    hold.countDown()
-                    engine.failOwner = false
-                }
+    fun `contradictory LAN bypass rejects before starting any target and disposes preallocated owner`() {
+        val store = desktopPolicyTestStore(directory.resolve("lan-policy.json")).apply {
+            saveConfig(RoutingConfig(privateDirect = false))
+        }
+        val owner = StartupProxy("opera")
+        var runnerCreated = false
+        DesktopPolicyRuntime(
+            policyStore = store,
+            runnerFactory = {
+                runnerCreated = true
+                error("No route runner for contradictory policy")
+            },
+        ).use { runtime ->
+            val result = runtime.connectWithOutcome(
+                owner, "{}", emptyList(), true, "opera",
+                additionalTargetFactories = listOf(PolicyTunTargetFactory("warp") { error("No target startup") }),
+            ).get(5, TimeUnit.SECONDS) as DesktopProxyConnection.StartOutcome.Failed
+            assertTrue(result.cleanupComplete)
+            assertEquals(LAN_BYPASS_CONFLICT, result.failure?.message)
+            assertEquals(listOf("owner"), owner.events)
+            assertFalse(runnerCreated)
+            assertTrue(runtime.snapshot().reservedEngineIds.isEmpty())
+        }
+    }
+
+    @Test
+    fun `routing saved during native target preparation never installs the old rules`() {
+        val store = desktopPolicyTestStore(directory.resolve("changed-policy.json")).apply {
+            saveConfig(RoutingConfig(privateDirect = true))
+        }
+        val events = mutableListOf<String>()
+        val target = DesktopPolicyRuntimeTestTarget("masque", 24000, events)
+        var runnerCreated = false
+        DesktopPolicyRuntime(
+            policyStore = store,
+            runnerFactory = {
+                runnerCreated = true
+                error("No runner for superseded routing snapshot")
+            },
+        ).use { runtime ->
+            val factory = PolicyTunTargetFactory("masque") {
+                store.saveConfig(RoutingConfig(privateDirect = false))
+                target
             }
+            val result = runtime.startTargets(
+                emptyList(), false, targetFactories = listOf(factory),
+            ).get(5, TimeUnit.SECONDS) as DesktopProxyConnection.StartOutcome.Failed
+            assertEquals("The routing policy changed during connection startup.", result.failure?.message)
+            assertTrue(result.cleanupComplete)
+            assertFalse(runnerCreated)
+            assertEquals(1, target.closeCount.get())
         }
     }
 

@@ -156,6 +156,26 @@ class ByeDpiDesktopEngineLifecycleTest {
     }
 
     @Test
+    fun `startup cleanup exception preserves the failure and owned process`() = withExecutable { executable ->
+        val startupFailure = IllegalStateException("readiness failed")
+        val cleanupFailure = java.io.IOException("cleanup blocked")
+        val process = FakeManagedProcess(
+            terminateResults = listOf(false, true),
+            drainFailure = startupFailure,
+            firstTerminateFailure = cleanupFailure,
+        )
+        val engine = engine(executable, launcher = ByeDpiProcessLauncher { _, _, _ -> process })
+        val result = assertThrows(IllegalStateException::class.java) {
+            engine.start("""{"socksPort":0}""")
+        }
+        assertEquals(startupFailure, result.cause)
+        assertEquals(listOf(cleanupFailure), startupFailure.suppressed.toList())
+        assertEquals(ByeDpiDesktopEngine.State.Failed("ByeDPI did not stop after startup failure"), engine.state())
+        assertEquals(ByeDpiDesktopEngine.State.Stopped, engine.stop())
+        assertEquals(2, process.terminateCalls)
+    }
+
+    @Test
     fun `readiness timeout retains a process whose forced cleanup failed and allows retry`() =
         withExecutable { executable ->
             val process = FakeManagedProcess(terminateResults = listOf(false, true))
@@ -377,6 +397,7 @@ class ByeDpiDesktopEngineLifecycleTest {
         private val terminateResults: List<Boolean>,
         private val signalOnTerminate: Boolean = true,
         private val drainFailure: Throwable? = null,
+        private val firstTerminateFailure: Throwable? = null,
     ) : ByeDpiManagedProcess {
         override val pid: Long = 42
         override val exitSignal = CompletableFuture<Int>()
@@ -401,6 +422,7 @@ class ByeDpiDesktopEngineLifecycleTest {
 
         override fun terminate(timeoutMillis: Long): Boolean {
             terminateCalls++
+            if (terminateCalls == 1) firstTerminateFailure?.let { throw it }
             val stopped = terminateResults.getOrElse(terminateCalls - 1) { false }
             if (stopped) {
                 alive = false

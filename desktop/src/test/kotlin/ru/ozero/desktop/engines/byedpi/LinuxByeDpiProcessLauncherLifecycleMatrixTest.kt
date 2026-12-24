@@ -107,8 +107,16 @@ class LinuxByeDpiProcessLauncherLifecycleMatrixTest {
         val launcher = LinuxByeDpiProcessLauncher(
             runtimePath = fixture.second,
             helper = object : LinuxByeDpiHelper {
+                override fun stop(leaseId: String, timeoutMillis: Long): Unit =
+                    error("Unexpected pending lease cleanup")
+
                 override fun cancelPendingStart(timeoutMillis: Long): Boolean = false
-                override fun start(leaseId: String, payload: JSONObject, timeoutMillis: Long): LinuxHelperSessionLease =
+                override fun start(
+                    leaseId: String,
+                    payload: JSONObject,
+                    timeoutMillis: Long,
+                    onCleanupFailed: (String) -> Unit,
+                ): LinuxHelperSessionLease =
                     throw helperFailure
             },
             processAlive = { true },
@@ -129,8 +137,16 @@ class LinuxByeDpiProcessLauncherLifecycleMatrixTest {
         val installed = Files.write(temp.resolve("installed"), byteArrayOf(4, 5, 6))
         var startCalled = false
         val helper = object : LinuxByeDpiHelper {
+            override fun stop(leaseId: String, timeoutMillis: Long): Unit =
+                error("Unexpected pending lease cleanup")
+
             override fun cancelPendingStart(timeoutMillis: Long): Boolean = false
-            override fun start(leaseId: String, payload: JSONObject, timeoutMillis: Long): LinuxHelperSessionLease {
+            override fun start(
+                leaseId: String,
+                payload: JSONObject,
+                timeoutMillis: Long,
+                onCleanupFailed: (String) -> Unit,
+            ): LinuxHelperSessionLease {
                 startCalled = true
                 error("helper must not start when runtime digest differs")
             }
@@ -148,8 +164,16 @@ class LinuxByeDpiProcessLauncherLifecycleMatrixTest {
     fun `cancel pending start converts helper exceptions to false`() {
         val launcher = LinuxByeDpiProcessLauncher(
             helper = object : LinuxByeDpiHelper {
+                override fun stop(leaseId: String, timeoutMillis: Long): Unit =
+                    error("Unexpected pending lease cleanup")
+
                 override fun cancelPendingStart(timeoutMillis: Long): Boolean = error("broker unavailable")
-                override fun start(leaseId: String, payload: JSONObject, timeoutMillis: Long): LinuxHelperSessionLease =
+                override fun start(
+                    leaseId: String,
+                    payload: JSONObject,
+                    timeoutMillis: Long,
+                    onCleanupFailed: (String) -> Unit,
+                ): LinuxHelperSessionLease =
                     error("unused")
             },
         )
@@ -158,8 +182,16 @@ class LinuxByeDpiProcessLauncherLifecycleMatrixTest {
 
         val accepted = LinuxByeDpiProcessLauncher(
             helper = object : LinuxByeDpiHelper {
+                override fun stop(leaseId: String, timeoutMillis: Long): Unit =
+                    error("Unexpected pending lease cleanup")
+
                 override fun cancelPendingStart(timeoutMillis: Long): Boolean = true
-                override fun start(leaseId: String, payload: JSONObject, timeoutMillis: Long): LinuxHelperSessionLease =
+                override fun start(
+                    leaseId: String,
+                    payload: JSONObject,
+                    timeoutMillis: Long,
+                    onCleanupFailed: (String) -> Unit,
+                ): LinuxHelperSessionLease =
                     error("unused")
             },
         )
@@ -174,8 +206,16 @@ class LinuxByeDpiProcessLauncherLifecycleMatrixTest {
         val requestedPorts = mutableListOf<Int>()
         var stops = 0
         val helper = object : LinuxByeDpiHelper {
+            override fun stop(leaseId: String, timeoutMillis: Long): Unit =
+                error("Unexpected pending lease cleanup")
+
             override fun cancelPendingStart(timeoutMillis: Long) = false
-            override fun start(leaseId: String, payload: JSONObject, timeoutMillis: Long): LinuxHelperSessionLease {
+            override fun start(
+                leaseId: String,
+                payload: JSONObject,
+                timeoutMillis: Long,
+                onCleanupFailed: (String) -> Unit,
+            ): LinuxHelperSessionLease {
                 requestedPorts += payload.getInt("listenPort")
                 return lease { stops++ }
             }
@@ -217,8 +257,21 @@ class LinuxByeDpiProcessLauncherLifecycleMatrixTest {
     )
 
     private class FixedLinuxByeDpiHelper(private val lease: LinuxHelperSessionLease) : LinuxByeDpiHelper {
+        override fun stop(leaseId: String, timeoutMillis: Long): Unit =
+            error("Unexpected pending lease cleanup")
+
         override fun cancelPendingStart(timeoutMillis: Long): Boolean = false
 
-        override fun start(leaseId: String, payload: JSONObject, timeoutMillis: Long): LinuxHelperSessionLease = lease
+        override fun start(
+
+            leaseId: String,
+
+            payload: JSONObject,
+
+            timeoutMillis: Long,
+
+            onCleanupFailed: (String) -> Unit,
+
+        ): LinuxHelperSessionLease = lease
     }
 }

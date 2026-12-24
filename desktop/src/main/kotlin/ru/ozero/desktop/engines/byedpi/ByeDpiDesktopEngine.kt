@@ -95,7 +95,7 @@ class ByeDpiDesktopEngine private constructor(
     @Volatile
     private var currentState: State = State.Stopped
 
-    private var activeProcess: ByeDpiManagedProcess? = null
+    private var activeProcess: ByeDpiProcessOwner? = null
     private var activeExitSignal: CompletableFuture<Int>? = null
 
     init {
@@ -120,7 +120,7 @@ class ByeDpiDesktopEngine private constructor(
         val config = parseConfig(configJson)
         ensureRuntimeAvailable()
         activeProcess?.let { previous ->
-            check(!previous.isAlive()) { "ByeDPI is already running" }
+            check(previous !is ByeDpiManagedProcess || !previous.isAlive()) { "ByeDPI is already running" }
             stopProcess(previous)
         }
 
@@ -161,11 +161,11 @@ class ByeDpiDesktopEngine private constructor(
             watchExit(launched, exitSignal)
             awaitSocksReady(launched, port)
         } catch (interrupted: InterruptedException) {
-            cleanupFailedStart(launched, exitSignal)
+            cleanupFailedStart(launched, exitSignal, interrupted)
             Thread.currentThread().interrupt()
             throw IllegalStateException("Interrupted while waiting for ByeDPI readiness", interrupted)
         } catch (error: Exception) {
-            cleanupFailedStart(launched, exitSignal)
+            cleanupFailedStart(launched, exitSignal, error)
             throw IllegalStateException("ByeDPI did not become ready", error)
         }
 
@@ -321,8 +321,18 @@ class ByeDpiDesktopEngine private constructor(
         }
     }
 
-    private fun cleanupFailedStart(process: ByeDpiManagedProcess, exitSignal: CompletableFuture<Int>) {
-        val stopped = terminate(process)
+    private fun cleanupFailedStart(
+        process: ByeDpiManagedProcess,
+        exitSignal: CompletableFuture<Int>,
+        startupFailure: Throwable? = null,
+    ) {
+        val stopped = try {
+            terminate(process)
+        } catch (failure: Exception) {
+            if (startupFailure != null && startupFailure !== failure) startupFailure.addSuppressed(failure)
+            DesktopApplicationExceptionLogging.recordCaught("ByeDPI", "Clean up failed ByeDPI startup", failure)
+            false
+        }
         if (activeProcess === process && stopped) {
             activeProcess = null
             if (activeExitSignal === exitSignal) activeExitSignal = null
@@ -335,10 +345,16 @@ class ByeDpiDesktopEngine private constructor(
         }
     }
 
-    private fun stopProcess(expected: ByeDpiManagedProcess) {
+    private fun stopProcess(expected: ByeDpiProcessOwner) {
         val wasActive = activeProcess === expected
         if (wasActive) currentState = State.Stopping
-        if (!terminate(expected)) {
+        val stopped = try {
+            terminate(expected)
+        } catch (failure: Exception) {
+            if (wasActive) currentState = State.Failed("ByeDPI process did not stop")
+            throw failure
+        }
+        if (!stopped) {
             if (wasActive) currentState = State.Failed("ByeDPI process did not stop")
             throw IllegalStateException("ByeDPI process did not stop")
         }
@@ -350,7 +366,7 @@ class ByeDpiDesktopEngine private constructor(
         }
     }
 
-    private fun terminate(process: ByeDpiManagedProcess): Boolean = process.terminate(shutdownTimeoutMillis)
+    private fun terminate(process: ByeDpiProcessOwner): Boolean = process.terminate(shutdownTimeoutMillis)
 
     private fun defaultProcessLauncher(): ByeDpiProcessLauncher {
         val osName = System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT)

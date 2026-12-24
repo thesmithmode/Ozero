@@ -51,6 +51,7 @@ CORE_PARTS = tuple(
         "route-leases",
         "vpn-handover",
         "route-plan",
+        "bridge-probe-lookups",
         "bridge-route-operations",
         "tun-routes-and-dns",
         "dns-guard",

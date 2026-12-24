@@ -165,7 +165,7 @@ internal fun DesktopRoutingScreen(
         ).padding(16.dp).testTag(DESKTOP_SPLIT_TUNNEL_SCROLL_TAG),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        RoutingScreenHeader(state.error, error, editingError, importError, selectedMode, onModeChange)
+        RoutingScreenHeader(state, error, editingError, importError, selectedMode, onModeChange)
         DefaultRouteCard(state, availableEngineIds)
         SectionCard(desktopString("desktop_route_groups")) {
             val groups = state.config.groups
@@ -241,7 +241,9 @@ internal fun DesktopRoutingScreen(
                 },
             )
         }
-        RoutingCheckAndRuleSets(state.config, checker, ruleSets, zone)
+        RoutingCheckAndRuleSets(
+            state.config, checker, ruleSets, zone, selectedMode == DesktopSplitTunnelMode.BYPASS_LAN,
+        )
         ImportExportCard(
             state = state,
             onExport = onExport,
@@ -263,7 +265,7 @@ internal fun DesktopRoutingScreen(
 
 @Composable
 private fun RoutingScreenHeader(
-    stateError: String?,
+    state: DesktopRoutingEditorState,
     error: String?,
     editingError: String?,
     importError: String?,
@@ -272,12 +274,19 @@ private fun RoutingScreenHeader(
 ) {
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     DesktopSplitTunnelModeSelector(selectedMode, onModeChange)
+    if (state.directAllowed && selectedMode == DesktopSplitTunnelMode.BYPASS_LAN && !state.config.privateDirect) {
+        Text(
+            desktopString("desktop_route_lan_conflict"),
+            color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
     Text(
         desktopString("desktop_route_title"),
         style = MaterialTheme.typography.headlineSmall,
         modifier = Modifier.testTag(DesktopRoutingScreenTags.SCREEN),
     )
-    stateError?.takeUnless { it == editingError || it == importError }
+    state.error?.takeUnless { it == editingError || it == importError }
         ?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 }
 
@@ -519,6 +528,7 @@ private fun RoutingCheckAndRuleSets(
     checker: DesktopRoutingChecker,
     ruleSets: DesktopRuleSetStore,
     zone: ZoneId,
+    bypassLan: Boolean,
 ) {
     var ruleSetRevision by remember { mutableStateOf(0) }
     RoutingRulePreviewCard(
@@ -531,7 +541,8 @@ private fun RoutingCheckAndRuleSets(
         labels = RoutingRulePreviewLabels(
             title = "Проверить домен или процесс",
             description = "Проверка условий и порядка групп для домена или процесса. " +
-                "Без DNS-запросов и подключения к сайту. Фактический маршрут зависит от движка и соединения.",
+                "Без DNS-запросов и подключения к сайту. Фактический маршрут зависит от движка и соединения." +
+                if (bypassLan) " " + desktopString("desktop_route_lan_hint") else "",
             input = "Домен, имя процесса или путь",
             inputTag = DesktopRoutingScreenTags.CHECK_INPUT,
             resultTag = DesktopRoutingScreenTags.CHECK_RESULT,

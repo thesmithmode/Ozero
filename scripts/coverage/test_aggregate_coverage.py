@@ -96,6 +96,17 @@ class AggregateTest(unittest.TestCase):
             (coverage.POLICY_PROBE, 1): [(1, 2)],
         })
 
+    def test_bridge_probe_source_is_counted_at_its_exact_generated_lines(self):
+        source = "desktop/linux/helper-src/core-bridge-probe-lookups.template"
+        self.assertIn(source, coverage.PYTHON_TARGETS)
+        repo = Path.cwd()
+        marker = b"def bridge_probe_descriptors("
+        source_lines = (repo / source).read_bytes().splitlines()
+        generated_lines = (repo / coverage.HELPER).read_bytes().splitlines()
+        source_line = next(i for i, line in enumerate(source_lines, 1) if line.startswith(marker))
+        generated_line = next(i for i, line in enumerate(generated_lines, 1) if line.startswith(marker))
+        self.assertEqual((source, source_line), coverage.helper_mapping(repo)[generated_line])
+
     def test_missing_standalone_probe_fails_closed(self):
         self.make_reports()
         del self.files[coverage.POLICY_PROBE]

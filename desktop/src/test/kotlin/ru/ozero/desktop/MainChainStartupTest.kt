@@ -4,6 +4,7 @@ import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
@@ -29,6 +30,10 @@ internal class MainChainStartupTest : MainDesktopActionFixture() {
             )
         }
         with(desktop) {
+            val linux = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
+            if (linux && splitMode == DesktopSplitTunnelMode.BYPASS_LAN) {
+                assertTrue(routingEditor.setPrivateDirect(true))
+            }
             profile = SingboxDesktopProfile.parse(servers.first().profileJson)
             subscriptionGroups = listOf(group.copy(profiles = servers))
             userPreferences = userPreferences.copy(
@@ -43,7 +48,6 @@ internal class MainChainStartupTest : MainDesktopActionFixture() {
                 assertStartFailure("SINGBOX", "The bundled sing-box runtime is available on x64 only.")
                 userPreferences = userPreferences.copy(desktopProxyChainEnabled = true)
                 assertStartFailure("SINGBOX", "Bundled ByeDPI supports x86_64 only")
-                val linux = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
                 val byeDpiFailure = when {
                     linux -> "Bundled ByeDPI supports x86_64 only"
                     splitMode == DesktopSplitTunnelMode.BYPASS_LAN ->

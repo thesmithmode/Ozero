@@ -8,13 +8,17 @@ import ru.ozero.desktop.settings.DesktopEngineOutputLogger
 import ru.ozero.desktop.settings.parentBoundCommand
 import ru.ozero.desktop.settings.startParentBoundProcess
 
-internal interface ByeDpiManagedProcess {
+internal fun interface ByeDpiProcessOwner {
+    fun terminate(timeoutMillis: Long): Boolean
+}
+
+internal interface ByeDpiManagedProcess : ByeDpiProcessOwner {
     val pid: Long
     val linuxHelperLeaseId: String? get() = null
     val exitSignal: CompletableFuture<Int>
     fun isAlive(): Boolean
     fun drainOutputWithoutLogging()
-    fun terminate(timeoutMillis: Long): Boolean
+    override fun terminate(timeoutMillis: Long): Boolean
 }
 
 internal fun interface ByeDpiProcessLauncher {
@@ -24,7 +28,7 @@ internal fun interface ByeDpiProcessLauncher {
 internal class ByeDpiLaunchException(
     message: String,
     cause: Throwable,
-    val pendingProcess: ByeDpiManagedProcess,
+    val pendingProcess: ByeDpiProcessOwner,
 ) : IOException(message, cause)
 
 internal class JvmByeDpiProcessLauncher : ByeDpiProcessLauncher {
