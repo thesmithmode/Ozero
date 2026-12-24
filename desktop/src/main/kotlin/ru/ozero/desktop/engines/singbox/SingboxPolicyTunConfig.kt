@@ -665,6 +665,9 @@ private fun buildRoutingConfig(
     rules.put(JSONObject().put("protocol", JSONArray().put("dns")).put("action", "hijack-dns"))
     rules.put(JSONObject().put("port", JSONArray().put(53)).put("action", "hijack-dns"))
     for (index in 0 until routeRules.length()) rules.put(routeRules.getJSONObject(index))
+    require(rules.length() <= MAX_LINUX_POLICY_RULES) {
+        "Routing groups expand beyond the Linux policy router rule limit"
+    }
     val direct = JSONObject().put("type", "direct").put("tag", "direct")
     // Dial-side lookups must use the protected default. Explicit Direct DNS is
     // selected only by DNS rules, where the question and rule order are known.
@@ -963,7 +966,12 @@ private fun policyRuleNeedsIpResolution(rule: JSONObject): Boolean {
     }
 }
 
+private const val MAX_LINUX_POLICY_RULES = 1_024
+
 private fun validatePolicyResolveRules(rules: JSONArray, realDnsTag: String, byeDpiTag: String?) {
+    require(rules.length() <= MAX_LINUX_POLICY_RULES) {
+        "Routing groups expand beyond the Linux policy router rule limit"
+    }
     var globallyResolved = false
     var seenRoute = false
     val first = rules.optJSONObject(0)

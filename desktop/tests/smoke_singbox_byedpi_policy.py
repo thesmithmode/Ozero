@@ -33,8 +33,6 @@ BLOCKED = "blocked.test"
 PORT = 18443
 MARK = "438/0xffffffff"
 MARK_PRIORITY = "100"
-BLOCK_PRIORITY = "120"
-BLOCK_TABLE = "20330"
 PAYLOAD = b"ozero-marked-byedpi-policy-traffic"
 PEER_SCRIPT = r'''
 import socket, sys, threading, time
@@ -69,6 +67,27 @@ def mark_rule(family, command):
     run(["ip", f"-{family}", "rule", command, "pref", MARK_PRIORITY, "fwmark", MARK, "lookup", "main"])
 
 
+def output_gate(family, command, *, allow_marked=True):
+    # A destination FIB blackhole also affects Linux source validation of replies.
+    # Filter only namespace-local OUTPUT; leave the connected veth reverse route intact.
+    binary = "iptables" if family == 4 else "ip6tables"
+    peer = PEERS[0] if family == 4 else PEERS[1]
+    rule = ["-d", peer]
+    if allow_marked:
+        rule += ["-m", "mark", "!", "--mark", MARK]
+    run([binary, "-w", command, "OUTPUT", *rule, "-j", "REJECT"])
+
+
+def assert_unmarked_blocked():
+    for peer in PEERS:
+        try:
+            with socket.create_connection((peer, PORT), timeout=2):
+                pass
+        except OSError:
+            continue
+        raise RuntimeError("Unmarked traffic reached the isolated peer despite the output gate")
+
+
 def create_peer():
     run(["ip", "link", "set", "lo", "up"])
     # An isolated default exists for sing-box interface discovery; this dummy has no outside peer.
@@ -79,17 +98,12 @@ def create_peer():
     run(["ip", "link", "add", "ozbph1", "type", "veth", "peer", "name", "ozbpp1"])
     run(["ip", "link", "set", "ozbpp1", "netns", PEER_NAMESPACE])
     for family, host, peer in ((4, "10.253.37.1/24", PEERS[0]), (6, "fd42:253:37::1/64", PEERS[1])):
-        prefix = f"{peer}/{32 if family == 4 else 128}"
         mask = 24 if family == 4 else 64
         run(["ip", f"-{family}", "addr", "add", host, "dev", "ozbph1"] + (["nodad"] if family == 6 else []))
         args = ["ip", "-n", PEER_NAMESPACE, f"-{family}", "addr", "add", f"{peer}/{mask}", "dev", "ozbpp1"]
         run(args + (["nodad"] if family == 6 else []))
-        run(["ip", f"-{family}", "route", "add", "blackhole", prefix, "table", BLOCK_TABLE])
         mark_rule(family, "add")
-        # The guard must apply to locally originated traffic, not the reverse route
-        # check of returning veth packets. RP filtering otherwise drops marked flows' replies.
-        run(["ip", f"-{family}", "rule", "add", "pref", BLOCK_PRIORITY,
-             "iif", "lo", "to", prefix, "lookup", BLOCK_TABLE])
+        output_gate(family, "-A")
     run(["ip", "link", "set", "ozbph1", "up"])
     run(["ip", "-n", PEER_NAMESPACE, "link", "set", "ozbpp1", "up"])
     run(["ip", "-n", PEER_NAMESPACE, "link", "set", "lo", "up"])
@@ -186,6 +200,7 @@ def run_policy(byedpi, singbox):
     try:
         if not select.select([peer.stdout], [], [], 10)[0] or peer.stdout.readline().strip() != "ready":
             raise RuntimeError("Isolated native TCP/UDP peer did not become ready")
+        assert_unmarked_blocked()
         other = socketserver.ThreadingTCPServer(("127.0.0.1", 0), DomainEchoSocks)
         other.daemon_threads = True
         other.observed = []
@@ -235,12 +250,17 @@ def run_policy(byedpi, singbox):
                 for name in NAMES:
                     verify_tcp(policy_port, name)
                     verify_udp(policy_port, name)
-                mark_rule(4, "del")
-                expect_blocked(policy_port, NAMES[0])
-                verify_tcp(policy_port, OTHER)
-                verify_tcp(policy_port, NAMES[1])
-                mark_rule(4, "add")
+                # Temporarily revoke the marked IPv4 exception; IPv6 and the other
+                # local SOCKS proxy must remain usable without broad DNS resolution.
+                output_gate(4, "-A", allow_marked=False)
+                try:
+                    expect_blocked(policy_port, NAMES[0])
+                    verify_tcp(policy_port, OTHER)
+                    verify_tcp(policy_port, NAMES[1])
+                finally:
+                    output_gate(4, "-D", allow_marked=False)
                 verify_tcp(policy_port, NAMES[0])
+                assert_unmarked_blocked()
                 print("OZERO_MARKED_BYEDPI_POLICY_IPV4_IPV6_TCP_UDP_OK", flush=True)
             except BaseException:
                 log.seek(0)

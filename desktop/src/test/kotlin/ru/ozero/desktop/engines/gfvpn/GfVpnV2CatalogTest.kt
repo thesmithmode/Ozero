@@ -77,6 +77,38 @@ class GfVpnV2CatalogTest {
     }
 
     @Test
+    fun refreshCannotDisplaceAnExactSavedNodeStillPresentInAnotherSource() {
+        val sourceA = "https://source-a.example/sub"
+        val sourceB = "https://source-b.example/sub"
+        var size = GfVpnShareLinks.MAX_NODES - 1
+        val catalogue = GfVpnV2Catalog(
+            GfVpnSubscriptionSource { uri, _ ->
+                if (uri.host == "source-a.example") {
+                    (1..size).joinToString("\n") { "trojan://pw@node$it.example:443#Node$it" }
+                } else {
+                    subLink
+                }
+            }
+        )
+        val settings = GfVpnV2Settings(subscriptionUrls = listOf(sourceA, sourceB))
+        val initial = catalogue.refresh(settings, 1).settings
+        val selected = catalogue.nodes(initial).last().key
+        val configured = initial.copy(selection = selected)
+        size++
+        val refreshed = catalogue.refresh(configured, 2).settings
+        val visible = catalogue.nodes(refreshed)
+        assertEquals(GfVpnShareLinks.MAX_NODES, visible.size)
+        assertEquals(selected, visible.last().key)
+        assertSame(visible, catalogue.nodes(refreshed))
+        val (decoded, selection) = GfVpnV2Engine({ null }, java.nio.file.Path.of("unused"))
+            .parseConfig(checkNotNull(catalogue.engineConfig(refreshed)))
+        assertEquals(selected, GfVpnNodeSelector.filter(decoded, selection).single().key)
+        assertFalse(catalogue.nodes(refreshed.copy(selection = GfVpnNodeSelector.AUTO)).any { it.key == selected })
+        val removed = refreshed.withEditedSources("", listOf(sourceA), "", "")
+        assertFalse(catalogue.nodes(removed).any { it.key == selected })
+    }
+
+    @Test
     fun failedSourcesKeepPreviousNodesAndReportErrors() {
         val previous = GfVpnV2Settings(
             subscriptionUrls = listOf("https://sub.example/a"),

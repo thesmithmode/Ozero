@@ -70,7 +70,7 @@ internal class DesktopBackupRecoveryJournal(
     fun begin() {
         cleanupStage()
         if (!Files.notExists(pending, NOFOLLOW_LINKS)) {
-            throw IOException("A previous interrupted backup restore must be recovered at startup")
+            throw IOException("A previous interrupted settings change must be recovered at startup")
         }
     }
 
@@ -131,7 +131,7 @@ internal class DesktopBackupRecoveryJournal(
                 runCatching { restoreStore(snapshot.key, snapshot.original) }.exceptionOrNull()
             }
             if (failures.isNotEmpty()) {
-                val failure = IOException("Interrupted backup settings could not be fully restored")
+                val failure = IOException("Interrupted settings could not be fully restored")
                 failures.forEach(failure::addSuppressed)
                 throw DesktopBackupRollbackException(failure, failures.size)
             }

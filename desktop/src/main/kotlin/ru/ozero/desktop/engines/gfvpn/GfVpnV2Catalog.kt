@@ -55,7 +55,29 @@ class GfVpnV2Catalog(
     private val subscriptions: GfVpnSubscriptionSource = GfVpnSubscriptionSource(),
     private val backend: GfVpnBackendSource = GfVpnBackendSource(),
 ) {
-    private data class NodeCache(val source: GfVpnV2Settings, val nodes: List<GfVpnNode>) {
+    private class NodeCache(val source: GfVpnV2Settings, val all: List<GfVpnNode>) {
+        private val nodes = Collections.unmodifiableList(all.take(GfVpnShareLinks.MAX_NODES))
+
+        @Volatile
+        private var overflowSelection: Pair<String, List<GfVpnNode>>? = null
+
+        fun selectedNodes(selection: String): List<GfVpnNode> {
+            if (all.size <= nodes.size) return nodes
+            if (selection.isBlank() ||
+                selection == GfVpnNodeSelector.AUTO ||
+                selection.startsWith("country:")
+            ) {
+                return nodes
+            }
+            if (nodes.any { it.key == selection }) return nodes
+            overflowSelection?.takeIf { it.first == selection }?.let { return it.second }
+            val selected = GfVpnNodeSelector.filter(all, selection).firstOrNull() ?: return nodes
+            if (nodes.any { it.key == selected.key }) return nodes
+            return Collections.unmodifiableList(nodes.dropLast(1) + selected).also {
+                overflowSelection = selection to it
+            }
+        }
+
         fun matches(settings: GfVpnV2Settings): Boolean =
             source.manualLinks == settings.manualLinks &&
                 source.subscriptionUrls == settings.subscriptionUrls &&
@@ -65,12 +87,13 @@ class GfVpnV2Catalog(
     }
 
     // Home, settings and routing may read the same catalogue on each recomposition.
-    // Keep one immutable input snapshot; selection and refresh timestamps do not change the nodes.
+    // Parse once; the bounded visible/runtime catalog follows a selected exact node even after
+    // a source changes its order. Selection never requires parsing the same links again.
     @Volatile
     private var parsedNodes: NodeCache? = null
 
     fun nodes(settings: GfVpnV2Settings): List<GfVpnNode> {
-        parsedNodes?.takeIf { it.matches(settings) }?.let { return it.nodes }
+        parsedNodes?.takeIf { it.matches(settings) }?.let { return it.selectedNodes(settings.selection) }
         val snapshot = settings.copy(
             subscriptionUrls = settings.subscriptionUrls.toList(),
             cachedLinks = settings.cachedLinks.toList(),
@@ -83,11 +106,9 @@ class GfVpnV2Catalog(
                 entry.country?.let(GfVpnCountries::normalize)?.let { node.copy(countryCode = it) } ?: node
             }.getOrNull()
         }
-        val nodes = Collections.unmodifiableList(
-            (manual + cached).distinctBy(GfVpnNode::key).take(GfVpnShareLinks.MAX_NODES),
-        )
-        parsedNodes = NodeCache(snapshot, nodes)
-        return nodes
+        val parsed = NodeCache(snapshot, (manual + cached).distinctBy(GfVpnNode::key))
+        parsedNodes = parsed
+        return parsed.selectedNodes(settings.selection)
     }
 
     fun refresh(settings: GfVpnV2Settings, nowMs: Long, ipv6Enabled: Boolean = true): GfVpnRefreshResult {

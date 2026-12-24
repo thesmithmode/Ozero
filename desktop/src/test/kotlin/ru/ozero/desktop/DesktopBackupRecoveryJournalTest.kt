@@ -13,9 +13,11 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.api.parallel.ResourceLock
 import org.junit.jupiter.api.parallel.Resources
+import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.DesktopBackupRollbackException
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopSingboxProfileStore
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileStore
@@ -64,6 +66,43 @@ internal class DesktopBackupRecoveryJournalTest {
             assertArrayEquals(originalWarp, warp.snapshot())
             assertFalse(Files.exists(DesktopPaths.current.backupRollbackJournal()))
             DesktopBackupRecoveryJournal().recoverIfPresent()
+        }
+    }
+
+    @Test
+    fun `interrupted local to cached selection restores local bytes and old selection before next startup`() {
+        withIsolatedHome {
+            val preferences = DesktopPreferencesStore()
+            val store = DesktopSingboxProfileStore()
+            val local = SingboxDesktopProfile.parse(cachedSource("Local").profiles.first().profileJson)
+            val original =
+                DesktopUserPreferences(lastEngineId = "singbox", selectedServerId = local.desktopSelectionId())
+            store.save(local)
+            preferences.save(original)
+            val journal = DesktopPaths.current.backupRollbackJournal()
+            assertThrows(InterruptedProcess::class.java) {
+                persistDesktopSingboxSelection(store, preferences, null) {
+                    assertEquals(null, store.load())
+                    assertTrue(Files.exists(journal))
+                    throw InterruptedProcess()
+                }
+            }
+            assertEquals(original, preferences.load())
+            assertEquals(null, store.load())
+            DesktopBackupRecoveryJournal().recoverIfPresent()
+            assertEquals(local.sourceJson, store.load()?.sourceJson)
+            assertEquals(original, preferences.load())
+            val auto = original.copy(selectedServerId = "sb-auto", singboxAutoSelect = true)
+            persistDesktopSingboxSelection(store, preferences, null) { preferences.save(auto) }
+            assertEquals(null, store.load())
+            assertEquals(auto, preferences.load())
+            val cached = auto.copy(selectedServerId = "sb-cache", singboxAutoSelect = false)
+            persistDesktopSingboxSelection(store, preferences, null) {
+                assertFalse(Files.exists(journal)) // no multi-store write for cached-to-cached.
+                preferences.save(cached)
+            }
+            assertEquals(cached, preferences.load())
+            assertFalse(Files.exists(journal))
         }
     }
 
@@ -179,5 +218,35 @@ internal object DesktopBackupInterruptedRestoreProbe {
         check(warp.load().single().name == "Original WARP")
         check(Files.notExists(DesktopPaths.current.backupRollbackJournal()))
         println("OZERO_BACKUP_ABRUPT_PROCESS_RECOVERY_OK")
+    }
+}
+
+/** Exact selection writer across process death; both processes use only synthetic temporary data. */
+internal object DesktopSingboxInterruptedSelectionProbe {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        require(args.size == 2)
+        val home = Path.of(args[1]).toAbsolutePath().normalize()
+        check(Files.isDirectory(home))
+        System.setProperty("user.home", home.toString())
+        check(DesktopPaths.current.backupRollbackJournal().startsWith(home))
+        val preferences = DesktopPreferencesStore()
+        val store = DesktopSingboxProfileStore()
+        if (args[0] == "interrupt") {
+            val local = SingboxDesktopProfile.parse(cachedSource("Local").profiles.first().profileJson)
+            store.save(local)
+            preferences.save(
+                DesktopUserPreferences(lastEngineId = "singbox", selectedServerId = local.desktopSelectionId()),
+            )
+            persistDesktopSingboxSelection(store, preferences, null) { Runtime.getRuntime().halt(73) }
+            error("Process did not halt")
+        }
+        check(args[0] == "recover")
+        check(store.load() == null)
+        DesktopBackupRecoveryJournal().recoverIfPresent()
+        val local = checkNotNull(store.load())
+        check(preferences.load().selectedServerId == local.desktopSelectionId())
+        check(Files.notExists(DesktopPaths.current.backupRollbackJournal()))
+        println("OZERO_SINGBOX_SELECTION_ABRUPT_PROCESS_RECOVERY_OK")
     }
 }

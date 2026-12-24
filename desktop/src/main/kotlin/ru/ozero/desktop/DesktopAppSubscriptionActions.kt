@@ -9,6 +9,9 @@ import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.ALL_SUBSCRIPTIONS_REFRESH_ID
 import ru.ozero.desktop.settings.AUTO_SUBSCRIPTIONS_REFRESH_ID
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
+import ru.ozero.desktop.settings.DesktopBackupRollbackException
+import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopSingboxProfileStore
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 import ru.ozero.desktop.settings.DesktopSubscriptionRefreshException
@@ -84,28 +87,53 @@ private fun DesktopAppState.persistSingboxSelection(
     preferences: DesktopUserPreferences,
     localProfile: SingboxDesktopProfile?,
 ): Boolean = try {
-    val previousProfile = singboxProfileStore.snapshot()
-    try {
-        singboxProfileStore.save(localProfile)
+    persistDesktopSingboxSelection(singboxProfileStore, preferencesStore, localProfile) {
         preferencesStore.save(preferences)
-    } catch (failure: Exception) {
-        try {
-            singboxProfileStore.restore(previousProfile)
-        } catch (rollbackFailure: Exception) {
-            failure.addSuppressed(rollbackFailure)
-        }
-        throw failure
-    } finally {
-        previousProfile?.fill(0)
     }
     persistedLocalSingboxProfile = localProfile
     userPreferences = preferences
     profileSaveError = null
     true
+} catch (failure: DesktopBackupRollbackException) {
+    desktopBackupRecoveryRequired = true
+    desktopBackupRestoring = true
+    singboxSelectionFailed(failure)
 } catch (failure: Exception) {
+    singboxSelectionFailed(failure)
+}
+
+private fun DesktopAppState.singboxSelectionFailed(failure: Exception): Boolean {
     DesktopApplicationExceptionLogging.recordCaught("Desktop", "Save sing-box selection", failure)
     profileSaveError = "Не удалось сохранить выбор профиля в настройках ПК."
-    false
+    return false
+}
+
+/** The local profile and its selection are one durable generation. Cached-to-cached
+ * selections write only the single atomic preferences destination. */
+internal fun persistDesktopSingboxSelection(
+    store: DesktopSingboxProfileStore,
+    preferences: DesktopPreferencesStore,
+    localProfile: SingboxDesktopProfile?,
+    savePreferences: () -> Unit,
+) {
+    val previous = store.snapshot()
+    val next = localProfile?.sourceJson?.toByteArray(Charsets.UTF_8)
+    try {
+        if (previous.contentEquals(next)) {
+            savePreferences()
+        } else {
+            DesktopBackupStoreTransaction.runDurable {
+                replace(DesktopBackupStoreKey.SINGBOX, { previous }, store::restore) { store.restore(next) }
+                replace(
+                    DesktopBackupStoreKey.PREFERENCES, preferences::snapshot, preferences::restoreSnapshot,
+                    savePreferences,
+                )
+            }
+        }
+    } finally {
+        previous?.fill(0)
+        next?.fill(0)
+    }
 }
 
 internal val DesktopAppState.singboxAutomaticSelected: Boolean get() = userPreferences.singboxAutoSelect

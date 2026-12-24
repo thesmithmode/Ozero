@@ -255,6 +255,41 @@ class RoutingV3ValidationTest(unittest.TestCase):
         with self.assertRaises(self.helper.HelperError):
             self.helper.validate_singbox_policy_config(nested)
 
+    def test_scoped_numeric_resolution_accepts_only_exact_adjacent_protected_socks_routes(self):
+        config = v3_config()
+        config["outbounds"].append({"type": "socks", "tag": "marked", "server": "127.0.0.1",
+                                    "server_port": 24001})
+        config["route"]["rules"][3:] = [
+            {"domain": ["blocked.test"], "action": "route", "outbound": "block"},
+            {"domain": ["other.test"], "action": "route", "outbound": "engine"},
+            {"domain": ["numeric.test"], "action": "resolve", "server": "ozero-engine-dns"},
+            {"domain": ["numeric.test"], "action": "route", "outbound": "marked"},
+            {"action": "resolve", "server": "ozero-engine-dns"},
+            {"action": "route", "outbound": "marked"},
+        ]
+        config["route"]["final"] = "marked"
+        request = self.helper.validate_singbox_run_request(
+            {"version": self.helper.PLAN_VERSION, "mode": "singbox-run", "config": json.dumps(config)}
+        )
+        self.assertEqual(24001, request["numericSocksPort"])
+        self.assertIsNone(request["bridgeInterface"])
+        self.assertEqual(config, json.loads(request["config"]))
+        for mutate in (
+            lambda c: c["route"]["rules"][5].update(server="ozero-direct-dns"),
+            lambda c: c["route"]["rules"][5].update(domain=["other.test"]),
+            lambda c: c["route"]["rules"][6].update(outbound="direct"),
+            lambda c: c["route"]["rules"].insert(5, {"action": "route", "outbound": "marked"}),
+            lambda c: c["route"]["rules"].pop(7),
+            lambda c: c["route"]["rules"].pop(),
+            lambda c: c["route"]["rules"].extend([c["route"]["rules"][-1]] * 1024),
+            lambda c: c["route"]["rules"][3].update(ip_cidr=["203.0.113.0/24"]),
+            lambda c: c["route"]["rules"][8].update(outbound="engine"),
+        ):
+            invalid = copy.deepcopy(config)
+            mutate(invalid)
+            with self.subTest(rules=invalid["route"]["rules"][:10]), self.assertRaises(self.helper.HelperError):
+                self.helper.validate_singbox_policy_config(invalid)
+
     def test_rejects_bad_match_values(self):
         rules = lambda c: c["route"]["rules"]
         self.assert_rejected(lambda c: rules(c)[7].update(port=["443"]))

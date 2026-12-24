@@ -420,6 +420,10 @@ def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
     validate_installation(require_singbox=True)
     with lease_lock():
         policy_tun_state = validate_singbox_run_leases(uid, request["bridgeInterface"])
+        if "numericSocksPort" in request:
+            byedpi_id = policy_tun_state.get("byeDpiUuid")
+            if byedpi_id is None or verify_policy_bydpi_lease(byedpi_id, uid)["listenPort"] != request["numericSocksPort"]:
+                raise HelperError("The scoped numeric SOCKS route must match the exact marked ByeDPI process lease")
         process, start_ticks = start_singbox_process(uid, gid, request["config"])
     try:
         if not wait_for_singbox_process_privileges(process, start_ticks, uid, gid, cancel_event):

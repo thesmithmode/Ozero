@@ -694,6 +694,31 @@ class SingboxRunLeaseTest(unittest.TestCase):
         terminate.assert_called_once_with(process)
         cleanup_policy.assert_called_once_with("policy", 1000)
 
+    def test_scoped_numeric_socks_launch_requires_the_exact_active_marked_listener(self):
+        request = helper.validate_singbox_run_request(run_request(socks_config()))
+        request["numericSocksPort"] = 24001
+        for policy, listener in (({"uuid": "policy"}, None),
+                                 ({"uuid": "policy", "byeDpiUuid": "marked"}, {"listenPort": 24002}),
+                                 ({"uuid": "policy", "byeDpiUuid": "marked"}, {"listenPort": 24001})):
+            with self.subTest(policy=policy, listener=listener), \
+                    mock.patch.object(helper, "validate_installation"), \
+                    mock.patch.object(helper, "lease_lock", side_effect=lambda: contextlib.nullcontext()), \
+                    mock.patch.object(helper, "validate_singbox_run_leases", return_value=policy), \
+                    mock.patch.object(helper, "verify_policy_bydpi_lease", return_value=listener) as verify, \
+                    mock.patch.object(helper, "start_singbox_process", side_effect=RuntimeError("launch chosen")) as start:
+                if listener is not None and listener["listenPort"] == 24001:
+                    with self.assertRaisesRegex(RuntimeError, "launch chosen"):
+                        helper.start_singbox_run_lease("lease", 1000, 1000, request, threading.Event())
+                    start.assert_called_once_with(1000, 1000, request["config"])
+                else:
+                    with self.assertRaisesRegex(helper.HelperError, "exact marked ByeDPI"):
+                        helper.start_singbox_run_lease("lease", 1000, 1000, request, threading.Event())
+                    start.assert_not_called()
+                if listener is not None:
+                    verify.assert_called_once_with("marked", 1000)
+                else:
+                    verify.assert_not_called()
+
     def test_start_terminates_sing_box_when_identity_is_not_verified(self):
         process = mock.Mock(pid=4321)
         request = helper.validate_singbox_run_request(run_request(socks_config()))

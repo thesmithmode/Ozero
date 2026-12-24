@@ -256,7 +256,7 @@ def strip_singbox_dns_query_guards(rules, real_dns_tag):
     return rules[2:]
 
 
-def validate_singbox_policy_config(config):
+def validate_singbox_policy_config(config, scoped_ports=None):
     """Accept only the policy TUN shape that Ozero desktop generates.
 
     sing-box runs with CAP_NET_ADMIN, so the config must not be able to touch any
@@ -429,7 +429,8 @@ def validate_singbox_policy_config(config):
         raise HelperError("sing-box policy route rules are invalid")
     resolved = False
     seen_route = False
-    for rule in rules:
+    scoped_tag = None
+    for index, rule in enumerate(rules):
         if not isinstance(rule, dict):
             raise HelperError("sing-box policy route rule is invalid")
         action = rule.get("action")
@@ -439,10 +440,19 @@ def validate_singbox_policy_config(config):
             if seen_route:
                 raise HelperError("sing-box policy DNS hijack rule is out of order")
             continue
-        if rule == {"action": "resolve", "server": real_dns_tag}:
-            if resolved or seen_route:
-                raise HelperError("sing-box policy resolve rule is duplicated or out of order")
-            resolved = True
+        if action == "resolve":
+            if not resolved and not seen_route and scoped_tag is None and rule == {
+                "action": "resolve", "server": real_dns_tag
+            }:
+                resolved = True
+                continue
+            following = rules[index + 1] if index + 1 < len(rules) else None
+            tag = following.get("outbound") if isinstance(following, dict) else None
+            if (resolved or not isinstance(tag, str) or outbound_types.get(tag) != "socks"
+                    or scoped_tag not in {None, tag}
+                    or not singbox_matches_scoped_resolve(rule, following, real_dns_tag)):
+                raise HelperError("sing-box policy resolve rule is duplicated, unsupported or out of order")
+            scoped_tag = tag
             continue
         logical = rule.get("type") == "logical"
         allowed = {"action", "outbound", "preferred_by"} | (
@@ -465,7 +475,27 @@ def validate_singbox_policy_config(config):
             validate_singbox_match_values(field, rule[field])
         if "rule_set" in rule:
             validate_singbox_rule_set_references(rule["rule_set"], rule_set_tags)
+    if scoped_tag is not None:
+        # Every route to the numeric-only SOCKS target must use the exact preceding resolver.
+        # The process-launch boundary subsequently requires the exact live marked ByeDPI port.
+        for index, route_rule in enumerate(rules):
+            if route_rule.get("action") == "route" and route_rule.get("outbound") == scoped_tag:
+                if index == 0 or not singbox_matches_scoped_resolve(rules[index - 1], route_rule, real_dns_tag):
+                    raise HelperError("sing-box numeric SOCKS route requires its scoped protected resolver")
+        if route["final"] == scoped_tag and rules[-1] != {"action": "route", "outbound": scoped_tag}:
+            raise HelperError("sing-box numeric SOCKS default requires its explicit scoped protected resolver")
+        if scoped_ports is not None:
+            scoped_ports.append(next(outbound["server_port"] for outbound in outbounds
+                                     if outbound["tag"] == scoped_tag))
     return bridge_interfaces if len(bridge_interfaces) > 1 else next(iter(bridge_interfaces), None)
+
+
+def singbox_matches_scoped_resolve(resolve, route, real_dns_tag):
+    if not isinstance(route, dict) or route.get("action") != "route":
+        return False
+    expected = {key: value for key, value in route.items() if key not in {"outbound", "preferred_by"}}
+    expected.update(action="resolve", server=real_dns_tag)
+    return resolve == expected
 
 
 def singbox_route_needs_ip_resolution(rule):
@@ -491,12 +521,14 @@ def validate_singbox_run_request(value):
     if not isinstance(value["config"], str):
         raise HelperError("sing-box run config is invalid")
     config = parse_json_bytes(value["config"].encode("utf-8"), MAX_SINGBOX_CONFIG_BYTES)
-    bridge_interface = validate_singbox_policy_config(config)
+    scoped_ports = []
+    bridge_interface = validate_singbox_policy_config(config, scoped_ports)
     return {
         "version": PLAN_VERSION,
         "mode": "singbox-run",
         "config": json.dumps(config, separators=(",", ":"), sort_keys=True),
         "bridgeInterface": bridge_interface,
+        **({"numericSocksPort": scoped_ports[0]} if scoped_ports else {}),
     }
 
 

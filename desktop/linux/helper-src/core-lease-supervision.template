@@ -3,6 +3,7 @@ def verify_policy_bydpi_lease(lease_id, uid):
     if (state is None or state["uid"] != uid or state["mode"] != "byedpi" or state["phase"] != "active"
             or bydpi_listener_state(state["pid"], state["startTicks"], state["listenPort"]) != "owned"):
         raise HelperError("The policy TUN requires its exact active ByeDPI process lease")
+    return state
 
 
 def policy_native_states(uid, byedpi_id=None):
