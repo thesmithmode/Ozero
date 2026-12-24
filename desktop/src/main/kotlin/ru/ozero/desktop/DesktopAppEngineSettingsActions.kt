@@ -522,7 +522,7 @@ internal fun DesktopAppState.configuredProxyEngineIds(
 private fun DesktopAppState.linuxTelegramTargetConfigured(
     warpSlot: ru.ozero.desktop.settings.DesktopWarpProfileSlot?,
 ): Boolean =
-    System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
-        desktopEngineReadiness.isSupported(DesktopEngineOption.TGWSS.name) &&
-        warpSlot != null &&
+    warpSlot != null &&
+        DESKTOP_TGWSS_RELEASE_READY &&
+        System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
         warpRuntimeSupport.canConnect

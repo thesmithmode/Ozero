@@ -426,14 +426,19 @@ def ensure_tun_interface(interface_name, plan):
             raise HelperError("The tunnel addresses do not match the route plan")
 
 
-def ensure_singbox_tun_interface(state, plan):
-    ensure_tun_interface(state["interfaceName"], plan)
+def ensure_singbox_tun_interface(state, plan, allow_missing_addresses=False):
+    ensure_tun_interface(state["interfaceName"], dict(plan, addresses=[]) if allow_missing_addresses else plan)
     entries = query_ip_json(["-d", "link", "show", "dev", state["interfaceName"]])
     expected_alias = "Ozero sing-box " + state["uuid"]
     if not isinstance(entries, list) or len(entries) != 1 or entries[0].get("ifalias") != expected_alias:
         raise HelperError("The sing-box TUN interface identity does not match its device lease")
     if plan["addresses"] != state["addresses"] or plan["mtu"] != state["mtu"]:
         raise HelperError("The sing-box TUN route plan does not match its device lease")
+    if allow_missing_addresses:
+        # The exact pinned native classifier can recreate its own missing
+        # addresses on the persistent TUN. Never accept a changed prefix,
+        # foreign address, or another device that acquired a leased address.
+        return classifier_missing_addresses(state)
 
 
 def remove_persistent_tun(interface_name):

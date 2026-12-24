@@ -547,14 +547,16 @@ def stop_lease_twice(broker, lease_id):
         raise RuntimeError("Installed helper did not accept repeated stop requests")
 
 
-def kill_installed_classifier(namespace, pid):
+def kill_installed_classifier(namespace, pid, termination_signal=signal.SIGKILL):
+    if termination_signal not in (signal.SIGKILL, signal.SIGTERM):
+        raise RuntimeError("Unsupported isolated classifier termination signal")
     identity = os.pidfd_open(pid)
     try:
         if os.stat(f"/proc/{pid}/ns/net").st_ino != os.stat(f"/run/netns/{namespace}").st_ino:
             raise RuntimeError("Refusing to signal a process outside the isolated namespace")
         if os.path.realpath(f"/proc/{pid}/exe") != "/usr/libexec/ozero/sing-box":
             raise RuntimeError("Refusing to signal an unexpected process")
-        signal.pidfd_send_signal(identity, signal.SIGKILL)
+        signal.pidfd_send_signal(identity, termination_signal)
     finally:
         os.close(identity)
 
@@ -678,6 +680,42 @@ def verify_classifier_exit_retains_protection(namespace, broker, tun_id, port, d
             if "dev ozero-sbox" not in run_ip(namespace, family, "route", "get", address):
                 raise RuntimeError("Recovered classifier did not retain its protected route")
         print("OZERO_INSTALLED_CLASSIFIER_RESTART_SAME_GUARD_OK", flush=True)
+
+        # The pinned native runtime's graceful Close removes addresses from
+        # the still-owned persistent TUN. Unlike SIGKILL, recovery must tolerate
+        # those exact missing addresses, but must never relax the route guard.
+        kill_installed_classifier(namespace, replacement_pid, signal.SIGTERM)
+        await_classifier_exit(broker, run_id)
+        assert_network_state(namespace, clean=False)
+        if not dns_state.exists():
+            raise RuntimeError("Graceful classifier exit released protected DNS")
+        def leased_addresses():
+            link = json.loads(run_ip(namespace, "-j", "address", "show", "dev", "ozero-sbox"))[0]
+            return {f"{address['local']}/{address['prefixlen']}" for address in link["addr_info"]}
+        if set(addresses).issubset(leased_addresses()):
+            raise RuntimeError("Graceful classifier fixture did not exercise lost leased addresses")
+        for family, address in destinations:
+            routes = route_table_routes(namespace, family, ROUTE_TABLE)
+            if not any(route.get("type") == "unreachable" and route.get("dst") == "default" for route in routes):
+                raise RuntimeError("Graceful classifier exit lost its unreachable default guard")
+            result = subprocess.run([IP, "netns", "exec", namespace, IP, family, "route", "get", address],
+                                    capture_output=True, text=True, timeout=10)
+            if result.returncode == 0 and "dev ozero-sbox" not in result.stdout:
+                raise RuntimeError("Graceful classifier exit permitted physical egress")
+        request_id = broker.send_request("restart-singbox", run_id, None)
+        response = broker.response_for(request_id, BROKER_REQUEST_TIMEOUT_SECONDS)
+        if response.get("ok") is not True:
+            raise RuntimeError("Graceful classifier restart failed: " + broker.diagnostic_for(request_id))
+        wait_classifier_auxiliary_owned(namespace, tun_id)
+        if not set(addresses).issubset(leased_addresses()):
+            raise RuntimeError("Graceful classifier restart did not restore exact leased addresses")
+        assert_network_state(namespace, clean=False)
+        if not dns_state.exists():
+            raise RuntimeError("Graceful classifier restart did not retain protected DNS")
+        for family, address in destinations:
+            if "dev ozero-sbox" not in run_ip(namespace, family, "route", "get", address):
+                raise RuntimeError("Graceful classifier restart did not retain guarded routes")
+        print("OZERO_INSTALLED_CLASSIFIER_GRACEFUL_EXIT_RESTART_OK", flush=True)
     finally:
         for lease_id in (duplicate_exited, duplicate_live, run_id, route_id, tun_id):
             stop_lease_twice(broker, lease_id)

@@ -11,7 +11,6 @@ import ru.ozero.desktop.engines.singbox.PolicyTunTargetBridge
 import ru.ozero.desktop.engines.tgwss.TelegramWssRuntime
 import ru.ozero.desktop.engines.warp.DesktopWarpEgressTarget
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
-import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopWarpProfileSlot
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
@@ -54,7 +53,7 @@ internal fun DesktopAppState.configuredLinuxTelegramPolicyFactories(
     // connection selector. Do not provision even a primary engine on rejection.
     require(
         System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
-            desktopEngineReadiness.isSupported(DesktopEngineOption.TGWSS.name)
+            DESKTOP_TGWSS_RELEASE_READY
     ) {
         DesktopStrings.get("desktop_tg_unavailable", DesktopStrings.resolveTag(userPreferences.languageTag))
     }

@@ -5,6 +5,8 @@ from pathlib import Path
 import unittest
 from unittest import mock
 
+from test_singbox_run_mode import run_request, socks_config
+
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
 loader = importlib.machinery.SourceFileLoader("ozero_singbox_cleanup_helper", str(HELPER_PATH))
 spec = importlib.util.spec_from_loader(loader.name, loader)
@@ -23,7 +25,8 @@ class HelperSingboxCleanupFailuresTest(unittest.TestCase):
         stack.enter_context(mock.patch.object(helper, "start_singbox_process", return_value=(process, 123)))
         stack.enter_context(mock.patch.object(helper, "wait_for_singbox_process_privileges", return_value=True))
         stack.enter_context(mock.patch.object(helper, "monitor_managed_process"))
-        return helper.start_singbox_run_lease(CLASSIFIER_ID, 1000, 1000, {"bridgeInterface": None, "config": "{}"}, None)
+        request = helper.validate_singbox_run_request(run_request(socks_config()))
+        return helper.start_singbox_run_lease(CLASSIFIER_ID, 1000, 1000, request, None)
 
     def test_policy_cleanup_failure_is_reported_after_process_exit(self):
         process = mock.Mock(pid=42)

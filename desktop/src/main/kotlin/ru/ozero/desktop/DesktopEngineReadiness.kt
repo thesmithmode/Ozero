@@ -3,6 +3,10 @@ package ru.ozero.desktop
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.settings.DesktopEngineOption
 
+// Desktop TGWSS is not released until its installed and live-provider gates pass.
+// This capability is independent of instantiated engine runtime support.
+internal const val DESKTOP_TGWSS_RELEASE_READY = false
+
 internal data class DesktopEngineReadiness(
     val warpSupported: Boolean = false,
     val byeDpiSupported: Boolean = false,
@@ -32,7 +36,7 @@ internal data class DesktopEngineReadiness(
         DesktopEngineOption.BYEDPI.name -> byeDpiSupported
         DesktopEngineOption.URNETWORK.name -> urNetworkSupported
         DesktopEngineOption.GFVPN.name -> gfVpnSupported
-        DesktopEngineOption.TGWSS.name -> false
+        DesktopEngineOption.TGWSS.name -> DESKTOP_TGWSS_RELEASE_READY
         else -> DesktopEngineOption.entries.any { it.name == engineId }
     }
 

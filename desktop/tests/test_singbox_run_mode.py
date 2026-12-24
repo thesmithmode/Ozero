@@ -873,7 +873,7 @@ class SingboxRunLeaseTest(unittest.TestCase):
                     verify_routes.assert_not_called()
                 else:
                     helper.require_retained_classifier_guard(policy, 1000)
-                    verify_link.assert_called_once_with(policy, route["plan"])
+                    verify_link.assert_called_once_with(policy, route["plan"], allow_missing_addresses=True)
                     verify_dns.assert_called_once_with(route)
                     self.assertEqual([mock.call(4, [], None), mock.call(6, [], None)], verify_routes.call_args_list)
 

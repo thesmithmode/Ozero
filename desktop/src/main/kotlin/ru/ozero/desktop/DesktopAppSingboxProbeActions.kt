@@ -105,14 +105,8 @@ internal fun DesktopAppState.stopSingboxServerProbe() {
 }
 
 internal fun DesktopAppState.saveSingboxProbeTimeout(seconds: Int) {
-    if (seconds !in 1..10 ||
-        settingsChangeBlocked ||
-        desktopBackupRestoring ||
-        subscriptionCatalogCommitting ||
-        userPreferences.singboxProbeTimeoutSeconds == seconds
-    ) {
-        return
-    }
+    if (seconds !in 1..10 || userPreferences.singboxProbeTimeoutSeconds == seconds) return
+    if (settingsChangeBlocked || desktopBackupRestoring || subscriptionCatalogCommitting) return
     savePreferenceChange(
         userPreferences.copy(singboxProbeTimeoutSeconds = seconds),
         "Не удалось сохранить таймаут проверки sing-box.",

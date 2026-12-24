@@ -8,6 +8,8 @@ import traceback
 import unittest
 from unittest import mock
 
+from test_singbox_run_mode import run_request, socks_config
+
 
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
 loader = importlib.machinery.SourceFileLoader("ozero_net_helper_remaining_broker_paths", str(HELPER_PATH))
@@ -137,7 +139,7 @@ class HelperSingboxRunCleanupTest(unittest.TestCase):
         return patches
 
     def request(self):
-        return {"bridgeInterface": None, "config": "{}"}
+        return helper.validate_singbox_run_request(run_request(socks_config()))
 
     def test_cleanup_stops_process_and_removes_policy_state(self):
         process = mock.Mock(pid=42)

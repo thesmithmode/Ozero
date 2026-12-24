@@ -71,7 +71,7 @@ internal fun DesktopAppState.desktopRoutingSetupFailure(engineId: String): Strin
     val linux = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
     val primary = desktopPolicyEngineIdForAttempt(engineId) ?: engineId.lowercase()
     if ("tgwss" in requiredPolicyEngineIds(primary) &&
-        (!linux || !desktopEngineReadiness.isSupported(DesktopEngineOption.TGWSS.name))
+        (!linux || !DESKTOP_TGWSS_RELEASE_READY)
     ) {
         return DesktopStrings.get("desktop_tg_unavailable", DesktopStrings.resolveTag(userPreferences.languageTag))
     }

@@ -108,9 +108,70 @@ class ClassifierAuxiliaryRouteTest(unittest.TestCase):
                 helper.claim_singbox_classifier(state, CLASSIFIER_ID)
             write.assert_not_called()
 
+    def test_retained_owned_addresses_allow_loss_not_replacement_and_never_mutate_network(self):
+        state = policy_state()
+        v4 = {"local": "10.89.0.1", "prefixlen": 30, "scope": "global"}
+        v6 = {"local": "fd89::1", "prefixlen": 126, "scope": "global"}
+        local = {"local": "fe80::1234", "prefixlen": 64, "scope": "link"}
+        for addresses, missing in (([v4, v6, local], set()), ([v4, dict(v6, tentative=True)], {
+            helper.ipaddress.ip_interface("fd89::1/126"),
+        }), ([local], {
+            helper.ipaddress.ip_interface("10.89.0.1/30"), helper.ipaddress.ip_interface("fd89::1/126"),
+        })):
+            with mock.patch.object(helper, "query_ip_json", return_value=[
+                {"ifname": "ozero-sbox", "addr_info": addresses}, {"ifname": "foreign0", "addr_info": []},
+            ]), mock.patch.object(helper, "run_ip") as mutate:
+                self.assertEqual(missing, helper.classifier_missing_addresses(state))
+            mutate.assert_not_called()
+        invalid = (
+            ([dict(v4, prefixlen=24)], []),
+            ([dict(v4, address="10.89.0.2")], []),
+            ([dict(v4, scope="host")], []),
+            ([dict(v6, dadfailed=True)], []),
+            ([v4, v4], []),
+            ([{"local": "192.0.2.10", "prefixlen": 24, "scope": "global"}], []),
+            ([v6], [v4]),
+        )
+        for own, foreign in invalid:
+            with self.subTest(own=own, foreign=foreign), mock.patch.object(helper, "query_ip_json", return_value=[
+                {"ifname": "ozero-sbox", "addr_info": own}, {"ifname": "foreign0", "addr_info": foreign},
+            ]), mock.patch.object(helper, "run_ip") as mutate, self.assertRaises(helper.HelperError):
+                helper.classifier_missing_addresses(state)
+            mutate.assert_not_called()
+
+    def test_ready_waits_for_both_owned_auxiliary_resources_and_respects_cancellation(self):
+        state = policy_state()
+        process = mock.Mock(pid=4321)
+        process.poll.return_value = None
+        rule = owned_rule(9998)
+        cancel = threading.Event()
+        with mock.patch.object(helper, "verify_tunnel_process_privileges", return_value=True), \
+                mock.patch.object(helper, "classifier_missing_addresses", return_value=set()), \
+                mock.patch.object(helper, "classifier_auxiliary_link_live", return_value=True), \
+                mock.patch.object(helper, "classifier_auxiliary_state", side_effect=[
+                    ([], []), ([], []),  # native process has opened the TUN
+                    ([], []), ([owned_route()], []),  # route inserted, rule still missing
+                    ([], []), ([owned_route()], [rule]),
+                ]), mock.patch.object(helper.time, "sleep") as sleep:
+            self.assertTrue(helper.wait_for_singbox_process_privileges(process, 77, 1000, 1000, cancel, state))
+        self.assertEqual(2, sleep.call_count)
+        with mock.patch.object(helper, "verify_tunnel_process_privileges", return_value=True), \
+                mock.patch.object(helper, "classifier_missing_addresses", return_value=set()), \
+                mock.patch.object(helper, "classifier_auxiliary_link_live", return_value=True), \
+                mock.patch.object(helper, "classifier_auxiliary_state", return_value=([], [])), \
+                mock.patch.object(helper.time, "sleep", side_effect=lambda _: cancel.set()):
+            self.assertFalse(helper.wait_for_singbox_process_privileges(process, 77, 1000, 1000, cancel, state))
+        with mock.patch.object(helper, "verify_tunnel_process_privileges", return_value=True), \
+                mock.patch.object(helper, "classifier_missing_addresses", return_value=set()), \
+                mock.patch.object(helper, "classifier_auxiliary_link_live", return_value=True), \
+                mock.patch.object(helper, "classifier_auxiliary_state", side_effect=[
+                    ([], []), ([dict(owned_route(), dev="foreign0")], [rule]),
+                ]), self.assertRaisesRegex(helper.HelperError, "unowned route"):
+            helper.wait_for_singbox_process_privileges(process, 77, 1000, 1000, threading.Event(), state)
+
     def test_stale_aux_rule_and_exact_gateway_are_only_resources_retired(self):
         state = policy_state()
-        for priority in (10000, 32765):
+        for priority in (2, 8999, 9998, 9999, 10000, 32765):
             rule = owned_rule(priority)
             with mock.patch.object(helper, "classifier_auxiliary_link_live", return_value=True), \
                     mock.patch.object(helper, "classifier_auxiliary_state", side_effect=[([], []), ([owned_route()], [rule])]):
@@ -142,6 +203,8 @@ class ClassifierAuxiliaryRouteTest(unittest.TestCase):
             (([], []), ([owned_route(), owned_route()], [owned_rule()])),
             (([], []), ([owned_route()], [dict(owned_rule(), fwmark="0x1b6")])),
             (([], []), ([owned_route()], [dict(owned_rule(), oif="foreign0")])),
+            (([], []), ([owned_route()], [owned_rule(1)])),
+            (([], []), ([owned_route()], [owned_rule(0x100000000)])),
             (([], []), ([owned_route()], [owned_rule(), owned_rule(32765)])),
         ]
         for v4, v6 in invalid:
@@ -157,6 +220,69 @@ class ClassifierAuxiliaryRouteTest(unittest.TestCase):
                         {"ifindex": index, "ifalias": alias, "linkinfo": {"info_kind": "tun"}},
                     ]), self.assertRaisesRegex(helper.HelperError, "link identity changed"):
                 helper.classifier_auxiliary_link_live(state, state["classifierAuxiliary"])
+
+    def test_graceful_address_loss_repairs_only_missing_journaled_routes_under_complete_guard(self):
+        state = policy_state()
+        operation = {"kind": "tunnel_route", "family": 4, "value": "0.0.0.0/1"}
+        ipv6 = {"kind": "tunnel_route", "family": 6, "value": "::/1"}
+        route = {
+            "plan": {"interfaceName": "ozero-sbox"}, "linkIndex": 8, "applied": [operation, ipv6],
+        }
+        guard = {"type": "unreachable", "dst": "default", "metric": helper.ROUTE_GUARD_METRIC}
+        tunnel = {"dst": "0.0.0.0/1", "dev": "ozero-sbox"}
+        expected_command = ["-4", "route", "add", "table", str(helper.ROUTE_TABLE), "0.0.0.0/1", "dev", "ozero-sbox"]
+        def rules():
+            return [
+                {"priority": 0, "src": "all", "table": "local"},
+                {"priority": helper.MARK_PRIORITY, "src": "all", "fwmark": hex(helper.FWMARK), "table": "main"},
+                {"priority": helper.TUNNEL_PRIORITY, "src": "all", "table": str(helper.ROUTE_TABLE)},
+                {"priority": 32766, "src": "all", "table": "main"},
+            ]
+        for scenario in ("repair", "missing-guard", "foreign-route", "foreign-rule", "no-address-loss", "v6-route-loss", "add-fails"):
+            with self.subTest(scenario=scenario):
+                v4_routes = [guard] if scenario != "missing-guard" else []
+                v6_routes = [dict(guard, dev="lo"), {"dst": "::/1", "dev": "ozero-sbox"}]
+                v4_rules = rules()
+                if scenario == "foreign-route":
+                    v4_routes.append({"dst": "203.0.113.0/24", "dev": "foreign0"})
+                if scenario == "foreign-rule":
+                    v4_rules.append({"priority": 100, "src": "all", "table": "main"})
+                if scenario == "v6-route-loss":
+                    v6_routes.pop()
+                missing = {helper.ipaddress.ip_interface("10.89.0.1/30")} if scenario != "no-address-loss" else set()
+                added = []
+                def query(arguments, **kwargs):
+                    family = 4 if "-4" in arguments else 6
+                    if "rule" in arguments:
+                        return v4_rules if family == 4 else rules()
+                    self.assertIn(str(helper.ROUTE_TABLE), arguments)
+                    return v4_routes if family == 4 else v6_routes
+                def add(command, **kwargs):
+                    self.assertEqual(expected_command, command)
+                    self.assertIn(guard, v4_routes)
+                    added.append(command)
+                    if scenario == "add-fails":
+                        raise helper.HelperError("simulated route insertion failure")
+                    v4_routes.append(tunnel)
+                with mock.patch.object(helper, "find_policy_route_guard", return_value=route), \
+                        mock.patch.object(helper, "tunnel_link_matches", return_value=True), \
+                        mock.patch.object(helper, "ensure_singbox_tun_interface", return_value=missing), \
+                        mock.patch.object(helper, "require_retained_dns_guard") as dns, \
+                        mock.patch.object(helper, "find_owned_full_warp_relay", return_value=None), \
+                        mock.patch.object(helper, "prepare_classifier_auxiliary_cleanup", return_value=([], [])), \
+                        mock.patch.object(helper, "query_ip_json", side_effect=query), \
+                        mock.patch.object(helper, "run_ip", side_effect=add):
+                    if scenario == "repair":
+                        helper.require_retained_classifier_guard(state, 1000)
+                        self.assertEqual([expected_command], added)
+                        self.assertEqual([guard, tunnel], v4_routes)
+                        self.assertEqual(2, dns.call_count)
+                    else:
+                        with self.assertRaises(helper.HelperError):
+                            helper.require_retained_classifier_guard(state, 1000)
+                        self.assertEqual([expected_command] if scenario == "add-fails" else [], added)
+                        if scenario == "add-fails":
+                            self.assertEqual([guard], v4_routes)
 
     def test_guard_allows_only_the_journaled_oif_rule_before_retirement_then_rechecks(self):
         state = policy_state()
