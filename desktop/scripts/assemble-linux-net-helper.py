@@ -23,12 +23,15 @@ CORE_PARTS = (
     "core-route-plan.template",
     "core-bridge-route-operations.template",
     "core-tun-routes-and-dns.template",
+    "core-dns-guard.template",
     "core-warp-lease.template",
     "core-process-launch.template",
     "core-lease-supervision.template",
     "core-tgwss-relay.template",
     "core-session-broker.template",
+    "core-session-broker-lifecycle.template",
     "core-session-start.template",
+    "core-session-start-leases.template",
 )
 PYTHON_MODULES = (
     "protocol.py",

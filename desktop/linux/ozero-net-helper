@@ -8840,6 +8840,7 @@ class SessionBroker:
         except Exception:
             pass
 
+
     def _on_exit(self, lease_id, exit_code, lease, monitor_identity=None):
         if type(exit_code) is not int:
             exit_code = 1
