@@ -15,7 +15,7 @@ gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf, GLib, Gtk, XApp
 
 
-ICON = "/opt/ozero/lib/Ozero.png"
+ICON = "/usr/share/icons/hicolor/scalable/apps/ozero-Ozero.svg"
 MONITOR_TIMEOUT = 35
 
 
@@ -46,6 +46,11 @@ def verify_icon(proxy):
     assert len(colors) == 576
     assert sum(min(pixel) > 140 for pixel in colors) >= 8, "tray glyph is black or invisible"
     assert sum(max(pixel) < 55 for pixel in colors) >= 100, "tray has no contrasting background"
+    columns = [index % 24 for index, rgb in enumerate(colors) if min(rgb) > 75]
+    assert max(columns) - min(columns) + 1 >= 17, "tray glyph has excessive padding"
+    assert min(columns) > 0 and max(columns) < 23, "tray glyph is clipped"
+    themed = Gtk.IconTheme.get_default().lookup_icon("ozero-Ozero", 32, Gtk.IconLookupFlags.FORCE_SIZE)
+    assert themed and themed.load_icon().get_width() == 32, "pinned application icon unavailable"
 
 
 def update(process, action, enabled, status):

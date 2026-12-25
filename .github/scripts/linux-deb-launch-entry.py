@@ -10,6 +10,13 @@ def launch(entry, expected, receipt):
     app = Gio.DesktopAppInfo.new_from_filename(os.fspath(entry))
     if app is None or Path(app.get_executable()).resolve(strict=True) != Path(expected).resolve(strict=True):
         raise ValueError("The desktop entry does not launch the installed executable")
+    pinned = Gio.DesktopAppInfo.new("ozero-Ozero.desktop")
+    if pinned is None or Path(pinned.get_filename()).resolve(strict=True) != entry.resolve(strict=True):
+        raise ValueError("The pinned desktop ID does not resolve to the installed launcher")
+    if pinned.get_startup_wm_class() != "ru-ozero-desktop-MainKt":
+        raise ValueError("Installed launcher ID and window identity do not match")
+    if not isinstance(app.get_icon(), Gio.ThemedIcon) or "ozero-Ozero" not in app.get_icon().get_names():
+        raise ValueError("Missing themed Ozero launcher icon")
     if app.get_boolean("DBusActivatable") or app.get_boolean("Terminal"):
         raise ValueError("A delegated launcher cannot attest the app process")
     children = []

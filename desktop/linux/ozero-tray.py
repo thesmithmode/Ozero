@@ -6,7 +6,7 @@ import os
 import signal
 import sys
 
-ICON = "/opt/ozero/lib/Ozero.png"
+ICON = "/usr/share/icons/hicolor/scalable/apps/ozero-Ozero.svg"
 MAX_UPDATE = 4096
 POWER_ACTIONS = {"START", "CANCEL", "STOP", "STOP_OTHER", "BUSY", "UNAVAILABLE"}
 
@@ -30,9 +30,15 @@ def main():
         from gi.repository import GdkPixbuf, GLib, Gtk, XApp
         if not Gtk.init_check()[0]:
             return 1
-        if not os.path.isfile(ICON):
-            return 1
-        GdkPixbuf.Pixbuf.new_from_file(ICON)
+        icon_path = ICON
+        try:
+            GdkPixbuf.Pixbuf.new_from_file(icon_path)
+        except GLib.Error:
+            # Minimal GTK installations may lack the SVG loader.
+            icon_path = "/opt/ozero/lib/Ozero.png"
+            if not os.path.isfile(icon_path):
+                return 1
+            GdkPixbuf.Pixbuf.new_from_file(icon_path)
     except (ImportError, ValueError, OSError):
         return 1
 
@@ -51,7 +57,7 @@ def main():
 
     icon = XApp.StatusIcon()
     icon.set_name("Ozero VPN")
-    icon.set_icon_name(ICON)
+    icon.set_icon_name(icon_path)
     icon.set_secondary_menu(menu)
     icon.set_visible(False)
 

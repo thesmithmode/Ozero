@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import io
 import itertools
@@ -10,6 +11,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -314,6 +316,15 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                     control_directory = Path(extracted_directory) / "control"
                     subprocess.run(["dpkg-deb", "--control", str(package), str(control_directory)], check=True)
                     self.assertTrue((Path(extracted_directory) / "opt/ozero/lib/ozero-Ozero.desktop").is_file())
+                    theme = Path(extracted_directory) / "usr/share/icons/hicolor"
+                    self.assertEqual(icon.read_bytes(), (theme / "192x192/apps/ozero-Ozero.png").read_bytes())
+                    viewport = ET.parse(theme / "scalable/apps/ozero-Ozero.svg").getroot()
+                    self.assertEqual("20 23 152 152", viewport.attrib["viewBox"])
+                    embedded = viewport[0].attrib["{http://www.w3.org/1999/xlink}href"]
+                    self.assertEqual(icon.read_bytes(), base64.b64decode(embedded.split(",", 1)[1], validate=True))
+                    for directory_name in ("opt/ozero/lib", "usr/share/applications"):
+                        entry = Path(extracted_directory) / directory_name / "ozero-Ozero.desktop"
+                        self.assertIn("Icon=ozero-Ozero", entry.read_text().splitlines())
                     for name in (*FPTN_PACKAGE_MEMBERS, "SHA256SUMS", "provenance.json"):
                         installed = Path(extracted_directory) / "usr/libexec/ozero/fptn" / name
                         self.assertEqual(installed.read_bytes(), (fptn / name).read_bytes())
@@ -407,6 +418,7 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                         "fonts-wqy-microhei | fonts-noto-cjk", "fonts-lohit-deva | fonts-noto-core",
                         "libgl1", "libpng16-16t64 | libpng16-16", "libx11-6", "libxext6", "libxi6",
                         "libxrender1", "libxtst6", "xdg-utils", "zlib1g",
+                        "hicolor-icon-theme", "librsvg2-common",
                         "python3", "iproute2", "pkexec", "util-linux", "nftables",
                         "libgtk-3-0t64 | libgtk-3-0", "libpolkit-agent-1-0", "libpolkit-gobject-1-0",
                     } | ({

@@ -145,7 +145,28 @@ done
 package_icon="$package_root/opt/ozero/lib/Ozero.png"
 [[ -f "$package_icon" && ! -L "$package_icon" ]] || fail "application icon is missing"
 cmp -s "$icon_source" "$package_icon" || fail "jpackage did not use the Ozero launcher icon"
-grep -Fxq 'Icon=/opt/ozero/lib/Ozero.png' "$entry" || fail "desktop entry does not use the Ozero launcher icon"
+grep -Fxq 'Icon=ozero-Ozero' "$entry" || fail "desktop entry does not use the Ozero launcher icon"
+# Match the installed desktop ID. Keep the original PNG and use a smaller
+# viewport on the same embedded artwork for small panels and pinned launchers.
+theme="$package_root/usr/share/icons/hicolor"
+for directory in "$package_root/usr/share/icons" "$theme" "$theme/192x192" "$theme/192x192/apps" \
+  "$theme/scalable" "$theme/scalable/apps"; do
+  [[ ! -L "$directory" && ( ! -e "$directory" || -d "$directory" ) ]] || fail "unsafe icon theme directory"
+  install -d -m 0755 "$directory"
+done
+theme_png="$theme/192x192/apps/ozero-Ozero.png"
+theme_svg="$theme/scalable/apps/ozero-Ozero.svg"
+for target in "$theme_png" "$theme_svg"; do
+  [[ ! -e "$target" && ! -L "$target" ]] || fail "unexpected existing theme icon"
+done
+install -m 0644 "$package_icon" "$theme_png"
+{
+  printf '%s\n' '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="152" height="152" viewBox="20 23 152 152">'
+  printf '%s' '<image width="192" height="192" xlink:href="data:image/png;base64,'
+  base64 -w 0 "$package_icon"
+  printf '%s\n' '"/></svg>'
+} > "$theme_svg"
+chmod 0644 "$theme_svg"
 control_file="$package_root/DEBIAN/control"
 [[ -d "$package_root/DEBIAN" && ! -L "$package_root/DEBIAN" ]] || fail "extracted Debian control directory is missing or is a symlink"
 [[ -f "$control_file" && ! -L "$control_file" ]] || fail "extracted Debian control file is missing"
@@ -224,6 +245,7 @@ baseline = (
     "fonts-wqy-microhei | fonts-noto-cjk", "fonts-lohit-deva | fonts-noto-core",
     "libgl1", "libpng16-16t64 | libpng16-16", "libx11-6", "libxext6", "libxi6",
     "libxrender1", "libxtst6", "libgtk-3-0t64 | libgtk-3-0", "xdg-utils", "zlib1g",
+    "hicolor-icon-theme", "librsvg2-common",
 )
 def base_name(expression):
     return re.split(r"[\s(:\[<]", expression.strip(), maxsplit=1)[0]
@@ -503,6 +525,8 @@ expected = {
     "./usr/libexec/ozero/ozero-auth-agent": ("-rwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/ozero-tray.py": ("-rw-r--r--", "root/root"),
     "./opt/ozero/lib/Ozero.png": ("-rw-r--r--", "root/root"),
+    "./usr/share/icons/hicolor/192x192/apps/ozero-Ozero.png": ("-rw-r--r--", "root/root"),
+    "./usr/share/icons/hicolor/scalable/apps/ozero-Ozero.svg": ("-rw-r--r--", "root/root"),
     "./usr/libexec/ozero/hev-socks5-tunnel": ("-rwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/hev-runtime.sha256": ("-rw-r--r--", "root/root"),
     "./usr/libexec/ozero/amneziawg-go": ("-rwxr-xr-x", "root/root"),
