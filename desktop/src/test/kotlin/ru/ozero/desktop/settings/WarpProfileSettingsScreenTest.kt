@@ -74,7 +74,8 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
             }
         }
 
-        onNodeWithTag("warp_generate_cyberportal_button").performClick()
+        onNodeWithText("They see your IP and generate your WARP private key", substring = true).assertIsDisplayed()
+        onNodeWithTag("warp_generate_cyberportal_button").performScrollTo().performClick()
         onNodeWithTag("warp_cyberportal_consent_dialog").assertIsDisplayed()
         onNodeWithText("The third-party server", substring = true).assertIsDisplayed()
         onNodeWithText("Create standard profile").assertIsDisplayed()
@@ -95,6 +96,7 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
     @Test
     fun `public WARP consent is localized and cancellation does not generate`() = runComposeUiTest {
         var generated = false
+        var ordinaryRequests = 0
         setContent {
             OzeroDesktopTheme(languageTag = "ru") {
                 Box(Modifier.size(360.dp, 800.dp)) {
@@ -110,7 +112,7 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
                         registrationTotal = 0,
                         cooldownRemainingMs = 0L,
                         actions = WarpProfileActions(
-                            onGenerate = {},
+                            onGenerate = { ordinaryRequests++ },
                             onGenerateFromCyberportal = { generated = true },
                             onCancelGenerate = {},
                             onImport = {},
@@ -126,12 +128,18 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
                 }
             }
         }
-        onNodeWithTag("warp_generate_cyberportal_button").performClick()
+        onNodeWithText("Они видят ваш IP и создают приватный ключ WARP", substring = true).assertIsDisplayed()
+        onNodeWithTag("warp_generate_cyberportal_button").performScrollTo().performClick()
         onNodeWithText("Сторонний сервер", substring = true).assertIsDisplayed()
         onNodeWithText("Создать стандартный профиль").assertIsDisplayed()
         onNodeWithText("Создать профиль AmneziaWG").assertIsDisplayed()
         assertFalse(generated)
         onNodeWithText("Отмена").performClick()
+        onNodeWithTag("warp_cyberportal_consent_dialog").assertDoesNotExist()
+        assertEquals(0, ordinaryRequests)
+        assertFalse(generated)
+        onNodeWithTag("warp_generate_button").performScrollTo().performClick()
+        assertEquals(1, ordinaryRequests)
         assertFalse(generated)
     }
 

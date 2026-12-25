@@ -73,23 +73,30 @@ internal fun interface DesktopWarpRegistrationTransport {
         Result.failure(IOException("WARP GET transport is unavailable"))
 }
 
-/** Android-compatible WARP mirror registration with bounded requests and peer validation. */
+private const val CYBERPORTAL_GENERATOR_HOST = "warp-gen.cyb-portal.org"
+
+private fun URI.isCyberportalGenerator(): Boolean =
+    host?.trimEnd('.').equals(CYBERPORTAL_GENERATOR_HOST, ignoreCase = true)
+
+/** Ordinary mirror registration and the separately confirmed Cyberportal generator. */
 internal class DesktopWarpAutoConfig(
     private val transport: DesktopWarpRegistrationTransport = UrlConnectionWarpRegistrationTransport(),
-    private val mirrors: List<String> = DEFAULT_MIRRORS,
+    mirrors: List<String> = DEFAULT_MIRRORS,
     private val concurrency: Int = DEFAULT_CONCURRENCY,
     private val totalBudgetMs: Long = DEFAULT_TOTAL_BUDGET_MS,
     private val perMirrorTimeoutMs: Long = PER_MIRROR_TIMEOUT_MS,
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
+    private val mirrors: List<String>
     private val lastSuccessMs = AtomicLong(0L)
 
     init {
         require(mirrors.size <= MAX_MIRRORS) { "Too many WARP registration mirrors" }
+        this.mirrors = mirrors.toList()
         require(concurrency in 1..MAX_CONCURRENCY) { "Invalid WARP mirror concurrency" }
         require(totalBudgetMs in 1..MAX_TOTAL_BUDGET_MS) { "Invalid WARP registration budget" }
         require(perMirrorTimeoutMs in 1..MAX_PER_MIRROR_TIMEOUT_MS) { "Invalid WARP mirror timeout" }
-        require(mirrors.all(::isSecureMirrorUrl)) { "WARP registration mirrors must use HTTPS" }
+        require(this.mirrors.all(::isSecureMirrorUrl)) { "Invalid WARP registration mirror" }
     }
 
     fun remainingCooldownMs(): Long {
@@ -401,7 +408,7 @@ internal class DesktopWarpAutoConfig(
         const val DEFAULT_TOTAL_BUDGET_MS = 90_000L
         const val PER_MIRROR_TIMEOUT_MS = 12_000L
         const val MAX_RESPONSE_BYTES = 512 * 1024
-        const val CYBERPORTAL_API_URL = "https://warp-gen.cyb-portal.org/api/warp"
+        const val CYBERPORTAL_API_URL = "https://$CYBERPORTAL_GENERATOR_HOST/api/warp"
         private const val CYBERPORTAL_ACK_URL = CYBERPORTAL_API_URL
         private const val CYBERPORTAL_TOTAL_BUDGET_MS = 75_000L
         private const val CYBERPORTAL_ACK_TIMEOUT_MS = 3_000L
@@ -421,7 +428,6 @@ internal class DesktopWarpAutoConfig(
         private const val GENERATOR_REQUEST_BODY =
             "{\"selectedServices\":[],\"siteMode\":\"all\",\"deviceType\":\"awg15\",\"endpoint\":\"162.159.195.1:500\",\"configFormat\":\"wireguard\",\"ipv6\":true}"
         val DEFAULT_MIRRORS = listOf(
-            "https://warp-gen.cyb-portal.org/api/warp",
             "https://portawg11.netlify.app/api/warp",
             "https://warp-vless1.netlify.app/api/warp",
             "https://strugov.netlify.app/api/warp",
@@ -472,6 +478,7 @@ internal class DesktopWarpAutoConfig(
             val uri = URI(raw)
             uri.scheme.equals("https", ignoreCase = true) &&
                 !uri.host.isNullOrBlank() &&
+                !uri.isCyberportalGenerator() &&
                 uri.userInfo == null &&
                 uri.fragment == null &&
                 uri.rawQuery == null &&
@@ -484,11 +491,16 @@ internal class DesktopWarpAutoConfig(
 internal class UrlConnectionWarpRegistrationTransport(
     private val openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
 ) : DesktopWarpRegistrationTransport {
-    override suspend fun postJson(url: String, body: String, userAgent: String): Result<String> =
-        postJsonReply(url, body, userAgent, DEFAULT_TIMEOUT_MS).mapCatching { reply ->
+    override suspend fun postJson(url: String, body: String, userAgent: String): Result<String> {
+        val initial = runCatching { URI(url) }.getOrElse { return Result.failure(it) }
+        if (initial.isCyberportalGenerator()) {
+            return Result.failure(IOException("Cyberportal generation requires explicit confirmation"))
+        }
+        return postJsonReply(url, body, userAgent, DEFAULT_TIMEOUT_MS).mapCatching { reply ->
             if (reply.status !in 200..299) throw IOException("WARP mirror returned HTTP ${reply.status}")
             reply.body.orEmpty()
         }
+    }
 
     override suspend fun postJsonReply(
         url: String,
@@ -536,7 +548,7 @@ internal class UrlConnectionWarpRegistrationTransport(
         require(initial.scheme.equals("https", ignoreCase = true) && !initial.host.isNullOrBlank()) {
             "WARP registration requires an HTTPS mirror"
         }
-        val pinOrigin = initial.host.equals("warp-gen.cyb-portal.org", ignoreCase = true)
+        val pinOrigin = initial.isCyberportalGenerator()
         try {
             return executeRedirectChain(
                 initial = initial,
@@ -621,6 +633,9 @@ internal class UrlConnectionWarpRegistrationTransport(
         val location = connection.getHeaderField("Location")
             ?: throw IOException("WARP mirror redirect did not include a target")
         val target = requireSecureRedirect(current.resolve(location))
+        if (requiredOrigin == null && target.isCyberportalGenerator()) {
+            throw IOException("WARP mirror redirected to the consent-only Cyberportal generator")
+        }
         if (requiredOrigin != null && !sameOrigin(requiredOrigin, target)) {
             throw IOException("Cyberportal redirected to an unexpected origin")
         }

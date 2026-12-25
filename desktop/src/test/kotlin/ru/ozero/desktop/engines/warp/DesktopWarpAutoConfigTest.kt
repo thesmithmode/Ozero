@@ -384,6 +384,8 @@ class DesktopWarpAutoConfigTest {
         assertEquals(DesktopWarpAutoConfig.DEFAULT_MIRRORS.size, uris.distinct().size)
         assertTrue(uris.all { it.scheme == "https" && !it.host.isNullOrBlank() && it.rawQuery == null })
         assertTrue(uris.all { it.rawPath == "/api/warp" || it.rawPath == "/api/generate" })
+        assertTrue(uris.none { it.host.trimEnd('.').equals("warp-gen.cyb-portal.org", ignoreCase = true) })
+        assertTrue(uris.any { it.rawPath == "/api/warp" })
         assertTrue(uris.any { it.rawPath == "/api/generate" })
         assertTrue(
             DesktopWarpAutoConfig.requestBodyFor("https://mirror.example/api/generate")
@@ -443,6 +445,8 @@ class DesktopWarpAutoConfigTest {
             "https://mirror.example:444/api/warp", "https://@mirror.example/api/generate",
             "https://mirror.example/api/%77arp", "https://mirror.example/api/warp/../warp",
             "https://bad host.example/api/warp",
+            "https://warp-gen.cyb-portal.org/api/warp",
+            "https://WARP-GEN.Cyb-Portal.org.:443/api/generate",
         ],
     )
     fun `one invalid registration endpoint rejects the entire mirror set before any calls`(url: String) {

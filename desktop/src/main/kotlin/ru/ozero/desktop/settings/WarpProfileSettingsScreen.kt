@@ -1013,6 +1013,19 @@ private fun WarpGenerationActions(
     emptyProfile: Boolean,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = if (LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)) {
+                "При обычной генерации и подключении без профиля Ozero обращается к сторонним зеркалам, " +
+                    "включая адреса cyberportal.workers.dev. " +
+                    "Они видят ваш IP и создают приватный ключ WARP. Вы можете импортировать свой профиль."
+            } else {
+                "Generating a profile or connecting without one contacts third-party mirrors, " +
+                    "including hosts under cyberportal.workers.dev. " +
+                    "They see your IP and generate your WARP private key. You can import your own profile."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         WarpEmptyActions(
             generate = desktopString("warp_generate"),
             importFile = desktopString("warp_import_file"),

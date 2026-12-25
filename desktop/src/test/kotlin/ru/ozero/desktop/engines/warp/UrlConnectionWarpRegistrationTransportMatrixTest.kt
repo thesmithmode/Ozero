@@ -180,6 +180,30 @@ class UrlConnectionWarpRegistrationTransportMatrixTest {
     }
 
     @Test
+    fun `ordinary POST rejects the generator before opening a direct or redirected connection`() = runTest {
+        for (target in listOf(
+            DesktopWarpAutoConfig.CYBERPORTAL_API_URL,
+            "https://WARP-GEN.Cyb-Portal.ORG.:443/other?x=1",
+            "https://warp-gen.cyb-portal.org:8443/api/generate",
+        )) {
+            val first = FakeConnection(URL(BASE), status = 302, location = "/next")
+            val second = FakeConnection(URL("https://mirror.example/next"), status = 307, location = target)
+            val opened = mutableListOf<String>()
+            val transport = UrlConnectionWarpRegistrationTransport {
+                opened += it.toString()
+                if (opened.size == 1) first else second
+            }
+            assertTrue(transport.postJson(target, "{}", "agent").isFailure)
+            assertTrue(opened.isEmpty())
+            val result = transport.postJson(BASE, "{}", "agent")
+            assertTrue(result.isFailure)
+            assertEquals(listOf(BASE, second.url.toString()), opened)
+            assertEquals(1, first.disconnectCount)
+            assertEquals(1, second.disconnectCount)
+        }
+    }
+
+    @Test
     fun `redirect failures cover missing invalid and excessive targets`() = runTest {
         val cases = listOf(
             Case("missing location", FakeConnection(URL(BASE), status = 301), "did not include a target"),
