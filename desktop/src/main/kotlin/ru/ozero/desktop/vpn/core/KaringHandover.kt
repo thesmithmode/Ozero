@@ -524,7 +524,7 @@ internal class KaringHandover(
             val externalFailure = inspectWindowsExternalRoutes()
             if (externalFailure != null) {
                 if (isKaringOwner(externalFailure.conflictOwner)) {
-                    val observed = inspectLocalRoutes()
+                    val observed = withContext(Dispatchers.IO) { inspectLocalRoutes() }
                     val candidate = observed?.singleOrNull()
                     val selected = if (
                         candidate != null && candidate.interfaceName.equals(externalFailure.conflictInterface, true) &&

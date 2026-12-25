@@ -28,6 +28,12 @@ internal object DesktopVpnRoutes {
     }.getOrNull()
 
     private fun command(arguments: List<String>): String = BoundedProcessOutput.run(
+        { ProcessBuilder(arguments).redirectErrorStream(true).start() },
+        8_000,
+        2_000_000,
+    )
+
+    private fun linuxCommand(arguments: List<String>): String = BoundedProcessOutput.run(
         { ProcessBuilder(linuxIpCommand(arguments)).redirectErrorStream(true).start() },
         8_000,
         2_000_000,
@@ -47,7 +53,7 @@ internal object DesktopVpnRoutes {
         ignoreKnownInterfaces: Boolean = true,
         runCommand: ((List<String>) -> String)? = null,
     ): Set<DesktopVpnRouteOwner> {
-        val commandRunner = runCommand ?: ::command
+        val commandRunner = runCommand ?: ::linuxCommand
         val lookupRunner = runCommand ?: ::linuxRouteLookup
         val links = JSONArray(commandRunner(listOf("ip", "-j", "-d", "link", "show")))
         val routes = JSONArray(commandRunner(listOf("ip", "-j", "-4", "route", "show", "table", "all")))
