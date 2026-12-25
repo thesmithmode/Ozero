@@ -63,7 +63,7 @@ class DesktopHomeScreenStateMatrixTest {
         assertEquals(height.dp, bounds.bottom - bounds.top)
         onNodeWithText("Отключено").assertIsDisplayed()
         onNodeWithTag("bottom_dock").assertIsDisplayed()
-        saveComparisonScreenshot(viewport, "home-idle-360x${height}.png")
+        saveComparisonScreenshot(viewport, "home-idle-360x$height.png")
     }
 
     @Test

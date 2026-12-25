@@ -92,9 +92,11 @@ class MainTimelineRecoveryComposeTest {
     }
 
     @Test
+    @Config(qualifiers = "ru-rRU-w640dp-h1280dp-mdpi")
     fun idleHomeAt360DpForDesktopComparison() = captureIdleHome(640)
 
     @Test
+    @Config(qualifiers = "ru-rRU-w640dp-h1280dp-mdpi")
     fun idleHomeAt360By720DpForDesktopComparison() = captureIdleHome(720)
 
     private fun captureIdleHome(height: Int) {
