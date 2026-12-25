@@ -1,8 +1,12 @@
 package ru.ozero.desktop
 
+import androidx.compose.runtime.InternalComposeApi
+import androidx.compose.runtime.currentComposer
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.tooling.CompositionData
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -21,6 +25,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -36,9 +41,10 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 
-@OptIn(ExperimentalTestApi::class)
+@OptIn(ExperimentalTestApi::class, InternalComposeApi::class)
 internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
     private val events = CopyOnWriteArrayList<String>()
+    private lateinit var appState: DesktopAppState
     private var egressOutcome: (DesktopWarpProfile, Boolean) -> DesktopWarpConnection.StartupOutcome = { _, _ ->
         started()
     }
@@ -76,7 +82,7 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
 
     private fun withWarp(
         settings: Boolean = true,
-        probe: DesktopPolicyProbe = DesktopPolicyProbe {
+        probe: DesktopPolicyProbe? = DesktopPolicyProbe {
             LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.7", null, null, null))
         },
         scenario: ComposeUiTest.(DesktopAppTestFixture) -> Unit,
@@ -95,13 +101,16 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
             if (settings) fixture.navigationState.openHomeDestination(SettingsDestination.Warp)
             runComposeUiTest {
                 mainClock.autoAdvance = false
+                lateinit var data: CompositionData
                 setContent {
+                    data = currentComposer.compositionData
                     fixture.Content(
                         policyProbe = probe,
                         warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true),
                     )
                 }
                 settle()
+                appState = runOnIdle { data.rememberedAppState() }
                 scenario(fixture)
             }
         }
@@ -203,6 +212,43 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
             assertNull(connection.snapshot().errorMessage)
         }
         assertEquals(listOf("warp:close"), events.toList())
+    }
+
+    @Test
+    fun `standalone WARP without a probe stays unconfirmed through network change and can stop`() {
+        assumeTrue(windows)
+        withWarp(settings = false, probe = null) { fixture ->
+            click(onNodeWithContentDescription("Подключить VPN"))
+            awaitStandaloneWarp(fixture, bypassLan = false)
+            awaitMessage("Доступ в интернет не подтверждён")
+            onNodeWithText("Проверка подключения…").assertDoesNotExist()
+            onNodeWithContentDescription("Отменить подключение").assertDoesNotExist()
+            onNodeWithContentDescription("Отключить VPN").assertIsEnabled()
+            val access = appState.homeAccess(null, appState.takeoverBaseline.value)
+            val model = appState.homeModel(access, null)
+            assertEquals(DesktopHomeAccess.Unconfirmed, access)
+            assertEquals(
+                DesktopPowerDiscState.Neutral,
+                model.session.access.powerState(DesktopPowerDiscState.Connecting),
+            )
+            assertEquals(
+                OzeroDesktopBackdropState.Off,
+                desktopHomeBackdropState(
+                    appState.connectionSnapshot, appState.warpConnectionSnapshot, appState.proxyConnectionSnapshot,
+                    appState.byeDpiState, access,
+                ),
+            )
+            assertEquals(DesktopPowerAction.STOP, model.powerAction())
+            val generation = checkNotNull(connection.activeNetworkGuardGeneration())
+            assertTrue(connection.markPhysicalNetworkChanged(generation))
+            awaitState { appState.warpConnectionSnapshot.errorMessage?.contains("Сеть изменилась") == true }
+            awaitMessage("Доступ в интернет не подтверждён")
+            assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, connection.snapshot().state)
+            click(onNodeWithContentDescription("Отключить VPN"))
+            awaitState { connection.snapshot().state == DesktopWarpConnection.State.STOPPED }
+            awaitMessage("Отключено")
+            onNodeWithText("Доступ в интернет не подтверждён").assertDoesNotExist()
+        }
     }
 
     @ParameterizedTest

@@ -29,6 +29,28 @@ internal fun desktopHomeAccess(
     else -> DesktopHomeAccess.Unconfirmed
 }
 
+/** A standalone WARP session has no policy probe; ownership alone is not internet proof. */
+internal fun DesktopAppState.homeAccess(
+    result: LinuxPolicyProbeResult?,
+    baseline: DesktopTakeoverBaseline?,
+): DesktopHomeAccess {
+    val proxy = proxyConnectionSnapshot
+    val access = desktopHomeAccess(proxy, byeDpiState, policyProbe != null, result)
+    if (access != DesktopHomeAccess.Standard || autoConnectPending) return access
+    if (proxy.state != DesktopVpnController.State.STOPPED || proxy.operationPending || proxy.disconnecting) {
+        return access
+    }
+    if (connectionSnapshot.state != DesktopVpnController.State.STOPPED) return access
+    if (policyRuntime.currentPolicySession != null || homeOtherSession().label != "WARP") return access
+    if (warpConnectionSnapshot.state != DesktopWarpConnection.State.ACTIVE_UNVERIFIED) return access
+    val owner = standaloneWarpTakeoverOwner(
+        warpConnectionSnapshot,
+        warpConnection.activeNetworkGuardGeneration(),
+        baseline,
+    )
+    return if (owner == "warp") DesktopHomeAccess.Unconfirmed else access
+}
+
 internal fun DesktopHomeAccess.powerState(default: DesktopPowerDiscState): DesktopPowerDiscState = when {
     this == DesktopHomeAccess.Failed -> DesktopPowerDiscState.Off
     this == DesktopHomeAccess.Checking -> DesktopPowerDiscState.Connecting

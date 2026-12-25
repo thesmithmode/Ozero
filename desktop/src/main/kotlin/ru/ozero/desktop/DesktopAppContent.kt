@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -479,7 +481,8 @@ internal fun DesktopAppState.DesktopAppContent() {
                     urNetworkSnapshot.state == UrnetworkDesktopConnection.State.FAILED
                 if (!failed) homeDismissedFailure = false
             }
-            val access = desktopHomeAccess(proxyConnectionSnapshot, byeDpiState, policyProbe != null, policyResult)
+            val takeover by takeoverBaseline.collectAsState()
+            val access = homeAccess(policyResult, takeover)
                 .let {
                     if (homeDismissedFailure && homeRetryCleanupComplete() && it == DesktopHomeAccess.Failed) {
                         DesktopHomeAccess.Standard
@@ -505,7 +508,7 @@ private fun DesktopAppState.DesktopHomeSessionContent(
     home: DesktopHomePageModel,
     actions: DesktopHomePageActions,
 ) {
-    DesktopSessionContent(access, checkPolicy = policyProbe != null) {
+    DesktopSessionContent(access, checkPolicy = policyProbe != null || access == DesktopHomeAccess.Unconfirmed) {
         if (selectedTab == DesktopTab.Home) {
             OzeroDesktopBackground(
                 state = desktopHomeBackdropState(
