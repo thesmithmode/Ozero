@@ -401,7 +401,8 @@ class SplitTunnelRouteTest(unittest.TestCase):
             mock.patch.object(
                 helper,
                 "query_ip_json",
-                side_effect=[[], rules, [{"dst": "default", "dev": "wg0"}],
+                side_effect=[[], rules, [{"priority": 8000, "table": 1001}],
+                             [{"dst": "default", "dev": "wg0"}],
                              [{"ifname": "wg0", "linkinfo": {"info_kind": "wireguard"}}]],
             ),
             mock.patch.object(helper, "find_tunnel_fd_owner", return_value=(1001, "wireguard-go")),
@@ -410,7 +411,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
             with self.assertRaises(helper.RouteConflictError) as raised:
                 helper.validate_route_network_state("ozero-sbox")
 
-        self.assertIn("table wg-policy", raised.exception.safe_message)
+        self.assertIn("table 1001", raised.exception.safe_message)
         self.assertIn("wg0", raised.exception.safe_message)
         self.assertIn("wireguard-go uid=1001", raised.exception.safe_message)
         run_ip.assert_not_called()

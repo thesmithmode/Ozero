@@ -213,10 +213,12 @@ class SingboxPolicyTunConfigAdmissionTest {
             assertTrue(plan.consentHandover)
         }
         val dnsRoute = listOf("${config.dnsServerAddress}/32")
-        val dnsCollision = assertThrows(IllegalArgumentException::class.java) {
-            SingboxPolicyTunRunner.policyRoutePlan(config, dnsRoute, linux = false, consentHandover = false)
+        for (linux in listOf(false, true)) {
+            val dnsCollision = assertThrows(IllegalArgumentException::class.java) {
+                SingboxPolicyTunRunner.policyRoutePlan(config, dnsRoute, linux, consentHandover = false)
+            }
+            assertEquals("The policy DNS server conflicts with an upstream bypass route.", dnsCollision.message)
         }
-        assertEquals("The policy DNS server conflicts with an upstream bypass route.", dnsCollision.message)
     }
 
     @Test

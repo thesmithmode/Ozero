@@ -6,7 +6,10 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import kotlin.concurrent.thread
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -71,14 +74,14 @@ class WindowsPolicyHevBridgeTest {
                 SocksCredentials("ozero-policy", "session-secret"),
                 ownsConnectedSocket = { _, _ -> false },
             )
+            val bytesRead = AtomicInteger()
             val server = thread {
                 listener.accept().use { socket ->
                     socket.soTimeout = 2_000
-                    val input = DataInputStream(socket.getInputStream())
-                    input.readNBytes(3)
-                    DataOutputStream(socket.getOutputStream()).use { output ->
-                        output.write(byteArrayOf(5, 0))
-                        output.flush()
+                    try {
+                        if (socket.getInputStream().read() >= 0) bytesRead.incrementAndGet()
+                    } catch (_: SocketTimeoutException) {
+                        // The bridge must close an unverified listener without sending credentials.
                     }
                 }
             }
@@ -86,6 +89,7 @@ class WindowsPolicyHevBridgeTest {
             assertFalse(bridge.isReady(1234))
             server.join(2_000)
             assertFalse(server.isAlive)
+            assertEquals(0, bytesRead.get())
         }
     }
 

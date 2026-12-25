@@ -221,7 +221,13 @@ class EarlyLocalCaptureTest(unittest.TestCase):
                 return helper.validate_route_network_state("ozero-sbox", early_capture=True)
         self.assertFalse(check([], []))
         self.assertFalse(check([{"priority": 9010, "nop": None}], []))
-        rule = {"priority": 5230, "src": "all", "table": 52}
+        rule = {
+            "priority": 5230,
+            "src": "all",
+            "not": True,
+            "fwmark": "0x80000/0xff0000",
+            "table": 52,
+        }
         self.assertTrue(check([rule], []))
         self.assertTrue(check([rule], [{"dst": "100.64.0.0/10", "dev": "tailscale0"}]))
 
@@ -318,7 +324,7 @@ class EarlyLocalCaptureTest(unittest.TestCase):
 
     def test_foreign_priority_before_needed_capture_fails_closed(self):
         low = {"priority": 1, "src": "all", "nop": None}
-        routed = {"priority": 5230, "src": "all", "table": 52}
+        routed = {"priority": 5270, "src": "all", "table": 52}
         def query(arguments, **_kwargs):
             if "rule" in arguments and "-4" in arguments:
                 return [low, routed]

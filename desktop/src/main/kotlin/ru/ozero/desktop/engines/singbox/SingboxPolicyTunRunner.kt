@@ -655,7 +655,6 @@ internal class SingboxPolicyTunRunner(
             }
         }
 
-        private const val WINTUN_TUNNEL_TYPE = "sing-tun"
         private const val WINTUN_VERSION = "0.14.1"
         private const val WINTUN_ARCHIVE_SHA256 = "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51"
         private const val MAX_WINTUN_BYTES = 16 * 1024 * 1024
