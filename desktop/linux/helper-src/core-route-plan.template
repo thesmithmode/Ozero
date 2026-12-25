@@ -25,6 +25,20 @@ def owned_tgwss_mark_rule(rule, family, relay_state):
     )
 
 
+def admitted_early_lookup(rule, family, allow_routed, observed=None):
+    # Preference alone does not identify Tailscale. Recheck the actual
+    # lookup table at both admission and handoff, including when it was empty.
+    if (route_rule_priority(rule) in {5200, 5270}
+            and routing_number(rule.get("table", rule.get("lookup"))) == 52):
+        # Never retry a failed mesh inspection as a generic empty lookup.
+        if not allow_routed or not tailscale_mesh_lookup(rule, family):
+            return False
+        if observed is not None:
+            observed.append(True)
+        return True
+    return inactive_early_lookup(rule, family, allow_routed=allow_routed, observed=observed)
+
+
 def validate_route_network_state(
     interface_name,
     allow_managed_vpn_handover=False,
@@ -239,18 +253,8 @@ def validate_route_network_state(
                     table, device, owner = conflict
                     if report_conflict(table, device, owner):
                         return recheck_after_handover()
-                if tailscale_mesh_lookup(rule, family):
-                    # This rule's table is safe at this snapshot, but it may
-                    # acquire an exit route later. Keep an early local guard
-                    # in full-tunnel mode; reject it where that guard is barred.
-                    if reject_foreign_lookups or not early_capture:
-                        if unresolved_priority is None:
-                            unresolved_priority = priority
-                    else:
-                        needs_early_capture = True
-                    continue
                 observed = []
-                if inactive_early_lookup(rule, family, allow_routed=early_capture, observed=observed):
+                if admitted_early_lookup(rule, family, allow_routed=early_capture, observed=observed):
                     if reject_foreign_lookups:
                         if unresolved_priority is None:
                             unresolved_priority = priority
@@ -634,13 +638,10 @@ def require_retained_guard_family(family, operations, relay, bridge_rules=(), al
         if priority == TGWSS_MARK_PRIORITY and relay_required and owned_tgwss_mark_rule(rule, family, relay):
             relay_count += 1
             continue
-        if priority in {5200, 5270}:
-            if has_early_capture and tailscale_mesh_lookup(rule, family):
-                continue
-            raise retained_policy_rule_changed(family, rule, priority)
         if priority < TUNNEL_PRIORITY and (
             is_standard_local_rule(rule, priority)
-            or inactive_early_lookup(rule, family, allow_routed=has_early_capture) or inert_early_control_flow(rule, priority)
+            or admitted_early_lookup(rule, family, allow_routed=has_early_capture)
+            or inert_early_control_flow(rule, priority)
         ):
             continue
         if priority <= TUNNEL_PRIORITY:
