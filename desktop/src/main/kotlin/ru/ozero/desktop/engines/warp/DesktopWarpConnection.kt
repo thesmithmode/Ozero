@@ -711,6 +711,17 @@ class DesktopWarpConnection internal constructor(
         }
     }
 
+    /** Atomically refuse takeover cleanup for an ended or replaced full-tunnel session. */
+    internal fun disconnectActiveNetworkGeneration(expectedGeneration: Long, stillCurrent: () -> Boolean): Boolean =
+        synchronized(lock) {
+            if (closed || operation != null || !state.isActive() || egressOnlySession ||
+                generation != expectedGeneration || !hasSessionResources() || !stillCurrent()
+            ) return@synchronized false
+            beginDisconnect()
+            executor.execute { stopSession() }
+            true
+        }
+
     internal fun closeEgressSession() {
         synchronized(lock) {
             if (!hasSessionResources()) return

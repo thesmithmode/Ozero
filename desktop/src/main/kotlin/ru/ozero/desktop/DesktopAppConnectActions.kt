@@ -391,7 +391,14 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                                 engineId == DesktopEngineOption.WARP.name && expectedPolicyEngineId == null
                             }
                         if (owner != null) {
-                            takeoverBaseline.value = DesktopTakeoverBaseline(owner, session, takeoverRoutes)
+                            val warpGeneration = if (owner == "warp") {
+                                warpConnection.activeNetworkGuardGeneration()
+                            } else {
+                                null
+                            }
+                            takeoverBaseline.value = DesktopTakeoverBaseline(
+                                owner, session, takeoverRoutes, warpGeneration,
+                            )
                         }
                     }
 

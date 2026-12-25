@@ -101,6 +101,28 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
     }
 
     @Test
+    fun `takeover cleanup atomically requires the live full tunnel generation and baseline`() {
+        val closed = CountDownLatch(1)
+        DesktopWarpConnection(
+            startupOutcomeProvider = { _, _ ->
+                DesktopWarpConnection.StartupOutcome.Started(AutoCloseable { closed.countDown() })
+            },
+        ).use { connection ->
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connect(profile(), "Takeover guard").get(5, TimeUnit.SECONDS),
+            )
+            val generation = checkNotNull(connection.activeNetworkGuardGeneration())
+            assertFalse(connection.disconnectActiveNetworkGeneration(generation - 1) { true })
+            assertFalse(connection.disconnectActiveNetworkGeneration(generation) { false })
+            assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, connection.snapshot().state)
+            assertTrue(connection.disconnectActiveNetworkGeneration(generation) { true })
+            assertTrue(closed.await(5, TimeUnit.SECONDS))
+            assertFalse(connection.disconnectActiveNetworkGeneration(generation) { true })
+        }
+    }
+
+    @Test
     fun `policy-owned WARP egress is not invalidated by the standalone physical route guard`() {
         val originalOsName = System.getProperty("os.name")
         val session = RecordingSession()
@@ -122,6 +144,7 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
 
                 assertEquals(null, connection.activeNetworkGuardGeneration())
                 assertFalse(connection.markPhysicalNetworkChanged(1))
+                assertFalse(connection.disconnectActiveNetworkGeneration(1) { true })
                 assertTrue(connection.snapshot().errorMessage == null)
                 assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, connection.snapshot().state)
             }

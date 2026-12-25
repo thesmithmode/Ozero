@@ -52,7 +52,19 @@ internal class DesktopTakeoverBaseline(
     val owner: String,
     val session: PolicySession?,
     val routes: Set<DesktopVpnRouteOwner>,
+    val warpGeneration: Long? = null,
 )
+
+internal fun standaloneWarpTakeoverOwner(
+    snapshot: DesktopWarpConnection.Snapshot,
+    generation: Long?,
+    baseline: DesktopTakeoverBaseline?,
+): String? = "warp".takeIf {
+    baseline?.owner == "warp" && baseline.session == null && generation != null &&
+        baseline.warpGeneration == generation && snapshot.sessionPresent && !snapshot.operationPending &&
+        (snapshot.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED ||
+            snapshot.state == DesktopWarpConnection.State.VERIFIED)
+}
 
 internal fun isCurrentTakeoverGeneration(
     expected: DesktopTakeoverBaseline?,
@@ -96,10 +108,17 @@ internal fun DesktopAppState.DesktopVpnTakeoverEffect() {
                 (policySnapshot.state == DesktopVpnController.State.VERIFIED || it === verifiedSession)
         }
     }
-    val owner = takeoverOwner(verifiedOwner, policyOwner)
+    val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+    val warpGeneration = if (windows) warpConnection.activeNetworkGuardGeneration() else null
+    val standaloneWarpOwner = if (windows) {
+        standaloneWarpTakeoverOwner(warpConnectionSnapshot, warpGeneration, baseline)
+    } else {
+        null
+    }
+    val owner = takeoverOwner(verifiedOwner ?: standaloneWarpOwner.takeIf { policyOwner == null }, policyOwner)
     val ownerSession = stableSession.takeIf { policyOwner != null && owner == policyOwner }
     val currentOwner by rememberUpdatedState(owner)
-    LaunchedEffect(owner, ownerSession, baseline) {
+    LaunchedEffect(owner, ownerSession, baseline, warpGeneration) {
         if (owner == null) return@LaunchedEffect
         val monitor = DesktopVpnTakeoverMonitor(
             snapshot = { runInterruptible(Dispatchers.IO) { DesktopVpnRoutes.snapshot() } },
@@ -107,9 +126,9 @@ internal fun DesktopAppState.DesktopVpnTakeoverEffect() {
             isCurrentOwner = {
                 currentOwner == owner &&
                     isCurrentTakeoverGeneration(baseline, takeoverBaseline.value) &&
-                    isCurrentTakeoverOwner(owner, ownerSession, verifiedSession, baseline)
+                    isCurrentTakeoverOwner(owner, ownerSession, verifiedSession, baseline, warpGeneration)
             },
-            onTakeover = { yieldToExternalVpn(owner, ownerSession, baseline) },
+            onTakeover = { yieldToExternalVpn(owner, ownerSession, baseline, warpGeneration) },
             baseline = baseline?.takeIf { it.owner == owner && it.session === ownerSession }?.routes,
         )
         monitor.onNetworkChange()
@@ -151,7 +170,14 @@ private fun DesktopAppState.isCurrentTakeoverOwner(
     session: PolicySession?,
     verifiedSession: PolicySession?,
     baseline: DesktopTakeoverBaseline?,
+    warpGeneration: Long?,
 ): Boolean {
+    if (owner == "warp" && System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+        val currentGeneration = warpConnection.activeNetworkGuardGeneration()
+        return warpGeneration != null && policyRuntime.currentPolicySession == null &&
+            standaloneWarpTakeoverOwner(warpConnection.snapshot(), currentGeneration, baseline) == owner &&
+            warpConnection.activeNetworkGuardGeneration() == warpGeneration
+    }
     val verified = verifiedConnectionOwner()
     return isCurrentTakeoverOwner(
         owner, session, verified,
@@ -166,6 +192,7 @@ private fun DesktopAppState.yieldToExternalVpn(
     owner: String,
     session: PolicySession?,
     baseline: DesktopTakeoverBaseline?,
+    warpGeneration: Long?,
 ) {
     dispatchExternalVpnTakeover(
         owner = owner,
@@ -175,7 +202,17 @@ private fun DesktopAppState.yieldToExternalVpn(
         markYield = { LinuxHelperSessionBroker.markYieldForActiveLeases() },
         disconnectPolicy = { policySession, prepare -> disconnectPolicyForTakeover(policySession, prepare) },
         disconnectSingbox = { connection.disconnect() },
-        disconnectOther = { disconnectHomeOther() },
+        disconnectOther = {
+            if (owner == "warp" && System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+                if (warpGeneration != null && policyRuntime.currentPolicySession == null) {
+                    warpConnection.disconnectActiveNetworkGeneration(warpGeneration) {
+                        isCurrentTakeoverGeneration(baseline, takeoverBaseline.value)
+                    }
+                }
+            } else {
+                disconnectHomeOther()
+            }
+        },
     )
 }
 
