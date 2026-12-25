@@ -49,7 +49,7 @@ def start_singbox_process(uid, gid, config_json, fingerprints_out=None, expected
                 stderr=subprocess.PIPE,
                 close_fds=True,
                 pass_fds=(descriptor, *rule_set_descriptors),
-                env=dict(SAFE_ENVIRONMENT),
+                env=dict(SAFE_ENVIRONMENT, LD_LIBRARY_PATH=SINGBOX_LIBRARY_DIRECTORY),
                 shell=False,
                 start_new_session=True,
                 cwd="/",

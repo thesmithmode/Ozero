@@ -184,6 +184,23 @@ class HelperRouteLeaseGuardTest(unittest.TestCase):
                 self.assertRaisesRegex(helper.HelperError, "route lease is already active"):
             helper.ensure_no_route_lease()
 
+    def test_warp_egress_can_join_only_its_active_policy_route_lease(self):
+        route = {"mode": "routes", "uid": 1000, "phase": "active", "tunnelUuid": "policy"}
+        policy = {
+            "uuid": "policy", "mode": "singbox-tun", "uid": 1000,
+            "phase": "active", "policyGroupId": "group-a",
+        }
+        states = {"routes": route, "policy": policy}
+        with mock.patch.object(helper, "lease_files", return_value=["routes", "policy"]), \
+                mock.patch.object(helper, "read_state", side_effect=states.get), \
+                mock.patch.object(helper, "native_parent_identity_current", return_value=True):
+            helper.ensure_no_route_lease("group-a", 1000, allow_policy_egress=True)
+            for group, uid, egress in (("group-b", 1000, True), ("group-a", 1001, True),
+                                       ("group-a", 1000, False), (None, 1000, True)):
+                with self.subTest(group=group, uid=uid, egress=egress), \
+                        self.assertRaisesRegex(helper.HelperError, "route lease is already active"):
+                    helper.ensure_no_route_lease(group, uid, allow_policy_egress=egress)
+
     def test_bridge_rule_lookup_normalizes_json_numbers_and_checks_table_or_priority(self):
         table = helper.BRIDGE_TABLE_INDEX_BASE
         priority = str(helper.BRIDGE_RULE_INDEX_BASE)

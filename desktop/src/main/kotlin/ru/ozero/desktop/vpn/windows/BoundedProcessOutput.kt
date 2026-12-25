@@ -17,6 +17,8 @@ internal object BoundedProcessOutput {
         startProcess: () -> Process,
         timeoutMillis: Long,
         maximumOutputBytes: Int,
+        failOnNonZeroExit: Boolean = true,
+        timeoutMessage: String = "Windows system command timed out.",
         nanoTime: () -> Long = System::nanoTime,
     ): String {
         require(timeoutMillis > 0) { "Process timeout must be positive" }
@@ -43,7 +45,7 @@ internal object BoundedProcessOutput {
         }
         try {
             if (!process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS)) {
-                val failure = IOException("Windows system command timed out.")
+                val failure = IOException(timeoutMessage)
                 if (!terminate(process, nanoTime)) {
                     failure.addSuppressed(
                         IOException("Timed-out Windows command is still running."),
@@ -53,7 +55,9 @@ internal object BoundedProcessOutput {
             }
             awaitOutputDrain(outputDrain, process, nanoTime)
             val exitCode = process.exitValue()
-            if (exitCode != 0) throw IOException("A Windows system command failed with exit code $exitCode.")
+            if (failOnNonZeroExit && exitCode != 0) {
+                throw IOException("A Windows system command failed with exit code $exitCode.")
+            }
             return String(captured.toByteArray(), StandardCharsets.UTF_8)
         } catch (interrupted: InterruptedException) {
             if (!terminate(process, nanoTime)) {

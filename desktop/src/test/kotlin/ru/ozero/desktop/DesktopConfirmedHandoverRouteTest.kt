@@ -24,10 +24,33 @@ internal class DesktopConfirmedHandoverRouteTest {
     @Test
     fun `only the observed owner can be handed over`() {
         assertEquals(confirmed, desktopObservedHandoverRoute("tun0", setOf(confirmed)))
+        assertEquals(confirmed, desktopObservedHandoverRoute("tun0", setOf(confirmed, replacement)))
         assertEquals(confirmed, desktopConfirmedHandoverRoute(confirmed, setOf(confirmed)))
         assertNull(desktopConfirmedHandoverRoute(confirmed, setOf(replacement)))
         assertNull(desktopConfirmedHandoverRoute(confirmed, setOf(confirmed.copy(interfaceIndex = 8))))
-        assertNull(desktopConfirmedHandoverRoute(confirmed, setOf(confirmed, replacement)))
+        assertEquals(confirmed, desktopConfirmedHandoverRoute(confirmed, setOf(confirmed, replacement)))
+        assertNull(desktopObservedHandoverRoute("tun0", setOf(confirmed, confirmed.copy(interfaceIndex = 8))))
+    }
+
+    @Test
+    fun `multiple routes never grant the helper consent to pick an arbitrary owner`() {
+        val conflict = DesktopEngineStartOutcome.Failed(
+            cleanupComplete = true,
+            message = "Conflict",
+            errorCode = "ROUTE_CONFLICT",
+            conflictInterface = "tun0",
+            conflictOwner = "Office",
+            handoverManager = "network-manager",
+        )
+        val routes = setOf(confirmed, replacement)
+        val prompt = checkNotNull(desktopObservedHandoverPrompt("WARP", conflict, routes))
+        assertEquals(confirmed, prompt.observedRoute)
+        assertFalse(prompt.canAutomaticallyHandover)
+        assertTrue(checkNotNull(desktopObservedHandoverPrompt("WARP", conflict, setOf(confirmed))).canAutomaticallyHandover)
+        val karing = conflict.copy(conflictOwner = "karing", handoverManager = "karing")
+        assertTrue(checkNotNull(desktopObservedHandoverPrompt("WARP", karing, routes)).canAutomaticallyHandover)
+        val reused = routes + confirmed.copy(interfaceIndex = 18)
+        assertFalse(checkNotNull(desktopObservedHandoverPrompt("WARP", karing, reused)).canAutomaticallyHandover)
     }
 
     @Test
@@ -90,7 +113,6 @@ internal class DesktopConfirmedHandoverRetryTest : MainDesktopActionFixture() {
             null,
             emptySet(),
             setOf(original.copy(interfaceIndex = null)),
-            setOf(original, DesktopVpnRouteOwner("tun1", "other", 9)),
             setOf(original.copy(displayName = "other")),
         )
         for (observed in observations) {

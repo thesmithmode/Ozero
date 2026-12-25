@@ -27,6 +27,7 @@ NATIVE_PAYLOAD = (
     "warp/linux-x86_64/source-manifest.json",
     "byedpi/linux-x86_64/ciadpi",
     "singbox/linux-x86_64/sing-box",
+    "singbox/linux-x86_64/libcronet.so",
     "singbox/linux-x86_64/LICENSE",
 )
 

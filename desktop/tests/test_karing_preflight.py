@@ -100,7 +100,7 @@ class KaringPreflightTest(unittest.TestCase):
         owner = (123, 1000, "karingService", 42)
         regular = helper.stat.S_IFREG | 0o755
         cases = (
-            ("/opt/karing/karingService", regular, 1000, 42, True),
+            ("/opt/karing/karingService", regular, 1000, 42, False),
             ("/opt/karing/karingService", regular, 0, 42, True),
             ("karingService", regular, 1000, 42, False),
             ("/opt/karing/other", regular, 1000, 42, False),
@@ -116,10 +116,48 @@ class KaringPreflightTest(unittest.TestCase):
                 mock.patch.object(helper.os, "readlink", return_value=target),
                 mock.patch.object(helper.os, "stat", return_value=SimpleNamespace(st_mode=mode, st_uid=uid)),
                 mock.patch.object(helper, "proc_start_ticks", return_value=ticks),
+                mock.patch.object(helper, "karing_packaged_executable_matches", side_effect=lambda _exe, _target, identity: identity.st_uid == 0),
             ):
                 self.assertEqual(expected, helper.karing_executable_verified(owner))
         with mock.patch.object(helper.os, "readlink", side_effect=OSError):
             self.assertFalse(helper.karing_executable_verified(owner))
+
+    def test_root_package_requires_live_inode_and_exact_dpkg_ownership(self):
+        target = "/opt/karing/karingService"
+        proc = "/proc/123/exe"
+        def identity(inode=9, mode=helper.stat.S_IFREG | 0o755):
+            return SimpleNamespace(st_dev=10, st_ino=inode, st_uid=0, st_gid=0, st_mode=mode)
+
+        for case in ("valid", "not_installed", "foreign", "bad_bytes", "replaced", "proc_changed",
+                     "writable", "missing", "query_failed", "wrong_name", "unsafe_mode"):
+            paths = {
+                proc: identity(11 if case == "proc_changed" else 9),
+                target: identity(11 if case == "replaced" else 9),
+                "/opt/karing": identity(1, helper.stat.S_IFDIR | (0o777 if case == "writable" else 0o755)),
+            }
+            package = b"install ok installed\n" if case != "not_installed" else b"deinstall ok config-files\n"
+            owner = {"foreign": b"other: /opt/karing/karingService\n", "bad_bytes": b"\xff"}.get(
+                case, b"karing: /opt/karing/karingService\n"
+            )
+            answers = [SimpleNamespace(returncode=0, stdout=out) for out in (package, owner)]
+            with (
+                self.subTest(case=case),
+                mock.patch.object(helper.os, "stat", side_effect=OSError() if case == "missing"
+                                  else lambda path, **kwargs: paths[path]),
+                mock.patch.object(helper.os, "readlink", return_value=target),
+                mock.patch.object(helper.os.path, "realpath", return_value=target),
+                mock.patch.object(helper.subprocess, "run", side_effect=OSError() if case == "query_failed"
+                                  else answers) as run,
+            ):
+                valid = helper.karing_packaged_executable_matches(
+                    proc, "/tmp/karing" if case == "wrong_name" else target,
+                    identity(mode=helper.stat.S_IFREG | 0o777) if case == "unsafe_mode" else identity(),
+                )
+                self.assertEqual(case == "valid", valid)
+                if valid:
+                    self.assertEqual(2, run.call_count)
+                    self.assertEqual(["/usr/bin/dpkg-query", "-S", target], run.call_args.args[0])
+                    self.assertEqual(helper.SAFE_ENVIRONMENT, run.call_args.kwargs["env"])
 
     def test_packaged_nobody_owned_executable_is_pinned_and_bounded(self):
         fixtures = (
@@ -161,6 +199,7 @@ class KaringPreflightTest(unittest.TestCase):
                         target = "/tmp/" + name
                     identity = SimpleNamespace(st_mode=helper.stat.S_IFREG | (0o775 if case == "permissions" else 0o755),
                                                st_uid=1234 if case == "owner" else 65534,
+                                               st_gid=65534,
                                                st_size=size + (1 if case == "size" else 0), st_dev=1, st_ino=2,
                                                st_mtime_ns=3, st_ctime_ns=4)
                     opened = SimpleNamespace(**vars(identity))
@@ -173,7 +212,11 @@ class KaringPreflightTest(unittest.TestCase):
                     )
                     with (
                         mock.patch.object(helper.os, "readlink", return_value=target),
-                        mock.patch.object(helper.os, "stat", return_value=identity),
+                        mock.patch.object(helper.os, "stat", side_effect=lambda path, follow_symlinks=True: (
+                            SimpleNamespace(st_uid=0, st_gid=0, st_mode=helper.stat.S_IFDIR | 0o755, st_dev=1, st_ino=1)
+                            if path == "/opt/karing" else identity
+                        )),
+                        mock.patch.object(helper.os.path, "realpath", return_value=target),
                         mock.patch.object(helper.os, "fstat", return_value=opened),
                         mock.patch.object(helper, "proc_start_ticks", return_value=43 if case == "start" else 42),
                         mock.patch.object(helper.hashlib, "sha256", return_value=digest_state),

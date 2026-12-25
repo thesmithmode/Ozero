@@ -97,16 +97,14 @@ internal fun desktopConsentAfterRegistration(
     after: Set<DesktopVpnRouteOwner>?,
 ): Boolean {
     if (!requested || !registrationRequired) return requested
-    if (before == null || before.size != 1 || before != after) return false
+    if (before == null || before.isEmpty() || before != after) return false
     return before.all { it.interfaceIndex != null }
 }
 
 internal fun desktopObservedHandoverRoute(
     interfaceName: String,
     observed: Set<DesktopVpnRouteOwner>?,
-): DesktopVpnRouteOwner? = observed?.singleOrNull()?.takeIf {
-    it.interfaceName == interfaceName && it.interfaceIndex != null
-}
+): DesktopVpnRouteOwner? = observed?.singleOrNull { it.interfaceName == interfaceName && it.interfaceIndex != null }
 
 internal fun desktopConfirmedHandoverRoute(
     original: DesktopVpnRouteOwner,
@@ -121,7 +119,10 @@ internal fun desktopObservedHandoverPrompt(
 ): DesktopRouteConflictPrompt? {
     if (!failure.cleanupComplete) return null
     val prompt = desktopRouteConflictPrompt(engineId, failure) ?: return null
-    return prompt.copy(observedRoute = desktopObservedHandoverRoute(prompt.interfaceName, observed))
+    return prompt.copy(
+        observedRoute = desktopObservedHandoverRoute(prompt.interfaceName, observed),
+        observedRouteCount = observed?.size ?: 0,
+    )
 }
 
 private const val HANDOVER_ROUTE_CHANGED = "VPN изменился или его маршрут не удалось определить. Повторите подключение."
@@ -294,7 +295,11 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                     val effectiveConsent = desktopConsentAfterRegistration(
                         consentHandover, registrationRequired, routesBeforeRegistration, observed,
                     ) &&
-                        (!systemVpn || observed?.singleOrNull()?.interfaceIndex != null)
+                        (!systemVpn || confirmedRoute?.interfaceIndex != null ||
+                            (observed?.size == 1 && observed.single().interfaceIndex != null))
+                    // The helper accepts a single-use grant, without an interface selector.
+                    // Never pass it an ambiguous owner or reuse a grant consumed by Karing.
+                    var helperConsent = effectiveConsent && (!systemVpn || observed?.size == 1)
                     if (effectiveConsent) {
                         karingStartupSetupFailure(engineId)?.let {
                             return@connect DesktopEngineStartOutcome.Failed(true, it)
@@ -308,7 +313,11 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                         handover = karingHandover,
                         expectedRoute = confirmedRoute
                             ?: observed?.singleOrNull().takeIf { registrationRequired && effectiveConsent },
-                        onHandoverReleased = { takeoverRoutes = emptySet() },
+                        onHandoverReleased = {
+                            helperConsent = false
+                            val released = confirmedRoute ?: observed?.singleOrNull()
+                            if (released != null) takeoverRoutes = takeoverRoutes - released
+                        },
                         isCancelled = { cancellation.isCancelled },
                         retryCancelledWithoutStart = { cancelledWithoutStart },
                         validateBeforeHandover = {
@@ -325,7 +334,7 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                             cancelledWithoutStart = true
                             null
                         } else {
-                            startIdleDesktopEngineAttempt(engineId, effectiveConsent, currentWarpProfile, cancellation)
+                            startIdleDesktopEngineAttempt(engineId, helperConsent, currentWarpProfile, cancellation)
                         }
                         if (start != null && cancellation.isCancelled) cancelDesktopEngineOwner(engineId)
                         start?.await() ?: DesktopEngineStartOutcome.Cancelled
@@ -347,7 +356,7 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                         }
                     }
                     if (systemVpn) {
-                        takeoverRoutes = desktopTakeoverBaselineAfterStart(takeoverRoutes, effectiveConsent)
+                        takeoverRoutes = desktopTakeoverBaselineAfterStart(takeoverRoutes, helperConsent)
                         val session = if (expectedPolicyEngineId != null) policyRuntime.currentPolicySession else null
                         val owner = session?.let { "policy:${it.engineId}" }
                             ?: "byedpi".takeIf { engineId == DesktopEngineOption.BYEDPI.name }
@@ -493,7 +502,11 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
         val failedOutcome = result as? DesktopEngineStartOutcome.Failed
         if (failedOutcome != null) {
             desktopObservedHandoverPrompt(engineId, failedOutcome, initialRoute.get())?.let {
-                queueDesktopHandoverPrompt(cancellation, if (consentHandover) it.copy(observedRoute = null) else it)
+                val helperAlreadyHadSingleOwnerConsent = consentHandover && initialRoute.get()?.size == 1
+                queueDesktopHandoverPrompt(
+                    cancellation,
+                    if (helperAlreadyHadSingleOwnerConsent) it.copy(observedRoute = null) else it,
+                )
             }
         }
     }

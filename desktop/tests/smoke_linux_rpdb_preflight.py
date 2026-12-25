@@ -54,6 +54,24 @@ def assert_preflight_accepts_inert_rules():
         run_ip(["-4", "rule", "del", "priority", "9001", "lookup", "2022", "suppress_prefixlength", "0"])
 
 
+def assert_lan_and_cgnat_rules_are_inert():
+    run_ip(["link", "add", "dev", "lan0", "type", "dummy"])
+    run_ip(["address", "add", "192.168.1.2/24", "dev", "lan0"])
+    run_ip(["link", "set", "dev", "lan0", "up"])
+    run_ip(["link", "add", "dev", "tailscale0", "type", "dummy"])
+    run_ip(["address", "add", "100.64.0.2/32", "dev", "tailscale0"])
+    run_ip(["link", "set", "dev", "tailscale0", "up"])
+    run_ip(["route", "add", "100.64.0.0/10", "dev", "tailscale0", "table", "52"])
+    run_ip(["-4", "rule", "add", "priority", "9000", "fwmark", "0x80000/0xff0000", "lookup", "52"])
+    run_ip(["-4", "rule", "add", "priority", "9001", "lookup", "main", "suppress_prefixlength", "0"])
+    try:
+        helper.validate_route_network_state(INTERFACE)
+    finally:
+        run_ip(["-4", "rule", "del", "priority", "9001", "lookup", "main", "suppress_prefixlength", "0"])
+        run_ip(["-4", "rule", "del", "priority", "9000", "fwmark", "0x80000/0xff0000", "lookup", "52"])
+        run_ip(["route", "del", "100.64.0.0/10", "dev", "tailscale0", "table", "52"])
+
+
 def inside_namespace():
     if os.geteuid() != 0:
         raise RuntimeError("This route preflight smoke must run as root in its temporary namespace")
@@ -62,6 +80,7 @@ def inside_namespace():
     with mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None):
         helper.validate_route_network_state(INTERFACE)
         assert_preflight_accepts_inert_rules()
+        assert_lan_and_cgnat_rules_are_inert()
         assert_preflight_rejects_rule("-4")
         assert_preflight_rejects_rule("-6")
 

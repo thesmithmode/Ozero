@@ -318,19 +318,39 @@ internal object KaringLinuxExecutable {
         executable: Path,
         regularFile: (Path) -> Boolean = { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) },
         query: (List<String>) -> String = ::linuxPackageQuery,
+        secureFile: (Path) -> Boolean = ::secureKaringPackageFile,
+        legacyNobody: (Path) -> Boolean = { (Files.getAttribute(it, "unix:uid", LinkOption.NOFOLLOW_LINKS) as Int) == 65534 },
         sha256: (Path) -> String = ::sha256File,
     ): Boolean {
         if (executable != Path.of("/opt/karing/karing") || !regularFile(executable)) {
             return false
         }
-        val metadata = query(
-            listOf("dpkg-query", "-W", "-f=\${Status}\\n\${Version}\\n\${Architecture}\\n", "karing"),
-        ).lines()
-        if (metadata.take(3) != listOf("install ok installed", "1.2.28+3100", "amd64")) return false
-        val owner = query(listOf("dpkg-query", "-S", executable.toString())).trim()
+        val metadata = query(listOf("/usr/bin/dpkg-query", "-W", "-f=\${Status}\\n\${Version}\\n\${Architecture}\\n", "karing"))
+        val fields = metadata.lines()
+        if (fields.firstOrNull() != "install ok installed" || fields.getOrNull(2) != "amd64") return false
+        val owner = query(listOf("/usr/bin/dpkg-query", "-S", executable.toString())).trim()
         if (owner != "karing: $executable") return false
-        return sha256(executable) == "88f5f71dbd1573e3b288ffaa38b8520c8cfc10091c39513581d83bb49c7f13f6"
+        if (!secureFile(executable)) return false
+        if (legacyNobody(executable)) {
+            return fields.getOrNull(1) == "1.2.28+3100" &&
+                sha256(executable) == "88f5f71dbd1573e3b288ffaa38b8520c8cfc10091c39513581d83bb49c7f13f6"
+        }
+        val verification = query(listOf("/usr/bin/dpkg", "--verify", "karing"))
+        return verification.isEmpty()
     }
+
+    private fun secureKaringPackageFile(executable: Path): Boolean = runCatching {
+        val permissions = Files.getPosixFilePermissions(executable, LinkOption.NOFOLLOW_LINKS)
+        val ownerUid = Files.getAttribute(executable, "unix:uid", LinkOption.NOFOLLOW_LINKS) as Int
+        val ownerGid = Files.getAttribute(executable, "unix:gid", LinkOption.NOFOLLOW_LINKS) as Int
+        val directory = executable.parent
+        val directoryPermissions = Files.getPosixFilePermissions(directory, LinkOption.NOFOLLOW_LINKS)
+        val directoryUid = Files.getAttribute(directory, "unix:uid", LinkOption.NOFOLLOW_LINKS) as Int
+        val directoryGid = Files.getAttribute(directory, "unix:gid", LinkOption.NOFOLLOW_LINKS) as Int
+        ownerUid in setOf(0, 65534) && ownerGid in setOf(0, 65534) && directoryUid == 0 && directoryGid == 0 &&
+            "GROUP_WRITE" !in permissions.map { it.name } && "OTHERS_WRITE" !in permissions.map { it.name } &&
+            "GROUP_WRITE" !in directoryPermissions.map { it.name } && "OTHERS_WRITE" !in directoryPermissions.map { it.name }
+    }.getOrDefault(false)
 
     private fun linuxPackageQuery(command: List<String>): String = BoundedProcessOutput.run(
         { ProcessBuilder(command).redirectErrorStream(true).start() },
@@ -428,7 +448,7 @@ internal class KaringHandover(
         startGuard(isCancelled)?.let { return it }
         var preflightObserved = false
         var preflightOwner: DesktopVpnRouteOwner? = null
-        val preflight = preparePreflight(consent, systemVpn, isCancelled) {
+        val preflight = preparePreflight(consent, systemVpn, isCancelled, expectedRoute) {
             preflightObserved = true
             preflightOwner = it
         }
@@ -477,6 +497,7 @@ internal class KaringHandover(
         consent: Boolean,
         systemVpn: Boolean,
         isCancelled: () -> Boolean,
+        expectedRoute: DesktopVpnRouteOwner?,
         onObserved: (DesktopVpnRouteOwner?) -> Unit,
     ): DesktopEngineStartOutcome? {
         val shouldInspectLinux = consent && systemVpn && !windows()
@@ -494,8 +515,14 @@ internal class KaringHandover(
                     } catch (_: Exception) {
                         null
                     }
-                    if (localRoutes != null) onObserved(localRoutes.singleOrNull())
-                    if (localRoutes?.size == 1) linuxPreflight.invoke() else null
+                    val selected = if (expectedRoute == null) {
+                        localRoutes?.singleOrNull()
+                    } else {
+                        localRoutes?.filter { it.interfaceName == expectedRoute.interfaceName }
+                            ?.singleOrNull()?.takeIf { it == expectedRoute }
+                    }
+                    if (localRoutes != null) onObserved(selected)
+                    if (selected != null) linuxPreflight.invoke() else null
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -545,7 +572,13 @@ internal class KaringHandover(
             null
         }
         if (windows() && (preflightOwner == null || !isVerifiedKaring(preflightOwner))) return failure
-        val route = routes()?.singleOrNull() ?: return failure
+        val observed = routes() ?: return failure
+        val route = if (preflightObserved && preflightOwner != null) {
+            observed.filter { it.interfaceName == preflightOwner.interfaceName }
+                .singleOrNull()?.takeIf { it == preflightOwner }
+        } else {
+            observed.singleOrNull()
+        } ?: return failure
         if (!route.interfaceName.equals(failure.conflictInterface, true)) return failure
         if (preflightObserved && route != preflightOwner) return failure
         if (!windows() && linuxPreflight != null && !route.interfaceName.equals(verified?.interfaceName, true)) {

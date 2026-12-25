@@ -252,7 +252,9 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
     if os.path.lexists(socket_path):
         raise HelperError("The requested AmneziaWG UAPI socket already exists")
     plan = request["plan"]
-    ensure_no_route_lease()
+    ensure_no_route_lease(
+        request.get("policyGroupId"), uid, allow_policy_egress=plan["egressOnly"],
+    )
     state = {
         "version": STATE_VERSION,
         "uuid": lease_id,

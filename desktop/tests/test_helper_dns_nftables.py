@@ -91,6 +91,17 @@ class DnsBackendSelectionTest(unittest.TestCase):
 
 
 class NftDnsRulesetTest(unittest.TestCase):
+    def test_marked_packets_do_not_bypass_dns_redirect_or_egress_guard(self):
+        ruleset = helper.nft_dns_redirect_ruleset(
+            ["1.1.1.1"], tunnel_ipv6=False, interface_name="ozero0",
+        )
+        nat, egress = ruleset.split("chain dns_egress")
+        egress, _ = egress.split("chain postrouting_filter")
+        self.assertNotIn("meta mark", nat)
+        self.assertNotIn("meta mark", egress)
+        self.assertIn("dnat ip to 1.1.1.1", nat)
+        self.assertIn('meta oifname != "ozero0" drop', egress)
+
     def test_ipv4_tunnel_redirects_all_queries_and_rejects_ipv6_leaks(self):
         ruleset = helper.nft_dns_redirect_ruleset(["1.1.1.1", "1.0.0.1", "2606:4700:4700::1111"], tunnel_ipv6=False)
         self.assertIn("table inet ozero_dns {", ruleset)

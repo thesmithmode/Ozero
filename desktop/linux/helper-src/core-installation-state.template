@@ -255,6 +255,7 @@ def validate_installation(require_hev=False, require_warp=False, require_bydpi=F
         validate_installed_file(SETPRIV_PATH, executable=True)
         validate_no_file_capabilities(SETPRIV_PATH)
         validate_installed_file(SINGBOX_PATH, executable=True)
+        validate_installed_file(SINGBOX_LIBRARY_PATH, executable=False)
         validate_no_file_capabilities(SINGBOX_PATH)
 
 

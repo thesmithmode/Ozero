@@ -660,26 +660,19 @@ class SplitTunnelRouteTest(unittest.TestCase):
 
         self.assertIn("tailscale0", raised.exception.safe_message)
 
-    def test_tailscale_table_52_route_is_classified_as_a_foreign_tunnel(self):
+    def test_tailscale_cgnat_only_table_does_not_block_default_route_preflight(self):
         rule = {"priority": 5230, "fwmark": "0x80000/0xff0000", "table": 52}
-        with (
-            mock.patch.object(helper.os.path, "exists", return_value=True),
-            mock.patch.object(
-                helper,
-                "query_ip_json",
-                side_effect=[
-                    [],
-                    [rule],
-                    [{"dst": "100.64.0.0/10", "dev": "tailscale0"}],
-                    [{"ifname": "tailscale0", "linkinfo": {}}],
-                ],
-            ),
-            mock.patch.object(helper, "find_tunnel_fd_owner", return_value=None),
-        ):
-            with self.assertRaises(helper.RouteConflictError) as raised:
-                helper.validate_route_network_state("ozero-sbox")
-
-        self.assertIn("table 52 device tailscale0", raised.exception.safe_message)
+        def query(arguments, **_kwargs):
+            if "rule" in arguments and "-4" in arguments:
+                return [rule]
+            if "table" in arguments and arguments[-1] == "52":
+                return [{"dst": "100.64.0.0/10", "dev": "tailscale0"}]
+            return []
+        with mock.patch.object(helper.os.path, "exists", return_value=True), \
+                mock.patch.object(helper, "query_ip_json", side_effect=query), \
+                mock.patch.object(helper, "describe_fakeip_address_conflict", return_value=None), \
+                mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None):
+            helper.validate_route_network_state("ozero-sbox")
 
     def test_fakeip_address_on_foreign_tunnel_is_reported_as_conflict(self):
         with (
@@ -767,7 +760,7 @@ Link 7 (vpn0)
             ({"dst": "0.0.0.0/1"}, 4, True),
             ({"dst": "128.0.0.0/1"}, 4, True),
             ({"dst": "198.18.0.1/32"}, 4, True),
-            ({"dst": "100.64.0.0/10"}, 4, True),
+            ({"dst": "100.64.0.0/10"}, 4, False),
             ({"dst": "::/1"}, 6, True),
             ({"dst": "8000::/1"}, 6, True),
             ({"dst": "10.0.0.0/8"}, 4, False),

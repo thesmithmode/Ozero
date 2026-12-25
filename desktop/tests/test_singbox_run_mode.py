@@ -1269,7 +1269,10 @@ class SingboxRunLeaseTest(unittest.TestCase):
         self.assertEqual(expected, captured["seals"] & expected)
         self.assertTrue(captured["inheritable"])
         self.assertEqual("/", captured["options"]["cwd"])
-        self.assertEqual(dict(helper.SAFE_ENVIRONMENT), captured["options"]["env"])
+        self.assertEqual(
+            dict(helper.SAFE_ENVIRONMENT, LD_LIBRARY_PATH=helper.SINGBOX_LIBRARY_DIRECTORY),
+            captured["options"]["env"],
+        )
         self.assertFalse(captured["options"]["shell"])
         self.assertIs(captured["options"]["stderr"], helper.subprocess.PIPE)
         with self.assertRaises(OSError):
@@ -1321,6 +1324,7 @@ class SingboxRunLeaseTest(unittest.TestCase):
             helper.validate_installation(require_singbox=True)
 
         installed_file.assert_any_call(helper.SINGBOX_PATH, executable=True)
+        installed_file.assert_any_call(helper.SINGBOX_LIBRARY_PATH, executable=False)
         installed_file.assert_any_call(helper.SETPRIV_PATH, executable=True)
         no_caps.assert_any_call(helper.SINGBOX_PATH)
         no_caps.assert_any_call(helper.SETPRIV_PATH)

@@ -120,6 +120,33 @@ class BoundedProcessOutputTest {
     }
 
     @Test
+    fun `nonzero exit can be returned to caller with bounded diagnostic output`() {
+        val process = CompletedProcess("diagnostic".toByteArray(), exitCode = 7)
+        val output = BoundedProcessOutput.run(
+            startProcess = { process },
+            timeoutMillis = 100,
+            maximumOutputBytes = 4,
+            failOnNonZeroExit = false,
+        )
+        assertEquals("diag", output)
+    }
+
+    @Test
+    fun `timeout uses caller safe message and terminates process`() {
+        val process = BlockingProcess()
+        val failure = assertThrows(java.io.IOException::class.java) {
+            BoundedProcessOutput.run(
+                startProcess = { process },
+                timeoutMillis = 1,
+                maximumOutputBytes = 4,
+                timeoutMessage = "Safe command timeout",
+            )
+        }
+        assertEquals("Safe command timeout", failure.message)
+        assertTrue(process.wasDestroyed.get())
+    }
+
+    @Test
     fun `invalid budgets reject before launch and zero retention drains all bytes`() {
         listOf(0L to 1, 1L to -1).forEach { (timeout, limit) ->
             assertThrows(IllegalArgumentException::class.java) {

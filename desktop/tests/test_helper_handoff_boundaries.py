@@ -109,6 +109,52 @@ class RouteInspectionTest(unittest.TestCase):
             self.assertFalse(helper.inactive_early_lookup({"table": "main", "suppress_prefixlen": 1}, 4))
             query.assert_not_called()
 
+    def test_suppress_zero_accepts_lan_but_rejects_foreign_full_tunnel_prefix(self):
+        rule = {"table": "main", "suppress_prefixlen": 0}
+        with mock.patch.object(helper, "query_ip_json", return_value=[
+            {"dst": "default", "dev": "eth0"},
+            {"dst": "192.168.1.0/24", "dev": "eth0", "scope": "link"},
+        ]), mock.patch.object(helper, "describe_tunnel_device", return_value=None):
+            self.assertTrue(helper.inactive_early_lookup(rule, 4))
+        with mock.patch.object(helper, "query_ip_json", return_value=[
+            {"dst": "0.0.0.0/1", "dev": "wg0"},
+        ]), mock.patch.object(helper, "describe_tunnel_device", return_value=(52, "wg0", "wireguard")):
+            self.assertFalse(helper.inactive_early_lookup(rule, 4))
+
+    def test_suppress_zero_fails_closed_on_malformed_or_unsafe_routes(self):
+        rule = {"table": "main", "suppress_prefixlen": 0}
+        for routes in (
+            None,
+            [{"dst": "192.168.1.0/24"}],
+            [{"dst": "192.168.1.0/24", "dev": "eth0", "via": "192.168.1.1"}],
+            [{"dst": "192.168.1.0/24", "dev": "eth0", "nexthops": []}],
+            [{"dst": "192.168.1.0/24", "dev": "eth0", "type": "blackhole"}],
+            [{"dst": "192.168.1.0/24", "dev": "eth0"}, {"dst": "::/32", "dev": "eth0"}],
+            [{"dst": "0.0.0.0/1", "dev": "wg0"}],
+            [{"dst": "198.51.100.0/24", "dev": "eth0"}],
+        ):
+            with self.subTest(routes=routes), \
+                    mock.patch.object(helper, "query_ip_json", return_value=routes), \
+                    mock.patch.object(helper, "describe_tunnel_device", return_value=None):
+                self.assertFalse(helper.inactive_early_lookup(rule, 4))
+
+    def test_suppress_zero_accepts_ipv6_link_local_and_suppressed_numeric_default(self):
+        rule = {"table": "main", "suppress_prefixlen": 0}
+        with mock.patch.object(helper, "query_ip_json", return_value=[
+            {"dst": "::/0", "gateway": "fe80::1"}, {"dst": "fe80::/64", "dev": "eth0"},
+        ]), mock.patch.object(helper, "describe_tunnel_device", return_value=None):
+            self.assertTrue(helper.inactive_early_lookup(rule, 6))
+        with mock.patch.object(helper, "query_ip_json", return_value=[
+            {"dst": "0.0.0.0/0", "gateway": "192.168.1.1", "dev": "eth0"},
+        ]):
+            self.assertTrue(helper.inactive_early_lookup(rule, 4))
+
+    def test_nonempty_ipv6_early_lookup_table_is_not_inert(self):
+        with mock.patch.object(helper, "query_ip_json", return_value=[
+            {"dst": "fe80::/64", "dev": "eth0"},
+        ]):
+            self.assertFalse(helper.inactive_early_lookup({"table": 52}, 6))
+
     def test_malformed_routes_do_not_identify_a_conflicting_device(self):
         for routes in ({"dev": "tun0"}, [None, "tun0", {"dev": "bad/name"}]):
             with self.subTest(routes=routes), mock.patch.object(helper, "query_ip_json", return_value=routes) as query:

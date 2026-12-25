@@ -20,10 +20,12 @@ internal data class DesktopRouteConflictPrompt(
     val ownerName: String?,
     val handoverManager: DesktopVpnHandoverManager,
     val observedRoute: DesktopVpnRouteOwner? = null,
+    val observedRouteCount: Int = 0,
 ) {
     val canAutomaticallyHandover: Boolean get() =
         handoverManager != DesktopVpnHandoverManager.MANUAL &&
-            observedRoute?.let { it.interfaceName == interfaceName && it.interfaceIndex != null } == true
+            observedRoute?.let { it.interfaceName == interfaceName && it.interfaceIndex != null } == true &&
+            (observedRouteCount <= 1 || handoverManager == DesktopVpnHandoverManager.KARING)
 }
 
 internal fun desktopRouteConflictPrompt(

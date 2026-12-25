@@ -32,6 +32,7 @@ def validate_route_network_state(
     owned_warp_relay=None,
     owned_classifier_auxiliary=(),
     before_tunnel=False,
+    _handover_consumed=False,
 ):
     if before_tunnel and (interface_name is not None or allow_managed_vpn_handover or
                           on_handoff is not None or owned_warp_relay is not None or owned_classifier_auxiliary):
@@ -59,6 +60,14 @@ def validate_route_network_state(
             f"{device}` and disable that VPN using the app or service that created it; "
             "Ozero left routes unchanged."
         )
+        if allow_managed_vpn_handover and _handover_consumed:
+            raise RouteConflictError(
+                "A second VPN handover requires separate confirmation",
+                safe_message + " A separate confirmation is required; Ozero left this VPN unchanged.",
+                interface_name=device,
+                owner_name=owner_name,
+                handover_manager=handover_manager,
+            )
         if allow_managed_vpn_handover and recognition_status == "dependency_missing":
             raise MissingHelperDependency("nmcli is unavailable")
         if allow_managed_vpn_handover and handover_manager == "network-manager":
@@ -142,6 +151,15 @@ def validate_route_network_state(
             handover_manager=handover_manager,
         )
 
+    def recheck_after_handover():
+        return validate_route_network_state(
+            interface_name, allow_managed_vpn_handover, on_handoff,
+            owned_warp_relay=owned_warp_relay,
+            owned_classifier_auxiliary=owned_classifier_auxiliary,
+            before_tunnel=before_tunnel,
+            _handover_consumed=True,
+        )
+
     for family in FAMILIES:
         routes = query_ip_json(
             ["-" + str(family), "route", "show", "table", str(ROUTE_TABLE)],
@@ -179,7 +197,7 @@ def validate_route_network_state(
                 if conflict is not None:
                     table, device, owner = conflict
                     if report_conflict(table, device, owner):
-                        return validate_route_network_state(interface_name, **ownership)
+                        return recheck_after_handover()
                 if inactive_early_lookup(rule, family) or inert_early_control_flow(rule, priority):
                     continue
                 if unresolved_priority is None:
@@ -204,20 +222,20 @@ def validate_route_network_state(
         if conflict is not None:
             table, device, owner = conflict
             if report_conflict(table, device, owner):
-                return validate_route_network_state(interface_name, **ownership)
+                return recheck_after_handover()
 
         if family == 4:
             conflict = describe_fakeip_address_conflict(interface_name)
             if conflict is not None:
                 table, device, owner = conflict
                 if report_conflict(table, device, owner):
-                    return validate_route_network_state(interface_name, **ownership)
+                    return recheck_after_handover()
 
     dns_device = conflicting_resolved_dns_tunnel(interface_name)
     if dns_device is not None:
         table, device, owner = dns_device
         if report_conflict(table, device, owner):
-            return validate_route_network_state(interface_name, **ownership)
+            return recheck_after_handover()
 
 
 def routing_number(value):
@@ -416,10 +434,10 @@ def karing_executable_verified(owner, proc_root="/proc"):
                 and stat.S_ISREG(identity.st_mode) and bool(identity.st_mode & 0o111)
                 and not identity.st_mode & 0o022):
             return False
-        if identity.st_uid == 65534:
+        if target in {"/opt/karing/karing", "/opt/karing/karingService"}:
             if not karing_packaged_executable_matches(executable, target, identity):
                 return False
-        elif identity.st_uid not in {0, uid}:
+        elif identity.st_uid != uid:
             return False
         return proc_start_ticks(pid, proc_root) == start_ticks
     except OSError:

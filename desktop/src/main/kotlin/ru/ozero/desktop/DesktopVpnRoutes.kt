@@ -31,13 +31,17 @@ internal object DesktopVpnRoutes {
         2_000_000,
     )
 
+    internal class Ipv6RouteLookupUnavailable : IllegalStateException("IPv6 route lookup is unavailable")
+
     internal fun linux(
         ignoreKnownInterfaces: Boolean = true,
-        runCommand: (List<String>) -> String = ::command,
+        runCommand: ((List<String>) -> String)? = null,
     ): Set<DesktopVpnRouteOwner> {
-        val links = JSONArray(runCommand(listOf("ip", "-j", "-d", "link", "show")))
-        val routes = JSONArray(runCommand(listOf("ip", "-j", "-4", "route", "show", "table", "all")))
-        val routes6 = JSONArray(runCommand(listOf("ip", "-j", "-6", "route", "show", "table", "all")))
+        val commandRunner = runCommand ?: ::command
+        val lookupRunner = runCommand ?: ::linuxRouteLookup
+        val links = JSONArray(commandRunner(listOf("ip", "-j", "-d", "link", "show")))
+        val routes = JSONArray(commandRunner(listOf("ip", "-j", "-4", "route", "show", "table", "all")))
+        val routes6 = JSONArray(commandRunner(listOf("ip", "-j", "-6", "route", "show", "table", "all")))
         val tunnels = linuxTunnels(links)
         val owners = mutableSetOf<DesktopVpnRouteOwner>()
         for ((family, array, destinations) in listOf(
@@ -49,12 +53,11 @@ internal object DesktopVpnRoutes {
                 (!ignoreKnownInterfaces || !isKnownOzeroInterface(key.first)) && coversDefault(routesForFamily, family)
             }.keys.map { it.first }.toSet()
             if (candidates.isEmpty()) continue
-            val selected = selectedLinuxDevices(family, destinations, runCommand)
+            val selected = selectedLinuxDevices(family, destinations, lookupRunner)
             owners += candidates.intersect(selected).map { tunnels.getValue(it) }
 
-            owners += markedTunnelOwners(family, destinations, prefixes, tunnels, ignoreKnownInterfaces, runCommand)
+            owners += markedTunnelOwners(family, destinations, prefixes, tunnels, ignoreKnownInterfaces, lookupRunner)
         }
-        require(owners.size <= 1) { "VPN route owner is ambiguous" }
         return owners
     }
 
@@ -94,15 +97,38 @@ internal object DesktopVpnRoutes {
     ): Set<String> {
         val selected = destinations.flatMap { address ->
             // A failed lookup leaves ownership unknown. Never interpret it as a missing route.
-            val lookup = JSONArray(runCommand(listOf("ip", "-j", family, "route", "get", address)))
+            val lookup = try {
+                JSONArray(runCommand(listOf("ip", "-j", family, "route", "get", address)))
+            } catch (failure: Ipv6RouteLookupUnavailable) {
+                if (family == "-6") return@flatMap emptyList()
+                throw failure
+            }
             val devices = (0 until lookup.length())
                 .map { lookup.getJSONObject(it).getString("dev").also { name -> require(name.isNotBlank()) } }
             require(devices.isNotEmpty())
             devices
         }.toSet()
-        // Divergent lookups leave the effective route owner unknown.
-        require(selected.size == 1) { "VPN route selection is ambiguous" }
         return selected
+    }
+
+    private fun linuxRouteLookup(arguments: List<String>): String {
+        val output = BoundedProcessOutput.run(
+            {
+                ProcessBuilder(arguments).redirectErrorStream(true).apply {
+                    environment()["LC_ALL"] = "C"
+                }.start()
+            },
+            timeoutMillis = 3_000,
+            maximumOutputBytes = 8_192,
+            failOnNonZeroExit = false,
+            timeoutMessage = "Linux route lookup timed out",
+        )
+        if (output.trimStart().startsWith("[")) return output
+        if ("-6" in arguments && listOf(
+                "Network is unreachable", "Network is down", "Address family not supported",
+            ).any(output::contains)
+        ) throw Ipv6RouteLookupUnavailable()
+        throw IllegalStateException("Linux route lookup failed")
     }
 
     // A marked sing-tun route is a hint. The privileged helper verifies nftables and the TUN owner.
@@ -125,7 +151,7 @@ internal object DesktopVpnRoutes {
         val devices = destinations.flatMap { address ->
             markedLinuxDevices(family, address, marked, runCommand)
         }.toSet()
-        require(devices.size == 1) { "Marked VPN route is ambiguous" }
+        if (devices.isEmpty()) return emptySet()
         return devices.map { tunnels.getValue(it) }.toSet()
     }
 
@@ -135,9 +161,12 @@ internal object DesktopVpnRoutes {
         marked: Set<Pair<String, String>>,
         runCommand: (List<String>) -> String,
     ): List<String> {
-        val lookup = JSONArray(
-            runCommand(listOf("ip", "-j", family, "route", "get", address, "mark", "0x2023")),
-        )
+        val lookup = try {
+            JSONArray(runCommand(listOf("ip", "-j", family, "route", "get", address, "mark", "0x2023")))
+        } catch (failure: Ipv6RouteLookupUnavailable) {
+            if (family == "-6") return emptyList()
+            throw failure
+        }
         require(lookup.length() > 0) { "Marked VPN route is unavailable" }
         return (0 until lookup.length()).map { index ->
             val row = lookup.getJSONObject(index)

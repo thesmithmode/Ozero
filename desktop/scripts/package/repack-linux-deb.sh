@@ -29,6 +29,7 @@ go_license_source="$repo_root/desktop/src/main/resources/native/warp/linux-x86_6
 awg_manifest_source="$repo_root/desktop/src/main/resources/native/warp/linux-x86_64/source-manifest.json"
 byedpi_source="$repo_root/desktop/src/main/resources/native/byedpi/linux-x86_64/ciadpi"
 singbox_source="$repo_root/desktop/src/main/resources/native/singbox/linux-x86_64/sing-box"
+singbox_library_source="$repo_root/desktop/src/main/resources/native/singbox/linux-x86_64/libcronet.so"
 singbox_license_source="$repo_root/desktop/src/main/resources/native/singbox/linux-x86_64/LICENSE"
 fptn_stager="$script_dir/stage-linux-fptn-runtime.py"
 fptn_source="$repo_root/desktop/src/main/resources/native/fptn/linux-x86_64"
@@ -46,7 +47,7 @@ temporary_root="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 [[ -d "$deb_dir" && ! -L "$deb_dir" ]] || fail "Gradle Debian output directory is missing or is a symlink: $deb_dir"
 for source in "$helper_source" "$helper_assembler" "$hev_source" "$hev_sha256_source" "$awg_go_source" "$awg_tools_source" \
   "$awg_go_license_source" "$awg_tools_license_source" "$go_license_source" \
-  "$fptn_stager" "$awg_manifest_source" "$byedpi_source" "$singbox_source" "$singbox_license_source" "$policy_source" "$auth_source" "$auth_policy" "$tray_source" "$icon_source"; do
+  "$fptn_stager" "$awg_manifest_source" "$byedpi_source" "$singbox_source" "$singbox_library_source" "$singbox_license_source" "$policy_source" "$auth_source" "$auth_policy" "$tray_source" "$icon_source"; do
   [[ -f "$source" && ! -L "$source" && -s "$source" ]] || fail "required payload file is missing, empty, or a symlink: $source"
 done
 python3 "$helper_assembler" --check || fail "generated Linux helper is stale"
@@ -428,6 +429,7 @@ for destination in \
   "$package_root/usr/libexec/ozero/warp-source-manifest.json" \
   "$package_root/usr/libexec/ozero/ciadpi" \
   "$package_root/usr/libexec/ozero/sing-box" \
+  "$package_root/usr/libexec/ozero/libcronet.so" \
   "$package_root/usr/libexec/ozero/SING-BOX-LICENSE.txt" \
   "$package_root/usr/share/polkit-1/actions/org.ozero.vpn.policy"; do
   [[ ! -L "$destination" ]] || fail "package contains a symlink at a required payload path: ${destination#"$package_root"}"
@@ -448,6 +450,7 @@ install -m 0644 "$go_license_source" "$package_root/usr/libexec/ozero/GO-LICENSE
 install -m 0644 "$awg_manifest_source" "$package_root/usr/libexec/ozero/warp-source-manifest.json"
 install -m 0755 "$byedpi_source" "$package_root/usr/libexec/ozero/ciadpi"
 install -m 0755 "$singbox_source" "$package_root/usr/libexec/ozero/sing-box"
+install -m 0644 "$singbox_library_source" "$package_root/usr/libexec/ozero/libcronet.so"
 install -m 0644 "$singbox_license_source" "$package_root/usr/libexec/ozero/SING-BOX-LICENSE.txt"
 python3 "$fptn_stager" --source "$fptn_source" --package-root "$package_root" || fail "could not stage the exact immutable FPTN runtime"
 install -m 0644 "$policy_source" "$package_root/usr/share/polkit-1/actions/org.ozero.vpn.policy"
@@ -491,6 +494,7 @@ expected = {
     "./usr/libexec/ozero/warp-source-manifest.json": ("-rw-r--r--", "root/root"),
     "./usr/libexec/ozero/ciadpi": ("-rwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/sing-box": ("-rwxr-xr-x", "root/root"),
+    "./usr/libexec/ozero/libcronet.so": ("-rw-r--r--", "root/root"),
     "./usr/libexec/ozero/SING-BOX-LICENSE.txt": ("-rw-r--r--", "root/root"),
     "./usr/libexec/ozero/fptn": ("drwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/fptn/licenses": ("drwxr-xr-x", "root/root"),

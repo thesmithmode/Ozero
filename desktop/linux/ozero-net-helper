@@ -47,6 +47,8 @@ RESOLV_CONF = "/etc/resolv.conf"
 NSSWITCH_CONF = "/etc/nsswitch.conf"
 BYEDPI_PATH = "/usr/libexec/ozero/ciadpi"
 SINGBOX_PATH = "/usr/libexec/ozero/sing-box"
+SINGBOX_LIBRARY_DIRECTORY = "/usr/libexec/ozero"
+SINGBOX_LIBRARY_PATH = SINGBOX_LIBRARY_DIRECTORY + "/libcronet.so"
 STATE_DIRECTORY = "/run/ozero-vpn"
 PACKAGE_SHUTDOWN_MARKER_PATH = STATE_DIRECTORY + "/package-shutdown"
 HEV_CONFIG_DIRECTORY = "/run/ozero-vpn-config"
@@ -579,6 +581,7 @@ def validate_installation(require_hev=False, require_warp=False, require_bydpi=F
         validate_installed_file(SETPRIV_PATH, executable=True)
         validate_no_file_capabilities(SETPRIV_PATH)
         validate_installed_file(SINGBOX_PATH, executable=True)
+        validate_installed_file(SINGBOX_LIBRARY_PATH, executable=False)
         validate_no_file_capabilities(SINGBOX_PATH)
 
 
@@ -3153,11 +3156,22 @@ def validate_policy_group_route_plan(tunnel_state, plan):
         raise HelperError("Multiple Bridge tables require a grouped policy lease")
 
 
-def ensure_no_route_lease():
-    for lease_id in lease_files():
-        state = read_state(lease_id)
-        if state is not None and state["mode"] == "routes":
-            raise HelperError("An Ozero route lease is already active")
+def ensure_no_route_lease(policy_group_id=None, uid=None, allow_policy_egress=False):
+    route_states = [
+        state for lease_id in lease_files()
+        if (state := read_state(lease_id)) is not None and state["mode"] == "routes"
+    ]
+    if not route_states:
+        return
+    if (allow_policy_egress and isinstance(policy_group_id, str) and type(uid) is int
+            and len(route_states) == 1):
+        route = route_states[0]
+        parent = read_state(route.get("tunnelUuid")) if isinstance(route.get("tunnelUuid"), str) else None
+        if (route["uid"] == uid and route["phase"] == "active" and parent is not None
+                and parent["mode"] == "singbox-tun" and parent["uid"] == uid and parent["phase"] == "active"
+                and parent.get("policyGroupId") == policy_group_id and native_parent_identity_current(parent)):
+            return
+    raise HelperError("An Ozero route lease is already active")
 
 
 def ensure_tun_interface(interface_name, plan):
@@ -3258,7 +3272,7 @@ def route_matches_competing_tunnel_destination(route, family):
             ipaddress.ip_network("128.0.0.0/1"),
         }:
             return True
-        targets = (ipaddress.ip_network("198.18.0.0/15"), ipaddress.ip_network("100.64.0.0/10"))
+        targets = (ipaddress.ip_network("198.18.0.0/15"),)
     else:
         if network in {ipaddress.ip_network("::/1"), ipaddress.ip_network("8000::/1")}:
             return True
@@ -3394,37 +3408,80 @@ def describe_fakeip_address_conflict(interface_name):
 
 
 def karing_packaged_executable_matches(executable, target, identity):
-    # Karing 1.2.28+3100 official amd64 package uses nobody-owned executables.
-    known = {
+    if target not in {"/opt/karing/karing", "/opt/karing/karingService"}:
+        return False
+    if not stat.S_ISREG(identity.st_mode) or identity.st_mode & 0o022:
+        return False
+    try:
+        current = os.stat(executable)
+        target_identity = os.stat(target, follow_symlinks=False)
+        package_dir = os.stat("/opt/karing")
+        if os.readlink(executable) != target or os.path.realpath(executable) != target:
+            return False
+        if (current.st_dev, current.st_ino, current.st_uid, current.st_gid, current.st_mode) != (
+            identity.st_dev, identity.st_ino, identity.st_uid, identity.st_gid, identity.st_mode
+        ):
+            return False
+        if (target_identity.st_dev, target_identity.st_ino, target_identity.st_uid,
+                target_identity.st_gid, target_identity.st_mode) != (
+            identity.st_dev, identity.st_ino, identity.st_uid, identity.st_gid, identity.st_mode
+        ):
+            return False
+        if (not stat.S_ISDIR(package_dir.st_mode) or package_dir.st_uid != 0
+                or package_dir.st_gid != 0 or package_dir.st_mode & 0o022):
+            return False
+    except OSError:
+        return False
+    if identity.st_uid == 0 and identity.st_gid == 0:
+        try:
+            metadata = subprocess.run(
+                ["/usr/bin/dpkg-query", "-W", "-f=${Status}\n", "karing"],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                timeout=IP_TIMEOUT_SECONDS, check=False, close_fds=True,
+                env=SAFE_ENVIRONMENT, shell=False,
+            )
+            owner = subprocess.run(
+                ["/usr/bin/dpkg-query", "-S", target], stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=IP_TIMEOUT_SECONDS,
+                check=False, close_fds=True, env=SAFE_ENVIRONMENT, shell=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return (metadata.returncode == 0 and metadata.stdout == b"install ok installed\n"
+                and owner.returncode == 0
+                and owner.stdout == b"karing: " + os.fsencode(target) + b"\n")
+    # Compatibility with the previously verified 1.2.28 package, whose two
+    # executable files are nobody-owned and whose archive has pinned contents.
+    legacy = {
         "/opt/karing/karing": (24640, "88f5f71dbd1573e3b288ffaa38b8520c8cfc10091c39513581d83bb49c7f13f6"),
         "/opt/karing/karingService": (73728248, "d3943acf7684995c9f4655c396fb5cc0c98e0c985d23cba8b054a7b0be185e12"),
     }
-    expected = known.get(target)
-    if expected is None or identity.st_size != expected[0]:
+    expected = legacy.get(target)
+    if identity.st_uid != 65534 or expected is None or identity.st_size != expected[0]:
         return False
-    with open(executable, "rb") as source:
-        opened = os.fstat(source.fileno())
-        if (opened.st_dev, opened.st_ino, opened.st_mode, opened.st_uid, opened.st_size) != (
-            identity.st_dev, identity.st_ino, identity.st_mode, identity.st_uid, identity.st_size
-        ):
-            return False
-        digest = hashlib.sha256()
-        remaining = expected[0]
-        while remaining:
-            chunk = source.read(min(remaining, 1024 * 1024))
-            if not chunk:
+    try:
+        with open(executable, "rb") as source:
+            opened = os.fstat(source.fileno())
+            if (opened.st_dev, opened.st_ino, opened.st_mode, opened.st_uid, opened.st_size) != (
+                identity.st_dev, identity.st_ino, identity.st_mode, identity.st_uid, identity.st_size
+            ):
                 return False
-            digest.update(chunk)
-            remaining -= len(chunk)
-        after = os.fstat(source.fileno())
-        current = os.stat(executable)
-        return (not source.read(1) and digest.hexdigest() == expected[1]
-                and (after.st_dev, after.st_ino, after.st_mode, after.st_uid, after.st_size,
-                     after.st_mtime_ns, after.st_ctime_ns)
-                == (opened.st_dev, opened.st_ino, opened.st_mode, opened.st_uid, opened.st_size,
-                    opened.st_mtime_ns, opened.st_ctime_ns)
-                and os.readlink(executable) == target
-                and (current.st_dev, current.st_ino) == (opened.st_dev, opened.st_ino))
+            digest = hashlib.sha256()
+            remaining = expected[0]
+            while remaining:
+                chunk = source.read(min(remaining, 1024 * 1024))
+                if not chunk:
+                    return False
+                digest.update(chunk)
+                remaining -= len(chunk)
+            after = os.fstat(source.fileno())
+            return (not source.read(1) and digest.hexdigest() == expected[1]
+                    and (after.st_dev, after.st_ino, after.st_mode, after.st_uid, after.st_size,
+                         after.st_mtime_ns, after.st_ctime_ns)
+                    == (opened.st_dev, opened.st_ino, opened.st_mode, opened.st_uid, opened.st_size,
+                        opened.st_mtime_ns, opened.st_ctime_ns))
+    except OSError:
+        return False
 
 
 def network_manager_vpn_by_address(device, active, target_uuid=None):
@@ -3524,11 +3581,40 @@ def inactive_early_lookup(rule, family):
             routes = query_ip_json(["-" + str(family), "route", "show", "table", "main"])
         except HelperError:
             return False
-        return isinstance(routes, list) and all(
-            isinstance(route, dict) and route.get("dst") == "default"
-            and route.get("type", "unicast") == "unicast"
-            for route in routes
+        if not isinstance(routes, list):
+            return False
+        safe_networks = (
+            (ipaddress.ip_network("10.0.0.0/8"), ipaddress.ip_network("172.16.0.0/12"),
+             ipaddress.ip_network("192.168.0.0/16"), ipaddress.ip_network("169.254.0.0/16"),
+             ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("224.0.0.0/4")) if family == 4 else
+            (ipaddress.ip_network("fc00::/7"), ipaddress.ip_network("fe80::/10"),
+             ipaddress.ip_network("::1/128"), ipaddress.ip_network("ff00::/8"))
         )
+        for route in routes:
+            if (not isinstance(route, dict) or route.get("type", "unicast") != "unicast"
+                    or not isinstance(route.get("dst"), str)):
+                return False
+            destination = route["dst"]
+            if destination == "default":
+                continue
+            try:
+                network = ipaddress.ip_network(destination, strict=False)
+            except (TypeError, ValueError):
+                return False
+            if network.version != family:
+                return False
+            if network.prefixlen == 0:
+                continue
+            if (not isinstance(route.get("dev"), str) or not route["dev"]
+                    or "gateway" in route or "via" in route
+                    or "nexthops" in route or "multipath" in route):
+                return False
+            device = route.get("dev")
+            if isinstance(device, str) and describe_tunnel_device("main", device) is not None:
+                return False
+            if not any(network.subnet_of(safe) for safe in safe_networks):
+                return False
+        return True
     if type(table) is not int and not (isinstance(table, str) and re.fullmatch(r"[0-9]{1,10}", table)):
         return False
     table = int(table)
@@ -3539,10 +3625,25 @@ def inactive_early_lookup(rule, family):
     ):
         return False
     try:
-        return query_ip_json(
+        routes = query_ip_json(
             ["-" + str(family), "route", "show", "table", str(table)], allow_missing=True
-        ) == []
+        )
+        if routes == []:
+            return True
+        if family == 4 and isinstance(routes, list):
+            cgnat = ipaddress.ip_network("100.64.0.0/10")
+            return all(
+                isinstance(route, dict) and route.get("type", "unicast") == "unicast"
+                and isinstance(route.get("dst"), str)
+                and (lambda network: network.version == 4 and network.subnet_of(cgnat))(
+                    ipaddress.ip_network(route["dst"], strict=False)
+                )
+                for route in routes
+            )
+        return False
     except HelperError:
+        return False
+    except ValueError:
         return False
 
 
@@ -4376,6 +4477,7 @@ def validate_route_network_state(
     owned_warp_relay=None,
     owned_classifier_auxiliary=(),
     before_tunnel=False,
+    _handover_consumed=False,
 ):
     if before_tunnel and (interface_name is not None or allow_managed_vpn_handover or
                           on_handoff is not None or owned_warp_relay is not None or owned_classifier_auxiliary):
@@ -4403,6 +4505,14 @@ def validate_route_network_state(
             f"{device}` and disable that VPN using the app or service that created it; "
             "Ozero left routes unchanged."
         )
+        if allow_managed_vpn_handover and _handover_consumed:
+            raise RouteConflictError(
+                "A second VPN handover requires separate confirmation",
+                safe_message + " A separate confirmation is required; Ozero left this VPN unchanged.",
+                interface_name=device,
+                owner_name=owner_name,
+                handover_manager=handover_manager,
+            )
         if allow_managed_vpn_handover and recognition_status == "dependency_missing":
             raise MissingHelperDependency("nmcli is unavailable")
         if allow_managed_vpn_handover and handover_manager == "network-manager":
@@ -4486,6 +4596,15 @@ def validate_route_network_state(
             handover_manager=handover_manager,
         )
 
+    def recheck_after_handover():
+        return validate_route_network_state(
+            interface_name, allow_managed_vpn_handover, on_handoff,
+            owned_warp_relay=owned_warp_relay,
+            owned_classifier_auxiliary=owned_classifier_auxiliary,
+            before_tunnel=before_tunnel,
+            _handover_consumed=True,
+        )
+
     for family in FAMILIES:
         routes = query_ip_json(
             ["-" + str(family), "route", "show", "table", str(ROUTE_TABLE)],
@@ -4523,7 +4642,7 @@ def validate_route_network_state(
                 if conflict is not None:
                     table, device, owner = conflict
                     if report_conflict(table, device, owner):
-                        return validate_route_network_state(interface_name, **ownership)
+                        return recheck_after_handover()
                 if inactive_early_lookup(rule, family) or inert_early_control_flow(rule, priority):
                     continue
                 if unresolved_priority is None:
@@ -4548,20 +4667,20 @@ def validate_route_network_state(
         if conflict is not None:
             table, device, owner = conflict
             if report_conflict(table, device, owner):
-                return validate_route_network_state(interface_name, **ownership)
+                return recheck_after_handover()
 
         if family == 4:
             conflict = describe_fakeip_address_conflict(interface_name)
             if conflict is not None:
                 table, device, owner = conflict
                 if report_conflict(table, device, owner):
-                    return validate_route_network_state(interface_name, **ownership)
+                    return recheck_after_handover()
 
     dns_device = conflicting_resolved_dns_tunnel(interface_name)
     if dns_device is not None:
         table, device, owner = dns_device
         if report_conflict(table, device, owner):
-            return validate_route_network_state(interface_name, **ownership)
+            return recheck_after_handover()
 
 
 def routing_number(value):
@@ -4760,10 +4879,10 @@ def karing_executable_verified(owner, proc_root="/proc"):
                 and stat.S_ISREG(identity.st_mode) and bool(identity.st_mode & 0o111)
                 and not identity.st_mode & 0o022):
             return False
-        if identity.st_uid == 65534:
+        if target in {"/opt/karing/karing", "/opt/karing/karingService"}:
             if not karing_packaged_executable_matches(executable, target, identity):
                 return False
-        elif identity.st_uid not in {0, uid}:
+        elif identity.st_uid != uid:
             return False
         return proc_start_ticks(pid, proc_root) == start_ticks
     except OSError:
@@ -7577,7 +7696,9 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
     if os.path.lexists(socket_path):
         raise HelperError("The requested AmneziaWG UAPI socket already exists")
     plan = request["plan"]
-    ensure_no_route_lease()
+    ensure_no_route_lease(
+        request.get("policyGroupId"), uid, allow_policy_egress=plan["egressOnly"],
+    )
     state = {
         "version": STATE_VERSION,
         "uuid": lease_id,
@@ -11823,7 +11944,7 @@ def start_singbox_process(uid, gid, config_json, fingerprints_out=None, expected
                 stderr=subprocess.PIPE,
                 close_fds=True,
                 pass_fds=(descriptor, *rule_set_descriptors),
-                env=dict(SAFE_ENVIRONMENT),
+                env=dict(SAFE_ENVIRONMENT, LD_LIBRARY_PATH=SINGBOX_LIBRARY_DIRECTORY),
                 shell=False,
                 start_new_session=True,
                 cwd="/",
