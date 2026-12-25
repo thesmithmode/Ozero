@@ -88,7 +88,7 @@ internal fun DesktopAppState.desktopRoutingSetupFailure(
     val linux = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
     val primary = desktopPolicyEngineIdForAttempt(engineId) ?: engineId.lowercase()
     if (primary == "tgwss" || "tgwss" in requiredPolicyEngineIds(primary)) {
-        return DesktopStrings.get("desktop_tg_unavailable", DesktopStrings.resolveTag(userPreferences.languageTag))
+        return DesktopStrings.get("desktop_removed_engine", DesktopStrings.resolveTag(userPreferences.languageTag))
     }
     val missingChainProfile = userPreferences.desktopProxyChainEnabled && !singboxConfiguredForStart
     if (engineId == DesktopEngineOption.BYEDPI.name && linux && missingChainProfile) {
@@ -156,7 +156,7 @@ internal fun DesktopAppState.karingStartupSetupFailure(engineId: String): String
 internal fun DesktopAppState.karingPolicySetupFailure(engineId: String): String? = runCatching {
     val required = requiredPolicyEngineIds(engineId)
     require("tgwss" !in required) {
-        DesktopStrings.get("desktop_tg_unavailable", DesktopStrings.resolveTag(userPreferences.languageTag))
+        DesktopStrings.get("desktop_removed_engine", DesktopStrings.resolveTag(userPreferences.languageTag))
     }
     configuredProxyTargetFactories(required, setOf(engineId), userPreferences.ipv6Enabled)
 }.exceptionOrNull()?.let { it.message ?: "Не удалось проверить конфигурацию маршрутизации." }

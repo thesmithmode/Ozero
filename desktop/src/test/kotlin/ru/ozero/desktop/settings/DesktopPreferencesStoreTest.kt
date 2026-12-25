@@ -48,7 +48,7 @@ class DesktopPreferencesStoreTest {
         assertFalse(loaded.autoConnect)
         assertEquals(listOf("OPERA", "FPTN"), loaded.engineAutoPriority)
         assertTrue(loaded.ipv6Enabled)
-        Files.writeString(file, "autoConnect=true\nengineAutoPriority=TGWSS\n")
+        Files.writeString(file, "autoConnect=true\nengineAutoPriority=TGWSS, \n")
         assertFalse(DesktopPreferencesStore(file).load().autoConnect)
     }
 

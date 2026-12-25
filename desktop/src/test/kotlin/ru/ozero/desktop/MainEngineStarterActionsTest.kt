@@ -16,7 +16,6 @@ import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
-import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopByeDpiHostsMode
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.settings.DesktopEngineOption
@@ -67,8 +66,8 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
     @ValueSource(strings = ["en", "fr", "ja"])
     fun `unsupported TGWSS explains its gate in the selected language without starting a session`(language: String) {
         desktop.userPreferences = desktop.userPreferences.copy(languageTag = language)
-        val expected = DesktopStrings.get("desktop_tg_unavailable", language)
-        assertNotEquals(DESKTOP_TGWSS_BLOCKER_UI, expected)
+        val expected = DesktopStrings.get("desktop_removed_engine", language)
+        assertNotEquals(DesktopStrings.get("desktop_removed_engine", "ru"), expected)
         assertEquals(expected, failure("TGWSS"))
         assertNull(desktop.activeEngineId)
     }

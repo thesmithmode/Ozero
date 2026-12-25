@@ -7,7 +7,6 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DESKTOP_SELECTABLE_ENGINE_IDS
-import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopEngineOption
 
 class DesktopProxyEngineFactoryTest {
@@ -37,8 +36,6 @@ class DesktopProxyEngineFactoryTest {
         assertFalse(DesktopEngineOption.entries.any { it.name == "TGWSS" })
         assertTrue("TGWSS" !in DESKTOP_SELECTABLE_ENGINE_IDS)
         assertFalse("TGWSS" in DesktopProxyEngineFactory.supportedEngineIds())
-        assertTrue(DESKTOP_TGWSS_BLOCKER_UI.contains("удалён"))
-        assertTrue(DESKTOP_TGWSS_BLOCKER_UI.contains("правилах маршрутизации"))
     }
 
     @Test
