@@ -331,7 +331,9 @@ internal class DesktopPolicyRuntime(
         dnsServerAddress: String = SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS,
     ): CompletableFuture<DesktopProxyConnection.StartOutcome> {
         val outcome = CompletableFuture<DesktopProxyConnection.StartOutcome>()
-        val reservedEngineId = activeEngineId ?: targets.firstOrNull()?.engineId ?: targetFactories.firstOrNull()?.engineId
+        val reservedEngineId = activeEngineId
+            ?: targets.firstOrNull()?.engineId
+            ?: targetFactories.firstOrNull()?.engineId
         synchronized(lock) {
             if (closed ||
                 operationPending ||
@@ -342,11 +344,20 @@ internal class DesktopPolicyRuntime(
                 outcome.complete(DesktopProxyConnection.StartOutcome.Rejected)
                 return outcome
             }
-            reserveStartup(
-                checkNotNull(reservedEngineId),
-                targets.map(PolicyTunTarget::engineId) + targetFactories.map(PolicyTunTargetFactory::engineId),
-                outcome,
-            )
+            operationPending = true
+            operations.track(outcome)
+            startupCommitted = false
+            disconnecting = false
+            engineId = checkNotNull(reservedEngineId)
+            startingTargetIds = targets.map(PolicyTunTarget::engineId) +
+                targetFactories.map(PolicyTunTargetFactory::engineId)
+            classifierRecovery.reset()
+            liveEngineIds = emptyList()
+            activeProxyEndpoint = null
+            verified = false
+            errorMessage = null
+            diagnostics.clear()
+            cancelStartRequested = false
         }
         executeTargetStartup(
             targets, targetFactories, bypassLan, reservedEngineId, consentHandover,
@@ -466,22 +477,6 @@ internal class DesktopPolicyRuntime(
             }
             outcome.complete(startupOutcome)
         }
-    }
-
-    private fun reserveStartup(owner: String, targetIds: List<String>, outcome: CompletableFuture<*>) {
-        operationPending = true
-        operations.track(outcome)
-        startupCommitted = false
-        disconnecting = false
-        engineId = owner
-        startingTargetIds = targetIds
-        classifierRecovery.reset()
-        liveEngineIds = emptyList()
-        activeProxyEndpoint = null
-        verified = false
-        errorMessage = null
-        diagnostics.clear()
-        cancelStartRequested = false
     }
 
     private fun handleStartupFailure(

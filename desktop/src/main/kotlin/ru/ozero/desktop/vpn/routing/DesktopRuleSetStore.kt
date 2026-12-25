@@ -71,19 +71,21 @@ private fun fetchRuleSetRedirectChain(
     val startedAt = System.nanoTime()
     val totalNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
     repeat(MAX_RULE_SET_REDIRECTS + 1) { redirectCount ->
-        if (!isSafeRuleSetUrl(target)) throw IOException("Unsafe rule-set redirect")
+        if (!isSafeRuleSetUrl(target)) ruleSetFailure("Unsafe rule-set redirect")
         val remainingMillis = TimeUnit.NANOSECONDS.toMillis(totalNanos - (System.nanoTime() - startedAt))
-        if (remainingMillis <= 0) throw IOException("Rule-set download timed out")
+        if (remainingMillis <= 0) ruleSetFailure("Rule-set download timed out")
         ruleSetResponse(target, remainingMillis, resolver).use { response ->
             if (response.code in REDIRECT_CODES) {
-                if (redirectCount == MAX_RULE_SET_REDIRECTS) throw IOException("Too many rule-set redirects")
+                if (redirectCount == MAX_RULE_SET_REDIRECTS) {
+                    ruleSetFailure("Too many rule-set redirects")
+                }
                 target = resolveRuleSetRedirect(response)
             } else {
                 return readRuleSetResponse(response, maxBytes)
             }
         }
     }
-    throw IOException("Rule-set download failed")
+    ruleSetFailure("Rule-set download failed")
 }
 
 private fun ruleSetResponse(
@@ -97,20 +99,22 @@ private fun ruleSetResponse(
 }
 
 private fun resolveRuleSetRedirect(response: okhttp3.Response): HttpUrl {
-    val location = response.header("Location") ?: throw IOException("Rule-set redirect has no location")
-    val target = response.request.url.resolve(location) ?: throw IOException("Invalid rule-set redirect")
-    if (!isSafeRuleSetUrl(target)) throw IOException("Unsafe rule-set redirect")
+    val location = response.header("Location") ?: ruleSetFailure("Rule-set redirect has no location")
+    val target = response.request.url.resolve(location) ?: ruleSetFailure("Invalid rule-set redirect")
+    if (!isSafeRuleSetUrl(target)) ruleSetFailure("Unsafe rule-set redirect")
     return target
 }
 
 private fun readRuleSetResponse(response: okhttp3.Response, maxBytes: Int): ByteArray {
-    if (response.code != 200) throw IOException("Rule-set download failed: HTTP ${response.code}")
-    val body = response.body ?: throw IOException("Rule-set response has no body")
-    if (body.contentLength() > maxBytes) throw IOException("Rule-set exceeds the size limit")
+    if (response.code != 200) ruleSetFailure("Rule-set download failed: HTTP ${response.code}")
+    val body = response.body ?: ruleSetFailure("Rule-set response has no body")
+    if (body.contentLength() > maxBytes) ruleSetFailure("Rule-set exceeds the size limit")
     val bytes = body.byteStream().use { it.readNBytes(maxBytes + 1) }
-    if (bytes.size > maxBytes) throw IOException("Rule-set exceeds the size limit")
+    if (bytes.size > maxBytes) ruleSetFailure("Rule-set exceeds the size limit")
     return bytes
 }
+
+private fun ruleSetFailure(message: String): Nothing = throw IOException(message)
 
 /** Resolve each request once, then let OkHttp connect only to the public addresses returned here. */
 internal fun publicRuleSetDns(delegate: Dns): Dns = object : Dns {
@@ -388,8 +392,8 @@ class DesktopRuleSetStore(
     ) {
         try {
             val bytes = fetcher.fetchWithTimeout(url, MAX_BYTES, timeoutMillis)
-            if (bytes.size > MAX_BYTES) throw IOException("список больше ${MAX_BYTES / 1024 / 1024} МБ")
-            if (!isRuleSet(bytes)) throw IOException("файл не является списком правил sing-box")
+            if (bytes.size > MAX_BYTES) ruleSetFailure("список больше ${MAX_BYTES / 1024 / 1024} МБ")
+            if (!isRuleSet(bytes)) ruleSetFailure("файл не является списком правил sing-box")
             val sha256 = sha256(bytes)
             val targetName = if (fileName.startsWith("remote-")) {
                 versionedRemoteName(fileName, sha256)
@@ -412,13 +416,13 @@ class DesktopRuleSetStore(
                     val validationBudget = deadlineNanos?.let {
                         TimeUnit.NANOSECONDS.toMillis(it - monotonicNanos())
                     } ?: MAX_RULE_SET_VALIDATION_MILLIS
-                    if (validationBudget <= 0) throw IOException("Rule-set preparation deadline expired.")
+                    if (validationBudget <= 0) ruleSetFailure("Rule-set preparation deadline expired.")
                     validator.validateWithTimeout(
                         staged,
                         validationBudget.coerceAtMost(MAX_RULE_SET_VALIDATION_MILLIS),
                     )
                     if (deadlineNanos != null && monotonicNanos() >= deadlineNanos) {
-                        throw IOException("Rule-set preparation deadline expired.")
+                        ruleSetFailure("Rule-set preparation deadline expired.")
                     }
                 }
             }
@@ -473,7 +477,9 @@ class DesktopRuleSetStore(
                 catalogCachePath(entry.cacheFileName, metadata),
                 metadata,
                 entry.takeIf { it.bundled }?.let { bundledDirectory?.resolve(it.fileName) },
-                entry.bundled && bundledResource(entry)?.let { it.size <= MAX_BYTES && isRuleSet(it) } == true,
+                entry.bundled && resourceReader("/rulesets/${entry.fileName}")?.use {
+                    it.readNBytes(MAX_BYTES + 1)
+                }?.let { it.size <= MAX_BYTES && isRuleSet(it) } == true,
             )
         }
         val remote = config.groups.flatMap { it.sources.remoteRuleSets }.distinctBy { it.id }.map { remote ->
@@ -495,7 +501,9 @@ class DesktopRuleSetStore(
     }
 
     private fun materializeBundledResource(entry: RuleSetEntry): String? {
-        val bytes = bundledResource(entry) ?: return null
+        val bytes = resourceReader("/rulesets/${entry.fileName}")?.use {
+            it.readNBytes(MAX_BYTES + 1)
+        } ?: return null
         return try {
             if (bytes.size > MAX_BYTES || !isRuleSet(bytes)) return null
             val digest = sha256(bytes)
@@ -542,9 +550,6 @@ class DesktopRuleSetStore(
             null
         }
     }
-
-    private fun bundledResource(entry: RuleSetEntry): ByteArray? =
-        resourceReader("/rulesets/${entry.fileName}")?.use { it.readNBytes(MAX_BYTES + 1) }
 
     private fun remoteCachePath(fileName: String, metadata: JSONObject?): String? {
         val hash = metadata?.optString("sha256") ?: return null

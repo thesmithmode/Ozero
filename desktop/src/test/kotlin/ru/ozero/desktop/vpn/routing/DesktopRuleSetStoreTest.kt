@@ -1,6 +1,5 @@
 package ru.ozero.desktop.vpn.routing
 
-import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.net.URI
 import java.nio.file.Files
@@ -9,7 +8,6 @@ import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
-import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
