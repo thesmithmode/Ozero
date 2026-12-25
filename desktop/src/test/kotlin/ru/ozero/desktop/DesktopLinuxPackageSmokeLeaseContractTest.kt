@@ -90,7 +90,7 @@ class DesktopLinuxPackageSmokeLeaseContractTest {
         ROUTE_STACK("validate_routes_request", "route validation stack", true),
     }
 
-    private fun validMetadata() = mutableListOf(Metadata(1, 32), Metadata(65_535, 32))
+    private fun validMetadata() = mutableListOf(Metadata(null, null), Metadata(null, null))
 
     private fun run(driver: Driver, store: DesktopLogStore = DesktopLogStore(directory.resolve("desktop.log"))) {
         DesktopLinuxPackageSmoke.runInstalledHelperSessionSmoke(
@@ -125,14 +125,16 @@ class DesktopLinuxPackageSmokeLeaseContractTest {
         var clearedAtClose = false
 
         override fun start(leaseId: String, payload: JSONObject, timeoutMillis: Long): LinuxHelperSessionLease {
-            assertEquals("tgwss-underlay", payload.getString("mode"))
-            assertEquals(1000L, payload.getLong("ownerUid"))
+            assertEquals("byedpi", payload.getString("mode"))
+            assertTrue(payload.getInt("listenPort") in 1024..65_535)
             assertEquals(15_000L, timeoutMillis)
             val index = issued.size
             val (port, length) = metadata[index]
             val token = length?.let { size -> ByteArray(size) { 7 }.also(tokens::add) }
             issued += leaseId
-            return LinuxHelperSessionLease(leaseId, LinuxHelperReady(port = port, token = token), CompletableFuture()) {
+            val pid = index + 100L
+            val ready = LinuxHelperReady(ready = "READY $pid", pid = pid, port = port, token = token)
+            return LinuxHelperSessionLease(leaseId, ready, CompletableFuture()) {
                 stopped += leaseId
                 if (index == failStopAt) throw stopFailure
             }

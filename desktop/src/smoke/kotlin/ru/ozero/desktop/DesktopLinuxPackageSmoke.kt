@@ -2,6 +2,8 @@ package ru.ozero.desktop
 
 import java.io.PrintWriter
 import java.io.StringWriter
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
@@ -15,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import ru.ozero.desktop.engines.byedpi.LinuxByeDpiProcessLauncher
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetFactory
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -172,12 +175,12 @@ internal object DesktopLinuxPackageSmoke {
             driver.stop(unknownLeaseId)
             driver.verifyUnknownStopDidNotLaunch()
 
-            val first = driver.start(newLeaseId(), tgwssRequest(uid))
+            val first = driver.start(newLeaseId(), byeDpiRequest(uid))
             try {
-                val second = driver.start(newLeaseId(), tgwssRequest(uid))
+                val second = driver.start(newLeaseId(), byeDpiRequest(uid))
                 try {
-                    check(first.ready.port in 1..65_535 && first.ready.token?.size == 32)
-                    check(second.ready.port in 1..65_535 && second.ready.token?.size == 32)
+                    val firstPid = requireLiveByeDpiLease(first)
+                    check(requireLiveByeDpiLease(second) != firstPid)
                     first.stop()
                     driver.stop(first.leaseId)
                     second.stop()
@@ -190,7 +193,7 @@ internal object DesktopLinuxPackageSmoke {
             reportPhase("installed-helper-leases-cleaned")
 
             check(driver.cancelPendingSmokeStart(uid)) {
-                "Installed helper did not accept cancellation of a pending TGWSS lease"
+                "Installed helper did not accept cancellation of a pending ByeDPI lease"
             }
             reportPhase("installed-helper-cancel-complete")
             driver.verifySingleProductionLaunch(helperPath)
@@ -568,7 +571,7 @@ internal object DesktopLinuxPackageSmoke {
             worker.start()
             check(launched.await(2, TimeUnit.SECONDS)) { "The authorization command was not launched" }
             verifyLaunch()
-            check(broker.cancelPendingStartsAsync(setOf("tgwss-underlay"), 1_000)) {
+            check(broker.cancelPendingStartsAsync(setOf("byedpi"), 1_000)) {
                 "Cancellation did not find the broker waiting for readiness"
             }
             worker.join(2_000)
@@ -585,7 +588,7 @@ internal object DesktopLinuxPackageSmoke {
         uid: Long,
         timeoutMillis: Long,
     ): Result<LinuxHelperSessionLease> = runCatching {
-        client.start(leaseId, tgwssRequest(uid), timeoutMillis).also { it.ready.token?.fill(0) }
+        client.start(leaseId, byeDpiRequest(uid), timeoutMillis).also { it.ready.token?.fill(0) }
     }
 
     internal fun cancelPendingSmokeStart(client: LinuxHelperSessionBrokerClient, uid: Long): Boolean {
@@ -613,7 +616,7 @@ internal object DesktopLinuxPackageSmoke {
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
             var cancelled = false
             while (!cancelled && starts.any { !it.isDone } && System.nanoTime() < deadline) {
-                cancelled = client.cancelPendingStarts(setOf("tgwss-underlay"), 15_000)
+                cancelled = client.cancelPendingStarts(setOf("byedpi"), 15_000)
                 if (!cancelled) Thread.sleep(2)
             }
             starts.forEach { future ->
@@ -627,11 +630,18 @@ internal object DesktopLinuxPackageSmoke {
         }
     }
 
-    private fun tgwssRequest(uid: Long): JSONObject = JSONObject()
-        .put("version", 1)
-        .put("mode", "tgwss-underlay")
-        .put("ownerUid", uid)
-        .put("socketMark", 438)
+    private fun requireLiveByeDpiLease(lease: LinuxHelperSessionLease): Long {
+        val pid = checkNotNull(lease.ready.pid)
+        check(pid > 0 && lease.ready.ready == "READY $pid" && !lease.exitSignal.isDone)
+        check(lease.ready.port == null && lease.ready.token == null)
+        return pid
+    }
+
+    private fun byeDpiRequest(uid: Long): JSONObject {
+        require(uid > 0)
+        val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        return JSONObject(LinuxByeDpiProcessLauncher.serializeRequest(port, emptyList()))
+    }
 
     private fun newLeaseId(): String = UUID.randomUUID().toString()
 
