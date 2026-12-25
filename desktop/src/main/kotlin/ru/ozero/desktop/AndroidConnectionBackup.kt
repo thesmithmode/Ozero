@@ -249,7 +249,16 @@ internal object AndroidConnectionBackup {
         require(tokens.none { text -> text.any(Char::isISOControl) || '#' in text }) { "Invalid Android WARP field" }
         val profile = (DesktopWarpProfile.parse(WarpIniBuilder.build(config)) as? DesktopWarpProfileResult.Parsed)
             ?.profile ?: throw IllegalArgumentException("Invalid Android WARP profile")
-        return DesktopWarpProfileSlot(canonicalId, slot.name, profile)
+        val restored = profile.withConfig(
+            profile.config.copy(
+                publicKey = config.publicKey,
+                accountLicense = config.accountLicense,
+                doHProvider = config.doHProvider,
+            ),
+        )
+        // Reuse the bounded metadata validator before any restore is prepared.
+        ru.ozero.desktop.settings.DesktopWarpProfileMetadata.encode(restored)
+        return DesktopWarpProfileSlot(canonicalId, slot.name, restored)
     }
 
     private fun validWireGuardKey(value: String): Boolean {

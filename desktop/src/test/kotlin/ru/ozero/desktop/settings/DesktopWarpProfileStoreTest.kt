@@ -81,7 +81,7 @@ class DesktopWarpProfileStoreTest {
         fun root(profiles: Any, version: Any = 1) = JSONObject().put("version", version).put("profiles", profiles)
         val malformedRoots = listOf(
             JSONObject().put("version", 1).put("profiles", JSONArray()).put("unexpected", true),
-            root(JSONArray(), version = 2),
+            root(JSONArray(), version = 3),
             root(JSONObject()),
         )
         val malformedLists = listOf(

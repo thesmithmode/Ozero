@@ -35,9 +35,8 @@ internal class DesktopWarpProfileStore(
             DesktopApplicationExceptionLogging.recordCaught("WARP", "Parse stored WARP profile", failure)
             throw IOException("Desktop WARP profile file is invalid")
         }
-        if (root.keys().asSequence().toSet() != ROOT_FIELDS ||
-            root.optInt("version", -1) != FORMAT_VERSION
-        ) {
+        val version = root.opt("version") as? Int
+        if (root.keys().asSequence().toSet() != ROOT_FIELDS || (version != LEGACY_VERSION && version != FORMAT_VERSION)) {
             throw IOException("Desktop WARP profile file has an unsupported format")
         }
         val profiles = root.optJSONArray("profiles")
@@ -48,7 +47,8 @@ internal class DesktopWarpProfileStore(
             for (index in 0 until profiles.length()) {
                 val item = profiles.optJSONObject(index)
                     ?: throw IOException("Desktop WARP profile entry is invalid")
-                if (item.keys().asSequence().toSet() != PROFILE_FIELDS) {
+                val expectedFields = if (version == LEGACY_VERSION) PROFILE_FIELDS else PROFILE_FIELDS + "metadata"
+                if (item.keys().asSequence().toSet() != expectedFields) {
                     throw IOException("Desktop WARP profile entry has an unsupported format")
                 }
                 val id = item.optString("id")
@@ -71,7 +71,13 @@ internal class DesktopWarpProfileStore(
                     DesktopWarpProfileResult.UnsupportedPeerConfiguration,
                     DesktopWarpProfileResult.TooLarge -> throw IOException("Desktop WARP profile entry is invalid")
                 }
-                add(DesktopWarpProfileSlot(id = id, name = name, profile = profile))
+                val restored = if (version == FORMAT_VERSION) {
+                    val metadata = item.optJSONObject("metadata") ?: throw IOException("Invalid WARP profile metadata")
+                    DesktopWarpProfileMetadata.apply(profile, metadata)
+                } else {
+                    profile
+                }
+                add(DesktopWarpProfileSlot(id = id, name = name, profile = restored))
             }
         }
     }
@@ -92,7 +98,8 @@ internal class DesktopWarpProfileStore(
                 JSONObject()
                     .put("id", slot.id)
                     .put("name", slot.name)
-                    .put("config", config),
+                    .put("config", config)
+                    .put("metadata", DesktopWarpProfileMetadata.encode(slot.profile)),
             )
         }
         val bytes = JSONObject()
@@ -174,7 +181,8 @@ internal class DesktopWarpProfileStore(
         isSafeDesktopWarpProfileName(value)
 
     private companion object {
-        private const val FORMAT_VERSION = 1
+        private const val LEGACY_VERSION = 1
+        private const val FORMAT_VERSION = 2
         private const val MAX_PROFILES = 50
         private const val MAX_PROFILE_BYTES = 65_536
         private const val MAX_FILE_SIZE_BYTES = 4_194_304L

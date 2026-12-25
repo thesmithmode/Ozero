@@ -103,6 +103,7 @@ internal object DesktopBackupArchive {
         validatePassword(password)
         val selected = data.selectedData()
         val version = when {
+            selected.warpProfiles.any { DesktopWarpProfileMetadata.hasStoredValues(it.profile) } -> WARP_METADATA_VERSION
             selected.byeDpiSettings.savedStrategies.isNotEmpty() -> SAVED_BYEDPI_VERSION
             selected.preferences.singboxAutoSelect -> AUTOMATIC_SELECTION_VERSION
             BackupCategory.GFVPN in selected.categories -> GFVPN_VERSION
@@ -267,7 +268,12 @@ internal object DesktopBackupArchive {
                 JSONObject()
                     .put("id", slot.id)
                     .put("name", slot.name)
-                    .put("config", slot.profile.runtimeConfig()),
+                    .put("config", slot.profile.runtimeConfig())
+                    .apply {
+                        if (version >= WARP_METADATA_VERSION) {
+                            put("metadata", DesktopWarpProfileMetadata.encode(slot.profile))
+                        }
+                    },
             )
         }
         val masque = data.masqueProfileJson?.let { json ->
@@ -419,7 +425,8 @@ internal object DesktopBackupArchive {
         val profiles = buildList {
             for (index in 0 until profileArray.length()) {
                 val item = profileArray.optJSONObject(index) ?: throw IOException("Backup WARP profile is invalid")
-                if (item.keys().asSequence().toSet() != PROFILE_FIELDS) {
+                val expectedFields = if (version >= WARP_METADATA_VERSION) PROFILE_FIELDS + "metadata" else PROFILE_FIELDS
+                if (item.keys().asSequence().toSet() != expectedFields) {
                     throw IOException("Backup WARP profile format is not supported")
                 }
                 val id = item.optString("id")
@@ -441,7 +448,13 @@ internal object DesktopBackupArchive {
                     DesktopWarpProfileResult.InvalidProfile,
                     DesktopWarpProfileResult.TooLarge -> throw IOException("Backup WARP profile is invalid")
                 }
-                add(DesktopWarpProfileSlot(id = id, name = name, profile = profile))
+                val restored = if (version >= WARP_METADATA_VERSION) {
+                    val metadata = item.optJSONObject("metadata") ?: throw IOException("Invalid WARP profile metadata")
+                    DesktopWarpProfileMetadata.apply(profile, metadata)
+                } else {
+                    profile
+                }
+                add(DesktopWarpProfileSlot(id = id, name = name, profile = restored))
             }
         }
         val singboxProfileJson = when (val value = root.opt("singboxProfile")) {
@@ -507,13 +520,15 @@ internal object DesktopBackupArchive {
                     ?: throw IOException("Backup subscription list is invalid")
             )
         }
+        val byeDpiObject = root.optJSONObject("byeDpiSettings")
+        val hasSavedStrategies = version == SAVED_BYEDPI_VERSION ||
+            (version >= WARP_METADATA_VERSION && byeDpiObject?.has("savedStrategies") == true)
         val byeDpiSettings = if (version < BYEDPI_FORMAT_VERSION) {
             DesktopByeDpiSettings()
         } else {
             decodeByeDpiSettings(
-                root.optJSONObject("byeDpiSettings")
-                    ?: throw IOException("Backup ByeDPI settings are invalid"),
-                version >= SAVED_BYEDPI_VERSION,
+                byeDpiObject ?: throw IOException("Backup ByeDPI settings are invalid"),
+                hasSavedStrategies,
             )
         }
         val categories = if (version == PARTIAL_VERSION || version >= LOCAL_PROFILE_PARTIAL_VERSION) {
@@ -539,7 +554,7 @@ internal object DesktopBackupArchive {
                 if (root.has("byeDpiSettings")) add(BackupCategory.BYEDPI)
             }
         }
-        if (version >= SAVED_BYEDPI_VERSION && BackupCategory.BYEDPI !in categories) {
+        if (hasSavedStrategies && BackupCategory.BYEDPI !in categories) {
             throw IOException("Missing ByeDPI category for saved strategies")
         }
         if (preferences.singboxAutoSelect && BackupCategory.CORE !in categories) {
@@ -850,6 +865,7 @@ internal object DesktopBackupArchive {
     private const val GFVPN_VERSION = 13
     private const val AUTOMATIC_SELECTION_VERSION = 14
     private const val SAVED_BYEDPI_VERSION = 15
+    private const val WARP_METADATA_VERSION = 16
     private const val SALT_BYTES = 16
     private const val NONCE_BYTES = 12
     private const val TAG_BYTES = 16
@@ -900,6 +916,7 @@ internal object DesktopBackupArchive {
             GFVPN_VERSION to setOf(gfVpn),
             AUTOMATIC_SELECTION_VERSION to setOf(gfVpn),
             SAVED_BYEDPI_VERSION to setOf(gfVpn),
+            WARP_METADATA_VERSION to setOf(gfVpn),
         )
     }
     private val BYEDPI_SETTINGS_FIELDS = setOf("args", "hostsMode", "hosts")

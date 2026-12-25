@@ -23,13 +23,21 @@ internal fun editDesktopWarpProfile(
 
     return try {
         val config = draft.toWarpConfig(slot.profile.config.awgParams).copy(
-            publicKey = slot.profile.config.publicKey,
             accountLicense = slot.profile.config.accountLicense,
             allowedIps = slot.profile.config.allowedIps,
         )
         val candidate = slot.profile.withConfig(config)
         when (val result = DesktopWarpProfile.parse(candidate.render())) {
-            is DesktopWarpProfileResult.Parsed -> slot.copy(name = name, profile = result.profile)
+            is DesktopWarpProfileResult.Parsed -> slot.copy(
+                name = name,
+                profile = result.profile.withConfig(
+                    result.profile.config.copy(
+                        publicKey = config.publicKey,
+                        accountLicense = config.accountLicense,
+                        doHProvider = config.doHProvider,
+                    ),
+                ),
+            )
             DesktopWarpProfileResult.InvalidProfile,
             DesktopWarpProfileResult.UnsupportedPeerConfiguration,
             DesktopWarpProfileResult.TooLarge -> null

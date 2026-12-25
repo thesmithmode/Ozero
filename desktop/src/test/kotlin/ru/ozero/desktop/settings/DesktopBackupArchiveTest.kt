@@ -66,9 +66,9 @@ class DesktopBackupArchiveTest {
                 DesktopBackupArchive.decrypt(legacyArchive(payload.toString(), 11, password), password)
             }
         }
-        val future = document().put("version", 16)
+        val future = document().put("version", 255)
         assertThrows(java.io.IOException::class.java) {
-            DesktopBackupArchive.decrypt(legacyArchive(future.toString(), 16, password), password)
+            DesktopBackupArchive.decrypt(legacyArchive(future.toString(), 255, password), password)
         }
     }
 
