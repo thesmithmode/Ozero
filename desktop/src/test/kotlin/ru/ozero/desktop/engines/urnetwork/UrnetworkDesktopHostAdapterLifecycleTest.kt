@@ -149,14 +149,15 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
         val adapter = adapter(events, endpointResolver = { throw failure })
 
         try {
-            assertSame(
-                failure,
-                assertThrows(UnknownHostException::class.java) {
-                    adapter.prepareEgressTarget(termsAccepted = true)
-                }
-            )
+            val wrapped = assertThrows(RouteConfigurationException::class.java) {
+                adapter.prepareEgressTarget(termsAccepted = true)
+            }
+            assertEquals("Could not resolve an explicit upstream hostname", wrapped.message)
+            assertSame(failure, wrapped.cause)
             assertEquals(listOf("tunnel.close", "tunnel.cleanup"), events)
-            assertEquals(listOf("start", "stop"), requests(process).map { it.getString("operation") })
+            val records = requests(process)
+            assertEquals(listOf("start", "stop"), records.map { it.getString("operation") })
+            assertEquals(records.first().getString("leaseId"), records.last().getString("leaseId"))
         } finally {
             broker.close()
         }

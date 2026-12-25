@@ -23,6 +23,7 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerClient
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
 import ru.ozero.desktop.vpn.routing.LinuxRouteConfigurator
+import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 
 @EnabledOnOs(OS.LINUX)
 internal class LinuxUrnetworkPolicyOwnershipRegressionTest : MainOrchestrationFixture() {
@@ -76,8 +77,10 @@ internal class LinuxUrnetworkPolicyOwnershipRegressionTest : MainOrchestrationFi
                     val factory = state.configuredLinuxNativeFactories(
                         setOf("urnetwork"), true, false, null,
                     ).single()
-                    val failure = assertThrows(IOException::class.java) { factory.create() }
-                    assertEquals("synthetic DNS failure", failure.message)
+                    val failure = assertThrows(RouteConfigurationException::class.java) { factory.create() }
+                    assertEquals("Could not resolve an explicit upstream hostname", failure.message)
+                    assertTrue(failure.cause is IOException)
+                    assertEquals("synthetic DNS failure", failure.cause?.message)
                     checkNotNull(factory.cleanupAfterFailedStart).close()
                     assertFalse(connection.snapshot().cleanupPending)
                     assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
