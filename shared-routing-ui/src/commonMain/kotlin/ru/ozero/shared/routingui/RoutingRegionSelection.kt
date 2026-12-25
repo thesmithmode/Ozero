@@ -22,7 +22,7 @@ object RoutingRegionSelection {
         if (normalized == null) return SelectionResult(config.copy(groups = retained))
         val next = generatedGroup(normalized, directAllowed)
         if (retained.any { it.id == next.id }) {
-            return SelectionResult(config.copy(groups = retained), "A user group already uses this region ID.")
+            return SelectionResult(config, "A user group already uses this region ID.")
         }
         val remoteIds = retained.flatMap { it.sources.remoteRuleSets }.associateBy { it.id }
         val collision = next.sources.remoteRuleSets.firstOrNull { remote ->
