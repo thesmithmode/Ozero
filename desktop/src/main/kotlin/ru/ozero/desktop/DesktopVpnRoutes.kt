@@ -8,6 +8,16 @@ import org.json.JSONArray
 import org.json.JSONObject
 import ru.ozero.desktop.vpn.windows.BoundedProcessOutput
 
+private val DESKTOP_LINUX_TUNNEL_KINDS = setOf(
+    "tun",
+    "wireguard",
+    "amneziawg",
+    "vti",
+    "vti6",
+    "xfrm",
+    "ovpn",
+)
+
 internal data class DesktopVpnRouteOwner(
     val interfaceName: String,
     val displayName: String,
@@ -84,7 +94,7 @@ internal object DesktopVpnRoutes {
             val flags = link.optJSONArray("flags")
             val up = flags != null && (0 until flags.length()).any { flags.optString(it) == "UP" }
             val name = link.optString("ifname")
-            if (up && name.isNotBlank() && kind in setOf("tun", "wireguard", "amneziawg", "vti", "vti6", "xfrm", "ovpn")) {
+            if (up && name.isNotBlank() && kind in DESKTOP_LINUX_TUNNEL_KINDS) {
                 put(name, DesktopVpnRouteOwner(name, name, link.optInt("ifindex").takeIf { it > 0 }))
             }
         }
