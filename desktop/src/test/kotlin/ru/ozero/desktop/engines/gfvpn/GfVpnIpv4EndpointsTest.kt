@@ -90,15 +90,19 @@ class GfVpnIpv4EndpointsTest {
     }
 
     @Test
-    fun `WebSocket TLS host falls back to SNI before the original address`() {
-        val node = GfVpnNode(
-            GfVpnProtocol.VMESS, "node", "origin.example", 443, "secret",
-            network = "ws", security = "tls", sni = "tls.example",
-        )
-        assertEquals("tls.example", node.withIpv4Address("192.0.2.1").hostHeader)
-        assertEquals("front.example", node.copy(hostHeader = "front.example").withIpv4Address("192.0.2.1").hostHeader)
-        assertEquals("origin.example", node.copy(sni = "").withIpv4Address("192.0.2.1").hostHeader)
-        assertEquals("origin.example", node.copy(security = "none").withIpv4Address("192.0.2.1").hostHeader)
+    fun `Xray HTTP transport host falls back to SNI before the original address`() {
+        val transports = listOf("ws" to "tls", "httpupgrade" to "tls", "xhttp" to "tls", "xhttp" to "reality")
+        for ((network, security) in transports) {
+            val node = GfVpnNode(
+                GfVpnProtocol.VLESS, "node", "origin.example", 443, "secret",
+                network = network, security = security, sni = "tls.example",
+            )
+            assertEquals("tls.example", node.withIpv4Address("192.0.2.1").hostHeader)
+            val explicit = node.copy(hostHeader = "front.example")
+            assertEquals("front.example", explicit.withIpv4Address("192.0.2.1").hostHeader)
+            assertEquals("origin.example", node.copy(sni = "").withIpv4Address("192.0.2.1").hostHeader)
+            assertEquals("origin.example", node.copy(security = "none").withIpv4Address("192.0.2.1").hostHeader)
+        }
     }
 
     @Test

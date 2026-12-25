@@ -112,6 +112,7 @@ object GfVpnShareLinks {
             path = q["path"].orEmpty(),
             hostHeader = q["host"].orEmpty(),
             serviceName = q["serviceName"] ?: q["servicename"].orEmpty(),
+            grpcAuthority = if (network == "grpc") q["authority"].orEmpty() else "",
             headerType = q["headerType"].orEmpty(),
             mode = q["mode"].orEmpty(),
             insecure = q.requestsInsecureTls(),
@@ -161,6 +162,8 @@ object GfVpnShareLinks {
             path = json.optString("path"),
             hostHeader = json.optString("host"),
             serviceName = if (network == "grpc") json.optString("path") else "",
+            // v2rayNG VmessFmt uses the QR format's host field for gRPC :authority.
+            grpcAuthority = if (network == "grpc") json.optString("host") else "",
             headerType = if (network == "grpc") "" else headerType,
             mode = if (network == "grpc") headerType else "",
             insecure = isTrue(json.optString("skip-cert-verify")) ||

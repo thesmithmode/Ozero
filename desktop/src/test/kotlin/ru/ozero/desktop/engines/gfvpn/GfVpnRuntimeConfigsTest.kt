@@ -32,6 +32,7 @@ class GfVpnRuntimeConfigsTest {
         "vless://$uuid@10.0.0.5:80?type=tcp&headerType=http&path=%2Fh&host=h.example#http-header",
         "vless://$uuid@10.0.0.5:80?type=tcp&headerType=http#http-default",
         "trojan://pw@t.example:443?type=grpc&serviceName=svc&mode=multi&pcs=" + "ab".repeat(32) + "&vcn=t.example#grpc",
+        "vless://$uuid@cdn.example:443?type=grpc&serviceName=svc&authority=rpc.example&security=tls#grpc",
         "vmess://$uuid@v.example:443?type=ws&security=tls#vmess",
     )
 

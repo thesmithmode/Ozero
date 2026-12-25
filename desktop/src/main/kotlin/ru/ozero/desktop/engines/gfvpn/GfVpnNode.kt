@@ -61,6 +61,8 @@ data class GfVpnNode(
     val countryCode: String? = null,
     /** Original share link, kept so caches and settings can store nodes as standard links. */
     val link: String = "",
+    /** gRPC :authority may differ from both the address and the TLS server name. */
+    val grpcAuthority: String = "",
 ) {
     init {
         require(host.isNotBlank()) { "gfVPN node host is required" }

@@ -85,10 +85,15 @@ internal fun GfVpnNode.withIpv4Address(address: String): GfVpnNode = copy(
     sni = sni.ifEmpty {
         if (protocol == GfVpnProtocol.HYSTERIA2) host else hostHeader.ifEmpty { host }
     },
-    // Xray's WebSocket Host fallback prefers the TLS server name over the dial address.
-    // Preserve that priority after the domain has been replaced with its resolved IP.
+    // Match the Host fallback in Xray-core v26.11.9's websocket, httpupgrade and
+    // splithttp dialers before replacing the original destination with its IP.
     hostHeader = hostHeader.ifEmpty {
-        if (network == "ws" && security == "tls" && sni.isNotEmpty()) sni else host
+        val preferServerName = when (network) {
+            "ws", "httpupgrade" -> security == "tls"
+            "xhttp" -> security == "tls" || security == "reality"
+            else -> false
+        }
+        if (preferServerName && sni.isNotEmpty()) sni else host
     },
 )
 

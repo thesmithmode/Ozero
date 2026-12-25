@@ -12,15 +12,41 @@ class GfVpnCyberportalFormatTest {
     private val origin = GfVpnPublicSource.CYBERPORTAL_ORIGIN
     private val url = "$origin/CP-001"
 
-    private fun vmess(sni: String, host: String, name: String): String {
+    private fun vmess(sni: String, host: String, name: String, network: String = "ws"): String {
         val json = JSONObject().put("v", "2").put("ps", name).put("add", "origin.example")
             .put("id", "b831381d-6324-4d53-ad4f-8cda48b30811").put("port", "443").put("aid", "0")
-            .put("type", "none").put("net", "ws").put("path", "/vpn").put("tls", "tls")
+            .put("type", "none").put("net", network).put("path", "/vpn").put("tls", "tls")
             .put("sni", sni).put("host", host).put("scy", "auto")
         val bytes = json.toString().toByteArray()
         val marker = bytes.indexOf('!'.code.toByte())
         if (marker >= 0) bytes[marker] = 0xff.toByte()
         return "vmess://" + Base64.getEncoder().encodeToString(bytes)
+    }
+
+    @Test
+    fun grpcAuthoritySurvivesPackRefreshAndIpPinningWithoutChangingTlsName() {
+        val id = "b831381d-6324-4d53-ad4f-8cda48b30811"
+        val body = listOf(
+            "vless://$id@origin.example:443?type=grpc&security=tls&sni=tls.example" +
+                "&authority=rpc.example%3A443&serviceName=%2Fvpn#VLESS",
+            vmess("tls.example", "rpc.example:443", "VMess", network = "grpc"),
+        ).joinToString("\n")
+        val catalog = GfVpnV2Catalog(GfVpnSubscriptionSource { _, _ -> body })
+        val result = catalog.refresh(GfVpnV2Settings(subscriptionUrls = listOf(url)), 42)
+        val nodes = GfVpnV2Catalog().startNodes(result.settings)
+        assertEquals(2, nodes.size)
+        nodes.forEach { node ->
+            val pinned = node.withIpv4Address("192.0.2.5")
+            val config = JSONObject(GfVpnRuntimeConfigs.xray(pinned, 1080, SocksCredentials("user", "test")))
+            val outbound = config.getJSONArray("outbounds").getJSONObject(0)
+            val server = outbound.getJSONObject("settings").getJSONArray("vnext").getJSONObject(0)
+            assertEquals("192.0.2.5", server.getString("address"))
+            val stream = outbound.getJSONObject("streamSettings")
+            assertEquals("tls.example", stream.getJSONObject("tlsSettings").getString("serverName"))
+            val grpc = stream.getJSONObject("grpcSettings")
+            assertEquals("rpc.example:443", grpc.getString("authority"))
+            assertEquals("/vpn", grpc.getString("serviceName"))
+        }
     }
 
     @Test
