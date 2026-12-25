@@ -17,6 +17,7 @@ import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.standaloneByeDpiTrafficHistoryPhase
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.desktop.vpn.windows.WindowsTunTrafficSampler
 
 internal interface DesktopByeDpiTrafficSource {
     val selectedEngineId: String?
@@ -42,6 +43,8 @@ internal class DesktopTrafficHistoryTracker(
     private val gate: PolicyTrafficHistoryGate = PolicyTrafficHistoryGate(),
     private val history: DesktopSpeedHistory = DesktopSpeedHistory(),
     private val checkpointMillis: Long = CHECKPOINT_MS,
+    private val windowsHost: Boolean = System.getProperty("os.name").startsWith("Windows", ignoreCase = true),
+    private val windowsSampler: WindowsTunTrafficSampler = WindowsTunTrafficSampler(),
 ) {
     private var liveTraffic = DesktopLiveTraffic.EMPTY
     private class WarpRun(val startedAt: Long) {
@@ -58,8 +61,8 @@ internal class DesktopTrafficHistoryTracker(
     private var pendingWarpFinish: WarpFinish? = null
     private var lastWarpWriteFailure: Long? = null
     private var liveTrafficSource: String? = null
-    private var linuxSessionSequence = 0L
-    private var activeLinuxSessionId: Long? = null
+    private var tunnelSessionSequence = 0L
+    private var activeTunnelSessionId: Long? = null
     private var warpSessions: DesktopTrafficHistoryRead? = null
     private var errorChanged = false
     private var error: String? = null
@@ -86,30 +89,20 @@ internal class DesktopTrafficHistoryTracker(
         val warpActive = warp.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED ||
             warp.state == DesktopWarpConnection.State.VERIFIED
         val warpOpen = warpActive || warp.state == DesktopWarpConnection.State.STOPPING
-        val linuxSession = when {
-            !linuxHost || warpOpen -> null
-            policy.phase == DesktopTrafficSessionPhase.ACTIVE ->
-                "policy:$policyEngineId:${RoutePlan.SINGBOX_LINUX_INTERFACE}"
-            byeDpiPhase == DesktopTrafficSessionPhase.ACTIVE ->
-                "byedpi:${byeDpi.selectedEngineId}:${byeDpi.tunnelInterfaceName}"
-            else -> null
+        val tunnel = sampleTunnelTraffic(warpOpen, policy.phase, policyEngineId, byeDpiPhase)
+        val windowsWarp = windowsHost && policyEngineId == "WARP"
+        val warpTraffic = if (windowsWarp) tunnel.policyTraffic else null
+        val measuredWarp = if (warpTraffic != null) {
+            warp.copy(receivedBytes = warpTraffic.first, sentBytes = warpTraffic.second)
+        } else {
+            warp
         }
-        val linuxInterface = linuxSession?.substringAfterLast(':')
-        val source = if (warpOpen) "warp" else linuxSession
-        if (liveTrafficSource != source) {
-            liveTrafficSource = source
-            liveTraffic = history.reset()
-            sampler.reset()
-            activeLinuxSessionId = linuxInterface?.let { ++linuxSessionSequence }
-        }
-        val linuxTraffic = linuxInterface?.let { name -> activeLinuxSessionId?.let { sampler.sample(it, name) } }
-        recordWarp(warp, warpActive, warpOpen, now)
-        val received = warp.receivedBytes
-        val sent = warp.sentBytes
+        recordWarp(measuredWarp, warpActive, warpOpen, now)
+        val received = measuredWarp.receivedBytes
+        val sent = measuredWarp.sentBytes
         liveTraffic = when {
             warpActive && received != null && sent != null -> history.record(now, received, sent)
-            !warpOpen && linuxTraffic != null ->
-                history.record(now, linuxTraffic.receivedBytes, linuxTraffic.sentBytes)
+            !warpOpen && tunnel.sample != null -> history.record(now, tunnel.sample.first, tunnel.sample.second)
             !warpOpen && liveTraffic !== DesktopLiveTraffic.EMPTY -> history.reset()
             else -> liveTraffic
         }
@@ -117,11 +110,12 @@ internal class DesktopTrafficHistoryTracker(
             recorder.observe(
                 observations = observations(
                     snapshots,
-                    policy.phase,
+                    if (windowsWarp) DesktopTrafficSessionPhase.STOPPED else policy.phase,
                     policyEngineId,
                     byeDpiPhase,
-                    linuxInterface,
-                    linuxTraffic,
+                    tunnel.linuxInterface,
+                    tunnel.linuxTraffic,
+                    tunnel.policyTraffic,
                 ),
                 now = now,
             )
@@ -141,6 +135,54 @@ internal class DesktopTrafficHistoryTracker(
             errorChanged = errorChanged,
             error = error.takeIf { errorChanged },
         ).also { warpSessions = null }
+    }
+
+    private data class TunnelTraffic(
+        val linuxInterface: String?,
+        val linuxTraffic: DesktopLinuxTrafficSample?,
+        val sample: Pair<Long, Long>?,
+        val policyTraffic: Pair<Long, Long>?,
+    )
+
+    private fun sampleTunnelTraffic(
+        warpOpen: Boolean,
+        policyPhase: DesktopTrafficSessionPhase,
+        policyEngineId: String,
+        byeDpiPhase: DesktopTrafficSessionPhase,
+    ): TunnelTraffic {
+        val linuxSession = when {
+            !linuxHost || warpOpen -> null
+            policyPhase == DesktopTrafficSessionPhase.ACTIVE ->
+                "policy:$policyEngineId:${RoutePlan.SINGBOX_LINUX_INTERFACE}"
+            byeDpiPhase == DesktopTrafficSessionPhase.ACTIVE ->
+                "byedpi:${byeDpi.selectedEngineId}:${byeDpi.tunnelInterfaceName}"
+            else -> null
+        }
+        val linuxInterface = linuxSession?.substringAfterLast(':')
+        val windowsInterface = RoutePlan.SINGBOX_WINDOWS_INTERFACE.takeIf {
+            windowsHost &&
+                (!warpOpen || policyEngineId == "WARP") &&
+                policyPhase == DesktopTrafficSessionPhase.ACTIVE
+        }
+        val windowsSession = windowsInterface?.let { "policy:$policyEngineId:$it" }
+        val source = windowsSession ?: if (warpOpen) "warp" else linuxSession
+        if (liveTrafficSource != source) {
+            liveTrafficSource = source
+            liveTraffic = history.reset()
+            sampler.reset()
+            windowsSampler.reset()
+            activeTunnelSessionId = (linuxInterface ?: windowsInterface)?.let { ++tunnelSessionSequence }
+        }
+        val linuxTraffic = linuxInterface?.let { name -> activeTunnelSessionId?.let { sampler.sample(it, name) } }
+        val windowsTraffic = windowsInterface?.let { name ->
+            activeTunnelSessionId?.let { windowsSampler.sample(it, name) }
+        }
+        val trafficSample = linuxTraffic?.let { it.receivedBytes to it.sentBytes }
+            ?: windowsTraffic?.let { it.receivedBytes to it.sentBytes }
+        val policyTraffic = windowsTraffic?.let { it.receivedBytes to it.sentBytes }
+            ?: linuxTraffic?.takeIf { linuxInterface == RoutePlan.SINGBOX_LINUX_INTERFACE }
+                ?.let { it.receivedBytes to it.sentBytes }
+        return TunnelTraffic(linuxInterface, linuxTraffic, trafficSample, policyTraffic)
     }
 
     private fun recordWarp(warp: DesktopWarpConnection.Snapshot, active: Boolean, open: Boolean, now: Long) {
@@ -239,8 +281,8 @@ internal class DesktopTrafficHistoryTracker(
         byeDpiPhase: DesktopTrafficSessionPhase,
         linuxInterface: String?,
         linuxTraffic: DesktopLinuxTrafficSample?,
+        policyTraffic: Pair<Long, Long>?,
     ): List<DesktopTrafficSessionObservation> {
-        val policyTraffic = linuxTraffic?.takeIf { linuxInterface == RoutePlan.SINGBOX_LINUX_INTERFACE }
         val byeDpiTraffic = linuxTraffic?.takeIf { linuxInterface == byeDpi.tunnelInterfaceName }
         return listOf(
             DesktopTrafficSessionObservation(
@@ -252,8 +294,8 @@ internal class DesktopTrafficHistoryTracker(
                 sourceId = "proxy",
                 engineId = policyEngineId,
                 phase = if (snapshots.proxy.disconnecting) DesktopTrafficSessionPhase.STOPPING else policyPhase,
-                receivedBytes = policyTraffic?.receivedBytes,
-                sentBytes = policyTraffic?.sentBytes,
+                receivedBytes = policyTraffic?.first,
+                sentBytes = policyTraffic?.second,
             ),
             DesktopTrafficSessionObservation(
                 sourceId = "byedpi",

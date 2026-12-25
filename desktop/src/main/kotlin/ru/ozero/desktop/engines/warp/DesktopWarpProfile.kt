@@ -133,6 +133,12 @@ data class DesktopWarpRuntimeSupport(
 }
 
 object DesktopWarpSupport {
+    internal const val WINDOWS_SERVICE_UNAVAILABLE =
+        "The privileged Windows VPN service is not installed or unavailable"
+    internal const val WINDOWS_SERVICE_CHECK_TIMEOUT = "The Windows service check did not finish in time"
+    internal const val WINDOWS_SERVICE_CHECK_BUSY = "A previous Windows service check is still running"
+    internal const val WINDOWS_SERVICE_CHECK_FAILED = "The Windows service check failed"
+
     internal fun currentPlatform(): DesktopWarpPlatform {
         val osName = System.getProperty("os.name").orEmpty()
         val architecture = System.getProperty("os.arch").lowercase()
@@ -221,7 +227,7 @@ object DesktopWarpSupport {
             add("Pinned official AmneziaWG Windows x64 runtime resources are missing")
         }
         if (!runCatching(checkWindowsService).isSuccess) {
-            add("The privileged Windows VPN service is not installed or unavailable")
+            add(WINDOWS_SERVICE_UNAVAILABLE)
         }
     }
 

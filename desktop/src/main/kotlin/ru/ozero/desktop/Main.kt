@@ -513,7 +513,14 @@ internal fun OzeroDesktopApp(
         ?: rememberDesktopWarpRuntimeSupport(retryGeneration = state.warpProbeGeneration)
     state.policyProbe = policyProbe
     // Keep navigation and scroll positions, but cancel work owned by the previous runtime.
-    key(state) { state.DesktopSession() }
+    key(state) {
+        WindowsNetworkServiceHelpHost(
+            support = state.warpRuntimeSupport,
+            languageTag = ru.ozero.desktop.settings.DesktopStrings.resolveTag(state.userPreferences.languageTag),
+            onRetry = { state.warpProbeGeneration++ },
+            autoNotify = ui.warpRuntimeSupport == null && LocalDesktopWarpProbe.current.isSystemProbe,
+        ) { state.DesktopSession() }
+    }
 }
 
 @Composable
