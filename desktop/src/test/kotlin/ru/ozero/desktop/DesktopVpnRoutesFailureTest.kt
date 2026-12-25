@@ -9,6 +9,15 @@ import org.junit.jupiter.api.Test
 
 class DesktopVpnRoutesFailureTest {
     @Test
+    fun `Linux ip lookup uses only fixed executable paths including usr bin`() {
+        assertEquals(
+            "/usr/bin/ip",
+            DesktopVpnRoutes.linuxIpExecutable { it.toString() == "/usr/bin/ip" },
+        )
+        assertEquals("/usr/sbin/ip", DesktopVpnRoutes.linuxIpExecutable { false })
+    }
+
+    @Test
     fun `partial routes from separate tables cannot establish tunnel ownership`() {
         val links = """[{"ifname":"tun9","ifindex":9,"flags":["UP"],"linkinfo":{"info_kind":"tun"}}]"""
         for (sameTable in listOf(false, true)) {

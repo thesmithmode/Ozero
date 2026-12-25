@@ -31,7 +31,9 @@ import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.shareIn
 
 internal object DesktopVpnNetworkChanges {
-    internal val linuxMonitorCommand = listOf("ip", "monitor", "link", "address", "route", "rule")
+    internal val linuxMonitorCommand = listOf(
+        DesktopVpnRoutes.linuxIpExecutable(), "monitor", "link", "address", "route", "rule",
+    )
 
     private val shared by lazy {
         changes(System.getProperty("os.name"), ::startLinuxMonitor).shareIn(

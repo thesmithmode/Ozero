@@ -2,6 +2,8 @@ package ru.ozero.desktop
 
 import java.math.BigInteger
 import java.net.InetAddress
+import java.nio.file.Files
+import java.nio.file.Path
 import org.json.JSONArray
 import org.json.JSONObject
 import ru.ozero.desktop.vpn.windows.BoundedProcessOutput
@@ -26,10 +28,18 @@ internal object DesktopVpnRoutes {
     }.getOrNull()
 
     private fun command(arguments: List<String>): String = BoundedProcessOutput.run(
-        { ProcessBuilder(arguments).redirectErrorStream(true).start() },
+        { ProcessBuilder(linuxIpCommand(arguments)).redirectErrorStream(true).start() },
         8_000,
         2_000_000,
     )
+
+    internal fun linuxIpExecutable(isExecutable: (Path) -> Boolean = { Files.isExecutable(it) }): String =
+        LINUX_IP_CANDIDATES.firstOrNull { isExecutable(Path.of(it)) } ?: LINUX_IP_CANDIDATES.first()
+
+    private fun linuxIpCommand(arguments: List<String>): List<String> {
+        require(arguments.firstOrNull() == "ip") { "Unexpected Linux route command" }
+        return listOf(linuxIpExecutable()) + arguments.drop(1)
+    }
 
     internal class Ipv6RouteLookupUnavailable : IllegalStateException("IPv6 route lookup is unavailable")
 
@@ -114,7 +124,7 @@ internal object DesktopVpnRoutes {
     private fun linuxRouteLookup(arguments: List<String>): String {
         val output = BoundedProcessOutput.run(
             {
-                ProcessBuilder(arguments).redirectErrorStream(true).apply {
+                ProcessBuilder(linuxIpCommand(arguments)).redirectErrorStream(true).apply {
                     environment()["LC_ALL"] = "C"
                 }.start()
             },
@@ -309,6 +319,8 @@ internal object DesktopVpnRoutes {
     internal fun coversDefault(prefixes: Set<String>): Boolean =
         coversDefault(prefixes, "-4") || coversDefault(prefixes, "-6")
 }
+
+private val LINUX_IP_CANDIDATES = listOf("/usr/sbin/ip", "/sbin/ip", "/bin/ip", "/usr/bin/ip")
 
 private fun routingNumber(value: Any?): Long? = when (value) {
     is Int -> value.toLong().takeIf { it in 0..0xffffffffL }
