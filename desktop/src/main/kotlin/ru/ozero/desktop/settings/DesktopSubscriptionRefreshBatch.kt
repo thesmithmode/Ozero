@@ -1,23 +1,59 @@
 package ru.ozero.desktop.settings
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-/** Refreshes every group in stable UI order while retaining each group's previous data on failure. */
+private const val MAX_PARALLEL_SUBSCRIPTION_HOSTS = 3
+
+/** Preserve catalogue order and cached data even if independently configured HTTPS hosts finish out of order. */
 internal suspend fun refreshDesktopSubscriptionBatch(
     groups: List<DesktopSubscriptionGroup>,
     attemptedAt: Long,
     refresh: suspend (DesktopSubscriptionGroup, Long) -> DesktopSubscriptionGroup,
-): List<DesktopSubscriptionGroup> = groups.sortedBy(DesktopSubscriptionGroup::userOrder).map { group ->
-    try {
-        refresh(group, attemptedAt)
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (failure: Exception) {
-        group.copy(
-            lastAttemptAt = attemptedAt,
-            lastRefreshErrorCode = (failure as? DesktopSubscriptionRefreshException)?.errorCode ?: "unknown",
-        )
+): List<DesktopSubscriptionGroup> = coroutineScope {
+    val ordered = groups.sortedBy(DesktopSubscriptionGroup::userOrder)
+    val lanes = ordered.withIndex().groupBy { (_, group) ->
+        group.url.toHttpUrlOrNull()?.takeIf { it.isHttps && !group.allowInsecureTls }?.host?.removeSuffix(".")
     }
+    if (null in lanes) {
+        // Preserve the serial path for legacy sources: only verified HTTPS batches get parallelism.
+        return@coroutineScope ordered.map {
+            currentCoroutineContext().ensureActive()
+            refreshOne(it, attemptedAt, refresh)
+        }
+    }
+    // Same provider shares one lane across paths, ports, and alternate spellings of its host.
+    val permits = Semaphore(MAX_PARALLEL_SUBSCRIPTION_HOSTS)
+    lanes.values.map { lane ->
+        async {
+            lane.map { (index, group) ->
+                currentCoroutineContext().ensureActive()
+                index to permits.withPermit { refreshOne(group, attemptedAt, refresh) }
+            }
+        }
+    }.awaitAll().flatten().sortedBy { it.first }.map { it.second }
+}
+
+private suspend fun refreshOne(
+    group: DesktopSubscriptionGroup,
+    attemptedAt: Long,
+    refresh: suspend (DesktopSubscriptionGroup, Long) -> DesktopSubscriptionGroup,
+): DesktopSubscriptionGroup = try {
+    refresh(group, attemptedAt)
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (failure: Exception) {
+    group.copy(
+        lastAttemptAt = attemptedAt,
+        lastRefreshErrorCode = (failure as? DesktopSubscriptionRefreshException)?.errorCode ?: "unknown",
+    )
 }
 
 internal fun sortDesktopSubscriptionProfiles(
