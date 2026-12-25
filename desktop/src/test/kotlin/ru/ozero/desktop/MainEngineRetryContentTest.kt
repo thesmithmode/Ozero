@@ -4,6 +4,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.onNodeWithText
+import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -18,10 +19,44 @@ import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopRouteConflictPrompt
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 import ru.ozero.desktop.vpn.core.DesktopVpnHandoverManager
+import ru.ozero.desktop.vpn.core.KaringHandover
 import ru.ozero.shared.routingui.RoutingGroupAction
 
 @OptIn(ExperimentalTestApi::class)
 internal class MainEngineRetryContentTest : MainAppContentFixture() {
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `queued manual retry never becomes automatic consent when policy becomes safe`() {
+        val preflights = AtomicInteger()
+        val prompt = DesktopRouteConflictPrompt(
+            "MASQUE", "tun0", null, DesktopVpnHandoverManager.NETWORK_MANAGER, testHandoverRoute,
+        )
+        content(configure = {
+            check(routingEditor.setFinal(RoutingGroupAction.engine("fptn")))
+            handoverPrompt = prompt
+            takeoverRouteSnapshot = { setOf(testHandoverRoute) }
+            karingHandover = KaringHandover(
+                linuxPreflight = {
+                    preflights.incrementAndGet()
+                    null
+                },
+                snapshot = { setOf(testHandoverRoute) },
+                send = { error("Manual retry must not disconnect a VPN") },
+                windows = { false },
+            )
+        }) { state ->
+            val queued = checkNotNull(
+                onNodeWithText("Повторить").fetchSemanticsNode().config[SemanticsActions.OnClick].action,
+            )
+            runOnIdle { assertTrue(state.routingEditor.setFinal(RoutingGroupAction.Auto)) }
+            settle()
+            onNodeWithText("Отключить и продолжить").assertIsEnabled()
+            runOnIdle { queued() }
+            awaitState { state.handoverRetryError != null }
+            assertEquals(0, preflights.get())
+        }
+    }
+
     @Test
     @EnabledOnOs(OS.LINUX)
     fun `policy changes switch a confirmed helper handover to manual retry`() {

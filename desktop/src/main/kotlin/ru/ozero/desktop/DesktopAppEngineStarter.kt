@@ -233,11 +233,7 @@ internal fun DesktopAppState.startIdleDesktopEngineAttempt(
     cancellation: DesktopEngineSwitch.Cancellation?,
     handoverRoute: DesktopVpnRouteOwner? = null,
 ): CompletableFuture<DesktopEngineStartOutcome> {
-    val handoverFailure = if (consentHandover &&
-        handoverRoute != null &&
-        handoverRoute.handoverManager != "karing" &&
-        !identityBoundPolicySupported(engineId)
-    ) {
+    val handoverFailure = if (consentHandover && requiresManualPolicyHandover(engineId, handoverRoute)) {
         "Правила маршрутизации изменились. Отключите конфликтующий VPN вручную и повторите подключение."
     } else {
         null

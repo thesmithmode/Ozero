@@ -39,3 +39,6 @@ internal fun DesktopAppState.identityBoundPolicySupported(engineId: String): Boo
     val policyEngineId = desktopPolicyEngineIdForAttempt(engineId) ?: engineId.lowercase()
     return desktopIdentityBoundPolicySupported(linux, requiredPolicyEngineIds(policyEngineId))
 }
+
+internal fun DesktopAppState.requiresManualPolicyHandover(engineId: String, route: DesktopVpnRouteOwner?): Boolean =
+    route != null && route.handoverManager != "karing" && !identityBoundPolicySupported(engineId)

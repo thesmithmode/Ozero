@@ -48,7 +48,9 @@ internal fun DesktopAppState.HandoverPromptDialog() {
                         if (!retryGate.begin(canRespond())) return@Button
                         handoverRetryInProgress = true
                         handoverRetryError = null
-                        val retry = if (canAutomaticallyHandover(prompt)) {
+                        // Consent requires both the action shown to the user and
+                        // the current policy to authorize automatic handover.
+                        val retry = if (automaticHandover && canAutomaticallyHandover(prompt)) {
                             retryDesktopHandover(prompt)
                         } else {
                             retryDesktopManualHandover(prompt)

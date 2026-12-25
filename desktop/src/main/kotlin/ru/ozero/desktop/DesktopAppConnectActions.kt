@@ -153,11 +153,7 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
     if (desktopBackupRestoring) {
         return@attempt CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
     }
-    if (consentHandover &&
-        confirmedOriginalRoute != null &&
-        confirmedOriginalRoute.handoverManager != "karing" &&
-        !identityBoundPolicySupported(engineId)
-    ) {
+    if (consentHandover && requiresManualPolicyHandover(engineId, confirmedOriginalRoute)) {
         return@attempt failedBeforeStart(
             "Правила маршрутизации изменились. Отключите конфликтующий VPN вручную и повторите подключение.",
         )
