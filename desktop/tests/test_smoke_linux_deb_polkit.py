@@ -1,10 +1,12 @@
 """Pure safety checks for the authentic installed Polkit fixture.
 Real PAM, TUN and packet routing are exercised separately in the installed CI lane.
 """
+from contextlib import nullcontext
+import io
 import os
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import smoke_linux_deb_polkit as lab
 
@@ -57,6 +59,93 @@ class PolkitFixtureTest(unittest.TestCase):
             result.stdout = "123\n456\n"
             with self.assertRaises(RuntimeError):
                 lab.output_windows(42)
+
+    def test_displayfd_requires_complete_bounded_server_reply(self):
+        server = SimpleNamespace(stdout=SimpleNamespace(fileno=lambda: 10))
+        with patch.object(lab.select, "select", return_value=([server.stdout], [], [])):
+            for chunks, expected in (([b"0\n"], ":0"), ([b"11", b"2", b"\n"], ":112")):
+                with patch.object(lab.os, "read", side_effect=chunks):
+                    self.assertEqual(lab.display_number(server), expected)
+            for chunks in ([b""], [b"11", b""], [b"65535\n"], [b":11\n"], [b"host\n"], [b"123456"]):
+                with patch.object(lab.os, "read", side_effect=chunks), self.assertRaises(RuntimeError):
+                    lab.display_number(server)
+        with patch.object(lab.select, "select", return_value=([], [], [])), \
+             self.assertRaisesRegex(RuntimeError, "timed out"):
+            lab.display_number(server)
+
+    def test_xvfb_is_isolated_and_reaped_even_after_failed_probe(self):
+        with patch.object(lab.subprocess, "Popen") as launch, \
+             patch.object(lab, "write_authority") as authority, \
+             patch.object(lab, "display_number", return_value=":112"), \
+             patch.object(lab, "display_accessible", side_effect=[False, True]) as access, \
+             patch.object(lab, "stage"):
+            server = launch.return_value.__enter__.return_value
+            server.poll.return_value = None
+            with self.assertRaisesRegex(RuntimeError, "probe failed"), lab.private_display() as env:
+                args = launch.call_args.args[0]
+                self.assertIn("-noreset", args)
+                self.assertEqual(args[args.index("-nolisten") + 1], "tcp")
+                self.assertNotIn("-ac", args)
+                self.assertEqual(args[args.index("-auth") + 1], str(authority.call_args_list[0].args[0]))
+                self.assertEqual(env["DISPLAY"], ":112")
+                self.assertEqual(env["XAUTHORITY"], str(authority.call_args_list[1].args[0]))
+                self.assertEqual(access.call_args_list[0].args[0]["XAUTHORITY"], os.devnull)
+                self.assertEqual(access.call_args_list[1].args[0], env)
+                server.terminate.assert_not_called()
+                raise RuntimeError("probe failed")
+            server.terminate.assert_called_once()
+            server.wait.assert_called_once_with(timeout=5)
+
+    def test_inaccessible_or_unprotected_display_never_reaches_agent(self):
+        for checks in ([True], [False, False]):
+            with patch.object(lab.subprocess, "Popen") as launch, \
+                 patch.object(lab, "write_authority"), patch.object(lab, "stage"), \
+                 patch.object(lab, "display_number", return_value=":112"), \
+                 patch.object(lab, "display_accessible", side_effect=checks):
+                server = launch.return_value.__enter__.return_value
+                server.poll.return_value = None
+                with self.assertRaisesRegex(RuntimeError, "Private X server"), lab.private_display():
+                    self.fail("unverified display used")
+                server.wait.assert_called_once_with(timeout=5)
+
+    def test_exit_80_is_never_service_denial_and_never_retries_authentication(self):
+        for service in (True, False):
+            with patch.object(lab.subprocess, "Popen") as launch, \
+                 patch.object(lab, "require_active_session"), patch.object(lab, "wait_prompt", return_value=None), \
+                 patch.object(lab, "display_accessible", return_value=False), patch.object(lab, "stage") as stage:
+                process = launch.return_value.__enter__.return_value
+                process.returncode = 80
+                with self.assertRaisesRegex(RuntimeError, "GTK initialization"):
+                    lab.check_prompt(None, service=service)
+                launch.assert_called_once()
+                self.assertEqual(stage.call_args_list, [call("OZERO_POLKIT_AGENT_EXIT_BEFORE_PROMPT=80"),
+                                                        call("OZERO_POLKIT_DISPLAY_UNREACHABLE")])
+
+    def test_only_active_probe_gets_credential_via_stdin(self):
+        payload = b"x" * 32 + b"\n"
+        for service in (True, False):
+            stream = io.BytesIO(b"go\n" + payload)
+            with patch.dict(os.environ, {}, clear=True), patch.object(lab, "require_private_network"), \
+                 patch.object(lab, "require_active_session"), patch.object(lab, "session_for_pid", return_value=None), \
+                 patch.object(lab.sys, "stdin", SimpleNamespace(buffer=stream)), patch.object(lab, "run_menu"), \
+                 patch.object(lab, "stage"), patch.object(lab, "private_display", return_value=nullcontext({})), \
+                 patch.object(lab.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as probe:
+                lab.worker(service, "namespace", "launcher", "menu")
+                self.assertEqual(probe.call_args.kwargs["input"], b"" if service else payload)
+                self.assertNotIn("x" * 32, str(probe.call_args.args))
+                self.assertNotIn("x" * 32, str(probe.call_args.kwargs["env"]))
+                if service:
+                    self.assertEqual(stream.tell(), 0)
+        for invalid in (b"", b"x" * 32, b"x" * 33 + b"\n", b"x" * 31 + b" \n"):
+            with self.assertRaisesRegex(RuntimeError, "^Invalid synthetic credential pipe$"):
+                lab.read_fixture_password(io.BytesIO(invalid))
+
+    def test_retained_process_diagnostics_never_emit_names_or_pids(self):
+        with patch.object(lab.Path, "read_bytes", side_effect=[b"Xvfb\n", b"private-data\n", FileNotFoundError]), \
+             patch.object(lab, "stage") as stage:
+            lab.report_retained_processes("123\n456\n789\n")
+        self.assertEqual(stage.call_args_list, [call("OZERO_POLKIT_RETAINED_XVFB"),
+                                                call("OZERO_POLKIT_RETAINED_OTHER")])
 
     def test_session_env_alone_never_proves_actual_local_seat(self):
         actual = {"Active": "yes", "Remote": "no", "User": str(os.getuid()), "Seat": "seat0", "VTNr": "0"}

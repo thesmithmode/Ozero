@@ -274,6 +274,79 @@ def retire_process(process):
         process.wait(timeout=5)
 
 
+def display_number(server):
+    # Xserver(1) -displayfd writes the number and newline separately.
+    number = b""
+    deadline = time.monotonic() + 8
+    while len(number) < 6:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([server.stdout], [], [], remaining)[0]:
+            raise RuntimeError("Private X server readiness timed out")
+        chunk = os.read(server.stdout.fileno(), 6 - len(number))
+        if not chunk:
+            break
+        number += chunk
+        if number.endswith(b"\n"):
+            # Xorg os/connection.c tries numbers below 65536 - X_TCP_PORT.
+            if re.fullmatch(rb"(?:0|[1-9][0-9]{0,4})\n", number) and int(number) < 65536 - 6000:
+                return ":" + number[:-1].decode("ascii")
+            break
+    raise RuntimeError("Private X server did not announce a display")
+
+
+def write_authority(path, display, cookie):
+    path.touch(mode=0o600, exist_ok=False)
+    run(["xauth", "-q", "-f", str(path), "source", "-"], timeout=3,
+        input=f"add {display} MIT-MAGIC-COOKIE-1 {cookie}\n".encode("ascii"),
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if not path.stat().st_size:
+        raise RuntimeError("Private X server authority was empty")
+
+
+def display_accessible(environment):
+    result = subprocess.run(["xdotool", "getdisplaygeometry"], env=environment,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, timeout=3)
+    if result.returncode not in (0, 1):
+        raise RuntimeError("Private X server client failed")
+    return result.returncode == 0
+
+
+@contextlib.contextmanager
+def private_display():
+    # Like linux-deb-mint-session.sh, keep Xvfb alive across short xdotool
+    # clients. Otherwise the last disconnect can reset X during gtk_init_check.
+    # Own and reap the exact server even on a failed probe or a timeout.
+    with tempfile.TemporaryDirectory(prefix="ozero-auth-x11-") as directory:
+        server_auth = Path(directory) / "server"
+        client_auth = Path(directory) / "client"
+        cookie = secrets.token_hex(16)
+        # Xorg os/auth.c loads server records by protocol and cookie. Only
+        # clients need the display number, which Xvfb chooses on startup.
+        write_authority(server_auth, ":0", cookie)
+        with subprocess.Popen(
+            ["Xvfb", "-displayfd", "1", "-screen", "0", "1280x1024x24",
+             "-nolisten", "tcp", "-noreset", "-auth", str(server_auth)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        ) as server:
+            try:
+                display = display_number(server)
+                write_authority(client_auth, display, cookie)
+                environment = dict(os.environ, DISPLAY=display, XAUTHORITY=str(client_auth))
+                environment.pop("WAYLAND_DISPLAY", None)
+                if display_accessible(dict(environment, XAUTHORITY=os.devnull)):
+                    raise RuntimeError("Private X server accepted a client without authority")
+                if not display_accessible(environment) or server.poll() is not None:
+                    raise RuntimeError("Private X server connection failed")
+                stage("OZERO_POLKIT_PRIVATE_DISPLAY_READY")
+                yield environment
+                if server.poll() is not None:
+                    raise RuntimeError("Private X server exited during probe")
+            finally:
+                retire_process(server)
+                stage("OZERO_POLKIT_PRIVATE_DISPLAY_EXIT=" + str(server.returncode))
+
+
 def output_windows(pid=None):
     command = ["xdotool", "search", "--onlyvisible"]
     if pid is not None:
@@ -332,15 +405,22 @@ def focus_window(window):
         raise RuntimeError("The exact authentication window did not receive focus")
 
 
-def respond_to_prompt(window, password_file):
+def read_fixture_password(stream):
+    password = stream.readline(34)
+    if not re.fullmatch(rb"[a-zA-Z0-9_-]{32}\n", password):
+        raise RuntimeError("Invalid synthetic credential pipe")
+    return password[:-1]
+
+
+def respond_to_prompt(window, password):
     focus_window(window)
     # Exact synthetic fixture password, never argv, environment, screenshot or logs.
-    run(["xdotool", "type", "--clearmodifiers", "--file", "-"],
-        input=Path(password_file).read_bytes())
+    run(["xdotool", "type", "--clearmodifiers", "--file", "-"], input=password,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     run(["xdotool", "key", "Return"])
 
 
-def check_prompt(password_file, service, cancel=False):
+def check_prompt(password, service, cancel=False):
     with subprocess.Popen([AGENT], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, start_new_session=True) as process:
         try:
@@ -354,6 +434,15 @@ def check_prompt(password_file, service, cancel=False):
                 if service and process.returncode == 127 and not process.stdout.read():
                     stage("OZERO_POLKIT_SERVICE_CONTEXT_DENIED_BY_POLICY")
                     return
+                if process.returncode == 80:
+                    if os.getuid() > 0x7fffffff:
+                        raise RuntimeError("Fixture UID exceeds the Polkit range")
+                    try:
+                        stage("OZERO_POLKIT_DISPLAY_STILL_ACCESSIBLE" if display_accessible(os.environ)
+                              else "OZERO_POLKIT_DISPLAY_UNREACHABLE")
+                    except subprocess.TimeoutExpired:
+                        stage("OZERO_POLKIT_DISPLAY_UNRESPONSIVE")
+                    raise RuntimeError("Agent GTK initialization failed")
                 raise RuntimeError("Authentication exited before a prompt")
             stage("OZERO_POLKIT_REAL_PROMPT_VISIBLE")
             if service or cancel:
@@ -366,7 +455,7 @@ def check_prompt(password_file, service, cancel=False):
                 stage("OZERO_POLKIT_SERVICE_CONTEXT_CANCELLED_NO_AUTHORIZATION"
                       if service else AUTH_CANCELLED)
             else:
-                respond_to_prompt(window, password_file)
+                respond_to_prompt(window, password)
                 stage("OZERO_POLKIT_PASSWORD_SUBMITTED")
                 read_protocol(process)
                 stage("OZERO_POLKIT_AUTHENTICATED_BROKER_READY")
@@ -426,7 +515,7 @@ def require_lifecycle_evidence(result, submitted, markers):
         raise RuntimeError("The installed VPN did not establish and clean up through actual Polkit")
 
 
-def run_lifecycle(launcher, password_file, namespace):
+def run_lifecycle(launcher, password, namespace):
     require_private_network(namespace)
     require_active_session()
     report_actual_caller_tun()
@@ -462,7 +551,7 @@ def run_lifecycle(launcher, password_file, namespace):
                         if pid in submitted and submitted[pid] != window:
                             raise RuntimeError("The real app authentication attempt was rejected")
                         if pid not in submitted:
-                            respond_to_prompt(window, password_file)
+                            respond_to_prompt(window, password)
                             submitted[pid] = window
                             stage("OZERO_POLKIT_LIFECYCLE_PROMPT_SUBMITTED")
                     time.sleep(.1)
@@ -486,7 +575,8 @@ def run_menu(launcher, menu_script):
     with tempfile.TemporaryDirectory(prefix="ozero-auth-menu-") as directory:
         environment["TMPDIR"] = directory
         result = subprocess.run(["bash", menu_script, launcher], check=False, timeout=75,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=environment, text=True)
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                env=environment, text=True)
         markers = fixed_markers(result.stdout)
         for marker in markers:
             stage(marker)
@@ -508,32 +598,36 @@ def run_menu(launcher, menu_script):
     stage(MENU_READY)
 
 
-def probe(path, service, namespace, launcher):
+def probe(service, namespace, launcher):
     require_private_network(namespace)
     if service:
-        check_prompt(path, service=True)
+        check_prompt(None, service=True)
     else:
+        password = read_fixture_password(sys.stdin.buffer)
         require_active_session()
-        check_prompt(path, service=False, cancel=True)
-        check_prompt(path, service=False)
-        run_lifecycle(launcher, path, namespace)
+        check_prompt(None, service=False, cancel=True)
+        check_prompt(password, service=False)
+        run_lifecycle(launcher, password, namespace)
 
 
-def worker(path, service, namespace, launcher, menu_script):
+def worker(service, namespace, launcher, menu_script):
     require_private_network(namespace)
+    probe_input = b""
     if service:
         if os.environ.get("XDG_SESSION_ID") or session_for_pid(os.getpid()) is not None:
             raise RuntimeError("The service launch unexpectedly inherited a login session")
     else:
         require_active_session()
         stage(READY)
-        if sys.stdin.readline() != "go\n":
+        if sys.stdin.buffer.readline(4) != b"go\n":
             raise RuntimeError("Synthetic login was not released")
+        probe_input = read_fixture_password(sys.stdin.buffer) + b"\n"
         run_menu(launcher, menu_script)
     # Separate private Xvfb: exact active seat for real PAM and the installed app.
-    result = subprocess.run(["xvfb-run", "-a", sys.executable, "-I", "-B", __file__,
-                             "--probe", path, "service" if service else "session", namespace, launcher],
-                            check=False, timeout=65 if service else 330)
+    with private_display() as environment:
+        result = subprocess.run([sys.executable, "-I", "-B", __file__, "--probe",
+                                 "service" if service else "session", namespace, launcher],
+                                input=probe_input, env=environment, check=False, timeout=65 if service else 330)
     stage("OZERO_POLKIT_PROBE_EXIT=" + str(result.returncode))
     if result.returncode != 0:
         raise RuntimeError("Authentic packaged authentication probe failed")
@@ -633,6 +727,22 @@ def cleanup_account(user, service_unit, login_unit, home, expected_gid):
     stage("OZERO_POLKIT_FIXTURE_ACCOUNT_RETIRED")
 
 
+def report_retained_processes(pids):
+    # No command lines, arbitrary process names, user names or PIDs in CI.
+    categories = {
+        "Xvfb": "XVFB", "xdotool": "XDOTOOL", "Ozero": "LAUNCHER",
+        Path(AGENT).name[:15]: "AGENT", "pkexec": "PKEXEC", "dbus-daemon": "DBUS",
+    }
+    for pid in pids.split():
+        if not pid.isdecimal():
+            continue
+        try:
+            name = Path(f"/proc/{pid}/comm").read_bytes().rstrip(b"\n").decode("ascii", "replace")
+        except OSError:
+            continue
+        stage("OZERO_POLKIT_RETAINED_" + categories.get(name, "OTHER"))
+
+
 def installed_fixture(launcher, menu_script):
     if os.geteuid() != 0 or os.environ.get("GITHUB_ACTIONS") != "true" or Path("/proc/1/comm").read_text().strip() != "systemd":
         raise RuntimeError("This fixture may only run on a disposable GitHub systemd runner")
@@ -694,14 +804,9 @@ def installed_fixture(launcher, menu_script):
             os.chown(home, account.pw_uid, account.pw_gid)
             print("OZERO_POLKIT_FIXTURE_ACCOUNT_READY", flush=True)
             password = secrets.token_urlsafe(24)
-            run(["chpasswd"], input=f"{user}:{password}\n", text=True, timeout=45)
+            run(["chpasswd"], input=f"{user}:{password}\n", text=True, timeout=45,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             print("OZERO_POLKIT_FIXTURE_PASSWORD_SET", flush=True)
-            password_file = root / "password"
-            fd = os.open(password_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "w") as output:
-                output.write(password)
-                os.fchown(output.fileno(), account.pw_uid, account.pw_gid)
-            del password
             command = ["systemd-run", "--quiet", "--collect", "--wait", "--pipe", "--uid", user,
                        "--property=NetworkNamespacePath=" + namespace_path,
                        bind_private_net_sysfs(target_sysfs)]
@@ -710,7 +815,7 @@ def installed_fixture(launcher, menu_script):
                 [*command, "--unit", login_unit, "--property=PAMName=login",
                  "--setenv=XDG_SESSION_TYPE=x11", "--setenv=XDG_SESSION_CLASS=user",
                  "--setenv=XDG_SEAT=seat0", f"--setenv=XDG_VTNR={vt}",
-                 sys.executable, "-I", "-B", str(script), "--worker", str(password_file), "session",
+                 sys.executable, "-I", "-B", str(script), "--worker", "session",
                  namespace, launcher, str(menu)],
                 stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT,
             ) as login:
@@ -725,18 +830,21 @@ def installed_fixture(launcher, menu_script):
                     # cgroup and no XDG_SESSION_ID, matching the reported context.
                     service = subprocess.run(
                         [*command, "--unit", service_unit,
-                         sys.executable, "-I", "-B", str(script), "--worker", str(password_file), "service",
+                         sys.executable, "-I", "-B", str(script), "--worker", "service",
                          namespace, launcher, str(menu)],
-                        check=False, timeout=70, capture_output=True, text=True,
+                        stdin=subprocess.DEVNULL, check=False, timeout=100, capture_output=True, text=True,
                     )
                     for marker in fixed_markers(service.stdout):
                         stage(marker)
                     observed = SERVICE_MARKERS.intersection(service.stdout.splitlines())
                     if service.returncode != 0 or len(observed) != 1:
                         raise RuntimeError("Service context authorization outcome was not observed")
-                    login.stdin.write(b"go\n")
-                    login.stdin.flush()
-                    result = login.wait(timeout=420)
+                    # Only the active login receives the synthetic credential,
+                    # through systemd-run --pipe. Never create a password file.
+                    login.stdin.write(b"go\n" + password.encode("ascii") + b"\n")
+                    login.stdin.close()
+                    del password
+                    result = login.wait(timeout=450)
                     if result != 0 or not {MENU_READY, AUTH_CANCELLED, AUTH_READY, LIFECYCLE_READY} <= set(log_markers(login_log)):
                         raise RuntimeError("Missing actual seat/menu/authentication/VPN acceptance evidence")
                 finally:
@@ -761,6 +869,7 @@ def installed_fixture(launcher, menu_script):
                         try:
                             result = run(["ip", "netns", "pids", namespace], capture_output=True, text=True)
                             if result.stdout.strip():
+                                report_retained_processes(result.stdout)
                                 raise RuntimeError("Owned fixture namespace retained processes after account retirement")
                         finally:
                             run(["ip", "netns", "del", namespace])
@@ -772,10 +881,10 @@ def installed_fixture(launcher, menu_script):
 def main(args):
     if len(args) == 2 and args[0] == "--verify-session-pid":
         require_active_session(int(args[1]))
-    elif len(args) == 6 and args[0] == "--worker":
-        worker(args[1], args[2] == "service", args[3], args[4], args[5])
-    elif len(args) == 5 and args[0] == "--probe":
-        probe(args[1], args[2] == "service", args[3], args[4])
+    elif len(args) == 5 and args[0] == "--worker" and args[1] in {"service", "session"}:
+        worker(args[1] == "service", args[2], args[3], args[4])
+    elif len(args) == 4 and args[0] == "--probe" and args[1] in {"service", "session"}:
+        probe(args[1] == "service", args[2], args[3])
     elif len(args) == 2:
         installed_fixture(*args)
     else:
@@ -802,6 +911,17 @@ if __name__ == "__main__":
                 "Refusing to take over an existing active seat login": "SEAT_OCCUPIED",
                 "Runner does not have an actual usable seat0": "SEAT_UNAVAILABLE",
                 "The synthetic actual login did not become active": "SESSION_START_FAILED",
+                "Private X server readiness timed out": "DISPLAY_READY_TIMEOUT",
+                "Private X server did not announce a display": "DISPLAY_NOT_ANNOUNCED",
+                "Private X server authority was empty": "DISPLAY_AUTHORITY_EMPTY",
+                "Private X server client failed": "DISPLAY_CLIENT_FAILED",
+                "Private X server accepted a client without authority": "DISPLAY_UNPROTECTED",
+                "Private X server connection failed": "DISPLAY_CONNECT_FAILED",
+                "Private X server exited during probe": "DISPLAY_EXITED",
+                "Invalid synthetic credential pipe": "FIXTURE_INPUT_FAILED",
+                "Fixture UID exceeds the Polkit range": "UID_OUT_OF_RANGE",
+                "Agent GTK initialization failed": "GTK_INIT_FAILED",
+                "Authentic packaged authentication probe failed": "PROBE_FAILED",
                 "Authentication exited before a prompt": "PROMPT_NOT_OPENED",
                 "The actual authentication prompt did not become visible": "PROMPT_TIMEOUT",
                 "The exact authentication window did not receive focus": "PROMPT_FOCUS_FAILED",
