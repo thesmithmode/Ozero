@@ -102,7 +102,8 @@ fun RoutingRegionSelector(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(localizedText("routing_region_title"), style = MaterialTheme.typography.titleMedium)
                     Text(
-                        selectedName?.let { "$it (${selectedCode?.uppercase()})" } ?: localizedText("routing_region_none"),
+                        selectedName?.let { "$it (${selectedCode?.uppercase()})" }
+                            ?: localizedText("routing_region_none"),
                         style = MaterialTheme.typography.bodySmall,
                     )
                     if (selectedCode != null) {

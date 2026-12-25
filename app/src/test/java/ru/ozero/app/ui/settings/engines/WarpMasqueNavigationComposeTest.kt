@@ -78,7 +78,8 @@ class WarpMasqueNavigationComposeTest {
         val warp = mockk<WarpEngineSettingsViewModel>(relaxed = true)
         val masque = mockk<MasqueSettingsViewModel>(relaxed = true)
         val settings = mockk<SettingsViewModel>(relaxed = true)
-        val saved = MutableStateFlow<SettingsUiState>(SettingsUiState.Content(SettingsModel(manualEngine = EngineId.WARP)))
+        val initial = SettingsUiState.Content(SettingsModel(manualEngine = EngineId.WARP))
+        val saved = MutableStateFlow<SettingsUiState>(initial)
         val warpState = MutableStateFlow(WarpSettingsUiState())
         val masqueState = MutableStateFlow(MasqueSettingsUiState(loaded = true, registered = true))
         every { warp.uiState } returns warpState
