@@ -866,7 +866,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("failureInjectedAfterLease = true", smoke)
         self.assertIn("check(routesBefore.isEmpty())", smoke)
         self.assertIn("routesDuringLease != routesBefore", smoke)
-        self.assertIn('it.startsWith("$TUNNEL_ROUTE|")', smoke)
+        self.assertIn('it.startsWith("${WindowsWarpRollbackSmokePlan.TUNNEL_ROUTE}|")', smoke)
         self.assertIn("snapshot(prefixes) == routesBefore", smoke)
         self.assertIn("connection.stopAndClose()", smoke)
         self.assertIn("check(serviceExists(tunnelName))", smoke)
@@ -876,11 +876,48 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
         self.assertIn("$warpRuntime = Join-Path $env:ProgramData 'Ozero/WarpRuntime'", workflow)
         self.assertIn("Installed WARP smoke left service-owned runtime files behind", workflow)
-        self.assertIn('private const val TUNNEL_ROUTE = "192.0.2.77/32"', smoke)
-        self.assertIn('private const val PEER_ROUTE = "198.51.100.1/32"', smoke)
-        self.assertNotIn("AllowedIPs = 0.0.0.0/0", smoke)
-        self.assertNotIn("AllowedIPs = ::/0", smoke)
-        self.assertNotIn("https://", smoke[smoke.index("private val ROLLBACK_PROFILE"):])
+        plan = (ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/WindowsWarpRollbackSmokePlan.kt").read_text(
+            encoding="utf-8",
+        )
+        self.assertIn('const val TUNNEL_ROUTE = "192.0.2.77/32"', plan)
+        self.assertIn('const val PEER_ROUTE = "198.51.100.1/32"', plan)
+        self.assertIn("AllowedIPs = $TUNNEL_ROUTE", plan)
+        self.assertIn("Address = 192.0.2.9/32", plan)
+        self.assertIn("DNS = 192.0.2.53", plan)
+        self.assertIn("Endpoint = 198.51.100.1:2408", plan)
+        self.assertIn('addresses = listOf("192.0.2.9/32")', plan)
+        self.assertIn("fwmark = null", plan)
+        self.assertIn("tunnelRoutes = listOf(TUNNEL_ROUTE)", plan)
+        self.assertIn("bypassRoutes = listOf(PEER_ROUTE)", plan)
+        self.assertIn("if (bypassLan || egressOnly || config != expectedConfig) return null", plan)
+        self.assertIn("WindowsWarpRollbackSmokePlan.build(", smoke)
+        self.assertIn("requireIsolatedRollbackPlan(routePlan)", smoke)
+        self.assertIn("WindowsNetworkBrokerClient.shared.startWarpSession(", smoke)
+        self.assertIn("DesktopWarpConnection.StartupOutcome.Started(session, session.interfaceName)", smoke)
+        for source in (plan, smoke):
+            self.assertNotIn("AllowedIPs = 0.0.0.0/0", source)
+            self.assertNotIn("AllowedIPs = ::/0", source)
+        self.assertNotIn("https://", plan)
+
+    def test_isolated_warp_smoke_plan_is_compiled_only_into_acceptance_builds(self):
+        build = (ROOT / "desktop/build.gradle.kts").read_text(encoding="utf-8")
+        release = (ROOT / "desktop/src/production/kotlin/ru/ozero/desktop/ReleasePackageChecks.kt").read_text(
+            encoding="utf-8",
+        )
+        acceptance = (ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/InstalledPackageChecks.kt").read_text(
+            encoding="utf-8",
+        )
+        backend = (SERVICE_SOURCE / "WindowsWarpTunnelServiceBackend.kt").read_text(encoding="utf-8")
+        self.assertIn('if (desktopPackageSmokes) "src/smoke/kotlin" else "src/production/kotlin"', build)
+        self.assertIn('kotlin.srcDir(packageChecksSource)', build)
+        self.assertIn('.orElse(false)', build[build.index('val desktopPackageSmokes'):build.index('val packageChecksSource')])
+        self.assertRegex(release, r'internal fun installedWindowsWarpSmokePlan\([\s\S]*?RoutePlan\? = null')
+        self.assertIn("WindowsWarpRollbackSmokePlan.build(config, tunnelName, bypassLan, egressOnly)", acceptance)
+        self.assertNotIn("WindowsWarpRollbackSmokePlan", release)
+        self.assertNotIn("System.getenv", release)
+        self.assertIn("smokePlan(config, tunnelName, bypassLan, egressOnly)?.let { return it }", backend)
+        self.assertIn("DesktopWarpRoutePlanFactory.create(", backend)
+        self.assertIn("linux = false", backend)
 
     def test_installed_warp_rollback_reports_only_fixed_phases(self):
         smoke = (ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
@@ -917,7 +954,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
             smoke.index("internal fun routeSnapshot"):smoke.index("internal fun warpTunnelServiceExists")
         ]
         service_query = smoke[
-            smoke.index("internal fun warpTunnelServiceExists"):smoke.index("private const val TUNNEL_ROUTE")
+            smoke.index("internal fun warpTunnelServiceExists"):smoke.index("private fun requestObserverSnapshot(")
         ]
 
         self.assertIn('requestObserverSnapshot("ROUTES", prefixes.sorted(), reportStage)', route_query)

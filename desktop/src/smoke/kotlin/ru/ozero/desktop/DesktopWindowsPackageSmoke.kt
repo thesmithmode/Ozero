@@ -204,9 +204,11 @@ internal object DesktopWindowsPackageSmoke {
             is DesktopWarpProfileResult.Parsed -> parsed.profile
             else -> error("The synthetic Windows WARP rollback profile could not be parsed")
         }
-        val routePlan = checkNotNull(WindowsWarpRollbackSmokePlan.build(
-            profile.config, "ozero123456789", bypassLan = false, egressOnly = false,
-        ))
+        val routePlan = checkNotNull(
+            WindowsWarpRollbackSmokePlan.build(
+                profile.config, "ozero123456789", bypassLan = false, egressOnly = false,
+            ),
+        )
         requireIsolatedRollbackPlan(routePlan)
         val prefixes = buildSet {
             addAll(routePlan.addresses)
@@ -225,9 +227,11 @@ internal object DesktopWindowsPackageSmoke {
         val connection = DesktopWarpConnection(
             startupOutcomeProvider = startup ?: { requestedProfile, bypassLan ->
                 try {
-                    checkNotNull(WindowsWarpRollbackSmokePlan.build(
-                        requestedProfile.config, "ozero123456789", bypassLan, egressOnly = false,
-                    )) { "The installed WARP rollback profile changed" }
+                    checkNotNull(
+                        WindowsWarpRollbackSmokePlan.build(
+                            requestedProfile.config, "ozero123456789", bypassLan, egressOnly = false,
+                        ),
+                    ) { "The installed WARP rollback profile changed" }
                     val session = WindowsNetworkBrokerClient.shared.startWarpSession(
                         WarpIniBuilder.build(requestedProfile.config), bypassLan = false, egressOnly = false,
                     ) { stage -> reportStage("package:warp-client-$stage") }
@@ -490,5 +494,4 @@ internal object DesktopWindowsPackageSmoke {
     private val OBSERVER_FIELD = Regex("[A-Za-z0-9_-]+")
     private const val ROUTE_FIELD_COUNT = 6
     private const val MAX_OBSERVER_VALUES = 64
-
 }
