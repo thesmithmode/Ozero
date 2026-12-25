@@ -182,6 +182,30 @@ class BackupViewModelTest {
     }
 
     @Test
+    fun `incompatible routing blocks selected restore but other categories remain recoverable`() = runTest(dispatcher) {
+        val original = sampleBackupData()
+        val data = original.copy(settings = original.settings.copy(routingConfigJson = "{invalid"))
+        every { AppBackupSerializer.deserializeAuto(any()) } returns data
+        val vm = BackupViewModel(manager, dispatcher)
+        val context = contextWithInput(byteArrayOf(1))
+        val uri = backupUri()
+        vm.beginImport(context, uri)
+        advanceUntilIdle()
+        vm.confirmImport(setOf(BackupCategory.SPLIT_TUNNEL))
+        advanceUntilIdle()
+        assertIs<BackupUiState.Error>(vm.uiState.value)
+        coVerify(exactly = 0) { manager.import(any(), any()) }
+        vm.dismissResult()
+        vm.beginImport(contextWithInput(byteArrayOf(1)), uri)
+        advanceUntilIdle()
+        val selected = setOf(BackupCategory.GENERAL_SETTINGS)
+        vm.confirmImport(selected)
+        advanceUntilIdle()
+        assertIs<BackupUiState.ImportSuccess>(vm.uiState.value)
+        coVerify(exactly = 1) { manager.import(data, selected) }
+    }
+
+    @Test
     fun `stale dialog and document callbacks cannot hide or replace a confirmed restore`() = runTest(dispatcher) {
         val context = contextWithInput(byteArrayOf(9, 8, 7))
         val uri = backupUri()

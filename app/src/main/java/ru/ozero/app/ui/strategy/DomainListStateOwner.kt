@@ -2,9 +2,13 @@ package ru.ozero.app.ui.strategy
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -25,6 +29,14 @@ internal class DomainListStateOwner(private val manager: DomainListManager) {
     private val _failure = MutableStateFlow<DomainListFailureReceipt?>(null)
     val failure = _failure.asStateFlow()
     private var failureId = 0L
+
+    fun edit(
+        scope: CoroutineScope,
+        ioDispatcher: CoroutineDispatcher,
+        transform: (List<DomainList>) -> List<DomainList>,
+    ): Job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        edit(ioDispatcher, transform)
+    }
 
     suspend fun load(ioDispatcher: CoroutineDispatcher) = operations.withLock {
         try {

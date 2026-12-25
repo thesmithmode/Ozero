@@ -51,6 +51,29 @@ internal class DomainListStateOwnerTest {
     private val store: FileDomainListStore get() = FileDomainListStore(directory.toFile())
 
     @Test
+    fun `scope edit is admitted immediately and publishes only after IO receipt returns`() = runTest {
+        val actualStore = store
+        actualStore.save(listOf(row))
+        val manager = DomainListManager(actualStore, emptyList())
+        val owner = DomainListStateOwner(manager)
+        owner.load(StandardTestDispatcher(testScheduler))
+        val io = DomainListStepDispatcher()
+
+        val edit = owner.edit(this, io) { manager.toggle(it, row.id) }
+
+        assertTrue(edit.isActive)
+        assertEquals(1, io.pending)
+        assertEquals(listOf(row), owner.lists.value)
+        io.runNext()
+        assertEquals(listOf(row.copy(isActive = false)), actualStore.loadForBackup())
+        assertEquals(listOf(row), owner.lists.value)
+        runCurrent()
+        edit.join()
+        assertEquals(listOf(row.copy(isActive = false)), owner.lists.value)
+        assertNull(owner.failure.value)
+    }
+
+    @Test
     fun `late initial read and successive mutations retain ownership until Main receipt`() = runTest {
         val store = store
         store.save(listOf(row))

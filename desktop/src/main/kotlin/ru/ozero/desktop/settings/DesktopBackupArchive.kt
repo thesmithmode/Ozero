@@ -148,7 +148,7 @@ internal object DesktopBackupArchive {
         val version = buffer.get().toInt() and 0xff
         val salt = ByteArray(SALT_BYTES).also(buffer::get)
         val nonce = ByteArray(NONCE_BYTES).also(buffer::get)
-        if (!magic.contentEquals(MAGIC) || version !in SUPPORTED_FORMAT_VERSIONS) {
+        if (!magic.contentEquals(MAGIC) || version !in FORMAT_SCHEMAS) {
             throw IOException("Backup archive format is not supported")
         }
         val header = archive.copyOfRange(0, HEADER_BYTES)
@@ -316,32 +316,8 @@ internal object DesktopBackupArchive {
         }
         val version = (root.opt("version") as? Number)?.toString()?.toIntOrNull() ?: -1
         val rootFields = root.keys().asSequence().toSet()
-        val expectedRootFields = when (version) {
-            LEGACY_FORMAT_VERSION -> LEGACY_ROOT_FIELDS
-            MASQUE_FORMAT_VERSION -> MASQUE_ROOT_FIELDS
-            EXTENDED_FORMAT_VERSION -> when (rootFields) {
-                FPTN_ROOT_FIELDS -> FPTN_ROOT_FIELDS
-                MASTER_DNS_ROOT_FIELDS -> MASTER_DNS_ROOT_FIELDS
-                else -> emptySet()
-            }
-            PREVIOUS_FORMAT_VERSION -> ROOT_FIELDS
-            SUBSCRIPTION_FORMAT_VERSION -> SUBSCRIPTION_ROOT_FIELDS
-            BYEDPI_FORMAT_VERSION -> BYEDPI_ROOT_FIELDS
-            FORMAT_VERSION -> BYEDPI_ROOT_FIELDS - "appMode"
-            PARTIAL_VERSION -> BYEDPI_ROOT_FIELDS - "appMode" + "categories"
-            LOCAL_PROFILE_VERSION -> BYEDPI_ROOT_FIELDS - "appMode" + "localSingboxProfile"
-            LOCAL_PROFILE_PARTIAL_VERSION -> BYEDPI_ROOT_FIELDS - "appMode" + setOf("categories", "localSingboxProfile")
-            ROUTING_VERSION ->
-                BYEDPI_ROOT_FIELDS - "appMode" +
-                    setOf("categories", "localSingboxProfile", "masqueTransport", "routingPolicy")
-            GFVPN_VERSION, AUTOMATIC_SELECTION_VERSION, SAVED_BYEDPI_VERSION ->
-                BYEDPI_ROOT_FIELDS - "appMode" +
-                    setOf("categories", "localSingboxProfile", "masqueTransport", "routingPolicy", "gfVpn")
-            STANDALONE_TRANSPORT_VERSION ->
-                BYEDPI_ROOT_FIELDS - "appMode" + setOf("categories", "localSingboxProfile", "masqueTransport")
-            else -> emptySet()
-        }
-        if (rootFields != expectedRootFields) throw IOException("Backup data format is not supported")
+        val schema = FORMAT_SCHEMAS[version] ?: throw IOException("Backup data format is not supported")
+        if (rootFields !in schema) throw IOException("Backup data format is not supported")
         if (version != archiveVersion) throw IOException("Backup data format is not supported")
         if (root.opt("version") !is Number) throw IOException("Backup data format is not supported")
         if (version < FORMAT_VERSION && root.optString("appMode") !in APP_MODES) {
@@ -878,24 +854,6 @@ internal object DesktopBackupArchive {
     private const val GFVPN_VERSION = 13
     private const val AUTOMATIC_SELECTION_VERSION = 14
     private const val SAVED_BYEDPI_VERSION = 15
-    private val SUPPORTED_FORMAT_VERSIONS =
-        setOf(
-            LEGACY_FORMAT_VERSION,
-            MASQUE_FORMAT_VERSION,
-            EXTENDED_FORMAT_VERSION,
-            PREVIOUS_FORMAT_VERSION,
-            SUBSCRIPTION_FORMAT_VERSION,
-            BYEDPI_FORMAT_VERSION,
-            FORMAT_VERSION,
-            PARTIAL_VERSION,
-            LOCAL_PROFILE_VERSION,
-            LOCAL_PROFILE_PARTIAL_VERSION,
-            STANDALONE_TRANSPORT_VERSION,
-            ROUTING_VERSION,
-            GFVPN_VERSION,
-            AUTOMATIC_SELECTION_VERSION,
-            SAVED_BYEDPI_VERSION,
-        )
     private const val SALT_BYTES = 16
     private const val NONCE_BYTES = 12
     private const val TAG_BYTES = 16
@@ -919,6 +877,35 @@ internal object DesktopBackupArchive {
     private val ROOT_FIELDS = MASQUE_ROOT_FIELDS + setOf("fptnToken", "masterDns")
     private val SUBSCRIPTION_ROOT_FIELDS = ROOT_FIELDS + "subscriptionGroups"
     private val BYEDPI_ROOT_FIELDS = SUBSCRIPTION_ROOT_FIELDS + "byeDpiSettings"
+
+    // Each historical migration declares only its section changes. Variants for v3
+    // are intentional; unknown versions and unknown/missing sections remain errors.
+    private val FORMAT_SCHEMAS: Map<Int, Set<Set<String>>> = run {
+        val current = BYEDPI_ROOT_FIELDS - "appMode"
+        val partial = current + "categories"
+        val local = current + "localSingboxProfile"
+        val partialLocal = partial + "localSingboxProfile"
+        val transport = partialLocal + "masqueTransport"
+        val routing = transport + "routingPolicy"
+        val gfVpn = routing + "gfVpn"
+        mapOf(
+            LEGACY_FORMAT_VERSION to setOf(LEGACY_ROOT_FIELDS),
+            MASQUE_FORMAT_VERSION to setOf(MASQUE_ROOT_FIELDS),
+            EXTENDED_FORMAT_VERSION to setOf(FPTN_ROOT_FIELDS, MASTER_DNS_ROOT_FIELDS),
+            PREVIOUS_FORMAT_VERSION to setOf(ROOT_FIELDS),
+            SUBSCRIPTION_FORMAT_VERSION to setOf(SUBSCRIPTION_ROOT_FIELDS),
+            BYEDPI_FORMAT_VERSION to setOf(BYEDPI_ROOT_FIELDS),
+            FORMAT_VERSION to setOf(current),
+            PARTIAL_VERSION to setOf(partial),
+            LOCAL_PROFILE_VERSION to setOf(local),
+            LOCAL_PROFILE_PARTIAL_VERSION to setOf(partialLocal),
+            STANDALONE_TRANSPORT_VERSION to setOf(transport),
+            ROUTING_VERSION to setOf(routing),
+            GFVPN_VERSION to setOf(gfVpn),
+            AUTOMATIC_SELECTION_VERSION to setOf(gfVpn),
+            SAVED_BYEDPI_VERSION to setOf(gfVpn),
+        )
+    }
     private val BYEDPI_SETTINGS_FIELDS = setOf("args", "hostsMode", "hosts")
     private val MASQUE_FIELDS = setOf("profileJson", "transport")
     private val MASTER_DNS_FIELDS = setOf("configToml", "resolvers")

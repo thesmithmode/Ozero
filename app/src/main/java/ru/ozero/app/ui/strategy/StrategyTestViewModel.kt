@@ -8,7 +8,6 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -160,30 +159,26 @@ class StrategyTestViewModel @Inject constructor(
     }
 
     fun onToggleDomainList(id: String) {
-        editDomainLists { domainListManager.toggle(it, id) }
+        domainListOwner.edit(viewModelScope, ioDispatcher) { domainListManager.toggle(it, id) }
     }
 
     fun onAddDomainList(name: String, domains: List<String>) {
         val admittedDomains = domains.toList()
-        editDomainLists { domainListManager.addCustom(it, name, admittedDomains) }
+        domainListOwner.edit(viewModelScope, ioDispatcher) {
+            domainListManager.addCustom(it, name, admittedDomains)
+        }
     }
 
     fun onDeleteDomainList(id: String) {
-        editDomainLists { domainListManager.delete(it, id) }
+        domainListOwner.edit(viewModelScope, ioDispatcher) { domainListManager.delete(it, id) }
     }
 
     fun onResetDomainLists() {
-        editDomainLists(domainListManager::resetToDefaults)
+        domainListOwner.edit(viewModelScope, ioDispatcher, domainListManager::resetToDefaults)
     }
 
     fun onDomainListErrorDismiss(id: Long) {
         domainListOwner.dismissFailure(id)
-    }
-
-    private fun editDomainLists(transform: (List<DomainList>) -> List<DomainList>) {
-        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            domainListOwner.edit(ioDispatcher, transform)
-        }
     }
 
     fun onSettingsChange(newSettings: StrategyTestSettings) {

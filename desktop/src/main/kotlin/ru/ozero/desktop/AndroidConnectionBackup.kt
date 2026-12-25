@@ -25,6 +25,7 @@ import ru.ozero.desktop.settings.DesktopBackupData
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileSlot
 import ru.ozero.desktop.settings.isSafeDesktopWarpProfileName
+import ru.ozero.desktop.vpn.routing.DesktopRoutingConfigJson
 import ru.ozero.enginewarp.WarpIniBuilder
 
 /**
@@ -129,8 +130,9 @@ internal object AndroidConnectionBackup {
             require(FptnDesktopTokenParser.parse(it) is FptnTokenParseResult.Parsed) { "Invalid Android FPTN token" }
         }
         val opera = restoreOpera(settings, existing.preferences)
+        val routing = restoreRouting(settings)
         val hasConnectionProfiles = singbox != null || warp != null || fptn != null
-        if (!hasConnectionProfiles && opera == null) return null
+        if (!hasConnectionProfiles && opera == null && routing == null) return null
         val preferences = singbox?.preferences(opera ?: existing.preferences) ?: (opera ?: existing.preferences)
         val selection = if (warp != null && preferences.lastEngineId == WARP_ENGINE_ID) {
             preferences.copy(selectedServerId = WARP_PROFILE_ID_PREFIX + warp.first().id)
@@ -139,6 +141,7 @@ internal object AndroidConnectionBackup {
         }
         val data = existing.copy(
             preferences = selection,
+            routingConfig = routing ?: existing.routingConfig,
             warpProfiles = warp ?: existing.warpProfiles,
             singboxProfileJson = if (singbox !=
                 null
@@ -163,6 +166,26 @@ internal object AndroidConnectionBackup {
             data, singbox?.pausedConnectedOnlyRefresh == true,
             singbox?.omittedProfiles ?: 0
         )
+    }
+
+    private fun restoreRouting(settings: JSONObject): ru.ozero.shared.routingui.RoutingConfig? {
+        // Android uses an empty string to clear its own policy. It has no portable
+        // desktop equivalent; leave the existing desktop policy intact in that case.
+        return if (settings.has("routingConfigJson") && !settings.isNull("routingConfigJson")) {
+            val json = settings.get("routingConfigJson") as? String
+                ?: throw IllegalArgumentException("Invalid Android routing policy")
+            json.takeIf(String::isNotEmpty)?.let {
+                // Android process names denote application package IDs, not desktop
+                // executable names. Reinterpreting them could misroute traffic.
+                val policy = DesktopRoutingConfigJson.fromJson(it)
+                require(policy.groups.all { group -> group.sources.processNames.isEmpty() }) {
+                    "Android application routing cannot be transferred to desktop"
+                }
+                policy
+            }
+        } else {
+            null
+        }
     }
 
     private fun restoreOpera(settings: JSONObject, existing: DesktopUserPreferences): DesktopUserPreferences? {

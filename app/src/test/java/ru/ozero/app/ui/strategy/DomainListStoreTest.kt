@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertTrue
 
 class DomainListStoreTest {
@@ -66,6 +67,35 @@ class DomainListStoreTest {
     fun `load returns empty on corrupted file`() {
         File(tempDir, "domain_lists.json").writeText("not-json")
         assertEquals(emptyList(), store.load())
+    }
+
+    @Test
+    fun `strict backup rejects malformed domain metadata without changing the source`() {
+        val target = File(tempDir, "domain_lists.json")
+        val invalidRows = listOf(
+            """{"id":7,"name":"List","domains":["ok.example"]}""",
+            """{"id":"row","name":7,"domains":["ok.example"]}""",
+            """{"id":"row","name":"List","domains":["ok.example"],"isActive":"true"}""",
+            """{"id":"row","name":"List","domains":["ok.example"],"isBuiltIn":1}""",
+            """{"id":"row","name":"List","domains":[7]}""",
+            """{"id":"row","name":"List","domains":["bad host"]}""",
+        )
+        invalidRows.forEach { row ->
+            val original = "[$row]"
+            target.writeText(original)
+            assertFails { store.loadForBackup() }
+            assertEquals(original, target.readText())
+        }
+    }
+
+    @Test
+    fun `empty defaults do not create a file and explicit empty rows remain empty`() {
+        val target = File(tempDir, "domain_lists.json")
+        assertEquals(DomainListStore.ManagedLoad(emptyList(), true), store.loadOrSeed(emptyList()))
+        assertTrue(!target.exists())
+        target.writeText("[]")
+        assertEquals(DomainListStore.ManagedLoad(emptyList(), true), store.loadOrSeed(emptyList()))
+        assertEquals("[]", target.readText())
     }
 
     @Test

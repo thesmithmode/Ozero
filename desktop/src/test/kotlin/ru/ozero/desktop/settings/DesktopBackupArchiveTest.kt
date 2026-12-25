@@ -49,6 +49,29 @@ class DesktopBackupArchiveTest {
     }
 
     @Test
+    fun `archive schema rejects missing and unknown sections and unsupported versions`() {
+        val password = "correct horse battery staple".toCharArray()
+        fun document(): JSONObject = versionSixDocument().apply {
+            remove("appMode")
+            put("version", 11)
+            put("categories", JSONArray().put("MASQUE"))
+            put("localSingboxProfile", JSONObject.NULL)
+            put("masqueTransport", "H2")
+        }
+        val missing = document().apply { remove("localSingboxProfile") }
+        val extra = document().put("futureSection", JSONObject())
+        for (payload in listOf(missing, extra)) {
+            assertThrows(java.io.IOException::class.java) {
+                DesktopBackupArchive.decrypt(legacyArchive(payload.toString(), 11, password), password)
+            }
+        }
+        val future = document().put("version", 16)
+        assertThrows(java.io.IOException::class.java) {
+            DesktopBackupArchive.decrypt(legacyArchive(future.toString(), 16, password), password)
+        }
+    }
+
+    @Test
     fun `numeric strings cannot masquerade as archive versions`() {
         val password = "correct horse battery staple".toCharArray()
         val payload = versionSixDocument().put("version", "6")
