@@ -86,7 +86,9 @@ class WindowsExternalVpnPreflightTest {
         val script = WindowsExternalVpnPreflight.script
         assertTrue(script.contains("-PolicyStore ActiveStore"))
         assertTrue(script.contains("Status -eq 'Up'"))
-        assertTrue(script.contains("Get-VpnConnection"))
+        assertTrue(script.contains("InterfaceType -in @(23, 131)"))
+        assertTrue(script.contains("RAS owners stay visible for manual handling"))
+        assertTrue(!script.contains("Get-VpnConnection"))
         listOf("Stop-Service", "Disable-NetAdapter", "Remove-NetRoute", "rasdial.exe").forEach {
             assertTrue(!script.contains(it))
         }
