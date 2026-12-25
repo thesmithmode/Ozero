@@ -24,10 +24,14 @@ internal class GfVpnBindRecoveryTest {
     fun `classifies bounded output even across chunks and never includes raw diagnostics`() {
         val limit = 128 * 1024
         val cases = listOf(
-            "a".repeat(2030) + "127.0.0.1:56001: BIND: ADDRESS ALREADY IN USE" to GfVpnExitCause.LOCAL_BIND,
+            "a".repeat(2030) + " 127.0.0.1:56001: BIND: ADDRESS ALREADY IN USE" to GfVpnExitCause.LOCAL_BIND,
             "127.0.0.1:56001: address already in use" to GfVpnExitCause.LOCAL_BIND,
+            "listen tcp 127.0.0.1:56001: bind: Only one usage of each socket address is normally permitted" to
+                GfVpnExitCause.LOCAL_BIND,
             "127.0.0.1:56002: bind: address already in use" to null,
             "127.0.0.1:560012: bind: address already in use" to null,
+            "1127.0.0.1:56001: bind: address already in use" to null,
+            "::127.0.0.1:56001: bind: address already in use" to null,
             "permission denied" to GfVpnExitCause.PERMISSION,
             "x509: certificate signed by unknown authority" to GfVpnExitCause.CERTIFICATE,
             "vless without TLS or other encryption is prohibited unless the server address is a private IP or domain" to

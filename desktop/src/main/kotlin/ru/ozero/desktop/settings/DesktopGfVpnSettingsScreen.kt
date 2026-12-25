@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import ru.ozero.app.ui.settings.SettingsOptionCard
@@ -129,6 +130,8 @@ fun DesktopGfVpnSettingsScreen(
     val editingEnabled = state == DesktopVpnController.State.STOPPED && !operationPending && !busy
     val presentation = desktopGfVpnPresentation(state, LocalDesktopLanguageTag.current)
     val configured = hasGfVpnStartInput(settings, nodes)
+    val uriHandler = LocalUriHandler.current
+    val russian = LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)
     LazyColumn(
         modifier = modifier.fillMaxWidth().testTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG),
         state = scrollState,
@@ -161,6 +164,21 @@ fun DesktopGfVpnSettingsScreen(
             onMeasure = callbacks.onMeasure,
         )
         item("sources") { Text(desktopString("desktop_gfvpn_sources"), style = MaterialTheme.typography.titleMedium) }
+        item("public-source") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (russian) "Сторонний источник: Киберпортал. Сайт увидит ваш IP; доверяйте ему и полученным серверам. Скопируйте ссылку вручную."
+                    else "Third-party source: Cyberportal. The site sees your IP; trust it and the resulting servers. Copy a link manually.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedButton(
+                    onClick = { runCatching { uriHandler.openUri("https://warp-gen.cyb-portal.org/vless-keys") } },
+                    modifier = Modifier.testTag("gfvpn-open-public-source"),
+                ) {
+                    Text(if (russian) "Открыть Киберпортал" else "Open Cyberportal")
+                }
+            }
+        }
         item("manual") {
             OutlinedTextField(
                 value = manual,

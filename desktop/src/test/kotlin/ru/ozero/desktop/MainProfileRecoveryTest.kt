@@ -28,34 +28,15 @@ import ru.ozero.desktop.settings.desktopGfVpnServerOptions
 @OptIn(ExperimentalTestApi::class)
 internal class MainProfileRecoveryTest : MainOrchestrationFixture() {
     @Test
-    fun `read only gfVPN catalog retains the draft and persisted choice when clearing fails`() {
-        val options = desktopGfVpnServerOptions()
-        val saved = options.first()
-        val draft = options.first { it.id != saved.id }
+    fun `servers tab shows the current gfVPN catalog without changing the legacy selection`() {
+        val saved = desktopGfVpnServerOptions().first()
         val preferences = DesktopPreferencesStore()
-        preferences.save(
-            DesktopUserPreferences(
-                lastEngineId = "gfvpn",
-                selectedServerId = saved.id,
-            ),
-        )
+        preferences.save(DesktopUserPreferences(lastEngineId = "gfvpn", selectedServerId = saved.id))
         app { fixture ->
             runOnIdle { fixture.navigationState.openTab(DesktopTab.Servers) }
             settle()
-            val selector = onNodeWithTag(DESKTOP_GFVPN_SERVER_SELECTOR_TEST_TAG)
-            click(selector)
-            click(onNodeWithTag("$DESKTOP_GFVPN_SERVER_OPTION_TEST_TAG_PREFIX${draft.id}"))
-            onNodeWithText("Сохранить выбор").assertIsNotEnabled()
+            onNodeWithTag(ru.ozero.desktop.settings.DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG).assertExists()
             assertEquals(saved.id, preferences.load().selectedServerId)
-            blockWrites(DesktopPaths.current.preferences()) {
-                click("Очистить выбор")
-                onNodeWithText("Не удалось очистить выбор сервера в настройках ПК.").assertExists()
-                selector.assertTextContains(draft.label)
-            }
-            assertEquals(saved.id, preferences.load().selectedServerId)
-            click("Очистить выбор")
-            assertNull(preferences.load().selectedServerId)
-            selector.assertTextContains("Выберите сервер")
         }
     }
 

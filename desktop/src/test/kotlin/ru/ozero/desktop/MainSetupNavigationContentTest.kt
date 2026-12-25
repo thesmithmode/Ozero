@@ -131,15 +131,16 @@ internal class MainSetupNavigationContentTest : MainAppContentFixture() {
             assertEquals(slot.id, state.preferredWarpProfileId)
             runOnIdle { state.navigationState.openTab(DesktopTab.Servers) }
             settle()
-            val clear = "Очистить выбор"
+            onNodeWithTag(ru.ozero.desktop.settings.DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG).assertExists()
             blockWrites(DesktopPaths.current.preferences()) {
-                click(clear)
-                onNodeWithText("Не удалось очистить выбор сервера в настройках ПК.").assertExists()
+                runOnIdle { state.clearDesktopServerSelection() }
+                settle()
+                assertEquals("Не удалось очистить выбор сервера в настройках ПК.", state.desktopServerSelectionError)
                 assertEquals("DE7", state.selectedDesktopServerId)
             }
             assertEquals("DE7", state.preferencesStore.load().selectedServerId)
-            click(clear)
-            onNodeWithText(clear).assertIsNotEnabled()
+            runOnIdle { state.clearDesktopServerSelection() }
+            settle()
             assertNull(state.preferencesStore.load().selectedServerId)
             assertNull(state.desktopServerSelectionError)
             assertEquals(slot.id, state.warpProfileStore.load().single().id)

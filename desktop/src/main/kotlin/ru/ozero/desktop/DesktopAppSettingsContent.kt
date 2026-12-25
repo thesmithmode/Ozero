@@ -573,7 +573,7 @@ private fun DesktopAppState.AppSettingsMasque(modifier: Modifier) {
 }
 
 @Composable
-private fun DesktopAppState.AppSettingsGfVpn(modifier: Modifier) {
+internal fun DesktopAppState.AppSettingsGfVpn(modifier: Modifier) {
     DesktopGfVpnSettingsScreen(
         modifier = modifier,
         scrollState = gfVpnSettingsScrollState,

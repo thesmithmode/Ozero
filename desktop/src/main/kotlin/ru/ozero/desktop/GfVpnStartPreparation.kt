@@ -16,7 +16,7 @@ internal fun <T> prepareGfVpnStart(
     prepare: () -> Result<T>,
     start: (T) -> CompletableFuture<DesktopEngineStartOutcome>,
     failure: (Throwable) -> CompletableFuture<DesktopEngineStartOutcome>,
-): CompletableFuture<DesktopEngineStartOutcome> = CompletableFuture.supplyAsync {
+): CompletableFuture<DesktopEngineStartOutcome> = CompletableFuture.supplyAsync({
     val worker = Thread.currentThread()
     if (!attempt.onCancel { worker.interrupt() }) {
         Result.failure<T>(CancellationException("gfVPN start cancelled"))
@@ -27,7 +27,7 @@ internal fun <T> prepareGfVpnStart(
             attempt.clearCancelCallback()
         }
     }
-}.thenCompose { result ->
+}, DesktopIoExecutors.executor).thenCompose { result ->
     attempt.whileActive { result.fold(start, failure) }
         ?: CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
 }

@@ -48,6 +48,18 @@ internal class DesktopSingboxServerProbeTest {
     }
 
     @Test
+    fun `probe batch retry classifier requires a local port and address collision`() {
+        assertTrue(isProbePortBindCollision("listen tcp 127.0.0.1:22221: address already in use", listOf(22221)))
+        assertTrue(isProbePortBindCollision("EADDRINUSE while binding 127.0.0.1:22222", listOf(22222)))
+        assertFalse(isProbePortBindCollision("remote endpoint address already in use", listOf(22221)))
+        assertFalse(isProbePortBindCollision("listen tcp 127.0.0.1:22221 failed", listOf(22221)))
+        assertFalse(isProbePortBindCollision("listen tcp 127.0.0.1:222210: address already in use", listOf(22221)))
+        assertFalse(isProbePortBindCollision("listen tcp 192.0.2.4:22221: address already in use", listOf(22221)))
+        assertFalse(isProbePortBindCollision("listen tcp 1127.0.0.1:22221: address already in use", listOf(22221)))
+        assertFalse(isProbePortBindCollision("connect tcp 127.0.0.1:22221: bind: address already in use", listOf(22221)))
+    }
+
+    @Test
     fun `shutdown during extraction closes recovered private runtime without probing or accepting a second scan`() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)

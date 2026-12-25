@@ -80,11 +80,33 @@ class DesktopSingboxProcess(
         privateDataDirectory: Path,
         readinessProbe: (() -> Boolean)? = null,
         readinessTimeoutMillis: Long = TimeUnit.SECONDS.toMillis(startupTimeoutSeconds),
+    ): State = start(configJson, privateDataDirectory, readinessProbe, readinessTimeoutMillis) {}
+
+    internal fun start(
+        configJson: String,
+        privateDataDirectory: Path,
+        readinessProbe: (() -> Boolean)?,
+        onStartupOutput: (String) -> Unit,
+    ): State = start(
+        configJson,
+        privateDataDirectory,
+        readinessProbe,
+        TimeUnit.SECONDS.toMillis(startupTimeoutSeconds),
+        onStartupOutput,
+    )
+
+    internal fun start(
+        configJson: String,
+        privateDataDirectory: Path,
+        readinessProbe: (() -> Boolean)?,
+        readinessTimeoutMillis: Long,
+        onStartupOutput: (String) -> Unit,
     ): State = startupCoordinator.start(
         configJson,
         privateDataDirectory,
         readinessProbe,
         readinessTimeoutMillis,
+        onStartupOutput,
     )
 
     private val startupCoordinator = StartupCoordinator()
@@ -99,6 +121,7 @@ class DesktopSingboxProcess(
             privateDataDirectory: Path,
             readinessProbe: (() -> Boolean)?,
             readinessTimeoutMillis: Long,
+            onStartupOutput: (String) -> Unit,
         ): State {
             val reservation = reserveStart() ?: return state()
             try {
@@ -110,6 +133,7 @@ class DesktopSingboxProcess(
                     privateDataDirectory,
                     readinessProbe,
                     readinessTimeoutMillis,
+                    onStartupOutput,
                 )
             } finally {
                 synchronized(lock) { startInFlight = false }
@@ -145,13 +169,14 @@ class DesktopSingboxProcess(
             privateDataDirectory: Path,
             readinessProbe: (() -> Boolean)?,
             readinessTimeoutMillis: Long,
+            onStartupOutput: (String) -> Unit,
         ): State {
             val availability = availability()
             if (!availability.canStart) return failStartup(operation, availability.reason ?: "sing-box is unavailable.")
             val config = prepareConfig(operation, configJson, privateDataDirectory) ?: return cancelledStartupSnapshot()
             if (!validateConfig(operation, config)) return cancelledStartupSnapshot()
             val process = launchProcess(operation, config, privateDataDirectory) ?: return cancelledStartupSnapshot()
-            return activateProcess(operation, process, config, readinessProbe, readinessTimeoutMillis)
+            return activateProcess(operation, process, config, readinessProbe, readinessTimeoutMillis, onStartupOutput)
         }
 
         private fun prepareConfig(operation: StartupOperation, configJson: String, privateDataDirectory: Path): Path? {
@@ -228,16 +253,20 @@ class DesktopSingboxProcess(
             config: Path,
             readinessProbe: (() -> Boolean)?,
             readinessTimeoutMillis: Long,
+            onStartupOutput: (String) -> Unit,
         ): State {
             val pid: Long
             val observer: CompletableFuture<Int>
             try {
-                captureOutput(process)
+                val outputReader = captureOutput(process, onStartupOutput)
                 if (!awaitReadiness(operation, process, readinessProbe, readinessTimeoutMillis)) {
                     val exitCode = runCatching { process.exitValue() }.getOrNull()
                     val reason = exitCode?.let { "sing-box exited during startup (exit $it)." }
                         ?: "sing-box did not become ready before startup timed out."
                     terminateProcess(process, config)
+                    // Allow the bounded output reader to classify the child's final bind error.
+                    // A descendant may retain the pipe, so never wait indefinitely.
+                    outputReader.join(200)
                     return failStartup(operation, reason, config)
                 }
                 pid = process.pid()
@@ -549,9 +578,8 @@ class DesktopSingboxProcess(
     }
 }
 
-private fun captureOutput(process: Process) {
-    DesktopEngineOutputLogger("sing-box").drain(process.inputStream)
-}
+private fun captureOutput(process: Process, onLine: (String) -> Unit = {}): Thread =
+    DesktopEngineOutputLogger("sing-box").drain(process.inputStream, onLine)
 
 private fun configuredProcessBuilder(executable: Path, workingDirectory: Path, vararg command: String): ProcessBuilder {
     val builder = ProcessBuilder(parentBoundCommand(command.toList()))

@@ -8,13 +8,13 @@ import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.parentBoundCommand
 import ru.ozero.desktop.settings.startParentBoundProcess
 import ru.ozero.desktop.vpn.core.DesktopLoopbackOnlyProxyEngine
+import ru.ozero.desktop.vpn.core.DesktopLoopbackPorts
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import java.io.IOException
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
-import java.net.ServerSocket
 import java.net.Socket
 import java.nio.file.FileSystems
 import java.nio.file.Files
@@ -237,24 +237,37 @@ class DesktopMasqueAdapter internal constructor(
         endpointIpv6: Boolean,
         onFailure: (String?) -> Unit,
     ): ActiveProcess? {
-        var localBindCollision = false
-        val first = tryStart(profile, transport, ipv6Enabled, endpointIpv6) { detail, collision ->
-            localBindCollision = collision
-            onFailure(detail)
-        }
-        // An unrelated port owner is not a transport failure. Retry at most once, only after cleanup.
-        return if (first == null && localBindCollision && !Thread.currentThread().isInterrupted) {
-            tryStart(profile, transport, ipv6Enabled, endpointIpv6) { detail, _ -> onFailure(detail) }
-        } else {
-            first
+        var retryablePort: Int? = null
+        var lastFailure: String? = null
+        return try {
+            val result = DesktopLoopbackPorts.withFreshPort(
+                attempts = 2,
+                allocate = runtime.allocateLoopbackPort,
+                isTaken = { port -> !Thread.currentThread().isInterrupted && retryablePort == port },
+            ) { port ->
+                retryablePort = null
+                tryStartOnPort(profile, transport, ipv6Enabled, endpointIpv6, port) { detail, collision ->
+                    lastFailure = detail
+                    if (collision) retryablePort = port
+                }
+            }
+            if (result == null) onFailure(lastFailure)
+            result
+        } catch (failure: RetryableMasquePortBind) {
+            if (Thread.currentThread().isInterrupted) throw MasqueException("MASQUE startup interrupted", failure)
+            onFailure(lastFailure)
+            null
+        } catch (failure: IOException) {
+            throw MasqueException("MASQUE could not create its private runtime config", failure)
         }
     }
 
-    private fun tryStart(
+    private fun tryStartOnPort(
         profile: MasqueProfile,
         transport: MasqueTransport,
         ipv6Enabled: Boolean,
         endpointIpv6: Boolean,
+        port: Int,
         onFailure: (String?, Boolean) -> Unit,
     ): ActiveProcess? {
         val workspace = newWorkspace()
@@ -264,7 +277,6 @@ class DesktopMasqueAdapter internal constructor(
         var keepWorkspace = false
         try {
             writePrivateFile(config, profile.json)
-            val port = runtime.allocateLoopbackPort()
             output = try {
                 launch(buildCommand(config, port, transport, ipv6Enabled, endpointIpv6), workspace, port)
             } catch (e: IOException) {
@@ -284,6 +296,8 @@ class DesktopMasqueAdapter internal constructor(
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
             throw MasqueException("MASQUE startup interrupted", e)
+        } catch (e: RetryableMasquePortBind) {
+            throw e
         } catch (e: IOException) {
             throw MasqueException("MASQUE could not create its private runtime config", e)
         } finally {
@@ -291,7 +305,12 @@ class DesktopMasqueAdapter internal constructor(
                 cleanup.clean(child, workspace)
             }
         }
-        onFailure(output?.lastLine(), output?.localBindCollision == true)
+        val detail = output?.lastLine()
+        if (output?.localBindCollision == true) {
+            onFailure(detail, true)
+            throw RetryableMasquePortBind()
+        }
+        onFailure(detail, false)
         return null
     }
 
@@ -483,13 +502,7 @@ internal class DesktopMasqueRuntime(
                 environment["OZERO_MASQUE_READY_FILE"] = readyFile.toString()
                 startParentBoundProcess(builder)
             },
-            allocateLoopbackPort = {
-                ServerSocket().use { socket ->
-                    socket.reuseAddress = false
-                    socket.bind(InetSocketAddress("127.0.0.1", 0))
-                    socket.localPort
-                }
-            },
+            allocateLoopbackPort = DesktopLoopbackPorts::allocate,
             nanoTime = System::nanoTime,
             sleep = Thread::sleep,
             readinessProbe = readinessProbe,
@@ -502,6 +515,8 @@ internal class DesktopMasqueRuntime(
         private val PROXY_ENVIRONMENT = setOf("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
     }
 }
+
+private class RetryableMasquePortBind(cause: Throwable? = null) : IOException("MASQUE loopback bind failed", cause)
 
 sealed interface MasqueAvailability {
     data object Available : MasqueAvailability
@@ -682,7 +697,7 @@ private class MasqueProcessCleanup {
 internal fun isMasqueLocalBindCollision(line: String, port: Int): Boolean {
     val prefix = "listen tcp 127.0.0.1:$port: bind: "
     val start = line.indexOf(prefix, ignoreCase = true)
-    if (start < 0) return false
+    if (start < 0 || (start > 0 && (line[start - 1].isLetterOrDigit() || line[start - 1] == '_'))) return false
     val reason = line.substring(start + prefix.length)
     return reason.startsWith("address already in use", ignoreCase = true) ||
         reason.startsWith("only one usage of each socket address", ignoreCase = true)

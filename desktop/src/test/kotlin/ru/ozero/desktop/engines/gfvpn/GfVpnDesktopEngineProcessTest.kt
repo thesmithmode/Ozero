@@ -176,6 +176,33 @@ class GfVpnDesktopEngineProcessTest {
     }
 
     @Test
+    fun `legacy runtime retries only exact bind errors and removes all workspaces`() {
+        val cases = listOf(
+            Triple("LOCAL_BIND", "127.0.0.1", 2),
+            Triple("BACKEND", "127.0.0.1", 1),
+            Triple("LOCAL_BIND", "192.0.2.1", 1),
+        )
+        for ((code, host, attempts) in cases) {
+            val marker = temp.resolve("attempts-$code-$host.txt")
+            val executable = temp.resolve("bind-failure-$code-$host.py")
+            Files.writeString(executable, """
+                #!/usr/bin/env python3
+                import json, sys
+                request = json.loads(sys.stdin.readline())
+                port = request["socks"]["port"]
+                with open(${JSONObject.quote(marker.toString())}, "a", encoding="utf-8") as output:
+                    output.write(str(port) + "\n")
+                print(json.dumps({"event": "error", "code": "$code", "message": "$host:%d bind failed" % port}), flush=True)
+            """.trimIndent())
+            Files.setPosixFilePermissions(executable, PosixFilePermissions.fromString("rwx------"))
+            val engine = GfVpnDesktopEngine(executable, workingRoot(), 5_000, 500)
+            assertThrows(IllegalStateException::class.java) { engine.start(config) }
+            assertEquals(attempts, Files.readAllLines(marker).size)
+            assertWorkingRootEmpty()
+        }
+    }
+
+    @Test
     fun `silent runtime times out`() {
         val engine = GfVpnDesktopEngine(runtime("silent"), workingRoot(), 1_500, 300)
         val failure = assertThrows(IllegalStateException::class.java) { engine.start(config) }

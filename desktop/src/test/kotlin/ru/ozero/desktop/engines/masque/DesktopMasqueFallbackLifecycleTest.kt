@@ -75,6 +75,7 @@ internal class DesktopMasqueFallbackLifecycleTest : DesktopMasqueLifecycleFixtur
             "listen tcp 192.0.2.5:31000: bind: address already in use",
             "listen tcp 127.0.0.1:31000: bind: permission denied",
             "connect tcp 127.0.0.1:31000: bind: address already in use",
+            "notlisten tcp 127.0.0.1:31000: bind: address already in use",
         )) {
             assertFalse(isMasqueLocalBindCollision(wrong, 31000))
         }

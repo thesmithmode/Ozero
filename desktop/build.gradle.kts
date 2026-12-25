@@ -273,7 +273,7 @@ tasks.named<JacocoCoverageVerification>("jacocoTestCoverageVerification") {
 // resource folder. The binaries are never committed; the e2e tests and the .deb use this staged copy.
 data class GfVpnRuntimeDownload(val url: String, val sha256: String, val fileName: String)
 
-val gfVpnRuntimeDownloads = listOf(
+val gfVpnLinuxRuntimeDownloads = listOf(
     GfVpnRuntimeDownload(
         "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip",
         "b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82",
@@ -290,17 +290,39 @@ val gfVpnRuntimeDownloads = listOf(
         "hysteria-LICENSE.md",
     ),
 )
-val gfVpnRuntimeOutput = layout.projectDirectory.dir("src/main/resources/native/gfvpn/linux-x86_64").asFile
+val gfVpnWindowsRuntimeDownloads = listOf(
+    GfVpnRuntimeDownload(
+        "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-windows-64.zip",
+        "1262522266337b824f07beb8e1375786b437683b3890105469088f8e17e0a69d",
+        "Xray-windows-64.zip",
+    ),
+    GfVpnRuntimeDownload(
+        "https://github.com/apernet/hysteria/releases/download/app/v2.14.0/hysteria-windows-amd64.exe",
+        "6ee18e99f826670a249ad20400c536900cb6fb5369237e30768df9032ac92d80",
+        "hysteria-windows-amd64.exe",
+    ),
+    GfVpnRuntimeDownload(
+        "https://raw.githubusercontent.com/apernet/hysteria/app/v2.14.0/LICENSE.md",
+        "b279cfdac4db4b077f0660b5d8156d50a8bc7bd410036dc356499af43c4e84f5",
+        "hysteria-LICENSE.md",
+    ),
+)
+val isWindowsBuild = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+val isLinuxBuild = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
+val gfVpnRuntimeDownloads = if (isWindowsBuild) gfVpnWindowsRuntimeDownloads else gfVpnLinuxRuntimeDownloads
+val gfVpnRuntimeOutput = layout.projectDirectory.dir(
+    "src/main/resources/native/gfvpn/${if (isWindowsBuild) "windows" else "linux"}-x86_64",
+).asFile
 val gfVpnRuntimeCache = layout.buildDirectory.dir("gfvpn-runtime-downloads").get().asFile
 
 val stageGfVpnRuntimes by tasks.registering {
-    description = "Downloads pinned Xray-core and hysteria2 releases for gfVPN v2 and verifies SHA-256."
+    description = "Downloads pinned Xray-core and hysteria2 releases for the host gfVPN v2 runtime and verifies SHA-256."
     val downloads = gfVpnRuntimeDownloads
     val output = gfVpnRuntimeOutput
     val cache = gfVpnRuntimeCache
+    onlyIf { isWindowsBuild || isLinuxBuild }
     inputs.property("gfVpnRuntimeDownloads", downloads.joinToString { it.url + "@" + it.sha256 })
     outputs.dir(output)
-    onlyIf { System.getProperty("os.name").startsWith("Linux", ignoreCase = true) }
     doLast {
         cache.mkdirs()
         val verified = downloads.associate { download ->
@@ -309,17 +331,24 @@ val stageGfVpnRuntimes by tasks.registering {
             download.fileName to target
         }
         output.mkdirs()
-        ZipFile(verified.getValue("Xray-linux-64.zip")).use { zip ->
-            mapOf("xray" to "xray", "LICENSE" to "XRAY-LICENSE").forEach { (entryName, outName) ->
+        val xrayArchive = if (isWindowsBuild) "Xray-windows-64.zip" else "Xray-linux-64.zip"
+        val xrayName = if (isWindowsBuild) "xray.exe" else "xray"
+        val xrayLicenseName = if (isWindowsBuild) "XRAY-LICENSE.txt" else "XRAY-LICENSE"
+        ZipFile(verified.getValue(xrayArchive)).use { zip ->
+            mapOf(xrayName to xrayName, "LICENSE" to xrayLicenseName).forEach { (entryName, outName) ->
                 val entry = checkNotNull(zip.getEntry(entryName)) { "Xray archive has no " + entryName }
                 zip.getInputStream(entry).use { input ->
                     output.resolve(outName).outputStream().use { outputStream -> input.copyTo(outputStream) }
                 }
             }
         }
-        verified.getValue("hysteria-linux-amd64").copyTo(output.resolve("hysteria"), overwrite = true)
+        val hysteriaSource = if (isWindowsBuild) "hysteria-windows-amd64.exe" else "hysteria-linux-amd64"
+        val hysteriaName = if (isWindowsBuild) "hysteria.exe" else "hysteria"
+        verified.getValue(hysteriaSource).copyTo(output.resolve(hysteriaName), overwrite = true)
         verified.getValue("hysteria-LICENSE.md").copyTo(output.resolve("HYSTERIA-LICENSE.md"), overwrite = true)
-        listOf("xray", "hysteria").forEach { check(output.resolve(it).setExecutable(true, true)) }
+        if (isLinuxBuild) {
+            listOf(xrayName, hysteriaName).forEach { check(output.resolve(it).setExecutable(true, true)) }
+        }
     }
 }
 
@@ -344,6 +373,10 @@ val desktopRuntimeFiles = when {
         "native/singbox/windows-x86_64/sing-box.exe",
         "native/singbox/windows-x86_64/libcronet.dll",
         "native/singbox/windows-x86_64/LICENSE",
+        "native/gfvpn/windows-x86_64/xray.exe",
+        "native/gfvpn/windows-x86_64/XRAY-LICENSE.txt",
+        "native/gfvpn/windows-x86_64/hysteria.exe",
+        "native/gfvpn/windows-x86_64/HYSTERIA-LICENSE.md",
         "native/byedpi/windows-x86_64/ciadpi.exe",
         "native/byedpi/windows-x86_64/LICENSE",
         "native/opera/windows-x86_64/opera-proxy.exe",

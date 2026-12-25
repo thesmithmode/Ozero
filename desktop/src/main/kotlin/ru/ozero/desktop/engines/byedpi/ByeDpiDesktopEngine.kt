@@ -7,9 +7,7 @@ import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import java.io.IOException
-import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.net.ServerSocket
 import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
@@ -17,6 +15,8 @@ import java.util.Locale
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import ru.ozero.desktop.DesktopUiText
+import ru.ozero.desktop.vpn.core.DesktopLoopbackPorts
+import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 
 /**
  * Owns the staged CIADPI process and returns its verified loopback SOCKS5 endpoint.
@@ -35,13 +35,14 @@ class ByeDpiDesktopEngine private constructor(
     private val processLauncherOverride: ByeDpiProcessLauncher?,
     private val availabilityProviderOverride: (() -> ByeDpiDesktopCapabilities)?,
     private val portAllocatorOverride: (() -> Int)?,
+    private val isPortTakenOverride: ((Int) -> Boolean)?,
     private val readinessProbeOverride: ((Int) -> Boolean)?,
 ) : DesktopProxyEngine, AutoCloseable {
     constructor(
         executable: Path,
         startupTimeoutMillis: Long = DEFAULT_STARTUP_TIMEOUT_MILLIS,
         shutdownTimeoutMillis: Long = DEFAULT_SHUTDOWN_TIMEOUT_MILLIS,
-    ) : this(executable, startupTimeoutMillis, shutdownTimeoutMillis, null, null, null, null)
+    ) : this(executable, startupTimeoutMillis, shutdownTimeoutMillis, null, null, null, null, null)
 
     internal companion object {
 
@@ -68,6 +69,7 @@ class ByeDpiDesktopEngine private constructor(
             processLauncher: ByeDpiProcessLauncher,
             availabilityProvider: () -> ByeDpiDesktopCapabilities = ByeDpiDesktopSupport::currentCapabilities,
             portAllocator: (() -> Int)? = null,
+            isPortTaken: ((Int) -> Boolean)? = null,
             readinessProbe: ((Int) -> Boolean)? = null,
         ) = ByeDpiDesktopEngine(
             executable,
@@ -76,6 +78,7 @@ class ByeDpiDesktopEngine private constructor(
             processLauncher,
             availabilityProvider,
             portAllocator,
+            isPortTaken,
             readinessProbe,
         )
     }
@@ -90,6 +93,7 @@ class ByeDpiDesktopEngine private constructor(
         availabilityProviderOverride ?: ByeDpiDesktopSupport::currentCapabilities
     }
     private val portAllocator by lazy { portAllocatorOverride ?: ::reserveEphemeralPort }
+    private val isPortTaken by lazy { isPortTakenOverride ?: DesktopLoopbackPorts::isTaken }
     private val readinessProbe by lazy { readinessProbeOverride ?: ::probeSocks }
 
     @Volatile
@@ -124,15 +128,31 @@ class ByeDpiDesktopEngine private constructor(
             stopProcess(previous)
         }
 
-        val port = if (config.socksPort == AUTO_PORT) {
-            portAllocator()
-        } else {
-            if (processLauncher !is LinuxByeDpiProcessLauncher) {
-                check(isPortAvailable(config.socksPort)) { "ByeDPI SOCKS port is unavailable" }
-            }
-            config.socksPort
-        }
         val hostArgs = buildHostsArguments(config)
+        if (config.socksPort == AUTO_PORT) {
+            var retryablePort: Int? = null
+            return DesktopLoopbackPorts.withFreshPort(
+                attempts = 2,
+                allocate = portAllocator,
+                isTaken = { port ->
+                    !Thread.currentThread().isInterrupted && activeProcess == null && retryablePort == port
+                },
+            ) { port ->
+                retryablePort = null
+                try {
+                    if (isPortTaken(port)) throw ByeDpiPortRace(port)
+                    startOnPort(config, hostArgs, port)
+                } catch (failure: ByeDpiPortRace) {
+                    retryablePort = port
+                    throw failure
+                }
+            }
+        }
+        check(!isPortTaken(config.socksPort)) { "ByeDPI SOCKS port is unavailable" }
+        return startOnPort(config, hostArgs, config.socksPort)
+    }
+
+    private fun startOnPort(config: ByeDpiConfig, hostArgs: List<String>, port: Int): ProxyEngineSession {
         val launched = try {
             processLauncher.start(executable, port, config.arguments + hostArgs)
         } catch (failure: ByeDpiLaunchException) {
@@ -142,12 +162,14 @@ class ByeDpiDesktopEngine private constructor(
             throw IllegalStateException("ByeDPI startup failed; lease cleanup must be retried", failure)
         } catch (failure: Exception) {
             DesktopApplicationExceptionLogging.recordCaught("ByeDPI", "Start ByeDPI engine", failure)
-            val message = if (failure.message == "The ByeDPI SOCKS port is already in use") {
+            val portInUse = failure is LinuxHelperBrokerException && failure.errorCode == "PORT_IN_USE"
+            val message = if (portInUse) {
                 "Порт SOCKS для ByeDPI ($port) уже занят. Освободите порт и повторите подключение."
             } else {
                 "ByeDPI process could not be started"
             }
             currentState = State.Failed(message)
+            if (portInUse) throw ByeDpiPortRace(port, failure)
             throw IllegalStateException(message, failure)
         }
 
@@ -289,14 +311,10 @@ class ByeDpiDesktopEngine private constructor(
         false
     }
 
-    private fun reserveEphemeralPort(): Int =
-        ServerSocket(0, 1, InetAddress.getByName(LOOPBACK_HOST)).use { it.localPort }
+    private class ByeDpiPortRace(port: Int, cause: Throwable? = null) :
+        IllegalStateException("Порт SOCKS для ByeDPI ($port) уже занят. Освободите порт и повторите подключение.", cause)
 
-    private fun isPortAvailable(port: Int): Boolean = try {
-        ServerSocket(port, 1, InetAddress.getByName(LOOPBACK_HOST)).use { true }
-    } catch (_: IOException) {
-        false
-    }
+    private fun reserveEphemeralPort(): Int = DesktopLoopbackPorts.allocate()
 
     private fun watchExit(process: ByeDpiManagedProcess, exitSignal: CompletableFuture<Int>) {
         process.observeExit { exitCode, failure ->

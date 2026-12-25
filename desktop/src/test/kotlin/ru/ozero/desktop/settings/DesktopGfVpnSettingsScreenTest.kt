@@ -94,6 +94,23 @@ class DesktopGfVpnSettingsScreenTest {
     }
 
     @Test
+    fun publicSourceRequiresAUserClickAndOpensOnlyThePublishedPage() = runComposeUiTest {
+        var opened: String? = null
+        val handler = object : androidx.compose.ui.platform.UriHandler {
+            override fun openUri(uri: String) { opened = uri }
+        }
+        setContent {
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides handler) {
+                Screen(GfVpnV2Settings(), emptyList())
+            }
+        }
+        gfVpnText("Сторонний источник: Киберпортал.", substring = true).assertIsDisplayed()
+        assertNull(opened)
+        gfVpnNodeTag("gfvpn-open-public-source").performClick()
+        assertEquals("https://warp-gen.cyb-portal.org/vless-keys", opened)
+    }
+
+    @Test
     fun savedSubscriptionCanConnectBeforeItsFirstRefreshButInvalidSourceCannot() = runComposeUiTest {
         val source = GfVpnV2Settings(subscriptionUrls = listOf("https://fixture.example.invalid/sub"))
         var settings by mutableStateOf(source)

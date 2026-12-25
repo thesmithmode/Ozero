@@ -33,18 +33,54 @@ class GfVpnV2RuntimeTest {
     ) = GfVpnV2Runtime(opener, { Files.createTempDirectory(tempDir, "ws-") }, os, arch, maxBytes)
 
     @Test
-    fun onlyLinuxX64IsSupported() {
+    fun LinuxAndWindowsX64AreSupportedWhenBundledRuntimesExist() {
         val present = { _: String -> ByteArrayInputStream(byteArrayOf(1)) }
         assertTrue(runtime(present).supported)
         assertTrue(runtime(present, arch = "x86_64").supported)
+        assertTrue(runtime(present, os = "Windows 11").supported)
         assertFalse(runtime({ null }, os = "Windows 11").supported)
         assertFalse(runtime({ null }, arch = "aarch64").supported)
         val failure = assertThrows(UnsupportedOperationException::class.java) {
-            runtime({ null }, os = "Mac OS X").createEngine()
+            runtime(present, os = "Mac OS X").createEngine()
         }
         assertEquals(GfVpnV2Runtime.UNSUPPORTED_MESSAGE, failure.message)
         val bundled = GfVpnV2Runtime.bundled()
         assertEquals(GfVpnRuntimeKind.entries.any(bundled::hasRuntime), bundled.supported)
+    }
+
+    @Test
+    fun windowsRuntimeSelectsWindowsResourcesAndStagesExecutables() {
+        val opened = mutableListOf<String>()
+        val runtime = runtime({ resource -> opened += resource; ByteArrayInputStream(byteArrayOf(1, 2, 3)) }, os = "Windows 11")
+        val workspace = Files.createTempDirectory(tempDir, "windows-stage-")
+        GfVpnRuntimeKind.entries.forEach { kind ->
+            val path = runtime.stageForTesting(kind, workspace)
+            assertTrue(path != null && Files.isExecutable(path))
+        }
+        assertTrue(opened.all { "/windows-x86_64/" in it })
+        assertTrue(opened.any { it.endsWith("xray.exe") })
+        assertTrue(opened.any { it.endsWith("hysteria.exe") })
+        assertTrue(opened.any { it.endsWith("sing-box.exe") })
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.WINDOWS)
+    fun windowsWorkspaceAclIsOwnerOnlyAndInherited() {
+        val directory = Files.createTempDirectory(tempDir, "gfvpn-acl-")
+        secureGfVpnDirectory(directory)
+        val view = Files.getFileAttributeView(directory, java.nio.file.attribute.AclFileAttributeView::class.java)
+        val owner = Files.getOwner(directory)
+        val allowed = view.acl.filter { it.type() == java.nio.file.attribute.AclEntryType.ALLOW }
+        assertTrue(allowed.isNotEmpty())
+        assertTrue(allowed.all { it.principal() == owner })
+        assertTrue(allowed.any {
+            java.nio.file.attribute.AclEntryPermission.EXECUTE in it.permissions() &&
+                java.nio.file.attribute.AclEntryFlag.FILE_INHERIT in it.flags() &&
+                java.nio.file.attribute.AclEntryFlag.DIRECTORY_INHERIT in it.flags()
+        })
+        val child = Files.createFile(directory.resolve("child"))
+        val childAcl = Files.getFileAttributeView(child, java.nio.file.attribute.AclFileAttributeView::class.java)
+        assertTrue(childAcl.acl.none { it.type() == java.nio.file.attribute.AclEntryType.ALLOW && it.principal() != owner })
     }
 
     @Test

@@ -6,6 +6,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
@@ -217,6 +218,7 @@ internal class DesktopSingboxServerProbe(
         fun run(
             candidates: List<DesktopProbeCandidate>,
             onResults: (Map<String, DesktopServerProbeResult>) -> Unit,
+            portRetriesRemaining: Int = PORT_RACE_RETRIES,
         ) {
             if (scan.cancellation.isCancelled()) return
             val ports = allocateProbePorts(candidates.size)
@@ -226,7 +228,14 @@ internal class DesktopSingboxServerProbe(
                 retrySmaller(candidates, onResults)
                 return
             }
-            val state = process.start(config, runtime.runtimeDirectory, { ports.all(::isProbePortReady) })
+            val localBindCollision = AtomicBoolean(false)
+            val state = process.start(
+                config,
+                runtime.runtimeDirectory,
+                { ports.all(::isProbePortReady) },
+            ) { line ->
+                if (isProbePortBindCollision(line, ports)) localBindCollision.set(true)
+            }
             if (state !is DesktopSingboxProcess.State.ProcessRunning) {
                 scan.worker.cleanup { check(process.stop() is DesktopSingboxProcess.State.Stopped) }
                 if (scan.cancellation.isCancelled()) return
@@ -234,6 +243,10 @@ internal class DesktopSingboxServerProbe(
                     state.message.startsWith("sing-box config rejected")
                 ) {
                     retrySmaller(candidates, onResults)
+                    return
+                }
+                if (localBindCollision.get() && portRetriesRemaining > 0) {
+                    run(candidates, onResults, portRetriesRemaining - 1)
                     return
                 }
                 error("Не удалось запустить проверку серверов sing-box.")
@@ -301,19 +314,39 @@ internal class DesktopSingboxServerProbe(
     companion object {
         private const val BATCH_SIZE = 32
         private const val PARALLELISM = 16
+        private const val PORT_RACE_RETRIES = 1
     }
 }
 
 private val PROBE_LOOPBACK = InetAddress.getByName("127.0.0.1")
 
 private fun allocateProbePorts(count: Int): List<Int> {
+    require(count >= 0)
     val sockets = ArrayList<ServerSocket>(count)
     return try {
-        repeat(count) { sockets += ServerSocket(0, 1, PROBE_LOOPBACK) }
+        repeat(count) {
+            val socket = ServerSocket()
+            sockets.add(socket)
+            socket.reuseAddress = false
+            socket.bind(InetSocketAddress(PROBE_LOOPBACK, 0), 1)
+        }
         sockets.map(ServerSocket::getLocalPort)
     } finally {
         sockets.forEach { runCatching { it.close() } }
     }
+}
+
+internal fun isProbePortBindCollision(line: String, ports: List<Int>): Boolean {
+    val message = line.lowercase(Locale.ROOT)
+    val loopbackPortMentioned = ports.any { port ->
+        Regex("\\b(?:listen\\s+(?:tcp[46]?\\s+)?|binding\\s+)(?:127\\.0\\.0\\.1|localhost):${port}(?=[:\\s]|$)")
+            .containsMatchIn(message)
+    }
+    if (!loopbackPortMentioned) return false
+    return "address already in use" in message ||
+        "only one usage of each socket address" in message ||
+        "eaddrinuse" in message ||
+        "address is already in use" in message
 }
 
 private fun isProbePortReady(port: Int): Boolean = runCatching {

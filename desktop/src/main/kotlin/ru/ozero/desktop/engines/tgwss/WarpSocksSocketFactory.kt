@@ -20,6 +20,7 @@ internal class WarpSocksSocketFactory(
     private val username: String,
     private val password: String,
     private val handshakeTimeoutMillis: Int? = null,
+    private val remoteDestinationDomain: String? = null,
 ) : SocketFactory() {
     init {
         require(proxyPort in 1..65_535)
@@ -29,7 +30,7 @@ internal class WarpSocksSocketFactory(
     }
 
     override fun createSocket(): Socket =
-        AuthenticatedWarpSocksSocket(proxyPort, username, password, handshakeTimeoutMillis)
+        AuthenticatedWarpSocksSocket(proxyPort, username, password, handshakeTimeoutMillis, remoteDestinationDomain)
 
     override fun createSocket(host: String, port: Int): Socket {
         // Never resolve a hostname on the physical network. Scoped WARP rejects domain
@@ -73,6 +74,7 @@ internal class WarpSocksSocketFactory(
         private val username: String,
         private val password: String,
         private val handshakeTimeoutMillis: Int?,
+        private val remoteDestinationDomain: String?,
     ) : Socket() {
         @Volatile private var delegate: Socket? = null
         private val connecting = mutableSetOf<Socket>()
@@ -99,7 +101,9 @@ internal class WarpSocksSocketFactory(
                 val input = DataInputStream(proxy.getInputStream())
                 val output = proxy.getOutputStream()
                 authenticate(input, output)
-                output.write(connectRequest(endpoint))
+                val destination = remoteDestinationDomain?.let { InetSocketAddress.createUnresolved(it, endpoint.port) }
+                    ?: endpoint
+                output.write(connectRequest(destination))
                 output.flush()
                 val response = readReply(input)
                 if (response != SOCKS_OK) throw ConnectException("WARP SOCKS connect failed with status $response")

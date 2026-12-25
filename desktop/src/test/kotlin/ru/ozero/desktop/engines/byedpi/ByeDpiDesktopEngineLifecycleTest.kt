@@ -383,12 +383,93 @@ class ByeDpiDesktopEngineLifecycleTest {
         assertEquals(ByeDpiDesktopEngine.State.Stopped, engine.stop())
     }
 
+    @Test
+    fun `automatic port selection retries a bind race exactly once`() = withExecutable { executable ->
+        val process = FakeManagedProcess(terminateResults = listOf(true))
+        val allocated = ArrayDeque(listOf(24_101, 24_102))
+        val engine = ByeDpiDesktopEngine.forTesting(
+            executable = executable,
+            processLauncher = ByeDpiProcessLauncher { _, _, _ -> process },
+            availabilityProvider = { readyCapabilities() },
+            portAllocator = { allocated.removeFirst() },
+            isPortTaken = { it == 24_101 },
+            readinessProbe = { true },
+        )
+
+        engine.start("{\"socksPort\":0}").use { session ->
+            assertEquals(24_102, session.port)
+        }
+        assertEquals(0, allocated.size)
+    }
+
+    @Test
+    fun `typed helper bind error retries on a fresh automatic port`() = withExecutable { executable ->
+        var starts = 0
+        val allocated = ArrayDeque(listOf(24_105, 24_106))
+        val engine = ByeDpiDesktopEngine.forTesting(
+            executable = executable,
+            processLauncher = ByeDpiProcessLauncher { _, _, _ ->
+                starts++
+                if (starts == 1) throw ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException(
+                    "Порт ByeDPI уже занят", errorCode = "PORT_IN_USE",
+                )
+                FakeManagedProcess(terminateResults = listOf(true))
+            },
+            availabilityProvider = { readyCapabilities() },
+            portAllocator = { allocated.removeFirst() },
+            isPortTaken = { false },
+            readinessProbe = { true },
+        )
+        engine.start("{\"socksPort\":0}").use { assertEquals(24_106, it.port) }
+        assertEquals(2, starts)
+    }
+
+    @Test
+    fun `automatic port selection does not retry a failure when port is free`() = withExecutable { executable ->
+        var launches = 0
+        var allocated = 0
+        val engine = ByeDpiDesktopEngine.forTesting(
+            executable = executable,
+            processLauncher = ByeDpiProcessLauncher { _, _, _ ->
+                launches++
+                throw IllegalStateException("ordinary failure")
+            },
+            availabilityProvider = { readyCapabilities() },
+            portAllocator = { allocated++; 24_103 },
+            isPortTaken = { false },
+            readinessProbe = { true },
+        )
+        assertThrows(IllegalStateException::class.java) { engine.start("{\"socksPort\":0}") }
+        assertEquals(1, launches)
+        assertEquals(1, allocated)
+    }
+
+    @Test
+    fun `an unrelated early exit does not retry even if the port becomes occupied`() = withExecutable { executable ->
+        val child = FakeManagedProcess(terminateResults = listOf(true))
+        child.exitUnexpectedly(7)
+        var allocations = 0
+        var checks = 0
+        val engine = ByeDpiDesktopEngine.forTesting(
+            executable = executable,
+            processLauncher = ByeDpiProcessLauncher { _, _, _ -> child },
+            availabilityProvider = { readyCapabilities() },
+            portAllocator = { allocations++; 24_104 },
+            isPortTaken = { checks++; checks > 1 },
+            readinessProbe = { error("Exited process must not be probed") },
+        )
+        assertThrows(IllegalStateException::class.java) { engine.start("{\"socksPort\":0}") }
+        assertEquals(1, allocations)
+        assertEquals(1, child.terminateCalls)
+    }
+
     private fun engine(
         executable: Path,
         launcher: ByeDpiProcessLauncher,
         startupTimeoutMillis: Long = 1,
         readinessProbe: ((Int) -> Boolean)? = { true },
         portAllocator: () -> Int = { 24_001 },
+        isPortTaken: ((Int) -> Boolean)? = null,
     ) = ByeDpiDesktopEngine.forTesting(
         executable = executable,
         startupTimeoutMillis = startupTimeoutMillis,
@@ -403,7 +484,15 @@ class ByeDpiDesktopEngineLifecycleTest {
             )
         },
         portAllocator = portAllocator,
+        isPortTaken = isPortTaken,
         readinessProbe = readinessProbe,
+    )
+
+    private fun readyCapabilities() = ByeDpiDesktopCapabilities(
+        runtimePlatformSupported = true,
+        localSocksSupported = true,
+        fullTunnelRoutingSupported = true,
+        reason = "ready",
     )
 
     private fun withExecutable(block: (Path) -> Unit) {

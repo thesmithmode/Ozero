@@ -188,7 +188,7 @@ internal class MainProfileBackupContentTest : MainAppContentFixture() {
             settle()
             assertEquals(initial, state.preferencesStore.load())
             assertNull(state.savedDesktopServerId)
-            onNodeWithText("Сохранить выбор").assertIsNotEnabled()
+            onNodeWithTag(ru.ozero.desktop.settings.DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG).assertExists()
         }
     }
 }

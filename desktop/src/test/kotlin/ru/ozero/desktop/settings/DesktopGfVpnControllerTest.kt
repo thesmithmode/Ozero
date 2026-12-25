@@ -391,7 +391,7 @@ class DesktopGfVpnControllerTest {
     @Test
     fun unsupportedPlatformDoesNotReadSources() {
         val requests = mutableListOf<String>()
-        val controller = controller(os = "Windows 11", onFetch = { requests += it })
+        val controller = controller(os = "Mac OS X", onFetch = { requests += it })
         val settings = GfVpnV2Settings(subscriptionUrls = listOf("https://sub.example/new"))
         assertEquals(GfVpnV2Runtime.UNSUPPORTED_MESSAGE, controller.prepareStart(settings).exceptionOrNull()?.message)
         assertTrue(requests.isEmpty(), requests.toString())
@@ -411,10 +411,7 @@ class DesktopGfVpnControllerTest {
         assertEquals(DesktopGfVpnController.MISSING_NODES_MESSAGE, missing.exceptionOrNull()?.message)
 
         val windows = controller(os = "Windows 11")
-        assertFalse(windows.supported)
-        assertEquals(
-            GfVpnV2Runtime.UNSUPPORTED_MESSAGE,
-            windows.prepareStart(GfVpnV2Settings(manualLinks = fast)).exceptionOrNull()?.message,
-        )
+        assertTrue(windows.supported)
+        assertTrue(windows.prepareStart(GfVpnV2Settings(manualLinks = fast)).isSuccess)
     }
 }

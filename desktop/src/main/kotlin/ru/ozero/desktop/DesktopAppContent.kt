@@ -16,7 +16,6 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopLogStore
-import ru.ozero.desktop.settings.DesktopServersScreen
 import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.resolveDesktopWarpProfile
@@ -486,18 +485,7 @@ private fun DesktopAppState.DesktopHomeSessionContent(
             }
             when (selectedTab) {
                 DesktopTab.Home -> HomePage(Modifier.weight(1f), home, actions)
-                DesktopTab.Servers -> DesktopServersScreen(
-                    modifier = Modifier.weight(1f),
-                    selectedServerId = selectedDesktopServerId,
-                    savedServerId = savedDesktopServerId,
-                    preferencesError = desktopServerSelectionError,
-                    onServerSelect = {
-                        selectedDesktopServerId = it
-                        desktopServerSelectionError = null
-                    },
-                    onSaveSelection = saveDesktopServerSelection,
-                    onClearSelection = clearDesktopServerSelection,
-                )
+                DesktopTab.Servers -> AppSettingsGfVpn(Modifier.weight(1f))
                 DesktopTab.SplitTunnel -> AppSplitTunnel(Modifier.weight(1f))
                 DesktopTab.Settings -> AppSettings(Modifier.weight(1f))
             }

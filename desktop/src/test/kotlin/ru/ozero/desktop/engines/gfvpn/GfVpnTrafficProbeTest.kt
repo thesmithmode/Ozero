@@ -132,6 +132,29 @@ class GfVpnTrafficProbeTest {
     }
 
     @Test
+    fun `domain fallback sends SOCKS domain and validates TLS without local DNS`() {
+        val tls = localTls
+        MockWebServer().use { server ->
+            server.useHttps(tls.server.socketFactory, false)
+            server.start(LOOPBACK, 0)
+            LocalSocks(server.port).use { proxy ->
+                val target = GfVpnTrafficProbe.Endpoint(
+                    "https://probe.example.test:${server.port}/trace", GfVpnTrafficProbe.Format.TRACE, remoteDns = true,
+                )
+                val trust = GfVpnTrafficProbe.TestTrust(tls.client.socketFactory, tls.manager)
+                server.enqueue(MockResponse().setBody("ip=8.8.8.8\nts=1700000000\ncolo=AMS\n"))
+                assertTrue(GfVpnTrafficProbe.verify(proxy.port, SocksCredentials("user", "password"), listOf(target), trust))
+                assertEquals(3, proxy.lastAddressType)
+                assertEquals("probe.example.test", proxy.lastDestination)
+                assertEquals(1, server.requestCount)
+                val wrongName = target.copy(url = "https://wrong.example.test:${server.port}/trace")
+                assertFalse(GfVpnTrafficProbe.verify(proxy.port, SocksCredentials("user", "password"), listOf(wrongName), trust))
+                assertEquals(1, server.requestCount)
+            }
+        }
+    }
+
+    @Test
     fun `rejects redirects private addresses and oversized responses and tries next target`() {
         val tls = localTls
         MockWebServer().use { server ->
@@ -195,6 +218,8 @@ class GfVpnTrafficProbeTest {
         private val listener = ServerSocket(0, 20, LOOPBACK)
         private val sockets = java.util.concurrent.ConcurrentHashMap.newKeySet<Socket>()
         val port: Int get() = listener.localPort
+        @Volatile var lastAddressType: Int? = null
+        @Volatile var lastDestination: String? = null
 
         init {
             thread(isDaemon = true) {
@@ -227,13 +252,16 @@ class GfVpnTrafficProbeTest {
                     if (!accepted) return
                     check(input.readUnsignedByte() == 5 && input.readUnsignedByte() == 1)
                     check(input.readUnsignedByte() == 0)
-                    val size = when (input.readUnsignedByte()) {
+                    val addressType = input.readUnsignedByte()
+                    val size = when (addressType) {
                         1 -> 4
                         3 -> input.readUnsignedByte()
                         4 -> 16
                         else -> return
                     }
-                    input.readFully(ByteArray(size))
+                    val address = ByteArray(size).also(input::readFully)
+                    lastAddressType = addressType
+                    lastDestination = if (addressType == 3) address.toString(Charsets.US_ASCII) else null
                     input.readUnsignedShort()
                     Socket(LOOPBACK, destinationPort).use { upstream ->
                         sockets.add(upstream)
@@ -277,7 +305,7 @@ class GfVpnTrafficProbeTest {
                 val process = ProcessBuilder(
                     keytool.toString(), "-genkeypair", "-alias", "peer", "-keyalg", "RSA", "-keysize", "2048",
                     "-storetype", "PKCS12", "-keystore", store.toString(), "-storepass", password,
-                    "-keypass", password, "-dname", "CN=Local test", "-ext", "SAN=ip:127.0.0.1",
+                    "-keypass", password, "-dname", "CN=Local test", "-ext", "SAN=ip:127.0.0.1,dns:probe.example.test",
                     "-validity", "2", "-noprompt",
                 ).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
                 if (!process.waitFor(30, TimeUnit.SECONDS)) {

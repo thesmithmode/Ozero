@@ -331,7 +331,7 @@ private fun DesktopAppState.startUrnetworkEngine(
     consentHandover: Boolean,
     cancellation: DesktopEngineSwitch.Cancellation?,
 ): CompletableFuture<DesktopEngineStartOutcome> {
-    return CompletableFuture.supplyAsync<CompletableFuture<DesktopEngineStartOutcome>> {
+    return CompletableFuture.supplyAsync<CompletableFuture<DesktopEngineStartOutcome>>({
         val worker = Thread.currentThread()
         if (cancellation?.isCancelled == true) {
             CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
@@ -388,7 +388,7 @@ private fun DesktopAppState.startUrnetworkEngine(
                 cancellation?.clearCancelCallback()
             }
         }
-    }.thenCompose { it }
+    }, DesktopIoExecutors.executor).thenCompose { it }
 }
 
 internal fun UrnetworkDesktopConnection.reportOwnedExitOnEdt(
@@ -429,7 +429,7 @@ private fun DesktopAppState.startWarpEngine(
             slot.name,
             consentHandover = consentHandover,
             ipv6Enabled = userPreferences.ipv6Enabled,
-        ).thenComposeAsync { result ->
+        ).thenComposeAsync({ result ->
             when (result) {
                 DesktopWarpConnection.StartupAttemptResult.Active -> {
                     val target = warpConnection.egressTarget()
@@ -478,7 +478,7 @@ private fun DesktopAppState.startWarpEngine(
                 DesktopWarpConnection.StartupAttemptResult.NotStarted ->
                     CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
             }
-        }
+        }, DesktopIoExecutors.executor)
     }
 }
 
@@ -495,7 +495,7 @@ private fun DesktopAppState.startFptnEngine(
             token,
             candidates,
             fptnSni,
-        ).thenComposeAsync { result ->
+        ).thenComposeAsync({ result ->
             when (result) {
                 FptnDesktopConnection.StartAttemptResult.ACTIVE -> {
                     val target = fptnConnection.activeEgressTarget()
@@ -537,7 +537,7 @@ private fun DesktopAppState.startFptnEngine(
                 FptnDesktopConnection.StartAttemptResult.NOT_STARTED ->
                     CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
             }
-        }
+        }, DesktopIoExecutors.executor)
     }
 }
 

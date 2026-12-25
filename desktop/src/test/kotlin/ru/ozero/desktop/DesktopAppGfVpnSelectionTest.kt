@@ -73,9 +73,17 @@ class DesktopAppGfVpnSelectionTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                setContent { fixture.Content() }
-                settle()
-                runOnIdle { fixture.navigationState.openSettingsTab(DesktopTab.Servers) }
+                val state = fixture.contentState()
+                setContent {
+                    ru.ozero.desktop.settings.DesktopServersScreen(
+                        selectedServerId = state.selectedDesktopServerId,
+                        savedServerId = state.savedDesktopServerId,
+                        preferencesError = state.desktopServerSelectionError,
+                        onServerSelect = { state.selectedDesktopServerId = it },
+                        onSaveSelection = state.saveDesktopServerSelection,
+                        onClearSelection = state.clearDesktopServerSelection,
+                    )
+                }
                 settle()
                 onAllNodesWithText(savedOption.label).assertCountEquals(2)
                 onNodeWithText("Сохранить выбор").assertIsNotEnabled()
@@ -90,6 +98,22 @@ class DesktopAppGfVpnSelectionTest {
                 onNodeWithText("Сохранить выбор").assertIsNotEnabled()
                 assertEquals(savedOption.id, preferencesStore.load().selectedServerId)
 
+                val path = ru.ozero.desktop.settings.DesktopPaths.current.preferences()
+                val original = path.resolveSibling("${path.fileName}.original")
+                java.nio.file.Files.move(path, original)
+                try {
+                    java.nio.file.Files.createDirectory(path)
+                    java.nio.file.Files.writeString(path.resolve("blocker"), "occupied")
+                    onNodeWithText("Очистить выбор").performSemanticsAction(SemanticsActions.OnClick)
+                    settle()
+                    onNodeWithText("Не удалось очистить выбор сервера в настройках ПК.").assertIsDisplayed()
+                    onNodeWithTag(DESKTOP_GFVPN_SERVER_SELECTOR_TEST_TAG).assertTextContains(draftOption.label)
+                } finally {
+                    java.nio.file.Files.deleteIfExists(path.resolve("blocker"))
+                    java.nio.file.Files.deleteIfExists(path)
+                    java.nio.file.Files.move(original, path)
+                }
+                assertEquals(savedOption.id, preferencesStore.load().selectedServerId)
                 onNodeWithText("Очистить выбор").performSemanticsAction(SemanticsActions.OnClick)
                 settle()
                 onNodeWithTag(DESKTOP_GFVPN_SERVER_SELECTOR_TEST_TAG).assertTextContains("Выберите сервер")
@@ -104,9 +128,17 @@ class DesktopAppGfVpnSelectionTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                setContent { fixture.Content() }
-                settle()
-                runOnIdle { fixture.navigationState.openSettingsTab(DesktopTab.Servers) }
+                val state = fixture.contentState()
+                setContent {
+                    ru.ozero.desktop.settings.DesktopServersScreen(
+                        selectedServerId = state.selectedDesktopServerId,
+                        savedServerId = state.savedDesktopServerId,
+                        preferencesError = state.desktopServerSelectionError,
+                        onServerSelect = { state.selectedDesktopServerId = it },
+                        onSaveSelection = state.saveDesktopServerSelection,
+                        onClearSelection = state.clearDesktopServerSelection,
+                    )
+                }
                 settle()
                 onNodeWithText("Выберите сервер").assertIsDisplayed()
                 onNodeWithText("Сервер не выбран").assertIsDisplayed()
@@ -130,7 +162,12 @@ class DesktopAppGfVpnSelectionTest {
                     mainClock.autoAdvance = false
                     setContent { fixture.Content() }
                     settle()
-                    openGfVpnSettings()
+                    if (pass == 0) {
+                        runOnIdle { fixture.navigationState.openSettingsTab(DesktopTab.Servers) }
+                        settle()
+                    } else {
+                        openGfVpnSettings()
+                    }
                     val choice = onNodeWithTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + node.key)
                     if (pass == 0) {
                         onNodeWithTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + "auto").assertIsSelected()

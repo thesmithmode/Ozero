@@ -1,14 +1,11 @@
 package ru.ozero.desktop.engines.gfvpn
 
 import java.io.IOException
-import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.net.ServerSocket
 import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.attribute.PosixFilePermissions
 import java.security.SecureRandom
 import java.util.Comparator
 import java.util.HexFormat
@@ -18,9 +15,11 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import ru.ozero.desktop.vpn.core.DesktopLoopbackOnlyProxyEngine
+import ru.ozero.desktop.vpn.core.DesktopLoopbackPorts
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import ru.ozero.desktop.vpn.core.SocksCredentials
 import ru.ozero.desktop.vpn.routing.RouteInputs
+import ru.ozero.desktop.settings.DesktopPrivateFiles
 
 /**
  * gfVPN v2: runs the official Xray-core, hysteria2 or sing-box binary as a child process for one node
@@ -42,6 +41,8 @@ class GfVpnV2Engine(
     private val trafficProbe: (Int, SocksCredentials) -> Boolean = GfVpnTrafficProbe::verify,
     private val removeDirectory: (Path) -> Unit = { deleteTree(it) },
 ) : DesktopLoopbackOnlyProxyEngine {
+    internal var reserveLoopbackPort: () -> Int = DesktopLoopbackPorts::allocate
+
     override val id: String = ID
     private val ipv4Hosts = ipv4Hosts?.mapValues { (_, addresses) -> addresses.toList() }
     internal var attemptHistory = GfVpnAttemptHistory()
@@ -100,7 +101,6 @@ class GfVpnV2Engine(
         val attempts =
             ArrayDeque(round.prioritizeAttempts(candidateAttempts(candidates, reachableAddresses)).take(maxAttempts))
         var lastFailure: Exception? = null
-        var retriedLocalBind = false
         while (attempts.isNotEmpty()) {
             val (node, runtimeNode) = attempts.removeFirst()
             checkStartupNotInterrupted()
@@ -108,10 +108,7 @@ class GfVpnV2Engine(
                 return startNode(node, runtimeNode).also { round.succeeded(node, runtimeNode) }
             } catch (exit: GfVpnRuntimeExit) {
                 checkStartupNotInterrupted()
-                if (!retriedLocalBind && exit.kind == GfVpnExitCause.LOCAL_BIND) {
-                    retriedLocalBind = true
-                    attempts.addFirst(node to runtimeNode)
-                } else if (exit.kind != GfVpnExitCause.LOCAL_BIND && exit.kind != GfVpnExitCause.PERMISSION) {
+                if (exit.kind != GfVpnExitCause.LOCAL_BIND && exit.kind != GfVpnExitCause.PERMISSION) {
                     round.failed(node, runtimeNode)
                 }
                 lastFailure = exit
@@ -165,11 +162,31 @@ class GfVpnV2Engine(
             "Runtime " + node.protocol.runtime.name.lowercase() + " отсутствует в пакете"
         }
         checkStartupNotInterrupted()
+        var retryablePort: Int? = null
+        return DesktopLoopbackPorts.withFreshPort(
+            attempts = 2,
+            allocate = reserveLoopbackPort,
+            isTaken = { port ->
+                !Thread.currentThread().isInterrupted && ownedProcess == null && ownedDirectory == null &&
+                    retryablePort == port
+            },
+        ) { port ->
+            retryablePort = null
+            try {
+                startNodeOnPort(node, runtimeNode, binary, port)
+            } catch (failure: GfVpnRuntimeExit) {
+                if (failure.kind == GfVpnExitCause.LOCAL_BIND) retryablePort = port
+                throw failure
+            }
+        }
+    }
+
+    private fun startNodeOnPort(node: GfVpnNode, runtimeNode: GfVpnNode, binary: Path, port: Int): ProxyEngineSession {
         Files.createDirectories(workingRoot)
+        secureGfVpnDirectory(workingRoot)
         val workDir = createPrivateDirectory(workingRoot)
         ownedDirectory = workDir
         try {
-            val port = reserveLoopbackPort()
             val credentials = SocksCredentials("ozero", randomSecret())
             val configFile = writePrivateConfig(workDir, runtimeNode, port, credentials)
             val builder = ProcessBuilder(
@@ -177,6 +194,18 @@ class GfVpnV2Engine(
             ).directory(workDir.toFile()).redirectErrorStream(true)
             builder.environment()["XRAY_LOCATION_ASSET"] = workDir.toString()
             builder.environment()["HYSTERIA_DISABLE_UPDATE_CHECK"] = "1"
+            if (node.protocol.runtime == GfVpnRuntimeKind.SINGBOX) {
+                val libraryPath = if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+                    "PATH"
+                } else {
+                    "LD_LIBRARY_PATH"
+                }
+                val existing = builder.environment()[libraryPath].orEmpty().trim()
+                builder.environment()[libraryPath] = listOfNotNull(
+                    binary.parent.toString(),
+                    existing.takeIf(String::isNotEmpty),
+                ).joinToString(System.getProperty("path.separator"))
+            }
             val launched = processStarter(builder)
             ownedProcess = launched
             val output = GfVpnStartupOutput(port) { launched.inputStream }
@@ -239,7 +268,8 @@ class GfVpnV2Engine(
 
     private fun writePrivateConfig(workDir: Path, node: GfVpnNode, port: Int, credentials: SocksCredentials): Path {
         val file = workDir.resolve("config.json")
-        Files.createFile(file, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+        DesktopPrivateFiles.create(file)
+        DesktopPrivateFiles.secureOwnedFile(file)
         val config = GfVpnRuntimeConfigs.build(node, port, credentials, ipv6Enabled = ipv6Enabled)
         Files.writeString(file, config, StandardCharsets.UTF_8)
         return file
@@ -336,14 +366,8 @@ class GfVpnV2Engine(
 
         private fun randomSecret(): String = HexFormat.of().formatHex(ByteArray(SECRET_BYTES).also(random::nextBytes))
 
-        private fun reserveLoopbackPort(): Int =
-            ServerSocket(0, 1, InetAddress.getByName(GfVpnRuntimeConfigs.LOOPBACK)).use { it.localPort }
-
-        private fun createPrivateDirectory(parent: Path): Path = Files.createTempDirectory(
-            parent,
-            "gfvpn2-",
-            PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")),
-        )
+        private fun createPrivateDirectory(parent: Path): Path =
+            Files.createTempDirectory(parent, "gfvpn2-").let(::secureNewGfVpnDirectory)
 
         private fun deleteTree(root: Path) {
             if (!Files.exists(root)) return
