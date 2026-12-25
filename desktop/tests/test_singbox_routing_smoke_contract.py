@@ -1,6 +1,9 @@
 import ast
+import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock
 
 
 SMOKE_PATH = Path(__file__).with_name("smoke_singbox_routing_traffic.py")
@@ -14,6 +17,75 @@ FUNCTIONS = {
 
 
 class SingboxRoutingSmokeContractTest(unittest.TestCase):
+    def windows_smoke(self, stdout, returncode=0, stderr=""):
+        spec = importlib.util.spec_from_file_location("routing_smoke", SMOKE_PATH)
+        smoke = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(smoke)
+        smoke.os = SimpleNamespace(name="nt")
+        smoke.INTERFACE = "ozroute-123456"
+        smoke.powershell = Mock(return_value=SimpleNamespace(stdout=stdout, stderr=stderr, returncode=returncode))
+        return smoke
+
+    def test_address_creation_waits_for_ipv4_and_confirms_active_store_before_success(self):
+        smoke = self.windows_smoke("TUN_OWNED|42\nTUN_ADDRESS|created|42\n")
+        owned = []
+        smoke.ensure_windows_tun_address(owned)
+        self.assertEqual([("172.19.0.1", 30, 42)], owned)
+        script = smoke.powershell.call_args.args[0]
+        self.assertLess(script.index("Get-NetIPInterface"), script.index("New-NetIPAddress"))
+        self.assertIn("Get-NetIPAddress -AddressFamily IPv4 -PolicyStore ActiveStore", script)
+        self.assertLess(script.index("New-NetIPAddress"), script.rindex("if (Read-ExactAddress)"))
+        self.assertIn("$_.InterfaceAlias -eq $alias", script)
+        self.assertIn("$rows.Count -ne 1 -or $exact.Count -ne 1", script)
+        self.assertIn("Start-Sleep -Milliseconds 200", script)
+
+    def test_postcondition_failure_keeps_cleanup_metadata_without_logging_native_text(self):
+        smoke = self.windows_smoke(
+            "TUN_OWNED|42\nTUN_FAILURE|verify|7|-2146233087|1168\nsecret\n",
+            returncode=1,
+            stderr="sensitive host and script",
+        )
+        owned = []
+        with self.assertRaises(RuntimeError) as raised:
+            smoke.ensure_windows_tun_address(owned)
+        self.assertEqual([("172.19.0.1", 30, 42)], owned)
+        self.assertEqual(
+            "Windows smoke TUN IPv4 failed exit=1 stage=verify category=7 hresult=-2146233087 win32=1168",
+            str(raised.exception),
+        )
+        self.assertFalse(smoke.powershell.call_args.kwargs["check"])
+
+    def test_shell_parse_errors_include_only_the_bounded_category(self):
+        smoke = self.windows_smoke(
+            "TUN_FAILURE|secret|1|2|3\n", returncode=1, stderr="ParserError: private command"
+        )
+        with self.assertRaises(RuntimeError) as raised:
+            smoke.ensure_windows_tun_address([])
+        self.assertEqual(
+            "Windows smoke TUN IPv4 failed exit=1 stage=powershell category=ParserError",
+            str(raised.exception),
+        )
+
+    def test_existing_address_is_never_claimed_and_inconsistent_identity_fails(self):
+        smoke = self.windows_smoke("TUN_ADDRESS|existing|42\n")
+        owned = []
+        smoke.ensure_windows_tun_address(owned)
+        self.assertEqual([], owned)
+        for output in ("TUN_ADDRESS|created|42", "TUN_OWNED|42\nTUN_ADDRESS|created|43", "TUN_ADDRESS|existing|0"):
+            with self.assertRaises(RuntimeError):
+                self.windows_smoke(output).ensure_windows_tun_address([])
+        with self.assertRaisesRegex(RuntimeError, "identity changed"):
+            smoke.ensure_windows_tun_address([("172.19.0.1", 30, 43)])
+
+    def test_created_adapter_is_held_through_process_and_address_cleanup(self):
+        setup = FUNCTIONS["create_windows_tun_adapter"]
+        main = FUNCTIONS["main"]
+        self.assertIn('("wintun" + INTERFACE).encode("utf-8")', setup)
+        self.assertIn("return api, adapter_handle", setup)
+        self.assertLess(main.index("stop_process(process)"), main.index("api.WintunCloseAdapter(handle)"))
+        self.assertLess(main.index("remove_owned_windows_addresses(owned_addresses)"), main.index("api.WintunCloseAdapter(handle)"))
+        self.assertLess(main.index("api.WintunCloseAdapter(handle)"), main.index("remove_interface()"))
+
     def test_windows_tun_address_is_bound_to_the_exact_adapter_before_routes(self):
         ensure_address = FUNCTIONS["ensure_windows_tun_address"]
         install_route = FUNCTIONS["install_route"]
