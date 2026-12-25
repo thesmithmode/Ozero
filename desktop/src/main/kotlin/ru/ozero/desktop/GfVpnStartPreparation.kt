@@ -9,7 +9,6 @@ import ru.ozero.desktop.settings.DesktopGfVpnStartFailure
 import ru.ozero.desktop.engines.gfvpn.GfVpnRefreshResult
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
-import ru.ozero.desktop.vpn.routing.LinuxRouteHandoverIdentity
 
 /** The cancellation lock serializes the final check with registration of the policy start. */
 internal fun <T> prepareGfVpnStart(

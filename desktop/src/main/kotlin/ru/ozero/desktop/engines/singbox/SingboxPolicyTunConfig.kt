@@ -51,11 +51,12 @@ private fun containsWindowsProcessSelector(rules: JSONArray?): Boolean = rules?.
 
 private fun containsWindowsProcessSelector(value: JSONObject): Boolean =
     value.keySet().any { key ->
-        key in WINDOWS_PROCESS_SELECTOR_KEYS || when (val nested = value.opt(key)) {
-            is JSONObject -> containsWindowsProcessSelector(nested)
-            is JSONArray -> scanWindowsProcessSelectors(nested)
-            else -> false
-        }
+        key in WINDOWS_PROCESS_SELECTOR_KEYS ||
+            when (val nested = value.opt(key)) {
+                is JSONObject -> containsWindowsProcessSelector(nested)
+                is JSONArray -> scanWindowsProcessSelectors(nested)
+                else -> false
+            }
     }
 
 private fun scanWindowsProcessSelectors(values: JSONArray): Boolean =
@@ -66,6 +67,8 @@ private fun scanWindowsProcessSelectors(values: JSONArray): Boolean =
             else -> false
         }
     }
+
+private data class PolicyAddressFamilies(val tunnelIpv6: Boolean, val upstreamIpv6: Boolean)
 
 /** Redacted, structurally validated config for the helper-owned desktop policy TUN. */
 internal class SingboxPolicyTunConfig private constructor(
@@ -80,12 +83,14 @@ internal class SingboxPolicyTunConfig private constructor(
     val bridgeRouteTables: List<Int>,
     val warpTelegramRoutes: List<WarpTelegramRoute>,
     val bypassLan: Boolean,
-    val ipv6Enabled: Boolean,
-    val upstreamIpv6Enabled: Boolean,
+    private val addressFamilies: PolicyAddressFamilies,
     val dnsServerAddress: String,
     internal val requiresWindowsWarpHevAttachment: Boolean,
     internal val sourceJson: String,
 ) {
+    val ipv6Enabled: Boolean get() = addressFamilies.tunnelIpv6
+    val upstreamIpv6Enabled: Boolean get() = addressFamilies.upstreamIpv6
+
     override fun toString(): String =
         "SingboxPolicyTunConfig(interfaceName=$interfaceName, upstreamHosts=${upstreamHosts.size})"
 
@@ -607,8 +612,7 @@ internal class SingboxPolicyTunConfig private constructor(
                 bridgeRouteTables = bridgeTags.indices.map { BRIDGE_TABLE_INDEX_BASE + it },
                 warpTelegramRoutes = warpTelegramRoutes,
                 bypassLan = bypassLan,
-                ipv6Enabled = effectiveIpv6Enabled,
-                upstreamIpv6Enabled = ipv6Enabled,
+                addressFamilies = PolicyAddressFamilies(effectiveIpv6Enabled, ipv6Enabled),
                 dnsServerAddress = dnsServerAddress,
                 requiresWindowsWarpHevAttachment = usesWarpBridge,
                 sourceJson = sourceJson,
@@ -658,9 +662,10 @@ private fun buildRoutingConfig(
     }
     val targets = normalizeTargets(activeTarget, availableTargets)
     require(
-        !isWindowsHost() || config.enabledGroups.none { group ->
-            group.sources.processNames.isNotEmpty() || group.sources.processPaths.isNotEmpty()
-        },
+        !isWindowsHost() ||
+            config.enabledGroups.none { group ->
+                group.sources.processNames.isNotEmpty() || group.sources.processPaths.isNotEmpty()
+            },
     ) { WINDOWS_PROCESS_SELECTOR_UNSUPPORTED }
     targets.forEach(::requirePolicyTargetUpstreams)
     val tagsByEngineId = targets.associate { target ->
