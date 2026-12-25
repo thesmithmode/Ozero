@@ -111,8 +111,8 @@ class StartSequenceCoordinatorContractTest {
             "OzeroVpnService обязан инжектить startSequence через by lazy.",
         )
         assertTrue(
-            serviceSource.contains("startSequence.run()"),
-            "startVpn обязан вызывать startSequence.run() вместо inline runStartSequence.",
+            serviceSource.contains("startSequence.run(explicit)"),
+            "startVpn обязан передавать признак запуска в startSequence.run(explicit).",
         )
     }
 

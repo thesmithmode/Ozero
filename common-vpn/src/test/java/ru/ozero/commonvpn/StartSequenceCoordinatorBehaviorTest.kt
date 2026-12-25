@@ -161,9 +161,7 @@ class StartSequenceCoordinatorBehaviorTest {
         verify(exactly = 0) { blocked.tunnelGateway.start(any()) }
 
         val accepted = startFixture(engine, settings = saved)
-        accepted.state.explicitStart.set(true)
-        accepted.coordinator.run()
-        assertFalse(accepted.state.explicitStart.get())
+        accepted.coordinator.run(explicit = true)
         assertEquals(1, accepted.settingsRepository.confirmations)
         assertIs<TunnelState.Connected>(accepted.tunnelController.state.value)
         assertEquals(listOf("MASQUE:PROXY"), accepted.sessionRecorder.startedEngines)

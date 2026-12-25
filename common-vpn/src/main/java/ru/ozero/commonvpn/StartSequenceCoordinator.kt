@@ -66,7 +66,6 @@ class StartSequenceState(
     val stopping: AtomicBoolean,
 ) {
     internal val platformRequest = PlatformVpnRequest()
-    internal val explicitStart = AtomicBoolean(false)
 }
 
 internal fun TunSpec.forSplitMode(mode: SplitTunnelMode): TunSpec =
@@ -109,9 +108,9 @@ class StartSequenceCoordinator(
 ) {
     private val tunEstablisher = StartTunEstablisher(packageName, deps, state, stopVpnRequest)
 
-    suspend fun run() {
+    suspend fun run(explicit: Boolean = false) {
         if (state.stopping.get()) return
-        val settings = readConfirmedSettings()?.let(state.platformRequest::select)
+        val settings = readConfirmedSettings(explicit)?.let(state.platformRequest::select)
         if (state.stopping.get()) return
         val effectiveSettings = settings ?: run {
             PersistentLoggers.error(TAG, "Settings unavailable; startup aborted")
@@ -148,8 +147,7 @@ class StartSequenceCoordinator(
         }
     }
 
-    private suspend fun readConfirmedSettings(): SettingsModel? {
-        val explicit = state.explicitStart.getAndSet(false)
+    private suspend fun readConfirmedSettings(explicit: Boolean): SettingsModel? {
         return readStartupSetting {
             val settings = deps.settingsRepository.settings.first()
             if (settings.engineConfirmationRequired) {

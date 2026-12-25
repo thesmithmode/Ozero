@@ -173,7 +173,7 @@ class OzeroVpnService : android.net.VpnService() {
                 if (shutdownJobRef.get()?.isCompleted != false) stopping.set(false)
             },
             stopSelf = { stopSelf(it) },
-            startVpn = { startVpn() },
+            startVpn = { explicit -> startVpn(explicit && !runtimeConfigRestartInProgress.get()) },
             stopVpn = { stopVpn() },
             restartVpn = { restartVpn() },
             requirePlatformTunnel = startSequenceState.platformRequest::requireTunnel,
@@ -234,7 +234,7 @@ class OzeroVpnService : android.net.VpnService() {
                         false
                     }
                 },
-                startSequence = { startSequence.run() },
+                startSequence = { explicit -> startSequence.run(explicit) },
             ),
         )
     }
@@ -341,13 +341,13 @@ class OzeroVpnService : android.net.VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (destroyed.get()) return OzeroVpnServiceStartResult.NOT_STICKY
         PersistentLoggers.info(TAG, "onStartCommand action=${intent?.action} startId=$startId")
-        val explicit = intent?.action == ACTION_START && !starting.get() && !runtimeConfigRestartInProgress.get()
-        startSequenceState.explicitStart.set(explicit)
         return actionDispatcher.dispatch(intent?.action, startId)
     }
 
-    private fun startVpn() {
-        startCoordinator.start()
+    private fun startVpn() = startVpn(false)
+
+    private fun startVpn(explicit: Boolean) {
+        startCoordinator.start(explicit)
     }
 
     private fun engineExtras(): String {
