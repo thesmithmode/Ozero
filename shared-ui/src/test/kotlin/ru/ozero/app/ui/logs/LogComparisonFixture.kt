@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -15,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import ru.ozero.app.ui.theme.OzeroTheme
 
 internal val logComparisonInput = "vless://secret@example.invalid " +
     List(16) { "diagnostic message" }.joinToString(" ")
@@ -32,7 +32,7 @@ internal fun LogComparisonFixture(safeMessage: String) {
         message = Color.White,
         panel = Color(0xff04091a),
     )
-    MaterialTheme {
+    OzeroTheme {
         Surface {
             Column(Modifier.size(360.dp, 500.dp).testTag("logs_comparison_viewport")) {
                 SharedLogFilterRow(
