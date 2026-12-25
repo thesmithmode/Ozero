@@ -150,6 +150,7 @@ def main(argv=None):
             code = "ir" if source_name == "category-ir.srs" else "cn"
             file_name = f"region-geosite-{code}.srs"
             data = vendor[archive_name]
+            (output / file_name).write_bytes(data)
             regions[file_name] = {
                 "sha256": hashlib.sha256(data).hexdigest(), "size": len(data),
                 "url": (

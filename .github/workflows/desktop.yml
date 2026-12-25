@@ -3226,7 +3226,14 @@ jobs:
           $regions = Get-Content -LiteralPath 'desktop/src/main/resources/rulesets/regions-manifest.json' -Raw |
             ConvertFrom-Json
           $expectedRegionRuleSets = @($regions.PSObject.Properties.Name | ForEach-Object { 'rulesets/' + $_ })
-          if ($expectedRegionRuleSets.Count -ne 250) { throw 'Windows stage has an unexpected country GeoIP count.' }
+          $geoipRuleSets = @($expectedRegionRuleSets | Where-Object { $_ -match '^rulesets/region-geoip-[a-z]{2}\.srs$' })
+          $geositeRuleSets = @($expectedRegionRuleSets | Where-Object { $_ -match '^rulesets/region-geosite-' })
+          $expectedGeoSiteRuleSets = @('rulesets/region-geosite-cn.srs', 'rulesets/region-geosite-ir.srs')
+          if ($geoipRuleSets.Count -ne 250) { throw 'Windows stage has an unexpected country GeoIP count.' }
+          if ($geositeRuleSets.Count -ne 2 -or (($geositeRuleSets | Sort-Object) -join ',') -ne (($expectedGeoSiteRuleSets | Sort-Object) -join ',')) {
+            throw 'Windows stage has unexpected regional GeoSite files.'
+          }
+          if ($expectedRegionRuleSets.Count -ne 252) { throw 'Windows stage has an unexpected regional rule-set count.' }
           $jarEntries = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
           foreach ($jar in $jars) {
             $archive = [System.IO.Compression.ZipFile]::OpenRead($jar.FullName)

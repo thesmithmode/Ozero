@@ -1,4 +1,6 @@
+import hashlib
 import importlib.util
+import json
 from pathlib import Path
 import shutil
 import tempfile
@@ -48,6 +50,40 @@ class RuleSetVendorArchiveTest(unittest.TestCase):
 
             with self.assertRaises(SystemExit):
                 FETCH_RULESETS.load_vendor(corrupt, FETCH_RULESETS.VENDOR_SHA256, entries)
+
+    def test_main_stages_every_geoip_and_geosite_file_from_verified_archive(self):
+        entries = FETCH_RULESETS.read_list(ROOT / "desktop/rulesets/bundled.txt")
+        vendor, _ = FETCH_RULESETS.load_vendor(
+            FETCH_RULESETS.VENDOR_ARCHIVE,
+            FETCH_RULESETS.VENDOR_SHA256,
+            entries,
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "rulesets"
+            self.assertEqual(0, FETCH_RULESETS.main(["--output", str(output)]))
+
+            regions = json.loads((output / "regions-manifest.json").read_text(encoding="utf-8"))
+            geoip_names = {name for name in regions if name.startswith("region-geoip-")}
+            geosite_names = {name for name in regions if name.startswith("region-geosite-")}
+            self.assertEqual(250, len(geoip_names))
+            self.assertEqual({"region-geosite-cn.srs", "region-geosite-ir.srs"}, geosite_names)
+            self.assertEqual(252, len(regions))
+
+            expected_files = {
+                f"region-geoip-{Path(name).stem}.srs": data
+                for name, data in vendor.items()
+                if name.startswith("geoip/")
+            }
+            expected_files.update({
+                "region-geosite-cn.srs": vendor["geosite/cn.srs"],
+                "region-geosite-ir.srs": vendor["geosite/category-ir.srs"],
+            })
+            self.assertEqual(set(expected_files), set(regions))
+            for name, expected_data in expected_files.items():
+                actual_data = (output / name).read_bytes()
+                self.assertEqual(expected_data, actual_data, name)
+                self.assertEqual(len(actual_data), regions[name]["size"], name)
+                self.assertEqual(hashlib.sha256(actual_data).hexdigest(), regions[name]["sha256"], name)
 
 
 if __name__ == "__main__":
