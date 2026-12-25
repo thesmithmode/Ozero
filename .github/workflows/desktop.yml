@@ -2353,6 +2353,11 @@ jobs:
             echo "::error::Installed ByeDPI UI smoke did not complete a production Compose frame"
             exit 1
           ' bash "$OZERO_INSTALLED_LAUNCHER" "$success_marker" "$failure_marker"
+          test -f "$result_directory/fresh-byedpi-runtime.json"
+          sudo unshare --net -- sh -ec '
+            ip link set lo up
+            exec /usr/bin/python3 -I -B "$1" --runtime-config "$2"
+          ' sh "$PWD/desktop/tests/smoke_linux_deb_byedpi.py" "$result_directory/fresh-byedpi-runtime.json"
       - name: Stage third-party source directions with Debian package
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         run: install -m 0644 desktop/src/main/resources/THIRD-PARTY-SOURCE.txt desktop/build/compose/binaries/main/deb/THIRD-PARTY-SOURCE.txt

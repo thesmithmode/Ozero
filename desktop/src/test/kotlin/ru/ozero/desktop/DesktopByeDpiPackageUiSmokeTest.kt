@@ -10,12 +10,15 @@ import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.Path
+import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.enginebyedpi.ByeDpiUiArgsBuilder
+import ru.ozero.enginescore.settings.ByeDpiUiSettings
 
 @OptIn(ExperimentalTestApi::class)
 internal class DesktopByeDpiPackageUiSmokeTest {
@@ -38,6 +41,13 @@ internal class DesktopByeDpiPackageUiSmokeTest {
         }
         assertEquals("rendered", Files.readString(rendered))
         assertFalse(Files.exists(failed))
+        val runtime = JSONObject(Files.readString(directory.resolve("fresh-byedpi-runtime.json")))
+        assertEquals(
+            ByeDpiUiArgsBuilder.buildArgsOnly(ByeDpiUiSettings.DEFAULT).joinToString(" "),
+            runtime.getString("args"),
+        )
+        assertEquals(0, runtime.getInt("socksPort"))
+        assertFalse(Files.exists(directory.resolve("fresh-byedpi-settings.json")))
     }
 
     @Test
@@ -54,6 +64,16 @@ internal class DesktopByeDpiPackageUiSmokeTest {
         smoke.recordFrame()
         Files.delete(rendered)
         assertThrows(IllegalStateException::class.java) { smoke.verifyRendered() }
+        assertEquals("compose-failed", Files.readString(failed))
+    }
+
+    @Test
+    fun `existing profile cannot masquerade as a fresh installation`() {
+        val profile = directory.resolve("fresh-byedpi-settings.json")
+        Files.writeString(profile, "existing")
+        assertThrows(IllegalStateException::class.java) { smoke.recordFrame() }
+        assertEquals("existing", Files.readString(profile))
+        assertFalse(Files.exists(rendered))
         assertEquals("compose-failed", Files.readString(failed))
     }
 
