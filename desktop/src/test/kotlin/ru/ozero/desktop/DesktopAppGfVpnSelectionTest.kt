@@ -3,18 +3,15 @@ package ru.ozero.desktop
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Path
 import org.junit.jupiter.api.AfterEach
@@ -27,6 +24,7 @@ import ru.ozero.desktop.engines.gfvpn.GfVpnShareLinks
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.settings.DesktopGfVpnSettingsStore
 import ru.ozero.desktop.settings.DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX
+import ru.ozero.desktop.settings.DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 
@@ -71,24 +69,33 @@ class DesktopAppGfVpnSelectionTest {
                     } else {
                         openGfVpnSettings()
                     }
-                    val list = onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
-                    onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)).assertCountEquals(1)
                     val autoTag = DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + "auto"
                     val choiceTag = DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + node.key
-                    list.performScrollToNode(hasTestTag(autoTag))
-                    list.performScrollToNode(hasTestTag(choiceTag))
                     val choice = onNodeWithTag(choiceTag)
                     if (pass == 0) {
+                        scrollGfVpnToKey("fastest")
                         onNodeWithTag(autoTag).assertIsSelected()
+                    }
+                    scrollGfVpnToKey("node:" + node.key)
+                    if (pass == 0) {
                         choice.performSemanticsAction(SemanticsActions.OnClick)
                         settle()
                     }
-                    list.performScrollToNode(hasTestTag(choiceTag))
                     choice.assertIsSelected()
                     assertEquals(node.key, store.load().selection)
                     assertEquals("DE7", prefs.load().selectedServerId)
                 }
             }
+        }
+    }
+
+    private fun ComposeUiTest.scrollGfVpnToKey(key: String) {
+        // Lazy-list semantics waits for layout; the otherwise paused clock must advance during the scroll.
+        mainClock.autoAdvance = true
+        try {
+            onNodeWithTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG).performScrollToKey(key)
+        } finally {
+            mainClock.autoAdvance = false
         }
     }
 
