@@ -64,14 +64,26 @@ $cmd = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::Syst
 $setupCommand = 'call "' + $vcvars + '" >nul && set'
 $lines = @(& $cmd /d /s /c $setupCommand)
 if ($LASTEXITCODE -ne 0) { throw 'Could not initialize the Microsoft C++ environment.' }
-foreach ($line in $lines) {
-    if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process') }
-}
-$compiler = (Get-Command cl.exe -CommandType Application -ErrorAction Stop).Source
-$build = Join-Path $root ('Ozero-build-' + [Guid]::NewGuid().ToString('N'))
-if (Test-Path -LiteralPath $build) { throw 'Bootstrapper build directory already exists.' }
-New-Item -ItemType Directory -Path $build -ErrorAction Stop | Out-Null
-$pinSource = @"
+# vcvars is loaded only for this invocation. Record every value we change,
+# including variables that did not previously exist, and restore it on all exits.
+$originalEnvironment = @{}
+try {
+    foreach ($line in $lines) {
+        if ($line -match '^([^=]+)=(.*)$') {
+            $name = $Matches[1]
+            $value = $Matches[2]
+            $previous = [Environment]::GetEnvironmentVariable($name, 'Process')
+            if ($previous -cne $value) {
+                if (-not $originalEnvironment.ContainsKey($name)) { $originalEnvironment[$name] = $previous }
+                [Environment]::SetEnvironmentVariable($name, $value, 'Process')
+            }
+        }
+    }
+    $compiler = (Get-Command cl.exe -CommandType Application -ErrorAction Stop).Source
+    $build = Join-Path $root ('Ozero-build-' + [Guid]::NewGuid().ToString('N'))
+    if (Test-Path -LiteralPath $build) { throw 'Bootstrapper build directory already exists.' }
+    New-Item -ItemType Directory -Path $build -ErrorAction Stop | Out-Null
+    $pinSource = @"
 #pragma once
 #define OZERO_PUBLISHER L"$PublisherThumbprint"
 #define OZERO_MANIFEST_HASH L"$manifest"
@@ -81,23 +93,28 @@ $pinSource = @"
 #define OZERO_UNINSTALL_HASH L"$uninstallHash"
 #define OZERO_MODULE_HASH L"$moduleHash"
 "@
-[IO.File]::WriteAllText((Join-Path $build 'OzeroReleasePins.h'), $pinSource, [Text.UTF8Encoding]::new($false))
-try {
-    & $compiler /nologo /EHsc /std:c++17 /O2 /MT /D_WIN32_WINNT=0x0A00 "/I$build" "/Fe$bootstrapper" "/Fo$(Join-Path $build 'bootstrap.obj')" `
-        (Join-Path $PSScriptRoot 'OzeroBootstrapper.cpp') /link /DEPENDENTLOADFLAG:0x800 /MANIFEST:EMBED /MANIFESTUAC:NO `
-        "/MANIFESTINPUT:$(Join-Path $PSScriptRoot 'OzeroBootstrapper.manifest')" /SUBSYSTEM:CONSOLE
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $bootstrapper -PathType Leaf)) { throw 'Native bootstrapper compilation failed.' }
-    Sign-Component $bootstrapper
-    $verifiedBootstrapper = Get-AuthenticodeSignature -LiteralPath $bootstrapper
-    if ($verifiedBootstrapper.Status -ne 'Valid' -or
-        $verifiedBootstrapper.SignerCertificate.Thumbprint -ne $PublisherThumbprint) {
-        throw 'The generated service setup did not pass publisher signature verification.'
+    [IO.File]::WriteAllText((Join-Path $build 'OzeroReleasePins.h'), $pinSource, [Text.UTF8Encoding]::new($false))
+    try {
+        & $compiler /nologo /EHsc /std:c++17 /O2 /MT /D_WIN32_WINNT=0x0A00 "/I$build" "/Fe$bootstrapper" "/Fo$(Join-Path $build 'bootstrap.obj')" `
+            (Join-Path $PSScriptRoot 'OzeroBootstrapper.cpp') /link /DEPENDENTLOADFLAG:0x800 /MANIFEST:EMBED /MANIFESTUAC:NO `
+            "/MANIFESTINPUT:$(Join-Path $PSScriptRoot 'OzeroBootstrapper.manifest')" /SUBSYSTEM:CONSOLE
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $bootstrapper -PathType Leaf)) { throw 'Native bootstrapper compilation failed.' }
+        Sign-Component $bootstrapper
+        $verifiedBootstrapper = Get-AuthenticodeSignature -LiteralPath $bootstrapper
+        if ($verifiedBootstrapper.Status -ne 'Valid' -or
+            $verifiedBootstrapper.SignerCertificate.Thumbprint -ne $PublisherThumbprint) {
+            throw 'The generated service setup did not pass publisher signature verification.'
+        }
+    } catch {
+        if (Test-Path -LiteralPath $bootstrapper) { Remove-Item -LiteralPath $bootstrapper -Force -ErrorAction Stop }
+        throw
+    } finally {
+        Remove-Item -LiteralPath $build -Recurse -Force -ErrorAction Stop
     }
-} catch {
-    if (Test-Path -LiteralPath $bootstrapper) { Remove-Item -LiteralPath $bootstrapper -Force -ErrorAction Stop }
-    throw
 } finally {
-    Remove-Item -LiteralPath $build -Recurse -Force -ErrorAction Stop
+    foreach ($name in $originalEnvironment.Keys) {
+        [Environment]::SetEnvironmentVariable($name, $originalEnvironment[$name], 'Process')
+    }
 }
 Write-Output "Signed bootstrapper: $bootstrapper"
 Write-Output "Pinned package manifest SHA-256: $manifest"

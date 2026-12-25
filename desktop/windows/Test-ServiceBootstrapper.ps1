@@ -44,6 +44,28 @@ function Invoke-SetupAndCapture([string]$Executable, [string]$Argument, [int]$Ex
         Remove-Item -LiteralPath $stdoutPath, $stderrPath -Force -ErrorAction SilentlyContinue
     }
 }
+# Each build shares this PowerShell process. A successful or failed compiler
+# invocation must leave its environment unchanged for subsequent releases.
+function Invoke-CheckedBootstrapBuild([string]$PackageRoot, [string]$Thumbprint, [bool]$ExpectCompileFailure = $false) {
+    $before = [Environment]::GetEnvironmentVariables('Process')
+    $failure = $null
+    try {
+        & (Join-Path $PackageRoot 'Build-ServiceBootstrapper.ps1') -PackageRoot $PackageRoot -PublisherThumbprint $Thumbprint
+    } catch { $failure = $_ } finally {
+        $after = [Environment]::GetEnvironmentVariables('Process')
+        if ($before.Count -ne $after.Count) { throw 'Bootstrapper build changed the process environment.' }
+        foreach ($name in $before.Keys) {
+            if (-not $after.Contains($name) -or $before[$name] -cne $after[$name]) {
+                throw "Bootstrapper build did not restore process environment variable: $name"
+            }
+        }
+    }
+    if ($ExpectCompileFailure) {
+        if (-not $failure -or $failure.Exception.Message -notmatch 'Native bootstrapper compilation failed') {
+            throw 'The invalid native source did not produce the expected compiler failure.'
+        }
+    } elseif ($failure) { throw $failure }
+}
 if ((Test-Path -LiteralPath $installedRoot) -or (Test-Path -LiteralPath $msiRoot) -or
     (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue) -or @(Get-OzeroMsiProducts).Count) {
     throw 'Refusing to run bootstrapper smoke over an existing installation or service.'
@@ -71,7 +93,15 @@ try {
     $certificateFileCreated = $true
     Import-Certificate -FilePath $certificatePath -CertStoreLocation 'Cert:\LocalMachine\Root' | Out-Null
     Import-Certificate -FilePath $certificatePath -CertStoreLocation 'Cert:\LocalMachine\TrustedPublisher' | Out-Null
-    & (Join-Path $root 'Build-ServiceBootstrapper.ps1') -PackageRoot $root -PublisherThumbprint $thumbprint
+    # Fail after vcvars has been applied, then build three real releases in the
+    # same process. The source fixture is restored even when the check fails.
+    $nativeFixture = Join-Path $failureRoot 'OzeroBootstrapper.cpp'
+    $nativeBytes = [IO.File]::ReadAllBytes($nativeFixture)
+    try {
+        [IO.File]::WriteAllText($nativeFixture, '#error forced compiler failure', [Text.Encoding]::ASCII)
+        Invoke-CheckedBootstrapBuild $failureRoot $thumbprint $true
+    } finally { [IO.File]::WriteAllBytes($nativeFixture, $nativeBytes) }
+    Invoke-CheckedBootstrapBuild $root $thumbprint
     $bootstrapper = Join-Path $root 'Ozero-Service-Setup.exe'
     $signature = Get-AuthenticodeSignature -LiteralPath $bootstrapper
     if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $thumbprint) {
@@ -191,7 +221,7 @@ try {
     if ($parseErrors.Count -or -not $syntax.ParamBlock) { throw 'Could not prepare the update rollback fixture.' }
     $failureSource = $failureSource.Insert($syntax.ParamBlock.Extent.EndOffset, "`r`nthrow 'forced update smoke failure'`r`n")
     [IO.File]::WriteAllText($failureScript, $failureSource, [Text.UTF8Encoding]::new($false))
-    & (Join-Path $failureRoot 'Build-ServiceBootstrapper.ps1') -PackageRoot $failureRoot -PublisherThumbprint $thumbprint
+    Invoke-CheckedBootstrapBuild $failureRoot $thumbprint
     $oldExeHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $installedExe).Hash
     $failedUpdate = Start-Process -FilePath (Join-Path $failureRoot 'Ozero-Service-Setup.exe') -ArgumentList '--update' -Wait -PassThru
     if ($failedUpdate.ExitCode -eq 0 -or (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop).Status -ne 'Running' -or
@@ -199,7 +229,7 @@ try {
         (Test-Path -LiteralPath "$installedSetup.old") -or (Test-Path -LiteralPath "$installedSetup.new")) {
         throw 'A failed setup update did not restore the installed removal entry and running service.'
     }
-    & (Join-Path $updateRoot 'Build-ServiceBootstrapper.ps1') -PackageRoot $updateRoot -PublisherThumbprint $thumbprint
+    Invoke-CheckedBootstrapBuild $updateRoot $thumbprint
     $updateExe = Join-Path $updateRoot 'Ozero-Service-Setup.exe'
     $stateBytes = [IO.File]::ReadAllBytes($registrationStatePath)
     try {
