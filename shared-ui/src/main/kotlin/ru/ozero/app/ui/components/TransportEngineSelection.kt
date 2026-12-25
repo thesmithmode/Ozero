@@ -43,6 +43,12 @@ fun moveVisibleTransportPriorityIds(
     val rest = priority.filterNot { visibleTransportEngineId(it) == selected }
     val neighborIndex = rest.indexOfFirst { visibleTransportEngineId(it) == neighbor }
     if (neighborIndex < 0) return priority
-    val insertion = if (delta < 0) neighborIndex else neighborIndex + 1
+    var insertion = neighborIndex
+    if (delta > 0) {
+        insertion++
+        while (insertion < rest.size && visibleTransportEngineId(rest[insertion]) == neighbor) {
+            insertion++
+        }
+    }
     return rest.toMutableList().apply { addAll(insertion, moving) }
 }

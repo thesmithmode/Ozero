@@ -36,6 +36,22 @@ import ru.ozero.desktop.OzeroDesktopTheme
 @OptIn(ExperimentalTestApi::class)
 class DesktopEngineChipsRowMatrixTest {
     @Test
+    fun `both priority arrows preserve each adjacent transport order`() {
+        for (block in listOf(listOf("WARP", "MASQUE"), listOf("MASQUE", "WARP"))) {
+            val before = listOf("FPTN") + block
+            val after = block + "FPTN"
+            assertEquals(after, desktopMoveAutoChoice(before, "FPTN", 1))
+            assertEquals(after, desktopMoveAutoChoice(before, "WARP", -1))
+            assertEquals(before, desktopMoveAutoChoice(after, "FPTN", -1))
+            assertEquals(before, desktopMoveAutoChoice(after, "WARP", 1))
+        }
+        assertEquals(
+            listOf("WARP", "FPTN", "OPERA", "MASQUE"),
+            desktopMoveAutoChoice(listOf("FPTN", "WARP", "OPERA", "MASQUE"), "FPTN", 1),
+        )
+    }
+
+    @Test
     fun `the single WARP chip preserves a saved MASQUE transport`() = runComposeUiTest {
         val chosen = mutableListOf<String?>()
         setContent {

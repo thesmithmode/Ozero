@@ -24,6 +24,26 @@ class TransportEngineSelectionTest {
     }
 
     @Test
+    fun `both arrows preserve the complete adjacent transport block`() {
+        for (block in listOf(
+            listOf(EngineId.WARP, EngineId.MASQUE),
+            listOf(EngineId.MASQUE, EngineId.WARP),
+        )) {
+            val before = listOf(EngineId.FPTN) + block
+            val after = block + EngineId.FPTN
+            assertEquals(after, moveTransportPriority(before, EngineId.FPTN, 1))
+            assertEquals(after, moveTransportPriority(before, EngineId.WARP, -1))
+            assertEquals(before, moveTransportPriority(after, EngineId.FPTN, -1))
+            assertEquals(before, moveTransportPriority(after, EngineId.WARP, 1))
+        }
+        val separated = listOf(EngineId.FPTN, EngineId.WARP, EngineId.OPERA, EngineId.MASQUE)
+        assertEquals(
+            listOf(EngineId.WARP, EngineId.FPTN, EngineId.OPERA, EngineId.MASQUE),
+            moveTransportPriority(separated, EngineId.FPTN, 1),
+        )
+    }
+
+    @Test
     fun `visible priority movement preserves grouped entries and no-op boundaries`() {
         val priority = listOf(EngineId.GFVPN, EngineId.WARP, EngineId.FPTN, EngineId.MASQUE, EngineId.OPERA)
         assertEquals(priority, moveTransportPriority(priority, EngineId.MASQUE, 0))
