@@ -3,7 +3,6 @@ package ru.ozero.desktop.settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -285,7 +284,9 @@ private fun UrnetworkDesktopBalanceCard(services: UrnetworkDesktopServices?, con
                     availableLabel = desktopString("urnetwork_balance_available"),
                 )
                 UrnetworkBalanceRow(
-                    desktopString("urnetwork_balance_available"), formatTrafficTotal(balance.available), highlight = true,
+                    desktopString("urnetwork_balance_available"),
+                    formatTrafficTotal(balance.available),
+                    highlight = true,
                 )
                 UrnetworkBalanceRow(desktopString("urnetwork_balance_used"), formatTrafficTotal(balance.used))
                 if (balance.pending > 0L) {

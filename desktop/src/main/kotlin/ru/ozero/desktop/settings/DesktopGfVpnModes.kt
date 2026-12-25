@@ -14,11 +14,12 @@ import ru.ozero.desktop.engines.gfvpn.GfVpnNodeSelector
 @Composable
 internal fun GfVpnModeCards(selection: String, enabled: Boolean, onSelect: (String) -> Unit) {
     val russian = LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)
-    val labels = if (russian) {
-        listOf("Авто", "Быстро", "Надёжно", "Белый список (Россия)")
-    } else {
-        listOf("Auto", "Fast", "Reliable", "Whitelist (Russia)")
-    }
+    val labels = listOf(
+        desktopString("gfvpn_auto"),
+        desktopString("gfvpn_performance"),
+        desktopString("gfvpn_reliability"),
+        desktopString("gfvpn_whitelist"),
+    )
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         GfVpnModeSelector(
             selection = selection,
