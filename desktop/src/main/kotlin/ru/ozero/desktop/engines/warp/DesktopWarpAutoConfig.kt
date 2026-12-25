@@ -265,7 +265,10 @@ internal class DesktopWarpAutoConfig(
         validateCloudflarePeer(parsed.config)
         validateFullTunnelRoutes(parsed.config)
         validateRuntimeSettings(parsed.config)
-        if (preset == DesktopWarpGeneratorPreset.AMNEZIA_ADVANCED && !AMNEZIA_FIELD.containsMatchIn(rawIni)) {
+        if (preset == DesktopWarpGeneratorPreset.AMNEZIA_ADVANCED &&
+            (!AMNEZIA_FIELD.containsMatchIn(interfaceSection(rawIni)) ||
+                parsed.config.awgParams.payloadHexI1 == null)
+        ) {
             throw IOException("Cyberportal returned vanilla WireGuard for an AmneziaWG request")
         }
         Result.success(RegisteredDesktopWarpConfig(profile = parsed, rawIni = rawIni))
@@ -313,6 +316,8 @@ internal class DesktopWarpAutoConfig(
         return if (index >= 0) text.substring(index) else null
     }
 
+    private fun interfaceSection(rawIni: String): String = rawIni.substringBefore("[Peer]", rawIni)
+
     private fun validateRuntimeSettings(config: WarpConfig) {
         if (!WIREGUARD_KEY.matches(config.privateKey)) {
             throw IOException("WARP mirror returned an invalid private key")
@@ -322,19 +327,34 @@ internal class DesktopWarpAutoConfig(
         ) {
             throw IOException("WARP mirror returned invalid tunnel parameters")
         }
-        val awg = config.awgParams
-        if (awg.underloadPacketJunkSize !in 0..1500 || awg.payloadPacketJunkSize !in 0..1500 ||
-            awg.payloadPacketSizeCount1 !in 0..1500 || awg.payloadPacketSizeCount2 !in 0..1500 ||
-            awg.payloadPacketSizeCount3 !in 0..1500 || awg.specialJunk3 !in 0..1500 || awg.specialJunk4 !in 0..1500 ||
-            listOf(awg.payloadHexI1, awg.payloadHexI2, awg.payloadHexI3, awg.payloadHexI4, awg.payloadHexI5)
-                .filterNotNull()
-                .any { it.length % 2 != 0 || it.length !in 2..4096 || !it.matches(Regex("[0-9a-fA-F]+")) }
-        ) {
-            throw IOException("WARP mirror returned unsupported AmneziaWG parameters")
-        }
+        validateAwg(config.awgParams)
         val dnsServers = config.dnsServers.map { RouteInputs.ip(it).literal }.distinct()
         if (dnsServers.size !in 1..RoutePlan.MAX_DNS_SERVERS) {
             throw IOException("WARP mirror returned an unsupported number of DNS servers")
+        }
+    }
+
+    private fun validateAwg(awg: AwgParams) {
+        val sizes = listOf(
+            awg.underloadPacketJunkSize,
+            awg.payloadPacketJunkSize,
+            awg.payloadPacketSizeCount1,
+            awg.payloadPacketSizeCount2,
+            awg.payloadPacketSizeCount3,
+            awg.specialJunk3,
+            awg.specialJunk4,
+        )
+        val hexPayloads = listOf(
+            awg.payloadHexI1,
+            awg.payloadHexI2,
+            awg.payloadHexI3,
+            awg.payloadHexI4,
+            awg.payloadHexI5,
+        ).filterNotNull()
+        if (sizes.any { it !in AwgParams.SIZE_RANGE } ||
+            hexPayloads.any { it.length % 2 != 0 || it.length !in 2..4096 || !it.matches(HEX_PAYLOAD) }
+        ) {
+            throw IOException("WARP mirror returned unsupported AmneziaWG parameters")
         }
     }
 
@@ -374,6 +394,7 @@ internal class DesktopWarpAutoConfig(
 
     companion object {
         private val AMNEZIA_FIELD = Regex("(?im)^\\s*(?:S[1-4]|Jc|Jmin|Jmax|H[1-4]|I[1-5])\\s*=")
+        private val HEX_PAYLOAD = Regex("[0-9a-fA-F]+")
         const val CLOUDFLARE_WARP_PEER_PUBKEY = "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo="
         const val CLOUDFLARE_WARP_PEER_HOST = "engage.cloudflareclient.com"
         const val COOLDOWN_MS = 5 * 60 * 1000L

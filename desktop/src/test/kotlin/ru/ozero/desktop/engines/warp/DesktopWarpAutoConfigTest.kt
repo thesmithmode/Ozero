@@ -176,7 +176,7 @@ class DesktopWarpAutoConfigTest {
     @Test
     fun `Cyberportal rejects Amnezia parameters outside helper limits before acknowledgement`() = runTest {
         val invalid = validConf.replace("MTU = 1280", "MTU = 1280\nS3 = 1501")
-        val body = JSONObject().put("success", true)
+        val body = JSONObject().put("success", true).put("deliveryId", "delivery-invalid-s3")
             .put("content", JSONObject().put("importText", invalid)).toString()
         val transport = FakeTransport(replyResponses = listOf(Result.success(DesktopWarpHttpReply(200, body = body))))
 
