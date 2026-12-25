@@ -44,6 +44,7 @@ class WarpProfileCardComparisonTest {
         rule.onNodeWithTag("warp-card-delete").performClick()
         assertEquals(listOf("edit", "delete"), actions)
     }
+
     @Test
     fun presetCardAt360Dp() {
         lateinit var view: View
@@ -80,5 +81,4 @@ class WarpProfileCardComparisonTest {
         assertEquals("123", draft.value.h4)
         rule.runOnIdle { saveComparisonScreenshot(view, bounds, "warp-editor-awg-360.png") }
     }
-
 }

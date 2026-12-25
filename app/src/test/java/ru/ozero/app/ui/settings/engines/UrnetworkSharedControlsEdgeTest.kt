@@ -45,7 +45,10 @@ class UrnetworkSharedControlsEdgeTest {
                         name = "Berlin", flag = "🇩🇪", providerCount = 7,
                         selected = selected.value, enabled = enabled.value,
                         isStable = false, isStrongPrivacy = true,
-                        onClick = { selected.value = true; choices++ },
+                        onClick = {
+                            selected.value = true
+                            choices++
+                        },
                         modifier = Modifier.testTag("location"),
                     )
                     UrnetworkLocationRow(

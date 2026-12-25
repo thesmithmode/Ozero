@@ -29,7 +29,8 @@ internal fun GfVpnCountryComparisonFixture(selection: MutableState<String>) {
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 countries.forEach { country ->
-                    val selected = selection.value == country.code || country.choices.any { it.first == selection.value }
+                    val selected = selection.value == country.code ||
+                        country.choices.any { it.first == selection.value }
                     GfVpnCountryCard(
                         item = country,
                         selected = selected,

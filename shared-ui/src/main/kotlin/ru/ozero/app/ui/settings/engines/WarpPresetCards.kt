@@ -75,7 +75,8 @@ internal fun WarpAwgPresetCard(
         AwgPresets.CLICKABLE.forEach { preset ->
             val p = preset.params
             val selected = draft.jc == p.junkPacketCount.toString() &&
-                draft.jmin == p.junkPacketMinSize.toString() && draft.jmax == p.junkPacketMaxSize.toString()
+                draft.jmin == p.junkPacketMinSize.toString() &&
+                draft.jmax == p.junkPacketMaxSize.toString()
             WarpPresetOption(
                 preset.name,
                 "Jc=${p.junkPacketCount} Jmin=${p.junkPacketMinSize} Jmax=${p.junkPacketMaxSize}",

@@ -33,6 +33,7 @@ class WarpProfileCardComparisonTest {
         onNodeWithTag("warp-card-delete").performClick()
         assertEquals(listOf("edit", "delete"), actions)
     }
+
     @Test
     fun presetCardAt360Dp() = runComposeUiTest {
         val draft = mutableStateOf(warpPresetComparisonDraft())
@@ -59,5 +60,4 @@ class WarpProfileCardComparisonTest {
         assertEquals("123", draft.value.h4)
         saveComparisonScreenshot(viewport, "warp-editor-awg-360.png")
     }
-
 }
