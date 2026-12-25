@@ -98,7 +98,6 @@ internal abstract class WarpProfileSettingsScreenTestFixture {
                                 onDisconnect = { calls.events += "disconnect" },
                                 onCreateCopy = { calls.events += "copy" },
                                 onSelect = { calls.events += "select:$it" },
-                                onRename = { id, name -> calls.events += "rename:$id:$name" },
                                 onEdit = { draft ->
                                     calls.edits += draft
                                     calls.acceptEdit

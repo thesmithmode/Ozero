@@ -142,7 +142,7 @@ class DesktopSettingsWriteRecoveryTest {
                             registrationCurrent = 0, registrationTotal = 0, cooldownRemainingMs = 0,
                             actions = WarpProfileActions(
                                 onGenerate = {}, onCancelGenerate = {}, onImport = {}, onConnect = {},
-                                onDisconnect = {}, onCreateCopy = {}, onSelect = {}, onRename = { _, _ -> },
+                                onDisconnect = {}, onCreateCopy = {}, onSelect = {},
                                 onEdit = { draft ->
                                     val next = editDesktopWarpProfile(profiles.single(), draft)
                                     if (next != null) {

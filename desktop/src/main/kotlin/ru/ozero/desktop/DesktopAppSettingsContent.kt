@@ -496,7 +496,6 @@ internal fun DesktopAppState.AppSettingsWarp(modifier: Modifier, transportContro
             },
             onCreateCopy = createWarpProfileCopy,
             onSelect = selectManualWarpProfile,
-            onRename = renameWarpProfile,
             onEdit = editWarpProfile,
             onDelete = deleteWarpProfile,
             onRetryRuntime = if (ui.warpRuntimeSupport == null) ({ warpProbeGeneration++ }) else null,

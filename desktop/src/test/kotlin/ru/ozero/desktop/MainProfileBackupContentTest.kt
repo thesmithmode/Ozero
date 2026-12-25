@@ -88,7 +88,7 @@ internal class MainProfileBackupContentTest : MainAppContentFixture() {
                 assertTrue(state.warpProfiles.isEmpty())
                 state.warpProfiles = listOf(original, other)
                 state.saveWarpProfileSelection(original.id)
-                state.renameWarpProfile(original.id, "   ")
+                assertFalse(state.editWarpProfile(draft.copy(name = "   ")))
                 assertEquals("Original", state.warpProfiles.first().name)
                 assertFalse(state.editWarpProfile(draft.copy(slotId = "missing")))
             }
@@ -129,14 +129,12 @@ internal class MainProfileBackupContentTest : MainAppContentFixture() {
         }) { state ->
             runOnIdle {
                 val copy = state.createWarpProfileCopy
-                val rename = state.renameWarpProfile
                 val edit = state.editWarpProfile
                 val delete = state.deleteWarpProfile
                 val idle = state.warpConnectionSnapshot
                 val draft = draftFromConfig(original.profile.config, original.id, "Edited")
                 fun staleActionsMustNotWrite() {
                     copy()
-                    rename(original.id, "Renamed")
                     assertFalse(edit(draft))
                     delete(original.id)
                     val expected = listOf(original, second).map { it.id to it.name }

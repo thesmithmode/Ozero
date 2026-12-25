@@ -65,7 +65,6 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
                             onDisconnect = {},
                             onCreateCopy = {},
                             onSelect = {},
-                            onRename = { _, _ -> },
                             onEdit = { false },
                             onDelete = {},
                         ),
@@ -120,7 +119,6 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
                             onDisconnect = {},
                             onCreateCopy = {},
                             onSelect = {},
-                            onRename = { _, _ -> },
                             onEdit = { false },
                             onDelete = {},
                         ),
@@ -431,7 +429,6 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         onAllNodesWithTag("warp_generate_button").assertCountEquals(0)
         onNodeWithTag("warp_cancel_button").assertIsEnabled()
         onNodeWithText("Изменить").assertIsNotEnabled()
-        onNodeWithText("Изменить").assertIsNotEnabled()
         onNodeWithText("Удалить").assertIsNotEnabled()
         click("Отменить генерацию")
         assertTrue("cancel" in calls.events)
@@ -529,7 +526,6 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
                             onDisconnect = {},
                             onCreateCopy = {},
                             onSelect = {},
-                            onRename = { _, _ -> },
                             onEdit = { false },
                             onDelete = {},
                         ),

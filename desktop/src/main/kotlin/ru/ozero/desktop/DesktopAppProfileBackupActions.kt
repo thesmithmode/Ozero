@@ -177,18 +177,6 @@ internal val DesktopAppState.createWarpProfileCopy get() = copy@{
     }
 }
 
-internal val DesktopAppState.renameWarpProfile: (String, String) -> Unit get() = rename@{ id, name ->
-    if (!warpCatalogEditAllowed() || warpProfiles.none { it.id == id }) return@rename
-    val safeName = name.trim().filterNot { Character.isISOControl(it) }.take(64)
-    if (safeName.isNotBlank()) {
-        saveWarpProfiles(
-            warpProfiles.map { slot ->
-                if (slot.id == id) slot.copy(name = safeName) else slot
-            }
-        )
-    }
-}
-
 internal val DesktopAppState.editWarpProfile: (WarpEditDraft) -> Boolean get() = { draft ->
     if (!warpCatalogEditAllowed()) {
         false

@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
+import ru.ozero.enginewarp.draftFromConfig
 
 internal class DesktopWarpProfileImportResponsivenessTest : MainDesktopActionFixture() {
     @Test
@@ -74,7 +75,7 @@ internal class DesktopWarpProfileImportResponsivenessTest : MainDesktopActionFix
                     when (change) {
                         "registration" -> warpRegistrationInProgress = true
                         "restore" -> desktopBackupRestoring = true
-                        "catalog" -> renameWarpProfile(next.id, "Renamed")
+                        "catalog" -> assertTrue(editWarpProfile(draftFromConfig(next.profile.config, next.id, "Renamed")))
                         "selection" -> saveWarpProfileSelection(next.id)
                         else -> Unit
                     }

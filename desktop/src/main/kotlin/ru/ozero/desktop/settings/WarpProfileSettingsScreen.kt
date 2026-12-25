@@ -96,7 +96,6 @@ internal data class WarpProfileActions(
     val onDisconnect: () -> Unit,
     val onCreateCopy: () -> Unit,
     val onSelect: (String) -> Unit,
-    val onRename: (String, String) -> Unit,
     val onEdit: (WarpEditDraft) -> Boolean,
     val onDelete: (String) -> Unit,
     val onRetryRuntime: (() -> Unit)? = null,
