@@ -101,7 +101,8 @@ fun RoutingRegionSelector(
     if (dialogOpen) {
         val normalizedQuery = query.trim()
         val matches = countries.filter { (code, name) ->
-            normalizedQuery.isBlank() || code.contains(normalizedQuery, ignoreCase = true) ||
+            normalizedQuery.isBlank() ||
+                code.contains(normalizedQuery, ignoreCase = true) ||
                 name.contains(normalizedQuery, ignoreCase = true)
         }.sortedWith(
             compareByDescending<Pair<String, String>> { it.first.equals(normalizedQuery, ignoreCase = true) }

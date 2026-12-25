@@ -14,6 +14,7 @@ import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
 import ru.ozero.desktop.vpn.routing.RoutingCheckResult
 import ru.ozero.desktop.vpn.routing.RoutingConfigInspector
 import ru.ozero.desktop.vpn.routing.RoutingRuleSetFiles
+import ru.ozero.desktop.vpn.routing.missingRemote
 import ru.ozero.desktop.vpn.routing.RuleSetDomainMatcher
 import ru.ozero.desktop.vpn.routing.RuleSetUpdateReport
 import ru.ozero.desktop.vpn.routing.SingboxRuleSetDomainMatcher

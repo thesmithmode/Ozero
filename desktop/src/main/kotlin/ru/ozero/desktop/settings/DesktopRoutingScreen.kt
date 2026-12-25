@@ -171,14 +171,7 @@ internal fun DesktopRoutingScreen(
     ) {
         RoutingScreenHeader(state, error, editingError, importError, selectedMode, onModeChange)
         DefaultRouteCard(state, availableEngineIds)
-        RoutingRegionSelector(
-            config = state.config,
-            directAllowed = state.directAllowed,
-            enabled = !state.saving,
-            onChange = state::applyImport,
-            languageTag = regionLanguageTag,
-            localizedText = { key -> DesktopStrings.get(key, regionLanguageTag) },
-        )
+        RoutingRegionSection(state, regionLanguageTag)
         SectionCard(desktopString("desktop_route_groups")) {
             val groups = state.config.groups
             RoutingGroupsHeading(groups.isEmpty())
@@ -273,6 +266,18 @@ internal fun DesktopRoutingScreen(
             color = OzeroDesktopPalette.Text2,
         )
     }
+}
+
+@Composable
+private fun RoutingRegionSection(state: DesktopRoutingEditorState, languageTag: String) {
+    RoutingRegionSelector(
+        config = state.config,
+        directAllowed = state.directAllowed,
+        enabled = !state.saving,
+        onChange = state::applyImport,
+        languageTag = languageTag,
+        localizedText = { key -> DesktopStrings.get(key, languageTag) },
+    )
 }
 
 @Composable

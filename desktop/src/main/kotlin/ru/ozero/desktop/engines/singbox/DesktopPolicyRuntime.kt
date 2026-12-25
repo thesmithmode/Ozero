@@ -15,6 +15,7 @@ import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
+import ru.ozero.desktop.vpn.routing.DesktopRuleSetPreparation
 import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
 import ru.ozero.desktop.vpn.routing.RoutingRuleSetFiles
 import ru.ozero.desktop.settings.DesktopPaths
@@ -330,6 +331,7 @@ internal class DesktopPolicyRuntime(
         dnsServerAddress: String = SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS,
     ): CompletableFuture<DesktopProxyConnection.StartOutcome> {
         val outcome = CompletableFuture<DesktopProxyConnection.StartOutcome>()
+        val reservedEngineId = activeEngineId ?: targets.firstOrNull()?.engineId ?: targetFactories.firstOrNull()?.engineId
         synchronized(lock) {
             if (closed ||
                 operationPending ||
@@ -341,11 +343,29 @@ internal class DesktopPolicyRuntime(
                 return outcome
             }
             reserveStartup(
-                activeEngineId ?: targets.firstOrNull()?.engineId ?: targetFactories.first().engineId,
+                checkNotNull(reservedEngineId),
                 targets.map(PolicyTunTarget::engineId) + targetFactories.map(PolicyTunTargetFactory::engineId),
                 outcome,
             )
         }
+        executeTargetStartup(
+            targets, targetFactories, bypassLan, reservedEngineId, consentHandover,
+            ipv6Enabled, dnsServerAddress, outcome,
+        )
+        // A coroutine cancelling its await must not complete the operation tracked for shutdown.
+        return outcome.copy()
+    }
+
+    private fun executeTargetStartup(
+        targets: List<PolicyTunTarget>,
+        targetFactories: List<PolicyTunTargetFactory>,
+        bypassLan: Boolean,
+        activeEngineId: String?,
+        consentHandover: Boolean,
+        ipv6Enabled: Boolean,
+        dnsServerAddress: String,
+        outcome: CompletableFuture<DesktopProxyConnection.StartOutcome>,
+    ) {
         executor.execute {
             val currentThread = Thread.currentThread()
             startupThread = currentThread
@@ -355,13 +375,13 @@ internal class DesktopPolicyRuntime(
             var targetOwnershipTransferred = false
             val startupOutcome = try {
                 val stored = preparePolicyTargets(
-                    targetFactories, liveTargets, startupResources, engineId,
+                    targetFactories, liveTargets, startupResources, activeEngineId,
                     beforeStart = {
                         loadCompatibleRoutingSnapshot(policyStore, bypassLan, ruleSetFiles)
                     },
                     isCancelled = { cancelStartRequested },
                 )
-                require(liveTargets.first().engineId == engineId) {
+                require(liveTargets.first().engineId == activeEngineId) {
                     "The active routing engine does not match the first policy target."
                 }
                 val routing = stored.config
@@ -389,9 +409,9 @@ internal class DesktopPolicyRuntime(
                         activeProxyEndpoint = if (result == SingboxPolicyTunRunner.State.Active) {
                             policySession = PolicySession(
                                 policy,
-                                checkNotNull(engineId),
+                                checkNotNull(activeEngineId),
                                 dnsServerAddress,
-                                policyRevisionProof(liveTargets, engineId),
+                                policyRevisionProof(liveTargets, activeEngineId),
                                 !checkNotNull(startedRunner.effectiveIpv6Enabled) && ipv6Enabled,
                             )
                             localProxyEndpointFor(liveTargets.firstOrNull())
@@ -446,8 +466,6 @@ internal class DesktopPolicyRuntime(
             }
             outcome.complete(startupOutcome)
         }
-        // A coroutine cancelling its await must not complete the operation tracked for shutdown.
-        return outcome.copy()
     }
 
     private fun reserveStartup(owner: String, targetIds: List<String>, outcome: CompletableFuture<*>) {
@@ -764,7 +782,7 @@ private fun loadCompatibleRoutingSnapshot(
     ruleSetFiles: RoutingRuleSetFiles,
 ): DesktopRoutingPolicyStore.RoutingSnapshot = store.loadSnapshot().also {
     require(!invalidLinuxPolicyLanBypass(it.config, bypassLan)) { LAN_BYPASS_CONFLICT }
-    ruleSetFiles.prepare(it.config)
+    (ruleSetFiles as? DesktopRuleSetPreparation)?.prepare(it.config)
 }
 
 private fun checkRoutingUnchanged(

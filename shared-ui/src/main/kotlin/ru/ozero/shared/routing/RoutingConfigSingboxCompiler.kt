@@ -28,9 +28,6 @@ interface RoutingRuleSetFiles {
     fun catalogPath(entry: RuleSetEntry): String?
     fun remotePath(remote: RemoteRuleSet): String?
 
-    /** Desktop implementations may fetch active missing files before the tunnel starts. */
-    fun prepare(config: RoutingConfig) = Unit
-
     object None : RoutingRuleSetFiles {
         override fun catalogPath(entry: RuleSetEntry): String? = null
         override fun remotePath(remote: RemoteRuleSet): String? = null

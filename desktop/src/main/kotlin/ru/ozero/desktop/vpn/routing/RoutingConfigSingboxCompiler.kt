@@ -5,6 +5,11 @@ import ru.ozero.shared.routingui.RoutingConfig
 typealias RoutingRuleSetFiles = ru.ozero.shared.routing.RoutingRuleSetFiles
 typealias CompiledRouting = ru.ozero.shared.routing.CompiledRouting
 
+/** Desktop preparation runs synchronously before the tunnel owns routing policy. */
+internal interface DesktopRuleSetPreparation {
+    fun prepare(config: RoutingConfig)
+}
+
 object RoutingConfigSingboxCompiler {
     fun compile(
         config: RoutingConfig,

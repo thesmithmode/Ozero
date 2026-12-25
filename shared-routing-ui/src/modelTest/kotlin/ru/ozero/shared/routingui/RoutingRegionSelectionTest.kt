@@ -44,12 +44,14 @@ class RoutingRegionSelectionTest {
         val next = RoutingRegionSelection.select(untouched, "de", directAllowed = true)
         assertEquals(listOf("region-auto-de"), next.groups.map { it.id })
 
-        val edited = untouched.copy(groups = untouched.groups.map { group ->
-            group.copy(
-                name = "My US rules",
-                sources = group.sources.copy(domainSuffixes = listOf("example.us")),
-            )
-        })
+        val edited = untouched.copy(
+            groups = untouched.groups.map { group ->
+                group.copy(
+                    name = "My US rules",
+                    sources = group.sources.copy(domainSuffixes = listOf("example.us")),
+                )
+            },
+        )
         val withCustom = RoutingRegionSelection.select(edited, "de", directAllowed = true)
         assertEquals(listOf("region-auto-us", "region-auto-de"), withCustom.groups.map { it.id })
         assertEquals("My US rules", withCustom.groups.first().name)
@@ -86,28 +88,32 @@ class RoutingRegionSelectionTest {
 
     @Test
     fun `selection reports group capacity and remote ID conflicts without throwing`() {
-        val full = RoutingConfig(groups = List(RoutingModelRules.MAX_GROUPS) { index ->
-            RoutingGroup(
-                "custom-$index", "Custom $index", true, RoutingGroupAction.Auto,
-                RoutingGroupSources(domains = listOf("host-$index.example")),
-            )
-        })
+        val full = RoutingConfig(
+            groups = List(RoutingModelRules.MAX_GROUPS) { index ->
+                RoutingGroup(
+                    "custom-$index", "Custom $index", true, RoutingGroupAction.Auto,
+                    RoutingGroupSources(domains = listOf("host-$index.example")),
+                )
+            },
+        )
         val atCapacity = RoutingRegionSelection.prepare(full, "US", directAllowed = true)
         assertEquals(full, atCapacity.config)
         assertTrue(atCapacity.error.orEmpty().contains("room"))
 
-        val conflictingRemote = RoutingConfig(groups = listOf(
-            RoutingGroup(
-                "existing", "Existing", true, RoutingGroupAction.Auto,
-                RoutingGroupSources(
-                    remoteRuleSets = listOf(
-                        RemoteRuleSet(
-                            "region-geoip-ca", "https://example.org/custom.srs", RuleSetKind.IP,
+        val conflictingRemote = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    "existing", "Existing", true, RoutingGroupAction.Auto,
+                    RoutingGroupSources(
+                        remoteRuleSets = listOf(
+                            RemoteRuleSet(
+                                "region-geoip-ca", "https://example.org/custom.srs", RuleSetKind.IP,
+                            ),
                         ),
                     ),
                 ),
             ),
-        ))
+        )
         val conflict = RoutingRegionSelection.prepare(conflictingRemote, "CA", directAllowed = true)
         assertEquals(conflictingRemote, conflict.config)
         assertTrue(conflict.error.orEmpty().contains("region-geoip-ca"))
