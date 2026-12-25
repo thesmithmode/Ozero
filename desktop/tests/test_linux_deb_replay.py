@@ -13,6 +13,36 @@ import smoke_linux_deb_replay as replay
 
 
 class LinuxDebReplayTest(unittest.TestCase):
+    def test_packaged_srs_decoder_uses_one_unique_tag_per_file_and_exact_counts(self):
+        bundled = ["bundled-{:02d}.srs".format(index) for index in range(38)]
+        regional_geoip = [
+            "region-geoip-{}{}.srs".format(chr(97 + index // 26), chr(97 + index % 26))
+            for index in range(250)
+        ]
+        regional = regional_geoip + ["region-geosite-cn.srs", "region-geosite-ir.srs"]
+
+        document, count = replay.packaged_ruleset_check_config(bundled, regional, Path("/package/rulesets"))
+
+        rule_sets = document["route"]["rule_set"]
+        tags = [rule_set["tag"] for rule_set in rule_sets]
+        references = document["route"]["rules"][0]["rule_set"]
+        self.assertEqual(290, count)
+        self.assertEqual(290, len(rule_sets))
+        self.assertEqual(290, len(set(tags)))
+        self.assertEqual(tags, references)
+        self.assertEqual("/package/rulesets/region-geosite-ir.srs", rule_sets[-1]["path"])
+        self.assertTrue(all(rule_set["format"] == "binary" for rule_set in rule_sets))
+
+    def test_packaged_srs_decoder_rejects_an_incomplete_regional_catalog(self):
+        bundled = ["bundled-{:02d}.srs".format(index) for index in range(38)]
+        regional = [
+            "region-geoip-{}{}.srs".format(chr(97 + index // 26), chr(97 + index % 26))
+            for index in range(249)
+        ] + ["region-geosite-cn.srs", "region-geosite-ir.srs"]
+
+        with self.assertRaisesRegex(RuntimeError, "regional rule-set count"):
+            replay.packaged_ruleset_check_config(bundled, regional)
+
     def test_nmcli_fixture_distinguishes_wireguard_from_unverified_vpn(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -33,6 +33,11 @@ TAILSCALE_ROUTE_TABLE = "52"
 TAILSCALE_MARK = "0x80000/0xff0000"
 TAILSCALE_IPV4_ROUTE = "100.64.0.0/10"
 TAILSCALE_IPV6_ROUTE = "fd7a:115c:a1e0::/48"
+RULESET_DIRECTORY = Path("/usr/lib/ozero/rulesets")
+SINGBOX_EXECUTABLE = Path("/usr/libexec/ozero/sing-box")
+EXPECTED_BUNDLED_RULESETS = 38
+EXPECTED_REGIONAL_GEOIP_RULESETS = 250
+EXPECTED_REGIONAL_GEOSITE_RULESETS = 2
 
 
 def sanitized(value, replacements=()):
@@ -206,6 +211,88 @@ def cleanup_namespace(namespace):
 
 def setup_loopback_namespace(namespace):
     run_privileged(IP, "netns", "exec", namespace, IP, "link", "set", "lo", "up")
+
+
+def packaged_ruleset_check_config(bundled_names, regional_names, ruleset_directory=RULESET_DIRECTORY):
+    bundled = sorted(bundled_names)
+    regional = sorted(regional_names)
+    if len(bundled) != EXPECTED_BUNDLED_RULESETS:
+        raise RuntimeError("Installed package has an unexpected bundled rule-set count")
+    if len(regional) != EXPECTED_REGIONAL_GEOIP_RULESETS + EXPECTED_REGIONAL_GEOSITE_RULESETS:
+        raise RuntimeError("Installed package has an unexpected regional rule-set count")
+    if len(set(bundled)) != len(bundled) or len(set(regional)) != len(regional):
+        raise RuntimeError("Installed package has duplicate rule-set filenames")
+    if set(bundled) & set(regional):
+        raise RuntimeError("Installed package has overlapping rule-set manifests")
+    regional_geoip = {name for name in regional if re.fullmatch(r"region-geoip-[a-z]{2}\.srs", name)}
+    regional_geosite = {name for name in regional if name.startswith("region-geosite-") and name.endswith(".srs")}
+    if len(regional_geoip) != EXPECTED_REGIONAL_GEOIP_RULESETS or regional_geosite != {
+        "region-geosite-cn.srs",
+        "region-geosite-ir.srs",
+    }:
+        raise RuntimeError("Installed package has unexpected regional GeoIP or CN/IR GeoSite files")
+
+    files = bundled + regional
+    if any(Path(name).name != name or not name.endswith(".srs") for name in files):
+        raise RuntimeError("Installed package has an invalid rule-set filename")
+    rulesets = []
+    references = []
+    for index, name in enumerate(files):
+        tag = "ozero-package-check-{:03d}".format(index)
+        rulesets.append({
+            "type": "local",
+            "tag": tag,
+            "format": "binary",
+            "path": str(ruleset_directory / name),
+        })
+        references.append(tag)
+    document = {
+        "log": {"disabled": True},
+        "outbounds": [{"type": "direct", "tag": "direct"}],
+        "route": {
+            "rule_set": rulesets,
+            "rules": [{"rule_set": references, "action": "route", "outbound": "direct"}],
+            "final": "direct",
+        },
+    }
+    return document, len(files)
+
+
+def check_packaged_rulesets(stage_home):
+    bundled_manifest_path = RULESET_DIRECTORY / "manifest.json"
+    regional_manifest_path = RULESET_DIRECTORY / "regions-manifest.json"
+    try:
+        bundled = json.loads(bundled_manifest_path.read_text(encoding="utf-8"))
+        regional = json.loads(regional_manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as failure:
+        raise RuntimeError("Installed package rule-set manifests are unavailable") from failure
+    if not isinstance(bundled, dict) or not isinstance(regional, dict):
+        raise RuntimeError("Installed package rule-set manifests are invalid")
+    document, count = packaged_ruleset_check_config(bundled, regional)
+    expected_files = set(bundled) | set(regional)
+    if any(not (RULESET_DIRECTORY / name).is_file() for name in expected_files):
+        raise RuntimeError("Installed package is missing a manifested rule-set file")
+
+    config = stage_home / "packaged-ruleset-check.json"
+    config.write_text(json.dumps(document, separators=(",", ":")) + "\n", encoding="utf-8")
+    environment = os.environ.copy()
+    environment["LD_LIBRARY_PATH"] = "/usr/libexec/ozero"
+    command = [str(SINGBOX_EXECUTABLE), "check", "-c", str(config)]
+    status, _, timed_out = run_capture(command, timeout=120, env=environment)
+    if timed_out:
+        raise RuntimeError("Installed sing-box rule-set decoder check timed out")
+    if status != 0:
+        raise RuntimeError("Installed sing-box rejected one or more packaged rule-sets")
+    return (
+        "installed native sing-box accepted all {} SRS files ({} bundled + {} regional: "
+        "{} GeoIP and {} CN/IR GeoSite) in one check".format(
+            count,
+            EXPECTED_BUNDLED_RULESETS,
+            EXPECTED_REGIONAL_GEOIP_RULESETS + EXPECTED_REGIONAL_GEOSITE_RULESETS,
+            EXPECTED_REGIONAL_GEOIP_RULESETS,
+            EXPECTED_REGIONAL_GEOSITE_RULESETS,
+        )
+    )
 
 
 def install_unmanaged_policy_fixture(namespace):
@@ -872,6 +959,10 @@ class Replay:
     def run(self):
         with tempfile.TemporaryDirectory(prefix="ozero-linux-deb-replay-") as temporary:
             self.stage_home_root = Path(temporary)
+            self.record(
+                "package-srs-native-decoder",
+                lambda log: self.package_ruleset_decoder(log),
+            )
             self.record("helper-cleanup", self.helper_cleanup)
             self.record("managed-handover", self.managed_handover)
             self.record(
@@ -893,6 +984,11 @@ class Replay:
             self.record("app-vpn-lifecycle", lambda log: self.launcher_stage(log))
         return self.write_summary()
 
+    def package_ruleset_decoder(self, log):
+        result = check_packaged_rulesets(self.stage_home_root)
+        log.write_text(result + "\n", encoding="utf-8")
+        return result
+
     def write_summary(self):
         summary = {
             "formatVersion": 1,
@@ -905,6 +1001,7 @@ class Replay:
                 "Installed app routed IPv4 and IPv6 with empty custom lookup and inert nop rules preserved",
                 "Installed app refused an effective IPv6 lookup without mutating foreign policy",
                 "Installed app routed controlled IPv4/IPv6 traffic with non-exit Tailscale RPDB rules and table 52",
+                "Installed native sing-box decoded all 38 bundled and 252 regional SRS files in one check",
                 "Installed app clean traffic and lifecycle in a fresh loopback-only namespace",
                 "Full Karing UI integration is not exercised",
             ],
@@ -916,7 +1013,7 @@ class Replay:
         lines = [
             "Installed Debian VPN replay",
             "Environment: Ubuntu 22.04 CI approximation of Mint; isolated network namespaces",
-            "Scope: helper real-TUN conflict, managed handover consent/DNS rollback/retry, "
+            "Scope: helper real-TUN conflict, managed handover consent/DNS rollback/retry, native SRS decoding, "
             "app RPDB refusal, preserved Tailscale mesh policy with IPv4/IPv6 traffic, clean lifecycle",
             "Not exercised: full Karing UI integration; handover is exercised through the installed helper broker",
             "Scenarios:",
