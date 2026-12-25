@@ -4,12 +4,14 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onAllNodes
 import androidx.compose.ui.test.onNode
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -72,9 +74,11 @@ class DesktopAppGfVpnSelectionTest {
                         openGfVpnSettings()
                     }
                     val list = onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+                    onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)).assertCountEquals(1)
                     val autoTag = DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + "auto"
                     val choiceTag = DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + node.key
                     list.performScrollToNode(hasTestTag(autoTag))
+                    list.performScrollToNode(hasTestTag(choiceTag))
                     val choice = onNodeWithTag(choiceTag)
                     if (pass == 0) {
                         onNodeWithTag(autoTag).assertIsSelected()

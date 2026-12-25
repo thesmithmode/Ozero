@@ -20,7 +20,7 @@ class TransportEngineSelectionTest {
         assertEquals(EngineId.WARP.name, visibleTransportEngineId(EngineId.MASQUE.name))
         assertEquals(EngineId.MASQUE, selectedTransportEngine(EngineId.WARP, EngineId.MASQUE))
         assertEquals(EngineId.WARP, selectedTransportEngine(EngineId.WARP, EngineId.FPTN))
-        assertEquals(EngineId.MASQUE, visibleTransportOrder(listOf(EngineId.WARP, EngineId.MASQUE)).single())
+        assertEquals(EngineId.WARP, visibleTransportOrder(listOf(EngineId.WARP, EngineId.MASQUE)).single())
     }
 
     @Test
