@@ -31,9 +31,7 @@ class GfVpnCyberportalCatalog(private val http: GfVpnHttpGet = GfVpnHttpClient()
                 val id = item.optString("id")
                 val expectedUrl = "${GfVpnPublicSource.CYBERPORTAL_ORIGIN}/$id"
                 val url = item.optString("url")
-                if (!PACK_ID.matches(id) || !seen.add(id) || url != expectedUrl ||
-                    !GfVpnPublicSource.isCyberportalPackUrl(url)
-                ) {
+                if (!PACK_ID.matches(id) || !seen.add(id) || !isExpectedPackUrl(url, expectedUrl)) {
                     throw IOException("Некорректный элемент каталога Cyberportal")
                 }
                 val label = item.optString("label").ifBlank { item.optString("name") }
@@ -43,8 +41,11 @@ class GfVpnCyberportalCatalog(private val http: GfVpnHttpGet = GfVpnHttpClient()
             }
         }
     } catch (failure: JSONException) {
-        throw IOException("Не удалось прочитать каталог Cyberportal")
+        throw IOException("Не удалось прочитать каталог Cyberportal", failure)
     }
+
+    private fun isExpectedPackUrl(url: String, expectedUrl: String): Boolean =
+        url == expectedUrl && GfVpnPublicSource.isCyberportalPackUrl(url)
 
     companion object {
         private val PACK_ID = Regex("CP-[0-9]{3}")

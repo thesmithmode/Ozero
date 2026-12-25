@@ -153,8 +153,14 @@ class DesktopGfVpnSettingsScreenTest {
                 emptyList(),
                 cyberportalPacks = packs,
                 cyberportalLoading = loading,
-                onLoadCyberportalPacks = { catalogueRequests++; loading = true },
-                onSave = { saved += it; settings = it },
+                onLoadCyberportalPacks = {
+                    catalogueRequests++
+                    loading = true
+                },
+                onSave = {
+                    saved += it
+                    settings = it
+                },
                 onRefresh = { refreshed += settings },
             )
         }

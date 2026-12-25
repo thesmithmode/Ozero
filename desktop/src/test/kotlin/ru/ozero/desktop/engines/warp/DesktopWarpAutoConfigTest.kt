@@ -112,7 +112,8 @@ class DesktopWarpAutoConfigTest {
             H2 = 2
             H3 = 3
             H4 = 4
-            I1 = <b 0x$blob>""".trimIndent(),
+            I1 = <b 0x$blob>
+            """.trimIndent(),
         )
         val transport = FakeTransport(
             replyResponses = listOf(
@@ -140,7 +141,8 @@ class DesktopWarpAutoConfigTest {
         assertEquals("advanced", body.getString("amneziaMode"))
         assertEquals("alt2408", body.getString("endpointId"))
         assertFalse(transport.calls.first().body.contains("PrivateKey"))
-        assertEquals(listOf("https://warp-gen.cyb-portal.org/api/warp?ack=1&deliveryId=delivery-abc"), transport.getCalls)
+        val expectedAck = "https://warp-gen.cyb-portal.org/api/warp?ack=1&deliveryId=delivery-abc"
+        assertEquals(listOf(expectedAck), transport.getCalls)
         assertEquals(blob, registered.profile.config.awgParams.payloadHexI1)
         assertEquals(5, registered.profile.config.awgParams.junkPacketCount)
         assertTrue(registered.profile.render().contains("I1 = <b 0x$blob>"))

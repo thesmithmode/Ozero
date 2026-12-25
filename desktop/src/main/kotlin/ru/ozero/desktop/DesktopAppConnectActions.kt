@@ -670,9 +670,22 @@ private fun DesktopAppState.desktopConnectAction(
         profileError = desktopProbeBusyMessage
         return@connectDesktopEngine
     }
-    homeFailureCleanupComplete = false
     val manualEngineId = userPreferences.manualEngineId
-    val setupMessage = manualEngineId?.let(manualEngineSetupMessage)
+    val readiness = manualEngineId?.let { desktopEngineReadiness }
+    if (shouldOpenEmptyGfVpnSetupFromHome(
+            userInitiated = userInitiated,
+            manualEngineId = manualEngineId,
+            selectedTab = navigationState.selectedTabState.value,
+            runtimeSupported = readiness?.gfVpnSupported == true,
+            hasStartInput = readiness?.gfVpnConfigured == true,
+        )
+    ) {
+        profileError = null
+        navigationState.openHomeDestination(SettingsDestination.GfVpn)
+        return@connectDesktopEngine
+    }
+    homeFailureCleanupComplete = false
+    val setupMessage = manualEngineId?.let { readiness?.setupMessage(it) }
     if (setupMessage != null) {
         profileError = setupMessage
         recordDesktopEvent(

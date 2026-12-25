@@ -114,6 +114,26 @@ private fun GfVpnV2Settings.hasSourceEdits(
     backend != backendSpec ||
     apiKey != backendApiKey
 
+private data class GfVpnSourceEditorState(
+    val settings: GfVpnV2Settings,
+    val manual: String,
+    val subscriptions: String,
+    val backend: String,
+    val apiKey: String,
+    val editingEnabled: Boolean,
+    val unsaved: Boolean,
+    val message: String?,
+    val error: String?,
+    val feedbackNearSources: Boolean,
+)
+
+private data class GfVpnSourceDraftCallbacks(
+    val onManual: (String) -> Unit,
+    val onSubscriptions: (String) -> Unit,
+    val onBackend: (String) -> Unit,
+    val onApiKey: (String) -> Unit,
+)
+
 @Composable
 fun DesktopGfVpnSettingsScreen(
     settings: GfVpnV2Settings,
@@ -149,14 +169,8 @@ fun DesktopGfVpnSettingsScreen(
     val presentation = desktopGfVpnPresentation(state, LocalDesktopLanguageTag.current)
     val configured = hasGfVpnStartInput(settings, nodes)
     val russian = LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)
-    LaunchedEffect(settings, pendingPublicSource, error) {
-        val expected = pendingPublicSource ?: return@LaunchedEffect
-        if (settings.hasSameSourceInputs(expected)) {
-            pendingPublicSource = null
-            callbacks.onRefresh?.invoke()
-        } else if (error != null) {
-            pendingPublicSource = null
-        }
+    ObservePendingGfVpnSource(settings, pendingPublicSource, error, callbacks.onRefresh) {
+        pendingPublicSource = it
     }
     LazyColumn(
         modifier = modifier.fillMaxWidth().testTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG),
@@ -206,38 +220,95 @@ fun DesktopGfVpnSettingsScreen(
             },
             onPending = { pendingPublicSource = it },
         )
-        gfVpnSourceFields(
-            manual = manual,
-            onManual = { manual = it },
-            subscriptions = subscriptions,
-            onSubscriptions = { subscriptions = it },
-            backend = backend,
-            onBackend = { backend = it },
-            apiKey = apiKey,
-            onApiKey = { apiKey = it },
-            editingEnabled = editingEnabled,
+        gfVpnSourceEditorItems(
+            GfVpnSourceEditorState(
+                settings = settings,
+                manual = manual,
+                subscriptions = subscriptions,
+                backend = backend,
+                apiKey = apiKey,
+                editingEnabled = editingEnabled,
+                unsaved = unsaved,
+                message = message,
+                error = error,
+                feedbackNearSources = feedbackNearSources,
+            ),
+            callbacks,
+            GfVpnSourceDraftCallbacks(
+                onManual = { manual = it },
+                onSubscriptions = { subscriptions = it },
+                onBackend = { backend = it },
+                onApiKey = { apiKey = it },
+            ),
         )
-        if (unsaved) {
-            item("unsaved") {
+    }
+    GfVpnCyberportalConsentOverlay(
+        visible = consentCyberportalVisible,
+        russian = russian,
+        loading = cyberportalLoading,
+        onDismiss = { consentCyberportalVisible = false },
+        onConfirm = {
+            consentCyberportalVisible = false
+            actions.onLoadCyberportalPacks?.invoke()
+        },
+    )
+}
+
+@Composable
+private fun ObservePendingGfVpnSource(
+    settings: GfVpnV2Settings,
+    pending: GfVpnV2Settings?,
+    error: String?,
+    onRefresh: (() -> Unit)?,
+    onPendingChanged: (GfVpnV2Settings?) -> Unit,
+) {
+    LaunchedEffect(settings, pending, error) {
+        val expected = pending ?: return@LaunchedEffect
+        if (settings.hasSameSourceInputs(expected)) {
+            onPendingChanged(null)
+            onRefresh?.invoke()
+        } else if (error != null) {
+            onPendingChanged(null)
+        }
+    }
+}
+
+private fun LazyListScope.gfVpnSourceEditorItems(
+    state: GfVpnSourceEditorState,
+    callbacks: DesktopGfVpnActions,
+    draftCallbacks: GfVpnSourceDraftCallbacks,
+) {
+    gfVpnSourceFields(
+        manual = state.manual,
+        onManual = draftCallbacks.onManual,
+        subscriptions = state.subscriptions,
+        onSubscriptions = draftCallbacks.onSubscriptions,
+        backend = state.backend,
+        onBackend = draftCallbacks.onBackend,
+        apiKey = state.apiKey,
+        onApiKey = draftCallbacks.onApiKey,
+        editingEnabled = state.editingEnabled,
+    )
+    item("source-actions") {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (state.unsaved) {
                 Text(desktopString("desktop_gfvpn_save_before_connect"), style = MaterialTheme.typography.bodySmall)
             }
-        }
-        item("source-actions") {
             GfVpnSourceActions(
-                canSave = editingEnabled && unsaved,
-                canRefresh = editingEnabled &&
+                canSave = state.editingEnabled && state.unsaved,
+                canRefresh = state.editingEnabled &&
                     callbacks.onRefresh != null &&
-                    !unsaved &&
-                    (settings.subscriptionUrls.isNotEmpty() || settings.backendSpec.isNotBlank()),
-                message = message.takeIf { feedbackNearSources },
-                error = error.takeIf { feedbackNearSources },
+                    !state.unsaved &&
+                    (state.settings.subscriptionUrls.isNotEmpty() || state.settings.backendSpec.isNotBlank()),
+                message = state.message.takeIf { state.feedbackNearSources },
+                error = state.error.takeIf { state.feedbackNearSources },
                 onSave = {
                     callbacks.onSave(
-                        settings.withEditedSources(
-                            manualLinks = manual.trim(),
-                            subscriptionUrls = lines(subscriptions),
-                            backendSpec = backend.trim(),
-                            backendApiKey = apiKey.trim(),
+                        state.settings.withEditedSources(
+                            manualLinks = state.manual.trim(),
+                            subscriptionUrls = lines(state.subscriptions),
+                            backendSpec = state.backend.trim(),
+                            backendApiKey = state.apiKey.trim(),
                         ),
                     )
                 },
@@ -245,38 +316,55 @@ fun DesktopGfVpnSettingsScreen(
             )
         }
     }
-    if (consentCyberportalVisible) {
-        AlertDialog(
-            onDismissRequest = { consentCyberportalVisible = false },
-            title = { Text(if (russian) "Источник Cyberportal" else "Cyberportal source") },
-            text = {
-                Text(
-                    if (russian) {
-                        "При загрузке каталога Cyberportal увидит ваш IP. Выбранные сторонние серверы " +
-                            "могут видеть ваш трафик. Продолжайте только если доверяете источнику и серверам."
-                    } else {
-                        "Cyberportal sees your IP when its catalogue is loaded. Selected third-party servers " +
-                            "may see your traffic. Continue only if you trust this source and its servers."
-                    },
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !cyberportalLoading,
-                    onClick = {
-                        consentCyberportalVisible = false
-                        actions.onLoadCyberportalPacks?.invoke()
-                    },
-                    modifier = Modifier.testTag("gfvpn-cyberportal-consent-confirm"),
-                ) { Text(if (russian) "Загрузить каталог" else "Load catalogue") }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { consentCyberportalVisible = false },
-                    modifier = Modifier.testTag("gfvpn-cyberportal-consent-cancel"),
-                ) { Text(if (russian) "Отмена" else "Cancel") }
-            },
-        )
+}
+
+@Composable
+private fun GfVpnCyberportalConsentDialog(
+    russian: Boolean,
+    loading: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (russian) "Источник Cyberportal" else "Cyberportal source") },
+        text = {
+            Text(
+                if (russian) {
+                    "При загрузке каталога Cyberportal увидит ваш IP. Выбранные сторонние серверы " +
+                        "могут видеть ваш трафик. Продолжайте только если доверяете источнику и серверам."
+                } else {
+                    "Cyberportal sees your IP when its catalogue is loaded. Selected third-party servers " +
+                        "may see your traffic. Continue only if you trust this source and its servers."
+                },
+            )
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !loading,
+                onClick = onConfirm,
+                modifier = Modifier.testTag("gfvpn-cyberportal-consent-confirm"),
+            ) { Text(if (russian) "Загрузить каталог" else "Load catalogue") }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("gfvpn-cyberportal-consent-cancel"),
+            ) { Text(if (russian) "Отмена" else "Cancel") }
+        },
+    )
+}
+
+@Composable
+private fun GfVpnCyberportalConsentOverlay(
+    visible: Boolean,
+    russian: Boolean,
+    loading: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    if (visible) {
+        GfVpnCyberportalConsentDialog(russian, loading, onDismiss, onConfirm)
     }
 }
 

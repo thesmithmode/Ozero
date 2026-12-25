@@ -66,10 +66,14 @@ class GfVpnNodeSourcesTest {
         val packBody = JSONObject().put("success", true).put(
             "items",
             JSONArray()
-                .put(JSONObject().put("id", "CP-002").put("label", "TLS pack")
-                    .put("url", "https://warp-gen.cyb-portal.org/CP-002"))
-                .put(JSONObject().put("id", "CP-003").put("name", "Mixed pack")
-                    .put("url", "https://warp-gen.cyb-portal.org/CP-003")),
+                .put(
+                    JSONObject().put("id", "CP-002").put("label", "TLS pack")
+                        .put("url", "https://warp-gen.cyb-portal.org/CP-002"),
+                )
+                .put(
+                    JSONObject().put("id", "CP-003").put("name", "Mixed pack")
+                        .put("url", "https://warp-gen.cyb-portal.org/CP-003"),
+                ),
         ).toString()
         val catalogue = GfVpnCyberportalCatalog(GfVpnHttpGet { uri, _ ->
             seen += uri

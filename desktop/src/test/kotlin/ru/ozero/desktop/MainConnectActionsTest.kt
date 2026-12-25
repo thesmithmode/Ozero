@@ -10,16 +10,41 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
-import ru.ozero.desktop.settings.DesktopGfVpnController
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
+import ru.ozero.desktop.settings.DesktopEngineOption
+import ru.ozero.desktop.settings.DesktopGfVpnController
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
 internal class MainConnectActionsTest : MainDesktopActionFixture() {
+    @Test
+    fun `manual empty gfVPN opens its settings without starting a connection while auto does not`() {
+        with(desktop) {
+            assumeTrue(gfVpnController.supported)
+            userPreferences = userPreferences.copy(manualEngineId = DesktopEngineOption.GFVPN.name)
+            navigationState.openTab(DesktopTab.Home)
+
+            connectDesktopEngine()
+
+            assertEquals(DesktopTab.Settings, navigationState.selectedTabState.value)
+            assertEquals(SettingsDestination.GfVpn, navigationState.settingsDestinationState.value)
+            assertNull(profileError)
+            assertFalse(autoConnectPending)
+
+            navigationState.back()
+            autoConnectDesktopEngine()
+            assertEquals(DesktopTab.Home, navigationState.selectedTabState.value)
+            assertNull(navigationState.settingsDestinationState.value)
+            assertTrue(profileError.orEmpty().contains("Добавьте ссылку"))
+            assertFalse(autoConnectPending)
+        }
+    }
+
     @Test
     fun `WARP cannot register without runtime support or while another registration owns the job`() {
         with(desktop) {

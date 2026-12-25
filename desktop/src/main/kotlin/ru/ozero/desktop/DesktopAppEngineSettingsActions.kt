@@ -13,7 +13,6 @@ import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.fptn.FptnDesktopServer
 import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
 import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
-import ru.ozero.desktop.engines.gfvpn.GfVpnCyberportalPack
 import ru.ozero.desktop.engines.gfvpn.GfVpnRefreshResult
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.engines.gfvpn.configuredGfVpnSources
@@ -382,7 +381,7 @@ internal val DesktopAppState.refreshGfVpn: () -> Unit get() = refresh@{
 
 /** The user confirms consent in the screen before this first network request is started. */
 internal val DesktopAppState.loadGfVpnCyberportalPacks: () -> Unit get() = load@{
-    if (desktopBackupRestoring || gfVpnBusy || gfVpnAutoRefreshPending || gfVpnOperationPending) return@load
+    if (gfVpnPublicPackLoadBlocked()) return@load
     val original = gfVpnSettings
     val ipv6Enabled = userPreferences.ipv6Enabled
     gfVpnBusy = true
@@ -421,6 +420,9 @@ internal val DesktopAppState.loadGfVpnCyberportalPacks: () -> Unit get() = load@
         }
     }
 }
+
+private fun DesktopAppState.gfVpnPublicPackLoadBlocked(): Boolean =
+    listOf(desktopBackupRestoring, gfVpnBusy, gfVpnAutoRefreshPending, gfVpnOperationPending).any { it }
 
 private const val GFVPN_REFRESH_INTERVAL_MS = 6L * 60 * 60 * 1_000
 private const val GFVPN_REFRESH_RETRY_MS = 15L * 60 * 1_000

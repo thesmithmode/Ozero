@@ -25,6 +25,18 @@ internal fun desktopHomeEngineSettingsDestination(engineId: String?): SettingsDe
     else -> null
 }
 
+internal fun shouldOpenEmptyGfVpnSetupFromHome(
+    userInitiated: Boolean,
+    manualEngineId: String?,
+    selectedTab: DesktopTab,
+    runtimeSupported: Boolean,
+    hasStartInput: Boolean,
+): Boolean = userInitiated &&
+    manualEngineId == DesktopEngineOption.GFVPN.name &&
+    selectedTab == DesktopTab.Home &&
+    runtimeSupported &&
+    !hasStartInput
+
 internal fun desktopEngineLogLabel(engineId: String?): String =
     DesktopEngineOption.entries.firstOrNull { it.name == engineId }?.displayName ?: "Auto"
 

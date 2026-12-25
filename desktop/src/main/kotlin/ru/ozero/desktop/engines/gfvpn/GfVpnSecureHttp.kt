@@ -54,9 +54,7 @@ internal class GfVpnSecureHttp(
         val publicSource = GfVpnPublicSource.isPublicHttpUrl(target.toString())
         var forwardedHeaders = headers
         repeat(MAX_REDIRECTS + 1) { redirects ->
-            if (!ipv6Enabled && ':' in target.host.removeSurrounding("[", "]")) {
-                throw IOException("IPv6 отключён")
-            }
+            requireTargetAddressFamily(target, ipv6Enabled)
             val request = Request.Builder().url(target.toString()).get()
                 .header("User-Agent", GfVpnHttpClient.USER_AGENT)
                 .apply { forwardedHeaders.forEach { (name, value) -> header(name, value) } }
@@ -70,9 +68,7 @@ internal class GfVpnSecureHttp(
                 val next = GfVpnSources.requireHttpUri(nextUrl.toString())
                 if (publicSource) {
                     checkPublicRedirect(next)
-                    if (!request.url.host.equals(next.host, ignoreCase = true)) {
-                        throw IOException("Перенаправление публичного источника сменило адрес")
-                    }
+                    requireSamePublicHost(request.url.host, next.host)
                 }
                 if (
                     request.url.scheme != nextUrl.scheme ||
@@ -83,11 +79,25 @@ internal class GfVpnSecureHttp(
                 }
                 target = next
             } else {
-                return response.body ?: throw IOException("Пустой ответ источника")
+                return response.body ?: emptyResponse()
             }
         }
         throw IOException("Слишком много перенаправлений")
     }
+
+    private fun requireTargetAddressFamily(target: URI, ipv6Enabled: Boolean) {
+        if (!ipv6Enabled && ':' in target.host.removeSurrounding("[", "]")) {
+            throw IOException("IPv6 отключён")
+        }
+    }
+
+    private fun requireSamePublicHost(currentHost: String, nextHost: String) {
+        if (!currentHost.equals(nextHost, ignoreCase = true)) {
+            throw IOException("Перенаправление публичного источника сменило адрес")
+        }
+    }
+
+    private fun emptyResponse(): Nothing = throw IOException("Пустой ответ источника")
 
     private fun checkPublicRedirect(next: URI) {
         if (!publicSourceRedirectAllowed(next)) {

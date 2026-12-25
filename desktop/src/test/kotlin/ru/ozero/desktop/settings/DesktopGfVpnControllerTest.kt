@@ -2,8 +2,10 @@ package ru.ozero.desktop.settings
 
 import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.net.URLEncoder
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Base64
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -15,8 +17,8 @@ import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.gfvpn.GfVpnBackendSource
 import ru.ozero.desktop.engines.gfvpn.GfVpnCachedLink
 import ru.ozero.desktop.engines.gfvpn.GfVpnLatencyProbe
-import ru.ozero.desktop.engines.gfvpn.GfVpnShareLinks
 import ru.ozero.desktop.engines.gfvpn.GfVpnNodeSelector
+import ru.ozero.desktop.engines.gfvpn.GfVpnShareLinks
 import ru.ozero.desktop.engines.gfvpn.GfVpnSubscriptionSource
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Catalog
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
@@ -493,7 +495,9 @@ class DesktopGfVpnControllerTest {
             resolvedCounts += hosts.size
             hosts.mapNotNull { host ->
                 val index = host.removePrefix("n").substringBefore('.').toInt()
-                if (index < 5) null else {
+                if (index < 5) {
+                    null
+                } else {
                     host to listOf("8.${index % 200 + 1}.1.1", "9.${index % 200 + 1}.1.1")
                 }
             }.toMap()
@@ -513,8 +517,11 @@ class DesktopGfVpnControllerTest {
         val config = JSONObject(plan.configJson)
         val links = config.getJSONArray("links")
         assertEquals(64, links.length())
-        assertTrue((0 until links.length()).all { GfVpnShareLinks.parse(links.getString(it)).host.removePrefix("n").substringBefore('.')
-            .toInt() >= 5 })
+        assertTrue(
+            (0 until links.length()).all {
+                GfVpnShareLinks.parse(links.getString(it)).host.removePrefix("n").substringBefore('.').toInt() >= 5
+            },
+        )
     }
 
     @Test
@@ -536,6 +543,64 @@ class DesktopGfVpnControllerTest {
 
         assertEquals(listOf("8.8.8.8"), plan.upstreamHosts)
         assertEquals(128, JSONObject(plan.configJson).getJSONArray("links").length())
+    }
+
+    @Test
+    fun ipv4StartFiltersOutOfFamilyWireGuardNodesBeforeApplyingCandidateLimit() {
+        fun encodedKey(value: Int): String = URLEncoder.encode(
+            Base64.getEncoder().encodeToString(ByteArray(32) { value.toByte() }),
+            Charsets.UTF_8,
+        )
+        fun wireGuard(host: String, address: String, identity: Int): String =
+            "wg://$host:2408?pk=${encodedKey(identity)}&peer_pk=${encodedKey(200)}&address=" +
+                URLEncoder.encode(address, Charsets.UTF_8)
+
+        val ipv6Nodes = (0 until DesktopGfVpnController.MAX_START_CANDIDATES + 2).map { index ->
+            wireGuard("v6-$index.example", "2001:db8::$index/128", index)
+        }
+        val ipv4Nodes = (0 until 3).map { index ->
+            wireGuard("v4-$index.example", "192.0.2.${index + 1}/32", index + 130)
+        }
+        val resolvedHosts = mutableListOf<String>()
+        val controller = DesktopGfVpnController(
+            store = DesktopGfVpnSettingsStore(dir.resolve("ipv4-candidate-order.json")),
+            runtime = { runtime("Linux") },
+            resolveIpv4 = { hosts ->
+                resolvedHosts += hosts
+                hosts.associateWith { listOf("8.8.8.8") }
+            },
+            resolveDual = { hosts -> hosts.associateWith { listOf("8.8.8.8") } },
+        )
+
+        controller.prepareStart(
+            GfVpnV2Settings(manualLinks = (ipv6Nodes + ipv4Nodes).joinToString("\n")),
+            ipv6Enabled = false,
+        ).getOrThrow()
+
+        assertEquals((0 until 3).map { "v4-$it.example" }, resolvedHosts)
+    }
+
+    @Test
+    fun measureResolvesAndComparesTheFullCatalogBeyondStartupLimit() {
+        val manual = (0 until 293).joinToString("\n") { index ->
+            "trojan://pw@measure-$index.example:443#Node$index"
+        }
+        val resolvedHosts = mutableListOf<String>()
+        val controller = DesktopGfVpnController(
+            store = DesktopGfVpnSettingsStore(dir.resolve("measure-all.json")),
+            probe = GfVpnLatencyProbe { 10L },
+            runtime = { runtime("Linux") },
+            resolveIpv4 = { hosts ->
+                resolvedHosts += hosts
+                hosts.associateWith { listOf("8.8.8.8") }
+            },
+            resolveDual = { hosts -> hosts.associateWith { listOf("8.8.8.8") } },
+        )
+
+        val measured = controller.measure(GfVpnV2Settings(manualLinks = manual), ipv6Enabled = false)
+
+        assertEquals(293, resolvedHosts.size)
+        assertEquals(293, measured.size)
     }
 
     @Test

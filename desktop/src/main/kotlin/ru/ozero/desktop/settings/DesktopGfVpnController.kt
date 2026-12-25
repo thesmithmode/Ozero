@@ -100,11 +100,7 @@ class DesktopGfVpnController(
     }
 
     fun measure(settings: GfVpnV2Settings, ipv6Enabled: Boolean = true): Map<String, Long?> {
-        val all = catalog.nodes(settings)
-        val selection = GfVpnNodeSelector.canonicalSelection(all, settings.selection).ifBlank {
-            GfVpnNodeSelector.AUTO
-        }
-        val nodes = boundedCandidates(all, selection)
+        val nodes = catalog.nodes(settings)
         val hosts = nodes.map { it.host }
         val resolved = if (ipv6Enabled) resolveDual(hosts) else resolveIpv4(hosts)
         val addresses = publicSourceSafeAddresses(settings, resolved)
@@ -119,7 +115,7 @@ class DesktopGfVpnController(
     /** Checks the same inputs as prepareStart without allocating a runtime workspace. */
     fun validateStart(settings: GfVpnV2Settings): Result<Unit> = runCatching {
         val bundled = supportedRuntime()
-        if (!needsInitialRefresh(settings, catalog.nodes(settings))) resolveStart(settings, bundled)
+        if (!needsInitialRefresh(settings, catalog.nodes(settings))) resolveStart(settings, bundled, ipv6Enabled = true)
         Unit
     }
 
@@ -139,9 +135,8 @@ class DesktopGfVpnController(
             if (initialRefresh?.errors?.isNotEmpty() == true && catalog.nodes(effective).isEmpty()) {
                 error("Не удалось загрузить серверы gfVPN. Проверьте подписку и сеть.")
             }
-            val start = resolveStart(effective, bundled)
-            val selectedHosts = start.nodes.filter { it.supportsAddressFamily(ipv6Enabled) }
-                .map(GfVpnNode::host).distinct()
+            val start = resolveStart(effective, bundled, ipv6Enabled)
+            val selectedHosts = start.nodes.map(GfVpnNode::host).distinct()
             val resolved = if (ipv6Enabled) resolveDual(selectedHosts) else resolveIpv4(selectedHosts)
             val safeAddresses = publicSourceSafeAddresses(effective, resolved)
             val (addresses, routableNodes) = boundedRoutePlan(start.nodes, safeAddresses)
@@ -168,7 +163,11 @@ class DesktopGfVpnController(
     private fun supportedRuntime(): GfVpnV2Runtime =
         runtime().also { check(it.supported) { it.unavailableReason() } }
 
-    private fun resolveStart(settings: GfVpnV2Settings, bundled: GfVpnV2Runtime): StartConfiguration {
+    private fun resolveStart(
+        settings: GfVpnV2Settings,
+        bundled: GfVpnV2Runtime,
+        ipv6Enabled: Boolean,
+    ): StartConfiguration {
         val nodes = catalog.nodes(settings)
         check(nodes.isNotEmpty()) { MISSING_NODES_MESSAGE }
         // Resolve old explicit IDs before removing unavailable transports; never change a manual selection.
@@ -180,7 +179,9 @@ class DesktopGfVpnController(
         val available = nodes.filter { bundled.hasRuntime(it.protocol.runtime) }
         val admissible = GfVpnNodeSelector.filter(available, selection)
         check(admissible.isNotEmpty()) { "Runtime gfVPN для выбранных серверов отсутствует в пакете." }
-        return StartConfiguration(selection, boundedCandidates(admissible, selection))
+        val familySupported = admissible.filter { it.supportsAddressFamily(ipv6Enabled) }
+        check(familySupported.isNotEmpty()) { "Нет серверов gfVPN для выбранного режима IP." }
+        return StartConfiguration(selection, boundedCandidates(familySupported, selection))
     }
 
     private data class StartConfiguration(val selection: String, val nodes: List<GfVpnNode>)

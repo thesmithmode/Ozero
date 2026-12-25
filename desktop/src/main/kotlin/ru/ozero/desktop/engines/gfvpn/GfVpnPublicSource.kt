@@ -16,8 +16,11 @@ internal object GfVpnPublicSource {
         val uri = java.net.URI(value)
         uri.scheme.equals("https", ignoreCase = true) &&
             uri.host.equals("warp-gen.cyb-portal.org", ignoreCase = true) &&
-            uri.port in setOf(-1, 443) && uri.userInfo == null && uri.rawQuery == null &&
-            uri.rawFragment == null && uri.rawPath?.matches(CYBERPORTAL_PACK_PATH) == true
+            uri.port in setOf(-1, 443) &&
+            uri.userInfo == null &&
+            uri.rawQuery == null &&
+            uri.rawFragment == null &&
+            uri.rawPath?.matches(CYBERPORTAL_PACK_PATH) == true
     }.getOrDefault(false)
 
     fun isPublicHttpUrl(value: String): Boolean =

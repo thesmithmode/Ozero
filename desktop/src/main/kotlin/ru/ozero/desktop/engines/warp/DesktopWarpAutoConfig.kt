@@ -133,10 +133,13 @@ internal class DesktopWarpAutoConfig(
             ).getOrElse { return Result.failure(it) }
             val body = reply.body.orEmpty()
             val json = runCatching { JSONObject(body) }.getOrNull()
-            if (reply.status == 503 && json?.optBoolean("retry", false) == true &&
+            if (reply.status == 503 &&
+                json?.optBoolean("retry", false) == true &&
                 attempt + 1 < CYBERPORTAL_MAX_ATTEMPTS
             ) {
-                delay((reply.retryAfterSeconds ?: DEFAULT_RETRY_AFTER_SECONDS).coerceIn(1L, MAX_RETRY_AFTER_SECONDS) * 1_000L)
+                val retryDelay = (reply.retryAfterSeconds ?: DEFAULT_RETRY_AFTER_SECONDS)
+                    .coerceIn(1L, MAX_RETRY_AFTER_SECONDS) * 1_000L
+                delay(retryDelay)
                 return@repeat
             }
             if (reply.status !in 200..299 || json?.opt("success") != true) {
@@ -473,37 +476,59 @@ internal class UrlConnectionWarpRegistrationTransport(
             "WARP registration requires an HTTPS mirror"
         }
         val pinOrigin = initial.host.equals("warp-gen.cyb-portal.org", ignoreCase = true)
-        var target = initial
         try {
-            for (redirectCount in 0..MAX_REDIRECTS) {
-                context.ensureActive()
-                val connection = openConnection(URL(target.toASCIIString()))
-                active.set(connection)
-                context.ensureActive()
-                configureRequest(connection, method, userAgent, body != null, readTimeoutMs)
-                if (body != null) {
-                    context.ensureActive()
-                    connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-                }
-                val code = connection.responseCode
-                if (code in REDIRECT_CODES) {
-                    target = redirectTarget(target, connection, redirectCount, initial.takeIf { pinOrigin })
-                    active.getAndSet(null)?.disconnect()
-                    continue
-                }
-                val responseBody = if (code in 200..299 || code == 503) {
-                    readBoundedResponse(connection, context, allowErrorStream = code == 503)
-                } else null
-                return DesktopWarpHttpReply(
-                    status = code,
-                    retryAfterSeconds = connection.getHeaderField("Retry-After")?.toLongOrNull(),
-                    body = responseBody,
-                )
-            }
-            throw IOException("WARP mirror redirect did not produce a response")
+            executeRedirectChain(
+                initial = initial,
+                pinOrigin = initial.takeIf { pinOrigin },
+                method = method,
+                body = body,
+                userAgent = userAgent,
+                readTimeoutMs = readTimeoutMs,
+                context = context,
+                active = active,
+            )
         } finally {
             active.getAndSet(null)?.disconnect()
         }
+    }
+
+    private fun executeRedirectChain(
+        initial: URI,
+        pinOrigin: URI?,
+        method: String,
+        body: String?,
+        userAgent: String,
+        readTimeoutMs: Int,
+        context: CoroutineContext,
+        active: AtomicReference<HttpURLConnection?>,
+    ): DesktopWarpHttpReply {
+        var target = initial
+        for (redirectCount in 0..MAX_REDIRECTS) {
+            context.ensureActive()
+            val connection = openConnection(URL(target.toASCIIString()))
+            active.set(connection)
+            context.ensureActive()
+            configureRequest(connection, method, userAgent, body != null, readTimeoutMs)
+            if (body != null) {
+                context.ensureActive()
+                connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            }
+            val code = connection.responseCode
+            if (code in REDIRECT_CODES) {
+                target = redirectTarget(target, connection, redirectCount, pinOrigin)
+                active.getAndSet(null)?.disconnect()
+                continue
+            }
+            val responseBody = if (code in 200..299 || code == 503) {
+                readBoundedResponse(connection, context, allowErrorStream = code == 503)
+            } else null
+            return DesktopWarpHttpReply(
+                status = code,
+                retryAfterSeconds = connection.getHeaderField("Retry-After")?.toLongOrNull(),
+                body = responseBody,
+            )
+        }
+        throw IOException("WARP mirror redirect did not produce a response")
     }
 
     private fun configureRequest(
