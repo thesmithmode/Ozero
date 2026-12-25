@@ -476,12 +476,18 @@ class SingboxPolicyTunConfigAdmissionTest {
                 "warp", 3, true, domains = listOf("warp.example"),
                 action = DesktopRoutingAction.ENGINE, engineId = "warp",
             )
-            val warpFailure = assertThrows(IllegalArgumentException::class.java) {
+            val warpConfigWindows = SingboxPolicyTunConfig.parse(
                 SingboxPolicyTunConfig.build(
                     DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, listOf(warpRule)),
                     target,
                     listOf(target, warpTarget),
-                )
+                ),
+                target,
+                listOf(target, warpTarget),
+            )
+            val credentials = SocksCredentials("ozero-policy", "test-secret")
+            val warpFailure = assertThrows(IllegalArgumentException::class.java) {
+                warpConfigWindows.windowsHevSourceJson(23456, credentials)
             }
             assertTrue(warpFailure.message.orEmpty().contains("active WARP lease"))
 
@@ -492,8 +498,9 @@ class SingboxPolicyTunConfigAdmissionTest {
                 listOf(target, warpTarget),
             )
             System.setProperty("os.name", "Windows 11")
+            val parsedWarpConfig = SingboxPolicyTunConfig.parse(warpConfig, target, listOf(target, warpTarget))
             val warpParseFailure = assertThrows(IllegalArgumentException::class.java) {
-                SingboxPolicyTunConfig.parse(warpConfig, target, listOf(target, warpTarget))
+                parsedWarpConfig.windowsHevSourceJson(23456, credentials)
             }
             assertTrue(warpParseFailure.message.orEmpty().contains("active WARP lease"))
         } finally {

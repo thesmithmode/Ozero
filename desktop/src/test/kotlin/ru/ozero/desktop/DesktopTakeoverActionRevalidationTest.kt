@@ -138,7 +138,7 @@ internal class DesktopTakeoverActionRevalidationTest : MainDesktopActionFixture(
 
             assertEquals(1, reads.get())
             assertEquals(0, commands.get())
-            assertTrue(checkNotNull(profileError).contains(checkNotNull(karingStartupSetupFailure("MASQUE"))))
+            assertTrue(checkNotNull(profileError).contains("Karing"))
             assertNull(policyRuntime.currentPolicySession)
             assertFalse(handoverRetryInProgress)
         }

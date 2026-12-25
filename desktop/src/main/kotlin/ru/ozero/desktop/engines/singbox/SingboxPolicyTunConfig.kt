@@ -83,6 +83,7 @@ internal class SingboxPolicyTunConfig private constructor(
     val ipv6Enabled: Boolean,
     val upstreamIpv6Enabled: Boolean,
     val dnsServerAddress: String,
+    internal val requiresWindowsWarpHevAttachment: Boolean,
     internal val sourceJson: String,
 ) {
     override fun toString(): String =
@@ -181,14 +182,6 @@ internal class SingboxPolicyTunConfig private constructor(
             }
             val usedTags = compiledOutboundTags(routeRules) + finalTag
             val effectiveTags = usedTags + "engine"
-            require(
-                !isWindowsHost() || targets.none { engineTarget ->
-                    engineTarget.engineId.equals("warp", true) && engineTarget.isBridge &&
-                        tagsByEngineId.getValue(engineTarget.engineId) in effectiveTags
-                },
-            ) {
-                WINDOWS_WARP_HEV_ATTACHMENT_UNSUPPORTED
-            }
             val usedBridge = activeTarget.isBridge ||
                 targets.any { it.isBridge && tagsByEngineId.getValue(it.engineId) in usedTags }
             val effectiveIpv6Enabled = ipv6Enabled && supportsIpv6(effectiveTags, tagsByEngineId, targets)
@@ -440,11 +433,9 @@ internal class SingboxPolicyTunConfig private constructor(
             val usedBridge = target.isBridge ||
                 expectedTargets.any { (tag, engineTarget) -> engineTarget.isBridge && tag in usedTags }
             val effectiveTags = usedTags + "engine"
-            require(
-                !isWindowsHost() || expectedTargets.none { (tag, engineTarget) ->
-                    tag in effectiveTags && engineTarget.engineId.equals("warp", true) && engineTarget.isBridge
-                },
-            ) { WINDOWS_WARP_HEV_ATTACHMENT_UNSUPPORTED }
+            val usesWarpBridge = expectedTargets.any { (tag, engineTarget) ->
+                tag in effectiveTags && engineTarget.engineId.equals("warp", true) && engineTarget.isBridge
+            }
             val effectiveIpv6Enabled = ipv6Enabled && supportsIpv6(effectiveTags, expectedTargets)
             require(addresses == tunAddresses(effectiveIpv6Enabled)) {
                 "sing-box TUN addresses do not match the requested IPv6 capability."
@@ -619,6 +610,7 @@ internal class SingboxPolicyTunConfig private constructor(
                 ipv6Enabled = effectiveIpv6Enabled,
                 upstreamIpv6Enabled = ipv6Enabled,
                 dnsServerAddress = dnsServerAddress,
+                requiresWindowsWarpHevAttachment = usesWarpBridge,
                 sourceJson = sourceJson,
             )
         }
@@ -629,6 +621,7 @@ internal class SingboxPolicyTunConfig private constructor(
 
     /** Replaces only the validated TUN ingress with a loopback-only authenticated SOCKS ingress. */
     internal fun windowsHevSourceJson(port: Int, credentials: SocksCredentials): String {
+        require(!requiresWindowsWarpHevAttachment) { WINDOWS_WARP_HEV_ATTACHMENT_UNSUPPORTED }
         require(port in 1..65_535) { "The Windows HEV SOCKS port is invalid." }
         require(!containsWindowsProcessSelector(JSONObject(sourceJson).optJSONObject("route")?.optJSONArray("rules"))) {
             WINDOWS_PROCESS_SELECTOR_UNSUPPORTED
@@ -697,12 +690,6 @@ private fun buildRoutingConfig(
     val routeRules = withNumericByeDpiResolution(compiled.routeRules, tagsByEngineId["byedpi"], realDnsTag)
     val usedTags = compiledOutboundTags(routeRules) + compiled.finalTag
     val effectiveTags = usedTags + "engine"
-    require(
-        !isWindowsHost() || targets.none { engineTarget ->
-            engineTarget.engineId.equals("warp", true) && engineTarget.isBridge &&
-                tagsByEngineId.getValue(engineTarget.engineId) in effectiveTags
-        },
-    ) { WINDOWS_WARP_HEV_ATTACHMENT_UNSUPPORTED }
     val usedBridge = activeTarget.isBridge ||
         targets.any { it.isBridge && tagsByEngineId.getValue(it.engineId) in usedTags }
     // Real DNS always uses the active target, even when no route selects it.

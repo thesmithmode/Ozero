@@ -332,7 +332,9 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                         onHandoverReleased = {
                             helperConsent = false
                             val released = confirmedRoute ?: observed?.singleOrNull()
-                            if (released != null) takeoverRoutes = takeoverRoutes - released
+                            if (released != null) {
+                                takeoverRoutes = takeoverRoutes - released.copy(handoverManager = null)
+                            }
                         },
                         isCancelled = { cancellation.isCancelled },
                         retryCancelledWithoutStart = { cancelledWithoutStart },

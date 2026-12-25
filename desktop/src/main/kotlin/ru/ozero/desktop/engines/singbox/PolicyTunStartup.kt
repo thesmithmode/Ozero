@@ -56,7 +56,8 @@ internal class PolicyTunStartup(
             return "The helper-owned policy TUN interface did not become ready."
         }
         activateRoutes()
-        val bypassRoutes = resolvedBypassRoutes() ?: return "Protected routes did not provide their resolved upstream addresses."
+        val bypassRoutes = resolvedBypassRoutes()
+            ?: throw IllegalStateException("Protected routes did not provide their resolved upstream addresses.")
         deferredTargets.forEach { it.startAfterProtectedRoutes(bypassRoutes) }
         checkInterrupted()
         if (targets.any(PolicyTunTarget::isExited)) return "An engine target exited before sing-box started."
@@ -72,7 +73,7 @@ internal class PolicyTunStartup(
     private fun startDeferredTargets(deferredTargets: List<PolicyTunTarget>): String? {
         if (deferredTargets.isEmpty()) return null
         val bypassRoutes = resolvedBypassRoutes()
-            ?: return "Protected routes did not provide their resolved upstream addresses."
+            ?: throw IllegalStateException("Protected routes did not provide their resolved upstream addresses.")
         deferredTargets.forEach { it.startAfterProtectedRoutes(bypassRoutes) }
         return if (targets.any(PolicyTunTarget::isExited)) {
             "An engine target exited before sing-box became active."
