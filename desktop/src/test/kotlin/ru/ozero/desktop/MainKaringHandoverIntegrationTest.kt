@@ -10,9 +10,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -116,7 +118,11 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
         )
         try {
             state.connectDesktopEngine()
-            awaitUi { !state.autoConnectPending }
+            runBlocking {
+                withTimeout(5_000) {
+                    while (state.autoConnectPending) delay(10)
+                }
+            }
             assertEquals(listOf("start"), events.toList())
             assertEquals(0, dispatches.get())
             assertNull(state.policyRuntime.currentPolicySession)
@@ -228,7 +234,10 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
             restorePause = {},
         )
         try {
-            assertEquals(DesktopEngineStartOutcome.Cancelled, state.startDesktopEngineAttempt("FPTN", true).get(5, TimeUnit.SECONDS))
+            assertEquals(
+                DesktopEngineStartOutcome.Cancelled,
+                state.startDesktopEngineAttempt("FPTN", true).get(5, TimeUnit.SECONDS),
+            )
             assertEquals(listOf("disconnect", "connect"), events.toList())
             assertNull(state.policyRuntime.currentPolicySession)
             assertFalse(cancelKaringHandover("FPTN"))

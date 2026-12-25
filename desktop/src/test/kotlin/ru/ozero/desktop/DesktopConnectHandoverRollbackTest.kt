@@ -72,7 +72,10 @@ internal class DesktopConnectHandoverRollbackTest : MainDesktopActionFixture() {
     @Test
     fun `cancellation after disconnect restores Karing without starting egress`() {
         configureHandover { check(cancelKaringHandover("WARP")) }
-        assertEquals(DesktopEngineStartOutcome.Cancelled, desktop.startDesktopEngineAttempt("WARP", true).get(5, TimeUnit.SECONDS))
+        assertEquals(
+            DesktopEngineStartOutcome.Cancelled,
+            desktop.startDesktopEngineAttempt("WARP", true).get(5, TimeUnit.SECONDS),
+        )
         assertEquals(listOf("disconnect", "connect"), events.toList())
         assertTrue(routeActive.get())
         assertNull(desktop.policyRuntime.currentPolicySession)
