@@ -375,6 +375,7 @@ internal fun runDesktopApplication(
             title = "Ozero VPN",
             state = rememberWindowState(width = 460.dp, height = 800.dp),
         ) {
+            LaunchedEffect(window) { applyDesktopWindowIcons(window) }
             val exit by rememberUpdatedState(shutdown::requestShutdown)
             val host = remember(window) { DesktopTrayHost(window) { exit() } }
             CompositionLocalProvider(LocalDesktopTray provides host) {

@@ -157,6 +157,8 @@ internal class DesktopAutoStartManager(
             appendLine("Type=Application")
             appendLine("Version=1.0")
             appendLine("Name=Ozero VPN")
+            appendLine("Icon=ozero-Ozero")
+            appendLine("StartupWMClass=ru-ozero-desktop-MainKt")
             appendLine("Exec=${quoteDesktopExec(executable)}")
             appendLine("X-GNOME-Autostart-enabled=true")
             appendLine(MANAGED_MARKER)

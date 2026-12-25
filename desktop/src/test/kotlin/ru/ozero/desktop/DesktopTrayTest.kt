@@ -182,6 +182,20 @@ internal class DesktopTrayTest {
     }
 
     @Test
+    fun `window icon family retains a centered visible mark at panel and high DPI sizes`() {
+        assertEquals(listOf(16, 24, 32, 48, 64, 96, 128), desktopWindowIcons.map { it.width })
+        for (image in desktopWindowIcons) {
+            val size = image.width
+            assertEquals(size, image.height)
+            val brightColumns = (0 until size).filter { x ->
+                (0 until size).any { y -> (image.getRGB(x, y) and 255) > 120 }
+            }
+            assertTrue(brightColumns.last() - brightColumns.first() + 1 >= size * 0.82 - 2, "Glyph too small at $size")
+            assertTrue(brightColumns.first() > 0 && brightColumns.last() < size - 1)
+        }
+    }
+
+    @Test
     fun `launcher and tray use a contrasting background behind the white logo`() {
         val image = desktopLauncherIcon()
         assertEquals(96, image.width)

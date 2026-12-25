@@ -17,6 +17,8 @@ class DesktopAutoStartManagerTest {
         val manager = DesktopAutoStartManager("Linux", { launcher }, { root })
         manager.enable()
         val entry = root.resolve("autostart/ozero.desktop")
+        assertTrue("Icon=ozero-Ozero" in Files.readAllLines(entry))
+        assertTrue("StartupWMClass=ru-ozero-desktop-MainKt" in Files.readAllLines(entry))
         val original = Files.readString(entry).replace(
             Regex("(?m)^Exec=.*$"),
             "Exec=\"/invalid\u0000/Ozero\"",
