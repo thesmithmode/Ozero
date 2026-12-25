@@ -132,9 +132,10 @@ private fun safeRuleSetUriAuthority(uri: URI): Boolean {
     return isPublicRuleSetHost(host)
 }
 
-internal fun isSafeRuleSetUrl(url: HttpUrl): Boolean =
-    url.isHttps && url.username.isEmpty() && url.password.isEmpty() && url.fragment == null &&
-        isPublicRuleSetHost(url.host)
+internal fun isSafeRuleSetUrl(url: HttpUrl): Boolean = url.isHttps && safeRuleSetUrlAuthority(url)
+
+private fun safeRuleSetUrlAuthority(url: HttpUrl): Boolean =
+    url.username.isEmpty() && url.password.isEmpty() && url.fragment == null && isPublicRuleSetHost(url.host)
 
 private fun packagedRegionFileName(remote: RemoteRuleSet): String? {
     if (remote.kind != RuleSetKind.IP) return null
@@ -503,7 +504,9 @@ class DesktopRuleSetStore(
                 Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS).use {
                     it.readNBytes(MAX_BYTES + 1).contentEquals(bytes)
                 }
-            ) return existing
+            ) {
+                return existing
+            }
             Files.createDirectories(cacheDirectory)
             writeAtomically(target, bytes)
             validFile(target)
@@ -527,7 +530,9 @@ class DesktopRuleSetStore(
                 Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS).use {
                     it.readNBytes(MAX_BYTES + 1).contentEquals(bytes)
                 }
-            ) return PackagedRegionRuleSet(existing, true)
+            ) {
+                return PackagedRegionRuleSet(existing, true)
+            }
             Files.createDirectories(cacheDirectory)
             writeAtomically(target, bytes)
             validFile(target)?.let { PackagedRegionRuleSet(it, true) }
