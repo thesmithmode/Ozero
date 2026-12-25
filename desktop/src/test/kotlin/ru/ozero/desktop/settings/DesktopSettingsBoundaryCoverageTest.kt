@@ -62,7 +62,7 @@ class DesktopSettingsBoundaryCoverageTest {
         )
         assertTrue(v6Only.isFailure)
         assertEquals("Нет серверов gfVPN для выбранного режима IP.", v6Only.exceptionOrNull()?.message)
-        assertEquals(listOf(emptyList<String>()), requests)
+        assertTrue(requests.isEmpty(), "An IPv6-only candidate must be rejected before endpoint resolution")
         val mixed = controller.prepareStart(
             GfVpnV2Settings(manualLinks = "$ipv6\n$ipv4\n$proxy"),
             ipv6Enabled = false,
