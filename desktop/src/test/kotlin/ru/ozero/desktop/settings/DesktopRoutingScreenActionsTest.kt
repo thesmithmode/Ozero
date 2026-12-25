@@ -527,10 +527,13 @@ class DesktopRoutingScreenActionsTest {
     }
 
     @Test
-    fun `windows hides direct choices`() = runComposeUiTest {
+    fun `windows disables the preset and hides direct actions`() = runComposeUiTest {
         val state = DesktopRoutingEditorState(store(), "Windows 11")
         show(state)
-        onNodeWithText("Пресет «Россия»").assertDoesNotExist()
+        val previous = state.config
+        onNodeWithText("Пресет «Россия»").assertIsNotEnabled().performScrollTo().performClick()
+        waitForIdle()
+        assertEquals(previous, state.config)
         onNodeWithTag(DesktopRoutingScreenTags.FINAL_ACTION + "direct").assertDoesNotExist()
         onNodeWithTag(DesktopRoutingScreenTags.PRIVATE_DIRECT).assertIsNotEnabled()
         assertTrue(

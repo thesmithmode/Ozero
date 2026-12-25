@@ -21,6 +21,7 @@ internal interface ByeDpiManagedProcess : ByeDpiProcessOwner {
     }
     fun isAlive(): Boolean
     fun drainOutputWithoutLogging()
+
     /** True only for a recognized startup bind failure, never raw process output. */
     fun reportedLocalBindCollision(): Boolean = false
     override fun terminate(timeoutMillis: Long): Boolean

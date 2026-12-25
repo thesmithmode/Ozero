@@ -190,17 +190,11 @@ class ByeDpiDesktopEngine private constructor(
             Thread.currentThread().interrupt()
             throw IllegalStateException("Interrupted while waiting for ByeDPI readiness", interrupted)
         } catch (error: Exception) {
-            val exitedBeforeCleanup = !launched.isAlive()
-            cleanupFailedStart(launched, exitSignal, error)
-            if (confirmedBindCollision(launched, port, exitedBeforeCleanup)) throw ByeDpiPortRace(port, error)
-            throw IllegalStateException("ByeDPI did not become ready", error)
+            throw startupFailure(launched, exitSignal, port, error)
         }
 
         if (activeProcess !== launched || !launched.isAlive()) {
-            val exitedBeforeCleanup = !launched.isAlive()
-            cleanupFailedStart(launched, exitSignal)
-            if (confirmedBindCollision(launched, port, exitedBeforeCleanup)) throw ByeDpiPortRace(port)
-            throw IllegalStateException("ByeDPI exited during startup")
+            throw startupFailure(launched, exitSignal, port)
         }
         currentState = State.Running(launched.pid, port)
         return ProxyEngineSession(LOOPBACK_HOST, port, exitSignal, linuxByeDpiLeaseId = launched.linuxHelperLeaseId) {
@@ -208,9 +202,27 @@ class ByeDpiDesktopEngine private constructor(
         }
     }
 
+    private fun startupFailure(
+        process: ByeDpiManagedProcess,
+        exitSignal: CompletableFuture<Int>,
+        port: Int,
+        error: Exception? = null,
+    ): IllegalStateException {
+        val exitedBeforeCleanup = !process.isAlive()
+        cleanupFailedStart(process, exitSignal, error)
+        return when {
+            confirmedBindCollision(process, port, exitedBeforeCleanup) -> ByeDpiPortRace(port, error)
+            error != null -> IllegalStateException("ByeDPI did not become ready", error)
+            else -> IllegalStateException("ByeDPI exited during startup")
+        }
+    }
+
     private fun confirmedBindCollision(process: ByeDpiManagedProcess, port: Int, exited: Boolean): Boolean =
-        exited && activeProcess == null && process.reportedLocalBindCollision() &&
-            !Thread.currentThread().isInterrupted && isPortTaken(port)
+        exited &&
+            activeProcess == null &&
+            process.reportedLocalBindCollision() &&
+            !Thread.currentThread().isInterrupted &&
+            isPortTaken(port)
 
     @Synchronized
     fun stop(): State {

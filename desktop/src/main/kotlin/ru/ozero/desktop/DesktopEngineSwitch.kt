@@ -43,7 +43,8 @@ internal class DesktopEngineSwitch(
 
         internal fun beginStopping() = advance(ConnectionLifecycleState.IDLE, ConnectionLifecycleState.STOPPING)
         internal fun beginStart() = advance(ConnectionLifecycleState.STOPPING, ConnectionLifecycleState.STARTING)
-        internal fun beginVerification() = advance(ConnectionLifecycleState.STARTING, ConnectionLifecycleState.VERIFYING)
+        internal fun beginVerification() =
+            advance(ConnectionLifecycleState.STARTING, ConnectionLifecycleState.VERIFYING)
 
         private fun advance(expected: ConnectionLifecycleState, next: ConnectionLifecycleState): Boolean =
             synchronized(callbackLock) {
