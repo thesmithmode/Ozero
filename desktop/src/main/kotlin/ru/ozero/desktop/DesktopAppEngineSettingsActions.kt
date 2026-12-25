@@ -368,7 +368,11 @@ internal val DesktopAppState.refreshGfVpn: () -> Unit get() = refresh@{
             } else if (refreshed != null && gfVpnController.save(refreshed.first).isSuccess) {
                 gfVpnSettings = refreshed.first
                 gfVpnLatencies = emptyMap()
-                gfVpnMessage = "Подписки обновлены: серверов — " + gfVpnController.nodes(refreshed.first).size + "."
+                gfVpnMessage = if (refreshed.second.isEmpty()) {
+                    "Подписки обновлены: серверов — " + gfVpnController.nodes(refreshed.first).size + "."
+                } else {
+                    null
+                }
                 gfVpnAutoRefreshError = null
                 gfVpnError = refreshed.second.takeIf { it.isNotEmpty() }?.joinToString(separator = "; ")
             } else {
@@ -397,7 +401,7 @@ internal val DesktopAppState.loadGfVpnCyberportalPacks: () -> Unit get() = load@
             withContext(Dispatchers.Main) {
                 if (gfVpnInputsUnchanged(original, ipv6Enabled)) {
                     gfVpnPublicPacks = packs
-                    gfVpnMessage = "Пакетов Cyberportal: ${packs.size}. Выберите один для добавления."
+                    gfVpnMessage = "Пакетов Cyberportal: ${packs.size}."
                 } else if (gfVpnMessage == "Загрузка каталога Cyberportal…") {
                     gfVpnMessage = null
                 }
@@ -512,9 +516,7 @@ internal const val SHARED_POLICY_ENGINE_MESSAGE =
 internal fun DesktopProxyConnection.Snapshot.sharedPolicyOwns(id: String): Boolean {
     val owner = engineId ?: return false
     if (owner == id) return false
-    return id in reservedEngineIds ||
-        id in liveEngineIds ||
-        (id == "warp" && owner == "tgwss")
+    return id in reservedEngineIds || id in liveEngineIds
 }
 
 internal val DesktopAppState.gfVpnSharedPolicyOwned: Boolean

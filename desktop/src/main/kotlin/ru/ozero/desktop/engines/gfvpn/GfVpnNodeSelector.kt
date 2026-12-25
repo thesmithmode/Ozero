@@ -58,7 +58,7 @@ object GfVpnNodeSelector {
     internal fun runtimeSelection(selection: String) = if (selection == WHITELIST) RELIABILITY else selection
 
     fun filter(nodes: List<GfVpnNode>, selection: String): List<GfVpnNode> = when {
-        selection.isBlank() || selection == AUTO || selection == PERFORMANCE || selection == RELIABILITY -> nodes
+        selection.isBlank() || selection in setOf(AUTO, PERFORMANCE, RELIABILITY) -> nodes
         selection.startsWith(COUNTRY_PREFIX) -> {
             val code = GfVpnCountries.normalize(selection.removePrefix(COUNTRY_PREFIX))
             nodes.filter { code != null && it.country == code }

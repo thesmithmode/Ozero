@@ -85,10 +85,13 @@ class DesktopGfVpnController(
         if (settings.selection != GfVpnNodeSelector.WHITELIST) return refreshBounded(settings, ipv6Enabled)
         val result = catalog.refresh(settings.cyberportalOnly(), clock(), ipv6Enabled)
         val retained = settings.cachedLinks.filterNot { it.source.isCyberportalSource() }
+        val allRefreshed = configuredGfVpnSources(settings).all { it.isCyberportalSource() }
         // Only the selected catalogue was refreshed. Keep the schedule of unrelated sources intact.
         val merged = settings.copy(
             cachedLinks = retained + result.settings.cachedLinks,
-            lastRefreshIncomplete = settings.lastRefreshIncomplete || result.settings.lastRefreshIncomplete,
+            lastRefreshMs = if (allRefreshed) result.settings.lastRefreshMs else settings.lastRefreshMs,
+            lastRefreshIncomplete = result.settings.lastRefreshIncomplete ||
+                (!allRefreshed && settings.lastRefreshIncomplete),
         )
         return boundRefresh(settings, result.copy(settings = merged))
     }

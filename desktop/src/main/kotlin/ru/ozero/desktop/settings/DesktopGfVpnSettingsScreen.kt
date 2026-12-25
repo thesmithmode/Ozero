@@ -100,6 +100,7 @@ class DesktopGfVpnActions(
     val onConnect: () -> Unit = {},
     val onDisconnect: () -> Unit = {},
     val onLoadCyberportalPacks: (() -> Unit)? = null,
+    val onQuickStart: ((List<GfVpnCyberportalPack>) -> Unit)? = null,
 )
 
 private fun lines(text: String): List<String> = text.split('\n').map(String::trim).filter(String::isNotEmpty)
@@ -179,8 +180,20 @@ fun DesktopGfVpnSettingsScreen(
     val presentation = desktopGfVpnPresentation(state, LocalDesktopLanguageTag.current)
     val configured = hasGfVpnStartInput(settings, nodes)
     val russian = LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)
-    val openCyberportal = actions.onLoadCyberportalPacks?.let { { consentCyberportalVisible = true } }
-    ObservePendingGfVpnSource(settings, pendingPublicSource, feedback.error, callbacks.onRefresh) {
+    val canConnect = runtimeSupported && !unsaved && editingEnabled
+    val canEditSources = editingEnabled && !unsaved && pendingPublicSource == null
+    val enabled = canEditSources && callbacks.onRefresh != null
+    val openCyberportal = rememberGfVpnBrowser(
+        cyberportalCatalog, settings, enabled && !cyberportalCatalog.loading, russian, actions, runtimeSupported,
+        requestConsent = { consentCyberportalVisible = true },
+        onAdd = {
+            sourceFeedback = false
+            pendingPublicSource = it
+            actions.onSave(it)
+        },
+    )
+    val setup = openCyberportal?.takeIf { !configured && actions.onQuickStart != null }
+    ObservePendingGfVpnSource(settings, pendingPublicSource, feedback.error, actions.onRefresh) {
         pendingPublicSource = it
     }
     LazyColumn(
@@ -192,18 +205,14 @@ fun DesktopGfVpnSettingsScreen(
         if (showTitle) item("title") { Text("gfVPN", style = MaterialTheme.typography.titleLarge) }
         item("connection") {
             DesktopGfVpnConnectionCard(
-                presentation = presentation,
+                presentation = presentation.forSetup(setup != null, russian),
                 state = state,
-                connectEnabled = runtimeSupported &&
-                    configured &&
-                    !unsaved &&
-                    !feedback.operationPending &&
-                    !feedback.busy,
+                connectEnabled = canConnect && (configured || setup != null && enabled),
                 runtimeSupported = runtimeSupported,
                 disconnectEnabled = !feedback.operationPending,
                 autoEnabled = autoEnabled,
                 autoToggleEnabled = editingEnabled && (runtimeSupported || autoEnabled),
-                onConnect = callbacks.onConnect,
+                onConnect = setup ?: callbacks.onConnect,
                 onDisconnect = callbacks.onDisconnect,
                 onAutoEnabled = callbacks.onAutoEnabled,
             )
@@ -213,17 +222,10 @@ fun DesktopGfVpnSettingsScreen(
             settings = settings,
             callbacks = callbacks,
             russian = russian,
-            enabled = editingEnabled && !unsaved && pendingPublicSource == null,
+            enabled = enabled,
             packs = cyberportalCatalog.packs,
             loading = cyberportalCatalog.loading,
             onLoadPacks = openCyberportal,
-            onSelectPack = { pack ->
-                val next = settings.copy(
-                    subscriptionUrls = (settings.subscriptionUrls + pack.url).distinct(),
-                )
-                pendingPublicSource = next
-                callbacks.onSave(next)
-            },
             onPending = { pendingPublicSource = it },
         )
         gfVpnServerItems(
@@ -267,6 +269,11 @@ fun DesktopGfVpnSettingsScreen(
             actions.onLoadCyberportalPacks?.invoke()
         },
     )
+}
+
+private fun DesktopGfVpnPresentation.forSetup(available: Boolean, russian: Boolean): DesktopGfVpnPresentation {
+    if (!available || connectAction != true) return this
+    return copy(label = if (russian) "Выбрать сервер Cyberportal" else "Choose a Cyberportal server")
 }
 
 @Composable
@@ -395,7 +402,6 @@ private fun LazyListScope.gfVpnPublicItems(
     packs: List<GfVpnCyberportalPack>,
     loading: Boolean,
     onLoadPacks: (() -> Unit)?,
-    onSelectPack: (GfVpnCyberportalPack) -> Unit,
     onPending: (GfVpnV2Settings) -> Unit,
 ) {
     item("sources") { Text(desktopString("desktop_gfvpn_sources"), style = MaterialTheme.typography.titleMedium) }
@@ -406,7 +412,6 @@ private fun LazyListScope.gfVpnPublicItems(
             loading = loading,
             packs = packs.filterNot { it.url in settings.subscriptionUrls },
             onLoad = { onLoadPacks?.invoke() },
-            onSelectPack = onSelectPack,
         )
     }
     item("public-subscription") {
@@ -524,33 +529,21 @@ private fun GfVpnCyberportalCard(
     loading: Boolean,
     packs: List<GfVpnCyberportalPack>,
     onLoad: () -> Unit,
-    onSelectPack: (GfVpnCyberportalPack) -> Unit,
 ) {
-    var showPackPicker by remember { mutableStateOf(false) }
-    var wasLoading by remember { mutableStateOf(false) }
-    LaunchedEffect(loading, packs) {
-        if (loading) {
-            wasLoading = true
-        } else if (wasLoading) {
-            wasLoading = false
-            if (packs.isNotEmpty()) showPackPicker = true
-        }
-    }
-    LaunchedEffect(enabled) { if (!enabled) showPackPicker = false }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             if (russian) {
                 "Сторонний каталог Cyberportal. Сайт увидит ваш IP; выбранные серверы могут видеть " +
-                    "ваш трафик. После подтверждения можно загрузить каталог и добавить одну подписку."
+                    "ваш трафик. Выберите пакет из каталога без ручного ввода ссылки."
             } else {
                 "Third-party Cyberportal catalogue. The site sees your IP; selected servers may see " +
-                    "your traffic. After confirmation, load the catalogue and add one subscription."
+                    "your traffic. Choose a pack without entering a subscription link."
             },
             style = MaterialTheme.typography.bodySmall,
         )
         OutlinedButton(
             enabled = enabled,
-            onClick = { if (packs.isNotEmpty()) showPackPicker = true else onLoad() },
+            onClick = onLoad,
             modifier = Modifier.testTag("gfvpn-load-cyberportal-catalog"),
         ) {
             Text(
@@ -565,32 +558,79 @@ private fun GfVpnCyberportalCard(
             )
         }
     }
-    if (showPackPicker && packs.isNotEmpty()) {
-        AlertDialog(
-            onDismissRequest = { showPackPicker = false },
-            title = { Text(if (russian) "Пакеты Cyberportal" else "Cyberportal packs") },
-            text = {
-                LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
-                    items(packs, key = { it.id }) { pack ->
-                        TextButton(
-                            enabled = enabled,
-                            onClick = {
-                                showPackPicker = false
-                                onSelectPack(pack)
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                                .testTag(DESKTOP_GFVPN_CYBERPORTAL_PACK_TEST_TAG_PREFIX + pack.id),
-                        ) { Text("${pack.id} · ${pack.label}") }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showPackPicker = false }) {
-                    Text(if (russian) "Закрыть" else "Close")
-                }
+}
+
+/** The picker survives scrolling and can open when the catalogue arrived before the first frame. */
+@Composable
+private fun rememberGfVpnBrowser(
+    catalog: DesktopGfVpnCatalogState,
+    settings: GfVpnV2Settings,
+    enabled: Boolean,
+    russian: Boolean,
+    actions: DesktopGfVpnActions,
+    runtimeSupported: Boolean,
+    requestConsent: () -> Unit,
+    onAdd: (GfVpnV2Settings) -> Unit,
+): (() -> Unit)? {
+    if (actions.onLoadCyberportalPacks == null) return null
+    val packs = catalog.packs.filterNot { it.url in settings.subscriptionUrls }
+    var open by remember(catalog.packs) { mutableStateOf(packs.isNotEmpty()) }
+    if (open && enabled && packs.isNotEmpty()) {
+        GfVpnCyberportalPicker(
+            russian = russian,
+            packs = packs,
+            dismiss = { open = false },
+            quickStart = actions.onQuickStart.takeIf { runtimeSupported && settings.allowsQuickStart() },
+            onSelectPack = { pack ->
+                val retained = settings.withEditedSources(
+                    settings.manualLinks, settings.subscriptionUrls, settings.backendSpec, settings.backendApiKey,
+                )
+                onAdd(retained.copy(subscriptionUrls = (settings.subscriptionUrls + pack.url).distinct()))
             },
         )
     }
+    return { if (packs.isEmpty()) requestConsent() else open = true }
+}
+
+@Composable
+private fun GfVpnCyberportalPicker(
+    russian: Boolean,
+    packs: List<GfVpnCyberportalPack>,
+    dismiss: () -> Unit,
+    quickStart: ((List<GfVpnCyberportalPack>) -> Unit)?,
+    onSelectPack: (GfVpnCyberportalPack) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = { dismiss() },
+        title = { Text(if (russian) "Пакеты Cyberportal" else "Cyberportal packs") },
+        text = {
+            LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                if (quickStart != null) {
+                    item("quick-start") {
+                        GfVpnQuickStartOffer(packs, russian) {
+                            dismiss()
+                            quickStart(it)
+                        }
+                    }
+                }
+                items(packs, key = { it.id }) { pack ->
+                    TextButton(
+                        onClick = {
+                            dismiss()
+                            onSelectPack(pack)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                            .testTag(DESKTOP_GFVPN_CYBERPORTAL_PACK_TEST_TAG_PREFIX + pack.id),
+                    ) { Text("${pack.id} · ${pack.label}") }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { dismiss() }) {
+                Text(if (russian) "Закрыть" else "Close")
+            }
+        },
+    )
 }
 
 private fun LazyListScope.gfVpnSourceFields(

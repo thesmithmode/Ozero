@@ -78,17 +78,20 @@ class GfVpnV2EngineVmessWebSocketEndToEndTest {
         ) { support.tcpOpen(fallbackPort) }
         val fallbackObservations = mutableListOf<Triple<String, String, String>>()
         val fallback = engine(binary, tempDir.resolve("ca.pem"), echo, fallbackObservations)
-        val fallbackSession = fallback.start(
-            GfVpnV2Engine.configJson(listOf(link(fallbackPort, uuid, "tls.test", "", "/vmess-test"))),
-        )
-        support.register(fallbackSession)
-        assertArrayEquals(
-            payload,
-            support.socksRoundTrip(fallbackSession.port, fallbackSession.socksCredentials!!, echo, payload),
-        )
-        assertEquals(Triple("127.0.0.1", "tls.test", "tls.test"), fallbackObservations.single())
-        fallbackSession.close()
-        assertClientClean()
+        for ((sni, host) in listOf("tls.test" to "", "" to "tls.test")) {
+            fallbackObservations.clear()
+            val fallbackSession = fallback.start(
+                GfVpnV2Engine.configJson(listOf(link(fallbackPort, uuid, sni, host, "/vmess-test"))),
+            )
+            support.register(fallbackSession)
+            assertArrayEquals(
+                payload,
+                support.socksRoundTrip(fallbackSession.port, fallbackSession.socksCredentials!!, echo, payload),
+            )
+            assertEquals(Triple("127.0.0.1", "tls.test", "tls.test"), fallbackObservations.single())
+            fallbackSession.close()
+            assertClientClean()
+        }
         support.close()
         assertFalse(server.isAlive)
         assertFalse(fallbackServer.isAlive)

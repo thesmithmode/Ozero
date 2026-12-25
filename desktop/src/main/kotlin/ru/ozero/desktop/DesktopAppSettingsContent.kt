@@ -26,6 +26,7 @@ import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DesktopAboutScreen
 import ru.ozero.desktop.settings.DesktopAutoModeSettingsScreen
 import ru.ozero.desktop.settings.DesktopEngineOption
+import ru.ozero.desktop.settings.startGfVpnPacks
 import ru.ozero.desktop.settings.DesktopGfVpnActions
 import ru.ozero.desktop.settings.DesktopGfVpnCatalogState
 import ru.ozero.desktop.settings.DesktopGfVpnScreenFeedback
@@ -602,6 +603,22 @@ internal fun DesktopAppState.AppSettingsGfVpn(modifier: Modifier) {
             onSelect = selectGfVpnNode,
             onAutoEnabled = setGfVpnAutoEnabled,
             onLoadCyberportalPacks = loadGfVpnCyberportalPacks,
+            onQuickStart = if (loadedGfVpnSettings.isSuccess) {
+                { chosen ->
+                    startGfVpnPacks(
+                        current = gfVpnSettings,
+                        published = gfVpnPublicPacks,
+                        chosen = chosen,
+                        save = { next ->
+                            saveGfVpnSettings(next)
+                            gfVpnSettings == next && gfVpnError == null
+                        },
+                        connect = connectGfVpn,
+                    )
+                }
+            } else {
+                null
+            },
             onConnect = connectGfVpn,
             onDisconnect = {
                 cancelHomeSwitch()

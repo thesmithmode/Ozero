@@ -298,11 +298,9 @@ private fun DesktopAppState.homePageActions(access: DesktopHomeAccess) = Desktop
 )
 
 private fun DesktopAppState.canBrowseEmptyGfVpn(): Boolean {
-    if (gfVpnBusy || gfVpnOperationPending || gfVpnAutoRefreshPending || desktopBackupRestoring) return false
-    return userPreferences.manualEngineId == DesktopEngineOption.GFVPN.name &&
-        gfVpnController.supported &&
-        loadedGfVpnSettings.isSuccess &&
-        !hasGfVpnStartInput(gfVpnSettings, gfVpnNodes)
+    if (userPreferences.manualEngineId != DesktopEngineOption.GFVPN.name || desktopBackupRestoring) return false
+    if (gfVpnBusy || gfVpnOperationPending || gfVpnAutoRefreshPending) return false
+    return gfVpnController.supported && loadedGfVpnSettings.isSuccess && !hasGfVpnStartInput(gfVpnSettings, gfVpnNodes)
 }
 
 private fun DesktopHomeOtherSession.visibleOnHome(

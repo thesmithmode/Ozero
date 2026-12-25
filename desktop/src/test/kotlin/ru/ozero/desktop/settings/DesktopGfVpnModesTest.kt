@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onNodeWithTag
@@ -25,6 +26,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.gfvpn.GfVpnCachedLink
+import ru.ozero.desktop.engines.gfvpn.GfVpnCyberportalPack
 import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopOptions
 import ru.ozero.desktop.engines.gfvpn.GfVpnNodeSelector
 import ru.ozero.desktop.engines.gfvpn.GfVpnSubscriptionSource
@@ -38,6 +40,84 @@ class DesktopGfVpnModesTest {
     private val manual = link.replace("fixture", "manual")
     private val other = "https://other.example/sub"
     private val cached = GfVpnCachedLink("trojan://test@other.example:443#RU", "sub:$other")
+
+    @Test
+    fun quickStartDoesNotConnectAfterFailedSaveOrReplaceSourcesOrUseUnpublishedUrls() {
+        val chosen = listOf(GfVpnCyberportalPack("CP-002", "Test", pack))
+        val empty = GfVpnV2Settings()
+        val saved = mutableListOf<GfVpnV2Settings>()
+        fun attempt(settings: GfVpnV2Settings, published: List<GfVpnCyberportalPack>) {
+            startGfVpnPacks(
+                settings, published, chosen,
+                save = {
+                    saved += it
+                    false
+                },
+                connect = { error("Unexpected connection") },
+            )
+        }
+        attempt(empty, emptyList())
+        attempt(empty.copy(subscriptionUrls = listOf(other)), chosen)
+        attempt(empty.copy(manualLinks = link), chosen)
+        attempt(empty.copy(backendSpec = other), chosen)
+        attempt(empty.copy(cachedLinks = listOf(cached)), chosen)
+        assertTrue(saved.isEmpty())
+        attempt(empty, chosen)
+        assertEquals(listOf(empty.copy(subscriptionUrls = listOf(pack))), saved)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun quickStartRequiresConsentAndPersistsThreePacksBeforeConnecting() = runComposeUiTest {
+        val packs = (1..4).map { i ->
+            GfVpnCyberportalPack("CP-00$i", "Pack $i", "https://warp-gen.cyb-portal.org/CP-00$i")
+        }
+        var current by mutableStateOf(GfVpnV2Settings(selection = "performance"))
+        var published by mutableStateOf(emptyList<GfVpnCyberportalPack>())
+        val events = mutableListOf<String>()
+        setContent {
+            OzeroDesktopTheme {
+                DesktopGfVpnSettingsScreen(
+                    settings = current,
+                    nodes = emptyList(),
+                    latencies = emptyMap(),
+                    autoEnabled = false,
+                    state = ru.ozero.desktop.vpn.core.DesktopVpnController.State.STOPPED,
+                    cyberportalCatalog = DesktopGfVpnCatalogState(published),
+                    actions = DesktopGfVpnActions(
+                        onLoadCyberportalPacks = {
+                            events.add("browse")
+                            published = packs
+                        },
+                        onQuickStart = { chosen ->
+                            startGfVpnPacks(
+                                current, published, chosen,
+                                save = {
+                                    current = it
+                                    events.add("save")
+                                },
+                                connect = { events.add("connect") },
+                            )
+                        },
+                    ),
+                )
+            }
+        }
+        gfVpnText("Выбрать сервер Cyberportal").assertIsEnabled().performClick()
+        onNodeWithTag("gfvpn-cyberportal-consent-cancel").performClick()
+        assertTrue(events.isEmpty())
+        gfVpnText("Выбрать сервер Cyberportal").performClick()
+        onNodeWithTag("gfvpn-cyberportal-consent-confirm").performClick()
+        onNodeWithText("Быстрый старт сохранит подписки", substring = true).assertExists()
+        assertEquals(listOf("browse"), events)
+        onNodeWithTag("gfvpn-quick-start").performClick()
+        waitForIdle()
+        assertEquals(listOf("browse", "save", "connect"), events)
+        assertEquals(3, current.subscriptionUrls.distinct().size)
+        assertTrue(current.subscriptionUrls.all { url -> packs.any { it.url == url } })
+        assertEquals("performance", current.selection)
+        gfVpnText("Подключить gfVPN").assertIsEnabled()
+    }
 
     @OptIn(ExperimentalTestApi::class)
     @Test

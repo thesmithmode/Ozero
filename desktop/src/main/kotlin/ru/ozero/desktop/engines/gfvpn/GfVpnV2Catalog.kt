@@ -112,7 +112,8 @@ class GfVpnV2Catalog(
         )
         val manual = GfVpnShareLinks.parseAll(snapshot.manualLinks)
         val admittedSources = configuredGfVpnSources(snapshot)
-        val cached = snapshot.cachedLinks.filter { it.source in admittedSources }.mapNotNull { entry ->
+        val retained = snapshot.cachedLinks.filter { it.source in admittedSources }
+        val cached = interleaveCyberportalPacks(retained).mapNotNull { entry ->
             runCatching {
                 val node = GfVpnShareLinks.parse(entry.link)
                 if (GfVpnPublicSource.isPublicSubscriptionSource(entry.source) && !safePublicSourceNode(node)) {
@@ -124,6 +125,19 @@ class GfVpnV2Catalog(
         val parsed = NodeCache(snapshot, (manual + cached).distinctBy(GfVpnNode::key))
         parsedNodes = parsed
         return parsed.selectedNodes(settings.selection)
+    }
+
+    /** One large CP pack must not occupy the entire 128-node start window. */
+    private fun interleaveCyberportalPacks(links: List<GfVpnCachedLink>): List<GfVpnCachedLink> {
+        val grouped = links.groupBy(GfVpnCachedLink::source)
+        if (grouped.size < 2 || grouped.keys.any { !it.isCyberportalSource() }) return links
+        val queues = grouped.values.mapTo(mutableListOf()) { ArrayDeque(it) }
+        return buildList {
+            while (queues.isNotEmpty()) {
+                queues.forEach { add(it.removeFirst()) }
+                queues.removeAll { it.isEmpty() }
+            }
+        }
     }
 
     fun refresh(settings: GfVpnV2Settings, nowMs: Long, ipv6Enabled: Boolean = true): GfVpnRefreshResult {
