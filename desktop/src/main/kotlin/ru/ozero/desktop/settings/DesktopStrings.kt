@@ -165,7 +165,7 @@ private val routingRegionLabels = mapOf(
             "Direct is unavailable on Windows. The region uses the active VPN. " +
                 "After selection, edit the group to choose " +
                 "another available engine."
-            ),
+        ),
     ),
     "routing_region_search_hint" to mapOf("ru" to "Страна или код ISO", "en" to "Country or ISO code"),
     "routing_region_no_results" to mapOf("ru" to "Нет совпадений", "en" to "No matching countries"),

@@ -116,21 +116,17 @@ internal object WindowsEgressRecoveryRecordCodec {
         routeArray: JSONArray,
         index: Int,
     ): WindowsEgressGuard.OwnedRoute = try {
-        val tuple = readRoute(routeArray, index)
-        validateRoute(tuple)
-        tuple
-    } catch (failure: Exception) {
-        throw WindowsEgressGuardException("WFP recovery marker contains an invalid route", failure)
-    }
-
-    private fun readRoute(routeArray: JSONArray, index: Int): WindowsEgressGuard.OwnedRoute {
         val route = routeArray.getJSONObject(index)
-        return WindowsEgressGuard.OwnedRoute(
+        val tuple = WindowsEgressGuard.OwnedRoute(
             route.getString("prefix"),
             route.getInt("interfaceIndex"),
             route.getString("nextHop"),
             route.getInt("metric"),
         )
+        validateRoute(tuple)
+        tuple
+    } catch (failure: Exception) {
+        throw WindowsEgressGuardException("WFP recovery marker contains an invalid route", failure)
     }
 
     private fun validateRoute(route: WindowsEgressGuard.OwnedRoute) {

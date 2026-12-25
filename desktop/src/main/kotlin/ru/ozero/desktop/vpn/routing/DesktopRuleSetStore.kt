@@ -493,11 +493,12 @@ class DesktopRuleSetStore(
                 catalogCachePath(entry.cacheFileName, metadata),
                 metadata,
                 entry.takeIf { it.bundled }?.let { bundledDirectory?.resolve(it.fileName) },
-                entry.bundled && isValidPackagedRuleSet(
-                    resourceReader,
-                    "/rulesets/${entry.fileName}",
-                    MAX_BYTES,
-                ),
+                entry.bundled &&
+                    isValidPackagedRuleSet(
+                        resourceReader,
+                        "/rulesets/${entry.fileName}",
+                        MAX_BYTES,
+                    ),
             )
         }
         val remote = config.groups.flatMap { it.sources.remoteRuleSets }.distinctBy { it.id }.map { remote ->

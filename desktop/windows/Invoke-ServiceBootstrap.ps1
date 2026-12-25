@@ -120,7 +120,7 @@ function Assert-RegistrySafe([string]$Path, [switch]$Ancestor) {
     $acl = Get-RegistryAcl -Path $Path
     $trusted = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
     if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted) {
-        throw "Registry key has an untrusted owner: $Path"
+        throw "Registry ACL rejected: scope=$(if ($Ancestor) { 'ancestor' } else { 'target' }); class=untrusted-owner"
     }
     $writeMask = if ($Ancestor) { [long]0x100D0020 } else { [long]0x500D0026 }
     foreach ($entry in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
@@ -128,7 +128,17 @@ function Assert-RegistrySafe([string]$Path, [switch]$Ancestor) {
             ($entry.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) { continue }
         $sid = $entry.IdentityReference.Value
         $rights = [long][BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$entry.RegistryRights), 0)
-        if ($sid -notin $trusted -and ($rights -band $writeMask)) { throw "Registry key grants unsafe access: $Path" }
+        $affected = $rights -band $writeMask
+        if ($sid -notin $trusted -and $affected -ne 0) {
+            $principalClass = switch ($sid) {
+                'S-1-1-0' { 'everyone'; break }
+                'S-1-5-11' { 'authenticated-users'; break }
+                'S-1-5-32-545' { 'users'; break }
+                default { 'other-principal' }
+            }
+            throw ('Registry ACL rejected: scope={0}; class={1}; rights=0x{2:X8}; affected=0x{3:X8}' -f `
+                $(if ($Ancestor) { 'ancestor' } else { 'target' }), $principalClass, $rights, $affected)
+        }
     }
 }
 function Assert-RegistryAncestors {

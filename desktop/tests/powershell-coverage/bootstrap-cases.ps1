@@ -57,6 +57,10 @@ $global:owner = 'S-1-5-18'
 $global:rules = @(New-TestRule 'S-1-5-32-545' 2)
 Expect-Failure 'unsafe access' { Assert-RegistrySafe 'fixture' }
 Assert-RegistrySafe 'fixture' -Ancestor
+$global:rules = @(New-TestRule 'S-1-5-32-545' 32)
+Assert-RegistrySafe 'fixture' -Ancestor
+$global:rules = @(New-TestRule 'S-1-5-32-545' 32)
+Expect-Failure 'unsafe access' { Assert-RegistrySafe 'fixture' }
 $global:rules = @(New-TestRule 'S-1-5-32-545' 2 $true)
 Assert-RegistrySafe 'fixture'
 $global:rules = @()

@@ -55,7 +55,9 @@ class SingboxRoutingV3BundledCheckTest {
     fun `Windows kill switch rejects v3 Direct routing`() = withRoutingHost("Windows 11") {
         val failure = assertThrows(IllegalArgumentException::class.java) {
             SingboxPolicyTunConfig.build(
-                RoutingPresets.russia(), socksTarget(), ruleSetFiles = AvailableRoutingRuleSetFiles,
+                RoutingConfig(finalAction = RoutingGroupAction.Direct),
+                socksTarget(),
+                ruleSetFiles = AvailableRoutingRuleSetFiles,
             )
         }
         assertTrue(failure.message.orEmpty().contains("Direct routing is unavailable on Windows"))
