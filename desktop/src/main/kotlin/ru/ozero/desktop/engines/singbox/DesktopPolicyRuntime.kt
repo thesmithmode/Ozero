@@ -7,6 +7,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import ru.ozero.desktop.LAN_BYPASS_CONFLICT
+import ru.ozero.desktop.desktopIdentityBoundPolicySupported
 import ru.ozero.desktop.invalidLinuxPolicyLanBypass
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
@@ -393,6 +394,17 @@ internal class DesktopPolicyRuntime(
                 val stored = preparePolicyTargets(
                     targetFactories, liveTargets, startupResources, activeEngineId,
                     beforeStart = {
+                        val linux = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
+                        val planned = (
+                            liveTargets.map(PolicyTunTarget::engineId) +
+                                targetFactories.map(PolicyTunTargetFactory::engineId)
+                            ).toSet()
+                        require(
+                            !consentHandover || handoverIdentity == null ||
+                                desktopIdentityBoundPolicySupported(linux, planned)
+                        ) {
+                            "The routing policy requires manual VPN handover before native targets start."
+                        }
                         loadCompatibleRoutingSnapshot(policyStore, bypassLan, ruleSetFiles)
                     },
                     isCancelled = { cancelStartRequested },

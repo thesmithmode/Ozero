@@ -8,14 +8,49 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.routing.LinuxRouteHandoverIdentity
 import ru.ozero.shared.routingui.RoutingConfig
 
 class DesktopPolicyRuntimePolicyChangeTest {
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `changed mixed target plan fails before native start and rolls back acquired owners`() {
+        val directory = Files.createTempDirectory("ozero-policy-handover-")
+        val events = mutableListOf<String>()
+        val runtime = DesktopPolicyRuntime(
+            policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
+            runnerFactory = { error("A rejected handover must not create a tunnel") },
+        )
+        val primary = DesktopPolicyRuntimeTestTarget("masque", 24001, events)
+        val factories = listOf(
+            PolicyTunTargetFactory("warp", AutoCloseable { events += "close:warp" }) {
+                error("A rejected handover must not start WARP")
+            },
+            PolicyTunTargetFactory("fptn", AutoCloseable { events += "close:fptn" }) {
+                error("A rejected handover must not start FPTN")
+            },
+        )
+        try {
+            val result = runtime.startTargets(
+                listOf(primary), false, factories, activeEngineId = "masque", consentHandover = true,
+                handoverIdentity = LinuxRouteHandoverIdentity("tun0", 7, "network-manager"),
+            ).get(5, TimeUnit.SECONDS) as DesktopProxyConnection.StartOutcome.Failed
+            assertTrue(result.cleanupComplete)
+            assertEquals(listOf("close:fptn", "close:warp", "target:masque"), events)
+            assertFalse(runtime.snapshot().operationPending)
+        } finally {
+            runtime.close()
+            deleteDesktopPolicyRuntimeTree(directory)
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
     fun `changed routing policy aborts startup and preserves failed cleanup for retry`(failCleanup: Boolean) {
