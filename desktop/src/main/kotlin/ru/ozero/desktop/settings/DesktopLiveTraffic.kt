@@ -56,7 +56,8 @@ class DesktopSpeedHistory(private val maxSamples: Int = MAX_SAMPLES) {
         var rxBps = 0.0
         var txBps = 0.0
         val elapsed = nowMs - lastTs
-        if (hasPrevious && elapsed > 0L && rxBytes >= lastRx && txBytes >= lastTx) {
+        val countersMonotonic = rxBytes >= lastRx && txBytes >= lastTx
+        if (hasPrevious && elapsed > 0L && countersMonotonic) {
             rxBps = (rxBytes - lastRx) * 1000.0 / elapsed
             txBps = (txBytes - lastTx) * 1000.0 / elapsed
             recordSample(nowMs, elapsed, rxBytes - lastRx, txBytes - lastTx)
