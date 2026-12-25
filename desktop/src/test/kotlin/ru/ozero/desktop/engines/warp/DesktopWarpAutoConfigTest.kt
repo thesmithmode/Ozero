@@ -121,7 +121,8 @@ class DesktopWarpAutoConfigTest {
                 Result.success(
                     DesktopWarpHttpReply(
                         200,
-                        body = """{"success":true,"deliveryId":"delivery-abc","content":{"importText":"$awgConf"}}""",
+                        body = JSONObject().put("success", true).put("deliveryId", "delivery-abc")
+                            .put("content", JSONObject().put("importText", awgConf)).toString(),
                     ),
                 ),
             ),
@@ -157,7 +158,8 @@ class DesktopWarpAutoConfigTest {
                 Result.success(
                     DesktopWarpHttpReply(
                         200,
-                        body = """{"success":true,"deliveryId":"delivery-abc","content":{"importText":"$validConf"}}""",
+                        body = JSONObject().put("success", true).put("deliveryId", "delivery-abc")
+                            .put("content", JSONObject().put("importText", validConf)).toString(),
                     ),
                 ),
             ),
@@ -173,7 +175,8 @@ class DesktopWarpAutoConfigTest {
 
     @Test
     fun `Cyberportal acknowledgement timeout is best effort but external cancellation remains active`() = runTest {
-        val profileBody = """{"success":true,"content":{"importText":"$validConf"}}"""
+        val profileBody = JSONObject().put("success", true)
+            .put("content", JSONObject().put("importText", validConf)).toString()
         val transport = FakeTransport(
             replyResponses = listOf(Result.success(DesktopWarpHttpReply(200, body = profileBody))),
             ackDelayMs = 30_000L,
@@ -200,7 +203,8 @@ class DesktopWarpAutoConfigTest {
 
     @Test
     fun `validated Cyberportal profile survives generation budget expiring during acknowledgement`() = runTest {
-        val profileBody = """{"success":true,"content":{"importText":"$validConf"}}"""
+        val profileBody = JSONObject().put("success", true)
+            .put("content", JSONObject().put("importText", validConf)).toString()
         val transport = FakeTransport(
             replyResponses = listOf(Result.success(DesktopWarpHttpReply(200, body = profileBody))),
             ackDelayMs = 30_000L,
