@@ -367,6 +367,7 @@ class LinuxDebReplayTest(unittest.TestCase):
 
             with (
                 mock.patch.object(replay, "lease_snapshot", return_value=set()),
+                mock.patch.object(instance, "package_ruleset_decoder", return_value="native rules checked"),
                 mock.patch.object(instance, "helper_cleanup", side_effect=RuntimeError("fixture failure")),
                 mock.patch.object(
                     instance,
@@ -388,7 +389,7 @@ class LinuxDebReplayTest(unittest.TestCase):
         )
         self.assertEqual(
             [result["status"] for result in instance.results],
-            ["failed", "passed", "passed", "passed", "passed", "passed", "passed"],
+            ["passed", "failed", "passed", "passed", "passed", "passed", "passed", "passed"],
         )
 
     def _write_log(self, line):
