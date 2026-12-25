@@ -88,6 +88,8 @@ internal object AndroidByeDpiBackup {
             // Never silently turn a future/unsupported Android UI configuration into defaults.
             require(settings.isEmpty() || JSONObject(settings).similar(JSONObject(parsed.toJson())))
             parsed
+        } else if (source.has("bydpiUseUiMode") && uiMode) {
+            ByeDpiUiSettings.DEFAULT
         } else {
             previous.uiSettings
         }
@@ -97,6 +99,8 @@ internal object AndroidByeDpiBackup {
             requireNotNull(
                 if (uiMode) ByeDpiDesktopArguments.parseSavedCommand(raw) else ByeDpiDesktopArguments.parse(raw),
             ).joinToString(" ")
+        } else if (source.has("bydpiUseUiMode") && !uiMode) {
+            EngineConfig.ByeDpi().args
         } else {
             previous.args
         }

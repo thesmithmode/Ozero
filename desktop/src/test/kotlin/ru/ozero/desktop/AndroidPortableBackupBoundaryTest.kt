@@ -64,6 +64,18 @@ class AndroidPortableBackupBoundaryTest {
     }
 
     @Test
+    fun `explicit modes restore Android defaults when their stored values are absent`() {
+        val oldUi = ByeDpiUiSettings.DEFAULT.copy(maxConnections = 123)
+        val original = previous.copy(uiSettings = oldUi)
+        val command = AndroidByeDpiBackup.restore(backup(JSONObject().put("bydpiUseUiMode", false)), original)
+        assertEquals(original.copy(args = EngineConfig.ByeDpi().args), command.settings)
+        val ui = AndroidByeDpiBackup.restore(backup(JSONObject().put("bydpiUseUiMode", true)), original)
+        assertEquals(original.copy(useUiMode = true, uiSettings = ByeDpiUiSettings.DEFAULT), ui.settings)
+        val hosts = AndroidByeDpiBackup.restore(backup(JSONObject().put("hostsList", "new.example")), original)
+        assertEquals(original.copy(hosts = listOf("new.example")), hosts.settings)
+    }
+
+    @Test
     fun `Android UI mode restores actual current builder arguments including legacy inferred mode`() {
         val ui = ByeDpiUiSettings.DEFAULT.copy(
             desyncMethod = ByeDpiUiSettings.DesyncMethod.SPLIT,
