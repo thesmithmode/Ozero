@@ -233,14 +233,14 @@ internal fun DesktopAppState.startIdleDesktopEngineAttempt(
     cancellation: DesktopEngineSwitch.Cancellation?,
     handoverRoute: DesktopVpnRouteOwner? = null,
 ): CompletableFuture<DesktopEngineStartOutcome> {
-    if (consentHandover &&
+    val handoverFailure = if (consentHandover &&
         handoverRoute != null &&
         handoverRoute.handoverManager != "karing" &&
         !identityBoundPolicySupported(engineId)
     ) {
-        return failedBeforeStart(
-            "Правила маршрутизации изменились. Отключите конфликтующий VPN вручную и повторите подключение.",
-        )
+        "Правила маршрутизации изменились. Отключите конфликтующий VPN вручную и повторите подключение."
+    } else {
+        null
     }
     val handoverIdentity = handoverRoute?.let { route ->
         route.handoverManager?.let { manager ->
@@ -249,7 +249,7 @@ internal fun DesktopAppState.startIdleDesktopEngineAttempt(
             }
         }
     }
-    val routingFailure = desktopRoutingSetupFailure(engineId)
+    val routingFailure = handoverFailure ?: desktopRoutingSetupFailure(engineId)
     if (routingFailure != null) return failedBeforeStart(routingFailure)
     val policyEngineId = desktopPolicyEngineIdForAttempt(engineId)
     if (policyEngineId != null && "tgwss" in requiredPolicyEngineIds(policyEngineId)) {
