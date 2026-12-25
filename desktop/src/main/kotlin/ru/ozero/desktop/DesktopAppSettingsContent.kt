@@ -15,6 +15,7 @@ import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopServices
+import ru.ozero.desktop.engines.warp.DesktopWarpGeneratorPreset
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopAutoStartDisableReceipt
 import ru.ozero.desktop.settings.PendingXdgDisableResult
@@ -442,6 +443,7 @@ internal fun DesktopAppState.AppSettingsWarp(modifier: Modifier, transportContro
         actions = WarpProfileActions(
             transportControls = transportControls,
             onGenerate = generateWarpProfile,
+            onGenerateFromCyberportal = generateWarpProfileFromCyberportal,
             onCancelGenerate = cancelWarpProfileGeneration,
             onImport = importWarpProfile,
             onConnect = {
@@ -587,6 +589,8 @@ internal fun DesktopAppState.AppSettingsGfVpn(modifier: Modifier) {
         error = gfVpnError ?: proxyConnectionSnapshot.errorMessage
             .takeIf { gfVpnSessionActive || gfVpnSharedPolicyOwned } ?: gfVpnAutoRefreshError,
         busy = gfVpnBusy || desktopBackupRestoring,
+        cyberportalPacks = gfVpnPublicPacks,
+        cyberportalLoading = gfVpnPublicPacksLoading,
         state = gfVpnConnectionState,
         operationPending = gfVpnOperationPending || gfVpnSharedPolicyOwned,
         actions = DesktopGfVpnActions(
@@ -595,6 +599,7 @@ internal fun DesktopAppState.AppSettingsGfVpn(modifier: Modifier) {
             onMeasure = measureGfVpn,
             onSelect = selectGfVpnNode,
             onAutoEnabled = setGfVpnAutoEnabled,
+            onLoadCyberportalPacks = loadGfVpnCyberportalPacks,
             onConnect = connectGfVpn,
             onDisconnect = {
                 cancelHomeSwitch()

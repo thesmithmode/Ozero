@@ -110,7 +110,7 @@ class GfVpnV2Catalog(
         val cached = snapshot.cachedLinks.filter { it.source in admittedSources }.mapNotNull { entry ->
             runCatching {
                 val node = GfVpnShareLinks.parse(entry.link)
-                if (entry.source == GfVpnPublicSource.CACHE_SOURCE && !safePublicSourceNode(node)) {
+                if (GfVpnPublicSource.isPublicSubscriptionSource(entry.source) && !safePublicSourceNode(node)) {
                     return@runCatching null
                 }
                 entry.country?.let(GfVpnCountries::normalize)?.let { node.copy(countryCode = it) } ?: node

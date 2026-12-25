@@ -16,6 +16,7 @@ import ru.ozero.desktop.engines.opera.OperaDesktopRegion
 import ru.ozero.desktop.engines.opera.OperaDesktopServerListState
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpGeneratorPreset
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.cancelWarpConnectAttempt
 import ru.ozero.desktop.session.DesktopTrafficHistoryUpdate
@@ -410,6 +411,33 @@ internal val DesktopAppState.generateWarpProfile: () -> Unit get() = {
         }
     }
 }
+
+/** Public generator access happens only after the WARP screen's consent dialog is accepted. */
+internal val DesktopAppState.generateWarpProfileFromCyberportal: (DesktopWarpGeneratorPreset) -> Unit
+    get() = { preset ->
+        if (warpCatalogUsable() && !warpRegistrationInProgress && warpCooldownRemainingMs == 0L) {
+            beginWarpRegistration()
+            val registration = coroutineScope.launch {
+                try {
+                    val generated = warpAutoConfig.generateFromCyberportal(preset).getOrThrow()
+                    persistRegisteredWarpProfile(generated.profile)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    recordDesktopFailure("WARP", "Public profile generation failed", failure)
+                    DesktopApplicationExceptionLogging.recordCaught("Desktop", "Generate public WARP profile", failure)
+                    warpProfileError = failure.message?.takeIf { it.startsWith("Достигнут лимит") }
+                        ?: "Не удалось получить WARP-конфигурацию от публичного генератора."
+                }
+            }
+            warpRegistrationJob = registration
+            registration.invokeOnCompletion {
+                SwingUtilities.invokeLater {
+                    if (warpRegistrationJob === registration) finishWarpRegistration()
+                }
+            }
+        }
+    }
 
 internal val DesktopAppState.cancelWarpProfileGeneration: () -> Unit get() = {
     warpRegistrationJob?.cancel()

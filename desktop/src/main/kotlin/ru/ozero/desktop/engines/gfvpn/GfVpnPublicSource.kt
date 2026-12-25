@@ -8,6 +8,26 @@ package ru.ozero.desktop.engines.gfvpn
 internal object GfVpnPublicSource {
     const val URL = "https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub"
     const val CACHE_SOURCE = GfVpnV2Catalog.SUBSCRIPTION + URL
+    const val CYBERPORTAL_ORIGIN = "https://warp-gen.cyb-portal.org"
+    const val CYBERPORTAL_CATALOG_URL = "$CYBERPORTAL_ORIGIN/api/subscriptions"
+    private val CYBERPORTAL_PACK_PATH = Regex("/CP-[0-9]{3}")
+
+    fun isCyberportalPackUrl(value: String): Boolean = runCatching {
+        val uri = java.net.URI(value)
+        uri.scheme.equals("https", ignoreCase = true) &&
+            uri.host.equals("warp-gen.cyb-portal.org", ignoreCase = true) &&
+            uri.port in setOf(-1, 443) && uri.userInfo == null && uri.rawQuery == null &&
+            uri.rawFragment == null && uri.rawPath?.matches(CYBERPORTAL_PACK_PATH) == true
+    }.getOrDefault(false)
+
+    fun isPublicHttpUrl(value: String): Boolean =
+        value == URL || value == CYBERPORTAL_CATALOG_URL || isCyberportalPackUrl(value)
+
+    fun isPublicSubscriptionSource(source: String): Boolean {
+        if (source == CACHE_SOURCE) return true
+        return source.startsWith(GfVpnV2Catalog.SUBSCRIPTION) &&
+            isCyberportalPackUrl(source.removePrefix(GfVpnV2Catalog.SUBSCRIPTION))
+    }
 }
 
 /** Do not allow a public feed to disable transport authentication or encryption. */

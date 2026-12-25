@@ -6,12 +6,14 @@ import java.nio.charset.CharacterCodingException
 import java.util.concurrent.CompletableFuture
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.fptn.FptnDesktopServer
 import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
 import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
+import ru.ozero.desktop.engines.gfvpn.GfVpnCyberportalPack
 import ru.ozero.desktop.engines.gfvpn.GfVpnRefreshResult
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.engines.gfvpn.configuredGfVpnSources
@@ -315,6 +317,7 @@ internal val DesktopAppState.saveGfVpnSettings: (GfVpnV2Settings) -> Unit get() 
     if (desktopBackupRestoring) return@save
     gfVpnController.save(updated)
         .onSuccess {
+            if (gfVpnSettings.subscriptionUrls != it.subscriptionUrls) gfVpnPublicPacks = emptyList()
             gfVpnSettings = it
             gfVpnLatencies = emptyMap()
             gfVpnError = null
@@ -372,6 +375,48 @@ internal val DesktopAppState.refreshGfVpn: () -> Unit get() = refresh@{
             } else {
                 gfVpnMessage = null
                 gfVpnError = "Не удалось обновить подписки gfVPN."
+            }
+        }
+    }
+}
+
+/** The user confirms consent in the screen before this first network request is started. */
+internal val DesktopAppState.loadGfVpnCyberportalPacks: () -> Unit get() = load@{
+    if (desktopBackupRestoring || gfVpnBusy || gfVpnAutoRefreshPending || gfVpnOperationPending) return@load
+    val original = gfVpnSettings
+    val ipv6Enabled = userPreferences.ipv6Enabled
+    gfVpnBusy = true
+    gfVpnPublicPacksLoading = true
+    gfVpnMessage = "Загрузка каталога Cyberportal…"
+    gfVpnError = null
+    gfVpnPublicPacks = emptyList()
+    coroutineScope.launch {
+        try {
+            val packs = runInterruptible(Dispatchers.IO) {
+                gfVpnController.cyberportalPacks(ipv6Enabled).getOrThrow()
+            }
+            withContext(Dispatchers.Main) {
+                if (gfVpnInputsUnchanged(original, ipv6Enabled)) {
+                    gfVpnPublicPacks = packs
+                    gfVpnMessage = "Пакетов Cyberportal: ${packs.size}. Выберите один для добавления."
+                } else if (gfVpnMessage == "Загрузка каталога Cyberportal…") {
+                    gfVpnMessage = null
+                }
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            withContext(Dispatchers.Main) {
+                if (gfVpnInputsUnchanged(original, ipv6Enabled)) {
+                    gfVpnMessage = null
+                    gfVpnError = "Не удалось загрузить каталог Cyberportal. Проверьте сеть и повторите попытку."
+                }
+            }
+        } finally {
+            withContext(NonCancellable + Dispatchers.Main) {
+                gfVpnBusy = false
+                gfVpnPublicPacksLoading = false
+                if (gfVpnMessage == "Загрузка каталога Cyberportal…") gfVpnMessage = null
             }
         }
     }

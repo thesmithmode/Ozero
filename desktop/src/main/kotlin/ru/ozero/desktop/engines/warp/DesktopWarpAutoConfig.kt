@@ -6,10 +6,12 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
 import org.json.JSONObject
 import ru.ozero.desktop.vpn.routing.RouteInputs
 import ru.ozero.desktop.vpn.routing.RoutePlan
@@ -28,10 +30,36 @@ import kotlin.coroutines.resume
 internal data class RegisteredDesktopWarpConfig(
     val profile: DesktopWarpProfile,
     val rawIni: String,
-)
+) {
+    override fun toString(): String = "RegisteredDesktopWarpConfig(profile=$profile, rawIni=<redacted>)"
+}
+
+internal data class DesktopWarpHttpReply(
+    val status: Int,
+    val retryAfterSeconds: Long? = null,
+    val body: String? = null,
+) {
+    override fun toString(): String = "DesktopWarpHttpReply(status=$status, <redacted>)"
+}
+
+/** User-visible generation presets admitted by the public Cyberportal form. */
+internal enum class DesktopWarpGeneratorPreset(
+    val amneziaMode: String,
+    val endpointId: String?,
+    val dynamicCps: Boolean?,
+) {
+    DEFAULT("default", null, null),
+    AMNEZIA_ADVANCED("advanced", "alt2408", false),
+}
 
 internal fun interface DesktopWarpRegistrationTransport {
     suspend fun postJson(url: String, body: String, userAgent: String): Result<String>
+
+    suspend fun postJsonReply(url: String, body: String, userAgent: String): Result<DesktopWarpHttpReply> =
+        postJson(url, body, userAgent).map { DesktopWarpHttpReply(200, body = it) }
+
+    suspend fun getReply(url: String, userAgent: String): Result<DesktopWarpHttpReply> =
+        Result.failure(IOException("WARP GET transport is unavailable"))
 }
 
 /** Android-compatible WARP mirror registration with bounded requests and peer validation. */
@@ -69,6 +97,80 @@ internal class DesktopWarpAutoConfig(
             ?: return Result.failure(IOException("WARP registration exceeded its total time budget"))
         return winner.onSuccess { lastSuccessMs.set(nowMs()) }
     }
+
+    /** Generate through the published Cyberportal contract and acknowledge a validated delivery. */
+    suspend fun generateFromCyberportal(
+        preset: DesktopWarpGeneratorPreset,
+    ): Result<RegisteredDesktopWarpConfig> {
+        val cooldown = remainingCooldownMs()
+        if (cooldown > 0L) return Result.failure(IOException("WARP registration cooldown is active"))
+        val result = try {
+            withTimeoutOrNull(CYBERPORTAL_TOTAL_BUDGET_MS) {
+                generateCyberportalWithinBudget(preset)
+            } ?: Result.failure(IOException("Cyberportal generation exceeded its time budget"))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Result.failure(failure)
+        }
+        return result.onSuccess { lastSuccessMs.set(nowMs()) }
+    }
+
+    private suspend fun generateCyberportalWithinBudget(
+        preset: DesktopWarpGeneratorPreset,
+    ): Result<RegisteredDesktopWarpConfig> {
+        repeat(CYBERPORTAL_MAX_ATTEMPTS) { attempt ->
+            val reply = transport.postJsonReply(
+                CYBERPORTAL_API_URL,
+                cyberportalRequestBody(preset),
+                USER_AGENT,
+            ).getOrElse { return Result.failure(it) }
+            val body = reply.body.orEmpty()
+            val json = runCatching { JSONObject(body) }.getOrNull()
+            if (reply.status == 503 && json?.optBoolean("retry", false) == true &&
+                attempt + 1 < CYBERPORTAL_MAX_ATTEMPTS
+            ) {
+                delay((reply.retryAfterSeconds ?: DEFAULT_RETRY_AFTER_SECONDS).coerceIn(1L, MAX_RETRY_AFTER_SECONDS) * 1_000L)
+                return@repeat
+            }
+            if (reply.status !in 200..299 || json?.opt("success") != true) {
+                return Result.failure(IOException("Cyberportal did not return a WARP configuration"))
+            }
+            val parsed = parseResponse(body).getOrElse { return Result.failure(it) }
+            val deliveryId = json.optString("deliveryId").takeIf(String::isNotBlank)
+            if (deliveryId != null && !DELIVERY_ID.matches(deliveryId)) {
+                return Result.failure(IOException("Cyberportal returned an invalid delivery identifier"))
+            }
+            val ackUrl = CYBERPORTAL_ACK_URL + if (deliveryId == null) {
+                "?ack=1"
+            } else {
+                "?ack=1&deliveryId=" + java.net.URLEncoder.encode(deliveryId, Charsets.UTF_8)
+            }
+            // The published form treats acknowledgement as best-effort. Do not discard a
+            // validated profile if its one-shot acknowledgement request fails or times out.
+            withTimeoutOrNull(CYBERPORTAL_ACK_TIMEOUT_MS) {
+                transport.getReply(ackUrl, USER_AGENT)
+            }
+            return Result.success(parsed)
+        }
+        return Result.failure(IOException("Cyberportal generation queue is unavailable"))
+    }
+
+    private fun cyberportalRequestBody(preset: DesktopWarpGeneratorPreset): String = JSONObject()
+        .put("selectedServices", JSONArray())
+        .put("siteMode", "all")
+        .put("deviceType", "computer")
+        .put("configFormat", "wireguard")
+        .put("amneziaMode", preset.amneziaMode)
+        .put("includeIpv6", true)
+        .put("excludeLan", false)
+        .put("keepaliveEnabled", true)
+        .put("keepaliveValue", 25)
+        .apply {
+            preset.endpointId?.let { put("endpointId", it) }
+            preset.dynamicCps?.let { put("dynamicCps", it) }
+        }
+        .toString()
 
     private suspend fun raceMirrors(
         ordered: List<String>,
@@ -142,6 +244,7 @@ internal class DesktopWarpAutoConfig(
         if (json.has("success") && !json.optBoolean("success", false)) return null
         val content = json.optJSONObject("content")
         if (content != null) {
+            findInterfaceBlock(content.optString("importText").takeIf(String::isNotBlank))?.let { return it }
             sequenceOf("amQuick", "wgQuick").forEach { key ->
                 findInterfaceBlock(content.optString(key).takeIf(String::isNotBlank))?.let { return it }
             }
@@ -230,6 +333,14 @@ internal class DesktopWarpAutoConfig(
         const val DEFAULT_TOTAL_BUDGET_MS = 90_000L
         const val PER_MIRROR_TIMEOUT_MS = 12_000L
         const val MAX_RESPONSE_BYTES = 512 * 1024
+        const val CYBERPORTAL_API_URL = "https://warp-gen.cyb-portal.org/api/warp"
+        private const val CYBERPORTAL_ACK_URL = CYBERPORTAL_API_URL
+        private const val CYBERPORTAL_TOTAL_BUDGET_MS = 75_000L
+        private const val CYBERPORTAL_ACK_TIMEOUT_MS = 3_000L
+        private const val CYBERPORTAL_MAX_ATTEMPTS = 3
+        private const val DEFAULT_RETRY_AFTER_SECONDS = 3L
+        private const val MAX_RETRY_AFTER_SECONDS = 30L
+        private val DELIVERY_ID = Regex("[A-Za-z0-9._-]{1,256}")
         private val WIREGUARD_KEY = Regex("[A-Za-z0-9+/]{43}=")
         private const val MAX_KEEPALIVE_SECONDS = 65_535
         private const val MAX_MIRRORS = 128
@@ -306,47 +417,79 @@ internal class UrlConnectionWarpRegistrationTransport(
     private val openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
 ) : DesktopWarpRegistrationTransport {
     override suspend fun postJson(url: String, body: String, userAgent: String): Result<String> =
-        suspendCancellableCoroutine { continuation ->
-            val active = AtomicReference<HttpURLConnection?>()
-            val context = continuation.context
-            continuation.invokeOnCancellation {
-                active.getAndSet(null)?.let { connection ->
-                    Dispatchers.IO.dispatch(context) { runCatching { connection.disconnect() } }
-                }
-            }
-            Dispatchers.IO.dispatch(context) {
-                continuation.resume(runCatching { postJsonBlocking(url, body, userAgent, context, active) })
-            }
+        postJsonReply(url, body, userAgent).mapCatching { reply ->
+            if (reply.status !in 200..299) throw IOException("WARP mirror returned HTTP ${reply.status}")
+            reply.body.orEmpty()
         }
 
-    private fun postJsonBlocking(
+    override suspend fun postJsonReply(
         url: String,
         body: String,
         userAgent: String,
+    ): Result<DesktopWarpHttpReply> = request(url, "POST", body, userAgent)
+
+    override suspend fun getReply(url: String, userAgent: String): Result<DesktopWarpHttpReply> =
+        request(url, "GET", null, userAgent)
+
+    private suspend fun request(
+        url: String,
+        method: String,
+        body: String?,
+        userAgent: String,
+    ): Result<DesktopWarpHttpReply> = suspendCancellableCoroutine { continuation ->
+        val active = AtomicReference<HttpURLConnection?>()
+        val context = continuation.context
+        continuation.invokeOnCancellation {
+            active.getAndSet(null)?.let { connection ->
+                Dispatchers.IO.dispatch(context) { runCatching { connection.disconnect() } }
+            }
+        }
+        Dispatchers.IO.dispatch(context) {
+            continuation.resume(runCatching {
+                requestBlocking(url, method, body, userAgent, context, active)
+            })
+        }
+    }
+
+    private fun requestBlocking(
+        url: String,
+        method: String,
+        body: String?,
+        userAgent: String,
         context: CoroutineContext,
         active: AtomicReference<HttpURLConnection?>,
-    ): String {
-        var target = URI(url)
-        require(target.scheme.equals("https", ignoreCase = true) && !target.host.isNullOrBlank()) {
+    ): DesktopWarpHttpReply {
+        val initial = URI(url)
+        require(initial.scheme.equals("https", ignoreCase = true) && !initial.host.isNullOrBlank()) {
             "WARP registration requires an HTTPS mirror"
         }
+        val pinOrigin = initial.host.equals("warp-gen.cyb-portal.org", ignoreCase = true)
+        var target = initial
         try {
             for (redirectCount in 0..MAX_REDIRECTS) {
                 context.ensureActive()
                 val connection = openConnection(URL(target.toASCIIString()))
                 active.set(connection)
                 context.ensureActive()
-                configurePost(connection, userAgent)
-                context.ensureActive()
-                connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                configureRequest(connection, method, userAgent, body != null)
+                if (body != null) {
+                    context.ensureActive()
+                    connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                }
                 val code = connection.responseCode
                 if (code in REDIRECT_CODES) {
-                    target = redirectTarget(target, connection, redirectCount)
+                    target = redirectTarget(target, connection, redirectCount, initial.takeIf { pinOrigin })
                     active.getAndSet(null)?.disconnect()
                     continue
                 }
-                if (code !in 200..299) throw IOException("WARP mirror returned HTTP $code")
-                return readBoundedResponse(connection, context)
+                val responseBody = if (code in 200..299 || code == 503) {
+                    readBoundedResponse(connection, context, allowErrorStream = code == 503)
+                } else null
+                return DesktopWarpHttpReply(
+                    status = code,
+                    retryAfterSeconds = connection.getHeaderField("Retry-After")?.toLongOrNull(),
+                    body = responseBody,
+                )
             }
             throw IOException("WARP mirror redirect did not produce a response")
         } finally {
@@ -354,23 +497,44 @@ internal class UrlConnectionWarpRegistrationTransport(
         }
     }
 
-    private fun configurePost(connection: HttpURLConnection, userAgent: String) {
-        connection.requestMethod = "POST"
+    private fun configureRequest(
+        connection: HttpURLConnection,
+        method: String,
+        userAgent: String,
+        hasBody: Boolean,
+    ) {
+        connection.requestMethod = method
         connection.connectTimeout = DEFAULT_TIMEOUT_MS
         connection.readTimeout = DEFAULT_TIMEOUT_MS
         connection.instanceFollowRedirects = false
-        connection.doOutput = true
+        connection.doOutput = hasBody
         connection.setRequestProperty("Content-Type", "application/json")
         connection.setRequestProperty("Accept", "application/json")
         connection.setRequestProperty("User-Agent", userAgent)
     }
 
-    private fun redirectTarget(current: URI, connection: HttpURLConnection, redirectCount: Int): URI {
+    private fun redirectTarget(
+        current: URI,
+        connection: HttpURLConnection,
+        redirectCount: Int,
+        requiredOrigin: URI?,
+    ): URI {
         if (redirectCount == MAX_REDIRECTS) throw IOException("WARP mirror redirected too many times")
         val location = connection.getHeaderField("Location")
             ?: throw IOException("WARP mirror redirect did not include a target")
-        return requireSecureRedirect(current.resolve(location))
+        val target = requireSecureRedirect(current.resolve(location))
+        if (requiredOrigin != null && !sameOrigin(requiredOrigin, target)) {
+            throw IOException("Cyberportal redirected to an unexpected origin")
+        }
+        return target
     }
+
+    private fun sameOrigin(first: URI, second: URI): Boolean =
+        first.scheme.equals(second.scheme, ignoreCase = true) &&
+            first.host.equals(second.host, ignoreCase = true) &&
+            effectivePort(first) == effectivePort(second)
+
+    private fun effectivePort(uri: URI): Int = if (uri.port == -1) 443 else uri.port
 
     private fun requireSecureRedirect(target: URI): URI {
         val secure = target.scheme.equals("https", ignoreCase = true) && !target.host.isNullOrBlank()
@@ -380,11 +544,16 @@ internal class UrlConnectionWarpRegistrationTransport(
         return target
     }
 
-    private fun readBoundedResponse(connection: HttpURLConnection, context: CoroutineContext): String {
+    private fun readBoundedResponse(
+        connection: HttpURLConnection,
+        context: CoroutineContext,
+        allowErrorStream: Boolean = false,
+    ): String {
         if (connection.getHeaderFieldLong("Content-Length", -1L) > DesktopWarpAutoConfig.MAX_RESPONSE_BYTES) {
             throw IOException("WARP mirror response exceeds the size limit")
         }
-        return connection.inputStream.use { input ->
+        val stream = if (allowErrorStream) connection.errorStream ?: connection.inputStream else connection.inputStream
+        return stream.use { input ->
             val output = ByteArrayOutputStream()
             val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
             var total = 0

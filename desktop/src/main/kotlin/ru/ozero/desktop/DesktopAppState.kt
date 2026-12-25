@@ -23,6 +23,7 @@ import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopCapabilities
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopSupport
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
+import ru.ozero.desktop.engines.gfvpn.GfVpnCyberportalPack
 import ru.ozero.desktop.engines.opera.OperaDesktopServerListState
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
@@ -243,6 +244,8 @@ internal class DesktopAppState(
     }
     var gfVpnLatencies by run { mutableStateOf<Map<String, Long?>>(emptyMap()) }
     var gfVpnBusy by run { mutableStateOf(false) }
+    var gfVpnPublicPacks by run { mutableStateOf<List<GfVpnCyberportalPack>>(emptyList()) }
+    var gfVpnPublicPacksLoading by run { mutableStateOf(false) }
     var gfVpnAutoRefreshPending by mutableStateOf(false)
     var gfVpnAutoRefreshError by mutableStateOf<String?>(null)
     var gfVpnLastAutoRefreshAttemptMs = 0L

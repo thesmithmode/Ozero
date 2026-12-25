@@ -27,12 +27,53 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
+import ru.ozero.desktop.engines.warp.DesktopWarpGeneratorPreset
 import ru.ozero.desktop.windowsWarpSupport
 import ru.ozero.enginewarp.DnsPresets
 import java.net.URI
 
 @OptIn(ExperimentalTestApi::class)
 internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixture() {
+    @Test
+    fun `public WARP generator requires consent and offers distinct supported profiles`() = runComposeUiTest {
+        val generated = mutableListOf<DesktopWarpGeneratorPreset>()
+        setContent {
+            OzeroDesktopTheme {
+                WarpProfileSettingsScreen(
+                    runtimeSupport = windowsWarpSupport(serviceAvailable = true),
+                    profiles = emptyList(),
+                    selectedProfileId = null,
+                    importError = null,
+                    connectionSnapshot = stopped,
+                    registrationInProgress = false,
+                    registrationProgress = null,
+                    registrationCurrent = 0,
+                    registrationTotal = 0,
+                    cooldownRemainingMs = 0L,
+                    actions = WarpProfileActions(
+                        onGenerate = {},
+                        onGenerateFromCyberportal = generated::add,
+                        onCancelGenerate = {},
+                        onImport = {},
+                        onConnect = {},
+                        onDisconnect = {},
+                        onCreateCopy = {},
+                        onSelect = {},
+                        onRename = { _, _ -> },
+                        onEdit = { false },
+                        onDelete = {},
+                    ),
+                )
+            }
+        }
+
+        onNodeWithTag("warp_generate_cyberportal_button").performClick()
+        onNodeWithText("warp-gen.cyb-portal.org", substring = true).assertExists()
+        assertTrue(generated.isEmpty())
+        onNodeWithText("Создать AmneziaWG профиль").performClick()
+        assertEquals(listOf(DesktopWarpGeneratorPreset.AMNEZIA_ADVANCED), generated)
+    }
+
     @Test
     fun `import errors remain visible alongside runtime errors`() = runComposeUiTest {
         val initial = State(

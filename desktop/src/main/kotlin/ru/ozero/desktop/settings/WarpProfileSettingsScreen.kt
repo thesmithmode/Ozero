@@ -54,7 +54,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import ru.ozero.app.ui.settings.engines.WarpEmptyActions
 import ru.ozero.app.ui.settings.engines.WarpEmptyCard
 import ru.ozero.app.ui.settings.engines.WarpHeader
 import ru.ozero.desktop.LocalDesktopSessionStatus
@@ -62,6 +61,7 @@ import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.SHARED_POLICY_ENGINE_MESSAGE
 import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpGeneratorPreset
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
@@ -92,6 +92,7 @@ internal val LocalWarpInfoLinkEnvironment = staticCompositionLocalOf {
 
 internal data class WarpProfileActions(
     val onGenerate: () -> Unit,
+    val onGenerateFromCyberportal: (DesktopWarpGeneratorPreset) -> Unit = {},
     val onCancelGenerate: () -> Unit,
     val onImport: () -> Unit,
     val onConnect: () -> Unit,
@@ -114,6 +115,7 @@ private class WarpProfileDialogs {
     var editError by mutableStateOf<String?>(null)
     var deleteTarget by mutableStateOf<DesktopWarpProfileSlot?>(null)
     var infoDialogVisible by mutableStateOf(false)
+    var cyberportalConsentVisible by mutableStateOf(false)
 }
 
 @Composable
@@ -211,6 +213,39 @@ internal fun WarpProfileSettingsScreen(
     }
 
     WarpProfileDialogContent(dialogs, profiles, canManageProfiles, actions)
+    if (dialogs.cyberportalConsentVisible) {
+        AlertDialog(
+            onDismissRequest = { dialogs.cyberportalConsentVisible = false },
+            title = { Text("Публичный генератор WARP") },
+            text = {
+                Text(
+                    "Запрос отправит ваш IP-адрес и выбранные параметры на warp-gen.cyb-portal.org. " +
+                        "Сгенерированный профиль будет сохранён на этом устройстве. Продолжить?"
+                )
+            },
+            confirmButton = {
+                Column {
+                    TextButton(
+                        enabled = canManageProfiles && cooldownRemainingMs == 0L,
+                        onClick = {
+                            dialogs.cyberportalConsentVisible = false
+                            actions.onGenerateFromCyberportal(DesktopWarpGeneratorPreset.DEFAULT)
+                        },
+                    ) { Text("Создать стандартный профиль") }
+                    TextButton(
+                        enabled = canManageProfiles && cooldownRemainingMs == 0L,
+                        onClick = {
+                            dialogs.cyberportalConsentVisible = false
+                            actions.onGenerateFromCyberportal(DesktopWarpGeneratorPreset.AMNEZIA_ADVANCED)
+                        },
+                    ) { Text("Создать AmneziaWG профиль") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { dialogs.cyberportalConsentVisible = false }) { Text("Отмена") }
+            },
+        )
+    }
     if (dialogs.infoDialogVisible) {
         WarpInfoLinksDialog(
             canOpenLinks = infoLinkEnvironment.canOpenLinks,
@@ -251,10 +286,10 @@ private fun WarpProfileList(
             )
         } else {
             WarpGenerationActions(
-                empty = profiles.isEmpty(),
                 canGenerate = canManageProfiles && cooldownRemainingMs == 0L,
                 canImport = canManageProfiles,
                 onGenerate = actions.onGenerate,
+                onGenerateFromCyberportal = { dialogs.cyberportalConsentVisible = true },
                 onImport = actions.onImport,
             )
         }
@@ -926,40 +961,35 @@ private fun WarpField(
 
 @Composable
 private fun WarpGenerationActions(
-    empty: Boolean,
     canGenerate: Boolean,
     canImport: Boolean,
     onGenerate: () -> Unit,
+    onGenerateFromCyberportal: () -> Unit,
     onImport: () -> Unit,
 ) {
-    val buttons: @Composable (Modifier) -> Unit = { modifier ->
-        Button(
-            onClick = onGenerate,
-            enabled = canGenerate,
-            modifier = modifier.testTag("warp_generate_button"),
-        ) {
-            Text(desktopString("warp_generate"))
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = onGenerate,
+                enabled = canGenerate,
+                modifier = Modifier.weight(1f).testTag("warp_generate_button"),
+            ) {
+                Text(desktopString("warp_generate"))
+            }
+            OutlinedButton(
+                onClick = onImport,
+                enabled = canImport,
+                modifier = Modifier.weight(1f).testTag("warp_import_button"),
+            ) {
+                Text(desktopString("warp_import_file"))
+            }
         }
         OutlinedButton(
-            onClick = onImport,
-            enabled = canImport,
-            modifier = modifier.testTag("warp_import_button"),
+            onClick = onGenerateFromCyberportal,
+            enabled = canGenerate,
+            modifier = Modifier.fillMaxWidth().testTag("warp_generate_cyberportal_button"),
         ) {
-            Text(desktopString("warp_import_file"))
-        }
-    }
-    if (empty) {
-        WarpEmptyActions(
-            generate = desktopString("warp_generate"),
-            importFile = desktopString("warp_import_file"),
-            canGenerate = canGenerate,
-            canImport = canImport,
-            onGenerate = onGenerate,
-            onImport = onImport,
-        )
-    } else {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            buttons(Modifier.weight(1f))
+            Text("Публичный генератор")
         }
     }
 }

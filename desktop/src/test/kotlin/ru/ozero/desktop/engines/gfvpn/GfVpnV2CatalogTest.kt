@@ -58,6 +58,31 @@ class GfVpnV2CatalogTest {
     }
 
     @Test
+    fun cyberportalRefreshAndReloadKeepAdmissibleEntriesBesideOneInsecureEntry() {
+        val publicUrl = "https://warp-gen.cyb-portal.org/CP-002"
+        val accepted = "vless://$uuid@tls.example:443?security=tls#TLS"
+        val rejected = "vless://$uuid@insecure.example:443?security=tls&allowInsecure=1#Insecure"
+        val catalogue = GfVpnV2Catalog(
+            GfVpnSubscriptionSource { uri, headers ->
+                assertEquals(publicUrl, uri.toString())
+                assertTrue(headers.isEmpty())
+                "$accepted\n$rejected"
+            },
+        )
+        val initial = GfVpnV2Settings(subscriptionUrls = listOf(publicUrl))
+        val refreshed = catalogue.refresh(initial, nowMs = 42)
+
+        assertTrue(refreshed.errors.isEmpty())
+        assertEquals(listOf("TLS"), catalogue.nodes(refreshed.settings).map { it.name })
+        val withRejectedCachedEntry = refreshed.settings.copy(
+            cachedLinks = refreshed.settings.cachedLinks +
+                GfVpnCachedLink(rejected, "sub:$publicUrl"),
+        )
+        assertEquals(listOf("TLS"), GfVpnV2Catalog().nodes(withRejectedCachedEntry).map { it.name })
+        assertEquals(1, refreshed.settings.cachedLinks.size)
+    }
+
+    @Test
     fun publicSubscriptionFiltersBeforeDeduplicationAndNodeLimit() {
         val blocked = "trojan://pw@s.example:443?allowInsecure=1#Untrusted"
         val body = buildString {

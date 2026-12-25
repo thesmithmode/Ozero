@@ -24,12 +24,17 @@ class GfVpnSecureHttpTest {
     fun `public source is pinned to its documented endpoint and public DNS answers`() {
         val url = java.net.URI(GfVpnPublicSource.URL)
         assertTrue(publicSourceRedirectAllowed(url))
+        assertTrue(publicSourceRedirectAllowed(URI("https://warp-gen.cyb-portal.org/CP-002")))
+        assertTrue(publicSourceRedirectAllowed(URI(GfVpnPublicSource.CYBERPORTAL_CATALOG_URL)))
         listOf(
             "http://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub",
             "https://localhost/Pawdroid/Free-servers/main/sub",
             "https://raw.githubusercontent.com:444/Pawdroid/Free-servers/main/sub",
             "https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub?token=secret",
             "https://raw.githubusercontent.com/other/repository/main/sub",
+            "https://warp-gen.cyb-portal.org/CP-002?token=secret",
+            "https://warp-gen.cyb-portal.org/other",
+            "https://warp-gen.cyb-portal.org:444/CP-002",
         ).forEach { assertFalse(publicSourceRedirectAllowed(java.net.URI(it))) }
         val dns = publicSourceDns(object : okhttp3.Dns {
             override fun lookup(hostname: String) = listOf(
@@ -43,6 +48,11 @@ class GfVpnSecureHttpTest {
             override fun lookup(hostname: String) = listOf(java.net.InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
         })
         assertThrows(java.net.UnknownHostException::class.java) { localOnly.lookup("raw.githubusercontent.com") }
+        val portalDns = publicSourceDns(object : okhttp3.Dns {
+            override fun lookup(hostname: String) = listOf(java.net.InetAddress.getByAddress(byteArrayOf(8, 8, 4, 4)))
+        })
+        assertEquals("8.8.4.4", portalDns.lookup("warp-gen.cyb-portal.org").single().hostAddress)
+        assertThrows(java.net.UnknownHostException::class.java) { portalDns.lookup("untrusted.example") }
     }
 
     @Test

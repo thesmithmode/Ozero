@@ -28,7 +28,6 @@ internal class MainSetupNavigationContentTest : MainAppContentFixture() {
             click(onNodeWithTag("settings_gfvpn_row"))
             assertEquals(SettingsDestination.GfVpn, state.navigationState.settingsDestinationState.value)
             assertEquals(DesktopTab.Settings, state.navigationState.selectedTabState.value)
-            onNodeWithText(ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupport.USER_NOTICE).assertDoesNotExist()
             runOnIdle { state.navigationState.back() }
             assertNull(state.navigationState.settingsDestinationState.value)
             assertEquals(DesktopTab.Settings, state.navigationState.selectedTabState.value)

@@ -51,7 +51,7 @@ internal class GfVpnSecureHttp(
     fun get(uri: URI, headers: Map<String, String>, ipv6Enabled: Boolean): String {
         val startedAtNanos = System.nanoTime()
         var target = GfVpnSources.requireHttpUri(uri.toString())
-        val publicSource = target.toString() == GfVpnPublicSource.URL
+        val publicSource = GfVpnPublicSource.isPublicHttpUrl(target.toString())
         var forwardedHeaders = headers
         repeat(MAX_REDIRECTS + 1) { redirects ->
             if (!ipv6Enabled && ':' in target.host.removeSurrounding("[", "]")) {
@@ -68,7 +68,12 @@ internal class GfVpnSecureHttp(
             if (response.code in REDIRECT_CODES) {
                 val nextUrl = redirectUrl(target, response, redirects)
                 val next = GfVpnSources.requireHttpUri(nextUrl.toString())
-                if (publicSource) checkPublicRedirect(next)
+                if (publicSource) {
+                    checkPublicRedirect(next)
+                    if (!request.url.host.equals(next.host, ignoreCase = true)) {
+                        throw IOException("Перенаправление публичного источника сменило адрес")
+                    }
+                }
                 if (
                     request.url.scheme != nextUrl.scheme ||
                     request.url.host != nextUrl.host ||
@@ -211,17 +216,22 @@ internal fun gfVpnBootstrapDns(secure: Dns): Dns = object : Dns {
 
 /** The built-in public source may not redirect to an internal network or a different origin. */
 internal fun publicSourceRedirectAllowed(uri: URI): Boolean {
-    val originMatches = uri.scheme.equals("https", ignoreCase = true) &&
-        uri.host.equals("raw.githubusercontent.com", ignoreCase = true)
     val portMatches = uri.port in setOf(-1, 443)
     val hasNoExtras = uri.userInfo == null && uri.rawQuery == null && uri.rawFragment == null
-    val pathMatches = hasNoExtras && uri.rawPath == "/Pawdroid/Free-servers/main/sub"
-    return originMatches && portMatches && pathMatches
+    val githubSource = uri.scheme.equals("https", ignoreCase = true) &&
+        uri.host.equals("raw.githubusercontent.com", ignoreCase = true) &&
+        uri.rawPath == "/Pawdroid/Free-servers/main/sub"
+    val cyberportalSource = uri.scheme.equals("https", ignoreCase = true) &&
+        uri.host.equals("warp-gen.cyb-portal.org", ignoreCase = true) &&
+        (uri.rawPath == "/api/subscriptions" || GfVpnPublicSource.isCyberportalPackUrl(uri.toString()))
+    return portMatches && hasNoExtras && (githubSource || cyberportalSource)
 }
 
 internal fun publicSourceDns(delegate: Dns): Dns = object : Dns {
     override fun lookup(hostname: String): List<InetAddress> {
-        if (!hostname.equals("raw.githubusercontent.com", ignoreCase = true)) {
+        if (!hostname.equals("raw.githubusercontent.com", ignoreCase = true) &&
+            !hostname.equals("warp-gen.cyb-portal.org", ignoreCase = true)
+        ) {
             throw UnknownHostException("Unexpected public source hostname")
         }
         return delegate.lookup(hostname).filter { isPublicSourceAddress(it.hostAddress) }

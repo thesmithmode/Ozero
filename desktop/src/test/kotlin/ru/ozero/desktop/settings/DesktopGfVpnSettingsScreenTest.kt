@@ -38,6 +38,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.gfvpn.GfVpnCachedLink
+import ru.ozero.desktop.engines.gfvpn.GfVpnCyberportalPack
 import ru.ozero.desktop.engines.gfvpn.GfVpnShareLinks
 import ru.ozero.desktop.engines.gfvpn.GfVpnTcpLatencyProbe
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
@@ -138,24 +139,44 @@ class DesktopGfVpnSettingsScreenTest {
     }
 
     @Test
-    fun publicSourceRequiresAUserClickAndOpensOnlyThePublishedPage() = runComposeUiTest {
-        var opened: String? = null
-        val handler = object : androidx.compose.ui.platform.UriHandler {
-            override fun openUri(uri: String) {
-                opened = uri
-            }
-        }
+    fun cyberportalCatalogueRequiresExplicitConsentAndPackSelectionSavesSourceBeforeRefresh() = runComposeUiTest {
+        val pack = GfVpnCyberportalPack("CP-002", "TLS pack", "https://warp-gen.cyb-portal.org/CP-002")
+        var settings by mutableStateOf(GfVpnV2Settings())
+        var packs by mutableStateOf(emptyList<GfVpnCyberportalPack>())
+        var loading by mutableStateOf(false)
+        var catalogueRequests = 0
+        val saved = mutableListOf<GfVpnV2Settings>()
+        val refreshed = mutableListOf<GfVpnV2Settings>()
         setContent {
-            androidx.compose.runtime.CompositionLocalProvider(
-                androidx.compose.ui.platform.LocalUriHandler provides handler,
-            ) {
-                Screen(GfVpnV2Settings(), emptyList())
-            }
+            Screen(
+                settings,
+                emptyList(),
+                cyberportalPacks = packs,
+                cyberportalLoading = loading,
+                onLoadCyberportalPacks = { catalogueRequests++; loading = true },
+                onSave = { saved += it; settings = it },
+                onRefresh = { refreshed += settings },
+            )
         }
-        gfVpnText("Сторонний источник: Киберпортал.", substring = true).assertIsDisplayed()
-        assertNull(opened)
-        gfVpnNodeTag("gfvpn-open-public-source").performClick()
-        assertEquals("https://warp-gen.cyb-portal.org/vless-keys", opened)
+        gfVpnNodeTag("gfvpn-load-cyberportal-catalog").performClick()
+        gfVpnText("При загрузке каталога Cyberportal увидит ваш IP.", substring = true).assertIsDisplayed()
+        assertEquals(0, catalogueRequests)
+        onNodeWithTag("gfvpn-cyberportal-consent-cancel").performClick()
+        assertEquals(0, catalogueRequests)
+
+        gfVpnNodeTag("gfvpn-load-cyberportal-catalog").performClick()
+        onNodeWithTag("gfvpn-cyberportal-consent-confirm").performClick()
+        assertEquals(1, catalogueRequests)
+        waitForIdle()
+        loading = false
+        packs = listOf(pack)
+        waitForIdle()
+        onNodeWithTag(DESKTOP_GFVPN_CYBERPORTAL_PACK_TEST_TAG_PREFIX + pack.id).performClick()
+        waitForIdle()
+        assertEquals(listOf(pack.url), settings.subscriptionUrls)
+        assertEquals(listOf(settings), saved)
+        assertEquals(listOf(settings), refreshed)
+        onAllNodesWithText(pack.url).assertCountEquals(0)
     }
 
     @Test
@@ -473,6 +494,9 @@ class DesktopGfVpnSettingsScreenTest {
         onAutoEnabled: (Boolean) -> Unit = {},
         onConnect: () -> Unit = {},
         onDisconnect: () -> Unit = {},
+        cyberportalPacks: List<GfVpnCyberportalPack> = emptyList(),
+        cyberportalLoading: Boolean = false,
+        onLoadCyberportalPacks: (() -> Unit)? = null,
     ) {
         OzeroDesktopTheme {
             Box(Modifier.size(700.dp, 1100.dp)) {
@@ -487,6 +511,8 @@ class DesktopGfVpnSettingsScreenTest {
                     state = state,
                     operationPending = operationPending,
                     runtimeSupported = runtimeSupported,
+                    cyberportalPacks = cyberportalPacks,
+                    cyberportalLoading = cyberportalLoading,
                     actions = DesktopGfVpnActions(
                         onSave = onSave,
                         onRefresh = onRefresh.takeUnless { autoRefreshPending },
@@ -495,6 +521,7 @@ class DesktopGfVpnSettingsScreenTest {
                         onAutoEnabled = onAutoEnabled,
                         onConnect = onConnect,
                         onDisconnect = onDisconnect,
+                        onLoadCyberportalPacks = onLoadCyberportalPacks,
                     ),
                 )
             }

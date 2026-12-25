@@ -104,6 +104,17 @@ class DesktopGfVpnControllerTest {
         assertEquals(listOf("127.0.0.1"), safe.getValue("manual.example"))
         val localOnly = publicSourceSafeAddresses(settings, mapOf("node.example" to listOf("127.0.0.1")))
         assertFalse(localOnly.containsKey("node.example"))
+
+        val cyberportalUrl = "https://warp-gen.cyb-portal.org/CP-002"
+        val cyberportalSettings = GfVpnV2Settings(
+            subscriptionUrls = listOf(cyberportalUrl),
+            cachedLinks = listOf(GfVpnCachedLink(link, "sub:$cyberportalUrl")),
+        )
+        assertEquals(
+            listOf("8.8.8.8"),
+            publicSourceSafeAddresses(cyberportalSettings, mapOf("node.example" to listOf("127.0.0.1", "8.8.8.8")))
+                .getValue("node.example"),
+        )
     }
 
     @Test
@@ -439,6 +450,23 @@ class DesktopGfVpnControllerTest {
     }
 
     @Test
+    fun unavailableExplicitSelectionNeverFallsBackToAnotherNode() {
+        val settings = GfVpnV2Settings(manualLinks = fast + "\n" + down)
+        val controller = DesktopGfVpnController(
+            store = DesktopGfVpnSettingsStore(dir.resolve("unavailable-selected-node.json")),
+            runtime = { runtime("Linux") },
+            resolveIpv4 = { hosts -> hosts.filter { it == "fast.example" }.associateWith { listOf("8.8.8.8") } },
+            resolveDual = { hosts -> hosts.filter { it == "fast.example" }.associateWith { listOf("8.8.8.8") } },
+        )
+        val selectedKey = GfVpnShareLinks.parse(down).key
+
+        val result = controller.prepareStart(settings.copy(selection = selectedKey))
+
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("Нет доступных адресов"))
+    }
+
+    @Test
     fun unsupportedPlatformDoesNotReadSources() {
         val requests = mutableListOf<String>()
         val controller = controller(os = "Mac OS X", onFetch = { requests += it })
@@ -453,6 +481,61 @@ class DesktopGfVpnControllerTest {
         plan.engine.use {
             assertEquals(listOf("192.0.2.1"), plan.upstreamHosts)
         }
+    }
+
+    @Test
+    fun largeCatalogSkipsUnresolvedNodesAndKeepsEngineCandidatesAndRouteAddressesBoundedTogether() {
+        val manual = (0 until 293).joinToString("\n") { index ->
+            "trojan://pw@n$index.example:443#Node$index"
+        }
+        val resolvedCounts = mutableListOf<Int>()
+        val resolve: (List<String>) -> Map<String, List<String>> = { hosts ->
+            resolvedCounts += hosts.size
+            hosts.mapNotNull { host ->
+                val index = host.removePrefix("n").substringBefore('.').toInt()
+                if (index < 5) null else {
+                    host to listOf("8.${index % 200 + 1}.1.1", "9.${index % 200 + 1}.1.1")
+                }
+            }.toMap()
+        }
+        val limitedController = DesktopGfVpnController(
+            store = DesktopGfVpnSettingsStore(dir.resolve("large-catalog.json")),
+            runtime = { runtime("Linux") },
+            resolveIpv4 = resolve,
+            resolveDual = resolve,
+        )
+
+        val plan = limitedController.prepareStart(GfVpnV2Settings(manualLinks = manual)).getOrThrow()
+
+        assertEquals(DesktopGfVpnController.MAX_UPSTREAM_ADDRESSES, plan.upstreamHosts.size)
+        assertEquals(listOf(DesktopGfVpnController.MAX_START_CANDIDATES), resolvedCounts)
+        assertEquals(plan.upstreamHosts.distinct().size, plan.upstreamHosts.size)
+        val config = JSONObject(plan.configJson)
+        val links = config.getJSONArray("links")
+        assertEquals(64, links.length())
+        assertTrue((0 until links.length()).all { GfVpnShareLinks.parse(links.getString(it)).host.removePrefix("n").substringBefore('.')
+            .toInt() >= 5 })
+    }
+
+    @Test
+    fun duplicateResolvedAddressesDoNotConsumeTheRouteBudgetTwice() {
+        val manual = (0 until 128).joinToString("\n") { index ->
+            "trojan://pw@alias$index.example:443#Alias$index"
+        }
+        val resolve: (List<String>) -> Map<String, List<String>> = { hosts ->
+            hosts.associateWith { listOf("8.8.8.8") }
+        }
+        val controller = DesktopGfVpnController(
+            store = DesktopGfVpnSettingsStore(dir.resolve("duplicate-addresses.json")),
+            runtime = { runtime("Linux") },
+            resolveIpv4 = resolve,
+            resolveDual = resolve,
+        )
+
+        val plan = controller.prepareStart(GfVpnV2Settings(manualLinks = manual)).getOrThrow()
+
+        assertEquals(listOf("8.8.8.8"), plan.upstreamHosts)
+        assertEquals(128, JSONObject(plan.configJson).getJSONArray("links").length())
     }
 
     @Test

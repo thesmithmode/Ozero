@@ -1,6 +1,9 @@
 package ru.ozero.desktop.engines.warp
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -91,6 +94,104 @@ class DesktopWarpAutoConfigTest {
         )
         assertFalse(transport.calls.single().body.contains("\"key\""))
         assertTrue(auto.remainingCooldownMs() > 0L)
+    }
+
+    @Test
+    fun `Cyberportal generation retries queue and acknowledges while retaining AWG settings`() = runTest {
+        val blob = "ab".repeat(1200)
+        val awgConf = validConf.replace(
+            "MTU = 1280",
+            """MTU = 1280
+            S1 = 0
+            S2 = 0
+            Jc = 5
+            Jmin = 100
+            Jmax = 200
+            H1 = 1
+            H2 = 2
+            H3 = 3
+            H4 = 4
+            I1 = <b 0x$blob>""".trimIndent(),
+        )
+        val transport = FakeTransport(
+            replyResponses = listOf(
+                Result.success(DesktopWarpHttpReply(503, 1, """{"success":false,"retry":true}""")),
+                Result.success(
+                    DesktopWarpHttpReply(
+                        200,
+                        body = """{"success":true,"deliveryId":"delivery-abc","content":{"importText":"$awgConf"}}""",
+                    ),
+                ),
+            ),
+            ackResponses = listOf(Result.success(DesktopWarpHttpReply(200))),
+        )
+
+        val registered = DesktopWarpAutoConfig(transport = transport).generateFromCyberportal(
+            DesktopWarpGeneratorPreset.AMNEZIA_ADVANCED,
+        ).getOrThrow()
+
+        assertEquals(2, transport.calls.size)
+        assertEquals("https://warp-gen.cyb-portal.org/api/warp", transport.calls.first().url)
+        val body = JSONObject(transport.calls.first().body)
+        assertEquals("computer", body.getString("deviceType"))
+        assertEquals("wireguard", body.getString("configFormat"))
+        assertEquals("advanced", body.getString("amneziaMode"))
+        assertEquals("alt2408", body.getString("endpointId"))
+        assertFalse(transport.calls.first().body.contains("PrivateKey"))
+        assertEquals(listOf("https://warp-gen.cyb-portal.org/api/warp?ack=1&deliveryId=delivery-abc"), transport.getCalls)
+        assertEquals(blob, registered.profile.config.awgParams.payloadHexI1)
+        assertEquals(5, registered.profile.config.awgParams.junkPacketCount)
+        assertTrue(registered.profile.render().contains("I1 = <b 0x$blob>"))
+        assertFalse(registered.toString().contains(registered.profile.config.privateKey))
+        assertFalse(registered.toString().contains("PrivateKey"))
+    }
+
+    @Test
+    fun `Cyberportal generation keeps validated config when acknowledgement returns an error`() = runTest {
+        val transport = FakeTransport(
+            replyResponses = listOf(
+                Result.success(
+                    DesktopWarpHttpReply(
+                        200,
+                        body = """{"success":true,"deliveryId":"delivery-abc","content":{"importText":"$validConf"}}""",
+                    ),
+                ),
+            ),
+            ackResponses = listOf(Result.success(DesktopWarpHttpReply(503))),
+        )
+
+        val result = DesktopWarpAutoConfig(transport = transport).generateFromCyberportal(
+            DesktopWarpGeneratorPreset.DEFAULT,
+        )
+
+        assertTrue(result.isSuccess)
+    }
+
+    @Test
+    fun `Cyberportal acknowledgement timeout is best effort but external cancellation remains active`() = runTest {
+        val profileBody = """{"success":true,"content":{"importText":"$validConf"}}"""
+        val transport = FakeTransport(
+            replyResponses = listOf(Result.success(DesktopWarpHttpReply(200, body = profileBody))),
+            ackDelayMs = 30_000L,
+        )
+        val timeoutResult = DesktopWarpAutoConfig(transport = transport).generateFromCyberportal(
+            DesktopWarpGeneratorPreset.DEFAULT,
+        )
+        assertTrue(timeoutResult.isSuccess)
+
+        val cancelledTransport = FakeTransport(
+            replyResponses = listOf(Result.success(DesktopWarpHttpReply(200, body = profileBody))),
+            ackDelayMs = 30_000L,
+        )
+        val request = launch(start = CoroutineStart.UNDISPATCHED) {
+            DesktopWarpAutoConfig(transport = cancelledTransport).generateFromCyberportal(
+                DesktopWarpGeneratorPreset.DEFAULT,
+            )
+        }
+        assertEquals(1, cancelledTransport.getCalls.size)
+        request.cancel()
+        request.join()
+        assertTrue(request.isCancelled)
     }
 
     @Test
@@ -326,14 +427,37 @@ class DesktopWarpAutoConfigTest {
     private class FakeTransport(
         private val result: Result<String>? = null,
         private val responses: List<Result<String>> = emptyList(),
+        private val replyResponses: List<Result<DesktopWarpHttpReply>> = emptyList(),
+        private val ackResponses: List<Result<DesktopWarpHttpReply>> = emptyList(),
+        private val ackDelayMs: Long = 0L,
     ) : DesktopWarpRegistrationTransport {
         data class Call(val url: String, val body: String, val userAgent: String)
         val calls = mutableListOf<Call>()
+        val getCalls = mutableListOf<String>()
         private var responseIndex = 0
+        private var replyIndex = 0
+        private var ackIndex = 0
 
         override suspend fun postJson(url: String, body: String, userAgent: String): Result<String> {
             calls += Call(url, body, userAgent)
             return result ?: responses.getOrNull(responseIndex++) ?: Result.failure(IOException("no fake response"))
+        }
+
+        override suspend fun postJsonReply(
+            url: String,
+            body: String,
+            userAgent: String,
+        ): Result<DesktopWarpHttpReply> {
+            calls += Call(url, body, userAgent)
+            return replyResponses.getOrNull(replyIndex++)
+                ?: (result ?: responses.getOrNull(responseIndex++) ?: Result.failure(IOException("no fake response")))
+                    .map { DesktopWarpHttpReply(200, body = it) }
+        }
+
+        override suspend fun getReply(url: String, userAgent: String): Result<DesktopWarpHttpReply> {
+            getCalls += url
+            if (ackDelayMs > 0L) delay(ackDelayMs)
+            return ackResponses.getOrNull(ackIndex++) ?: Result.failure(IOException("no fake acknowledgement"))
         }
     }
 }
