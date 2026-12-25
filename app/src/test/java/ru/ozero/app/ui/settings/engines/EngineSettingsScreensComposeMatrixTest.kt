@@ -131,6 +131,39 @@ class EngineSettingsScreensComposeMatrixTest {
     }
 
     @Test
+    fun `combined WARP screen keeps a MASQUE choice pending until apply`() {
+        val warp = mockk<WarpEngineSettingsViewModel>(relaxed = true)
+        every { warp.uiState } returns MutableStateFlow(WarpSettingsUiState())
+        every { warp.cooldownRemainingMs } returns MutableStateFlow(0L)
+        val masque = mockk<MasqueSettingsViewModel>(relaxed = true)
+        every { masque.state } returns MutableStateFlow(MasqueSettingsUiState(loaded = true))
+        val settings = mockk<SettingsViewModel>(relaxed = true)
+        every { settings.uiState } returns MutableStateFlow(
+            SettingsUiState.Content(SettingsModel(manualEngine = EngineId.MASQUE)),
+        )
+
+        composeRule.setContent {
+            OzeroTheme {
+                WarpMasqueSettingsScreen(
+                    onBack = {},
+                    warpViewModel = warp,
+                    masqueViewModel = masque,
+                    settingsViewModel = settings,
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("warp_transport_masque").assertIsSelected()
+        composeRule.onNodeWithTag("warp_transport_apply").assertDoesNotExist()
+        composeRule.onNodeWithTag("warp_transport_awg").performClick().assertIsSelected()
+        composeRule.onNodeWithTag("warp_transport_apply").assertIsDisplayed().performClick()
+
+        verify(exactly = 1) { settings.onManualEngineSelect(EngineId.WARP) }
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        composeRule.onNodeWithText(app.getString(R.string.warp_no_config)).assertIsDisplayed()
+    }
+
+    @Test
     fun `singbox advanced action matrix gates work and handles restore confirmation`() {
         val viewModel = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
         val state = MutableStateFlow(SingboxSettingsUiState())

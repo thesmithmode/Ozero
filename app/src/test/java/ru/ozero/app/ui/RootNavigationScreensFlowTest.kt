@@ -201,9 +201,9 @@ class RootNavigationScreensFlowTest {
         back()
         open("settings_warp_row")
         rule.onNodeWithTag("warp_settings").assertExists()
-        back()
-        open("settings_masque_row")
-        rule.onNodeWithText(rule.activity.getString(R.string.masque_title)).assertExists()
+        rule.onNodeWithTag("settings_masque_row").assertDoesNotExist()
+        rule.onNodeWithTag("warp_transport_awg").assertIsSelected()
+        rule.onNodeWithTag("warp_transport_masque").performClick().assertIsSelected()
         back()
         open("settings_opera_row")
         rule.onNodeWithText(rule.activity.getString(R.string.settings_opera_summary)).assertExists()
@@ -287,7 +287,6 @@ class RootNavigationScreensFlowTest {
             "settings_byedpi_engine_row" to TopScreen.ByeDpiEngineSettings,
             "settings_urnetwork_row" to TopScreen.UrnetworkEngineSettings,
             "settings_warp_row" to TopScreen.WarpEngineSettings,
-            "settings_masque_row" to TopScreen.MasqueSettings,
             "settings_singbox_row" to TopScreen.SingboxSettings,
             "settings_fptn_row" to TopScreen.FptnSettings,
             "settings_tgwss_row" to TopScreen.TelegramWssSettings,
