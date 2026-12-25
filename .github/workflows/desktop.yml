@@ -71,6 +71,7 @@ jobs:
         with:
           python-version: '3.12.16'
       - name: Install helper coverage tool
+        id: helper-coverage
         run: python -m pip install coverage==7.6.12
       - name: Prepare real-kernel helper E2E prerequisites
         shell: bash
@@ -83,9 +84,11 @@ jobs:
       - name: Run real-kernel helper E2E tests in isolated network namespaces
         run: sudo "$(command -v python)" -m unittest discover -s desktop/tests -p 'test_*.py' -k NetnsE2E -v
       - name: Check assembled root helper sources
+        if: ${{ !cancelled() && steps.helper-coverage.outcome == 'success' }}
         run: python3 desktop/scripts/assemble-linux-net-helper.py --check
       - name: Run desktop network helper tests with coverage
         id: desktop-helper-tests
+        if: ${{ !cancelled() && steps.helper-coverage.outcome == 'success' }}
         shell: bash
         run: |
           set -o pipefail
@@ -93,6 +96,7 @@ jobs:
             desktop/scripts/run_desktop_helper_tests.py 2>&1 \
             | tee "$RUNNER_TEMP/desktop-network-helper-tests.log"
       - name: Enforce root helper coverage
+        if: ${{ !cancelled() && steps.desktop-helper-tests.outcome != 'skipped' }}
         run: |
           python -m coverage report --include='desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py,desktop/linux/helper-src/warp_validation.py' --fail-under=95
           python -m coverage report --include='desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py,desktop/linux/helper-src/warp_validation.py,desktop/src/main/resources/linux_policy_probe.py' --fail-under=95
