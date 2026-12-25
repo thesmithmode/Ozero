@@ -1,5 +1,7 @@
 package ru.ozero.desktop.settings
 
+import ru.ozero.app.ui.components.moveVisibleTransportPriorityIds
+import ru.ozero.app.ui.components.visibleTransportEngineId
 import ru.ozero.enginescore.EngineId
 
 typealias DesktopEngineOption = EngineId
@@ -35,20 +37,15 @@ internal fun desktopCanSelectEngine(id: String, gfVpnSupported: Boolean): Boolea
 
 /** The menu groups transports. Profiles, live sessions and backups keep their original engine ids. */
 internal fun desktopVisibleEngineId(engineId: String?): String? =
-    if (engineId == DesktopEngineOption.MASQUE.name) DesktopEngineOption.WARP.name else engineId
+    visibleTransportEngineId(engineId)
 
 internal fun desktopEngineForSelection(choice: String?, current: String?): String? =
     if (choice == DesktopEngineOption.WARP.name && current == DesktopEngineOption.MASQUE.name) current else choice
 
 /** Keep saved transport order until the user explicitly moves that row. */
 internal fun desktopMoveAutoChoice(priority: List<String>, id: String, delta: Int): List<String> {
-    val choices = priority.distinctBy(::desktopVisibleEngineId)
-    val index = choices.indexOf(id)
-    if (index < 0 || (delta != -1 && delta != 1)) return priority
-    val neighbor = choices.getOrNull(index + delta) ?: return priority
-    val (moved, rest) = priority.partition { desktopVisibleEngineId(it) == desktopVisibleEngineId(id) }
-    val target = rest.indexOf(neighbor) + if (delta > 0) 1 else 0
-    return rest.toMutableList().apply { addAll(target, moved) }
+    if (priority.distinctBy(::desktopVisibleEngineId).none { it == id }) return priority
+    return moveVisibleTransportPriorityIds(priority, id, delta)
 }
 
 internal val desktopVisibleEngines = DesktopEngineOption.entries.filterNot { it == DesktopEngineOption.MASQUE }

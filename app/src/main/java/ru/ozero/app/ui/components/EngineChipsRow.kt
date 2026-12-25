@@ -21,6 +21,7 @@ fun EngineChipsRow(
     modifier: Modifier = Modifier,
 ) {
     val autoLabel = stringResource(R.string.engine_chip_auto)
+    val visibleSelection = visibleTransportEngine(selectedEngine)
     LazyRow(
         modifier = modifier.testTag(MainScreenTestTags.ENGINE_CHIPS_ROW),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -35,10 +36,11 @@ fun EngineChipsRow(
                 onSelect,
             )
         }
-        items(engineOrder, key = { it.name }) { engine ->
+        items(visibleTransportOrder(engineOrder), key = { it.name }) { engine ->
             EngineChip(
-                engine, selectedEngine == engine, autoLabel,
-                "${MainScreenTestTags.ENGINE_CHIP_PREFIX}${engine.name}", onSelect,
+                engine, visibleSelection == engine, autoLabel,
+                "${MainScreenTestTags.ENGINE_CHIP_PREFIX}${engine.name}",
+                { choice -> onSelect(selectedTransportEngine(choice, selectedEngine)) },
             )
         }
     }

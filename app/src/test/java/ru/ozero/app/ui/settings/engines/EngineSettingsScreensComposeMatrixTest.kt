@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -25,6 +26,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.R
+import ru.ozero.app.ui.settings.SettingsUiState
+import ru.ozero.app.ui.settings.SettingsViewModel
 import ru.ozero.app.ui.settings.engines.singbox.SingboxAdvancedSettingsScreen
 import ru.ozero.app.ui.settings.engines.singbox.SingboxEngineSettingsViewModel
 import ru.ozero.app.ui.settings.engines.singbox.SingboxSettingsUiState
@@ -32,6 +35,8 @@ import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.enginewarp.WarpConfig
 import ru.ozero.enginewarp.WarpConfigSlot
 import ru.ozero.enginewarp.WarpSettingsUiState
+import ru.ozero.enginescore.EngineId
+import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 
 @RunWith(RobolectricTestRunner::class)
@@ -88,6 +93,39 @@ class EngineSettingsScreensComposeMatrixTest {
         composeRule.onNodeWithText("Primary").assertIsDisplayed()
         composeRule.onNodeWithTag("warp_generate_button").assertIsDisplayed()
         composeRule.onAllNodesWithTag("warp_cancel_button").assertCountEquals(0)
+    }
+
+    @Test
+    fun `combined WARP settings switches transport without merging profiles`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val warp = mockk<WarpEngineSettingsViewModel>(relaxed = true)
+        every { warp.uiState } returns MutableStateFlow(WarpSettingsUiState())
+        every { warp.cooldownRemainingMs } returns MutableStateFlow(0L)
+        val masque = mockk<MasqueSettingsViewModel>(relaxed = true)
+        every { masque.state } returns MutableStateFlow(MasqueSettingsUiState(loaded = true))
+        val settings = mockk<SettingsViewModel>(relaxed = true)
+        every { settings.uiState } returns MutableStateFlow(SettingsUiState.Content(SettingsModel()))
+
+        composeRule.setContent {
+            OzeroTheme {
+                WarpMasqueSettingsScreen(
+                    onBack = {},
+                    warpViewModel = warp,
+                    masqueViewModel = masque,
+                    settingsViewModel = settings,
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("warp_transport_awg").assertIsSelected()
+        composeRule.onNodeWithText(app.getString(R.string.warp_no_config)).assertIsDisplayed()
+        composeRule.onNodeWithTag("warp_transport_masque").performClick().assertIsSelected()
+        composeRule.onNodeWithTag("warp_transport_apply").performClick()
+        verify { settings.onManualEngineSelect(EngineId.MASQUE) }
+        composeRule.onNodeWithText(app.getString(R.string.masque_register)).assertIsDisplayed()
+        composeRule.onNodeWithTag("warp_transport_awg").performClick().assertIsSelected()
+        composeRule.onNodeWithText(app.getString(R.string.warp_no_config)).assertIsDisplayed()
+        verify(exactly = 0) { masque.register() }
     }
 
     @Test

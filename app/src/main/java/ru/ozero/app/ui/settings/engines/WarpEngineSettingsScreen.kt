@@ -87,6 +87,7 @@ import ru.ozero.enginewarp.WarpSettingsUiState
 fun WarpEngineSettingsScreen(
     onBack: () -> Unit,
     viewModel: WarpEngineSettingsViewModel = hiltViewModel(),
+    contentHeader: @Composable () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val cooldownRemainingMs by viewModel.cooldownRemainingMs.collectAsStateWithLifecycle()
@@ -159,32 +160,35 @@ fun WarpEngineSettingsScreen(
             )
         },
     ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-            WarpScreenContent(
-                state = state,
-                cooldownRemainingMs = cooldownRemainingMs,
-                modifier = Modifier.fillMaxSize(),
-                onGenerate = viewModel::onGenerate,
-                onCancelGenerate = viewModel::onCancelGenerate,
-                onImportFile = { filePickerLauncher.launch("*/*") },
-                onSetActive = viewModel::onSetActive,
-                onStartEdit = viewModel::onStartEdit,
-                onDeleteSlot = viewModel::onDeleteSlot,
-            )
-            if (overlayAlpha > 0f) {
-                ImportSuccessOverlay(
-                    modifier = Modifier.align(Alignment.Center).alpha(overlayAlpha),
-                )
-            }
-            if (state.isProvingEndpoints) {
-                Box(
+        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            contentHeader()
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                WarpScreenContent(
+                    state = state,
+                    cooldownRemainingMs = cooldownRemainingMs,
                     modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator()
-                        Spacer(Modifier.height(16.dp))
-                        Text(state.provingProgress, style = MaterialTheme.typography.bodyMedium)
+                    onGenerate = viewModel::onGenerate,
+                    onCancelGenerate = viewModel::onCancelGenerate,
+                    onImportFile = { filePickerLauncher.launch("*/*") },
+                    onSetActive = viewModel::onSetActive,
+                    onStartEdit = viewModel::onStartEdit,
+                    onDeleteSlot = viewModel::onDeleteSlot,
+                )
+                if (overlayAlpha > 0f) {
+                    ImportSuccessOverlay(
+                        modifier = Modifier.align(Alignment.Center).alpha(overlayAlpha),
+                    )
+                }
+                if (state.isProvingEndpoints) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator()
+                            Spacer(Modifier.height(16.dp))
+                            Text(state.provingProgress, style = MaterialTheme.typography.bodyMedium)
+                        }
                     }
                 }
             }

@@ -204,8 +204,9 @@ class SettingsPersistenceComposeTest {
         assertEquals("retired", store.data.value[SettingsKeys.MANUAL_ENGINE])
         assertEquals("legacy", store.data.value[SettingsKeys.APP_MODE])
         row(SettingsTestTags.AUTO_MODE_OPEN_ROW).assertIsDisplayed()
+        tag(SettingsTestTags.MANUAL_ENGINE_PREFIX + EngineId.MASQUE.name).assertDoesNotExist()
         for (engine in listOf(
-            EngineId.TGWSS, EngineId.MASQUE, EngineId.GFVPN, EngineId.SINGBOX,
+            EngineId.TGWSS, EngineId.GFVPN, EngineId.SINGBOX,
             EngineId.OPERA, EngineId.WARP,
         )) {
             val id = SettingsTestTags.MANUAL_ENGINE_PREFIX + engine.name
@@ -215,6 +216,10 @@ class SettingsPersistenceComposeTest {
             assertEquals(engine.name, store.data.value[SettingsKeys.MANUAL_ENGINE])
             assertEquals(TrafficMode.PROXY.name, store.data.value[SettingsKeys.TRAFFIC_MODE])
         }
+        rule.runOnIdle { runBlocking { repository.setManualEngine(EngineId.MASQUE) } }
+        val warpRow = row(SettingsTestTags.MANUAL_ENGINE_PREFIX + EngineId.WARP.name)
+        warpRow.assertIsSelected().performClick()
+        assertEquals(EngineId.MASQUE.name, store.data.value[SettingsKeys.MANUAL_ENGINE])
         restoration.emulateSavedInstanceStateRestore()
         row(SettingsTestTags.MANUAL_ENGINE_PREFIX + EngineId.WARP.name).assertIsSelected()
         row(SettingsTestTags.MANUAL_ENGINE_AUTO).performClick()
@@ -293,11 +298,11 @@ class SettingsPersistenceComposeTest {
         position(2, EngineId.WARP)
         up(EngineId.GFVPN).assertIsNotEnabled()
         up(EngineId.WARP).assertIsEnabled()
-        val expected = listOf(
-            EngineId.GFVPN, EngineId.WARP, EngineId.BYEDPI, EngineId.URNETWORK,
-            EngineId.SINGBOX, EngineId.FPTN, EngineId.MASQUE
+        val afterGfVpnMove = listOf(
+            EngineId.GFVPN, EngineId.WARP, EngineId.MASQUE, EngineId.BYEDPI,
+            EngineId.URNETWORK, EngineId.SINGBOX, EngineId.FPTN,
         )
-        assertEquals(expected.joinToString(",") { it.name }, store.data.value[SettingsKeys.ENGINE_AUTO_PRIORITY])
+        assertEquals(afterGfVpnMove.joinToString(",") { it.name }, store.data.value[SettingsKeys.ENGINE_AUTO_PRIORITY])
         assertEquals(EngineId.TGWSS.name, store.data.value[SettingsKeys.MANUAL_ENGINE])
         rule.runOnIdle {
             runBlocking {
@@ -308,15 +313,17 @@ class SettingsPersistenceComposeTest {
         warning.assertDoesNotExist()
         down(EngineId.OPERA).assertIsNotEnabled()
         up(EngineId.OPERA).performScrollTo().performClick()
-        position(7, EngineId.OPERA)
-        position(8, EngineId.MASQUE)
-        down(EngineId.MASQUE).assertIsNotEnabled()
+        position(6, EngineId.OPERA)
+        tag(SettingsTestTags.AUTO_PRIORITY_ITEM_PREFIX + EngineId.MASQUE.name).assertDoesNotExist()
         restoration.emulateSavedInstanceStateRestore()
-        position(7, EngineId.OPERA)
+        position(6, EngineId.OPERA)
         rule.runOnIdle { runBlocking { repository.setOperaAutoEnabled(false) } }
         up(EngineId.OPERA).assertDoesNotExist()
-        position(7, EngineId.MASQUE)
-        assertEquals(expected.joinToString(",") { it.name }, store.data.value[SettingsKeys.ENGINE_AUTO_PRIORITY])
+        tag(SettingsTestTags.AUTO_PRIORITY_ITEM_PREFIX + EngineId.MASQUE.name).assertDoesNotExist()
+        assertEquals(
+            afterGfVpnMove.joinToString(",") { it.name },
+            store.data.value[SettingsKeys.ENGINE_AUTO_PRIORITY],
+        )
         rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
         assertEquals(1, exits)
     }

@@ -2,6 +2,7 @@
 
 package ru.ozero.app.ui.settings
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import android.content.Intent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
@@ -37,6 +37,9 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.ozero.app.R
+import ru.ozero.app.ui.components.selectedTransportEngine
+import ru.ozero.app.ui.components.visibleTransportEngine
+import ru.ozero.app.ui.components.visibleTransportOrder
 import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.TrafficMode
@@ -205,11 +208,7 @@ private fun ContentBody(
                     stringResource(R.string.settings_warp_summary),
                     onOpen = nav.onOpenWarpSettings,
                 ),
-                masque = EngineSettingsLink(
-                    stringResource(R.string.masque_title),
-                    stringResource(R.string.masque_summary),
-                    onOpen = nav.onOpenMasqueSettings,
-                ),
+                masque = null,
                 fptn = EngineSettingsLink(
                     stringResource(R.string.settings_fptn_title),
                     stringResource(R.string.settings_fptn_summary),
@@ -383,12 +382,12 @@ private fun ConnectionSection(
         tag = SettingsTestTags.MANUAL_ENGINE_AUTO,
         onClick = { onManualEngineSelect(null) },
     )
-    EngineId.entries.forEach { engine ->
+    visibleTransportOrder(EngineId.entries).forEach { engine ->
         RadioRow(
-            selected = manualEngine == engine,
+            selected = visibleTransportEngine(manualEngine) == engine,
             label = engine.displayName,
             tag = SettingsTestTags.MANUAL_ENGINE_PREFIX + engine.name,
-            onClick = { onManualEngineSelect(engine) },
+            onClick = { onManualEngineSelect(selectedTransportEngine(engine, manualEngine)) },
         )
     }
     NavRow(

@@ -13,12 +13,11 @@ import ru.ozero.app.ui.settings.LanguageScreen
 import ru.ozero.app.ui.settings.SettingsScreen
 import ru.ozero.app.ui.settings.engines.ByeDpiEngineSettingsScreen
 import ru.ozero.app.ui.settings.engines.FptnEngineSettingsScreen
-import ru.ozero.app.ui.settings.engines.MasqueSettingsScreen
 import ru.ozero.app.ui.settings.engines.OperaEngineSettingsScreen
 import ru.ozero.app.ui.settings.engines.TelegramWssSettingsScreen
 import ru.ozero.app.ui.settings.engines.UrnetworkEngineSettingsScreen
 import ru.ozero.app.ui.settings.engines.UrnetworkSharedTrafficScreen
-import ru.ozero.app.ui.settings.engines.WarpEngineSettingsScreen
+import ru.ozero.app.ui.settings.engines.WarpMasqueSettingsScreen
 import ru.ozero.app.ui.settings.engines.singbox.SingboxAdvancedSettingsScreen
 import ru.ozero.app.ui.settings.engines.singbox.SingboxEngineSettingsScreen
 import ru.ozero.app.ui.splittunnel.SplitTunnelScreen
@@ -76,8 +75,8 @@ internal fun RootNavigationScreens(
             onOpenSharedTraffic = { destination.open(TopScreen.UrnetworkSharedTraffic) },
         )
         TopScreen.UrnetworkSharedTraffic -> UrnetworkSharedTrafficScreen(onBack = destination.onBack)
-        TopScreen.WarpEngineSettings -> WarpEngineSettingsScreen(onBack = destination.onBack)
-        TopScreen.MasqueSettings -> MasqueSettingsScreen(onBack = destination.onBack)
+        TopScreen.WarpEngineSettings -> WarpMasqueSettingsScreen(onBack = destination.onBack)
+        TopScreen.MasqueSettings -> WarpMasqueSettingsScreen(onBack = destination.onBack, initialMasque = true)
         TopScreen.FptnSettings -> FptnEngineSettingsScreen(onBack = destination.onBack)
         TopScreen.OperaSettings -> OperaEngineSettingsScreen(onBack = destination.onBack)
         TopScreen.GfVpnSettings -> ru.ozero.app.ui.settings.engines.GfVpnSettingsScreen(

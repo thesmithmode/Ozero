@@ -11,10 +11,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 
-internal enum class WarpMasqueChoice { WARP, MASQUE }
+enum class WarpMasqueChoice { WARP, MASQUE }
 
 @Composable
-internal fun WarpMasqueTransportSelector(
+fun WarpMasqueTransportSelector(
     selected: WarpMasqueChoice,
     warpLabel: String,
     masqueLabel: String,
