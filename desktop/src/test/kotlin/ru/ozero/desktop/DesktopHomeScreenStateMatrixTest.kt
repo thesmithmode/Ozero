@@ -25,9 +25,6 @@ import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import java.awt.image.BufferedImage
-import java.io.File
-import javax.imageio.ImageIO
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopLiveTraffic
@@ -66,14 +63,7 @@ class DesktopHomeScreenStateMatrixTest {
         assertEquals(height.dp, bounds.bottom - bounds.top)
         onNodeWithText("Отключено").assertIsDisplayed()
         onNodeWithTag("bottom_dock").assertIsDisplayed()
-        val image = viewport.captureToImage()
-        val pixels = IntArray(image.width * image.height)
-        image.readPixels(pixels)
-        assertTrue(pixels.any { it != pixels.first() })
-        val output = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
-        output.setRGB(0, 0, image.width, image.height, pixels, 0, image.width)
-        val directory = File("build/reports/ui-screens").apply { mkdirs() }
-        assertTrue(ImageIO.write(output, "png", directory.resolve("home-idle-360x${height}.png")))
+        saveComparisonScreenshot(viewport, "home-idle-360x${height}.png")
     }
 
     @Test
