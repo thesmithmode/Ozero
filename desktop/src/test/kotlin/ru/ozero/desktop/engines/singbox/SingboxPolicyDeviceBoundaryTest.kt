@@ -2,7 +2,6 @@ package ru.ozero.desktop.engines.singbox
 
 import java.net.InetAddress
 import java.net.NetworkInterface
-import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
