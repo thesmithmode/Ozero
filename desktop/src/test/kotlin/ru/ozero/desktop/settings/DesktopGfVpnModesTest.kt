@@ -7,9 +7,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -145,6 +147,35 @@ class DesktopGfVpnModesTest {
         onNodeWithTag("gfvpn-cyberportal-consent-confirm").performClick()
         assertEquals(1, catalogueRequests)
         assertEquals(0, starts)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun quickStartWarningAndFourModesFitBeforeScrollingAt360By640() = runComposeUiTest {
+        setContent {
+            OzeroDesktopTheme {
+                // The app bar takes the top 64 dp and supplies the screen title.
+                Box(Modifier.size(360.dp, 576.dp)) {
+                    DesktopGfVpnSettingsScreen(
+                        settings = GfVpnV2Settings(),
+                        nodes = emptyList(),
+                        latencies = emptyMap(),
+                        autoEnabled = false,
+                        state = ru.ozero.desktop.vpn.core.DesktopVpnController.State.STOPPED,
+                        actions = DesktopGfVpnActions(onLoadCyberportalPacks = {}, onQuickStart = {}),
+                        showTitle = false,
+                    )
+                }
+            }
+        }
+        onNodeWithText("Выбрать сервер Cyberportal").assertIsDisplayed()
+        onNodeWithText(DesktopStrings.get("gfvpn_trust_warning", "ru")).assertIsDisplayed()
+        onNodeWithText("Режим выбора сервера").assertIsDisplayed()
+        val viewport = onNodeWithTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG).getUnclippedBoundsInRoot()
+        GfVpnDesktopOptions.SERVER_MODES.forEach { mode ->
+            val card = onNodeWithTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + mode).assertIsDisplayed()
+            assertTrue(card.getUnclippedBoundsInRoot().bottom <= viewport.bottom, mode)
+        }
     }
 
     @OptIn(ExperimentalTestApi::class)

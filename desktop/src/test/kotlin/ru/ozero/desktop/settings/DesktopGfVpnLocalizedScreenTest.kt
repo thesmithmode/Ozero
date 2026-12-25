@@ -42,6 +42,8 @@ internal class DesktopGfVpnLocalizedScreenTest {
             }
         }
         gfVpnText("Connect gfVPN").assertIsNotEnabled()
+        gfVpnText("Server selection mode").assertExists()
+        gfVpnText("Country or group").assertExists()
         gfVpnText("Add a server or subscription link.").assertExists()
         gfVpnText("Server links (one per line)").assertExists()
         gfVpnText("Subscription URLs (one per line)").assertExists()

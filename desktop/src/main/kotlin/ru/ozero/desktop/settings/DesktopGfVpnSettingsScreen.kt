@@ -2,6 +2,8 @@ package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,9 +14,13 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -26,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -34,6 +41,7 @@ import ru.ozero.app.ui.settings.SettingsOptionCard
 import ru.ozero.app.ui.settings.SettingsToggle
 import ru.ozero.app.ui.settings.engines.GfVpnCountryCard
 import ru.ozero.app.ui.settings.engines.GfVpnCountryDropdown
+import ru.ozero.app.ui.settings.engines.GfVpnSectionTitle
 import ru.ozero.app.ui.settings.engines.gfVpnCountryItems
 import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
 import ru.ozero.desktop.engines.gfvpn.GfVpnCountries
@@ -185,10 +193,9 @@ fun DesktopGfVpnSettingsScreen(
     val languageTag = LocalDesktopLanguageTag.current
     val presentation = desktopGfVpnPresentation(state, languageTag)
     val configured = hasGfVpnStartInput(settings, nodes)
-    val russian = LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)
+    val russian = languageTag.startsWith("ru", ignoreCase = true)
     val canConnect = runtimeSupported && !unsaved && editingEnabled
-    val canEditSources = editingEnabled && !unsaved && pendingPublicSource == null
-    val enabled = canEditSources && callbacks.onRefresh != null
+    val enabled = editingEnabled && !unsaved && pendingPublicSource == null && callbacks.onRefresh != null
     val openCyberportal = rememberGfVpnBrowser(
         cyberportalCatalog, settings, enabled && !cyberportalCatalog.loading, russian, actions, runtimeSupported,
         requestConsent = { consentCyberportalVisible = true },
@@ -224,16 +231,6 @@ fun DesktopGfVpnSettingsScreen(
             )
         }
         if (!feedbackNearSources) gfVpnStatusItems(feedback.message, feedback.error)
-        gfVpnPublicItems(
-            settings = settings,
-            callbacks = callbacks,
-            russian = russian,
-            enabled = enabled,
-            packs = cyberportalCatalog.packs,
-            loading = cyberportalCatalog.loading,
-            onLoadPacks = openCyberportal,
-            onPending = { pendingPublicSource = it },
-        )
         gfVpnServerItems(
             selection = GfVpnNodeSelector.canonicalSelection(nodes, settings.selection),
             nodes = nodes,
@@ -243,6 +240,18 @@ fun DesktopGfVpnSettingsScreen(
             enabled = editingEnabled,
             onSelect = callbacks.onSelect,
             onMeasure = callbacks.onMeasure,
+            scrollState = scrollState,
+        )
+        gfVpnPublicItems(
+            settings = settings,
+            callbacks = callbacks,
+            russian = russian,
+            enabled = enabled,
+            packs = cyberportalCatalog.packs,
+            loading = cyberportalCatalog.loading,
+            onLoadPacks = openCyberportal,
+            onPending = { pendingPublicSource = it },
+            shortcuts = scrollState.takeIf { nodes.isNotEmpty() },
         )
         gfVpnSourceEditorItems(
             GfVpnSourceEditorState(
@@ -401,6 +410,10 @@ private fun GfVpnCyberportalConsentOverlay(
     }
 }
 
+// The fixed tail has a heading, two public cards, four editor fields and one actions row.
+// Counting from the end keeps the jump independent of expanded countries and feedback.
+private const val GFVPN_SOURCE_ROW_COUNT = 8
+
 private fun LazyListScope.gfVpnPublicItems(
     settings: GfVpnV2Settings,
     callbacks: DesktopGfVpnActions,
@@ -410,8 +423,21 @@ private fun LazyListScope.gfVpnPublicItems(
     loading: Boolean,
     onLoadPacks: (() -> Unit)?,
     onPending: (GfVpnV2Settings) -> Unit,
+    shortcuts: LazyListState?,
 ) {
-    item("sources") { Text(desktopString("desktop_gfvpn_sources"), style = MaterialTheme.typography.titleMedium) }
+    item("sources") {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            GfVpnSectionTitle(desktopString("desktop_gfvpn_sources"), Modifier.weight(1f))
+            if (shortcuts != null) {
+                IconButton(
+                    onClick = { shortcuts.requestScrollToItem(0) },
+                    modifier = Modifier.testTag("gfvpn-back-to-modes"),
+                ) {
+                    Icon(Icons.Filled.KeyboardArrowUp, contentDescription = desktopString("gfvpn_server_selection"))
+                }
+            }
+        }
+    }
     item("public-source") {
         GfVpnCyberportalCard(
             russian = russian,
@@ -825,6 +851,7 @@ private fun desktopGfVpnNodeLabel(node: GfVpnNode, latencies: Map<String, Long?>
     return node.label + " · " + node.protocol.scheme + address + latency
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 private fun LazyListScope.gfVpnServerItems(
     selection: String,
     nodes: List<GfVpnNode>,
@@ -834,18 +861,26 @@ private fun LazyListScope.gfVpnServerItems(
     enabled: Boolean,
     onSelect: (String) -> Unit,
     onMeasure: () -> Unit,
+    scrollState: LazyListState,
 ) {
-    item("server-heading") {
-        Text(desktopString("desktop_servers_heading"), style = MaterialTheme.typography.titleMedium)
-    }
     item("fastest") { GfVpnModeCards(selection, enabled, onSelect) }
+    item("server-heading") { GfVpnSectionTitle(desktopString("gfvpn_country")) }
     if (nodes.isEmpty()) {
         item("empty") { Text(desktopString(emptyTextKey), style = MaterialTheme.typography.bodyMedium) }
         return
     }
     item("measure") {
-        OutlinedButton(onClick = onMeasure, enabled = enabled, colors = desktopSurfaceOutlinedButtonColors()) {
-            Text(desktopString("desktop_gfvpn_measure"))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onMeasure, enabled = enabled, colors = desktopSurfaceOutlinedButtonColors()) {
+                Text(desktopString("desktop_gfvpn_measure"))
+            }
+            TextButton(
+                onClick = {
+                    val index = scrollState.layoutInfo.totalItemsCount - GFVPN_SOURCE_ROW_COUNT
+                    scrollState.requestScrollToItem(index.coerceAtLeast(0))
+                },
+                modifier = Modifier.testTag("gfvpn-go-to-sources"),
+            ) { Text(desktopString("desktop_gfvpn_sources")) }
         }
     }
     // A malformed or missing country cannot become a country selection; its node stays directly selectable.

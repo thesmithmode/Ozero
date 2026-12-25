@@ -250,7 +250,10 @@ class DesktopGfVpnSettingsScreenTest {
         assertEquals(listOf(pack.url), settings.subscriptionUrls)
         assertEquals(listOf(settings), saved)
         assertEquals(listOf(settings), refreshed)
-        onAllNodesWithText(pack.url).assertCountEquals(0)
+        // The subscriptions editor now directly follows the two source cards.
+        onAllNodes(hasText(pack.url) and !hasSetTextAction()).assertCountEquals(0)
+        gfVpnNode(hasSetTextAction() and hasText(pack.url)).assertIsDisplayed()
+        onAllNodesWithText(pack.url).assertCountEquals(1)
     }
 
     @Test
@@ -536,6 +539,11 @@ class DesktopGfVpnSettingsScreenTest {
         assertTrue(onAllNodes(rows).fetchSemanticsNodes().size < 50)
         val lastTag = DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + full.last().key
         onNodeWithTag(lastTag).assertDoesNotExist()
+        gfVpnNodeTag("gfvpn-go-to-sources").performClick()
+        onNodeWithTag("gfvpn-load-cyberportal-catalog").assertIsDisplayed()
+        onNodeWithTag("gfvpn-load-public-source").assertIsDisplayed()
+        onNodeWithTag("gfvpn-back-to-modes").assertIsDisplayed().performClick()
+        onNodeWithTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + "auto").assertIsDisplayed().assertIsSelected()
         onNodeWithTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("node:" + full.last().key)
         onNodeWithTag(lastTag).assertIsDisplayed().performClick()
         waitForIdle()

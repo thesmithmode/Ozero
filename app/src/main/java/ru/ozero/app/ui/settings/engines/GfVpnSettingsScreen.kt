@@ -27,7 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -108,27 +107,13 @@ fun GfVpnSettingsScreen(
                 }
 
                 HorizontalDivider()
-                Text(
-                    stringResource(R.string.gfvpn_server_selection),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
                 GfVpnServerModes(
                     options = model.gfVpnOptions,
                     enabled = editable,
                     update = viewModel::updateOptions,
                 )
-                Text(
-                    stringResource(R.string.gfvpn_mode_country_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 HorizontalDivider()
-                Text(
-                    stringResource(R.string.gfvpn_country),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                GfVpnSectionTitle(stringResource(R.string.gfvpn_country))
                 GfVpnServerSelectionList(
                     options = model.gfVpnOptions,
                     enabled = editable,
@@ -195,7 +180,7 @@ private fun GfVpnAdvancedOptions(
 }
 
 @Composable
-private fun GfVpnServerModes(
+internal fun GfVpnServerModes(
     options: GfVpnOptions,
     enabled: Boolean,
     update: ((GfVpnOptions) -> GfVpnOptions) -> Unit,
@@ -206,7 +191,9 @@ private fun GfVpnServerModes(
         "reliability" to stringResource(R.string.gfvpn_reliability),
         "whitelist-ru" to stringResource(R.string.gfvpn_whitelist),
     )
-    GfVpnModeSelector(
+    GfVpnModeSection(
+        title = stringResource(R.string.gfvpn_server_selection),
+        hint = stringResource(R.string.gfvpn_mode_country_hint),
         selection = options.serverSelection,
         modes = serverModes,
         enabled = enabled,
