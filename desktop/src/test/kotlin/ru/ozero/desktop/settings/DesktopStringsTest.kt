@@ -83,6 +83,12 @@ class DesktopStringsTest {
         assertEquals("Uptime: 00:00", DesktopStrings.get("stats_uptime", "en", "00:00"))
         assertEquals("1m", DesktopStrings.get(TrafficTimeframe.M1.labelKey, "en"))
         assertEquals("Auto", DesktopStrings.get("engine_chip_auto", "en"))
+        assertTrue(DesktopStrings.get("routing_region_default_effect", "ru").contains("через VPN"))
+        assertTrue(
+            DesktopStrings.get("routing_region_default_effect", "en").contains("Other traffic uses the VPN"),
+        )
+        assertTrue(DesktopStrings.get("routing_region_windows_effect", "ru").contains("Direct недоступен"))
+        assertTrue(DesktopStrings.get("routing_region_windows_effect", "en").contains("Direct is unavailable"))
     }
 
     @Test

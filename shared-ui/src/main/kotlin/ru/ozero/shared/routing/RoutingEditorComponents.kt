@@ -39,6 +39,7 @@ import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupActionKind
 import ru.ozero.shared.routingui.RoutingModelRules
 import ru.ozero.shared.routingui.RoutingNetwork
+import ru.ozero.shared.routingui.RoutingPresets
 import ru.ozero.shared.routingui.RoutingRegionSelection
 import ru.ozero.shared.routingui.RuleSetCatalog
 import ru.ozero.shared.routingui.RuleSetEntry
@@ -72,6 +73,13 @@ fun RoutingRegionSelector(
     var dialogOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var selectionError by remember { mutableStateOf<String?>(null) }
+    val regionAction = if (directAllowed) RoutingGroupAction.Direct else RoutingGroupAction.Auto
+    val regionNotice = when {
+        directAllowed && config == RoutingPresets.russia() -> "routing_region_default_effect"
+        !directAllowed -> "routing_region_windows_effect"
+        config.finalAction == regionAction -> "routing_region_same_fallback"
+        else -> null
+    }
     Card(modifier = modifier.fillMaxWidth().testTag(tag)) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -125,6 +133,9 @@ fun RoutingRegionSelector(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(localizedText("routing_region_dialog_title"), style = MaterialTheme.typography.titleMedium)
+                    regionNotice?.let {
+                        Text(localizedText(it), style = MaterialTheme.typography.bodySmall)
+                    }
                     OutlinedTextField(
                         value = query,
                         onValueChange = {

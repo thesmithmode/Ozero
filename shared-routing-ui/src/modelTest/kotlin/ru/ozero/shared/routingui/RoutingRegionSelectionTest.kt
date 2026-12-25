@@ -7,6 +7,17 @@ import kotlin.test.assertTrue
 
 class RoutingRegionSelectionTest {
     @Test
+    fun `untouched Russia preset gets Auto fallback when selecting a Linux region`() {
+        val preset = RoutingPresets.russia()
+
+        val selected = RoutingRegionSelection.select(preset, "CA", directAllowed = true)
+
+        assertEquals(RoutingGroupAction.Auto, selected.finalAction)
+        assertEquals(preset.groups, selected.groups.dropLast(1))
+        assertEquals(RoutingGroupAction.Direct, selected.groups.last().action)
+    }
+
+    @Test
     fun `Russia uses bundled GeoIP and domain lists with direct routing`() {
         val config = RoutingRegionSelection.select(RoutingConfig(), "RU", directAllowed = true)
 

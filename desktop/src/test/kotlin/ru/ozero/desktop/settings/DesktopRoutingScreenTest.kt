@@ -143,6 +143,9 @@ class DesktopRoutingScreenTest {
         onNodeWithText(
             "В Windows пресет недоступен: прямой трафик нельзя безопасно привязать к физическому адаптеру.",
         ).assertExists()
+        onNodeWithTag("routing_region_selector.open").performScrollTo().performClick()
+        onNodeWithText(DesktopStrings.get("routing_region_windows_effect", "ru")).assertExists()
+        onNodeWithTag("routing_region_selector.cancel").performClick()
         assertFalse(state.applyRussiaPreset())
         assertEquals(DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE, state.error)
     }

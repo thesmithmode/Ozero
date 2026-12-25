@@ -34,7 +34,13 @@ object RoutingRegionSelection {
         if (retained.size >= RoutingModelRules.MAX_GROUPS) {
             return SelectionResult(config, "There is no room for another routing group.")
         }
-        return SelectionResult(config.copy(groups = retained + next))
+        val usesDefaultRussiaPreset = directAllowed && config == RoutingPresets.russia()
+        return SelectionResult(
+            config.copy(
+                groups = retained + next,
+                finalAction = if (usesDefaultRussiaPreset) RoutingGroupAction.Auto else config.finalAction,
+            ),
+        )
     }
 
     /** Adds the selected country's rule group while retaining every edited regional and user group. */
