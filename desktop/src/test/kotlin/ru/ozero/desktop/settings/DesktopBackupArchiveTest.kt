@@ -833,6 +833,16 @@ class DesktopBackupArchiveTest {
     }
 
     @Test
+    fun `default exports omit the probe timeout unknown to legacy desktop readers`() {
+        val defaults = DesktopUserPreferences(languageTag = "ru")
+        val legacy = DesktopBackupArchive.encodePreferences(defaults)
+        assertFalse(legacy.has("singboxProbeTimeoutSeconds"))
+        assertEquals("ru", legacy.getString("languageTag"))
+        val custom = DesktopBackupArchive.encodePreferences(defaults.copy(singboxProbeTimeoutSeconds = 8))
+        assertEquals("8", custom.getString("singboxProbeTimeoutSeconds"))
+    }
+
+    @Test
     fun `write and read use a private encrypted archive`() {
         val target = directory.resolve("backup.ozbk")
         val password = "correct horse battery staple".toCharArray()

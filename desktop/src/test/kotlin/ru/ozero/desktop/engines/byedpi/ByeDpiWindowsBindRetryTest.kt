@@ -3,9 +3,11 @@ package ru.ozero.desktop.engines.byedpi
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -21,6 +23,22 @@ import ru.ozero.desktop.vpn.core.DesktopLoopbackPorts
 class ByeDpiWindowsBindRetryTest {
     @TempDir
     lateinit var temp: Path
+
+    @AfterEach
+    fun removeExecutable() {
+        // Windows may still hold an image mapping briefly after waitFor reports process exit.
+        val executable = temp.resolve("ciadpi.exe")
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        while (true) {
+            try {
+                Files.deleteIfExists(executable)
+                return
+            } catch (locked: AccessDeniedException) {
+                if (System.nanoTime() >= deadline) throw locked
+                Thread.sleep(50)
+            }
+        }
+    }
 
     @Test
     @Timeout(20)
@@ -54,15 +72,14 @@ class ByeDpiWindowsBindRetryTest {
             }
             var allocations = 0
             var firstChecks = 0
-            var starts = 0
+            val launched = mutableListOf<ByeDpiManagedProcess>()
             val launcher = JvmByeDpiProcessLauncher()
             val engine = ByeDpiDesktopEngine.forTesting(
                 executable = executable,
                 startupTimeoutMillis = 5_000,
                 shutdownTimeoutMillis = 1_500,
                 processLauncher = ByeDpiProcessLauncher { binary, port, arguments ->
-                    starts++
-                    launcher.start(binary, port, arguments)
+                    launcher.start(binary, port, arguments).also { launched.add(it) }
                 },
                 availabilityProvider = { ByeDpiDesktopCapabilities(true, true, true, "ready") },
                 portAllocator = { if (allocations++ == 0) firstPort else DesktopLoopbackPorts.allocate() },
@@ -72,7 +89,7 @@ class ByeDpiWindowsBindRetryTest {
             )
             try {
                 engine.start("{\"socksPort\":0}").use { session ->
-                    assertEquals(2, starts)
+                    assertEquals(2, launched.size)
                     assertEquals(2, allocations)
                     assertNotEquals(firstPort, session.port)
                     assertTrue(occupied.isBound && !occupied.isClosed)
@@ -80,6 +97,7 @@ class ByeDpiWindowsBindRetryTest {
             } finally {
                 engine.close()
             }
+            assertTrue(launched.none { it.isAlive() }, "ByeDPI process survived shutdown")
         }
     }
 }

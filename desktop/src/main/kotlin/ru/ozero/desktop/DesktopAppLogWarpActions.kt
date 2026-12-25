@@ -6,6 +6,9 @@ import javax.swing.SwingUtilities
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -327,6 +330,7 @@ internal val DesktopAppState.saveWarpProfileSelection: (String?) -> Unit get() =
 internal suspend fun DesktopAppState.persistRegisteredWarpProfile(
     generatedProfile: DesktopWarpProfile,
 ): DesktopWarpProfileSlot {
+    currentCoroutineContext().ensureActive()
     check(warpProfileStoreAvailable) { WARP_CATALOG_RECOVERY }
     val currentProfiles = warpProfiles
     val existing = currentProfiles.firstOrNull {
@@ -341,8 +345,12 @@ internal suspend fun DesktopAppState.persistRegisteredWarpProfile(
             profile = generatedProfile,
         ).also { created ->
             val nextProfiles = currentProfiles + created
-            withContext(Dispatchers.IO) { warpProfileStore.save(nextProfiles) }
-            warpProfiles = nextProfiles
+            // A committed catalog must reach the UI even if the registration is cancelled on the way back.
+            withContext(NonCancellable) {
+                withContext(Dispatchers.IO) { warpProfileStore.save(nextProfiles) }
+                warpProfiles = nextProfiles
+            }
+            currentCoroutineContext().ensureActive()
         }
     }
     saveWarpProfileSelection(slot.id)

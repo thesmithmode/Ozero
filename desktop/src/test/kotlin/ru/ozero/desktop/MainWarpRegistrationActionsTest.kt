@@ -13,7 +13,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -30,6 +32,30 @@ import ru.ozero.desktop.vpn.core.KaringHandover
 
 internal class MainWarpRegistrationActionsTest : MainDesktopActionFixture() {
     private val starts = AtomicInteger()
+
+    @Test
+    fun `cancellation after the catalog write publishes the profile without changing the selection`() {
+        val generated = localWarpSlot("Generated").profile
+        val state = desktop
+        val selectedBefore = state.userPreferences.selectedServerId
+        lateinit var registration: Job
+        SwingUtilities.invokeAndWait {
+            // Keep the UI continuation queued until the background write has completed.
+            registration = state.coroutineScope.async(start = CoroutineStart.UNDISPATCHED) {
+                state.persistRegisteredWarpProfile(generated)
+            }
+            runBlocking {
+                withTimeout(10_000) {
+                    while (state.warpProfileStore.load().isEmpty()) delay(10)
+                }
+            }
+            registration.cancel()
+        }
+        runBlocking { withTimeout(10_000) { registration.join() } }
+        assertTrue(registration.isCancelled)
+        assertEquals(state.warpProfileStore.load().single().id, state.warpProfiles.single().id)
+        assertEquals(selectedBefore, state.userPreferences.selectedServerId)
+    }
 
     @Test
     fun `attempt cancellation before registration publication prevents work`() = runBlocking {

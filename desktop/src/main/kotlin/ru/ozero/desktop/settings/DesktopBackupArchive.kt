@@ -218,7 +218,7 @@ internal object DesktopBackupArchive {
         }
     }
 
-    private fun encodePreferences(preferences: DesktopUserPreferences): JSONObject {
+    internal fun encodePreferences(preferences: DesktopUserPreferences): JSONObject {
         val preferenceJson = JSONObject()
             .put("autoConnect", preferences.autoConnect)
             .put("ipv6Enabled", preferences.ipv6Enabled)
@@ -229,9 +229,12 @@ internal object DesktopBackupArchive {
             .put("operaRegion", preferences.operaRegion)
             .put("operaSelection", preferences.operaSelection)
             .put("singboxSortByName", preferences.singboxSortByName)
-            .put("singboxProbeTimeoutSeconds", preferences.singboxProbeTimeoutSeconds.toString())
             .put("urNetworkTermsAccepted", preferences.urNetworkTermsAccepted)
             .put("colorMode", preferences.colorMode.name)
+        // Versions 9–11 have strict readers. Leave the implicit timeout out of ordinary backups.
+        if (preferences.singboxProbeTimeoutSeconds != DesktopUserPreferences().singboxProbeTimeoutSeconds) {
+            preferenceJson.put("singboxProbeTimeoutSeconds", preferences.singboxProbeTimeoutSeconds.toString())
+        }
         if (preferences.singboxAutoSelect) preferenceJson.put("singboxAutoSelect", true)
         preferences.urNetworkPerformance?.let { preferenceJson.put("urNetworkPerformance", it.encode()) }
         preferences.urNetworkLocation?.let { preferenceJson.put("urNetworkLocation", it.encode()) }
