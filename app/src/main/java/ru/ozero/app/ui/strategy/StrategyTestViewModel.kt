@@ -188,15 +188,6 @@ class StrategyTestViewModel @Inject constructor(
         }
     }
 
-    private fun List<StrategyResult>.sortedForUi(): List<StrategyResult> =
-        sortedWith(
-            compareByDescending<StrategyResult> { it.isCompleted }
-                .thenByDescending { it.successPercentage }
-                .thenByDescending { it.successCount }
-                .thenBy { if (it.avgDurationMs > 0) it.avgDurationMs else Long.MAX_VALUE }
-                .thenBy { it.command },
-        )
-
     fun onErrorDismiss() {
         _errorMessage.value = null
     }
@@ -545,3 +536,12 @@ class StrategyTestViewModel @Inject constructor(
         const val SOCKS_PORT: Int = 1080
     }
 }
+
+private fun List<StrategyResult>.sortedForUi(): List<StrategyResult> =
+    sortedWith(
+        compareByDescending<StrategyResult> { it.isCompleted }
+            .thenByDescending { it.successPercentage }
+            .thenByDescending { it.successCount }
+            .thenBy { if (it.avgDurationMs > 0) it.avgDurationMs else Long.MAX_VALUE }
+            .thenBy { it.command },
+    )
