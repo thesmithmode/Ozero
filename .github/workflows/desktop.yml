@@ -3214,7 +3214,7 @@ jobs:
               throw "Windows service package is missing required content: $required"
             }
           }
-      - name: Exercise installed Windows network service lifecycle
+      - name: Exercise installed Windows network service lifecycle after EXE and signed service setup
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -3226,6 +3226,20 @@ jobs:
           $primaryFailure = $null
           $cleanupFailure = $null
           $healthcheckStagePath = $null
+          $installerCopy = $null
+          $installerAttempted = $false
+          $installedAppRoot = Join-Path $env:ProgramFiles 'Ozero'
+          $serviceInstallAttempted = $false
+          function Get-OzeroMsiProducts {
+            $uninstallKeys = @(
+              'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+              'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+            )
+            @(Get-ItemProperty -Path $uninstallKeys -ErrorAction SilentlyContinue | Where-Object {
+              $_.DisplayName -eq 'Ozero' -and $_.WindowsInstaller -eq 1 -and
+                $_.PSChildName -match '^\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}$'
+            })
+          }
           $diagnosticArtifactRoot = Join-Path $env:RUNNER_TEMP 'ozero-windows-health-rpc-diagnostics'
           New-Item -ItemType Directory -Force -Path $diagnosticArtifactRoot | Out-Null
           function Invoke-InstalledOzeroCommand {
@@ -3239,6 +3253,11 @@ jobs:
               -TimeoutSeconds $TimeoutSeconds
           }
           try {
+            if ((Test-Path -LiteralPath $installedAppRoot) -or
+                (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue) -or
+                @(Get-OzeroMsiProducts).Count -ne 0) {
+              throw 'Refusing to run the installer smoke over an existing Ozero installation or service.'
+            }
             New-Item -ItemType Directory -Force -Path $smokeRoot | Out-Null
             Get-ChildItem -LiteralPath $source -Force | Copy-Item -Destination $smokeRoot -Recurse -Force
             $certificate = New-SelfSignedCertificate `
@@ -3251,8 +3270,31 @@ jobs:
             $thumbprint = $certificate.Thumbprint
             Export-Certificate -Cert $certificate -FilePath $certificateFile | Out-Null
             Import-Certificate -FilePath $certificateFile -CertStoreLocation 'Cert:\LocalMachine\Root' | Out-Null
+            $installers = @(Get-ChildItem -LiteralPath 'desktop/build/compose/binaries/main/exe' -Filter '*.exe' -File -ErrorAction Stop)
+            if ($installers.Count -ne 1) { throw 'The Windows installer output is missing or ambiguous.' }
+            $installerCopy = Join-Path $env:RUNNER_TEMP 'ozero-windows-installer-smoke.exe'
+            Copy-Item -LiteralPath $installers[0].FullName -Destination $installerCopy -Force
+            $installerAttempted = $true
+            $installerProcess = Start-Process -FilePath $installerCopy `
+              -ArgumentList @('/quiet', '/norestart') -Wait -PassThru
+            if ($installerProcess.ExitCode -ne 0) {
+              throw "The generated Windows installer exited with status $($installerProcess.ExitCode)."
+            }
+            $installedLauncher = Join-Path $installedAppRoot 'Ozero.exe'
+            if (-not (Test-Path -LiteralPath $installedLauncher -PathType Leaf) -or
+                -not (Test-Path -LiteralPath (Join-Path $installedAppRoot 'app') -PathType Container)) {
+              throw 'The generated Windows installer did not install the expected Ozero application image.'
+            }
+            $installedSignature = Set-AuthenticodeSignature `
+              -FilePath $installedLauncher -Certificate $certificate -HashAlgorithm SHA256
+            if ($installedSignature.Status -ne 'Valid') {
+              throw 'Could not sign the installed launcher for the pinned service lifecycle smoke.'
+            }
+            Remove-Item -LiteralPath (Join-Path $smokeRoot 'package') -Recurse -Force
+            New-Item -ItemType Directory -Path (Join-Path $smokeRoot 'package') | Out-Null
+            Get-ChildItem -LiteralPath $installedAppRoot -Force |
+              Copy-Item -Destination (Join-Path $smokeRoot 'package') -Recurse -Force
             $signedFiles = @(
-              (Join-Path $smokeRoot 'package/Ozero.exe'),
               (Join-Path $smokeRoot 'install-network-service.ps1'),
               (Join-Path $smokeRoot 'update-network-service.ps1'),
               (Join-Path $smokeRoot 'uninstall-network-service.ps1'),
@@ -3266,6 +3308,7 @@ jobs:
             }
             & 'desktop/windows/New-PackageManifest.ps1' -PackageRoot (Join-Path $smokeRoot 'package')
             $manifestHash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $smokeRoot 'package/package.sha256')).Hash
+            $serviceInstallAttempted = $true
             & (Join-Path $smokeRoot 'install-network-service.ps1') `
               -ExpectedThumbprint $thumbprint `
               -ExpectedPackageManifestSha256 $manifestHash
@@ -3392,7 +3435,7 @@ jobs:
               Write-Warning "Could not preserve Windows health RPC diagnostics: $($_.Exception.GetType().Name)"
             }
             try {
-              if ($thumbprint -and (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue)) {
+              if ($serviceInstallAttempted -and $thumbprint -and (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue)) {
                 try {
                   & (Join-Path $smokeRoot 'uninstall-network-service.ps1') -ExpectedThumbprint $thumbprint
                 } catch {
@@ -3404,7 +3447,26 @@ jobs:
                 Remove-Item -LiteralPath "Cert:\LocalMachine\Root\$thumbprint" -Force -ErrorAction SilentlyContinue
                 Remove-Item -LiteralPath "Cert:\LocalMachine\My\$thumbprint" -Force -ErrorAction SilentlyContinue
               }
+              if ($installerAttempted -and -not (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue)) {
+                try {
+                  $products = @(Get-OzeroMsiProducts)
+                  if ($products.Count -gt 1) { throw 'Multiple Ozero MSI registrations found; preserving them.' }
+                  if ($products.Count -eq 1) {
+                    $productCode = $products[0].PSChildName
+                    $uninstallProcess = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" `
+                      -ArgumentList @('/x', $productCode, '/qn', '/norestart') -Wait -PassThru
+                    if ($uninstallProcess.ExitCode -ne 0) {
+                      throw "The generated Windows MSI uninstall exited with status $($uninstallProcess.ExitCode)."
+                    }
+                  } elseif (Test-Path -LiteralPath $installedAppRoot) {
+                    throw 'Ozero installation has no verified MSI registration; preserving its files.'
+                  }
+                } catch {
+                  if (-not $cleanupFailure) { $cleanupFailure = $_ }
+                }
+              }
               Remove-Item -LiteralPath $certificateFile -Force -ErrorAction SilentlyContinue
+              if ($installerCopy) { Remove-Item -LiteralPath $installerCopy -Force -ErrorAction SilentlyContinue }
               if ($healthcheckStagePath) {
                 Remove-Item -LiteralPath $healthcheckStagePath -Force -ErrorAction SilentlyContinue
               }

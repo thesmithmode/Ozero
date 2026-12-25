@@ -283,6 +283,9 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("-TimeoutSeconds 60", installer)
         self.assertIn("Stop-OzeroService -Name 'OzeroNetworkBroker'", installer)
         self.assertIn("Wait-OzeroServiceTransition", updater)
+        self.assertIn("Get-OzeroMsiProductCode", updater)
+        self.assertLess(updater.index("MSI registration exists"), updater.index("Move-Item -LiteralPath $target"))
+        self.assertIn("installed-msi-owner.txt", installer)
         self.assertIn("-ExpectedImagePath (Join-Path $target 'Ozero.exe')", updater)
         self.assertIn("Stop-OzeroService -Name 'OzeroNetworkBroker'", uninstaller)
         self.assertIn("Stop-OzeroService -Name 'OzeroNetworkBroker'", installer)
@@ -304,7 +307,14 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         existing_service_check = installer.index("$existing = Get-Service -Name 'OzeroNetworkBroker'")
         package_creation = installer.index("New-Item -ItemType Directory -Path $installDir")
         self.assertLess(existing_service_check, package_creation)
-        self.assertIn("if ($existing) { throw 'The Ozero network service already exists without its installation directory.", installer)
+        self.assertIn("The Ozero network service already exists. Preserve it and use the signed updater.", installer)
+        self.assertIn("-ManifestPath (Join-Path $packageRoot 'package.sha256')", installer)
+        self.assertIn("installed-runtime-owner.txt", installer)
+        self.assertIn("$installDirectoryCreated = $true", installer)
+        self.assertLess(installer.index("Installation root cannot be a reparse point."), installer.index("Copy-Item -Destination $installDir"))
+        self.assertIn("A service-owned runtime marker already exists.", installer)
+        self.assertIn("Remove-Item -LiteralPath $runtimeMarker -Force", installer)
+        self.assertGreater(installer.rindex("Test-OzeroPackage"), installer.index("Set-OzeroInstallAcl"))
         self.assertIn("$serviceCreated = $false", installer)
         self.assertLess(installer.index("$serviceCreated = $true"), installer.index("sc.exe sdset OzeroNetworkBroker"))
         rollback = installer[installer.index("} catch {"):]
@@ -996,6 +1006,12 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertEqual(workflow.count("desktop/build/compose/binaries/main/app/Ozero/THIRD-PARTY-SOURCE.txt"), 2)
         self.assertIn("-DistributionRoot 'desktop/build/compose/binaries/main/app/Ozero'", workflow)
         self.assertNotIn("-DistributionRoot 'desktop/build/compose/binaries/main/exe'", workflow)
+        self.assertIn("Start-Process -FilePath $installerCopy", workflow)
+        self.assertIn("@('/quiet', '/norestart')", workflow)
+        self.assertIn("Get-OzeroMsiProducts", workflow)
+        self.assertIn("$_.DisplayName -eq 'Ozero'", workflow)
+        self.assertIn("@('/x', $productCode, '/qn', '/norestart')", workflow)
+        self.assertNotIn("@('/uninstall')", workflow)
 
     def test_admin_scripts_pin_signed_binary_and_block_uninstall_with_recovery_state(self):
         for path in (INSTALLER, UPDATER):
@@ -1018,6 +1034,8 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         uninstall = UNINSTALLER.read_text(encoding="utf-8")
         self.assertIn("Get-AuthenticodeSignature", uninstall)
         self.assertIn("network-lease.bin", uninstall)
+        self.assertIn("installed-runtime-owner.txt", uninstall)
+        self.assertIn("if ($serviceOwnsRuntime -and (Test-Path -LiteralPath $installDir))", uninstall)
         self.assertIn("dns-recovery.bin", uninstall)
         self.assertIn("warp-lease.bin", uninstall)
         self.assertIn("HevRuntime", uninstall)
@@ -1090,7 +1108,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertNotIn("requestBytes", trace_writer)
         trace = workflow[
             workflow.index("if ($healthcheckStagePath -and (Test-Path"):
-            workflow.index("if ($thumbprint -and (Get-Service")
+            workflow.index("if ($serviceInstallAttempted -and $thumbprint -and (Get-Service")
         ]
         self.assertIn("Copy-Item", trace)
         self.assertIn("health-rpc.trace", trace)

@@ -30,11 +30,35 @@ Reset-Fixture
 $f = $global:ozFake
 $f.status = 'Running'
 $f.paths.Ozero = $f.paths.NetworkService = $true
+$f.paths['installed-runtime-owner.txt'] = $true
+$f.dump = 'ozero-network-service-installer-v1'
 & $remove $pin.ToLowerInvariant()
 if ($f.imports -ne 1 -or $f.status -ne 'Stopped' -or ($f.transitions -join ',') -ne 'Stopped/60') {
     throw 'Uninstall must load the module and wait for the broker to stop'
 }
 Check-Log '^stop,delete,remove Ozero,remove NetworkService$'
+Reset-Fixture
+$f = $global:ozFake
+$f.status = 'Running'
+$f.paths.Ozero = $f.paths.NetworkService = $f.paths['installed-runtime-owner.txt'] = $f.paths['installed-msi-owner.txt'] = $true
+$f.dump = 'ozero-network-service-installer-v1'
+Expect-Error 'ownership conflicts with an MSI' { & $remove $pin }
+Check-Log '^$'
+Reset-Fixture
+$f = $global:ozFake
+$f.status = 'Running'
+$f.paths.Ozero = $f.paths.NetworkService = $f.paths['installed-runtime-owner.txt'] = $true
+$f.dump = 'ozero-network-service-installer-v1'
+$f.registryEntries = @([pscustomobject]@{ PSPath = 'Registry::test'; PSChildName = '{01234567-89AB-CDEF-0123-456789ABCDEF}'; DisplayName = 'Ozero'; WindowsInstaller = 1 })
+Expect-Error 'ownership conflicts with an MSI' { & $remove $pin }
+Check-Log '^$'
+
+Reset-Fixture
+$f = $global:ozFake
+$f.status = 'Running'
+$f.paths.Ozero = $f.paths.NetworkService = $true
+& $remove $pin
+Check-Log '^stop,delete,remove NetworkService$'
 
 foreach ($mode in 'stop','timeout','journal') {
     Reset-Fixture
@@ -64,6 +88,9 @@ $f.missing = $false
 $f.attributes = [IO.FileAttributes]::ReparsePoint
 Expect-Error 'reparse point' { Verify-Package }
 $f.attributes = 0
+$f.rootAttributes = [IO.FileAttributes]::ReparsePoint
+Expect-Error 'root cannot be a reparse point' { Verify-Package }
+$f.rootAttributes = 0
 $f.manifest = 'bad'
 Expect-Error 'manifest format' { Verify-Package }
 foreach ($path in '../escape','package.sha256','/absolute') {
@@ -82,6 +109,30 @@ Reset-Fixture
 $global:ozFake.pin = 'wrong'
 Expect-Error 'Ozero.exe signature' { Verify-Package }
 
+# Registry ownership detection distinguishes absent, valid, and ambiguous products.
+Reset-Fixture
+if (Get-OzeroMsiProductCode) { throw 'Unexpected MSI ownership' }
+$f = $global:ozFake
+$f.is64BitProcess = $false
+Expect-Error '64-bit PowerShell process' { Get-OzeroMsiProductCode }
+$f.is64BitProcess = $true
+$guid = '{01234567-89AB-CDEF-0123-456789ABCDEF}'
+$f.registryEntries = @([pscustomobject]@{ PSPath = 'Registry::test'; PSChildName = $guid; DisplayName = 'Ozero'; WindowsInstaller = 1 })
+if ((Get-OzeroMsiProductCode) -ne $guid) { throw 'MSI product code was not found' }
+$f.registryEntries = @([pscustomobject]@{ PSPath = 'Registry::test'; PSChildName = 'other'; DisplayName = 'Ozero'; WindowsInstaller = 0 })
+Expect-Error 'ambiguous Ozero product' { Get-OzeroMsiProductCode }
+$f.registryEntries = @(
+    [pscustomobject]@{ PSPath = 'Registry::test1'; PSChildName = $guid; DisplayName = 'Ozero'; WindowsInstaller = 1 },
+    [pscustomobject]@{ PSPath = 'Registry::test2'; PSChildName = $guid; DisplayName = 'Ozero'; WindowsInstaller = 1 }
+)
+Expect-Error 'Multiple Ozero MSI' { Get-OzeroMsiProductCode }
+$f.registryEntries = @([pscustomobject]@{ PSPath = 'Registry::test'; PSChildName = 'other'; DisplayName = 'Other'; WindowsInstaller = 1 })
+if (Get-OzeroMsiProductCode) { throw 'Unrelated product was treated as Ozero' }
+$f.registryEntries = @([pscustomobject]@{ PSPath = 'Registry::test'; PSChildName = 'other'; DisplayName = 'Other'; InstallLocation = (Join-Path $f.ProgramFiles 'Ozero'); WindowsInstaller = 1 })
+Expect-Error 'ambiguous Ozero product' { Get-OzeroMsiProductCode }
+$f.registryEntries = @([pscustomobject]@{ PSPath = 'Registry::test'; PSChildName = 'other'; DisplayName = 'Ozero Plus'; WindowsInstaller = 1 })
+Expect-Error 'ambiguous Ozero product' { Get-OzeroMsiProductCode }
+
 foreach ($script in $install,$update,$remove) {
     $extra = if ($script -eq $remove) { @{} } else { @{ExpectedPackageManifestSha256 = $hash} }
     Reset-Fixture
@@ -95,17 +146,71 @@ foreach ($script in $install,$update,$remove) {
 }
 Reset-Fixture
 $f = $global:ozFake
+$f.status = $null
 $f.paths.Ozero = $true
-Expect-Error 'already installed' { & $install $pin $hash }
-$f.paths.Ozero = $false
+$f.paths.'Ozero.exe' = $true
+$f.paths.app = $true
+& $install $pin $hash
+Check-Log '/grant:r,/inheritance:r,/setowner,create,sdset,description,failure,/inheritance:r,/setowner,/inheritance:r,/setowner,start$'
+Reset-Fixture
+$f = $global:ozFake
+$f.status = $null
+$f.paths.Ozero = $f.paths['Ozero.exe'] = $f.paths.app = $true
+$f.registryEntries = @([pscustomobject]@{ PSPath = 'Registry::test'; PSChildName = $guid; DisplayName = 'Ozero'; WindowsInstaller = 1 })
+& $install $pin $hash
+Check-Log 'write installed-msi-owner.txt,start$'
+Reset-Fixture
+$f = $global:ozFake
+$f.status = $null
+$f.paths.Ozero = $f.paths['Ozero.exe'] = $f.paths.app = $true
+$f.registryEntries = @([pscustomobject]@{ PSPath = 'Registry::test'; PSChildName = $guid; DisplayName = 'Ozero'; WindowsInstaller = 1 })
+$f.fail = 'start'
+Expect-Error 'start Ozero' { & $install $pin $hash }
+Check-Log 'remove installed-msi-owner.txt$'
+if (!$f.paths.Ozero) { throw 'Failed install removed the MSI application' }
+Reset-Fixture
+$f = $global:ozFake
+$f.status = $null
+$f.paths.Ozero = $true
+$f.paths['installed-msi-owner.txt'] = $true
+Expect-Error 'MSI ownership marker exists' { & $install $pin $hash }
+Check-Log '^$'
+Reset-Fixture
+$f = $global:ozFake
+$f.status = $null
+$f.paths.Ozero = $true
+$f.paths['installed-runtime-owner.txt'] = $true
+Expect-Error 'runtime marker already exists' { & $install $pin $hash }
+Check-Log '^$'
+Reset-Fixture
+$f = $global:ozFake
+$f.status = $null
+$f.installRootAttributes = [IO.FileAttributes]::ReparsePoint
+Expect-Error 'Installation root cannot be a reparse point' { & $install $pin $hash }
+Check-Log '^$'
+Reset-Fixture
+$f = $global:ozFake
+$f.status = $null
+$f.paths.Ozero = $true
+Expect-Error 'incomplete' { & $install $pin $hash }
+Reset-Fixture
+$f = $global:ozFake
 Expect-Error 'already exists' { & $install $pin $hash }
+Reset-Fixture
+$f = $global:ozFake
+$f.status = $null
+$f.registryEntries = @([pscustomobject]@{ PSPath = 'Registry::test'; PSChildName = $guid; DisplayName = 'Ozero'; WindowsInstaller = 1 })
+Expect-Error 'MSI registration exists without its runtime' { & $install $pin $hash }
+Check-Log '^$'
+Reset-Fixture
+$f = $global:ozFake
 $f.status = $null
 $f.mkdirError = $true
 Expect-Error 'mkdir failed' { & $install $pin $hash }
 Check-Log '^$'
 $f.mkdirError = $false
 & $install $pin $hash
-Check-Log '/grant:r,/inheritance:r,/setowner,create,sdset,description,failure,/inheritance:r,/setowner,/inheritance:r,/setowner,start$'
+Check-Log '/grant:r,/inheritance:r,/setowner,create,sdset,description,failure,/inheritance:r,/setowner,/inheritance:r,/setowner,write installed-runtime-owner.txt,start$'
 
 $failures = @{
     create = 'register'
@@ -122,6 +227,7 @@ foreach ($cmd in $failures.Keys) {
     $f.queries.Enqueue(1072)
     Expect-Error $failures[$cmd] { & $install $pin $hash }
     if ($cmd -eq 'create') { Check-Log 'create,remove Ozero$' }
+    elseif ($cmd -eq 'start') { Check-Log 'stop,delete,query,sleep,query,remove installed-runtime-owner.txt,remove Ozero$' }
     else { Check-Log 'stop,delete,query,sleep,query,remove Ozero$' }
 }
 foreach ($mode in 'stop','delete','query','timeout') {
@@ -134,6 +240,11 @@ foreach ($mode in 'stop','delete','query','timeout') {
     Expect-Error 'package files were preserved.*Could not start' { & $install $pin $hash }
     if (!$f.paths.Ozero) { throw 'Cleanup removed runtime prematurely' }
 }
+Reset-Fixture
+$f = $global:ozFake
+$f.installRootAttributes = [IO.FileAttributes]::ReparsePoint
+Expect-Error 'Service data directory cannot be a reparse point' { Set-OzeroServiceDataAcl (Join-Path $f.ProgramData 'Ozero/NetworkService') }
+Check-Log '^$'
 foreach ($cmd in '/grant:r','/inheritance:r','/setowner') {
     Reset-Fixture
     $global:ozFake.failAcl = $cmd
@@ -147,6 +258,56 @@ foreach ($cmd in '/grant:r','/inheritance:r','/setowner') {
 
 Reset-Fixture
 Expect-Error 'runtime is missing' { & $update $pin $hash }
+Reset-Fixture
+$f = $global:ozFake
+$f.paths['Ozero.exe'] = $f.paths.Ozero = $true
+$f.paths['installed-msi-owner.txt'] = $true
+Expect-Error 'MSI-managed' { & $update $pin $hash }
+Check-Log '^$'
+Reset-Fixture
+$f = $global:ozFake
+$f.paths['Ozero.exe'] = $f.paths.Ozero = $true
+$f.registryEntries = @([pscustomobject]@{ PSPath = 'Registry::test'; PSChildName = $guid; DisplayName = 'Ozero'; WindowsInstaller = 1 })
+Expect-Error 'MSI registration exists' { & $update $pin $hash }
+Check-Log '^$'
+Reset-Fixture
+$f = $global:ozFake
+$f.paths['Ozero.exe'] = $f.paths.Ozero = $true
+$f.registryError = $true
+Expect-Error 'registry access denied' { & $update $pin $hash }
+Check-Log '^$'
+Reset-Fixture
+$f = $global:ozFake
+$f.paths['Ozero.exe'] = $f.paths.Ozero = $true
+$f.installedManifestMissing = $true
+Expect-Error 'Runtime ownership is ambiguous' { & $update $pin $hash }
+Check-Log '^$'
+Reset-Fixture
+$f = $global:ozFake
+$f.paths['Ozero.exe'] = $f.paths.Ozero = $true
+$f.installedSignatureStatus = 'HashMismatch'
+Expect-Error 'installed launcher signature' { & $update $pin $hash }
+Check-Log '^$'
+Reset-Fixture
+$f = $global:ozFake
+$f.paths['Ozero.exe'] = $f.paths.Ozero = $true
+$f.image = 'unexpected'
+Expect-Error 'different runtime' { & $update $pin $hash }
+Check-Log '^$'
+Reset-Fixture
+$f = $global:ozFake
+$f.paths['Ozero.exe'] = $f.paths.Ozero = $true
+$f.status = 'Running'
+$f.pid = 0
+Expect-Error 'service process could not be identified' { & $update $pin $hash }
+Check-Log '^$'
+Reset-Fixture
+$f = $global:ozFake
+$f.paths['Ozero.exe'] = $f.paths.Ozero = $true
+$f.executable = Join-Path $sandbox 'unexpected.exe'
+Expect-Error 'process uses a different runtime' { & $update $pin $hash }
+Check-Log '^$'
+
 foreach ($mode in 'sdset','failure','move','acl','success') {
     Reset-Fixture
     $f = $global:ozFake
@@ -209,7 +370,7 @@ $f.paths['Ozero.exe'] = $f.paths.Ozero = $true
 $f.status = 'Running'
 $f.startMakesRunning = $true
 $f.failStopAt = 2
-$f.executable = Join-Path $sandbox 'unexpected.exe'
+$f.executableAfterRestart = Join-Path $sandbox 'unexpected.exe'
 Expect-Error 'Stop request failed' { & $update $pin $hash }
 if (!$f.paths.Ozero -or !$f.paths['Ozero.update-backup']) { throw 'Failed stop removed a service version' }
 Check-Log 'restart,stop,remove Ozero.update-staged$'
@@ -229,6 +390,17 @@ $f.paths['Ozero.exe'] = $f.paths.Ozero = $f.paths['Ozero.update-backup'] = $true
 $f.status = 'Running'
 Expect-Error 'previous service update backup' { & $update $pin $hash }
 Check-Log '^$'
+Reset-Fixture
+$f = $global:ozFake
+$f.paths['Ozero.exe'] = $f.paths.Ozero = $f.paths['Ozero.update-staged'] = $true
+Expect-Error 'previous service update staging directory exists' { & $update $pin $hash }
+Check-Log '^$'
+Reset-Fixture
+$f = $global:ozFake
+$f.paths['Ozero.exe'] = $f.paths.Ozero = $true
+$f.stagedRootAttributes = [IO.FileAttributes]::ReparsePoint
+Expect-Error 'staging directory is a reparse point' { & $update $pin $hash }
+Check-Log '^$'
 
 foreach ($leaf in 'network-lease.bin','dns-recovery.bin','warp-lease.bin','HevRuntime') {
     Reset-Fixture
@@ -247,6 +419,8 @@ Expect-Error 'registration' { & $remove $pin }
 Check-Log '^stop,delete$'
 $f.fail = $null
 $f.paths.Ozero = $f.paths.NetworkService = $true
+$f.paths['installed-runtime-owner.txt'] = $true
+$f.dump = 'ozero-network-service-installer-v1'
 & $remove $pin
 Check-Log 'delete,remove Ozero,remove NetworkService$'
 

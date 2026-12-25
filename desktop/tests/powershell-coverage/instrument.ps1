@@ -29,12 +29,13 @@ function Convert-TestSource($path) {
             switch ($cmd) {
                 { $_ -in @('Get-Service','Start-Service','Stop-Service','Get-CimInstance','Start-Process',
                     'Get-AuthenticodeSignature','sc.exe','icacls.exe','Start-Sleep','New-Item','Copy-Item',
-                    'Move-Item','Remove-Item','Get-ChildItem','Get-Content','Get-FileHash','Test-Path','Resolve-Path') } {
+                    'Move-Item','Remove-Item','Get-ChildItem','Get-Content','Get-FileHash','Get-Item',
+                    'Set-Content','Test-Path','Resolve-Path','Get-ItemProperty') } {
                     $token = $node.CommandElements[0].Extent
                     Edit $token.StartOffset $token.Text.Length "Mock-$cmd"
                 }
                 { $_ -in @('Join-Path','Split-Path','ConvertTo-Json','Out-Null','Write-Host','Import-Module',
-                    'Export-ModuleMember','Assert-Administrator','Assert-PinnedSignature','Test-OzeroPackage',
+                    'Export-ModuleMember','Assert-Administrator','Assert-PinnedSignature','Test-OzeroPackage','Get-OzeroMsiProductCode',
                     'Set-OzeroInstallAcl','Set-OzeroServiceDataAcl','Wait-OzeroServiceTransition',
                     'Get-OzeroServiceRuntimeSnapshot','Stop-OzeroService') } {}
                 default { throw "Unreviewed command $cmd in $name" }
@@ -46,6 +47,9 @@ function Convert-TestSource($path) {
                 '[Security.Principal.WindowsPrincipal]::new($identity)' { Edit $span.StartOffset $span.Text.Length '$global:ozFake.principal' }
                 '[DateTime]::UtcNow.AddSeconds(15)' { Edit $span.StartOffset $span.Text.Length '$global:ozFake.deadline' }
             }
+        }
+        if ($node -is [MemberExpressionAst] -and $span.Text -eq '[Environment]::Is64BitProcess') {
+            Edit $span.StartOffset $span.Text.Length '$global:ozFake.is64BitProcess'
         }
         if ($node -is [VariableExpressionAst] -and $span.Text -like '$env:*') {
             Edit $span.StartOffset $span.Text.Length ('$global:ozFake.' + $span.Text.Substring(5))

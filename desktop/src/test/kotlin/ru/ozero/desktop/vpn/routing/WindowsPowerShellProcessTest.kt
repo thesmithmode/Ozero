@@ -94,6 +94,19 @@ class WindowsPowerShellProcessTest {
         }
     }
 
+    @Test
+    fun `termination gives up after a fixed retry bound with unavailable PID`() {
+        val process = FakeProcess(retriesBeforeExit = Int.MAX_VALUE)
+
+        val failure = assertThrows(RouteConfigurationException::class.java) {
+            WindowsPowerShellProcess.terminateAndConfirm(process, 5, TimeUnit.SECONDS)
+        }
+
+        assertEquals("Timed out terminating Windows route command process (pid=unknown)", failure.message)
+        assertEquals(6, process.forcefulShutdowns)
+        assertTrue(process.isAlive)
+    }
+
     private class FakeProcess(
         private val retriesBeforeExit: Int,
         private val interruptFirstWait: Boolean = false,

@@ -19,10 +19,19 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 Import-Module (Join-Path $PSScriptRoot 'NetworkServicePackage.psm1') -Force
 
 $service = Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue
+$dataDir = Join-Path $env:ProgramData 'Ozero\NetworkService'
+$runtimeMarker = Join-Path $dataDir 'installed-runtime-owner.txt'
+$serviceOwnsRuntime = $false
+if (Test-Path -LiteralPath $runtimeMarker -PathType Leaf) {
+    $markerValue = (Get-Content -LiteralPath $runtimeMarker -TotalCount 1).Trim()
+    $serviceOwnsRuntime = $markerValue -eq 'ozero-network-service-installer-v1'
+}
+if ($serviceOwnsRuntime -and ((Test-Path -LiteralPath (Join-Path $dataDir 'installed-msi-owner.txt')) -or (Get-OzeroMsiProductCode))) {
+    throw 'Runtime ownership conflicts with an MSI installation. Preserve the service and application; inspect Windows Apps and Features.'
+}
 if ($service -and $service.Status -ne 'Stopped') {
     Stop-OzeroService -Name 'OzeroNetworkBroker'
 }
-$dataDir = Join-Path $env:ProgramData 'Ozero\NetworkService'
 foreach ($journal in @('network-lease.bin', 'dns-recovery.bin', 'warp-lease.bin')) {
     $path = Join-Path $dataDir $journal
     if (Test-Path -LiteralPath $path) {
@@ -38,5 +47,7 @@ if ($service) {
     if ($LASTEXITCODE -ne 0) { throw 'Could not remove the Ozero network service registration.' }
 }
 $installDir = Join-Path $env:ProgramFiles 'Ozero'
-if (Test-Path -LiteralPath $installDir) { Remove-Item -LiteralPath $installDir -Recurse -Force }
+if ($serviceOwnsRuntime -and (Test-Path -LiteralPath $installDir)) {
+    Remove-Item -LiteralPath $installDir -Recurse -Force
+}
 if (Test-Path -LiteralPath $dataDir) { Remove-Item -LiteralPath $dataDir -Recurse -Force }

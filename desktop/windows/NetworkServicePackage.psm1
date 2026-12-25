@@ -2,12 +2,17 @@ function Test-OzeroPackage {
     param(
         [Parameter(Mandatory = $true)][string]$Root,
         [Parameter(Mandatory = $true)][string]$ExpectedManifestSha256,
-        [Parameter(Mandatory = $true)][string]$ExpectedThumbprint
+        [Parameter(Mandatory = $true)][string]$ExpectedThumbprint,
+        [string]$ManifestPath
     )
     if ($ExpectedManifestSha256 -notmatch '^[A-Fa-f0-9]{64}$') { throw 'A release-pinned package manifest SHA-256 is required.' }
     if ($ExpectedThumbprint -notmatch '^[A-Fa-f0-9]{40,64}$') { throw 'A pinned signing certificate thumbprint is required.' }
+    $rootItem = Get-Item -LiteralPath $Root -Force -ErrorAction Stop
+    if (($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw 'Package root cannot be a reparse point.'
+    }
     $resolvedRoot = (Resolve-Path -LiteralPath $Root -ErrorAction Stop).Path
-    $manifestPath = Join-Path $resolvedRoot 'package.sha256'
+    $manifestPath = if ($ManifestPath) { $ManifestPath } else { Join-Path $resolvedRoot 'package.sha256' }
     if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { throw 'The packaged runtime manifest is missing.' }
     $actualManifestHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $manifestPath).Hash
     if ($actualManifestHash -ne $ExpectedManifestSha256.ToUpperInvariant()) { throw 'Package manifest hash does not match release metadata.' }
@@ -44,6 +49,46 @@ function Test-OzeroPackage {
     if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $ExpectedThumbprint.ToUpperInvariant()) {
         throw 'Ozero.exe signature does not match the pinned publisher certificate.'
     }
+}
+
+# Program Files is a machine-wide installation. Query both MSI registry views;
+# inaccessible or ambiguous entries are errors, never proof of standalone ownership.
+function Get-OzeroMsiProductCode {
+    if (-not [Environment]::Is64BitProcess) {
+        throw 'A 64-bit PowerShell process is required to inspect Ozero MSI ownership. Preserve the installation and retry from 64-bit PowerShell.'
+    }
+    $codes = @()
+    $expectedLocation = (Join-Path $env:ProgramFiles 'Ozero').TrimEnd([char]'\', [char]'/')
+    try {
+        foreach ($key in @(
+            'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
+            'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
+        )) {
+            foreach ($entry in Get-ChildItem -LiteralPath $key -ErrorAction Stop) {
+                $product = Get-ItemProperty -LiteralPath $entry.PSPath -ErrorAction Stop
+                $location = [string]$product.InstallLocation
+                $ownsLocation = $location -and [string]::Equals(
+                    $location.TrimEnd([char]'\', [char]'/'), $expectedLocation, [StringComparison]::OrdinalIgnoreCase
+                )
+                if ($product.DisplayName -ne 'Ozero') {
+                    if ($ownsLocation -or ([string]$product.DisplayName -match '^Ozero\s')) {
+                        throw 'An ambiguous Ozero product registration exists; preserve the installation and inspect Windows Apps and Features.'
+                    }
+                    continue
+                }
+                if ($product.WindowsInstaller -ne 1 -or
+                    $entry.PSChildName -notmatch '^\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}$') {
+                    throw 'An ambiguous Ozero product registration exists; preserve the installation and inspect Windows Apps and Features.'
+                }
+                $codes += $entry.PSChildName
+            }
+        }
+    } catch {
+        throw "Could not verify Ozero MSI ownership; preserve the installation and inspect Windows Apps and Features. $($_.Exception.Message)"
+    }
+    if ($codes.Count -gt 1) { throw 'Multiple Ozero MSI registrations exist; preserve them and inspect Windows Apps and Features.' }
+    if ($codes.Count -eq 1) { return $codes[0] }
+    return $null
 }
 
 function Get-OzeroServiceRuntimeSnapshot {
@@ -200,8 +245,14 @@ function Set-OzeroInstallAcl {
 function Set-OzeroServiceDataAcl {
     param([Parameter(Mandatory = $true)][string]$DataDirectory)
     $dataRoot = Split-Path -Parent $DataDirectory
-    New-Item -ItemType Directory -Force -Path $DataDirectory | Out-Null
     foreach ($directory in @($dataRoot, $DataDirectory)) {
+        if (-not (Test-Path -LiteralPath $directory)) {
+            New-Item -ItemType Directory -Path $directory -ErrorAction Stop | Out-Null
+        }
+        $dataItem = Get-Item -LiteralPath $directory -Force -ErrorAction Stop
+        if (($dataItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw "Service data directory cannot be a reparse point: $directory"
+        }
         & icacls.exe $directory /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "Could not secure service data directory: $directory" }
         & icacls.exe $directory /setowner '*S-1-5-18' | Out-Null
@@ -211,6 +262,7 @@ function Set-OzeroServiceDataAcl {
 
 Export-ModuleMember -Function @(
     'Test-OzeroPackage',
+    'Get-OzeroMsiProductCode',
     'Get-OzeroServiceRuntimeSnapshot',
     'Wait-OzeroServiceTransition',
     'Stop-OzeroService',

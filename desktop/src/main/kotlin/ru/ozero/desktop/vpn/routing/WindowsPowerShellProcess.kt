@@ -8,8 +8,13 @@ internal object WindowsPowerShellProcess {
             if (process.waitFor(timeout, unit)) return
         } catch (interrupted: InterruptedException) {
             cancelOutput()
-            terminateAndConfirm(process)
-            Thread.currentThread().interrupt()
+            try {
+                terminateAndConfirm(process)
+            } catch (terminationFailure: RouteConfigurationException) {
+                interrupted.addSuppressed(terminationFailure)
+            } finally {
+                Thread.currentThread().interrupt()
+            }
             throw RouteConfigurationException("Windows route command was interrupted", interrupted)
         }
 
@@ -18,18 +23,34 @@ internal object WindowsPowerShellProcess {
         throw RouteConfigurationException("Windows route command timed out")
     }
 
-    private fun terminateAndConfirm(process: Process) {
+    internal fun terminateAndConfirm(
+        process: Process,
+        timeout: Long = TERMINATION_TIMEOUT_SECONDS,
+        unit: TimeUnit = TimeUnit.SECONDS,
+    ) {
         if (!process.isAlive) return
+        require(timeout > 0L) { "Termination timeout must be positive" }
+        val timeoutNanos = unit.toNanos(timeout).coerceAtLeast(1L)
+        val startedAt = System.nanoTime()
         var interrupted = false
+        var attempts = 0
         try {
             while (process.isAlive) {
+                val remainingNanos = timeoutNanos - (System.nanoTime() - startedAt)
+                if (remainingNanos <= 0L || attempts >= MAX_TERMINATION_ATTEMPTS) {
+                    throw terminationTimeout(process)
+                }
+                attempts++
                 try {
                     process.destroyForcibly()
-                } catch (failure: Throwable) {
-                    if (failure is InterruptedException) interrupted = true
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                } catch (_: Exception) {
+                    // Keep retrying within the fixed attempt and time bounds.
                 }
                 try {
-                    process.waitFor(FORCED_SHUTDOWN_RETRY_SECONDS, TimeUnit.SECONDS)
+                    val waitNanos = minOf(remainingNanos, FORCED_SHUTDOWN_RETRY_NANOS)
+                    process.waitFor(waitNanos, TimeUnit.NANOSECONDS)
                 } catch (_: InterruptedException) {
                     interrupted = true
                 }
@@ -39,5 +60,18 @@ internal object WindowsPowerShellProcess {
         }
     }
 
-    private const val FORCED_SHUTDOWN_RETRY_SECONDS = 2L
+    private fun terminationTimeout(process: Process): RouteConfigurationException {
+        val pid = try {
+            process.pid().toString()
+        } catch (_: UnsupportedOperationException) {
+            "unknown"
+        } catch (_: SecurityException) {
+            "unknown"
+        }
+        return RouteConfigurationException("Timed out terminating Windows route command process (pid=$pid)")
+    }
+
+    private const val TERMINATION_TIMEOUT_SECONDS = 10L
+    private const val MAX_TERMINATION_ATTEMPTS = 6
+    private val FORCED_SHUTDOWN_RETRY_NANOS = TimeUnit.SECONDS.toNanos(2L)
 }
