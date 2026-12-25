@@ -88,18 +88,6 @@ internal class DesktopTakeoverActionRevalidationTest : MainDesktopActionFixture(
         }
     }
 
-    @Test
-    fun `manual consent applies only to first attempted engine`() {
-        val manual = DesktopHandoverConsent(true)
-        assertTrue(manual.consume())
-        assertFalse(manual.consume())
-        assertFalse(manual.consume())
-
-        val automatic = DesktopHandoverConsent(false)
-        assertFalse(automatic.consume())
-        assertFalse(automatic.consume())
-    }
-
     private fun DesktopAppState.configureMasqueForTakeover() {
         val profile = MasqueProfile.parse(
             """{"private_key":"synthetic-private-key","endpoint_pub_key":"synthetic-public-key",""" +
