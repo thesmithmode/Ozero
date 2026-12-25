@@ -124,24 +124,23 @@ class DesktopHomeScreenTest {
     }
 
     @Test
-    fun `compact connected home fits the chart totals and engine controls above the dock`() = runComposeUiTest {
+    fun `compact connected home scrolls controls while keeping the dock accessible`() = runComposeUiTest {
         setContent { homeWithIpMetadata(DesktopConnectionIpMetadata("singbox", null), compactWindow = true) }
-        val power = onNodeWithContentDescription("Отключить VPN").getUnclippedBoundsInRoot()
-        val chart = onNodeWithTag("desktop_traffic_chart").getUnclippedBoundsInRoot()
-        val periods = onNodeWithTag("desktop_traffic_periods").getUnclippedBoundsInRoot()
+        val power = onNodeWithContentDescription("Отключить VPN").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val dock = onNodeWithTag("bottom_dock").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(power.bottom - power.top >= 160.dp)
+        assertTrue(dock.bottom <= 640.dp)
+        onNodeWithText("Выходной узел").performScrollTo().assertIsDisplayed()
+        onNodeWithTag("desktop_traffic_chart").performScrollTo().assertIsDisplayed()
+        for (text in listOf("↓ 1.0 MB", "↑ 2.0 KB")) {
+            onNodeWithText(text).performScrollTo().assertIsDisplayed()
+        }
+        onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG).performScrollTo().assertIsDisplayed()
         val engines = onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG).getUnclippedBoundsInRoot()
         val scrollbar = onNodeWithTag(DESKTOP_ENGINE_SCROLLBAR_TEST_TAG).getUnclippedBoundsInRoot()
-        val dock = onNodeWithTag("bottom_dock").getUnclippedBoundsInRoot()
-        assertTrue(power.bottom - power.top >= 96.dp)
-        assertTrue(power.bottom <= onNodeWithText("Выходной узел").getUnclippedBoundsInRoot().top)
-        assertTrue(chart.bottom - chart.top >= 96.dp && chart.bottom <= periods.top)
-        for (text in listOf("↓ 1.0 MB", "↑ 2.0 KB")) {
-            val total = onNodeWithText(text).assertIsDisplayed().getUnclippedBoundsInRoot()
-            assertTrue(total.top >= periods.bottom && total.bottom <= engines.top)
-        }
         assertTrue(engines.bottom <= scrollbar.top, "Engine row $engines overlaps scrollbar $scrollbar")
         assertTrue(scrollbar.bottom <= dock.top, "Scrollbar $scrollbar overlaps dock $dock")
-        assertTrue(dock.bottom <= 640.dp)
+        onNodeWithTag("bottom_dock").assertIsDisplayed()
     }
 
     @Test
@@ -961,8 +960,10 @@ class DesktopHomeScreenTest {
                         onDisconnectOther = {},
                         onOpenManualEngineSettings = {},
                     ),
+                    dock = { compact ->
+                        if (compactWindow) DesktopDock(DesktopTab.Home, compact) {}
+                    },
                 )
-                if (compactWindow) DesktopDock(DesktopTab.Home) {}
             }
         }
     }

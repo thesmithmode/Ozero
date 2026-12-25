@@ -12,10 +12,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -34,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -45,6 +42,9 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import ru.ozero.app.ui.HomeEnginePhase
 import ru.ozero.app.ui.components.ConnectionStatus
+import ru.ozero.app.ui.components.CompactHomeLayout
+import ru.ozero.app.ui.components.RegularHomeLayout
+import ru.ozero.app.ui.components.isCompactHomeLayout
 import ru.ozero.app.ui.components.ExitNodeCard
 import ru.ozero.app.ui.components.ExitNodeStatus
 import ru.ozero.app.ui.components.ExitNodeStatusValue
@@ -76,6 +76,7 @@ internal fun HomePage(
     model: DesktopHomePageModel,
     actions: DesktopHomePageActions,
     homeScrollState: ScrollState = LocalDesktopAppUiOverrides.current.homeScrollState ?: rememberScrollState(),
+    dock: @Composable (Boolean) -> Unit = {},
 ) {
     val browse = actions.onBrowseGfVpn
     var askCatalog by remember(browse != null) { mutableStateOf(false) }
@@ -98,32 +99,14 @@ internal fun HomePage(
     val warpSnapshot = model.session.warpSnapshot
     val engineAutoPriority = model.controls.engineAutoPriority
     val onManualEngineSelect = actions.onManualEngineSelect
-    val otherSessionActive = model.session.otherSession.active
     val otherSessionLabel = model.session.otherSession.label
     val otherSessionState = model.session.otherSession.state
     val otherSessionOperationPending = model.session.otherSession.operationPending
     val idle = connectionSnapshot.state == DesktopVpnController.State.STOPPED
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val fullHeight = maxHeight + desktopDockHeight + OzeroDesktopTokens.MainBottomSpacing
-        val largeText = LocalDensity.current.fontScale > 1f
-        val compact = maxWidth < 360.dp || fullHeight < 720.dp || largeText
+        val compact = isCompactHomeLayout(maxWidth, maxHeight, LocalDensity.current.fontScale)
         val inset = OzeroDesktopTokens.MainHorizontalPadding
-        HomeLayout(
-            fitPowerDisc = compact,
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(homeScrollState)
-                .heightIn(min = maxHeight)
-                .padding(top = if (compact) 8.dp else 0.dp),
-            verticalArrangement = if (compact) {
-                Arrangement.spacedBy(8.dp, Alignment.Top)
-            } else {
-                Arrangement.SpaceBetween
-            },
-        ) {
-            if (!compact) {
-                Spacer(Modifier.height(16.dp))
-            }
+        val status: @Composable () -> Unit = {
             Column(Modifier.padding(horizontal = inset), horizontalAlignment = Alignment.CenterHorizontally) {
                 HomeDesktopConnectionStatus(
                     connectionSnapshot,
@@ -149,7 +132,11 @@ internal fun HomePage(
                     HomeConnectProgress(model.progress, otherSessionLabel)
                 }
             }
+        }
+        val power: @Composable () -> Unit = {
             HomePowerControl(model, actions, compact, idle, onConnectAttempt)
+        }
+        val controls: @Composable () -> Unit = {
             HomeConnectionControls(
                 selectedEngineId = model.controls.uiSelectedEngineId,
                 engineAutoPriority = engineAutoPriority,
@@ -158,6 +145,30 @@ internal fun HomePage(
                 onUnavailableEngine = actions.onOpenManualEngineSettings,
             ) {
                 HomeStatusCards(model.session, compact, actions.onRefreshIp)
+            }
+        }
+        if (compact) {
+            CompactHomeLayout(
+                scrollState = homeScrollState,
+                body = {
+                    status()
+                    power()
+                    controls()
+                },
+                dock = { dock(true) },
+            )
+        } else {
+            // Desktop may have additional progress and catalog controls; keep overflow reachable.
+            Box(
+                modifier = Modifier.fillMaxSize().verticalScroll(homeScrollState).heightIn(min = maxHeight),
+                propagateMinConstraints = true,
+            ) {
+                RegularHomeLayout(
+                    status = status,
+                    power = power,
+                    controls = { controls() },
+                    dock = { dock(false) },
+                )
             }
         }
     }
@@ -183,39 +194,6 @@ private fun HomeConnectProgress(progress: DesktopConnectProgress, sessionLabel: 
         color = OzeroDesktopPalette.Text2,
         textAlign = TextAlign.Center,
     )
-}
-
-@Composable
-private fun HomeLayout(
-    fitPowerDisc: Boolean,
-    modifier: Modifier,
-    verticalArrangement: Arrangement.Vertical,
-    content: @Composable () -> Unit,
-) {
-    Layout(content = content, modifier = modifier) { children, bounds ->
-        val loose = bounds.copy(minWidth = 0, minHeight = 0)
-        val spacing = verticalArrangement.spacing.roundToPx() * (children.size - 1)
-        val items = if (fitPowerDisc) {
-            val (status, power, controls) = children
-            val header = status.measure(loose)
-            val body = controls.measure(loose)
-            val remaining = bounds.minHeight - header.height - body.height - spacing
-            val size = remaining.coerceIn(96.dp.roundToPx(), 204.dp.roundToPx())
-            val disc = power.measure(loose.copy(maxWidth = minOf(size, bounds.maxWidth), maxHeight = size))
-            listOf(header, disc, body)
-        } else {
-            children.map { it.measure(loose) }
-        }
-        val heights = IntArray(items.size) { items[it].height }
-        val height = maxOf(bounds.minHeight, heights.sum() + spacing)
-        val positions = IntArray(items.size)
-        with(verticalArrangement) { arrange(height, heights, positions) }
-        layout(bounds.maxWidth, height) {
-            items.forEachIndexed { index, item ->
-                item.placeRelative((bounds.maxWidth - item.width) / 2, positions[index])
-            }
-        }
-    }
 }
 
 @Composable

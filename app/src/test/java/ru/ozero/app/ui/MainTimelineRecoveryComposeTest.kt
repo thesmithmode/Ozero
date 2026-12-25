@@ -92,7 +92,12 @@ class MainTimelineRecoveryComposeTest {
     }
 
     @Test
-    fun idleHomeAt360DpForDesktopComparison() {
+    fun idleHomeAt360DpForDesktopComparison() = captureIdleHome(640)
+
+    @Test
+    fun idleHomeAt360By720DpForDesktopComparison() = captureIdleHome(720)
+
+    private fun captureIdleHome(height: Int) {
         lateinit var view: View
         val idle = connected.copy(
             tunnelState = TunnelState.Idle,
@@ -106,7 +111,7 @@ class MainTimelineRecoveryComposeTest {
         val callbacks = ExpertMainCallbacks({}, {}, {}, {}, {}, {})
         rule.setContent {
             view = LocalView.current
-            Box(Modifier.size(360.dp, 640.dp).testTag("home_comparison_viewport")) {
+            Box(Modifier.size(360.dp, height.dp).testTag("home_comparison_viewport")) {
                 OzeroTheme {
                     OzeroBackground(state = OzeroBackgroundState.Off, animate = false) {
                         ExpertMainContent(idle, callbacks)
@@ -117,10 +122,10 @@ class MainTimelineRecoveryComposeTest {
         val viewport = rule.onNodeWithTag("home_comparison_viewport").assertIsDisplayed()
         val size = viewport.getUnclippedBoundsInRoot()
         assertEquals(360.dp, size.right - size.left)
-        assertEquals(640.dp, size.bottom - size.top)
+        assertEquals(height.dp, size.bottom - size.top)
         val bounds = viewport.fetchSemanticsNode().boundsInRoot
         rule.runOnIdle {
-            saveComparisonScreenshot(view, bounds, "home-idle-360x640.png")
+            saveComparisonScreenshot(view, bounds, "home-idle-360x${height}.png")
         }
         text(R.string.main_status_disconnected).assertIsDisplayed()
     }

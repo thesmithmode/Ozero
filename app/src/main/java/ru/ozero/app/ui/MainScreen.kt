@@ -6,18 +6,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocationOn
@@ -39,6 +34,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.ozero.app.R
 import ru.ozero.app.ui.components.BottomDock
 import ru.ozero.app.ui.components.ConnectionStatus
+import ru.ozero.app.ui.components.CompactHomeLayout
+import ru.ozero.app.ui.components.RegularHomeLayout
+import ru.ozero.app.ui.components.isCompactHomeLayout
 import ru.ozero.app.ui.components.DockTab
 import ru.ozero.app.ui.components.EngineChipsRow
 import ru.ozero.app.ui.components.ExitNodeCard
@@ -127,7 +125,7 @@ internal fun isCompactMainLayout(
     height: Dp,
     fontScale: Float,
 ): Boolean =
-    width < 360.dp || height < 720.dp || fontScale > 1f
+    isCompactHomeLayout(width, height, fontScale)
 
 private const val URNETWORK_PEER_SEARCH_VISIBLE_THRESHOLD_S: Int = 20
 
@@ -192,40 +190,32 @@ internal fun ExpertMainContent(
             return@BoxWithConstraints
         }
 
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Spacer(modifier = Modifier.height(16.dp))
-
-            AnimatedContent(
-                targetState = switching to tunnelState,
-                transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) },
-                label = "status",
-            ) { (sw, s) ->
-                StatusLabel(s, sw, urnetworkPeerCount, isReconnecting)
-            }
-
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center,
-            ) {
-                PowerDisc(
-                    state = powerState,
-                    onClick = onConnectClick,
-                    contentDescription = stringResource(
-                        if (isConnected) R.string.a11y_disconnect_button else R.string.a11y_connect_button,
-                    ),
-                    diameterDp = 256,
-                )
-            }
-
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+        RegularHomeLayout(
+            status = {
+                AnimatedContent(
+                    targetState = switching to tunnelState,
+                    transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) },
+                    label = "status",
+                ) { (sw, s) ->
+                    StatusLabel(s, sw, urnetworkPeerCount, isReconnecting)
+                }
+            },
+            power = {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PowerDisc(
+                        state = powerState,
+                        onClick = onConnectClick,
+                        contentDescription = stringResource(
+                            if (isConnected) R.string.a11y_disconnect_button else R.string.a11y_connect_button,
+                        ),
+                        diameterDp = 256,
+                    )
+                }
+            },
+            controls = {
                 val visualConnected = isConnected ||
                     switching != null ||
                     tunnelState is TunnelState.Probing ||
@@ -259,127 +249,123 @@ internal fun ExpertMainContent(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                BottomDock(
-                    tabs = expertDockTabs(),
-                    activeTabId = DOCK_TAB_HOME,
-                    onTabSelected = { id ->
-                        when (id) {
-                            DOCK_TAB_SERVERS -> onOpenEngineParams(
-                                resolveUiSelectedEngine(
-                                    tunnelState = tunnelState,
-                                    switching = switching,
-                                    manualEngine = manualEngine,
-                                ),
-                            )
-                            DOCK_TAB_SPLIT_TUNNEL -> onOpenSplitTunnel()
-                            DOCK_TAB_SETTINGS -> onOpenSettings()
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-            }
+            },
+            dock = {
+                    BottomDock(
+                        tabs = expertDockTabs(),
+                        activeTabId = DOCK_TAB_HOME,
+                        onTabSelected = { id ->
+                            when (id) {
+                                DOCK_TAB_SERVERS -> onOpenEngineParams(
+                                    resolveUiSelectedEngine(
+                                        tunnelState = tunnelState,
+                                        switching = switching,
+                                        manualEngine = manualEngine,
+                                    ),
+                                )
+                                DOCK_TAB_SPLIT_TUNNEL -> onOpenSplitTunnel()
+                                DOCK_TAB_SETTINGS -> onOpenSettings()
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                    )
+                },
+            )
         }
     }
-}
 
-@Composable
-private fun CompactExpertMainContent(
-    state: ExpertMainState,
-    callbacks: ExpertMainCallbacks,
-) {
-    val visualConnected = state.isConnected ||
-        state.switching != null ||
-        state.tunnelState is TunnelState.Probing ||
-        state.tunnelState is TunnelState.Connecting
-    val scrollState = rememberScrollState()
-    Column(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(scrollState)
-                .padding(top = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            AnimatedContent(
-                targetState = state.switching to state.tunnelState,
-                transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) },
-                label = "compact_status",
-            ) { (switching, tunnelState) ->
-                StatusLabel(
-                    tunnelState,
-                    switching,
-                    state.urnetworkPeerCount,
-                    state.isReconnecting,
-                )
-            }
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center,
-            ) {
-                PowerDisc(
-                    state = state.powerState,
-                    onClick = callbacks.onConnectClick,
-                    contentDescription = stringResource(
-                        if (state.isConnected) R.string.a11y_disconnect_button else R.string.a11y_connect_button,
-                    ),
-                    diameterDp = 204,
-                )
-            }
-            ExpertStatusBadges(
-                visualConnected = visualConnected,
-                killswitchActive = state.killswitchActive,
-                manualEngine = state.manualEngine,
-                tunnelState = state.tunnelState,
-                switching = state.switching,
-                trafficMode = state.trafficMode,
-                urnetworkPeerCount = state.urnetworkPeerCount,
-                urnetworkPeerSearchSeconds = state.urnetworkPeerSearchSeconds,
-                ipInfo = state.ipInfo,
-                stats = state.stats,
-                speedHistory = state.speedHistory,
-                stagnant = state.stagnant,
-                healthStatus = state.healthStatus,
-                compactVertical = true,
-                onRefreshIpInfo = callbacks.onRefreshIpInfo,
-            )
-            EngineChipsRow(
-                selectedEngine = resolveUiSelectedEngine(
+    @Composable
+    private fun CompactExpertMainContent(
+        state: ExpertMainState,
+        callbacks: ExpertMainCallbacks,
+    ) {
+        val visualConnected = state.isConnected ||
+            state.switching != null ||
+            state.tunnelState is TunnelState.Probing ||
+            state.tunnelState is TunnelState.Connecting
+        val scrollState = rememberScrollState()
+        CompactHomeLayout(
+            scrollState = scrollState,
+            body = {
+                AnimatedContent(
+                    targetState = state.switching to state.tunnelState,
+                    transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) },
+                    label = "compact_status",
+                ) { (switching, tunnelState) ->
+                    StatusLabel(
+                        tunnelState,
+                        switching,
+                        state.urnetworkPeerCount,
+                        state.isReconnecting,
+                    )
+                }
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PowerDisc(
+                        state = state.powerState,
+                        onClick = callbacks.onConnectClick,
+                        contentDescription = stringResource(
+                            if (state.isConnected) R.string.a11y_disconnect_button else R.string.a11y_connect_button,
+                        ),
+                        diameterDp = 204,
+                    )
+                }
+                ExpertStatusBadges(
+                    visualConnected = visualConnected,
+                    killswitchActive = state.killswitchActive,
+                    manualEngine = state.manualEngine,
                     tunnelState = state.tunnelState,
                     switching = state.switching,
-                    manualEngine = state.manualEngine,
-                ),
-                engineOrder = state.engineAutoPriority,
-                onSelect = callbacks.onManualEngineSelect,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        BottomDock(
-            tabs = expertDockTabs(),
-            activeTabId = DOCK_TAB_HOME,
-            onTabSelected = { id ->
-                when (id) {
-                    DOCK_TAB_SERVERS -> callbacks.onOpenEngineParams(
-                        resolveUiSelectedEngine(
-                            tunnelState = state.tunnelState,
-                            switching = state.switching,
-                            manualEngine = state.manualEngine,
-                        ),
-                    )
-                    DOCK_TAB_SPLIT_TUNNEL -> callbacks.onOpenSplitTunnel()
-                    DOCK_TAB_SETTINGS -> callbacks.onOpenSettings()
-                }
+                    trafficMode = state.trafficMode,
+                    urnetworkPeerCount = state.urnetworkPeerCount,
+                    urnetworkPeerSearchSeconds = state.urnetworkPeerSearchSeconds,
+                    ipInfo = state.ipInfo,
+                    stats = state.stats,
+                    speedHistory = state.speedHistory,
+                    stagnant = state.stagnant,
+                    healthStatus = state.healthStatus,
+                    compactVertical = true,
+                    onRefreshIpInfo = callbacks.onRefreshIpInfo,
+                )
+                EngineChipsRow(
+                    selectedEngine = resolveUiSelectedEngine(
+                        tunnelState = state.tunnelState,
+                        switching = state.switching,
+                        manualEngine = state.manualEngine,
+                    ),
+                    engineOrder = state.engineAutoPriority,
+                    onSelect = callbacks.onManualEngineSelect,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             },
-            adaptiveLabels = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-        )
-    }
+            dock = {
+            BottomDock(
+                tabs = expertDockTabs(),
+                activeTabId = DOCK_TAB_HOME,
+                onTabSelected = { id ->
+                    when (id) {
+                        DOCK_TAB_SERVERS -> callbacks.onOpenEngineParams(
+                            resolveUiSelectedEngine(
+                                tunnelState = state.tunnelState,
+                                switching = state.switching,
+                                manualEngine = state.manualEngine,
+                            ),
+                        )
+                        DOCK_TAB_SPLIT_TUNNEL -> callbacks.onOpenSplitTunnel()
+                        DOCK_TAB_SETTINGS -> callbacks.onOpenSettings()
+                    }
+                },
+                adaptiveLabels = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        },
+    )
 }
 
 @Composable

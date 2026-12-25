@@ -8,26 +8,93 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.awt.image.BufferedImage
+import java.io.File
+import javax.imageio.ImageIO
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopLiveTraffic
+import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopHomeScreenStateMatrixTest {
+    @Test
+    fun `idle home at 360 by 640 dp for Android comparison`() = captureIdleHome(640)
+
+    @Test
+    fun `idle home at 360 by 720 dp for Android comparison`() = captureIdleHome(720)
+
+    private fun captureIdleHome(height: Int) = runComposeUiTest {
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(360.dp, height.dp).testTag("home_comparison_viewport")) {
+                    OzeroDesktopBackground(OzeroDesktopBackdropState.Off) {
+                        HomePage(
+                            model = model(engineOrder = listOf(
+                                "WARP", "URNETWORK", "BYEDPI", "SINGBOX", "FPTN", "MASQUE", "OPERA", "GFVPN",
+                            )),
+                            actions = actions(),
+                            dock = { compact -> DesktopDock(DesktopTab.Home, compact) {} },
+                        )
+                    }
+                }
+            }
+        }
+        val viewport = onNodeWithTag("home_comparison_viewport").assertIsDisplayed()
+        val bounds = viewport.getUnclippedBoundsInRoot()
+        assertEquals(360.dp, bounds.right - bounds.left)
+        assertEquals(height.dp, bounds.bottom - bounds.top)
+        onNodeWithText("Отключено").assertIsDisplayed()
+        onNodeWithTag("bottom_dock").assertIsDisplayed()
+        val image = viewport.captureToImage()
+        val pixels = IntArray(image.width * image.height)
+        image.readPixels(pixels)
+        assertTrue(pixels.any { it != pixels.first() })
+        val output = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
+        output.setRGB(0, 0, image.width, image.height, pixels, 0, image.width)
+        val directory = File("build/reports/ui-screens").apply { mkdirs() }
+        assertTrue(ImageIO.write(output, "png", directory.resolve("home-idle-360x${height}.png")))
+    }
+
+    @Test
+    fun `small failed window keeps the dock and engine selection reachable`() = runComposeUiTest {
+        val selectedTabs = mutableListOf<DesktopTab>()
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(260.dp, 400.dp)) {
+                    HomePage(
+                        model = model(retry = RetryScenario(DesktopVpnController.State.FAILED)),
+                        actions = actions(),
+                        dock = { compact -> DesktopDock(DesktopTab.Home, compact, selectedTabs::add) },
+                    )
+                }
+            }
+        }
+        onNodeWithText("Ошибка").assertIsDisplayed()
+        onNodeWithTag("power_disc").assertIsDisplayed()
+        onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG).performScrollTo().assertIsDisplayed()
+        onNodeWithTag("bottom_dock_tab_settings").assertIsDisplayed().performClick()
+        assertEquals(listOf(DesktopTab.Settings), selectedTabs)
+    }
+
     @Test
     fun `failed sessions retry only after confirmed cleanup for automatic and manual selection`() {
         listOf(null, "SINGBOX").forEach { engine ->
@@ -183,6 +250,7 @@ class DesktopHomeScreenStateMatrixTest {
         switching: Boolean = false,
         retry: RetryScenario = RetryScenario(),
         progress: DesktopConnectProgress? = null,
+        engineOrder: List<String> = emptyList(),
     ) = DesktopHomePageModel(
         profileError = null,
         session = DesktopHomePageSession(
@@ -217,7 +285,7 @@ class DesktopHomeScreenStateMatrixTest {
         ),
         controls = DesktopHomePageControls(
             manualEngineId = retry.manualEngineId,
-            engineAutoPriority = emptyList(),
+            engineAutoPriority = engineOrder,
             selectedEngineAvailable = true,
             selectedEngineSupported = false,
         ),
