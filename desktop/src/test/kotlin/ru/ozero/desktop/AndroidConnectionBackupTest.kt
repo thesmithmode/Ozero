@@ -170,6 +170,7 @@ internal class AndroidConnectionBackupTest {
         val data = transfer.data
         assertEquals(BackupCategory.standard, data.categories)
         assertEquals(1, transfer.byeDpiSkipped)
+        assertEquals(1, transfer.warpProfilesWithDefaultRoutes)
         val expectedByeDpiArgs = ByeDpiUiArgsBuilder.buildArgsOnly(ByeDpiUiSettings.DEFAULT).joinToString(" ")
         assertEquals(expectedByeDpiArgs, data.byeDpiSettings.args)
         assertEquals(listOf("fixture.example"), data.byeDpiSettings.hosts)
@@ -665,6 +666,44 @@ internal class MainAndroidConnectionTransferTest : MainDesktopActionFixture() {
         }
     }
 
+    @Test
+    fun `declining missing Android WARP routes preserves all existing settings`() {
+        val input = home.resolve("warp-routes-decline.ozb")
+        Files.write(input, portableAndroidBackup())
+        with(desktop) {
+            ui = DesktopAppUiOverrides()
+            val preferencesBefore = preferencesStore.snapshot()?.toList()
+            val profilesBefore = warpProfileStore.snapshot()?.toList()
+            val subscriptionsBefore = subscriptionStore.snapshot()?.toList()
+            var confirmed = false
+            backupDialogLauncher = object : DesktopBackupDialogLauncher {
+                override fun chooseBackupFile(save: Boolean) = input.toFile()
+                override fun requestPassword(confirm: Boolean): CharArray? = error("Unexpected password request")
+                override fun confirmImportWarning(
+                    title: String, message: String, continueLabel: String, cancelLabel: String,
+                ): Boolean {
+                    val language = DesktopStrings.resolveTag(userPreferences.languageTag)
+                    assertEquals(DesktopStrings.get("desktop_android_backup_warp_routes_warning", language, 1), message)
+                    assertEquals(profilesBefore, warpProfileStore.snapshot()?.toList())
+                    confirmed = true
+                    return false
+                }
+            }
+            SwingUtilities.invokeAndWait { importDesktopBackupCategories(setOf(BackupCategory.CORE)) }
+            awaitUi { !desktopBackupBusy && desktopBackupMessage != null }
+            assertTrue(confirmed)
+            assertEquals(preferencesBefore, preferencesStore.snapshot()?.toList())
+            assertEquals(profilesBefore, warpProfileStore.snapshot()?.toList())
+            assertEquals(subscriptionsBefore, subscriptionStore.snapshot()?.toList())
+            assertEquals(
+                DesktopStrings.get(
+                    "desktop_android_backup_import_cancelled", DesktopStrings.resolveTag(userPreferences.languageTag),
+                ),
+                desktopBackupMessage,
+            )
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
     fun `importing a catalogue without a sing-box selection keeps the WARP selection on disk`(includeWarp: Boolean) {
@@ -690,6 +729,9 @@ internal class MainAndroidConnectionTransferTest : MainDesktopActionFixture() {
             backupDialogLauncher = object : DesktopBackupDialogLauncher {
                 override fun chooseBackupFile(save: Boolean) = input.toFile()
                 override fun requestPassword(confirm: Boolean): CharArray? = error("Unexpected password request")
+                override fun confirmImportWarning(
+                    title: String, message: String, continueLabel: String, cancelLabel: String,
+                ): Boolean = true
             }
             SwingUtilities.invokeAndWait { importDesktopBackupCategories(setOf(BackupCategory.CORE)) }
             awaitUi { !desktopBackupBusy && desktopBackupMessage != null }
@@ -722,6 +764,9 @@ internal class MainAndroidConnectionTransferTest : MainDesktopActionFixture() {
             backupDialogLauncher = object : DesktopBackupDialogLauncher {
                 override fun chooseBackupFile(save: Boolean) = input.toFile()
                 override fun requestPassword(confirm: Boolean): CharArray? = error("Unexpected password request")
+                override fun confirmImportWarning(
+                    title: String, message: String, continueLabel: String, cancelLabel: String,
+                ): Boolean = true
             }
             SwingUtilities.invokeAndWait { importDesktopBackupCategories(setOf(BackupCategory.CORE)) }
             awaitUi { !desktopBackupBusy && desktopBackupMessage != null }
@@ -758,6 +803,9 @@ internal class MainAndroidConnectionTransferTest : MainDesktopActionFixture() {
                 override fun chooseBackupFile(save: Boolean) = input.toFile().also { assertFalse(save) }
                 override fun requestPassword(confirm: Boolean): CharArray? =
                     error("Android archive has no personal desktop password")
+                override fun confirmImportWarning(
+                    title: String, message: String, continueLabel: String, cancelLabel: String,
+                ): Boolean = true
             }
             SwingUtilities.invokeAndWait { importDesktopBackup() }
             awaitUi { !desktopBackupBusy && desktopBackupMessage != null }

@@ -68,6 +68,7 @@ internal class DesktopWarpProfileStore(
                 val profile = when (val parsed = DesktopWarpProfile.parse(config)) {
                     is DesktopWarpProfileResult.Parsed -> parsed.profile
                     DesktopWarpProfileResult.InvalidProfile,
+                    DesktopWarpProfileResult.UnsupportedPeerConfiguration,
                     DesktopWarpProfileResult.TooLarge -> throw IOException("Desktop WARP profile entry is invalid")
                 }
                 add(DesktopWarpProfileSlot(id = id, name = name, profile = profile))

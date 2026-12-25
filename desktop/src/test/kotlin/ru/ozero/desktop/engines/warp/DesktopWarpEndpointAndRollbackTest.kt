@@ -41,6 +41,16 @@ class DesktopWarpEndpointAndRollbackTest {
     }
 
     @Test
+    fun `unsupported preshared key or multiple peers are not silently dropped`() {
+        val original = (parse() as DesktopWarpProfileResult.Parsed).profile.render()
+        val withPresharedKey = original + "\nPrEsHaReDkEy = secret-value"
+        val multiplePeers = original + "\n[Peer]\nPublicKey = other-key\nEndpoint = 192.0.2.2:2408"
+        assertEquals(DesktopWarpProfileResult.UnsupportedPeerConfiguration, DesktopWarpProfile.parse(withPresharedKey))
+        assertEquals(DesktopWarpProfileResult.UnsupportedPeerConfiguration, DesktopWarpProfile.parse(multiplePeers))
+        assertTrue(DesktopWarpProfile.parse(original + "\n# PresharedKey = comment") is DesktopWarpProfileResult.Parsed)
+    }
+
+    @Test
     fun `invalid IPv4 or IPv6 interface entries reject the entire profile before startup`() {
         val invalid = listOf(
             "", ",", "10.64.0.1/33", "10.260.1.2/32", "10.0.0.1/-1", "10.0.0.1/a",

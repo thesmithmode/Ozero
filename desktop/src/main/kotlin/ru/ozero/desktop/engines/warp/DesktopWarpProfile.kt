@@ -3,6 +3,7 @@ package ru.ozero.desktop.engines.warp
 import ru.ozero.enginewarp.WarpConfParser
 import ru.ozero.enginewarp.WarpConfig
 import ru.ozero.enginewarp.WarpIniBuilder
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -13,8 +14,11 @@ import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 sealed interface DesktopWarpProfileResult {
     data class Parsed(val profile: DesktopWarpProfile) : DesktopWarpProfileResult
     data object InvalidProfile : DesktopWarpProfileResult
+    data object UnsupportedPeerConfiguration : DesktopWarpProfileResult
     data object TooLarge : DesktopWarpProfileResult
 }
+
+internal class UnsupportedDesktopWarpPeerException : IOException("Unsupported WARP peer configuration")
 
 /** Parsed profile retains unknown INI settings for round-trip editing. */
 class DesktopWarpProfile private constructor(
@@ -39,12 +43,31 @@ class DesktopWarpProfile private constructor(
             if (text.toByteArray(StandardCharsets.UTF_8).size > MAX_PROFILE_BYTES) {
                 return DesktopWarpProfileResult.TooLarge
             }
+            if (hasUnsupportedPeerConfiguration(text)) return DesktopWarpProfileResult.UnsupportedPeerConfiguration
             val parsed = WarpConfParser.parse(text).getOrNull()
                 ?: return DesktopWarpProfileResult.InvalidProfile
             if (!validInterfaceAddresses(parsed) || !validPeerEndpoint(parsed.peerEndpoint)) {
                 return DesktopWarpProfileResult.InvalidProfile
             }
             return DesktopWarpProfileResult.Parsed(DesktopWarpProfile(parsed, text))
+        }
+
+        private fun hasUnsupportedPeerConfiguration(text: String): Boolean {
+            var peerSections = 0
+            var inPeer = false
+            for (raw in text.lineSequence()) {
+                val line = raw.substringBefore('#').trim()
+                if (line.startsWith(';') || line.isEmpty()) continue
+                if (line.startsWith('[') && line.endsWith(']')) {
+                    inPeer = line.equals("[Peer]", ignoreCase = true)
+                    if (inPeer && ++peerSections > 1) return true
+                } else if (
+                    inPeer && '=' in line && line.substringBefore('=').trim().equals("PresharedKey", ignoreCase = true)
+                ) {
+                    return true
+                }
+            }
+            return false
         }
 
         private fun validInterfaceAddresses(config: WarpConfig): Boolean {

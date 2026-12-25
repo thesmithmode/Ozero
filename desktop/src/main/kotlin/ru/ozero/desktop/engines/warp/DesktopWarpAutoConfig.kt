@@ -267,6 +267,8 @@ internal class DesktopWarpAutoConfig(
         val parsed = when (val result = DesktopWarpProfile.parse(rawIni)) {
             is DesktopWarpProfileResult.Parsed -> result.profile
             DesktopWarpProfileResult.InvalidProfile -> throw IOException("WARP response contains an invalid profile")
+            DesktopWarpProfileResult.UnsupportedPeerConfiguration ->
+                throw IOException("WARP response contains an unsupported peer configuration")
             DesktopWarpProfileResult.TooLarge -> throw IOException("WARP response profile exceeds the size limit")
         }
         validateCloudflarePeer(parsed.config)

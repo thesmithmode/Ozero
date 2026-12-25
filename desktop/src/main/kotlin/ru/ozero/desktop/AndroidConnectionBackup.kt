@@ -84,6 +84,7 @@ internal object AndroidConnectionBackup {
         var omittedProfiles = 0
         var omittedRoutingGroups = 0
         var routingGroupsNeedingConfirmation = 0
+        var warpProfilesWithDefaultRoutes = 0
         var byeDpiSkipped = 0
         if (BackupCategory.CORE in requested) {
             val core = transferCore(root, restored)
@@ -93,6 +94,7 @@ internal object AndroidConnectionBackup {
                 omittedProfiles = core.omittedProfiles
                 omittedRoutingGroups = core.omittedRoutingGroups
                 routingGroupsNeedingConfirmation = core.routingGroupsNeedingConfirmation
+                warpProfilesWithDefaultRoutes = core.warpProfilesWithDefaultRoutes
             }
         }
         if (BackupCategory.MASQUE in requested && root.has("masque")) {
@@ -120,6 +122,7 @@ internal object AndroidConnectionBackup {
             restored, pausedRefresh, omittedProfiles, byeDpiSkipped,
             omittedRoutingGroups = omittedRoutingGroups,
             routingGroupsNeedingConfirmation = routingGroupsNeedingConfirmation,
+            warpProfilesWithDefaultRoutes = warpProfilesWithDefaultRoutes,
         )
     }
 
@@ -174,6 +177,7 @@ internal object AndroidConnectionBackup {
             data, singbox?.pausedConnectedOnlyRefresh == true,
             singbox?.omittedProfiles ?: 0, omittedRoutingGroups = omittedRoutingGroups,
             routingGroupsNeedingConfirmation = routingGroupsNeedingConfirmation,
+            warpProfilesWithDefaultRoutes = warp?.size ?: 0,
         )
     }
 
@@ -274,6 +278,7 @@ internal class AndroidConnectionTransfer(
     val byeDpiSkipped: Int = 0,
     val omittedRoutingGroups: Int = 0,
     val routingGroupsNeedingConfirmation: Int = 0,
+    val warpProfilesWithDefaultRoutes: Int = 0,
 )
 
 internal class NoPortableAndroidConnectionsException : IllegalArgumentException("No selected portable connections")

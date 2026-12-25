@@ -266,8 +266,8 @@ private fun linuxHelperFailureTextTail(code: String, params: JSONObject): String
         "Файлы Ozero в /usr/libexec/ozero повреждены или имеют небезопасные права. " +
             "Переустановите пакет: sudo apt install --reinstall ozero."
     "WARP_HANDSHAKE_TIMEOUT" ->
-        "Сервер WARP не ответил на рукопожатие. Возможно, UDP к Cloudflare блокируется в этой сети; " +
-            "попробуйте другой движок или другую сеть."
+        "Не подтверждено рукопожатие с заданным peer WARP. Причина не установлена: " +
+            "проверьте выбранный профиль, endpoint и доступность UDP в текущей сети."
     "ENGINE_START_FAILED" -> {
         val engine = HELPER_ENGINE_NAMES[params.optString("engine")] ?: "туннель"
         "Не удалось запустить $engine. Подробности ошибки записаны в журнал."

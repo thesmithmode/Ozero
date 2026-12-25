@@ -111,6 +111,22 @@ class DesktopWarpProfileStoreTest {
     }
 
     @Test
+    fun `unsupported peer configuration in the catalog is rejected without modifying it`() {
+        val file = directory.resolve("warp-profiles.json")
+        val store = DesktopWarpProfileStore(file)
+        val valid = slot()
+        val item = JSONObject()
+            .put("id", valid.id)
+            .put("name", valid.name)
+            .put("config", valid.profile.runtimeConfig() + "\nPresharedKey = secret-value")
+        val unsupported = JSONObject().put("version", 1).put("profiles", JSONArray().put(item))
+        val bytes = unsupported.toString().toByteArray()
+        Files.write(file, bytes)
+        assertThrows(IOException::class.java) { store.load() }
+        assertTrue(bytes.contentEquals(Files.readAllBytes(file)))
+    }
+
+    @Test
     fun `profile store rejects file larger than the maximum before parsing`() {
         val file = directory.resolve("warp-profiles.json")
         Files.writeString(file, " ".repeat(4_194_305))

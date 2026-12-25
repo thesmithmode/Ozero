@@ -31,6 +31,7 @@ internal fun editDesktopWarpProfile(
         when (val result = DesktopWarpProfile.parse(candidate.render())) {
             is DesktopWarpProfileResult.Parsed -> slot.copy(name = name, profile = result.profile)
             DesktopWarpProfileResult.InvalidProfile,
+            DesktopWarpProfileResult.UnsupportedPeerConfiguration,
             DesktopWarpProfileResult.TooLarge -> null
         }
     } catch (failure: Exception) {

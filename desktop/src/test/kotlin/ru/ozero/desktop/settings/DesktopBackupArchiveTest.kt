@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.engines.warp.UnsupportedDesktopWarpPeerException
 
 @Suppress("LargeClass")
 class DesktopBackupArchiveTest {
@@ -338,6 +339,17 @@ class DesktopBackupArchiveTest {
             assertThrows(java.io.IOException::class.java) {
                 DesktopBackupArchive.decrypt(legacyArchive(document.toString(), 6, password), password)
             }
+        }
+    }
+
+    @Test
+    fun `archive rejects unsupported WARP peer before returning a restore payload`() {
+        val password = "correct horse battery staple".toCharArray()
+        val entry = warpEntry(config = WARP_CONFIG + "\nPresharedKey = secret-value")
+        val document = versionSixDocument(JSONArray().put(entry))
+        val archive = legacyArchive(document.toString(), 6, password)
+        assertThrows(UnsupportedDesktopWarpPeerException::class.java) {
+            DesktopBackupArchive.decrypt(archive, password)
         }
     }
 

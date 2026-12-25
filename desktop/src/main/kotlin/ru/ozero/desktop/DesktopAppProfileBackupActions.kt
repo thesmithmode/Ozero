@@ -20,6 +20,7 @@ import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
+import ru.ozero.desktop.engines.warp.UnsupportedDesktopWarpPeerException
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopBackupArchive
 import ru.ozero.desktop.settings.DesktopBackupRollbackException
@@ -151,6 +152,11 @@ private fun DesktopAppState.applyWarpProfileImport(fileName: String, result: Des
         }
         DesktopWarpProfileResult.TooLarge -> {
             warpProfileError = "Файл WARP .conf превышает допустимый размер."
+        }
+        DesktopWarpProfileResult.UnsupportedPeerConfiguration -> {
+            warpProfileError = DesktopStrings.get(
+                "desktop_warp_unsupported_peer", DesktopStrings.resolveTag(userPreferences.languageTag),
+            )
         }
     }
 }
@@ -523,14 +529,21 @@ private suspend fun DesktopAppState.prepareBackupImport(
     } else {
         null
     }
-    val affectedGroups = transfer?.routingGroupsNeedingConfirmation ?: 0
-    if (affectedGroups > 0) {
+    val warnings = buildList {
+        val groups = transfer?.routingGroupsNeedingConfirmation ?: 0
+        if (groups > 0) {
+            add(DesktopStrings.get("desktop_android_backup_routing_groups_warning", importLanguage, groups))
+        }
+        val warpProfiles = transfer?.warpProfilesWithDefaultRoutes ?: 0
+        if (warpProfiles > 0) {
+            add(DesktopStrings.get("desktop_android_backup_warp_routes_warning", importLanguage, warpProfiles))
+        }
+    }
+    if (warnings.isNotEmpty()) {
         val accepted = withContext(Dispatchers.Main) {
             backupDialogs.confirmImportWarning(
                 DesktopStrings.get("desktop_android_backup_import_warning_title", importLanguage),
-                DesktopStrings.get(
-                    "desktop_android_backup_routing_groups_warning", importLanguage, affectedGroups,
-                ),
+                warnings.joinToString("\n\n"),
                 DesktopStrings.get("desktop_android_backup_import_continue", importLanguage),
                 DesktopStrings.get("desktop_android_backup_import_cancel", importLanguage),
             )
@@ -550,6 +563,7 @@ private fun DesktopAppState.publishBackupImport(result: Result<ImportedDesktopBa
         if (failure is DesktopBackupRollbackException) desktopBackupRecoveryRequired = true
         val language = DesktopStrings.resolveTag(userPreferences.languageTag)
         desktopBackupMessage = when (failure) {
+            is UnsupportedDesktopWarpPeerException -> DesktopStrings.get("desktop_warp_unsupported_peer", language)
             is InvalidAndroidConnectionArchive ->
                 DesktopStrings.get("desktop_android_backup_invalid", language)
             is NoPortableAndroidConnectionsException ->

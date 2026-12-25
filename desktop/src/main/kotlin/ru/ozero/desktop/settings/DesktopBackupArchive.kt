@@ -9,6 +9,7 @@ import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
+import ru.ozero.desktop.engines.warp.UnsupportedDesktopWarpPeerException
 import ru.ozero.desktop.engines.masque.MasqueProfile
 import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
@@ -436,6 +437,7 @@ internal object DesktopBackupArchive {
                 }
                 val profile = when (val result = DesktopWarpProfile.parse(config)) {
                     is DesktopWarpProfileResult.Parsed -> result.profile
+                    DesktopWarpProfileResult.UnsupportedPeerConfiguration -> throw UnsupportedDesktopWarpPeerException()
                     DesktopWarpProfileResult.InvalidProfile,
                     DesktopWarpProfileResult.TooLarge -> throw IOException("Backup WARP profile is invalid")
                 }

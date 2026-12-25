@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.settings.BackupCategory
 import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
 internal class MainDesktopImportRecoveryCoverageTest : MainDesktopActionFixture() {
@@ -28,6 +29,9 @@ internal class MainDesktopImportRecoveryCoverageTest : MainDesktopActionFixture(
                 DesktopWarpProfileResult.InvalidProfile
             },
             "Файл WARP .conf превышает допустимый размер." to { DesktopWarpProfileResult.TooLarge },
+            DesktopStrings.get("desktop_warp_unsupported_peer", DesktopStrings.resolveTag(desktop.userPreferences.languageTag)) to {
+                DesktopWarpProfileResult.UnsupportedPeerConfiguration
+            },
             "WARP .conf должен быть в кодировке UTF-8." to { throw CharacterCodingException() },
             "Не удалось прочитать WARP .conf." to { throw IOException("unreadable") },
         )
