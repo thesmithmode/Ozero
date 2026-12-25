@@ -106,6 +106,8 @@ class FptnDesktopSettingsScreenTest {
         onNodeWithTag("fptn_bot_hint").assertExists()
         onNodeWithTag("fptn_server_list").assertDoesNotExist()
         onNodeWithText("Не удалось прочитать токен FPTN.").assertExists()
+        onNodeWithText("Ключ не задан").assertDoesNotExist()
+        onNodeWithText("Ключ сохранён").assertDoesNotExist()
         onNodeWithText("Токен хранится локально, чтобы его не приходилось импортировать при каждом запуске.")
             .assertExists()
         onNodeWithText("Импортировать токен").assertIsEnabled()
@@ -236,6 +238,7 @@ class FptnDesktopSettingsScreenTest {
 
         onNodeWithText("Не удалось запустить FPTN.").assertExists()
         onNodeWithText("Не удалось поднять системный TUN").assertExists()
+        onNodeWithText("Ключ не задан").assertExists()
         onNodeWithText("Импортировать токен").assertIsNotEnabled()
         onNodeWithText("Отключить FPTN").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
         waitForIdle()
@@ -243,7 +246,7 @@ class FptnDesktopSettingsScreenTest {
     }
 
     @Test
-    fun `saved token is masked editable only when idle and remains saved after a replacement`() = runComposeUiTest {
+    fun `saved token is hidden editable only when idle and remains saved after a replacement`() = runComposeUiTest {
         val server = FptnDesktopServer("Existing", "server.example", 443, "fingerprint", null)
         var state by mutableStateOf(DesktopVpnController.State.STOPPED)
         val submitted = mutableListOf<String>()
@@ -264,6 +267,9 @@ class FptnDesktopSettingsScreenTest {
                 }
             }
         }
+        onNodeWithText("Ключ сохранён").assertExists()
+        onNodeWithText("********").assertDoesNotExist()
+        onNodeWithText("replacement").assertDoesNotExist()
         onNodeWithTag("fptn_token_field").assertIsNotEnabled()
         onNodeWithTag("fptn_token_save").assertDoesNotExist()
         onNodeWithTag("fptn_token_edit").performScrollTo().assertIsEnabled().performClick()
@@ -271,6 +277,9 @@ class FptnDesktopSettingsScreenTest {
         onNodeWithTag("fptn_token_save").performClick()
         onNodeWithTag("fptn_token_field").assertIsEnabled().performTextReplacement("replacement")
         onNodeWithTag("fptn_token_save").performClick()
+        onNodeWithText("Ключ сохранён").assertExists()
+        onNodeWithText("********").assertDoesNotExist()
+        onNodeWithText("replacement").assertDoesNotExist()
         onNodeWithTag("fptn_token_field").assertIsNotEnabled()
         onNodeWithTag("fptn_token_save").assertDoesNotExist()
         onNodeWithTag("fptn_token_edit").assertIsEnabled()

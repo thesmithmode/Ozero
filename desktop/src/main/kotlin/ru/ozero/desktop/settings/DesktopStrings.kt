@@ -213,6 +213,8 @@ desktop_auto_save_failed|Не удалось сохранить режим Ав�
 desktop_servers_heading|Серверы|Servers|服务器|Servidores|الخوادم|Serveurs|सर्वर|Servidores|Server|サーバー
 desktop_tray_show|Показать Ozero|Show Ozero|显示 Ozero|Mostrar Ozero|إظهار Ozero|Afficher Ozero|Ozero दिखाएँ|Mostrar Ozero|Ozero anzeigen|Ozero を表示
 desktop_tray_quit|Выход|Quit|退出|Salir|خروج|Quitter|बाहर निकलें|Sair|Beenden|終了
+desktop_fptn_token_saved|Ключ сохранён|Key saved|密钥已保存|Clave guardada|تم حفظ المفتاح|Clé enregistrée|कुंजी सहेजी गई|Chave salva|Schlüssel gespeichert|キーを保存しました
+desktop_fptn_token_missing|Ключ не задан|No key set|未设置密钥|No hay clave configurada|لم يتم تعيين مفتاح|Aucune clé définie|कुंजी सेट नहीं है|Nenhuma chave definida|Kein Schlüssel festgelegt|キー未設定
 desktop_fptn_saved_value|Сохранённое значение: %s|Saved value: %s|已保存的值：%s|Valor guardado: %s|القيمة المحفوظة: %s|Valeur enregistrée : %s|सेव किया गया मान: %s|Valor salvo: %s|Gespeicherter Wert: %s|保存済みの値：%s
 desktop_tray_wait|Подождите…|Please wait…|请稍候…|Espera…|انتظر…|Patientez…|कृपया प्रतीक्षा करें…|Aguarde…|Bitte warten…|お待ちください…
 desktop_tray_active|Активный сеанс|Session active|会话进行中|Sesión activa|جلسة نشطة|Session active|सत्र सक्रिय है|Sessão ativa|Sitzung aktiv|セッション実行中

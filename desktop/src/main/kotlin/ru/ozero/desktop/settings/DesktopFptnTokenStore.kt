@@ -83,7 +83,8 @@ class DesktopFptnTokenStore(
         } finally {
             bytes.fill(0)
         }
-        return parsed
+        return load()?.takeIf { it.rawToken == parsed.rawToken }
+            ?: throw IOException("FPTN token could not be verified after saving")
     }
 
     @Synchronized

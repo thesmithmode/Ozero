@@ -26,6 +26,7 @@ class DesktopFptnTokenStoreTest {
         val saved = store.save(rawToken)
         val loaded = store.load()
 
+        assertEquals(loaded, saved)
         assertEquals(rawToken, saved.rawToken)
         assertEquals(rawToken, loaded?.rawToken)
         assertEquals("user-secret", loaded?.token?.username)

@@ -241,10 +241,14 @@ private fun DesktopFptnTokenCard(
     var tokenDraft by remember(servers) { mutableStateOf("") }
     var tokenEditing by remember(servers) { mutableStateOf(servers.isEmpty()) }
     FptnTokenCard(
-        tokenDraft = if (tokenEditing) tokenDraft else "********",
+        tokenDraft = tokenDraft,
         error = tokenActions.importError,
         labels = FptnTokenLabels(
-            title = desktopString("fptn_section_token"),
+            title = when {
+                tokenActions.importError != null -> desktopString("fptn_section_token")
+                servers.isEmpty() -> desktopString("desktop_fptn_token_missing")
+                else -> desktopString("desktop_fptn_token_saved")
+            },
             description = desktopString("fptn_section_token_description"),
             hint = desktopString("fptn_token_hint"),
             save = desktopString("fptn_token_save"),
