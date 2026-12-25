@@ -810,7 +810,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("jacocoTestReport jacocoTestCoverageVerification -x test -x :shared-routing-ui:jvmTest", kotlin)
 
     def test_installed_deb_vpn_smoke_runs_full_lifecycle_in_isolated_namespace(self):
-        smoke = (REPOSITORY_ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/InstalledLinuxVpnLifecycleSmoke.kt").read_text(
+        smoke = (REPOSITORY_ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/InstalledLinuxVpnLifecycleSmoke.kt").read_text(
             encoding="utf-8",
         )
         step = job_block(".github/workflows/desktop.yml", "linux-deb")
@@ -912,10 +912,10 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("OZERO_INSTALLED_LINUX_IPV6_BLOCK_LAB_OK", ipv6_step)
         self.assertEqual(job.count("desktop/tests/smoke_linux_deb_ipv6_block.py"), 1)
         ipv6_smoke = (REPOSITORY_ROOT / (
-            "desktop/src/main/kotlin/ru/ozero/desktop/InstalledLinuxIpv6BlockSmoke.kt"
+            "desktop/src/smoke/kotlin/ru/ozero/desktop/InstalledLinuxIpv6BlockSmoke.kt"
         )).read_text(encoding="utf-8")
         lifecycle = (REPOSITORY_ROOT / (
-            "desktop/src/main/kotlin/ru/ozero/desktop/InstalledLinuxVpnLifecycleSmoke.kt"
+            "desktop/src/smoke/kotlin/ru/ozero/desktop/InstalledLinuxVpnLifecycleSmoke.kt"
         )).read_text(encoding="utf-8")
         for invariant in (
             "repeat(2)", "ipv6Enabled = false", "check(!ports.udpRequest())",

@@ -482,7 +482,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertLess(reset_call, inheritance_call)
 
     def test_installed_warp_smoke_requires_unelevated_ui_and_starts_via_broker(self):
-        smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(encoding="utf-8")
+        smoke = (ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(encoding="utf-8")
         connection = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/engines/warp/DesktopWarpConnection.kt").read_text(encoding="utf-8")
         self.assertIn("WindowsElevationStatus.UNELEVATED", smoke)
         self.assertIn("WindowsNetworkBrokerClient.shared.startWarpSession", connection)
@@ -494,7 +494,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn('"package:health-check-started"', smoke)
         self.assertIn('"package:warp-rollback-started"', smoke)
         self.assertIn('"package:hev-started"', smoke)
-        warp_smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWarpPackageSmoke.kt").read_text(encoding="utf-8")
+        warp_smoke = (ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/DesktopWarpPackageSmoke.kt").read_text(encoding="utf-8")
         self.assertIn('"package:generated-warp-runtime-started"', warp_smoke)
         self.assertIn('"package:generated-warp-runtime-active"', warp_smoke)
         self.assertIn('"package:generated-warp-runtime-stop-started"', warp_smoke)
@@ -685,7 +685,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertNotIn("https://", summary)
 
     def test_installed_windows_hev_smoke_proves_http_dns_reconnect_and_route_restore(self):
-        smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
+        smoke = (ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
             encoding="utf-8",
         )
         self.assertIn("verifyInstalledHevTraffic(reportStage)", smoke)
@@ -758,7 +758,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertEqual(smoke_helper.count("Add-Type -TypeDefinition $source -Language CSharp"), 1)
 
     def test_installed_warp_smoke_injects_post_lease_failure_and_proves_exact_route_restore(self):
-        smoke_path = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt"
+        smoke_path = ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt"
         smoke = smoke_path.read_text(encoding="utf-8")
         self.assertIn("verifyInstalledWarpFailureRollback(reportStage)", smoke)
         self.assertIn("internal fun verifyInstalledWarpFailureRollback(", smoke)
@@ -795,7 +795,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertNotIn("https://", smoke[smoke.index("private val ROLLBACK_PROFILE"):])
 
     def test_installed_warp_rollback_reports_only_fixed_phases(self):
-        smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
+        smoke = (ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
             encoding="utf-8",
         )
         sanitizer = (ROOT / "desktop/tests/Get-SafeSmokeStages.ps1").read_text(encoding="utf-8")
@@ -823,7 +823,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
             self.assertIn(f"'warp-rollback-{stage}'", sanitizer)
 
     def test_installed_warp_smoke_uses_distinct_typed_route_and_service_observer_operations(self):
-        smoke_path = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt"
+        smoke_path = ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt"
         smoke = smoke_path.read_text(encoding="utf-8")
         route_query = smoke[
             smoke.index("internal fun routeSnapshot"):smoke.index("internal fun warpTunnelServiceExists")
@@ -845,7 +845,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn('fields[0] in values', smoke)
 
     def test_installed_warp_smoke_uses_bounded_validated_elevated_observer(self):
-        smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
+        smoke = (ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
             encoding="utf-8",
         )
         workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
@@ -880,7 +880,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
     def test_installed_service_observer_accepts_runtime_service_names_only(self):
         windows_source = SERVICE_SOURCE.parent
         provider = (windows_source / "WindowsAmneziaWarpSessionProvider.kt").read_text(encoding="utf-8")
-        smoke = (windows_source.parents[1] / "DesktopWindowsPackageSmoke.kt").read_text(encoding="utf-8")
+        smoke = (ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(encoding="utf-8")
         observer = (ROOT / "desktop/tests/Invoke-WindowsRouteObserver.ps1").read_text(encoding="utf-8")
         alias = "ozero0123abcde"
         prefixes = re.findall(r'"([A-Za-z]+)\\\$\$tunnelName"', provider)
@@ -902,7 +902,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
                 self.assertIsNone(pattern.fullmatch(name))
 
     def test_installed_route_observer_scopes_and_validates_route_rows(self):
-        smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
+        smoke = (ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
             encoding="utf-8",
         )
         route_snapshot = smoke[smoke.index("internal fun routeSnapshot"):smoke.index("internal fun warpTunnelServiceExists")]

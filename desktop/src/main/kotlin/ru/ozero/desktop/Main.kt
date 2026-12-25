@@ -120,16 +120,13 @@ private fun recoverInterruptedDesktopRestore(): Boolean {
 
 internal class DesktopCommandRunner(
     private val stage: (String) -> Unit = ::recordWindowsHealthcheckStage,
-    private val byeDpi: () -> Unit = { runByeDpiPackageUiSmoke() },
-    private val linuxFirstLaunch: () -> Unit = DesktopLinuxFirstLaunchSmoke::run,
-    private val linuxPackage: () -> Unit = {
-        DesktopLinuxFirstLaunchSmoke.run()
-        DesktopLinuxPackageSmoke.run(installedPackageSmoke = true)
-    },
-    private val linuxVpn: () -> Unit = { InstalledLinuxVpnLifecycleSmoke.run() },
-    private val linuxHandover: () -> Unit = { InstalledLinuxVpnHandoverSmoke.run() },
-    private val linuxGfVpn: () -> Boolean = { InstalledLinuxGfVpnSmoke.run() },
-    private val windowsPackage: ((String) -> Unit) -> Unit = { DesktopWindowsPackageSmoke.run(it) },
+    private val byeDpi: () -> Unit = { desktopPackageChecks().byeDpi() },
+    private val linuxFirstLaunch: () -> Unit = { desktopPackageChecks().linuxFirstLaunch() },
+    private val linuxPackage: () -> Unit = { desktopPackageChecks().linuxPackage() },
+    private val linuxVpn: () -> Unit = { desktopPackageChecks().linuxVpn() },
+    private val linuxHandover: () -> Unit = { desktopPackageChecks().linuxHandover() },
+    private val linuxGfVpn: () -> Boolean = { desktopPackageChecks().linuxGfVpn() },
+    private val windowsPackage: ((String) -> Unit) -> Unit = { desktopPackageChecks().windowsPackage(it) },
     private val service: () -> Unit = { ru.ozero.desktop.vpn.windows.service.WindowsNetworkServiceHost.run() },
     private val health: (java.util.UUID, (String) -> Unit) -> Unit = { id, report ->
         ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient.shared.healthCheck(id, report)

@@ -50,6 +50,7 @@ CORE_PARTS = tuple(
         "installation-state",
         "request-and-broker-manifests",
         "route-leases",
+        "route-conflict-inspection",
         "vpn-handover",
         "route-plan",
         "bridge-probe-lookups",
@@ -736,7 +737,12 @@ def source_roots(repo: Path) -> list[Path]:
     for base in repo.iterdir():
         if not base.is_dir() or base.name == "buildSrc":
             continue
-        for source_set in ("src/main/java", "src/main/kotlin", "src/commonMain/kotlin", "src/jvmMain/kotlin"):
+        source_sets = ("src/main/java", "src/main/kotlin", "src/commonMain/kotlin", "src/jvmMain/kotlin")
+        # Desktop acceptance packages are built with desktopPackageSmokes=true.
+        # Their installed probes and the code they exercise both stay in the 95% gate.
+        if base.name == "desktop":
+            source_sets += ("src/smoke/kotlin",)
+        for source_set in source_sets:
             path = base / source_set
             if path.is_dir():
                 roots.add(path)

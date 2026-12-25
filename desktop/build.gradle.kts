@@ -41,10 +41,18 @@ jacoco {
     toolVersion = "0.8.14"
 }
 
+// Only the installed-package acceptance workflow opts into embedding the harness.
+val desktopPackageSmokes = providers.gradleProperty("desktopPackageSmokes")
+    .map(String::toBooleanStrict)
+    .orElse(false)
+    .get()
+val packageChecksSource = if (desktopPackageSmokes) "src/smoke/kotlin" else "src/production/kotlin"
+
 kotlin {
     jvmToolchain(17)
     sourceSets {
         main {
+            kotlin.srcDir(packageChecksSource)
             kotlin.srcDir("../shared-ui/src/main/kotlin")
             kotlin.srcDir("../shared-warp-settings/src/main/kotlin")
             kotlin.srcDir("../singbox-fmt/src/main/java")
@@ -54,6 +62,11 @@ kotlin {
         // The shared sources above ship in the desktop bundle and are counted by its
         // coverage gate, so their existing pure-JVM unit tests run in the desktop suite too.
         test {
+            // Unit tests still exercise the harness when constructing the normal distribution.
+            if (!desktopPackageSmokes) {
+                kotlin.srcDir("src/smoke/kotlin")
+                kotlin.exclude("**/InstalledPackageChecks.kt")
+            }
             kotlin.srcDir("../shared-ui/src/test/kotlin")
             kotlin.srcDir("../shared-warp-settings/src/test/kotlin")
             kotlin.srcDir("../singbox-fmt/src/test/java")
@@ -198,6 +211,7 @@ val sharedRoutingUi = project(":shared-routing-ui")
 val desktopCoverageSources = files(
     layout.projectDirectory.dir("../shared-ui/src/main/kotlin"),
     layout.projectDirectory.dir("src/main/kotlin"),
+    layout.projectDirectory.dir(packageChecksSource),
     layout.projectDirectory.dir("src/main/java"),
     layout.projectDirectory.dir("../shared-warp-settings/src/main/kotlin"),
     layout.projectDirectory.dir("../singbox-fmt/src/main/java"),

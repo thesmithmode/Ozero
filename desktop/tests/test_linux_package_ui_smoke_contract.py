@@ -5,13 +5,28 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 MAIN = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/Main.kt"
 BYE_DPI_SCREEN = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/ByeDpiDesktopSettingsScreen.kt"
-SMOKE = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopByeDpiPackageUiSmoke.kt"
+SMOKE = ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/DesktopByeDpiPackageUiSmoke.kt"
 BUILD = ROOT / "desktop/build.gradle.kts"
 VERSION_CATALOG = ROOT / "gradle/libs.versions.toml"
 WORKFLOW = ROOT / ".github/workflows/desktop.yml"
 
 
 class LinuxPackageUiSmokeContractTest(unittest.TestCase):
+    def test_installed_harness_is_opt_in_and_enabled_for_exact_artifact_acceptance(self):
+        build = BUILD.read_text(encoding="utf-8")
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn('providers.gradleProperty("desktopPackageSmokes")', build)
+        self.assertIn(".orElse(false)", build.split('gradleProperty("desktopPackageSmokes")', 1)[1].split(".get()", 1)[0])
+        self.assertIn('if (desktopPackageSmokes) "src/smoke/kotlin" else "src/production/kotlin"', build)
+        self.assertIn("kotlin.srcDir(packageChecksSource)", build)
+        self.assertIn("layout.projectDirectory.dir(packageChecksSource)", build)
+        self.assertIn("ORG_GRADLE_PROJECT_desktopPackageSmokes: 'true'", workflow)
+        self.assertFalse(list(MAIN.parent.glob("*Smoke*.kt")))
+        self.assertGreaterEqual(len(list(SMOKE.parent.glob("*Smoke*.kt"))), 17)
+        release = ROOT / "desktop/src/production/kotlin/ru/ozero/desktop/ReleasePackageChecks.kt"
+        self.assertIn('error("Installed-package checks are only available in acceptance builds")',
+                      release.read_text(encoding="utf-8"))
+
     def test_packaged_runtime_includes_http_client_for_gfvpn_startup(self):
         distributions = BUILD.read_text(encoding="utf-8").split("nativeDistributions {", 1)[1]
         shared_settings = distributions.split("linux {", 1)[0].split("windows {", 1)[0]
@@ -47,7 +62,10 @@ class LinuxPackageUiSmokeContractTest(unittest.TestCase):
         self.assertIn("when (command)", main)
         self.assertIn("DesktopCliCommand.LINUX_BYE_DPI_UI_SMOKE -> byeDpi()", main)
         self.assertIn('LINUX_BYE_DPI_UI_SMOKE("--linux-bye-dpi-ui-smoke")', main)
-        self.assertIn("byeDpi: () -> Unit = { runByeDpiPackageUiSmoke() }", main)
+        self.assertIn("byeDpi: () -> Unit = { desktopPackageChecks().byeDpi() }", main)
+        checks = SMOKE.with_name("InstalledPackageChecks.kt").read_text(encoding="utf-8")
+        self.assertIn("override fun byeDpi() = runByeDpiPackageUiSmoke()", checks)
+        self.assertIn("fun desktopPackageChecks(): DesktopPackageChecks = InstalledPackageChecks", checks)
         main_entry = main[main.index("fun main(args: Array<String>)"):]
         smoke_dispatch = main_entry.index("DesktopCommandRunner().run(command)")
         smoke_return = main_entry.index("return", smoke_dispatch)
@@ -60,7 +78,8 @@ class LinuxPackageUiSmokeContractTest(unittest.TestCase):
             main_entry.index("DesktopCliCommand.LINUX_PACKAGE_SMOKE ->"):
             main_entry.index("DesktopCliCommand.LINUX_INSTALLED_VPN_SMOKE ->")
         ]
-        package_command = main[main.index("private val linuxPackage:"):main.index("private val linuxVpn:")]
+        self.assertIn("linuxPackage: () -> Unit = { desktopPackageChecks().linuxPackage() }", main)
+        package_command = checks[checks.index("override fun linuxPackage()"):checks.index("override fun linuxVpn()")]
         self.assertLess(
             package_command.index("DesktopLinuxFirstLaunchSmoke.run()"),
             package_command.index("DesktopLinuxPackageSmoke.run(installedPackageSmoke = true)"),

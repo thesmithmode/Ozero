@@ -436,6 +436,18 @@ class AggregateTest(unittest.TestCase):
         coverage.production_sources(self.root, missing)
         self.assertIn("Ambiguous JaCoCo source actual/pkg/New.kt", missing[-1])
 
+    def test_installed_desktop_harness_still_requires_line_evidence(self):
+        harness = self.root / "desktop/src/smoke/kotlin/InstalledChecks.kt"
+        harness.parent.mkdir(parents=True)
+        harness.write_text("package pkg\nfun checkInstalled() = true")
+        report = self.root / "report.xml"
+        report.write_text("<report/>")
+        missing = []
+        sources = coverage.production_sources(self.root, missing)
+        self.assertEqual(sources["pkg/InstalledChecks.kt"], harness)
+        coverage.verify_production_sources(sources, report, missing)
+        self.assertIn(f"JaCoCo missing executable production source: {harness}", missing)
+
     def test_jacoco_recovers_unexecuted_implementation_once_and_filters_bridge(self):
         cli = Path(os.environ.get("JACOCO_CLI", "/tmp/jacococli.jar"))
         if not cli.is_file():
