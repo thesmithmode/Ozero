@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.settings.DesktopLogStore
 
 class OperaDesktopEngineStartupErrorMatrixTest {
     @TempDir
@@ -83,6 +84,77 @@ class OperaDesktopEngineStartupErrorMatrixTest {
         assertSame(probeFailure, failure.cause?.cause)
         assertFalse(process.isAlive)
         assertTrue(Files.list(workingRoot()).use { it.findAny().isEmpty })
+    }
+
+    @Test
+    fun `late CSV SOCKS success or expired publication budget retires the process and files`() {
+        val binary = Files.createFile(directory.resolve("opera-proxy"))
+        val deadline = TimeUnit.MILLISECONDS.toNanos(STARTUP_TIMEOUT_MS)
+        for (lateProbe in listOf(true, false)) {
+            var now = 0L
+            val events = mutableListOf<String>()
+            val process = FakeProcess()
+            val runtime = runtime(
+                process,
+                socksReady = {
+                    if (lateProbe) now = deadline + 1
+                    true
+                },
+                now = { now },
+                sleep = { error("A completed probe must not sleep past the deadline") },
+                record = { _, message ->
+                    events.add(message)
+                    if ("event=SOCKS_READY " in message) now = deadline
+                },
+            )
+            assertThrows(IllegalStateException::class.java) {
+                engine(binary, runtime).start("""{"serverAddress":"vpn.example,198.51.100.8:443"}""")
+            }
+            val expected = if (lateProbe) "SOCKS_TIMEOUT" else "STARTUP_TIMEOUT"
+            assertTrue(events.any { "event=$expected " in it })
+            assertEquals(!lateProbe, events.any { "event=SOCKS_READY " in it })
+            assertFalse(process.isAlive)
+            assertTrue(Files.list(workingRoot()).use { it.findAny().isEmpty })
+        }
+    }
+
+    @Test
+    fun `discovery failure remains visible through the desktop log sanitizer`() {
+        val store = DesktopLogStore(directory.resolve("opera.log"))
+        val diagnostics = OperaStartupDiagnostics(
+            record = { level, message -> store.append(level, "OPERA", message) },
+            nanoTime = { 0L },
+        )
+        diagnostics.exited(12)
+        assertTrue(
+            store.readRecent().single().endsWith(
+                "WARN [OPERA] startup event=DISCOVER_SELECT_FAILED elapsedMs=0 exitCode=12",
+            ),
+        )
+    }
+
+    @Test
+    fun `native fatal output and later exit code remain distinct without raw listener details`() {
+        val store = DesktopLogStore(directory.resolve("opera.log"))
+        val diagnostics = OperaStartupDiagnostics(
+            record = { level, message -> store.append(level, "OPERA", message) },
+            nanoTime = { 0L },
+        )
+        repeat(2) {
+            diagnostics.accept(
+                "MAIN    : 2026/12/24 12:00:00 main.go:1139: CRITICAL Server terminated with a fatal error: " +
+                    "listen tcp 127.0.0.1:43123: address already in use",
+            )
+        }
+        diagnostics.exited(16)
+        val events = store.readRecent().map { it.substringAfter("[OPERA] ") }
+        assertEquals(
+            listOf(
+                "startup event=SERVER_FAILED elapsedMs=0",
+                "startup event=LISTEN_FAILED elapsedMs=0 exitCode=16",
+            ),
+            events,
+        )
     }
 
     @Test
@@ -174,6 +246,7 @@ class OperaDesktopEngineStartupErrorMatrixTest {
         onLaunch: () -> Unit = {},
         now: () -> Long = { 0L },
         sleep: (Long) -> Unit = {},
+        record: (DesktopLogStore.Level, String) -> Unit = { _, _ -> },
     ) = OperaDesktopRuntime(
         launch = { _, _ ->
             onLaunch()
@@ -189,6 +262,7 @@ class OperaDesktopEngineStartupErrorMatrixTest {
         },
         isWindows = { isWindows },
         isSupportedPlatform = { true },
+        record = record,
     )
 
     private class FakeProcess : Process() {

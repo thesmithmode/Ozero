@@ -95,11 +95,8 @@ class OperaDesktopEngine internal constructor(
             failure = Event.ENDPOINT_FAILED
             val selected = observation?.await(deadline - runtime.nanoTime())
             if (selected != null) diagnostics.emit(Event.ENDPOINT_CONFIRMED)
-            checkCancellation()
-            check(launched.isAlive) { "Opera process exited during startup" }
             val exactOwner = owned
-            activeRuntime = exactOwner
-            return ProxyEngineSession(
+            val session = ProxyEngineSession(
                 "127.0.0.1",
                 port,
                 onExit = launched.onExit().thenApply { it.exitValue() },
@@ -109,6 +106,12 @@ class OperaDesktopEngine internal constructor(
                     if (activeRuntime === exactOwner || pendingCleanup === exactOwner) cleanOwned(exactOwner)
                 }
             }
+            checkCancellation()
+            check(launched.isAlive) { "Opera process exited during startup" }
+            failure = Event.STARTUP_TIMEOUT
+            check(runtime.nanoTime() < deadline) { "Opera startup deadline exceeded before session publication" }
+            activeRuntime = exactOwner
+            return session
         } catch (interrupted: InterruptedException) {
             // Cancellation must not interrupt retirement of the exact child and its output reader.
             Thread.interrupted()
@@ -226,6 +229,7 @@ class OperaDesktopEngine internal constructor(
             }
             try {
                 if (runtime.isSocks5Ready(port)) {
+                    if (runtime.nanoTime() >= deadline) break
                     check(process.isAlive) { "Opera process exited during SOCKS readiness" }
                     return
                 }
@@ -236,7 +240,9 @@ class OperaDesktopEngine internal constructor(
             } catch (error: Exception) {
                 lastError = error
             }
-            runtime.sleep(100)
+            val remaining = deadline - runtime.nanoTime()
+            if (remaining <= 0) break
+            runtime.sleep(TimeUnit.NANOSECONDS.toMillis(remaining).coerceIn(1L, 100L))
         }
         throw IllegalStateException("Timed out waiting for Opera SOCKS5 listener", lastError)
     }

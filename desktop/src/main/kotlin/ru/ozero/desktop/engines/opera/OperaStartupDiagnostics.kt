@@ -12,8 +12,8 @@ internal class OperaStartupDiagnostics(
     enum class Event {
         AUTO_START, CSV_START, ALTERNATE_BOOTSTRAP, PROCESS_STARTED, REGISTER, DEVICE_REGISTER,
         DISCOVER, SELECT, LISTEN, SOCKS_READY, ENDPOINT_CONFIRMED, CANCELLED, CLEANED,
-        PROCESS_EXIT, LAUNCH_FAILED, REGISTER_FAILED, DEVICE_REGISTER_FAILED, DISCOVERY_OR_SELECTION_FAILED,
-        LISTEN_FAILED, SOCKS_TIMEOUT, ENDPOINT_FAILED, CLEANUP_FAILED,
+        PROCESS_EXIT, LAUNCH_FAILED, REGISTER_FAILED, DEVICE_REGISTER_FAILED, DISCOVER_SELECT_FAILED,
+        SERVER_FAILED, LISTEN_FAILED, SOCKS_TIMEOUT, STARTUP_TIMEOUT, ENDPOINT_FAILED, CLEANUP_FAILED,
     }
 
     private val started = nanoTime()
@@ -29,7 +29,7 @@ internal class OperaStartupDiagnostics(
             "Action \"discover\" succeeded on attempt #1" -> Event.SELECT
             "Starting proxy server..." -> Event.LISTEN
             else -> if (line.contains(": CRITICAL Server terminated with a fatal error:")) {
-                Event.LISTEN_FAILED
+                Event.SERVER_FAILED
             } else return
         }
         emit(event)
@@ -39,7 +39,7 @@ internal class OperaStartupDiagnostics(
         val event = when (code) {
             9 -> Event.REGISTER_FAILED
             10 -> Event.DEVICE_REGISTER_FAILED
-            12 -> Event.DISCOVERY_OR_SELECTION_FAILED
+            12 -> Event.DISCOVER_SELECT_FAILED
             16 -> Event.LISTEN_FAILED
             else -> Event.PROCESS_EXIT
         }
@@ -52,7 +52,7 @@ internal class OperaStartupDiagnostics(
         runCatching {
             val elapsed = TimeUnit.NANOSECONDS.toMillis(nanoTime() - started)
             val exit = exitCode?.let { " exitCode=$it" }.orEmpty()
-            val warning = event.name.endsWith("_FAILED") || event == Event.SOCKS_TIMEOUT ||
+            val warning = event.name.endsWith("_FAILED") || event.name.endsWith("_TIMEOUT") ||
                 (exitCode != null && exitCode != 0)
             record(if (warning) Level.WARN else Level.INFO, "startup event=$event elapsedMs=$elapsed$exit")
         }
