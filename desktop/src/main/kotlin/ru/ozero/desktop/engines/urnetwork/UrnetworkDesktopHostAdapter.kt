@@ -8,7 +8,6 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.util.Comparator
 import java.util.EnumSet
 import java.util.Locale
-import java.util.concurrent.CancellationException
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 import ru.ozero.desktop.vpn.core.TunnelOptions
 import ru.ozero.desktop.vpn.routing.DnsOverHttpsUpstreamResolver
@@ -110,7 +109,11 @@ internal class UrnetworkDesktopHostAdapter(
             tunnel = activeTunnel
             val metadata = createEgressMetadata(
                 activeTunnel.name,
-                resolveControlPlaneEndpoints(ipv6Enabled, endpointResolver ?: secureEndpointResolver(ipv6Enabled)),
+                if (endpointResolver == null) {
+                    resolveControlPlaneEndpoints(ipv6Enabled)
+                } else {
+                    resolveControlPlaneEndpoints(ipv6Enabled, endpointResolver)
+                },
                 (tunLease as? LinuxHelperLease)?.leaseId,
             )
             val preparedTunLease = tunLease
@@ -171,21 +174,6 @@ internal class UrnetworkDesktopHostAdapter(
             "bringyour.com",
         )
 
-        internal fun secureEndpointResolver(
-            ipv6Enabled: Boolean = true,
-            lookup: (String) -> Array<java.net.InetAddress> = DnsOverHttpsUpstreamResolver(ipv4Only = !ipv6Enabled)
-                .asOkHttpDns(ipv6Enabled).let { dns -> { host: String -> dns.lookup(host).toTypedArray() } },
-        ): (String) -> List<String> = { hostname ->
-            if (isNumericIpLiteral(hostname)) {
-                listOf(RouteInputs.ip(hostname).literal)
-            } else {
-                lookup(hostname).map(java.net.InetAddress::getHostAddress)
-            }
-        }
-
-        private fun isNumericIpLiteral(hostname: String): Boolean =
-            hostname.contains(':') || hostname.all { it.isDigit() || it == '.' }
-
         private fun isLinux(): Boolean = System.getProperty("os.name").orEmpty().startsWith("Linux", ignoreCase = true)
 
         fun isSupportedPlatform(): Boolean {
@@ -241,34 +229,31 @@ internal class UrnetworkDesktopHostAdapter(
             }.toString()
         }
 
+        private fun resolveControlPlaneEndpoints(ipv6Enabled: Boolean): List<UrnetworkControlPlaneEndpoint> =
+            DnsOverHttpsUpstreamResolver(ipv4Only = !ipv6Enabled).use { doh ->
+                val resolver = UpstreamBypassResolver(scopedLookup = { host, cancellation ->
+                    if (ipv6Enabled) doh.lookup(host, cancellation) else doh.lookupIpv4(host, cancellation)
+                })
+                resolveControlPlaneEndpoints(ipv6Enabled, resolver)
+            }
+
         internal fun resolveControlPlaneEndpoints(
             ipv6Enabled: Boolean = true,
             resolve: (String) -> List<String>,
         ): List<UrnetworkControlPlaneEndpoint> {
-            val required = REQUIRED_CONTROL_PLANE_HOSTS.toSet()
-            val endpoints = buildList {
-                (REQUIRED_CONTROL_PLANE_HOSTS + OPTIONAL_CONTROL_PLANE_HOSTS).distinct().forEach { hostname ->
-                    val addresses = try {
-                        resolve(hostname)
-                    } catch (failure: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                        throw failure
-                    } catch (failure: CancellationException) {
-                        throw failure
-                    } catch (failure: Exception) {
-                        if (Thread.currentThread().isInterrupted || hostname in required) throw failure
-                        emptyList()
-                    }
-                    val eligible = addresses.map { RouteInputs.ip(it) }.filter { ipv6Enabled || it.family == 4 }
-                    eligible.forEach { address ->
-                        add(UrnetworkControlPlaneEndpoint(hostname, address.literal))
-                    }
-                }
-            }.distinctBy { it.hostname to it.address }
-            check(endpoints.map { it.hostname }.toSet().containsAll(required)) {
-                "URnetwork control-plane endpoints could not be resolved"
-            }
-            return endpoints
+            val resolver = UpstreamBypassResolver(lookup = { host ->
+                resolve(host).map { java.net.InetAddress.getByName(RouteInputs.ip(it).literal) }.toTypedArray()
+            })
+            return resolveControlPlaneEndpoints(ipv6Enabled, resolver)
+        }
+
+        private fun resolveControlPlaneEndpoints(
+            ipv6Enabled: Boolean,
+            resolver: UpstreamBypassResolver,
+        ): List<UrnetworkControlPlaneEndpoint> = resolver.resolveHostRoutes(
+            REQUIRED_CONTROL_PLANE_HOSTS, OPTIONAL_CONTROL_PLANE_HOSTS, ipv6Enabled,
+        ).flatMap { (host, routes) ->
+            routes.map { route -> UrnetworkControlPlaneEndpoint(host, route.substringBefore('/')) }
         }
 
         private fun openPlatformTunnel(): ManagedUrnetworkTunnel {

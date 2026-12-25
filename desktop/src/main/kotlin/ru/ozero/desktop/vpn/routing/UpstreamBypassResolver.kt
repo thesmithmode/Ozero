@@ -64,7 +64,23 @@ class UpstreamBypassResolver private constructor(
         optionalHostnames: List<String>,
         timeoutMillis: Long,
         ipv6Enabled: Boolean = true,
-    ): List<String> {
+    ): List<String> = resolveBatch(hostnames, optionalHostnames, timeoutMillis, ipv6Enabled, false).routes.toList()
+
+    /** Maps each admitted hostname to exactly the routes retained by the bounded batch. */
+    internal fun resolveHostRoutes(
+        requiredHosts: List<String>,
+        optionalHosts: List<String>,
+        ipv6Enabled: Boolean,
+    ): Map<String, List<String>> =
+        resolveBatch(requiredHosts, optionalHosts, totalTimeoutMillis, ipv6Enabled, true).hostRoutes.toMap()
+
+    private fun resolveBatch(
+        hostnames: List<String>,
+        optionalHostnames: List<String>,
+        timeoutMillis: Long,
+        ipv6Enabled: Boolean,
+        propagateWorkerCancellation: Boolean,
+    ): ResolutionBatch {
         require(hostnames.isNotEmpty()) { "At least one explicit upstream hostname or IP is required" }
         require(timeoutMillis > 0) { "Upstream DNS deadline must be positive" }
         val requiredHosts = hostnames.map(::normalizeHost).toSortedSet()
@@ -75,7 +91,7 @@ class UpstreamBypassResolver private constructor(
 
         try {
             scheduleHostnameLookups(requiredHosts, optionalHosts, cancellation, batch, ipv6Enabled)
-            awaitHostnameLookups(batch, deadline)
+            awaitHostnameLookups(batch, deadline, propagateWorkerCancellation)
         } catch (failure: TimeoutException) {
             throw RouteConfigurationException(
                 "Could not resolve required upstream hosts before the DNS deadline",
@@ -83,12 +99,13 @@ class UpstreamBypassResolver private constructor(
             )
         } catch (failure: InterruptedException) {
             Thread.currentThread().interrupt()
+            if (propagateWorkerCancellation) throw failure
             throw RouteConfigurationException("Upstream DNS resolution was interrupted", failure)
         } finally {
             cancel(batch.pending, cancellation)
         }
 
-        return batch.routes.toList()
+        return batch
     }
 
     private fun normalizeOptionalHosts(optionalHostnames: List<String>, requiredHosts: Set<String>): Set<String> =
@@ -129,10 +146,9 @@ class UpstreamBypassResolver private constructor(
         }
         val route = routeFor(numericAddress)
         if (required) {
-            includeRoutes(batch.routes, listOf(route), required = true)
+            includeHostRoutes(batch, host, listOf(route), required = true)
         } else {
-            batch.optionalNumericRoutes +=
-                route
+            batch.optionalNumericRoutes += host to route
         }
     }
 
@@ -145,6 +161,7 @@ class UpstreamBypassResolver private constructor(
     ) {
         try {
             batch.pending += PendingHost(
+                host = host,
                 required = required,
                 future = executor.submit<List<String>> { resolveHostnameRoutes(host, cancellation, ipv6Enabled) },
             )
@@ -176,27 +193,35 @@ class UpstreamBypassResolver private constructor(
         return "${ip.literal}/${ip.prefixBits}"
     }
 
-    private fun awaitHostnameLookups(batch: ResolutionBatch, deadline: Long) {
+    private fun awaitHostnameLookups(batch: ResolutionBatch, deadline: Long, propagateWorkerCancellation: Boolean) {
         for (requiredPhase in listOf(true, false)) {
             if (!requiredPhase) {
-                batch.optionalNumericRoutes.forEach { route ->
-                    includeRoutes(batch.routes, listOf(route), required = false)
+                batch.optionalNumericRoutes.forEach { (host, route) ->
+                    includeHostRoutes(batch, host, listOf(route), required = false)
                 }
             }
             batch.pending.filter { it.required == requiredPhase }.forEach { item ->
-                awaitHostnameLookup(item, deadline, batch.routes)
+                awaitHostnameLookup(item, deadline, batch, propagateWorkerCancellation)
             }
         }
     }
 
-    private fun awaitHostnameLookup(item: PendingHost, deadline: Long, routes: MutableSet<String>) {
+    private fun awaitHostnameLookup(
+        item: PendingHost,
+        deadline: Long,
+        batch: ResolutionBatch,
+        propagateWorkerCancellation: Boolean,
+    ) {
         try {
-            includeRoutes(routes, awaitRoutes(item.future, deadline), item.required)
+            includeHostRoutes(batch, item.host, awaitRoutes(item.future, deadline), item.required)
         } catch (failure: TimeoutException) {
             if (item.required) throw failure
         } catch (failure: CancellationException) {
             if (item.required) throw RouteConfigurationException("Required upstream DNS lookup was cancelled", failure)
         } catch (failure: ExecutionException) {
+            val cause = failure.cause?.cause ?: failure.cause
+            if (propagateWorkerCancellation && cause is InterruptedException) throw cause
+            if (propagateWorkerCancellation && cause is CancellationException) throw cause
             if (item.required) throw requiredHostnameFailure(failure)
         }
     }
@@ -263,14 +288,15 @@ class UpstreamBypassResolver private constructor(
 
     private fun routeFor(address: IpAddress): String = "${address.literal}/${address.prefixBits}"
 
-    private fun includeRoutes(routes: MutableSet<String>, hostRoutes: List<String>, required: Boolean) {
-        if ((routes + hostRoutes).size > RoutePlan.MAX_PLAN_ENTRIES) {
+    private fun includeHostRoutes(batch: ResolutionBatch, host: String, hostRoutes: List<String>, required: Boolean) {
+        if ((batch.routes + hostRoutes).size > RoutePlan.MAX_PLAN_ENTRIES) {
             if (required) {
                 throw RouteConfigurationException("Resolved required upstream endpoints exceed the route plan limit")
             }
             return
         }
-        routes += hostRoutes
+        batch.routes += hostRoutes
+        batch.hostRoutes[host] = hostRoutes.distinct().sorted()
     }
 
     private companion object {
@@ -298,12 +324,13 @@ class UpstreamBypassResolver private constructor(
         }
     }
 
-    private data class PendingHost(val required: Boolean, val future: Future<List<String>>)
+    private data class PendingHost(val host: String, val required: Boolean, val future: Future<List<String>>)
 
     private data class ResolutionBatch(
         val routes: MutableSet<String> = sortedSetOf(),
         val pending: MutableList<PendingHost> = mutableListOf(),
-        val optionalNumericRoutes: MutableList<String> = mutableListOf(),
+        val optionalNumericRoutes: MutableList<Pair<String, String>> = mutableListOf(),
+        val hostRoutes: MutableMap<String, List<String>> = linkedMapOf(),
     )
 
     private data class LookupBackend(

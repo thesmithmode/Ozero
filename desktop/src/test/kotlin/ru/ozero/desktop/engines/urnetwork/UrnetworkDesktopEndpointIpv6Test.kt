@@ -59,7 +59,7 @@ class UrnetworkDesktopEndpointIpv6Test {
 
     @Test
     fun `interruption while resolving an optional endpoint aborts startup`() {
-        val visited = mutableListOf<String>()
+        val visited = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
         try {
             assertThrows(InterruptedException::class.java) {
                 UrnetworkDesktopHostAdapter.resolveControlPlaneEndpoints(ipv6Enabled = false) { host ->
@@ -69,7 +69,7 @@ class UrnetworkDesktopEndpointIpv6Test {
                 }
             }
             assertTrue(Thread.currentThread().isInterrupted)
-            assertEquals(listOf("api.bringyour.com", "connect.bringyour.com", "api.ur.network"), visited)
+            assertTrue("api.ur.network" in visited)
         } finally {
             Thread.interrupted()
         }
@@ -88,7 +88,7 @@ class UrnetworkDesktopEndpointIpv6Test {
 
     @Test
     fun `cancellation while resolving an optional endpoint aborts startup`() {
-        val visited = mutableListOf<String>()
+        val visited = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
         assertThrows(CancellationException::class.java) {
             UrnetworkDesktopHostAdapter.resolveControlPlaneEndpoints(ipv6Enabled = false) { host ->
                 visited += host
@@ -96,6 +96,6 @@ class UrnetworkDesktopEndpointIpv6Test {
                 listOf("198.51.100.1")
             }
         }
-        assertEquals(listOf("api.bringyour.com", "connect.bringyour.com", "api.ur.network"), visited)
+        assertTrue("api.ur.network" in visited)
     }
 }
