@@ -1,5 +1,6 @@
 import ast
 import importlib.util
+import io
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -21,7 +22,7 @@ class SingboxRoutingSmokeContractTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("routing_smoke", SMOKE_PATH)
         smoke = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(smoke)
-        smoke.os = SimpleNamespace(name="nt")
+        smoke.os = SimpleNamespace(name="nt", SEEK_END=2)
         smoke.INTERFACE = "ozroute-123456"
         smoke.powershell = Mock(return_value=SimpleNamespace(stdout=stdout, stderr=stderr, returncode=returncode))
         return smoke
@@ -77,11 +78,13 @@ class SingboxRoutingSmokeContractTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "identity changed"):
             smoke.ensure_windows_tun_address([("172.19.0.1", 30, 43)])
 
-    def test_created_adapter_is_held_through_process_and_address_cleanup(self):
-        setup = FUNCTIONS["create_windows_tun_adapter"]
+    def test_opened_adapter_is_held_through_process_and_address_cleanup(self):
+        setup = FUNCTIONS["open_windows_tun_adapter"]
         main = FUNCTIONS["main"]
-        self.assertIn('("wintun" + INTERFACE).encode("utf-8")', setup)
-        self.assertIn("return api, adapter_handle", setup)
+        self.assertIn("WintunOpenAdapter(INTERFACE)", setup)
+        self.assertIn("WintunGetAdapterLUID", setup)
+        self.assertIn("ConvertInterfaceLuidToIndex", setup)
+        self.assertIn("return api, adapter_handle, index.value", setup)
         self.assertLess(main.index("stop_process(process)"), main.index("api.WintunCloseAdapter(handle)"))
         self.assertLess(main.index("remove_owned_windows_addresses(owned_addresses)"), main.index("api.WintunCloseAdapter(handle)"))
         self.assertLess(main.index("api.WintunCloseAdapter(handle)"), main.index("remove_interface()"))
@@ -98,7 +101,7 @@ class SingboxRoutingSmokeContractTest(unittest.TestCase):
         self.assertIn("TUN_IPV4_ADDRESS = \"172.19.0.1\"", SMOKE_SOURCE)
         self.assertIn("TUN_IPV4_PREFIX_LENGTH = 30", SMOKE_SOURCE)
         self.assertLess(
-            install_route.index("ensure_windows_tun_address(owned_addresses)"),
+            install_route.index("ensure_windows_tun_address(owned_addresses, adapter_index)"),
             install_route.index("New-NetRoute"),
         )
 
@@ -114,22 +117,41 @@ class SingboxRoutingSmokeContractTest(unittest.TestCase):
     def test_owned_address_is_removed_before_the_temporary_pnp_adapter(self):
         main = FUNCTIONS["main"]
 
-        self.assertIn("install_route(owned_routes, owned_addresses)", main)
+        self.assertIn("install_route(owned_routes, owned_addresses, wintun_owner[2]", main)
         self.assertLess(
             main.index("remove_owned_windows_addresses(owned_addresses)"),
             main.index("remove_interface()"),
         )
         self.assertIn("remove_route(owned_routes)", main)
 
-    def test_windows_tun_address_is_configured_before_singbox_process_discovery(self):
+    def test_windows_tun_is_created_once_by_singbox_and_pinned_before_routes(self):
         main = FUNCTIONS["main"]
-        setup = main.index("create_windows_tun_adapter(args.wintun, owned_addresses)")
-        launch = main.index("subprocess.Popen(")
-
-        self.assertIn("WintunCreateAdapter", FUNCTIONS["create_windows_tun_adapter"])
-        self.assertIn("ensure_windows_tun_address(owned_addresses)", FUNCTIONS["create_windows_tun_adapter"])
-        self.assertLess(setup, launch)
+        setup = main.index("open_windows_tun_adapter(args.wintun)")
+        self.assertNotIn("WintunCreateAdapter", SMOKE_SOURCE)
+        self.assertLess(main.index("subprocess.Popen("), main.index("interface_ready(process, log_file)"))
+        self.assertLess(main.index("interface_ready(process, log_file)"), setup)
+        self.assertLess(setup, main.index("install_route("))
         self.assertIn("--wintun is required for the Windows sing-box routing smoke", main)
+        self.assertIn("$adapter.ifIndex -ne {adapter_index}", FUNCTIONS["install_route"])
+
+    def test_windows_visible_adapter_cannot_hide_singbox_startup_failure(self):
+        smoke = self.windows_smoke("")
+        smoke.time = SimpleNamespace(monotonic=lambda: 0, sleep=Mock())
+        process = Mock()
+        process.poll.side_effect = [None, 1]
+        with self.assertRaisesRegex(RuntimeError, "configure tun interface"):
+            smoke.interface_ready(process, io.BytesIO(b"FATAL configure tun interface"))
+        smoke.powershell.assert_not_called()
+        process.poll.side_effect = [None, None]
+        smoke.interface_ready(process, io.BytesIO(b"INFO sing-box started (0.3s)"))
+        smoke.powershell.assert_called_once()
+
+    def test_address_must_belong_to_the_pinned_wintun_adapter(self):
+        smoke = self.windows_smoke("TUN_ADDRESS|existing|42\n")
+        with self.assertRaisesRegex(RuntimeError, "identity changed"):
+            smoke.install_route([], [], 43)
+        self.assertIn("$expectedIndex = 43", smoke.powershell.call_args.args[0])
+        self.assertEqual(1, smoke.powershell.call_count)
 
     def test_windows_routing_workflow_supplies_the_pinned_wintun_runtime(self):
         workflow = Path(__file__).parents[2] / ".github/workflows/desktop.yml"

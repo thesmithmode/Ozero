@@ -3,7 +3,6 @@
 
 import argparse
 import ctypes
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -123,22 +122,27 @@ def interface_ready(process, log_file):
             output = log_file.read().decode("utf-8", errors="replace")[-8000:]
             raise RuntimeError(f"sing-box exited before TUN initialization: {output}")
         if os.name == "nt":
+            # A visible PnP device alone does not prove that sing-box configured its TUN.
+            if "sing-box started (" not in recent_singbox_log(log_file):
+                time.sleep(0.2)
+                continue
             check = powershell(
                 f"if (Get-NetAdapter -Name '{INTERFACE}' -ErrorAction SilentlyContinue) {{ exit 0 }}; exit 1",
                 check=False,
             )
         else:
             check = run(["ip", "link", "show", "dev", INTERFACE], check=False)
-        if check.returncode == 0:
+        if check.returncode == 0 and process.poll() is None:
             return
         time.sleep(0.2)
     raise RuntimeError("sing-box did not create its TUN interface")
 
 
-def ensure_windows_tun_address(owned_addresses):
+def ensure_windows_tun_address(owned_addresses, expected_index=0):
     if os.name != "nt":
         return
-    expected_index = owned_addresses[0][2] if owned_addresses else 0
+    if not expected_index and owned_addresses:
+        expected_index = owned_addresses[0][2]
     result = powershell(
         "$ErrorActionPreference = 'Stop'; "
         f"$address = '{TUN_IPV4_ADDRESS}'; "
@@ -228,54 +232,52 @@ def ensure_windows_tun_address(owned_addresses):
         raise RuntimeError("Windows returned invalid smoke IPv4 address ownership metadata")
     if created != ([str(interface_index)] if fields[1] == "created" else []):
         raise RuntimeError("Windows returned inconsistent smoke IPv4 address ownership metadata")
+    if expected_index and interface_index != expected_index:
+        raise RuntimeError("Smoke TUN adapter identity changed after opening Wintun")
     if any(previous_index != interface_index for _, _, previous_index in owned_addresses):
         raise RuntimeError("Smoke TUN adapter identity changed after IPv4 assignment")
 
 
-def create_windows_tun_adapter(wintun_path, owned_addresses):
+def open_windows_tun_adapter(wintun_path):
+    # Let sing-box create its own device and address. Creating either twice can fail with
+    # ERROR_ALREADY_EXISTS. Keep an independent reference until route and address cleanup.
     api = ctypes.WinDLL(wintun_path, use_last_error=True)
-    api.WintunCreateAdapter.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_void_p]
-    api.WintunCreateAdapter.restype = ctypes.c_void_p
+    api.WintunOpenAdapter.argtypes = [ctypes.c_wchar_p]
+    api.WintunOpenAdapter.restype = ctypes.c_void_p
     api.WintunCloseAdapter.argtypes = [ctypes.c_void_p]
     api.WintunCloseAdapter.restype = None
-    # Match sing-tun adc31e26d330 generateGUIDByDeviceName's raw GUID bytes so
-    # CreateAdapter sees the pre-created device and OpenAdapter reuses it.
-    identity = hashlib.md5(("wintun" + INTERFACE).encode("utf-8"), usedforsecurity=False).digest()
-    guid = (ctypes.c_ubyte * 16).from_buffer_copy(identity)
-    adapter_handle = api.WintunCreateAdapter(INTERFACE, "Ozero sing-box routing smoke", guid)
+    api.WintunGetAdapterLUID.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint64)]
+    api.WintunGetAdapterLUID.restype = None
+    adapter_handle = api.WintunOpenAdapter(INTERFACE)
     if not adapter_handle:
-        raise ctypes.WinError(ctypes.get_last_error(), "WintunCreateAdapter failed")
+        raise ctypes.WinError(ctypes.get_last_error(), "WintunOpenAdapter failed")
     try:
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            result = powershell(
-                f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -ErrorAction SilentlyContinue; "
-                "if ($adapter -and $adapter.ifIndex -gt 0) { exit 0 }; exit 1",
-                check=False,
-            )
-            if result.returncode == 0:
-                ensure_windows_tun_address(owned_addresses)
-                return api, adapter_handle
-            time.sleep(0.2)
-        raise RuntimeError("The pre-created smoke Wintun adapter did not become visible")
+        luid = ctypes.c_uint64()
+        index = ctypes.c_uint32()
+        api.WintunGetAdapterLUID(adapter_handle, ctypes.byref(luid))
+        status = ctypes.windll.iphlpapi.ConvertInterfaceLuidToIndex(ctypes.byref(luid), ctypes.byref(index))
+        if status != 0 or not index.value:
+            raise RuntimeError(f"Cannot identify sing-box Wintun interface: status={status}")
+        return api, adapter_handle, index.value
     except BaseException:
-        try:
-            remove_owned_windows_addresses(owned_addresses)
-        finally:
-            api.WintunCloseAdapter(adapter_handle)
+        api.WintunCloseAdapter(adapter_handle)
         raise
 
 
-def install_route(owned_routes, owned_addresses):
+def install_route(owned_routes, owned_addresses, adapter_index):
     if os.name == "nt":
-        ensure_windows_tun_address(owned_addresses)
+        if not adapter_index:
+            raise RuntimeError("Missing sing-box Wintun adapter identity")
+        ensure_windows_tun_address(owned_addresses, adapter_index)
         for prefix in (f"{DESTINATION}/32", f"{UNMATCHED_DESTINATION}/32", f"{DNS_TARGET}/32", FAKEIP_RANGE):
-            owned_routes.append(prefix)
             powershell(
+                "$ErrorActionPreference = 'Stop'; "
                 f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -ErrorAction Stop; "
+                f"if ($adapter.ifIndex -ne {adapter_index}) {{ throw 'Smoke TUN identity changed before routing' }}; "
                 f"New-NetRoute -DestinationPrefix '{prefix}' -InterfaceIndex $adapter.ifIndex "
                 "-NextHop '0.0.0.0' -PolicyStore ActiveStore -RouteMetric 1 | Out-Null"
             )
+            owned_routes.append((prefix, adapter_index))
     else:
         run(["ip", "link", "set", "dev", INTERFACE, "up"])
         for prefix in (f"{DESTINATION}/32", f"{UNMATCHED_DESTINATION}/32", f"{DNS_TARGET}/32", FAKEIP_RANGE):
@@ -383,16 +385,19 @@ def remove_interface():
 
 
 def remove_route(owned_routes):
-    for prefix in reversed(owned_routes):
+    for entry in reversed(owned_routes):
         if os.name == "nt":
+            prefix, adapter_index = entry
             powershell(
                 f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -ErrorAction SilentlyContinue; "
                 "if ($adapter) { "
+                f"if ($adapter.ifIndex -ne {adapter_index}) {{ throw 'Smoke TUN identity changed before cleanup' }}; "
                 f"Get-NetRoute -DestinationPrefix '{prefix}' -InterfaceIndex $adapter.ifIndex "
                 "-ErrorAction SilentlyContinue | Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue }; "
                 f"if (Get-NetRoute -DestinationPrefix '{prefix}' -ErrorAction SilentlyContinue) {{ exit 1 }}; exit 0",
             )
         else:
+            prefix = entry
             run(["ip", "route", "del", prefix, "dev", INTERFACE], check=False)
             result = run(["ip", "-4", "route", "show", "exact", prefix], check=False)
             if result.returncode != 0 or result.stdout.strip():
@@ -579,7 +584,8 @@ def main():
     process = None
     try:
         with tempfile.TemporaryDirectory(prefix="ozero-singbox-route-smoke-") as directory:
-            log_file = tempfile.TemporaryFile(mode="w+b")
+            log_path = os.path.join(directory, "sing-box.log")
+            log_file = open(log_path, "w+b")
             config_path = os.path.join(directory, "config.json")
             path_curl_name = "ozero-path-curl.exe" if os.name == "nt" else "ozero-path-curl"
             path_curl = os.path.realpath(os.path.join(directory, path_curl_name))
@@ -679,11 +685,7 @@ def main():
                 assert_route_unused()
                 run([singbox, "check", "-c", config_path])
                 interface_may_exist = True
-                if os.name == "nt":
-                    # Process lookup snapshots local interfaces during sing-box
-                    # startup. Match production by assigning the TUN address first.
-                    wintun_owner = create_windows_tun_adapter(args.wintun, owned_addresses)
-                else:
+                if os.name != "nt":
                     # Ozero's helper owns and configures the Linux TUN before
                     # sing-box starts. Recreate that startup order so its
                     # process searcher sees the TUN address during discovery.
@@ -694,15 +696,19 @@ def main():
                         "dev", INTERFACE,
                     ])
                     run(["ip", "link", "set", "dev", INTERFACE, "up"])
-                process = subprocess.Popen(
-                    [singbox, "run", "-c", config_path],
-                    stdin=subprocess.DEVNULL,
-                    stdout=log_file,
-                    stderr=subprocess.STDOUT,
-                    cwd=os.path.dirname(singbox) if os.name == "nt" else None,
-                )
+                # Keep the diagnostic reader independent of the process output cursor.
+                with open(log_path, "ab") as writer:
+                    process = subprocess.Popen(
+                        [singbox, "run", "-c", config_path],
+                        stdin=subprocess.DEVNULL,
+                        stdout=writer,
+                        stderr=subprocess.STDOUT,
+                        cwd=os.path.dirname(singbox) if os.name == "nt" else None,
+                    )
                 interface_ready(process, log_file)
-                install_route(owned_routes, owned_addresses)
+                if os.name == "nt":
+                    wintun_owner = open_windows_tun_adapter(args.wintun)
+                install_route(owned_routes, owned_addresses, wintun_owner[2] if wintun_owner else None)
 
                 process_name_response = request_with_curl(curl, DESTINATION_PORT)
                 process_path_response = request_with_curl(path_curl, DESTINATION_PORT)
@@ -745,7 +751,7 @@ def main():
                                     remove_owned_windows_addresses(owned_addresses)
                             finally:
                                 if wintun_owner is not None:
-                                    api, handle = wintun_owner
+                                    api, handle, _ = wintun_owner
                                     api.WintunCloseAdapter(handle)
                                 if interface_may_exist:
                                     remove_interface()
