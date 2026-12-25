@@ -37,7 +37,7 @@ internal object WindowsEgressRecoveryRecordCodec {
         val json = decodeJson(bytes)
         val owner = parseOwner(json)
         val filters = parseFilterKeys(json)
-        val routes = parseRoutes(json)
+        val routes = WindowsEgressRecoveryRoutes.parseRoutes(json)
         return WindowsEgressGuard.RecoveryRecord(owner, filters, routes)
     }
 
@@ -102,8 +102,11 @@ internal object WindowsEgressRecoveryRecordCodec {
             throw WindowsEgressGuardException("WFP recovery marker filter ownership is invalid")
         }
     }
+}
 
-    private fun parseRoutes(json: JSONObject): List<WindowsEgressGuard.OwnedRoute> {
+/** Validates the routes restored from a recovery marker. */
+private object WindowsEgressRecoveryRoutes {
+    fun parseRoutes(json: JSONObject): List<WindowsEgressGuard.OwnedRoute> {
         val routeArray = json.optJSONArray("routes")
             ?: throw WindowsEgressGuardException("WFP recovery marker route list is missing")
         if (routeArray.length() > WindowsEgressGuardLimits.MAX_ROUTES) {

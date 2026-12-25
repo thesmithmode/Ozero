@@ -52,14 +52,18 @@ internal object WindowsPolicySocksSocketOwnership {
         val loopback = LOOPBACK_ADDRESS
         val client = connections.singleOrNull {
             it.state == TCP_ESTABLISHED &&
-                it.localAddress == loopback && it.localPort == clientPort &&
-                it.remoteAddress == loopback && it.remotePort == serverPort &&
+                it.localAddress == loopback &&
+                it.localPort == clientPort &&
+                it.remoteAddress == loopback &&
+                it.remotePort == serverPort &&
                 it.ownerPid == clientPid
         }
         val server = connections.singleOrNull {
             it.state == TCP_ESTABLISHED &&
-                it.localAddress == loopback && it.localPort == serverPort &&
-                it.remoteAddress == loopback && it.remotePort == clientPort &&
+                it.localAddress == loopback &&
+                it.localPort == serverPort &&
+                it.remoteAddress == loopback &&
+                it.remotePort == clientPort &&
                 it.ownerPid == expectedServerPid
         }
         return client != null && server != null

@@ -134,12 +134,17 @@ class WindowsWarpTelegramFilterContractTest {
         ).single { it.label.startsWith("block unleased WARP scoped TCP") }
 
         assertAddressCondition(permit, REMOTE_ADDRESS_CONDITION, "1.1.1.1")
-        assertEquals(443, permit.conditions.single { it.fieldKey.toString() == REMOTE_PORT_CONDITION }
-            .value.uint16.toInt() and 0xFFFF)
+        assertEquals(
+            443,
+            permit.conditions.single { it.fieldKey.toString() == REMOTE_PORT_CONDITION }.value.uint16.toInt() and 0xFFFF,
+        )
         assertEquals(WindowsEgressGuard.FWP_ACTION_BLOCK, endpointDeny.action)
         assertTrue(permit.weight > endpointDeny.weight)
         assertThrows(IllegalArgumentException::class.java) {
-            WindowsEgressGuard.buildWarpTelegramFlowPermitForTest(flow.copy(remoteAddress = "1.0.0.1"), WARP_INTERFACE_LUID)
+            WindowsEgressGuard.buildWarpTelegramFlowPermitForTest(
+                flow.copy(remoteAddress = "1.0.0.1"),
+                WARP_INTERFACE_LUID,
+            )
         }
     }
 
