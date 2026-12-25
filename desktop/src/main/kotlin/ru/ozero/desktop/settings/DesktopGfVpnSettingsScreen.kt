@@ -174,7 +174,8 @@ fun DesktopGfVpnSettingsScreen(
     val callbacks = actions.withSourceFeedback { sourceFeedback = it }
     val unsaved = settings.hasSourceEdits(manual, subscriptions, backend, apiKey)
     val editingEnabled = state == DesktopVpnController.State.STOPPED &&
-        !feedback.operationPending && !feedback.busy
+        !feedback.operationPending &&
+        !feedback.busy
     val presentation = desktopGfVpnPresentation(state, LocalDesktopLanguageTag.current)
     val configured = hasGfVpnStartInput(settings, nodes)
     val russian = LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)
@@ -193,7 +194,8 @@ fun DesktopGfVpnSettingsScreen(
                 presentation = presentation,
                 state = state,
                 connectEnabled = runtimeSupported && configured && !unsaved &&
-                    !feedback.operationPending && !feedback.busy,
+                    !feedback.operationPending &&
+                    !feedback.busy,
                 runtimeSupported = runtimeSupported,
                 disconnectEnabled = !feedback.operationPending,
                 autoEnabled = autoEnabled,
