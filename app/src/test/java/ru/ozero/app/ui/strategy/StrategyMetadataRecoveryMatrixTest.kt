@@ -89,11 +89,12 @@ class StrategyMetadataRecoveryMatrixTest {
         assertArrayEquals(original, Files.readAllBytes(invalid))
 
         val folder = Files.createDirectory(directory.resolve("folder.json"))
-        val sentinel = Files.writeString(folder.resolve("keep.txt"), "unchanged")
+        val marker = "unchanged".toByteArray()
+        val sentinel = Files.write(folder.resolve("keep.txt"), marker)
         assertThrows(IOException::class.java) {
             FileSavedStrategyStore(directory.toFile(), "folder.json").loadForBackup()
         }
-        assertEquals("unchanged", Files.readString(sentinel))
+        assertArrayEquals(marker, Files.readAllBytes(sentinel))
     }
 
     @Test

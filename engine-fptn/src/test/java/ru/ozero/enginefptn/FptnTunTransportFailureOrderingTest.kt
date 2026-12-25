@@ -87,7 +87,8 @@ class FptnTunTransportFailureOrderingTest {
         }
         try {
             fixture.attach()
-            val error = assertFailsWith<IOException> { withTimeout(3_000) { fixture.transport.stop() } }
+            val error = withTimeout(3_000) { assertFailsWith<IOException> { fixture.transport.stop() } }
+            // Catch inside withTimeout so coroutine stack-trace recovery cannot copy the exception.
             assertSame(stopFailure, error)
             assertEquals(listOf(closeFailure), error.suppressed.toList())
             assertTrue(fixture.transport.cleanupPending)
@@ -121,7 +122,7 @@ class FptnTunTransportFailureOrderingTest {
         }
         try {
             fixture.attach()
-            val error = assertFailsWith<IOException> { withTimeout(3_000) { fixture.transport.stop() } }
+            val error = withTimeout(3_000) { assertFailsWith<IOException> { fixture.transport.stop() } }
             assertSame(shared, error)
             assertTrue(error.suppressed.isEmpty())
             assertTrue(fixture.transport.cleanupPending)
@@ -142,7 +143,7 @@ class FptnTunTransportFailureOrderingTest {
         }
         try {
             fixture.attach()
-            val error = assertFailsWith<IOException> { withTimeout(3_000) { fixture.transport.stop() } }
+            val error = withTimeout(3_000) { assertFailsWith<IOException> { fixture.transport.stop() } }
             assertEquals("destroy failed", error.message)
             assertTrue(fixture.transport.cleanupPending)
             assertTrue(fixture.transport.hasOwnedTransport)
