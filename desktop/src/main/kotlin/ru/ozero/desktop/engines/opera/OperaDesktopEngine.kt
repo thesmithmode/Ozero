@@ -186,34 +186,8 @@ class OperaDesktopEngine internal constructor(
         val diagnostics: OperaStartupDiagnostics,
     )
 
-    private fun buildCommand(config: OperaDesktopConfig, port: Int, serverCsv: Path?): List<String> {
-        val selection = if (serverCsv != null) OperaDesktopSelection.FIRST else config.selection
-        return buildList {
-            add(binary.toAbsolutePath().toString())
-            addAll(listOf("-bind-address", "127.0.0.1:$port", "-socks-mode"))
-            addAll(listOf("-country", config.region.name))
-            addAll(listOf("-server-selection", selection.argument))
-            addAll(listOf("-server-selection-timeout", "15s", "-server-selection-dl-limit", "65536"))
-            addAll(listOf("-timeout", "10s", "-init-retries", "1", "-verbosity", "20"))
-            // Upstream races all bootstrap resolvers; hostname URLs invoke the system resolver.
-            add("-bootstrap-dns")
-            val bootstrap = if (config.alternateBootstrap) {
-                "https://8.8.8.8/dns-query,https://8.8.4.4/dns-query"
-            } else {
-                "https://1.1.1.1/dns-query,https://1.0.0.1/dns-query"
-            }
-            add(bootstrap)
-            if (config.alternateBootstrap) {
-                addAll(
-                    listOf(
-                        "-server-selection-test-url",
-                        "https://example.com/",
-                    )
-                )
-            }
-            serverCsv?.let { addAll(listOf("-discover-csv", it.toAbsolutePath().toString())) }
-        }
-    }
+    private fun buildCommand(config: OperaDesktopConfig, port: Int, serverCsv: Path?): List<String> =
+        buildDesktopOperaCommand(binary, config, port, serverCsv)
 
     private fun createServerCsv(config: OperaDesktopConfig, workDir: Path): Path? {
         val address = config.serverAddress ?: return null
@@ -322,4 +296,40 @@ internal class OperaDesktopRuntime(
             return x64 && (os.contains("linux") || os.contains("windows"))
         }
     }
+}
+
+/** Adapts the shared command while retaining desktop's IP-only bootstrap and endpoint observation. */
+internal fun buildDesktopOperaCommand(
+    binary: Path,
+    config: OperaDesktopConfig,
+    port: Int,
+    serverCsv: Path?,
+): List<String> {
+    val sharedConfig = ru.ozero.engineopera.OperaProxyConfig(
+        region = config.region,
+        selection = config.selection,
+        serverAddress = config.serverAddress,
+    )
+    val shared = ru.ozero.engineopera.OperaProxyCommand.build(
+        binary.toAbsolutePath().toFile(), sharedConfig, port, serverCsv?.toAbsolutePath()?.toFile(),
+    )
+    return adaptDesktopOperaCommand(shared, config.alternateBootstrap)
+}
+
+internal fun adaptDesktopOperaCommand(shared: List<String>, alternateBootstrap: Boolean): List<String> {
+    val args = shared.toMutableList()
+    val verbosity = args.indexOf("-verbosity")
+    check(verbosity > 0 && args.count { it == "-verbosity" } == 1 && args.getOrNull(verbosity + 1) == "40")
+    check("-bootstrap-dns" !in args && "-server-selection-test-url" !in args)
+    args[verbosity + 1] = "20"
+    args += listOf(
+        "-bootstrap-dns",
+        if (alternateBootstrap) {
+            "https://8.8.8.8/dns-query,https://8.8.4.4/dns-query"
+        } else {
+            "https://1.1.1.1/dns-query,https://1.0.0.1/dns-query"
+        },
+    )
+    if (alternateBootstrap) args += listOf("-server-selection-test-url", "https://example.com/")
+    return args
 }
