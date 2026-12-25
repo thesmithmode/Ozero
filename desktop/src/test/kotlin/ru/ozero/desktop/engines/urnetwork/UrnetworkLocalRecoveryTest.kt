@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.api.parallel.Isolated
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
+import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.RouteConfigurator
 import ru.ozero.desktop.vpn.routing.RoutePlan
 
@@ -328,8 +329,14 @@ class UrnetworkLocalRecoveryTest {
         reject = "dns"
         tunnelBusy = true
         val error = assertThrows(UrnetworkStartupCleanupException::class.java) { host.prepareEgressTarget(true) }
-        assertEquals("offline", error.cause?.message)
+        val dnsFailure = error.cause
+        assertTrue(dnsFailure is RouteConfigurationException)
+        assertEquals("Could not resolve an explicit upstream hostname", dnsFailure?.message)
+        assertTrue(dnsFailure?.cause is IOException)
+        assertEquals("offline", dnsFailure?.cause?.message)
+        assertTrue(dnsFailure?.suppressed?.isNotEmpty() == true)
         tunnelBusy = false
+        error.pendingCleanup.close()
         error.pendingCleanup.close()
         assertEquals(listOf("tunnel", "tunnel"), events)
     }
