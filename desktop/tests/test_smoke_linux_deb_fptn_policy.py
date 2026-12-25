@@ -27,7 +27,8 @@ def transcript(first=CYCLE_1, second=CYCLE_2):
 
 
 def counters(**changes):
-    values = dict(physical_http=10, tunnel_http=8, tunnel_dns=2, unexpected_http=0, unexpected_dns=0)
+    values = dict(physical_http=10, tunnel_http=8, tunnel_dns=2, unexpected_http=0, unexpected_dns=0,
+                  tunnel_syn=4, tunnel_ack=4, peer_synack=4, peer_rst=0)
     values.update(changes)
     return {"nftables": [{"counter": {
         "family": "inet", "table": lab.INGRESS_TABLE, "name": name, "packets": packets,
@@ -91,7 +92,7 @@ class FptnMarkerEvidenceTest(unittest.TestCase):
         child = Mock()
         partial = transcript()[:7]
         child.communicate.return_value = ("\n".join(partial) + "\n", None)
-        counts = counters(tunnel_http=3, tunnel_dns=1)
+        counts = counters(tunnel_http=3, tunnel_dns=1, tunnel_syn=5, peer_synack=2, peer_rst=1)
         output = io.StringIO()
         with patch.object(lab.lab, "stop_process"), patch.object(lab.lab, "command", return_value=json.dumps(counts)), redirect_stdout(output):
             lab.failed_peer_evidence("synthetic-peer", child)
@@ -99,6 +100,9 @@ class FptnMarkerEvidenceTest(unittest.TestCase):
         self.assertIn("OZERO_FPTN_FAILURE_PEER_MARKER_TRANSCRIPT=" + ",".join(partial), output.getvalue())
         self.assertIn('"tunnel_http": 3', output.getvalue())
         self.assertIn('"tunnel_dns": 1', output.getvalue())
+        self.assertIn('"tunnel_syn": 5', output.getvalue())
+        self.assertIn('"peer_synack": 2', output.getvalue())
+        self.assertIn('"peer_rst": 1', output.getvalue())
 
     def test_failure_diagnostics_never_emit_unvalidated_child_output_or_foreign_counters(self):
         for payload in ("sensitive-invalid-output", "x" * 8193, "\n".join([PHYSICAL] * 65)):
@@ -131,6 +135,11 @@ class FptnMarkerEvidenceTest(unittest.TestCase):
         self.assertIn('iifname "lab1" ip saddr 192.0.2.129 ip daddr 203.0.113.10', rules)
         self.assertIn('counter name unexpected_http', rules)
         self.assertIn('counter name unexpected_dns', rules)
+        self.assertIn('counter name tunnel_syn', rules)
+        self.assertIn('counter name tunnel_ack', rules)
+        self.assertIn('oifname "fptn0"', rules)
+        self.assertIn('counter name peer_synack', rules)
+        self.assertIn('counter name peer_rst', rules)
 
 
 if __name__ == "__main__":

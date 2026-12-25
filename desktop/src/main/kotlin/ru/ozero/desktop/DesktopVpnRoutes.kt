@@ -124,10 +124,8 @@ internal object DesktopVpnRoutes {
             timeoutMessage = "Linux route lookup timed out",
         )
         if (output.trimStart().startsWith("[")) return output
-        if ("-6" in arguments && listOf(
-                "Network is unreachable", "Network is down", "Address family not supported",
-            ).any(output::contains)
-        ) throw Ipv6RouteLookupUnavailable()
+        val unavailable = listOf("Network is unreachable", "Network is down", "Address family not supported")
+        if ("-6" in arguments && unavailable.any(output::contains)) throw Ipv6RouteLookupUnavailable()
         throw IllegalStateException("Linux route lookup failed")
     }
 
@@ -177,32 +175,6 @@ internal object DesktopVpnRoutes {
             }
             device
         }
-    }
-
-    private fun routingNumber(value: Any?): Long? = when (value) {
-        is Int -> value.toLong().takeIf { it in 0..0xffffffffL }
-        is Long -> value.takeIf { it in 0..0xffffffffL }
-        is String -> when {
-            value.matches(Regex("0x[0-9a-fA-F]{1,8}")) -> value.substring(2).toLongOrNull(16)
-            value.matches(Regex("[0-9]{1,10}")) -> value.toLongOrNull()?.takeIf { it <= 0xffffffffL }
-            else -> null
-        }
-        else -> null
-    }
-
-    private fun redirectMarkTables(rules: JSONArray): Set<Long> {
-        val allowed = setOf("priority", "src", "dst", "fwmark", "fwmask", "table", "protocol")
-        val tables = mutableSetOf<Long>()
-        for (index in 0 until rules.length()) {
-            val rule = rules.optJSONObject(index) ?: continue
-            if (rule.keys().asSequence().any { it !in allowed }) continue
-            if (rule.optString("src", "all") != "all" || rule.optString("dst", "all") != "all") continue
-            if (routingNumber(rule.opt("fwmark")) != 0x2023L) continue
-            if (routingNumber(if (rule.has("fwmask")) rule.opt("fwmask") else 0xffffffffL) != 0xffffffffL) continue
-            val table = routingNumber(rule.opt("table")) ?: continue
-            if (table !in setOf(0L, 253L, 254L, 255L)) tables += table
-        }
-        return tables
     }
 
     private val windowsDefaultCoverage = """
@@ -336,6 +308,32 @@ internal object DesktopVpnRoutes {
 
     internal fun coversDefault(prefixes: Set<String>): Boolean =
         coversDefault(prefixes, "-4") || coversDefault(prefixes, "-6")
+}
+
+private fun routingNumber(value: Any?): Long? = when (value) {
+    is Int -> value.toLong().takeIf { it in 0..0xffffffffL }
+    is Long -> value.takeIf { it in 0..0xffffffffL }
+    is String -> when {
+        value.matches(Regex("0x[0-9a-fA-F]{1,8}")) -> value.substring(2).toLongOrNull(16)
+        value.matches(Regex("[0-9]{1,10}")) -> value.toLongOrNull()?.takeIf { it <= 0xffffffffL }
+        else -> null
+    }
+    else -> null
+}
+
+private fun redirectMarkTables(rules: JSONArray): Set<Long> {
+    val allowed = setOf("priority", "src", "dst", "fwmark", "fwmask", "table", "protocol")
+    val tables = mutableSetOf<Long>()
+    for (index in 0 until rules.length()) {
+        val rule = rules.optJSONObject(index) ?: continue
+        if (rule.keys().asSequence().any { it !in allowed }) continue
+        if (rule.optString("src", "all") != "all" || rule.optString("dst", "all") != "all") continue
+        if (routingNumber(rule.opt("fwmark")) != 0x2023L) continue
+        if (routingNumber(if (rule.has("fwmask")) rule.opt("fwmask") else 0xffffffffL) != 0xffffffffL) continue
+        val table = routingNumber(rule.opt("table")) ?: continue
+        if (table !in setOf(0L, 253L, 254L, 255L)) tables += table
+    }
+    return tables
 }
 
 private fun coversDefault(prefixes: Set<String>, family: String): Boolean {

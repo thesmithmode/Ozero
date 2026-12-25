@@ -319,13 +319,17 @@ internal object KaringLinuxExecutable {
         regularFile: (Path) -> Boolean = { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) },
         query: (List<String>) -> String = ::linuxPackageQuery,
         secureFile: (Path) -> Boolean = ::secureKaringPackageFile,
-        legacyNobody: (Path) -> Boolean = { (Files.getAttribute(it, "unix:uid", LinkOption.NOFOLLOW_LINKS) as Int) == 65534 },
+        legacyNobody: (Path) -> Boolean = {
+            (Files.getAttribute(it, "unix:uid", LinkOption.NOFOLLOW_LINKS) as Int) == 65534
+        },
         sha256: (Path) -> String = ::sha256File,
     ): Boolean {
         if (executable != Path.of("/opt/karing/karing") || !regularFile(executable)) {
             return false
         }
-        val metadata = query(listOf("/usr/bin/dpkg-query", "-W", "-f=\${Status}\\n\${Version}\\n\${Architecture}\\n", "karing"))
+        val metadata = query(
+            listOf("/usr/bin/dpkg-query", "-W", "-f=\${Status}\\n\${Version}\\n\${Architecture}\\n", "karing"),
+        )
         val fields = metadata.lines()
         if (fields.firstOrNull() != "install ok installed" || fields.getOrNull(2) != "amd64") return false
         val owner = query(listOf("/usr/bin/dpkg-query", "-S", executable.toString())).trim()
@@ -347,9 +351,15 @@ internal object KaringLinuxExecutable {
         val directoryPermissions = Files.getPosixFilePermissions(directory, LinkOption.NOFOLLOW_LINKS)
         val directoryUid = Files.getAttribute(directory, "unix:uid", LinkOption.NOFOLLOW_LINKS) as Int
         val directoryGid = Files.getAttribute(directory, "unix:gid", LinkOption.NOFOLLOW_LINKS) as Int
-        ownerUid in setOf(0, 65534) && ownerGid in setOf(0, 65534) && directoryUid == 0 && directoryGid == 0 &&
-            "GROUP_WRITE" !in permissions.map { it.name } && "OTHERS_WRITE" !in permissions.map { it.name } &&
-            "GROUP_WRITE" !in directoryPermissions.map { it.name } && "OTHERS_WRITE" !in directoryPermissions.map { it.name }
+        val unsafe = setOf("GROUP_WRITE", "OTHERS_WRITE")
+        val rootOwned = ownerUid == 0 && ownerGid == 0
+        val legacyOwned = ownerUid == 65534 && ownerGid == 65534
+        (rootOwned || legacyOwned) &&
+            directoryUid == 0 &&
+            directoryGid == 0 &&
+            !Files.isSymbolicLink(directory) &&
+            permissions.none { it.name in unsafe } &&
+            directoryPermissions.none { it.name in unsafe }
     }.getOrDefault(false)
 
     private fun linuxPackageQuery(command: List<String>): String = BoundedProcessOutput.run(
@@ -446,13 +456,13 @@ internal class KaringHandover(
         start: suspend () -> DesktopEngineStartOutcome,
     ): DesktopEngineStartOutcome {
         startGuard(isCancelled)?.let { return it }
-        var preflightObserved = false
+        var preflightRoutes: Set<DesktopVpnRouteOwner>? = null
         var preflightOwner: DesktopVpnRouteOwner? = null
-        val preflight = preparePreflight(consent, systemVpn, isCancelled, expectedRoute) {
-            preflightObserved = true
-            preflightOwner = it
+        val preflight = preparePreflight(consent, systemVpn, isCancelled, expectedRoute) { routes, selected ->
+            preflightRoutes = routes.toSet()
+            preflightOwner = selected
         }
-        if (expectedRoute != null && (!preflightObserved || preflightOwner != expectedRoute)) {
+        if (expectedRoute != null && preflightOwner != expectedRoute) {
             return DesktopEngineStartOutcome.Failed(true, "VPN изменился во время подготовки подключения.")
         }
         val initial = preflight ?: run {
@@ -472,7 +482,7 @@ internal class KaringHandover(
         }
         if (blocked != null) return blocked
         return performHandover(
-            failure, preflightObserved, preflightOwner, isCancelled, onRestoreFailed, onStarting,
+            failure, preflightRoutes, preflightOwner, isCancelled, onRestoreFailed, onStarting,
             onHandoverReleased, validateBeforeHandover, retryCancelledWithoutStart, start,
         )
     }
@@ -493,12 +503,20 @@ internal class KaringHandover(
         return isKaringOwner(failure.conflictOwner) && failure.conflictInterface != null
     }
 
+    private fun inspectLocalRoutes(): Set<DesktopVpnRouteOwner>? = try {
+        snapshot()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
     private suspend fun preparePreflight(
         consent: Boolean,
         systemVpn: Boolean,
         isCancelled: () -> Boolean,
         expectedRoute: DesktopVpnRouteOwner?,
-        onObserved: (DesktopVpnRouteOwner?) -> Unit,
+        onObserved: (Set<DesktopVpnRouteOwner>, DesktopVpnRouteOwner?) -> Unit,
     ): DesktopEngineStartOutcome? {
         val shouldInspectLinux = consent && systemVpn && !windows()
         val verifiedLinuxRoute = if (shouldInspectLinux && linuxPreflight != null) {
@@ -508,20 +526,14 @@ internal class KaringHandover(
                     // the authoritative routing admission. Unknown or ambiguous
                     // observations must not prevent the real helper from checking
                     // the network. They never authorize an automatic disconnect.
-                    val localRoutes = try {
-                        snapshot()
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        null
-                    }
+                    val localRoutes = inspectLocalRoutes()
                     val selected = if (expectedRoute == null) {
                         localRoutes?.singleOrNull()
                     } else {
                         localRoutes?.filter { it.interfaceName == expectedRoute.interfaceName }
                             ?.singleOrNull()?.takeIf { it == expectedRoute }
                     }
-                    if (localRoutes != null) onObserved(selected)
+                    if (localRoutes != null) onObserved(localRoutes, selected)
                     if (selected != null) linuxPreflight.invoke() else null
                 }
             } catch (cancelled: CancellationException) {
@@ -535,7 +547,9 @@ internal class KaringHandover(
         if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
         return if (consent && systemVpn) {
             val route = if (windows()) {
-                routes()?.singleOrNull().also(onObserved)?.takeIf { isVerifiedKaring(it) }
+                routes()?.let { observed ->
+                    observed.singleOrNull().also { onObserved(observed, it) }?.takeIf { isVerifiedKaring(it) }
+                }
             } else {
                 verifiedLinuxRoute
             }
@@ -557,7 +571,7 @@ internal class KaringHandover(
 
     private suspend fun validateConflict(
         failure: DesktopEngineStartOutcome.Failed,
-        preflightObserved: Boolean,
+        preflightRoutes: Set<DesktopVpnRouteOwner>?,
         preflightOwner: DesktopVpnRouteOwner?,
     ): DesktopEngineStartOutcome.Failed? {
         val verified = if (!windows() && linuxPreflight != null) {
@@ -573,14 +587,16 @@ internal class KaringHandover(
         }
         if (windows() && (preflightOwner == null || !isVerifiedKaring(preflightOwner))) return failure
         val observed = routes() ?: return failure
-        val route = if (preflightObserved && preflightOwner != null) {
+        // Authorization covers the exact observed topology, including other tunnels.
+        if (preflightRoutes != null && observed != preflightRoutes) return failure
+        val route = if (preflightOwner != null) {
             observed.filter { it.interfaceName == preflightOwner.interfaceName }
                 .singleOrNull()?.takeIf { it == preflightOwner }
         } else {
             observed.singleOrNull()
         } ?: return failure
         if (!route.interfaceName.equals(failure.conflictInterface, true)) return failure
-        if (preflightObserved && route != preflightOwner) return failure
+        if (preflightRoutes != null && route != preflightOwner) return failure
         if (!windows() && linuxPreflight != null && !route.interfaceName.equals(verified?.interfaceName, true)) {
             return failure
         }
@@ -595,7 +611,7 @@ internal class KaringHandover(
 
     private suspend fun performHandover(
         failure: DesktopEngineStartOutcome.Failed,
-        preflightObserved: Boolean,
+        preflightRoutes: Set<DesktopVpnRouteOwner>?,
         preflightOwner: DesktopVpnRouteOwner?,
         isCancelled: () -> Boolean,
         onRestoreFailed: () -> Unit,
@@ -614,7 +630,7 @@ internal class KaringHandover(
             // Verify on the dispatch thread after acquiring ownership. The IO queue can
             // otherwise delay a previously verified disconnect until the owner changes.
             val invalid = withContext(Dispatchers.IO) {
-                val changed = validateConflict(failure, preflightObserved, preflightOwner)
+                val changed = validateConflict(failure, preflightRoutes, preflightOwner)
                 if (changed == null && !isCancelled() && job.isActive) {
                     withContext(NonCancellable) {
                         if (!isCancelled() && job.isActive) progress.dispatched = send(false)

@@ -149,6 +149,26 @@ class RouteInspectionTest(unittest.TestCase):
         ]):
             self.assertTrue(helper.inactive_early_lookup(rule, 4))
 
+    def test_suppressed_lan_must_have_a_verifiable_non_tunnel_device(self):
+        rule = {"table": "main", "suppress_prefixlen": 0}
+        lan = [{"dst": "192.168.1.0/24", "dev": "eth0"}]
+        for link in ([], [{"ifname": "other"}], helper.HelperError("netlink error"),
+                     [{"ifname": "eth0", "linkinfo": {"info_kind": "wireguard"}}]):
+            with self.subTest(link=link), mock.patch.object(helper, "query_ip_json", side_effect=[lan, link]), \
+                    mock.patch.object(helper, "find_tunnel_fd_owner", return_value=None):
+                self.assertFalse(helper.inactive_early_lookup(rule, 4))
+
+    def test_cgnat_requires_every_destination_to_be_inside_shared_address_space(self):
+        route = {"dst": "100.65.10.2", "dev": "tailscale0"}
+        self.assertTrue(helper.cgnat_only_routes([route], 4))
+        for unsafe in ("default", "0.0.0.0/1", "198.18.0.0/15", "192.0.2.0/24", "::1", "broken"):
+            with self.subTest(destination=unsafe):
+                routes = [route, {"dev": "tailscale0", "dst": unsafe}]
+                self.assertFalse(helper.cgnat_only_routes(routes, 4))
+                with mock.patch.object(helper, "query_ip_json", return_value=routes), \
+                        mock.patch.object(helper, "describe_tunnel_device", return_value=("52", "tailscale0", None)):
+                    self.assertIsNotNone(helper.describe_conflicting_tunnel({"table": 52}, 4))
+
     def test_nonempty_ipv6_early_lookup_table_is_not_inert(self):
         with mock.patch.object(helper, "query_ip_json", return_value=[
             {"dst": "fe80::/64", "dev": "eth0"},

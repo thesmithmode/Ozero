@@ -295,8 +295,11 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                     val effectiveConsent = desktopConsentAfterRegistration(
                         consentHandover, registrationRequired, routesBeforeRegistration, observed,
                     ) &&
-                        (!systemVpn || confirmedRoute?.interfaceIndex != null ||
-                            (observed?.size == 1 && observed.single().interfaceIndex != null))
+                        (
+                            !systemVpn ||
+                                confirmedRoute?.interfaceIndex != null ||
+                                (observed?.size == 1 && observed.single().interfaceIndex != null)
+                            )
                     // The helper accepts a single-use grant, without an interface selector.
                     // Never pass it an ambiguous owner or reuse a grant consumed by Karing.
                     var helperConsent = effectiveConsent && (!systemVpn || observed?.size == 1)

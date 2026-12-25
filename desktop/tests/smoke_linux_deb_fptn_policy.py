@@ -34,7 +34,10 @@ PORT, HTTP_PORT, SNI = 4430, 18080, "example.test"
 # lease address 10.0.0.1 is not the address seen by the server's HTTP/DNS peers.
 SERVER_TUN_ADDRESS = ipaddress.IPv4Interface("172.20.0.1/16")
 INGRESS_TABLE = "ozero_fptn_marker_ingress"
-INGRESS_COUNTERS = ("physical_http", "tunnel_http", "tunnel_dns", "unexpected_http", "unexpected_dns")
+INGRESS_COUNTERS = (
+    "physical_http", "tunnel_http", "tunnel_dns", "unexpected_http", "unexpected_dns",
+    "tunnel_syn", "tunnel_ack", "peer_synack", "peer_rst",
+)
 
 
 def is_server_session_address(address):
@@ -107,12 +110,21 @@ table inet {INGRESS_TABLE} {{
  {declarations}
  chain input {{
   type filter hook input priority -10; policy accept;
+  # These counters have no verdict: they observe handshake direction without
+  # changing the existing strict ingress classification or packet handling.
+  iifname "fptn0" ip saddr {network} ip daddr {DESTINATION} tcp dport {HTTP_PORT} tcp flags & (syn | ack) == syn counter name tunnel_syn
+  iifname "fptn0" ip saddr {network} ip daddr {DESTINATION} tcp dport {HTTP_PORT} tcp flags & (syn | ack) == ack counter name tunnel_ack
   iifname "lab1" ip saddr {CLIENT} ip daddr {DESTINATION} tcp dport {HTTP_PORT} counter name physical_http return
   iifname "fptn0" ip saddr {network} ip daddr {DESTINATION} tcp dport {HTTP_PORT} counter name tunnel_http return
   iifname "fptn0" ip saddr {network} ip daddr {policy.DNS} udp dport 53 counter name tunnel_dns return
   ip daddr {DESTINATION} tcp dport {HTTP_PORT} counter name unexpected_http
   ip daddr {policy.DNS} udp dport 53 counter name unexpected_dns
   ip daddr {policy.DNS} tcp dport 53 counter name unexpected_dns
+ }}
+ chain output {{
+  type filter hook output priority -10; policy accept;
+  oifname "fptn0" ip saddr {DESTINATION} ip daddr {network} tcp sport {HTTP_PORT} tcp flags & (syn | ack) == (syn | ack) counter name peer_synack
+  oifname "fptn0" ip saddr {DESTINATION} ip daddr {network} tcp sport {HTTP_PORT} tcp flags & rst == rst counter name peer_rst
  }}
 }}
 """
@@ -373,7 +385,7 @@ def kill_exact_child(namespace, uid, launcher):
     print("OZERO_FPTN_LAB_EXACT_CHILD_SIGKILL", flush=True)
 
 
-def run_installed(client, launcher, user, runtime_environment):
+def run_installed(client, peer, launcher, user, runtime_environment):
     process = subprocess.Popen(
         [*lab.netns(client), "/usr/sbin/runuser", "-u", user.pw_name, "--", "/usr/bin/env",
          "HOME=" + user.pw_dir, *runtime_environment, "OZERO_INSTALLED_POLICY_LAB=1", "OZERO_INSTALLED_POLICY_FPTN=1",
@@ -401,6 +413,16 @@ def run_installed(client, launcher, user, runtime_environment):
             if line.startswith("OZERO_INSTALLED_FPTN_EGRESS_V4="):
                 proofs += 1
                 require(proofs <= 2, "Unexpected extra installed FPTN TUN proof")
+                # The native process waits for the proof receipt before starting
+                # the classifier, so this is a pre-cycle counter baseline.
+                try:
+                    snapshot = json.loads(lab.command(*native.inside(
+                        peer, "/usr/sbin/nft", "-j", "list", "table", "inet", INGRESS_TABLE)))
+                    values = parse_marker_ingress_counters(snapshot)
+                    print(f"OZERO_FPTN_CYCLE_{proofs}_PEER_BASELINE=" + json.dumps(values, sort_keys=True),
+                          flush=True)
+                except Exception:
+                    print(f"OZERO_FPTN_CYCLE_{proofs}_PEER_BASELINE=UNAVAILABLE", flush=True)
                 verify_unprivileged_native_tun(client, user, launcher, proofs)
             if line == "OZERO_INSTALLED_FPTN_KILL_READY":
                 require(not killed, "Duplicate FPTN native loss stage")
@@ -454,7 +476,7 @@ def exercise(uid, launcher, server, passwd):
         policy.wait_ipv6_ready(client)
         baseline = lab.deb.network_policy_state(client)
         try:
-            run_installed(client, launcher, user, runtime_environment)
+            run_installed(client, peer, launcher, user, runtime_environment)
         except Exception:
             failed_peer_evidence(peer, markers)
             raise

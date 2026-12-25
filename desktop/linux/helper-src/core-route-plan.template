@@ -572,7 +572,7 @@ def describe_conflicting_tunnel(rule, family):
         routes = query_ip_json(["-" + str(family), "route", "show", "table", table], allow_missing=True)
     except Exception:
         return None
-    if not isinstance(routes, list):
+    if not isinstance(routes, list) or cgnat_only_routes(routes, family):
         return None
     for route in routes:
         conflict = describe_tunnel_route(table, route)

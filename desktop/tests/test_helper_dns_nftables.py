@@ -7,6 +7,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -452,6 +453,40 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
         os.waitpid(pid, 0)
         return json.loads(data or b"{}")
 
+    def test_suppressed_lan_and_tailscale_tun_are_admitted_only_without_an_exit_route(self):
+        def body():
+            def ip(*arguments):
+                subprocess.run(["ip", *arguments], check=True)
+
+            ip("link", "set", "lo", "up")
+            ip("link", "add", "lan0", "type", "veth", "peer", "name", "lan1")
+            ip("link", "set", "lan0", "up")
+            ip("link", "set", "lan1", "up")
+            ip("address", "add", "192.168.42.2/24", "dev", "lan0")
+            ip("route", "add", "default", "via", "192.168.42.1")
+            ip("rule", "add", "pref", "5200", "lookup", "main", "suppress_prefixlength", "0")
+            ip("tuntap", "add", "dev", "tailscale0", "mode", "tun")
+            ip("link", "set", "tailscale0", "up")
+            ip("route", "add", "100.64.0.0/10", "dev", "tailscale0", "table", "52")
+            ip("rule", "add", "pref", "5230", "lookup", "52")
+            rules = {row["priority"]: row for row in helper.query_ip_json(["-4", "rule", "show"])}
+            lan = helper.inactive_early_lookup(rules[5200], 4)
+            mesh = helper.inactive_early_lookup(rules[5230], 4)
+            conflict = helper.describe_conflicting_tunnel(rules[5230], 4)
+            ip("route", "add", "default", "dev", "tailscale0", "table", "52")
+            exit_conflict = helper.describe_conflicting_tunnel(rules[5230], 4)
+            ip("route", "add", "192.168.43.0/24", "via", "192.168.42.1")
+            return {"ok": True, "lan": lan, "mesh": mesh, "conflict": conflict,
+                    "exit": exit_conflict, "gateway": helper.inactive_early_lookup(rules[5200], 4)}
+
+        result = self._in_netns(body)
+        self.assertTrue(result.get("ok"), result)
+        self.assertTrue(result["lan"], result)
+        self.assertTrue(result["mesh"], result)
+        self.assertIsNone(result["conflict"], result)
+        self.assertEqual(["52", "tailscale0"], result["exit"][:2], result)
+        self.assertFalse(result["gateway"], result)
+
     def test_lan_resolver_queries_are_redirected_to_the_tunnel_resolver_and_restored(self):
         def body():
             def ip(*arguments):
@@ -511,10 +546,12 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
             os.close(ready_write)
             os.close(start_read)
 
-            def query(label):
+            def query(label, mark=0):
                 client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
                 client.settimeout(1.5)
                 try:
+                    if mark:
+                        client.setsockopt(socket.SOL_SOCKET, socket.SO_MARK, mark)
                     client.sendto(label, ("192.168.1.1", 53))
                     payload, source = client.recvfrom(512)
                     return payload.decode(), source[0]
@@ -542,7 +579,20 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
                     raise RuntimeError("The resolver did not start")
                 owner = NftDnsRedirectLifecycleTest.owner
                 helper.apply_nft_dns_redirect(["10.77.0.53"], tunnel_ipv6=False, owner=owner, interface_name="ozero42")
+                # Only this fork reads the static resolver file. Never change host DNS.
+                with tempfile.NamedTemporaryFile() as resolver:
+                    resolver.write(b"nameserver 192.168.1.1\n")
+                    resolver.flush()
+                    helper.RESOLV_CONF = resolver.name
+                    direct = {"dns": {"servers": [{"type": "udp", "tag": "ozero-direct-dns",
+                                                   "server": "77.88.8.8", "server_port": 53}]}}
+                    helper.materialize_policy_direct_dns(direct)
+                    server = direct["dns"]["servers"][0]
+                    if (server["type"], server["server_port"], server["tls"]["server_name"]) != (
+                            "https", 443, "common.dot.dns.yandex.net"):
+                        raise RuntimeError("Built-in Direct DNS was not upgraded on a static resolver")
                 redirected = query(b"one")
+                marked = query(b"marked", helper.FWMARK)
                 ipv6_leaked = ipv6_dns_on_uplink()
                 present = helper.nft_dns_redirect_present()
                 helper.remove_nft_dns_redirect(owner)
@@ -550,7 +600,8 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
                 removed = not helper.nft_dns_redirect_present()
                 after = query(b"two")
                 ipv6_restored = ipv6_dns_on_uplink()
-                return {"ok": True, "redirected": list(redirected), "present": present, "removed": removed,
+                return {"ok": True, "redirected": list(redirected), "marked": list(marked),
+                        "present": present, "removed": removed,
                         "after": list(after), "ipv6_leaked": ipv6_leaked, "ipv6_restored": ipv6_restored}
             finally:
                 os.close(ready_read)
@@ -564,6 +615,7 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
         result = self._in_netns(body)
         self.assertTrue(result.get("ok"), result)
         self.assertEqual(["tunnel:one", "192.168.1.1"], result["redirected"])
+        self.assertEqual(["tunnel:marked", "192.168.1.1"], result["marked"], result)
         self.assertTrue(result["present"])
         self.assertTrue(result["removed"])
         self.assertEqual(["uplink:two", "192.168.1.1"], result["after"], result)

@@ -50,15 +50,22 @@ def route_matches_competing_tunnel_destination(route, family):
     return any(network.overlaps(target) for target in targets)
 
 
-def describe_tunnel_device(table, device):
-    if not isinstance(device, str) or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device) is None:
+def describe_tunnel_device(table, device, require_link=False):
+    def unknown():
+        if require_link:
+            raise HelperError("The route device could not be verified")
         return None
+
+    if not isinstance(device, str) or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device) is None:
+        return unknown()
     try:
         links = query_ip_json(["-d", "link", "show", "dev", device])
     except Exception:
-        return None
+        return unknown()
     if not isinstance(links, list) or len(links) != 1 or not isinstance(links[0], dict):
-        return None
+        return unknown()
+    if require_link and links[0].get("ifname") != device:
+        return unknown()
     link_info = links[0].get("linkinfo")
     kind = link_info.get("info_kind") if isinstance(link_info, dict) else None
     is_kernel_tun = os.path.exists("/sys/class/net/" + device + "/tun_flags")
@@ -335,6 +342,26 @@ def network_manager_openvpn_tunnel(device):
         return False
     return True
 
+
+def cgnat_only_routes(routes, family):
+    # A TUN carrying only these prefixes is not an exit node. All routes must
+    # qualify, even when the first matching device is itself a real kernel TUN.
+    if family != 4 or not isinstance(routes, list) or not routes:
+        return False
+    cgnat = ipaddress.ip_network("100.64.0.0/10")
+    for route in routes:
+        if (not isinstance(route, dict) or route.get("type", "unicast") != "unicast"
+                or not isinstance(route.get("dst"), str)):
+            return False
+        try:
+            network = ipaddress.ip_network(route["dst"], strict=False)
+        except ValueError:
+            return False
+        if network.version != 4 or not network.subnet_of(cgnat):
+            return False
+    return True
+
+
 def inactive_early_lookup(rule, family):
     selector_keys = {
         "priority", "pref", "src", "dst", "iif", "oif", "fwmark", "fwmask",
@@ -377,12 +404,14 @@ def inactive_early_lookup(rule, family):
                 continue
             if (not isinstance(route.get("dev"), str) or not route["dev"]
                     or "gateway" in route or "via" in route
-                    or "nexthops" in route or "multipath" in route):
-                return False
-            device = route.get("dev")
-            if isinstance(device, str) and describe_tunnel_device("main", device) is not None:
+                    or "nexthops" in route or "multipath" in route or "nhid" in route or "encap" in route):
                 return False
             if not any(network.subnet_of(safe) for safe in safe_networks):
+                return False
+            try:
+                if describe_tunnel_device("main", route["dev"], require_link=True) is not None:
+                    return False
+            except HelperError:
                 return False
         return True
     if type(table) is not int and not (isinstance(table, str) and re.fullmatch(r"[0-9]{1,10}", table)):
@@ -398,19 +427,7 @@ def inactive_early_lookup(rule, family):
         routes = query_ip_json(
             ["-" + str(family), "route", "show", "table", str(table)], allow_missing=True
         )
-        if routes == []:
-            return True
-        if family == 4 and isinstance(routes, list):
-            cgnat = ipaddress.ip_network("100.64.0.0/10")
-            return all(
-                isinstance(route, dict) and route.get("type", "unicast") == "unicast"
-                and isinstance(route.get("dst"), str)
-                and (lambda network: network.version == 4 and network.subnet_of(cgnat))(
-                    ipaddress.ip_network(route["dst"], strict=False)
-                )
-                for route in routes
-            )
-        return False
+        return routes == [] or cgnat_only_routes(routes, family)
     except HelperError:
         return False
     except ValueError:

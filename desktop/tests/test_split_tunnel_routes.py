@@ -667,6 +667,8 @@ class SplitTunnelRouteTest(unittest.TestCase):
                 return [rule]
             if "table" in arguments and arguments[-1] == "52":
                 return [{"dst": "100.64.0.0/10", "dev": "tailscale0"}]
+            if "link" in arguments:
+                return [{"ifname": "tailscale0", "linkinfo": {"info_kind": "tun"}}]
             return []
         with mock.patch.object(helper.os.path, "exists", return_value=True), \
                 mock.patch.object(helper, "query_ip_json", side_effect=query), \
