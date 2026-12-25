@@ -366,6 +366,40 @@ def cgnat_only_routes(routes, family):
     return True
 
 
+def cgnat_early_lookup_rule(rule):
+    # Preserve compatibility with older Tailscale RPDB snapshots that use the
+    # inverted Tailscale socket mark at a nonstandard preference. This narrow
+    # form is never accepted at Tailscale's reserved 5200/5270 priorities,
+    # where the dedicated exact predicates above must match.
+    allowed = {"priority", "pref", "src", "not", "fwmark", "fwmask", "table", "lookup", "protocol"}
+    priority = route_rule_priority(rule)
+    if (priority is None or priority in {5200, 5270} or ("priority" in rule and "pref" in rule)
+            or set(rule) - allowed or rule.get("src", "all") != "all"
+            or "not" not in rule or (rule["not"] is not None and rule["not"] is not True)
+            or "fwmark" not in rule
+            or ("table" in rule and "lookup" in rule)):
+        return False
+    mark = rule["fwmark"]
+    inline_mask = None
+    if isinstance(mark, str) and "/" in mark:
+        parts = mark.split("/")
+        if len(parts) != 2:
+            return False
+        mark, inline_mask = parts
+    mask = rule.get("fwmask", inline_mask)
+    if inline_mask is not None and "fwmask" in rule and routing_number(inline_mask) != routing_number(mask):
+        return False
+    if routing_number(mark) != 0x80000 or routing_number(mask) != 0xFF0000:
+        return False
+    if routing_number(rule.get("table", rule.get("lookup"))) != 52:
+        return False
+    protocol = rule.get("protocol")
+    return protocol is None or (
+        (type(protocol) is int and 0 <= protocol <= 255)
+        or (isinstance(protocol, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", protocol))
+    )
+
+
 def tailscale_fwmark_rule(rule):
     # Tailscale applies this mark only to its own sockets. The unmarked 5270
     # lookup of table 52 is validated separately as a real route.
@@ -398,7 +432,7 @@ def tailscale_fwmark_rule(rule):
     ):
         return False
     if priority == 5250:
-        return target is None and action == "unreachable"
+        return target is None and action in ("unreachable", "7")
     if action is not None:
         return False
     normalized = str(target).casefold() if target is not None else ""
@@ -513,6 +547,13 @@ def inactive_early_lookup(rule, family, allow_routed=False, observed=None):
         )
         if routes == []:
             return accepted(False)
+        # Older Tailscale versions can add an inverted-mark CGNAT lookup at a
+        # nonstandard preference. Accept its exact table contents only while
+        # an early local capture guard protects traffic from later changes.
+        # Malformed 5200/5270 selectors never use this compatibility path.
+        if (table == 52 and cgnat_early_lookup_rule(rule)
+                and allow_routed and cgnat_only_routes(routes, family)):
+            return accepted(True)
         return False
     except HelperError:
         return False
@@ -546,10 +587,10 @@ def tailscale_mesh_lookup(rule, family):
     allowed = {"priority", "pref", "src", "not", "fwmark", "fwmask", "table", "lookup", "protocol"}
     if (set(rule) - allowed or rule.get("src", "all") != "all"
             or ("table" in rule and "lookup" in rule)
-            or ("not" in rule and rule["not"] not in (None, True))):
+            or ("not" in rule and rule["not"] is not None and rule["not"] is not True)):
         return False
     if priority == 5200:
-        if rule.get("not") is not True or "fwmark" not in rule:
+        if "not" not in rule or "fwmark" not in rule:
             return False
         mark = rule["fwmark"]
         inline_mask = None

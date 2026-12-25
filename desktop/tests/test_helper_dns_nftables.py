@@ -423,7 +423,18 @@ class NftDnsRedirectLifecycleTest(unittest.TestCase):
 def _root_netns_available():
     return (
         hasattr(os, "geteuid") and os.geteuid() == 0
-        and hasattr(os, "unshare") and os.path.exists(helper.NFT_PATH) and shutil.which("ip") is not None
+        and hasattr(os, "unshare") and hasattr(os, "CLONE_NEWNS")
+        and os.path.exists(helper.NFT_PATH) and shutil.which("ip") is not None and shutil.which("mount") is not None
+    )
+
+
+def _enter_private_network_namespace():
+    os.unshare(os.CLONE_NEWNET | os.CLONE_NEWNS)
+    subprocess.run(["mount", "--make-rprivate", "/"], check=True, stdin=subprocess.DEVNULL,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    subprocess.run(
+        ["mount", "-t", "sysfs", "-o", "ro,nodev,nosuid,noexec", "sysfs", "/sys"],
+        check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
     )
 
 
@@ -438,7 +449,7 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
             os.close(read_end)
             result = {"ok": False}
             try:
-                os.unshare(os.CLONE_NEWNET)
+                _enter_private_network_namespace()
                 result = body()
             except BaseException as failure:  # noqa: BLE001 - reported to the parent
                 result = {"ok": False, "error": repr(failure)}
@@ -462,8 +473,9 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
             ip("link", "add", "lan0", "type", "veth", "peer", "name", "lan1")
             ip("link", "set", "lan0", "up")
             ip("link", "set", "lan1", "up")
-            ip("link", "add", "ozero-sbox", "type", "dummy")
+            ip("tuntap", "add", "dev", "ozero-sbox", "mode", "tun")
             ip("link", "set", "ozero-sbox", "up")
+            ip("link", "set", "ozero-sbox", "mtu", "1280")
             ip("address", "add", "192.168.42.2/24", "dev", "lan0")
             ip("route", "add", "default", "via", "192.168.42.1")
             ip("rule", "add", "pref", "5000", "lookup", "main", "suppress_prefixlength", "0")
@@ -493,7 +505,7 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
             capture_required = helper.validate_route_network_state("ozero-sbox", early_capture=True)
             plan = {"interfaceName": "ozero-sbox", "bridgeRouteTables": [],
                     "tunnelRoutes": ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"],
-                    "bypassRoutes": [], "bypassLan": False, "dnsServers": []}
+                    "bypassRoutes": [], "bypassLan": False, "dnsServers": [], "addresses": [], "mtu": 1280}
             operations = helper.planned_route_operations(plan, early_capture=True)
             early = [operation for operation in operations if operation["kind"].startswith("early_")]
             for operation in early:

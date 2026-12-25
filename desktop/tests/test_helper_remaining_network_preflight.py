@@ -46,6 +46,7 @@ class HelperTgwssRoutePreflightTest(unittest.TestCase):
             [{"priority": helper.TGWSS_MARK_PRIORITY}],
             [{"priority": 10, "flags": "not-a-list"}],
             [{"priority": 10, "not": 1}],
+            [{"priority": 10, "not": None}],
             [{"priority": 10, "not": True}],
             [{"priority": 10, "flags": ["not"]}],
         )
