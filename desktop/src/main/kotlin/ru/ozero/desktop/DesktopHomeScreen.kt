@@ -21,10 +21,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
@@ -34,6 +39,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import ru.ozero.app.ui.HomeEnginePhase
@@ -101,7 +107,7 @@ internal fun HomePage(
             if (!compact) {
                 Spacer(Modifier.height(16.dp))
             }
-            Box(Modifier.padding(horizontal = inset)) {
+            Column(Modifier.padding(horizontal = inset), horizontalAlignment = Alignment.CenterHorizontally) {
                 HomeDesktopConnectionStatus(
                     connectionSnapshot,
                     otherSessionLabel,
@@ -114,6 +120,9 @@ internal fun HomePage(
                         profileError, connectionSnapshot.errorMessage, warpSnapshot.errorMessage,
                     ).isNotEmpty(),
                 )
+                if (model.showCancelConnect && model.progress != null) {
+                    HomeConnectProgress(model.progress, otherSessionLabel)
+                }
             }
             HomePowerControl(model, actions, compact, idle, onConnectAttempt)
             HomeConnectionControls(
@@ -127,6 +136,28 @@ internal fun HomePage(
             }
         }
     }
+}
+
+@Composable
+private fun HomeConnectProgress(progress: DesktopConnectProgress, sessionLabel: String?) {
+    var prolonged by remember(progress) { mutableStateOf(false) }
+    LaunchedEffect(progress) {
+        delay(10_000)
+        prolonged = true
+    }
+    val stage = desktopString(progress.phase.labelKey)
+    val label = if (progress.engine == sessionLabel) stage else "${progress.engine} · $stage"
+    Text(
+        text = when {
+            progress.cancelling -> desktopString("desktop_connect_cancelling")
+            prolonged -> "$label\n${desktopString("desktop_connect_wait")}"
+            else -> label
+        },
+        modifier = Modifier.padding(top = 4.dp).testTag("desktop-connect-progress"),
+        style = MaterialTheme.typography.bodySmall,
+        color = OzeroDesktopPalette.Text2,
+        textAlign = TextAlign.Center,
+    )
 }
 
 @Composable
@@ -277,6 +308,7 @@ internal class DesktopHomePageModel(
     val autoConnectAtLaunch: Boolean,
     val showCancelConnect: Boolean,
     val failureCleanupComplete: Boolean = false,
+    val progress: DesktopConnectProgress? = null,
 )
 
 internal class DesktopHomePageConnection(
@@ -472,6 +504,7 @@ private fun DesktopPowerDisc(
             diameter = discSize,
             inset = inset,
             animateIdle = false,
+            animateHalo = false,
             neutral = state == DesktopPowerDiscState.Neutral,
             colors = PowerDiscColors(
                 connecting = OzeroDesktopPalette.StateConnecting,

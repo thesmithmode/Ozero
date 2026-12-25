@@ -131,6 +131,7 @@ internal fun desktopObservedHandoverPrompt(
 private const val HANDOVER_ROUTE_CHANGED = "VPN изменился или его маршрут не удалось определить. Повторите подключение."
 
 private typealias RegisteredDesktopAttempt = (
+    DesktopConnectProgress,
     String,
     Boolean,
     DesktopVpnRouteOwner?,
@@ -142,7 +143,21 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
     startRegisteredDesktopAttempt(id, consent, null, false) { }
 }
 
-private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAttempt get() = attempt@{
+private fun DesktopAppState.startRegisteredDesktopAttempt(
+    engineId: String,
+    consent: Boolean,
+    route: DesktopVpnRouteOwner?,
+    retry: Boolean,
+    registered: (DesktopEngineSwitch.Cancellation) -> Unit,
+): CompletableFuture<DesktopEngineStartOutcome> {
+    val progress = DesktopConnectProgress(engineId, recordDesktopEvent, recordDesktopFailure)
+    return progress.trace {
+        prepareDesktopAttempt(progress, engineId, consent, route, retry, registered)
+    }
+}
+
+private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get() = attempt@{
+        progress,
         engineId,
         consentHandover,
         confirmedOriginalRoute,
@@ -180,6 +195,7 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
         } else {
             engineSwitch.connect(engineId, switchSessions, cancellation) {
                 if (cancellation.isCancelled) return@connect DesktopEngineStartOutcome.Cancelled
+                connectProgress = progress
                 val expectedPolicyEngineId = desktopPolicyEngineIdForAttempt(engineId)
                 val systemVpn = requiresDesktopSystemVpn(
                     engineId,
@@ -325,7 +341,8 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                     val linuxRouteHandover = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
                     var helperConsent = effectiveConsent &&
                         (
-                            !systemVpn || !linuxRouteHandover ||
+                            !systemVpn ||
+                                !linuxRouteHandover ||
                                 (linuxHandoverIdentity != null && identityCapablePath)
                             )
                     if (effectiveConsent) {
@@ -334,6 +351,7 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                         }
                     }
                     var cancelledWithoutStart = false
+                    progress.advance(DesktopConnectPhase.ROUTES)
                     val started = startWithKaringHandover(
                         effectiveConsent,
                         systemVpn = systemVpn,
@@ -364,6 +382,7 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                             cancelledWithoutStart = true
                             null
                         } else {
+                            progress.advance(DesktopConnectPhase.STARTING)
                             startIdleDesktopEngineAttempt(
                                 engineId, helperConsent, currentWarpProfile, cancellation, linuxHandoverIdentity,
                             )
@@ -387,6 +406,7 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                             DesktopEngineStartOutcome.Failed(false, "Не удалось очистить отменённое подключение.")
                         }
                     }
+                    progress.advance(DesktopConnectPhase.VERIFYING)
                     if (systemVpn) {
                         takeoverRoutes = desktopTakeoverBaselineAfterStart(takeoverRoutes, helperConsent)
                         val session = if (expectedPolicyEngineId != null) policyRuntime.currentPolicySession else null
@@ -548,6 +568,7 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
             }
         }
     }.whenComplete { _, _ ->
+        if (connectProgress === progress) connectProgress = null
         // Cancellation can happen before the coroutine starts. Release ownership on future completion.
         if (warpCancellation != null) warpFirstConnectCancellation.compareAndSet(warpCancellation, null)
         engineSwitch.releaseCancellation(cancellation)
@@ -595,7 +616,7 @@ internal val DesktopAppState.startDesktopEngine: (String) -> CompletableFuture<D
     startDesktopEngineAttempt(it, false)
 }
 
-private tailrec fun isStartCancellation(failure: Throwable?): Boolean = when (failure) {
+internal tailrec fun isStartCancellation(failure: Throwable?): Boolean = when (failure) {
     is CompletionException, is ExecutionException -> isStartCancellation(failure.cause)
     else -> failure is CancellationException
 }
@@ -800,6 +821,12 @@ internal fun DesktopAppState.finishDesktopConnect(
     priority: List<String>,
 ) {
     autoConnectPending = false
+    val component = desktopEngineLogLabel(manualEngineId)
+    if (isStartCancellation(failure) || result == DesktopAutoConnectCoordinator.Result.Cancelled) {
+        recordDesktopEvent(DesktopLogStore.Level.INFO, component, "connect phase=SELECTION outcome=cancelled")
+    } else if (failure != null) {
+        recordDesktopFailure(component, "connect phase=SELECTION outcome=failed code=SELECTION_FAILED", failure)
+    }
     homeFailureCleanupComplete = failure == null &&
         (result as? DesktopAutoConnectCoordinator.Result.Exhausted)?.cleanupComplete == true
     if (resumeQueuedHomeSwitch(result, failure)) return

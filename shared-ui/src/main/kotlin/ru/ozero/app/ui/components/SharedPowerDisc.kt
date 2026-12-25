@@ -43,6 +43,7 @@ fun SharedPowerDisc(
     neutral: Boolean = false,
     colors: PowerDiscColors = PowerDiscColors(),
     buttonModifier: Modifier = Modifier.testTag(POWER_DISC_TEST_TAG),
+    animateHalo: Boolean = true,
     logo: @Composable (Modifier) -> Unit,
 ) {
     val haloColor = when {
@@ -64,7 +65,7 @@ fun SharedPowerDisc(
         }
     }
     val breathing = animateIdle && state == PowerDiscState.Off
-    val pulsing = state.hasAnimatedHalo
+    val pulsing = animateHalo && state.hasAnimatedHalo
     var breathScale = 1f
     var haloPulse = 1f
     if (animateIdle || pulsing) {

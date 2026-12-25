@@ -47,7 +47,9 @@ private fun DesktopAppState.cancelHomeConnect(access: DesktopHomeAccess) {
         connectionSnapshot.operationPending -> connection.cancelConnect()
         else -> false
     }
-    if (!cancelled) {
+    if (cancelled) {
+        connectProgress?.requestCancellation()
+    } else {
         profileError =
             "Подключение уже завершилось; проверьте состояние соединения."
         recordDesktopEvent(DesktopLogStore.Level.WARN, "Connection", checkNotNull(profileError))
@@ -374,6 +376,7 @@ internal fun DesktopAppState.homeModel(
             !awaitingWarp &&
             !desktopBackupRestoring,
         showCancelConnect = homeShowsCancel(access),
+        progress = connectProgress,
         failureCleanupComplete = homeFailureCleanupComplete,
     )
 }

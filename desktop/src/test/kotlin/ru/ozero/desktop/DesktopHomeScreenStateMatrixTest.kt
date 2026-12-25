@@ -9,10 +9,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
@@ -115,6 +119,53 @@ class DesktopHomeScreenStateMatrixTest {
         onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertTextEquals("WARP")
     }
 
+    @Test
+    fun `Opera startup keeps a steady disc while progress and cancellation stay visible`() = runComposeUiTest {
+        mainClock.autoAdvance = false
+        val attempt = DesktopConnectProgress("OPERA", { _, _, _ -> }, { _, _, _ -> })
+        var active by mutableStateOf(true)
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(340.dp, 640.dp)) {
+                    HomePage(
+                        model = startupModel(active, attempt),
+                        actions = actions(onCancel = attempt::requestCancellation),
+                    )
+                }
+            }
+        }
+
+        fun discPixels(): IntArray {
+            val image = onNodeWithTag("power_disc").captureToImage()
+            return IntArray(image.width * image.height).also { image.readPixels(it) }
+        }
+
+        mainClock.advanceTimeBy(500)
+        onNodeWithText("Opera Proxy · Подготовка подключения").assertIsDisplayed()
+        runOnIdle { attempt.advance(DesktopConnectPhase.STARTING) }
+        mainClock.advanceTimeBy(500)
+        onNodeWithText("Opera Proxy · Запускаем движок").assertIsDisplayed()
+        val before = discPixels()
+        mainClock.advanceTimeBy(1_100)
+        assertArrayEquals(before, discPixels())
+        mainClock.advanceTimeBy(9_000)
+        onNodeWithText("Для отмены нажмите", substring = true).assertIsDisplayed()
+        onNodeWithContentDescription("Отменить подключение").performClick()
+        mainClock.advanceTimeBy(500)
+        onNodeWithText("Отменяем подключение…").assertIsDisplayed()
+        runOnIdle { active = false }
+        mainClock.advanceTimeBy(500)
+        onNodeWithTag("desktop-connect-progress").assertDoesNotExist()
+        onNodeWithText("Отключено").assertIsDisplayed()
+    }
+
+    private fun startupModel(active: Boolean, attempt: DesktopConnectProgress) = model(
+        otherSessionActive = active,
+        otherSessionLabel = if (active) "Auto" else null,
+        otherSessionState = if (active) DesktopVpnController.State.STARTING else DesktopVpnController.State.STOPPED,
+        progress = attempt.takeIf { active },
+    )
+
     private data class RetryScenario(
         val connectionState: DesktopVpnController.State = DesktopVpnController.State.STOPPED,
         val manualEngineId: String? = null,
@@ -128,6 +179,7 @@ class DesktopHomeScreenStateMatrixTest {
         otherSessionOperationPending: Boolean = false,
         switching: Boolean = false,
         retry: RetryScenario = RetryScenario(),
+        progress: DesktopConnectProgress? = null,
     ) = DesktopHomePageModel(
         profileError = null,
         session = DesktopHomePageSession(
@@ -167,15 +219,16 @@ class DesktopHomeScreenStateMatrixTest {
             selectedEngineSupported = false,
         ),
         autoConnectAtLaunch = false,
-        showCancelConnect = false,
+        showCancelConnect = progress != null,
+        progress = progress,
         failureCleanupComplete = retry.cleanupComplete,
     )
 
-    private fun actions(onConnect: () -> Unit = {}) = DesktopHomePageActions(
+    private fun actions(onConnect: () -> Unit = {}, onCancel: () -> Unit = {}) = DesktopHomePageActions(
         onAutoConnectHandled = {},
         onAutoConnectUnavailable = {},
         onManualEngineSelect = { true },
-        onCancelConnect = {},
+        onCancelConnect = onCancel,
         onConnect = onConnect,
         onDisconnect = {},
         onDisconnectOther = {},
