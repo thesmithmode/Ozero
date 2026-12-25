@@ -68,7 +68,6 @@ class DesktopAppSubscriptionLoadTest {
                 }
                 settle()
                 openSingboxSettings(settingsScroll)
-                scrollToEnd(singboxScroll)
                 onNodeWithText("Не удалось загрузить подписки sing-box.").assertIsDisplayed()
             }
         }
@@ -92,14 +91,5 @@ class DesktopAppSubscriptionLoadTest {
     private fun ComposeUiTest.settle() {
         mainClock.advanceTimeBy(600)
         waitForIdle()
-    }
-
-    private fun ComposeUiTest.scrollToEnd(scrollState: LazyListState) {
-        mainClock.advanceTimeBy(100)
-        repeat(50) {
-            if (!scrollState.canScrollForward) return
-            runOnIdle { scrollState.dispatchRawDelta(600f) }
-            mainClock.advanceTimeBy(16)
-        }
     }
 }
