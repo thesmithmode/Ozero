@@ -1,6 +1,8 @@
 package ru.ozero.desktop.engines.warp
 
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -9,8 +11,50 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient.WindowsWarpBrokerSession
 
 class DesktopWarpConnectionExitHandlingTest {
+    @Test
+    fun `late Windows health failure after normal disconnect cannot invalidate a replacement`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val first = RecordingSession()
+        val replacement = RecordingSession()
+        val executor = Executors.newSingleThreadScheduledExecutor()
+        val sessions = ArrayDeque(
+            listOf(
+                WindowsWarpBrokerSession("old", first) {
+                    entered.countDown()
+                    check(release.await(5, TimeUnit.SECONDS))
+                    error("stale Windows pipe")
+                },
+                WindowsWarpBrokerSession("new", replacement),
+            ),
+        )
+        val connection = DesktopWarpConnection(
+            trafficExecutor = executor,
+            startupOutcomeProvider = { _, _ -> DesktopWarpConnection.StartupOutcome.Started(sessions.removeFirst()) },
+        )
+        try {
+            connection.connect(profile(), "Old").get(5, TimeUnit.SECONDS)
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            connection.closeEgressSession()
+            assertEquals(DesktopWarpConnection.State.STOPPED, connection.snapshot().state)
+            assertNull(connection.snapshot().diagnosticFailure)
+            connection.connect(profile(), "New").get(5, TimeUnit.SECONDS)
+            release.countDown()
+            executor.submit {}.get(5, TimeUnit.SECONDS)
+            assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, connection.snapshot().state)
+            assertEquals("New", connection.snapshot().activeProfileName)
+            assertEquals(1, first.closeCalls.get())
+            assertEquals(0, replacement.closeCalls.get())
+        } finally {
+            release.countDown()
+            assertTrue(connection.stopAndClose())
+        }
+        assertEquals(1, replacement.closeCalls.get())
+    }
+
     @Test
     fun `helper exit before publication retains cleanup without restarting traffic sampling`() {
         val session = RecordingSession()

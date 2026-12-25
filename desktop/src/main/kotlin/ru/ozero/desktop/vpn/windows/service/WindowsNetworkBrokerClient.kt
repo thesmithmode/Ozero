@@ -17,6 +17,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -224,14 +225,14 @@ class WindowsNetworkBrokerClient internal constructor(
             val interfaceName = requireNotNull(response.tunnelInterfaceName) {
                 "Windows network service did not return the WARP tunnel identity"
             }
-            val lease = BrokerLease(this, connection, leaseId, warpEgressOnly = egressOnly)
+            val lease = BrokerLease(this, connection, leaseId, warpEgressOnly = egressOnly) { pipeFactory {} }
             reportStage("broker-lease-publication-started")
             synchronized(this) {
                 check(activeLease == null) { "A Windows network service lease is already connected" }
                 activeLease = lease
             }
             reportStage("broker-lease-published")
-            return WindowsWarpBrokerSession(interfaceName, lease)
+            return WindowsWarpBrokerSession(interfaceName, lease, lease::checkWarpHealth)
         } catch (failure: Throwable) {
             reportStage("broker-start-client-failed")
             connection.close()
@@ -417,6 +418,21 @@ class WindowsNetworkBrokerClient internal constructor(
         fun healthCheck(): WindowsNetworkBrokerProtocol.Response {
             check(!closing) { "Windows network service lease is closed" }
             return connection.exchange(WindowsNetworkBrokerProtocol.Request.Health(UUID.randomUUID(), leaseId))
+        }
+
+        @Synchronized
+        fun checkWarpHealth() {
+            if (closing) return
+            try {
+                healthCheck()
+            } catch (failure: Throwable) {
+                // Never probe a new pipe: an idle restarted service also answers Health.
+                // Only a correlated Stop for this lease may confirm cleanup after reconnect.
+                closing = true
+                stopOutcomeUnknown = true
+                runCatching(connection::close).onFailure(failure::addSuppressed)
+                throw failure
+            }
         }
 
         @Synchronized
@@ -661,8 +677,33 @@ class WindowsNetworkBrokerClient internal constructor(
     internal class WindowsWarpBrokerSession(
         val interfaceName: String,
         private val lease: AutoCloseable,
+        private val checkLease: () -> Unit = {},
     ) : AutoCloseable {
-        override fun close() = lease.close()
+        private val exit = CompletableFuture<Int>()
+        private var poll: ScheduledFuture<*>? = null
+
+        @Synchronized
+        fun observeExit(executor: ScheduledExecutorService): CompletionStage<Int> {
+            if (poll == null && !exit.isDone) {
+                poll = executor.scheduleWithFixedDelay(::pollLease, 1, 1, TimeUnit.SECONDS)
+            }
+            return exit
+        }
+
+        private fun pollLease() {
+            try {
+                checkLease()
+            } catch (failure: Throwable) {
+                synchronized(this) { poll?.cancel(false) }
+                exit.completeExceptionally(failure)
+            }
+        }
+
+        override fun close() {
+            synchronized(this) { poll?.cancel(false) }
+            lease.close()
+            exit.complete(0)
+        }
     }
 
     internal open class Api(

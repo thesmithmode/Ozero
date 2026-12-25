@@ -585,11 +585,13 @@ class DesktopWarpConnection internal constructor(
         val linuxSession = outcome.session as? LinuxWarpSessionProvider.LinuxWarpSession
         if (linuxSession != null && (outcome.onExit == null || outcome.onExit === linuxSession.onExit)) {
             linuxSession.observeExit { exitCode, failure ->
-                onLinuxSessionExit(sessionGeneration, exitCode, failure)
+                onSessionExit(sessionGeneration, exitCode, failure)
             }
         } else {
-            outcome.onExit?.whenComplete { exitCode, failure ->
-                onLinuxSessionExit(sessionGeneration, exitCode, failure)
+            val windows = outcome.session as? WindowsNetworkBrokerClient.WindowsWarpBrokerSession
+            val exit = outcome.onExit ?: windows?.observeExit(trafficExecutor)
+            exit?.whenComplete { exitCode, failure ->
+                onSessionExit(sessionGeneration, exitCode, failure)
             }
         }
     }
@@ -858,7 +860,7 @@ class DesktopWarpConnection internal constructor(
         }
     }
 
-    private fun onLinuxSessionExit(generationAtStart: Long, exitCode: Int?, failure: Throwable?) {
+    private fun onSessionExit(generationAtStart: Long, exitCode: Int?, failure: Throwable?) {
         val cleanup = CompletableFuture<Unit>()
         val server = synchronized(lock) {
             if (generation != generationAtStart || !state.isActive()) return
@@ -881,13 +883,16 @@ class DesktopWarpConnection internal constructor(
             activeEgressTarget = null
             routedSocksServer = if (cleanupFailed) server else null
             state = State.FAILED
-            errorMessage = if (failure == null && exitCode == 0) {
+            errorMessage = if (session is WindowsNetworkBrokerClient.WindowsWarpBrokerSession) {
+                "Потеряна связь со службой WARP в Windows. Трафик может идти без VPN. " +
+                    "Нажмите «Отключить» и подключитесь заново."
+            } else if (failure == null && exitCode == 0) {
                 "The Linux WARP helper stopped unexpectedly. Routes remain fail-closed until Disconnect succeeds."
             } else {
                 "The Linux WARP runtime exited unexpectedly. Routes remain fail-closed until Disconnect succeeds."
             }
             diagnosticFailure = failure ?: IllegalStateException(errorMessage)
-            if (cleanupFailed) {
+            if (cleanupFailed && session !is WindowsNetworkBrokerClient.WindowsWarpBrokerSession) {
                 errorMessage =
                     "The WARP SOCKS relay could not be stopped. Routes remain fail-closed until cleanup succeeds."
             }
