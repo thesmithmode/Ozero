@@ -5,7 +5,7 @@ $path = Join-Path $PSScriptRoot '../../windows/Invoke-ServiceBootstrap.ps1'
 $tokens = $null; $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $path).Path, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw $errors[0] }
-foreach ($name in @('Assert-RegistrySafe', 'Assert-Registration', 'Remove-OwnedSetup')) {
+foreach ($name in @('Get-RegistryKeyRelativePath', 'Assert-RegistrySafe', 'Assert-Registration', 'Remove-OwnedSetup')) {
     $function = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
     if (-not $function) { throw "Missing function $name" }
     Invoke-Expression $function.Extent.Text
@@ -17,6 +17,11 @@ function Expect-Failure([string]$Pattern, [scriptblock]$Block) {
     }
     throw "Expected failure: $Pattern"
 }
+if ((Get-RegistryKeyRelativePath 'HKLM:\') -cne '' -or
+    (Get-RegistryKeyRelativePath 'HKLM:\SOFTWARE\Ozero') -cne 'SOFTWARE\Ozero') {
+    throw 'Registry ACL path did not produce the exact read-only subkey name.'
+}
+Expect-Failure 'outside the local machine hive' { Get-RegistryKeyRelativePath 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE' }
 $global:owner = 'S-1-5-18'
 $global:rules = @()
 function Get-Acl {

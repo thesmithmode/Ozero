@@ -89,11 +89,15 @@ $installedNames = @('Ozero-Service-Setup.exe', 'Invoke-ServiceBootstrap.ps1',
     'uninstall-network-service.ps1', 'NetworkServicePackage.psm1')
 $uninstallCommand = '"{0}" --uninstall' -f (Join-Path $setupRoot 'Ozero-Service-Setup.exe')
 
-function Get-RegistryAcl([string]$Path) {
-    if (-not $Path.StartsWith('HKLM:\', [StringComparison]::OrdinalIgnoreCase)) {
+function Get-RegistryKeyRelativePath([string]$Path) {
+    $prefix = 'HKLM:\'
+    if (-not $Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
         throw 'Registry ACL path is outside the local machine hive.'
     }
-    $relative = $Path.Substring(5)
+    $Path.Substring($prefix.Length)
+}
+function Get-RegistryAcl([string]$Path) {
+    $relative = Get-RegistryKeyRelativePath -Path $Path
     $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
         [Microsoft.Win32.RegistryHive]::LocalMachine,
         [Microsoft.Win32.RegistryView]::Registry64
