@@ -1,5 +1,6 @@
 package ru.ozero.desktop.vpn.routing
 
+import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.net.InetAddress
 import java.net.URI
@@ -151,6 +152,10 @@ class DesktopRuleSetStoreTest {
             bundledDirectory = null,
             fetcher = { _, _ -> error("not used") },
             validatorFactory = { RuleSetValidator {} },
+            resourceReader = { path ->
+                if (path == "/rulesets/${entry.fileName}") ByteArrayInputStream("SRSfixture test payload".toByteArray())
+                else null
+            },
         )
 
         val path = store.catalogPath(entry)
@@ -182,6 +187,10 @@ class DesktopRuleSetStoreTest {
             bundledDirectory = null,
             fetcher = { _, _ -> error("not used") },
             validatorFactory = { RuleSetValidator {} },
+            resourceReader = { path ->
+                if (path == "/rulesets/${entry.fileName}") ByteArrayInputStream("SRSfixture test payload".toByteArray())
+                else null
+            },
         )
 
         val path = store.catalogPath(entry)

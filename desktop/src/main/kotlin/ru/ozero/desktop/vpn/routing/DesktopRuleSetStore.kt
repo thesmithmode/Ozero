@@ -1,5 +1,6 @@
 package ru.ozero.desktop.vpn.routing
 
+import java.io.InputStream
 import java.io.IOException
 import java.net.InetAddress
 import java.net.URI
@@ -161,6 +162,9 @@ class DesktopRuleSetStore(
     private val validatorFactory: () -> RuleSetValidator = { SingboxRuleSetValidator() },
     private val remoteCacheLimit: Long = MAX_REMOTE_CACHE_BYTES,
     private val clock: () -> Instant = Instant::now,
+    private val resourceReader: (String) -> InputStream? = { resource ->
+        DesktopRuleSetStore::class.java.getResourceAsStream(resource)
+    },
 ) : RoutingRuleSetFiles {
     init {
         require(cacheDirectory.isAbsolute && cacheDirectory.normalize().endsWith(Path.of("ozero", "rulesets"))) {
@@ -352,10 +356,10 @@ class DesktopRuleSetStore(
     }
 
     private fun hasBundledResource(entry: RuleSetEntry): Boolean =
-        javaClass.getResource("/rulesets/${entry.fileName}") != null
+        resourceReader("/rulesets/${entry.fileName}")?.use { true } == true
 
     private fun bundledResource(entry: RuleSetEntry): ByteArray? =
-        javaClass.getResourceAsStream("/rulesets/${entry.fileName}")?.use { it.readNBytes(MAX_BYTES + 1) }
+        resourceReader("/rulesets/${entry.fileName}")?.use { it.readNBytes(MAX_BYTES + 1) }
 
     private fun remoteCachePath(fileName: String, metadata: JSONObject?): String? {
         val hash = metadata?.optString("sha256") ?: return null

@@ -82,6 +82,7 @@ internal object AndroidConnectionBackup {
         var restored = existing.copy(categories = emptySet())
         var pausedRefresh = false
         var omittedProfiles = 0
+        var omittedRoutingGroups = 0
         var byeDpiSkipped = 0
         if (BackupCategory.CORE in requested) {
             val core = transferCore(root, restored)
@@ -89,6 +90,7 @@ internal object AndroidConnectionBackup {
                 restored = core.data.copy(categories = setOf(BackupCategory.CORE))
                 pausedRefresh = core.pausedConnectedOnlyRefresh
                 omittedProfiles = core.omittedProfiles
+                omittedRoutingGroups = core.omittedRoutingGroups
             }
         }
         if (BackupCategory.MASQUE in requested && root.has("masque")) {
@@ -112,7 +114,10 @@ internal object AndroidConnectionBackup {
             }
         }
         if (restored.categories.isEmpty()) throw NoPortableAndroidConnectionsException()
-        return AndroidConnectionTransfer(restored, pausedRefresh, omittedProfiles, byeDpiSkipped)
+        return AndroidConnectionTransfer(
+            restored, pausedRefresh, omittedProfiles, byeDpiSkipped,
+            omittedRoutingGroups = omittedRoutingGroups,
+        )
     }
 
     private fun transferCore(root: JSONObject, existing: DesktopBackupData): AndroidConnectionTransfer? {
