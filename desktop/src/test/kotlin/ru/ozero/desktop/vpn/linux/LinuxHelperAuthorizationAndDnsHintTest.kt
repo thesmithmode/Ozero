@@ -44,6 +44,22 @@ class LinuxHelperAuthorizationAndDnsHintTest {
     }
 
     @Test
+    fun `agent follows XWayland only when the JVM uses it and no GTK backend is selected`() {
+        val mixed = mapOf("DISPLAY" to ":3", "WAYLAND_DISPLAY" to "wayland-0")
+        val xwayland = mixed.toMutableMap()
+        configureAuthAgentDisplay(xwayland) { true }
+        assertEquals(mixed + ("GDK_BACKEND" to "x11,wayland"), xwayland)
+        val wayland = mixed.toMutableMap()
+        configureAuthAgentDisplay(wayland) { false }
+        assertEquals(mixed, wayland)
+        for (original in listOf(mixed - "DISPLAY", mixed - "WAYLAND_DISPLAY", mixed + ("GDK_BACKEND" to "wayland"))) {
+            val actual = original.toMutableMap()
+            configureAuthAgentDisplay(actual) { error("No display probe expected") }
+            assertEquals(original, actual)
+        }
+    }
+
+    @Test
     fun `cancel and failed authentication give distinct guidance without retrying privileged commands`() {
         for (status in listOf(126, 127)) {
             for (eofFirst in listOf(true, false)) {

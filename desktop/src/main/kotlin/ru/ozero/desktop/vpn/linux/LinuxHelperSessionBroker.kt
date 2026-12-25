@@ -1807,6 +1807,22 @@ internal class LinuxHelperBrokerLog(createStore: () -> DesktopLogStore = { Deskt
         store.append(level, component, message)
 }
 
+/** Prefer the JVM's XWayland display for this child only. Never override an explicit GTK backend. */
+internal fun configureAuthAgentDisplay(
+    environment: MutableMap<String, String>,
+    usesX11: () -> Boolean = {
+        java.awt.Window.getWindows().any { it.isShowing && it.toolkit.javaClass.name == "sun.awt.X11.XToolkit" }
+    },
+) {
+    if ("GDK_BACKEND" !in environment &&
+        !environment["WAYLAND_DISPLAY"].isNullOrBlank() &&
+        !environment["DISPLAY"].isNullOrBlank() &&
+        usesX11()
+    ) {
+        environment["GDK_BACKEND"] = "x11,wayland"
+    }
+}
+
 internal object LinuxHelperSessionBroker {
     private const val PKEXEC = "/usr/bin/pkexec"
     private const val HELPER = "/usr/libexec/ozero/ozero-net-helper"
@@ -1932,7 +1948,12 @@ internal object LinuxHelperSessionBroker {
         shutdownTimeoutMillis: Long = 60_000,
         processLauncher: (List<String>) -> Process = { command ->
             val builder = ProcessBuilder(command)
-            if (command.singleOrNull() == AUTH_AGENT) startSelfParentBoundLinuxProcess(builder) else builder.start()
+            if (command.singleOrNull() == AUTH_AGENT) {
+                configureAuthAgentDisplay(builder.environment())
+                startSelfParentBoundLinuxProcess(builder)
+            } else {
+                builder.start()
+            }
         },
         diagnosticLogger: ((String, Throwable) -> Unit)? = null,
         engineLogLogger: ((DesktopLogStore.Level, String, String) -> Unit)? = null,

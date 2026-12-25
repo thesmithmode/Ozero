@@ -114,12 +114,45 @@ static void begin(OzeroListener *listener, GCancellable *cancel, Result *r,
     g_object_unref(details);
 }
 
+static Window mock_broker_window(Display *x) {
+    Window window = XCreateSimpleWindow(x, DefaultRootWindow(x), 80, 60, 480, 640, 0, 0, 0);
+    XClassHint hint = { .res_name = "Ozero", .res_class = "ru-ozero-desktop-MainKt" };
+    XSetClassHint(x, window, &hint);
+    XStoreName(x, window, "Ozero VPN");
+    Atom atom = XInternAtom(x, "_NET_WM_PID", False);
+    unsigned long pid = (unsigned long)getpid();
+    XChangeProperty(x, window, atom, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&pid, 1);
+    XMapWindow(x, window);
+    g_assert_cmpuint(find_broker_window(x), ==, None);
+    pid = (unsigned long)getppid();
+    XChangeProperty(x, window, atom, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&pid, 1);
+    XStoreName(x, window, "Other window");
+    g_assert_cmpuint(find_broker_window(x), ==, None);
+    XStoreName(x, window, "Ozero VPN");
+    XUnmapWindow(x, window);
+    g_assert_cmpuint(find_broker_window(x), ==, None);
+    XMapWindow(x, window);
+    g_assert_cmpuint(find_broker_window(x), ==, window);
+    return window;
+}
+
 static void check_gtk_form(void) {
+    Display *x = GDK_DISPLAY_XDISPLAY(gdk_display_get_default());
+    Window owner = mock_broker_window(x);
     OzeroListener *listener = g_object_new(ozero_listener_get_type(), NULL);
     Result result = {0};
     begin(listener, NULL, &result, OZERO_AUTH_ACTION);
     request(listener->session, "Password:", FALSE, listener);
     g_assert_true(gtk_widget_get_visible(listener->dialog));
+    GtkWindow *dialog = GTK_WINDOW(listener->dialog);
+    g_assert_cmpstr(gtk_window_get_title(dialog), ==, "Ozero");
+    g_assert_true(gtk_window_get_modal(dialog));
+    g_assert_true(gtk_window_get_focus(dialog) == listener->entry);
+    g_assert_true(gtk_entry_get_activates_default(GTK_ENTRY(listener->entry)));
+    Window child = GDK_WINDOW_XID(gtk_widget_get_window(listener->dialog));
+    Window transient = None;
+    g_assert_true(XGetTransientForHint(x, child, &transient));
+    g_assert_cmpuint(transient, ==, owner);
     g_assert_false(gtk_entry_get_visibility(GTK_ENTRY(listener->entry)));
     g_assert_cmpint(gtk_entry_get_input_purpose(GTK_ENTRY(listener->entry)), ==, GTK_INPUT_PURPOSE_PASSWORD);
     gtk_dialog_response(GTK_DIALOG(listener->dialog), GTK_RESPONSE_OK);
@@ -153,6 +186,7 @@ static void check_gtk_form(void) {
     assert_error(&result, POLKIT_ERROR_CANCELLED);
     g_assert_cmpuint(responses, ==, 2);
     g_object_unref(listener);
+    XDestroyWindow(x, owner);
 
     PolkitIdentity *own = polkit_unix_user_new(getuid());
     PolkitIdentity *other = polkit_unix_user_new(getuid() == 0 ? 1 : 0);
