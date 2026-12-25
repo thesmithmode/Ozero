@@ -2,6 +2,8 @@ package ru.ozero.desktop
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.currentComposer
+import androidx.compose.runtime.tooling.CompositionData
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -24,7 +26,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -35,7 +36,6 @@ import org.junit.jupiter.api.Timeout
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
-import ru.ozero.desktop.settings.DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG
 import ru.ozero.desktop.settings.DESKTOP_WARP_RUNTIME_TITLE
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopPreferencesStore
@@ -165,8 +165,13 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             runComposeUiTest {
                 mainClock.autoAdvance = false
                 val settingsScroll = ScrollState(0)
-                setContent { fixture.Content(settingsScrollState = settingsScroll) }
+                lateinit var data: CompositionData
+                setContent {
+                    data = currentComposer.compositionData
+                    fixture.Content(settingsScrollState = settingsScroll)
+                }
                 settle()
+                val appState = runOnIdle { data.rememberedAppState() }
                 onNode(hasText("Главная") and hasClickAction()).assertExists()
 
                 val destinations = listOf(
@@ -189,20 +194,11 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
                     assertTrue(onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty(), "Missing title: $title")
                     if (destination == "gfVPN") {
                         onAllNodesWithText(title).assertCountEquals(1)
-                    }
-                    if (destination == "gfVPN") {
                         onNodeWithText("Встроенное стороннее ядро работает с правами приложения.").assertExists()
                         onNodeWithText("Выбрать сервер Cyberportal").assertIsDisplayed()
-                        // LazyList's semantic scroll suspends until the Compose clock renders its frames.
-                        val previousAutoAdvance = mainClock.autoAdvance
-                        try {
-                            mainClock.autoAdvance = true
-                            onNodeWithTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG)
-                                .performScrollToNode(hasText("Добавьте ссылку на сервер или подписку."))
-                            onNodeWithText("Добавьте ссылку на сервер или подписку.").assertIsDisplayed()
-                        } finally {
-                            mainClock.autoAdvance = previousAutoAdvance
-                        }
+                        val empty = onNodeWithText("Добавьте ссылку на сервер или подписку.")
+                        scrollTo(appState.gfVpnSettingsScrollState, empty)
+                        empty.assertIsDisplayed()
                     }
                     if (destination == "DNS для TUN") {
                         onNodeWithText(
