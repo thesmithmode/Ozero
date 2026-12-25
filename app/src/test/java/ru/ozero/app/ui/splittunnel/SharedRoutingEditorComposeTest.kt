@@ -46,6 +46,7 @@ import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupSources
 import ru.ozero.shared.routingui.RoutingModelRules
+import ru.ozero.shared.routingui.RoutingPresets
 import ru.ozero.shared.routingui.RoutingRegionSelection
 import ru.ozero.shared.routingui.RuleSetKind
 
@@ -120,6 +121,42 @@ class SharedRoutingEditorComposeTest {
         compose.runOnIdle { config.value = RoutingRegionSelection.select(config.value, "US", directAllowed = false) }
         compose.onNodeWithText("routing_region_vpn").assertExists()
         compose.onNodeWithText("routing_region_direct").assertDoesNotExist()
+    }
+
+    @Test
+    fun regionPickerExplainsDefaultAndSameFallbackEffects() {
+        val config = mutableStateOf(RoutingPresets.russia())
+        val directAllowed = mutableStateOf(true)
+        compose.setContent {
+            OzeroTheme {
+                RoutingRegionSelector(
+                    config.value,
+                    directAllowed = directAllowed.value,
+                    onChange = {
+                        config.value = it
+                        true
+                    },
+                    localizedText = { it },
+                    tag = "region",
+                )
+            }
+        }
+
+        compose.onNodeWithTag("region.open").performClick()
+        compose.onNodeWithText("routing_region_default_effect").assertExists()
+        compose.onNodeWithTag("region.cancel").performClick()
+
+        compose.runOnIdle { config.value = RoutingConfig(finalAction = RoutingGroupAction.Direct) }
+        compose.onNodeWithTag("region.open").performClick()
+        compose.onNodeWithText("routing_region_same_fallback").assertExists()
+        compose.onNodeWithTag("region.cancel").performClick()
+
+        compose.runOnIdle {
+            config.value = RoutingConfig()
+            directAllowed.value = false
+        }
+        compose.onNodeWithTag("region.open").performClick()
+        compose.onNodeWithText("routing_region_windows_effect").assertExists()
     }
 
     @Test

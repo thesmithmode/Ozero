@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -147,7 +148,7 @@ fun RoutingRegionSelector(
                         modifier = Modifier.fillMaxWidth().testTag("$tag.search"),
                     )
                     LazyColumn(
-                        Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 120.dp, max = 320.dp),
+                        Modifier.fillMaxWidth().height(240.dp),
                     ) {
                         items(matches, key = { it.first }) { (code, name) ->
                             TextButton(
