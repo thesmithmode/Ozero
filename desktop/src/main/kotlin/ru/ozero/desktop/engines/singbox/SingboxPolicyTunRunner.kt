@@ -319,6 +319,14 @@ internal class SingboxPolicyTunRunner(
 
     private fun observeExit() {
         val session = ++observedSession
+        (routeLease as? ResolvedPolicyTunRouteLease)?.transportExit?.whenComplete { _, failure ->
+            val reason = if (failure == null) {
+                "Windows HEV exited unexpectedly. Stop the session to release its resources."
+            } else {
+                "Windows HEV broker status was lost. Stop the session to clean up."
+            }
+            markRuntimeFailed(session, reason)
+        }
         process.exitSignal()?.whenComplete { _, _ ->
             markRuntimeFailed(
                 session, "sing-box exited unexpectedly; protected routes remain leased.", classifier = true,
@@ -630,7 +638,7 @@ internal class SingboxPolicyTunRunner(
             val lease = when {
                 startupGuard != null -> LinuxRouteConfigurator().activateGuarded(plan, startupGuard)
                 linux -> LinuxRouteConfigurator().activate(plan)
-                windowsPolicyHev != null -> windowsPolicyHev.activate(config, plan, process.exitSignal())
+                windowsPolicyHev != null -> return windowsPolicyHev.activate(config, plan, process.exitSignal())
                 else -> WindowsRouteConfigurator().activate(plan)
             }
             return ResolvedPolicyTunRouteLease(lease, hosts)
@@ -797,6 +805,7 @@ internal fun interface PolicyTunRouteLeaseFactory {
 internal class ResolvedPolicyTunRouteLease(
     private val lease: AutoCloseable,
     val bypassRoutes: List<String>,
+    val transportExit: CompletionStage<Int>? = null,
 ) : AutoCloseable {
     override fun close() = lease.close()
 }

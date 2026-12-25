@@ -26,7 +26,7 @@ internal interface WindowsPolicyTunBridge {
         config: SingboxPolicyTunConfig,
         routePlan: RoutePlan,
         processExit: CompletionStage<Int>?,
-    ): AutoCloseable
+    ): ResolvedPolicyTunRouteLease
 }
 
 internal class WindowsPolicyHevBridge(
@@ -75,7 +75,7 @@ internal class WindowsPolicyHevBridge(
         config: SingboxPolicyTunConfig,
         routePlan: RoutePlan,
         processExit: CompletionStage<Int>?,
-    ): HevSocksTunnel {
+    ): ResolvedPolicyTunRouteLease {
         val tunnelConfig = HevSocksTunnelConfig(
             interfaceName = config.interfaceName,
             mtu = config.mtu,
@@ -89,9 +89,11 @@ internal class WindowsPolicyHevBridge(
             port = port,
             onExit = processExit,
             socksCredentials = credentials,
+            // The runner owns sing-box and stops it before releasing the tunnel.
             closeAction = {},
         )
-        return HevSocksTunnel.start(session, provider, tunnelConfig, routePlan)
+        val tunnel = HevSocksTunnel.start(session, provider, tunnelConfig, routePlan)
+        return ResolvedPolicyTunRouteLease(tunnel, routePlan.bypassRoutes, tunnel.processExit)
     }
 
     private companion object {
