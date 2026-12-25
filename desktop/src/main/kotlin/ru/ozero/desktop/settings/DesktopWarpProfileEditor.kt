@@ -3,6 +3,7 @@ package ru.ozero.desktop.settings
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.enginewarp.WarpEditDraft
+import ru.ozero.enginewarp.draftFromConfig
 import ru.ozero.enginewarp.hasRequiredFields
 import ru.ozero.enginewarp.toWarpConfig
 import ru.ozero.desktop.vpn.routing.RouteInputs
@@ -12,12 +13,11 @@ internal fun editDesktopWarpProfile(
     draft: WarpEditDraft,
 ): DesktopWarpProfileSlot? {
     val name = draft.name.trim()
-    if (draft.slotId != slot.id) return null
+    if (draft.slotId != slot.id || !isSafeDesktopWarpProfileName(name)) return null
+    val original = draftFromConfig(slot.profile.config, slot.id, slot.name)
+    if (draft.copy(name = slot.name) == original) return slot.copy(name = name)
 
-    if (!hasRequiredFieldsAndValidNumbers(draft) ||
-        !validAddressFamilies(draft) ||
-        !isSafeDesktopWarpProfileName(name)
-    ) {
+    if (!hasRequiredFieldsAndValidNumbers(draft) || !validAddressFamilies(draft)) {
         return null
     }
 

@@ -8,6 +8,7 @@ import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -118,6 +119,34 @@ class DesktopWarpProfileEditorTest {
         )
         assertThrows(IllegalArgumentException::class.java) { store.save(listOf(invalid)) }
         assertTrue(before.contentEquals(Files.readAllBytes(file)))
+    }
+
+    @Test
+    fun `IPv6 only profile permits name only edit without changing any configuration`() {
+        val base = slot()
+        val config = base.profile.config.copy(
+            interfaceAddressV4 = "",
+            interfaceAddressV6 = "2001:db8::9/128",
+            publicKey = "public-fixture",
+            accountLicense = "license-fixture",
+            doHProvider = DoHProvider.GOOGLE_8888,
+        )
+        val original = base.copy(profile = base.profile.withConfig(config))
+        val draft = draftFromConfig(config, original.id, original.name)
+        val renamed = checkNotNull(editDesktopWarpProfile(original, draft.copy(name = "  IPv6 renamed  ")))
+        assertEquals("IPv6 renamed", renamed.name)
+        assertSame(original.profile, renamed.profile)
+        val store = DesktopWarpProfileStore(directory.resolve("ipv6.json"))
+        store.save(listOf(renamed))
+        val restored = store.load().single()
+        assertEquals("IPv6 renamed", restored.name)
+        assertEquals(original.profile.runtimeConfig(), restored.profile.runtimeConfig())
+        assertTrue(restored.profile.config.publicKey == config.publicKey)
+        assertTrue(restored.profile.config.accountLicense == config.accountLicense)
+        assertEquals(config.doHProvider, restored.profile.config.doHProvider)
+        assertNull(editDesktopWarpProfile(original, draft.copy(name = "../outside")))
+        assertNull(editDesktopWarpProfile(original, draft.copy(slotId = UUID.randomUUID().toString())))
+        assertNull(editDesktopWarpProfile(original, draft.copy(name = "Renamed", endpoint = "198.51.100.2:2408")))
     }
 
     @Test
