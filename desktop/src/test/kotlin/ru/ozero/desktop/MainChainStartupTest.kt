@@ -45,9 +45,17 @@ internal class MainChainStartupTest : MainDesktopActionFixture() {
             )
             val previous = System.setProperty("os.arch", "aarch64")
             try {
-                assertStartFailure("SINGBOX", "The bundled sing-box runtime is available on x64 only.")
+                val windowsLanConflict = System.getProperty("os.name").startsWith("Windows", ignoreCase = true) &&
+                    splitMode == DesktopSplitTunnelMode.BYPASS_LAN
+                assertStartFailure(
+                    "SINGBOX",
+                    if (windowsLanConflict) LAN_BYPASS_CONFLICT else
+                        "The bundled sing-box runtime is available on x64 only.",
+                )
                 userPreferences = userPreferences.copy(desktopProxyChainEnabled = true)
-                assertStartFailure("SINGBOX", "Bundled ByeDPI supports x86_64 only")
+                assertStartFailure(
+                    "SINGBOX", if (windowsLanConflict) LAN_BYPASS_CONFLICT else "Bundled ByeDPI supports x86_64 only",
+                )
                 val byeDpiFailure = when {
                     linux -> "Bundled ByeDPI supports x86_64 only"
                     splitMode == DesktopSplitTunnelMode.BYPASS_LAN ->

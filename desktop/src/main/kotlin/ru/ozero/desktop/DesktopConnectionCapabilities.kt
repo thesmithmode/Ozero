@@ -20,16 +20,17 @@ internal fun DesktopAppState.isWindowsStandaloneWarpAttempt(engineId: String): B
         engineId == DesktopEngineOption.WARP.name &&
         isWindowsStandaloneWarpConfig(routingEditor.config)
 
-internal fun DesktopAppState.windowsRoutingSetupFailure(engineId: String): String? {
+internal fun DesktopAppState.windowsWarpRoutingFailure(engineId: String): String? {
     if (!System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) return null
-    return when {
-        "warp" in requiredPolicyEngineIds(engineId.lowercase()) && !isWindowsStandaloneWarpAttempt(engineId) ->
-            WINDOWS_POLICY_WARP_UNSUPPORTED
-        userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN && !routingEditor.config.privateDirect ->
-            LAN_BYPASS_CONFLICT
-        else -> null
+    return WINDOWS_POLICY_WARP_UNSUPPORTED.takeIf {
+        "warp" in requiredPolicyEngineIds(engineId.lowercase()) && !isWindowsStandaloneWarpAttempt(engineId)
     }
 }
+
+internal fun DesktopAppState.invalidWindowsLanBypass(): Boolean =
+    System.getProperty("os.name").startsWith("Windows", ignoreCase = true) &&
+        userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN &&
+        !routingEditor.config.privateDirect
 
 internal fun desktopIdentityBoundPolicySupported(linux: Boolean, required: Set<String>): Boolean =
     !linux || required.none { it in setOf("fptn", "urnetwork", "byedpi", "byedpi-singbox", "tgwss") }

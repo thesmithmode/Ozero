@@ -8,6 +8,8 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
@@ -130,9 +132,12 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
             }
             assertTrue(routingEditor.setFinal(RoutingGroupAction.engine("warp")))
             userPreferences = userPreferences.copy(splitTunnelMode = mode)
+            val windowsLanConflict = System.getProperty("os.name").startsWith("Windows", ignoreCase = true) &&
+                mode == DesktopSplitTunnelMode.BYPASS_LAN
             assertEquals(
-                "Полный туннель ByeDPI требует DNS движка и изменения правил. " +
-                    "Чтобы сохранить правила, включите цепочку с профилем sing-box.",
+                if (windowsLanConflict) LAN_BYPASS_CONFLICT else
+                    "Полный туннель ByeDPI требует DNS движка и изменения правил. " +
+                        "Чтобы сохранить правила, включите цепочку с профилем sing-box.",
                 failure("BYEDPI"),
             )
             if (gfVpnController.supported) {
@@ -153,6 +158,21 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
                 byeDpiSettings = DesktopByeDpiSettings(hostsMode = DesktopByeDpiHostsMode.WHITELIST)
                 assertEquals("Параметры ByeDPI некорректны.", failure("BYEDPI"))
             }
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    fun `Windows rejects WARP as a custom policy target before starting a supported engine`() {
+        with(desktop) {
+            assertTrue(routingEditor.setFinal(RoutingGroupAction.engine("warp")))
+            assertEquals(
+                "Windows не поддерживает WARP внутри пользовательских правил маршрутизации. " +
+                    "Уберите WARP из правил или выберите отдельный полный туннель WARP.",
+                failure("SINGBOX"),
+            )
+            assertFalse(warpConnection.snapshot().sessionPresent)
+            assertTrue(policyRuntime.snapshot().reservedEngineIds.isEmpty())
         }
     }
 

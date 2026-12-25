@@ -75,8 +75,8 @@ internal fun markedByeDpiPolicySetupFailure(config: RoutingConfig, bypassLan: Bo
 
 internal fun DesktopAppState.desktopRoutingSetupFailure(engineId: String): String? {
     if (!routingEditor.valid) return "Исправьте ошибки правил маршрутизации перед подключением."
-    windowsRoutingSetupFailure(engineId)?.let { return it }
-    if (invalidLinuxPolicyLanBypass(
+    if (invalidWindowsLanBypass() ||
+        invalidLinuxPolicyLanBypass(
             routingEditor.config, userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
         )
     ) {
@@ -95,18 +95,21 @@ internal fun DesktopAppState.desktopRoutingSetupFailure(engineId: String): Strin
     }
     val chained = linux &&
         shouldUseByeDpiSingboxChain(singboxConfiguredForStart, userPreferences.desktopProxyChainEnabled)
-    if (engineId != DesktopEngineOption.BYEDPI.name || chained) return null
-    if (usesLinuxStandaloneByeDpiPolicy()) {
-        return markedByeDpiPolicySetupFailure(
+    val byeDpiFailure = if (engineId != DesktopEngineOption.BYEDPI.name || chained) {
+        null
+    } else if (usesLinuxStandaloneByeDpiPolicy()) {
+        markedByeDpiPolicySetupFailure(
             routingEditor.config,
             userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
             byeDpiSettings.args,
         )
+    } else {
+        standaloneByeDpiPolicyFailure(
+            routingEditor.config,
+            userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+        )
     }
-    return standaloneByeDpiPolicyFailure(
-        routingEditor.config,
-        userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-    )
+    return byeDpiFailure ?: windowsWarpRoutingFailure(engineId)
 }
 
 internal fun requiresDesktopSystemVpn(
