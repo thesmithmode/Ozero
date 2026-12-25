@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
@@ -130,7 +132,8 @@ fun RoutingRegionSelector(
         Dialog(onDismissRequest = { dialogOpen = false }) {
             Card(Modifier.fillMaxWidth().widthIn(max = 440.dp).heightIn(max = 560.dp).testTag("$tag.dialog")) {
                 Column(
-                    Modifier.fillMaxWidth().padding(16.dp).heightIn(max = 528.dp),
+                    Modifier.fillMaxWidth().padding(16.dp).heightIn(max = 528.dp)
+                        .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(localizedText("routing_region_dialog_title"), style = MaterialTheme.typography.titleMedium)
