@@ -151,7 +151,6 @@ class LinuxDebReplayTest(unittest.TestCase):
             replay.install_policy_fixture("test-ns", "tailscale-no-exit")
         commands = [call.args for call in run_privileged.call_args_list]
         prefix = (replay.IP, "netns", "exec", "test-ns", replay.IP)
-        self.assertIn(prefix + ("link", "add", "dev", replay.TAILSCALE_INTERFACE, "type", "dummy"), commands)
         for family in ("-4", "-6"):
             self.assertIn(
                 prefix + (
@@ -177,14 +176,14 @@ class LinuxDebReplayTest(unittest.TestCase):
             )
         self.assertIn(
             prefix + (
-                "-4", "route", "add", replay.TAILSCALE_IPV4_ROUTE, "dev", replay.TAILSCALE_INTERFACE,
+                "-4", "route", "add", replay.TAILSCALE_IPV4_ROUTE, "dev", "lo",
                 "table", replay.TAILSCALE_ROUTE_TABLE,
             ),
             commands,
         )
         self.assertIn(
             prefix + (
-                "-6", "route", "add", replay.TAILSCALE_IPV6_ROUTE, "dev", replay.TAILSCALE_INTERFACE,
+                "-6", "route", "add", replay.TAILSCALE_IPV6_ROUTE, "dev", "lo",
                 "table", replay.TAILSCALE_ROUTE_TABLE,
             ),
             commands,
@@ -198,8 +197,8 @@ class LinuxDebReplayTest(unittest.TestCase):
                 return "[]"
             raise AssertionError(arguments)
 
-        route4 = {"dst": replay.TAILSCALE_IPV4_ROUTE, "dev": replay.TAILSCALE_INTERFACE, "table": 52}
-        route6 = {"dst": replay.TAILSCALE_IPV6_ROUTE, "dev": replay.TAILSCALE_INTERFACE, "table": 52}
+        route4 = {"dst": replay.TAILSCALE_IPV4_ROUTE, "dev": "lo", "table": 52}
+        route6 = {"dst": replay.TAILSCALE_IPV6_ROUTE, "dev": "lo", "table": 52}
         with mock.patch.object(replay, "managed_ip", side_effect=managed_ip), \
                 mock.patch.object(replay, "managed_route_table", side_effect=[[route4], [route6]]):
             snapshot = replay.routing_policy_snapshot("test-ns")

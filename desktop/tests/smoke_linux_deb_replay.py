@@ -29,7 +29,6 @@ POLICY_CODE_MARKER = "OZERO_INSTALLED_VPN_CODE ROUTING_POLICY_UNVERIFIED"
 DEFAULT_TIMEOUT_SECONDS = 180
 MANAGED_UUID = "12345678-1234-4234-8234-123456789abc"
 MANAGED_INTERFACE = "nm-wg"
-TAILSCALE_INTERFACE = "ts-replay"
 TAILSCALE_ROUTE_TABLE = "52"
 TAILSCALE_MARK = "0x80000/0xff0000"
 TAILSCALE_IPV4_ROUTE = "100.64.0.0/10"
@@ -246,10 +245,6 @@ def install_policy_fixture(namespace, fixture):
         )
         return
     if fixture == "tailscale-no-exit":
-        run_privileged(
-            IP, "netns", "exec", namespace, IP, "link", "add", "dev", TAILSCALE_INTERFACE, "type", "dummy",
-        )
-        run_privileged(IP, "netns", "exec", namespace, IP, "link", "set", "dev", TAILSCALE_INTERFACE, "up")
         for family in ("-4", "-6"):
             run_privileged(
                 IP, "netns", "exec", namespace, IP, family, "rule", "add",
@@ -269,11 +264,11 @@ def install_policy_fixture(namespace, fixture):
             )
         run_privileged(
             IP, "netns", "exec", namespace, IP, "-4", "route", "add", TAILSCALE_IPV4_ROUTE,
-            "dev", TAILSCALE_INTERFACE, "table", TAILSCALE_ROUTE_TABLE,
+            "dev", "lo", "table", TAILSCALE_ROUTE_TABLE,
         )
         run_privileged(
             IP, "netns", "exec", namespace, IP, "-6", "route", "add", TAILSCALE_IPV6_ROUTE,
-            "dev", TAILSCALE_INTERFACE, "table", TAILSCALE_ROUTE_TABLE,
+            "dev", "lo", "table", TAILSCALE_ROUTE_TABLE,
         )
         return
     raise ValueError("Unknown installed app policy fixture")
