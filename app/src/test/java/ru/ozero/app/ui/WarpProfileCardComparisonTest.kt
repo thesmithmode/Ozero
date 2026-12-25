@@ -4,15 +4,18 @@ import android.app.Application
 import android.view.View
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -81,4 +84,16 @@ class WarpProfileCardComparisonTest {
         assertEquals("123", draft.value.h4)
         rule.runOnIdle { saveComparisonScreenshot(view, bounds, "warp-editor-awg-360.png") }
     }
+    @Test
+    fun editorCanMaskPrivateKeyAndExplainUnavailableEndpointDns() {
+        val draft = mutableStateOf(warpPresetComparisonDraft().copy(privateKey = "fixture"))
+        rule.setContent { WarpEditorComparisonFixture(draft, desktop = true) }
+        val key = rule.onNodeWithTag("warp_edit_priv").fetchSemanticsNode()
+        assertTrue(key.config.contains(SemanticsProperties.Password))
+        rule.onNodeWithText("На ПК нельзя выбрать отдельный DNS", substring = true)
+            .performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("warp_edit_endpoint").performScrollTo().performTextReplacement("198.51.100.7:2408")
+        assertEquals("198.51.100.7:2408", draft.value.endpoint)
+    }
+
 }
