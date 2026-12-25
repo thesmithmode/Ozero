@@ -72,6 +72,22 @@ class UrnetworkLocationsRecoveryPathsTest {
     }
 
     @Test
+    fun missingOrBlankClientTokenNeverBootstrapsTheSdk() = runTest(dispatcher) {
+        for (token in listOf(null, "", "   ")) {
+            val bridge = FakeUrnetworkBridge(deviceAvailable = true)
+            val store = InMemoryUrnetworkConfigStore(UrnetworkConfig(byClientJwt = token))
+            val model = UrnetworkLocationsViewModel(bridge, FakeSettingsRepo(), store, idleTunnel())
+            try {
+                advanceUntilIdle()
+                assertEquals(0, bridge.initDeviceCallCount.get())
+                assertIs<UrnetworkSettingsUiState.Ready>(model.uiState.value)
+            } finally {
+                model.viewModelScope.cancel()
+            }
+        }
+    }
+
+    @Test
     fun reconnectingWithinTheSameCountryDoesNotStartASwitchingIndicator() = runTest(dispatcher) {
         val active = FakeUrnetworkBridge(connected = true, initialLocation = FakeLocationToken("DE"))
         val model = UrnetworkLocationsViewModel(active, FakeSettingsRepo(), fakeUrnetworkConfigStore(), activeTunnel())
