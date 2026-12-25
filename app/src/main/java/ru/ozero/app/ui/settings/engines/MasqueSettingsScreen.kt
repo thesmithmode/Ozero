@@ -27,13 +27,14 @@ fun MasqueSettingsScreen(
     onBack: () -> Unit,
     viewModel: MasqueSettingsViewModel = hiltViewModel(),
     contentHeader: @Composable () -> Unit = {},
+    titleRes: Int = R.string.masque_title,
 ) {
     BackHandler(onBack = onBack)
     val state by viewModel.state.collectAsStateWithLifecycle()
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.masque_title)) },
+                title = { Text(stringResource(titleRes)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.settings_back))

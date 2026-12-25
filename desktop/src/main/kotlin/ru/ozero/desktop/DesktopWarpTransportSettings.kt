@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import ru.ozero.app.ui.settings.engines.WarpMasqueChoice
 import ru.ozero.app.ui.settings.engines.WarpMasqueTransportSelector
+import ru.ozero.app.ui.settings.engines.WARP_MASQUE_TRANSPORT_LABEL
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.desktopString
 
@@ -29,7 +30,7 @@ internal fun DesktopAppState.AppSettingsWarpTransports(modifier: Modifier) {
         WarpMasqueTransportSelector(
             selected = if (showMasque) WarpMasqueChoice.MASQUE else WarpMasqueChoice.WARP,
             warpLabel = "AmneziaWG",
-            masqueLabel = "MASQUE",
+            masqueLabel = WARP_MASQUE_TRANSPORT_LABEL,
             applyLabel = desktopString("strategy_test_apply"),
             applyVisible = selected != target.name,
             applyEnabled = activeEngineId == null &&

@@ -37,7 +37,7 @@ fun WarpMasqueSettingsScreen(
         WarpMasqueTransportSelector(
             selected = selected,
             warpLabel = stringResource(R.string.warp_section_awg),
-            masqueLabel = stringResource(R.string.masque_title),
+            masqueLabel = WARP_MASQUE_TRANSPORT_LABEL,
             applyLabel = stringResource(R.string.strategy_test_apply),
             applyVisible = currentEngine != target,
             applyEnabled = true,
@@ -47,7 +47,12 @@ fun WarpMasqueSettingsScreen(
         )
     }
     if (selected == WarpMasqueChoice.MASQUE) {
-        MasqueSettingsScreen(onBack = onBack, viewModel = masqueViewModel, contentHeader = controls)
+        MasqueSettingsScreen(
+            onBack = onBack,
+            viewModel = masqueViewModel,
+            contentHeader = controls,
+            titleRes = R.string.settings_warp_title,
+        )
     } else {
         WarpEngineSettingsScreen(onBack = onBack, viewModel = warpViewModel, contentHeader = controls)
     }

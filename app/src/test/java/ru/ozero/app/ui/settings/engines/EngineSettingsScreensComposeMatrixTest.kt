@@ -118,8 +118,10 @@ class EngineSettingsScreensComposeMatrixTest {
         }
 
         composeRule.onNodeWithTag("warp_transport_awg").assertIsSelected()
+        composeRule.onNodeWithText(WARP_MASQUE_TRANSPORT_LABEL).assertIsDisplayed()
         composeRule.onNodeWithText(app.getString(R.string.warp_no_config)).assertIsDisplayed()
         composeRule.onNodeWithTag("warp_transport_masque").performClick().assertIsSelected()
+        composeRule.onNodeWithText(app.getString(R.string.settings_warp_title)).assertIsDisplayed()
         composeRule.onNodeWithTag("warp_transport_apply").performClick()
         verify { settings.onManualEngineSelect(EngineId.MASQUE) }
         composeRule.onNodeWithText(app.getString(R.string.masque_register)).assertIsDisplayed()
