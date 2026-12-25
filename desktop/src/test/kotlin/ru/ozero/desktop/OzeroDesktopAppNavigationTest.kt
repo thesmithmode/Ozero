@@ -193,9 +193,16 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
                     if (destination == "gfVPN") {
                         onNodeWithText("Встроенное стороннее ядро работает с правами приложения.").assertExists()
                         onNodeWithText("Выбрать сервер Cyberportal").assertIsDisplayed()
-                        onNodeWithTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG)
-                            .performScrollToNode(hasText("Добавьте ссылку на сервер или подписку."))
-                        onNodeWithText("Добавьте ссылку на сервер или подписку.").assertIsDisplayed()
+                        // LazyList's semantic scroll suspends until the Compose clock renders its frames.
+                        val previousAutoAdvance = mainClock.autoAdvance
+                        try {
+                            mainClock.autoAdvance = true
+                            onNodeWithTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG)
+                                .performScrollToNode(hasText("Добавьте ссылку на сервер или подписку."))
+                            onNodeWithText("Добавьте ссылку на сервер или подписку.").assertIsDisplayed()
+                        } finally {
+                            mainClock.autoAdvance = previousAutoAdvance
+                        }
                     }
                     if (destination == "DNS для TUN") {
                         onNodeWithText(
