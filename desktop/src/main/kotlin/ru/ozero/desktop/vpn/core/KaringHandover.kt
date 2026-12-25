@@ -522,7 +522,19 @@ internal class KaringHandover(
     ): DesktopEngineStartOutcome? {
         if (systemVpn && windows() && windowsExternalProbe != null) {
             val externalFailure = inspectWindowsExternalRoutes()
-            if (externalFailure != null) return externalFailure
+            if (externalFailure != null) {
+                if (isKaringOwner(externalFailure.conflictOwner)) {
+                    val observed = inspectLocalRoutes()
+                    val candidate = observed?.singleOrNull()
+                    val selected = if (
+                        candidate != null && candidate.interfaceName.equals(externalFailure.conflictInterface, true) &&
+                        candidate.interfaceIndex != null && isVerifiedKaring(candidate)
+                    ) candidate else null
+                    if (observed != null && selected != null) onObserved(observed, selected)
+                    else return externalFailure.copy(conflictOwner = null, handoverManager = "manual")
+                }
+                return externalFailure
+            }
         }
         val shouldInspectLinux = consent && systemVpn && !windows()
         val verifiedLinuxRoute = if (shouldInspectLinux && linuxPreflight != null) {
@@ -596,9 +608,21 @@ internal class KaringHandover(
                 false
             }
             if (verifiedKaring) {
-                val handled = withContext(Dispatchers.IO) { inspectLocalRoutes() }
-                    ?.any { it.interfaceName == route.interfaceName && it.interfaceIndex == route.interfaceIndex }
-                if (handled == true) continue
+                val handled = withContext(Dispatchers.IO) {
+                    inspectLocalRoutes()?.filter {
+                        it.interfaceName == route.interfaceName && it.interfaceIndex == route.interfaceIndex
+                    }?.singleOrNull()
+                }
+                if (handled == route) {
+                    return DesktopEngineStartOutcome.Failed(
+                        cleanupComplete = true,
+                        message = "Обнаружен активный VPN Karing.",
+                        errorCode = "ROUTE_CONFLICT",
+                        conflictInterface = route.interfaceName,
+                        conflictOwner = "karing",
+                        conflictAdapterDescription = route.displayName,
+                    )
+                }
             }
             return DesktopEngineStartOutcome.Failed(
                 cleanupComplete = true,
