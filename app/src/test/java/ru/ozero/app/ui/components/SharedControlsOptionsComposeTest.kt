@@ -88,7 +88,6 @@ class SharedControlsOptionsComposeTest {
     fun discAnimationOptionsRetainClickableStates() {
         val mode = mutableStateOf(0)
         val clicked = mutableListOf<Int>()
-        rule.mainClock.autoAdvance = false
         rule.setContent {
             OzeroTheme {
                 when (mode.value) {
@@ -128,7 +127,6 @@ class SharedControlsOptionsComposeTest {
         }
         listOf("Connecting", "Switching", "Neutral").forEachIndexed { index, label ->
             rule.runOnIdle { mode.value = index }
-            rule.mainClock.advanceTimeBy(100)
             rule.onNodeWithTag(POWER_DISC_TEST_TAG).assertContentDescriptionEquals(label).performClick()
         }
         assertEquals(listOf(0, 1, 2), clicked)
