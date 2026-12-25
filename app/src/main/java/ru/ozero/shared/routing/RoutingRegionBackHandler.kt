@@ -6,7 +6,7 @@ import androidx.compose.runtime.Composable
 
 @Composable
 internal fun RoutingRegionBackHandler(enabled: Boolean, onBack: () -> Unit) {
-    if (enabled && LocalOnBackPressedDispatcherOwner.current != null) {
-        BackHandler(onBack = onBack)
+    if (LocalOnBackPressedDispatcherOwner.current != null) {
+        BackHandler(enabled = enabled, onBack = onBack)
     }
 }

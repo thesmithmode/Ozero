@@ -2,6 +2,7 @@ package ru.ozero.app.ui.splittunnel
 
 import android.app.Application
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -380,8 +381,10 @@ class SharedRoutingEditorComposeTest {
     @Test
     fun regionPickerDismissesOnBackWithoutSaving() {
         val config = mutableStateOf(RoutingConfig())
+        var parentBacks = 0
         compose.setContent {
             OzeroTheme {
+                BackHandler { parentBacks++ }
                 RoutingRegionSelector(
                     config.value,
                     directAllowed = false,
@@ -396,10 +399,22 @@ class SharedRoutingEditorComposeTest {
             }
         }
         compose.onNodeWithTag("region.open").performClick()
+        compose.onNodeWithTag("region.dialog").assertExists()
         pressBack()
         compose.waitForIdle()
         compose.onNodeWithTag("region.dialog").assertDoesNotExist()
-        compose.runOnIdle { assertEquals(RoutingConfig(), config.value) }
+        compose.runOnIdle { assertEquals(0, parentBacks) }
+
+        compose.onNodeWithTag("region.open").performClick()
+        compose.onNodeWithTag("region.search").performTextInput("US")
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithTag("region.dialog").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(0, parentBacks)
+            assertEquals(RoutingConfig(), config.value)
+            compose.activity.onBackPressedDispatcher.onBackPressed()
+            assertEquals(1, parentBacks)
+        }
     }
 
     @Test
