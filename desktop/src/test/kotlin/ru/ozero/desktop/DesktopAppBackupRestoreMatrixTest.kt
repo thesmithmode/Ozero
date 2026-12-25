@@ -17,6 +17,13 @@ import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.swing.SwingUtilities
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -95,6 +102,43 @@ class DesktopAppBackupRestoreMatrixTest {
         assertTrue(launcher.suppliedPassword!!.all { it == '\u0000' })
         assertEquals(1, launcher.chooseCalls)
         assertEquals(1, launcher.passwordCalls)
+    }
+
+    @Test
+    @Timeout(value = 240, unit = TimeUnit.SECONDS)
+    fun `durable restore releases its original shutdown guard even after overrides change`() {
+        val archive = home.resolve("owned-restore.ozbk")
+        val expected = DesktopUserPreferences(autoConnect = true)
+        DesktopBackupArchive.write(archive, DesktopBackupData(expected, emptyList()), PASSWORD.toCharArray())
+        DesktopPreferencesStore().save(DesktopUserPreferences())
+        val launcher = FakeBackupDialogLauncher(archive, PASSWORD.toCharArray())
+        DesktopAppTestFixture(home, backupDialogLauncher = launcher).use { fixture ->
+            val state = fixture.contentState()
+            val job = SupervisorJob()
+            state.coroutineScope = CoroutineScope(job + Dispatchers.Main)
+            val original = fixture.backupRestoration
+            val replacement = AtomicBoolean(false)
+            try {
+                SwingUtilities.invokeAndWait {
+                    state.importDesktopBackupCategories(BackupCategory.standard)
+                    assertTrue(original.get())
+                    // The main-thread publication cannot complete until this
+                    // exact UI owner replacement has returned to the EDT.
+                    state.ui = state.ui.copy(backupRestoration = replacement)
+                }
+                awaitRealCompletion {
+                    var pending = true
+                    SwingUtilities.invokeAndWait { pending = state.desktopBackupBusy }
+                    !pending
+                }
+                assertFalse(original.get(), "The exact restoration shutdown guard must be released")
+                assertFalse(replacement.get())
+                assertEquals(expected, DesktopPreferencesStore().load())
+                assertTrue(launcher.suppliedPassword!!.all { it == '\u0000' })
+            } finally {
+                runBlocking { job.cancelAndJoin() }
+            }
+        }
     }
 
     @Test
@@ -228,21 +272,44 @@ class DesktopAppBackupRestoreMatrixTest {
                 mainClock.advanceTimeBy(500)
                 waitForIdle()
                 onNodeWithText("Импортировать настройки").assertIsDisplayed()
-                action()
-                waitForIdle()
+                val result = runCatching {
+                    action()
+                    waitForIdle()
+                }
+                val retirement = runCatching {
+                    // Durable restore runs on real Dispatchers.IO, not the
+                    // Compose test clock. Keep the composition and isolated
+                    // home alive until the exact worker releases its guard.
+                    awaitRealCompletion {
+                        mainClock.advanceTimeBy(100)
+                        waitForIdle()
+                        !fixture.backupRestoration.get()
+                    }
+                }
+                result.exceptionOrNull()?.let { failure ->
+                    retirement.exceptionOrNull()?.let(failure::addSuppressed)
+                    throw failure
+                }
+                retirement.getOrThrow()
             }
         }
     }
 
     private fun androidx.compose.ui.test.ComposeUiTest.waitForText(value: String) {
-        var attempts = 0
-        while (attempts < 120) {
+        awaitRealCompletion {
             mainClock.advanceTimeBy(100)
             waitForIdle()
-            if (runCatching { onNodeWithText(value, substring = false).assertIsDisplayed() }.isSuccess) return
-            attempts++
+            runCatching { onNodeWithText(value, substring = false).assertIsDisplayed() }.isSuccess
         }
-        onNodeWithText(value).assertIsDisplayed()
+        onNodeWithText(value, substring = false).assertIsDisplayed()
+    }
+
+    private fun awaitRealCompletion(condition: () -> Boolean) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        while (!condition()) {
+            assertTrue(System.nanoTime() < deadline, "Desktop backup did not complete within the real deadline")
+            Thread.sleep(20)
+        }
     }
 
     private class FakeBackupDialogLauncher(

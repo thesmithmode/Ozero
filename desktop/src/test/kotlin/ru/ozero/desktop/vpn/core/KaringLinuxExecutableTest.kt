@@ -54,26 +54,39 @@ class KaringLinuxExecutableTest {
     @Test
     fun `package proof requires the installed pinned binary and package owner`() {
         val executable = Path.of("/opt/karing/karing")
-        val digest = "88f5f71dbd1573e3b288ffaa38b8520c8cfc10091c39513581d83bb49c7f13f6"
         fun verify(
             path: Path = executable,
             regular: Boolean = true,
-            metadata: String = "install ok installed\n1.2.28+3100\namd64\n",
+            metadata: String = "install ok installed\n1.2.29+3212\namd64\n",
             owner: String = "karing: $executable",
-            hash: String = digest,
+            verification: String = "",
+            secure: Boolean = true,
+            legacy: Boolean = false,
+            hash: String = "88f5f71dbd1573e3b288ffaa38b8520c8cfc10091c39513581d83bb49c7f13f6",
         ): Boolean = KaringLinuxExecutable.verifiedKaringDeb(
             path,
             regularFile = { regular },
-            query = { if ("-W" in it) metadata else owner },
+            query = {
+                when {
+                    "-W" in it -> metadata
+                    "-S" in it -> owner
+                    else -> verification
+                }
+            },
+            secureFile = { secure },
+            legacyNobody = { legacy },
             sha256 = { hash },
         )
 
         assertTrue(verify())
         assertFalse(verify(path = Path.of("/tmp/karing")))
         assertFalse(verify(regular = false))
-        assertFalse(verify(metadata = "install ok installed\n1.2.28+3101\namd64\n"))
-        assertFalse(verify(metadata = "install ok installed\n1.2.28+3100\narm64\n"))
+        assertFalse(verify(metadata = "deinstall ok config-files\n1.2.29+3212\namd64\n"))
         assertFalse(verify(owner = "other: $executable"))
-        assertFalse(verify(hash = "0".repeat(64)))
+        assertFalse(verify(verification = "??5?????? /opt/karing/karing\n"))
+        assertTrue(verify(metadata = "install ok installed\n1.2.28+3100\namd64\n", legacy = true))
+        assertFalse(verify(metadata = "install ok installed\n1.2.28+3101\namd64\n", legacy = true))
+        assertFalse(verify(legacy = true, hash = "0".repeat(64)))
+        assertFalse(verify(secure = false))
     }
 }

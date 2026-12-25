@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import stat
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -97,6 +98,30 @@ class HelperStateStorageTest(unittest.TestCase):
                 with helper.lease_lock():
                     self.assertTrue(lock_path.exists())
             self.assertEqual(0o600, stat.S_IMODE(lock_path.stat().st_mode))
+
+    def test_broker_admission_uses_separate_lock_and_serializes_competing_openers(self):
+        entered = threading.Event()
+        attempted = threading.Event()
+        def compete():
+            attempted.set()
+            with helper.broker_admission_lock():
+                entered.set()
+        with tempfile.TemporaryDirectory() as directory:
+            trusted = mock.Mock(st_mode=stat.S_IFREG | 0o600, st_uid=0, st_nlink=1)
+            with mock.patch.object(helper, "ensure_state_directory"), \
+                    mock.patch.object(helper, "STATE_DIRECTORY", directory), \
+                    mock.patch.object(helper, "LOCK_PATH", str(Path(directory) / "lock")), \
+                    mock.patch.object(helper.os, "fstat", return_value=trusted):
+                worker = threading.Thread(target=compete)
+                with helper.broker_admission_lock():
+                    worker.start()
+                    self.assertTrue(attempted.wait(2))
+                    with helper.lease_lock():
+                        self.assertFalse(entered.wait(0.1))
+                worker.join(2)
+                self.assertFalse(worker.is_alive())
+                self.assertTrue(entered.is_set())
+                self.assertEqual(0o600, stat.S_IMODE((Path(directory) / "broker-admission.lock").stat().st_mode))
 
     def test_lease_lock_reports_unavailable_lock_file(self):
         with mock.patch.object(helper, "ensure_state_directory"), \

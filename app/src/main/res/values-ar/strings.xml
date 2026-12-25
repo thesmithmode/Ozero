@@ -152,6 +152,7 @@
     <string name="stats_history_period_week">أسبوع</string>
     <string name="stats_history_period_month">شهر</string>
     <string name="stats_history_filter_clear">مسح الفلاتر</string>
+    <string name="stats_history_write_failed">تعذر تعديل سجل حركة المرور. حاول مرة أخرى.</string>
     <string name="stats_history_traffic">↓ %1$s   ↑ %2$s</string>
     <string name="urnetwork_peer_count_label">الأقران: %1$d</string>
     <string name="urnetwork_peer_searching">الأقران غير متاحين، إعادة محاولة الاتصال %1$d ث</string>
@@ -209,6 +210,9 @@
     <string name="domain_list_sites_hint">Sites (one per line)</string>
     <string name="domain_list_add_title">New list</string>
     <string name="domain_list_save">Save</string>
+    <string name="domain_list_read_failed">تعذرت قراءة قوائم النطاقات. تحقّق من إمكانية الوصول إلى وحدة التخزين.</string>
+    <string name="domain_list_write_failed">تعذر تأكيد حفظ قوائم النطاقات. تحقّق من القوائم قبل إعادة المحاولة.</string>
+    <string name="domain_list_invalid_domain">أدخل أسماء نطاقات صالحة، اسمًا واحدًا في كل سطر.</string>
     <string name="domain_list_cancel">Cancel</string>
     <string name="saved_strategies_title">Saved Strategies</string>
     <string name="saved_strategies_empty">No saved strategies</string>

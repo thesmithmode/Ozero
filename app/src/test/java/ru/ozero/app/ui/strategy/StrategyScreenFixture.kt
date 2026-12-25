@@ -35,6 +35,7 @@ abstract class StrategyScreenFixture {
         every { target.isRunning } returns running
         every { target.strategies } returns results
         every { target.domainLists } returns domains
+        every { target.domainListFailure } returns MutableStateFlow<DomainListFailureReceipt?>(null)
         every { target.savedStrategies } returns saved
         every { target.evolutionState } returns evolution
         every { target.runSummary } returns summary

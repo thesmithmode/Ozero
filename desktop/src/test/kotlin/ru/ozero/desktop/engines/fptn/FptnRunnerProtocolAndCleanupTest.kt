@@ -7,7 +7,6 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
-import java.lang.reflect.InvocationTargetException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
@@ -238,15 +237,7 @@ class FptnRunnerProtocolAndCleanupTest {
         assertFalse(Files.exists(root.resolve("session")))
     }
 
-    private fun FptnDesktopConnection.event(reader: BufferedReader): JSONObject {
-        val method = javaClass.getDeclaredMethod("readEvent", BufferedReader::class.java, Process::class.java)
-        method.isAccessible = true
-        return try {
-            method.invoke(this, reader, child) as JSONObject
-        } catch (failure: InvocationTargetException) {
-            throw failure.targetException
-        }
-    }
+    private fun FptnDesktopConnection.event(reader: BufferedReader): JSONObject = readEvent(reader, child)
 
     private fun awaitState(connection: FptnDesktopConnection, expected: State) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)

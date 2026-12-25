@@ -119,7 +119,7 @@ class DesktopOnboardingScreenTest {
         runOnIdle { busy.value = false }
         onNodeWithTag("onboarding_next").performClick()
         onNodeWithText("Запрос необходимых разрешений").assertIsDisplayed()
-        onNodeWithText(DESKTOP_ONBOARDING_PERMISSIONS_BODY).assertIsDisplayed()
+        onNodeWithText(DesktopStrings.get("desktop_onboarding_permissions", "ru")).assertIsDisplayed()
         onNodeWithTag("onboarding_mode_simple").assertDoesNotExist()
         onNodeWithTag("onboarding_mode_expert").assertDoesNotExist()
         assertTrue(shouldShowDesktopOnboarding(paths) { false })
@@ -167,6 +167,19 @@ class DesktopOnboardingScreenTest {
         ).assertIsDisplayed()
         onNodeWithText("Import settings").performScrollTo().performClick()
         runOnIdle { assertEquals(1, imports) }
+    }
+
+    @Test
+    fun `English permissions and save failure stay in the selected language`() = runComposeUiTest {
+        setContent {
+            OzeroDesktopTheme(languageTag = "en") {
+                DesktopOnboardingScreen(false, null, onImport = {}, onComplete = { false })
+            }
+        }
+        repeat(3) { onNodeWithTag("onboarding_next").performClick() }
+        onNodeWithText("Run the app as your normal user", substring = true).assertIsDisplayed()
+        onNodeWithTag("onboarding_finish").performClick()
+        onNodeWithText("Could not save your settings.", substring = true).assertIsDisplayed()
     }
 
     @ParameterizedTest(name = "{0} backup page")

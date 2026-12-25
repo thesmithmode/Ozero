@@ -48,13 +48,30 @@ class DesktopEngineOptionsTest {
             listOf("WARP", "UNKNOWN", "FPTN", "WARP"),
         )
 
-        assertEquals(prioritized + DesktopEngineOption.entries.filterNot { it in prioritized }, ordered)
+        val others = DesktopEngineOption.entries.filterNot { it in prioritized || it == DesktopEngineOption.MASQUE }
+        assertEquals(prioritized + others, ordered)
+    }
+
+    @Test
+    fun `moving a grouped WARP row keeps the original transport order and ids`() {
+        val original = listOf("SINGBOX", "MASQUE", "FPTN", "WARP")
+        assertEquals(listOf("MASQUE", "WARP", "SINGBOX", "FPTN"), desktopMoveAutoChoice(original, "MASQUE", -1))
+        assertEquals(listOf("SINGBOX", "FPTN", "MASQUE", "WARP"), desktopMoveAutoChoice(original, "MASQUE", 1))
+        assertEquals(original, desktopMoveAutoChoice(original, "WARP", -1))
+        assertEquals(original, desktopMoveAutoChoice(original, "FPTN", 1))
+        assertEquals(original, desktopMoveAutoChoice(original, "SINGBOX", -1))
+        assertEquals(original, desktopMoveAutoChoice(original, "SINGBOX", 0))
+        val single = listOf("MASQUE", "FPTN")
+        assertEquals(single.reversed(), desktopMoveAutoChoice(single, "FPTN", -1))
     }
 
     @Test
     fun `no Auto priority still shows the manual engine catalog`() {
         val ordered = desktopManualEngineChipOrder(emptyList())
 
-        assertEquals(DesktopEngineOption.entries, ordered)
+        assertEquals(DesktopEngineOption.entries.filterNot { it == DesktopEngineOption.MASQUE }, ordered)
+        val migrated = desktopManualEngineChipOrder(listOf("MASQUE", "SINGBOX", "WARP"))
+        assertEquals(DesktopEngineOption.WARP, migrated.first())
+        assertEquals(1, desktopManualEngineChipOrder(listOf("MASQUE", "WARP")).count { it == DesktopEngineOption.WARP })
     }
 }

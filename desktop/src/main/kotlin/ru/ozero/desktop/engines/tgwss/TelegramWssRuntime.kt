@@ -17,6 +17,7 @@ import ru.ozero.desktop.vpn.routing.DnsOverHttpsUpstreamResolver
 import java.net.Inet4Address
 import java.net.UnknownHostException
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -28,7 +29,13 @@ internal class TelegramWssRuntime internal constructor(
     constructor(warp: DesktopWarpConnection) : this(WarpEgress(warp), DesktopProxy())
 
     internal interface Egress {
-        fun start(profile: DesktopWarpProfile, name: String, consent: Boolean, ipv6: Boolean): LeaseResult
+        fun start(
+            profile: DesktopWarpProfile,
+            name: String,
+            consent: Boolean,
+            ipv6: Boolean,
+            policyGroupId: String?,
+        ): LeaseResult
         fun cancel()
         fun config(): String
         fun watchLoss(onLoss: () -> Unit): AutoCloseable
@@ -68,6 +75,9 @@ internal class TelegramWssRuntime internal constructor(
     private var pendingStop: CompletableFuture<Boolean>? = null
     private var closed = false
     private var generation = 0L
+    private var ownedExit = CompletableFuture<Throwable>()
+
+    internal fun exitSignal(): CompletionStage<Throwable> = synchronized(lock) { ownedExit }
 
     // Accessed only by the owner executor.
     private var ownsEgress = false
@@ -79,6 +89,7 @@ internal class TelegramWssRuntime internal constructor(
         name: String,
         consent: Boolean,
         ipv6: Boolean,
+        policyGroupId: String? = null,
     ): CompletableFuture<Result> = synchronized(lock) {
         if (closed || state != State.STOPPED || cancellationRequests != 0) {
             return@synchronized CompletableFuture.completedFuture(Result.Rejected)
@@ -87,10 +98,11 @@ internal class TelegramWssRuntime internal constructor(
         lostEgress = false
         state = State.STARTING
         val attempt = ++generation
+        ownedExit = CompletableFuture()
         val result = CompletableFuture<Result>()
         executor.execute {
             val outcome = try {
-                startOwned(attempt, profile, name, consent, ipv6)
+                startOwned(attempt, profile, name, consent, ipv6, policyGroupId)
             } catch (_: Exception) {
                 finishFailed()
             }
@@ -105,9 +117,10 @@ internal class TelegramWssRuntime internal constructor(
         name: String,
         consent: Boolean,
         ipv6: Boolean,
+        policyGroupId: String?,
     ): Result {
         if (isCancelled(attempt)) return finishCancelled()
-        return when (egress.start(profile, name, consent, ipv6)) {
+        return when (egress.start(profile, name, consent, ipv6, policyGroupId)) {
             LeaseResult.ACTIVE -> {
                 ownsEgress = true
                 startProxy(attempt)
@@ -211,7 +224,7 @@ internal class TelegramWssRuntime internal constructor(
     }
 
     private fun onLoss(attempt: Long) {
-        synchronized(lock) {
+        val exit = synchronized(lock) {
             if (generation != attempt || state !in setOf(State.STARTING, State.ACTIVE)) return
             cancelled = true
             lostEgress = true
@@ -220,7 +233,11 @@ internal class TelegramWssRuntime internal constructor(
                 cleanup()
                 synchronized(lock) { state = State.FAILED }
             }
+            ownedExit
         }
+        // Notify the policy TUN owner without holding the native owner's lock.
+        // The policy runner keeps its protected routes when a child dies.
+        exit.complete(IllegalStateException("Telegram WSS or its owned WARP egress stopped"))
     }
 
     private fun finishCancelled(): Result {
@@ -268,8 +285,14 @@ internal class TelegramWssRuntime internal constructor(
         private val warp: DesktopWarpConnection,
         private val watchDispatcher: CoroutineDispatcher = Dispatchers.Default,
     ) : Egress {
-        override fun start(profile: DesktopWarpProfile, name: String, consent: Boolean, ipv6: Boolean): LeaseResult =
-            when (warp.connectEgressOnly(profile, name, consent, ipv6).join()) {
+        override fun start(
+            profile: DesktopWarpProfile,
+            name: String,
+            consent: Boolean,
+            ipv6: Boolean,
+            policyGroupId: String?,
+        ): LeaseResult =
+            when (warp.connectEgressOnly(profile, name, consent, ipv6, policyGroupId).join()) {
                 DesktopWarpConnection.StartupAttemptResult.Active -> LeaseResult.ACTIVE
                 DesktopWarpConnection.StartupAttemptResult.Cancelled -> LeaseResult.CANCELLED
                 DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete -> LeaseResult.FAILED
@@ -281,7 +304,10 @@ internal class TelegramWssRuntime internal constructor(
             warp.cancelConnect()
         }
 
-        override fun config(): String = warp.createTelegramWssEngineConfig("{}")
+        override fun config(): String = warp.createTelegramWssEngineConfig(
+            "{}",
+            fullLinuxFallback = System.getProperty("os.name").startsWith("Linux", ignoreCase = true),
+        )
         override fun close() = warp.closeEgressSession()
 
         override fun watchLoss(onLoss: () -> Unit): AutoCloseable {
@@ -304,19 +330,20 @@ internal class TelegramWssRuntime internal constructor(
 
     private class DesktopProxy : Proxy {
         private var engine: TelegramWssDesktopEngine? = null
+        private var dnsTransport: DnsOverHttpsUpstreamResolver? = null
 
         override fun start(config: String): ProxyEngineSession {
             val settings = JSONObject(config)
-            val dns = telegramWssDns(
-                DnsOverHttpsUpstreamResolver(
-                    socketFactory = WarpSocksSocketFactory(
-                        settings.getInt("warpSocksPort"),
-                        settings.getString("warpSocksUsername"),
-                        settings.getString("warpSocksPassword"),
-                    ),
-                    ipv4Only = true,
+            val transport = DnsOverHttpsUpstreamResolver(
+                socketFactory = WarpSocksSocketFactory(
+                    settings.getInt("warpSocksPort"),
+                    settings.getString("warpSocksUsername"),
+                    settings.getString("warpSocksPassword"),
                 ),
+                ipv4Only = true,
             )
+            dnsTransport = transport
+            val dns = telegramWssDns(transport)
             verifyTelegramWssDns(dns)
             val current = TelegramWssDesktopEngine(directSocketGuard = { false }, dns = dns)
             engine = current
@@ -326,6 +353,8 @@ internal class TelegramWssRuntime internal constructor(
         override fun close() {
             engine?.closeOwnedResources()
             engine = null
+            dnsTransport?.close()
+            dnsTransport = null
         }
     }
 }

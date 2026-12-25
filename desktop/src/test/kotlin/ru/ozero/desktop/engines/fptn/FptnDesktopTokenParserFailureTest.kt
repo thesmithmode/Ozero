@@ -5,6 +5,7 @@ import java.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class FptnDesktopTokenParserFailureTest {
@@ -91,6 +92,43 @@ class FptnDesktopTokenParserFailureTest {
         val result = FptnDesktopTokenParser.parse("fptn:$wrapped")
 
         assertEquals(1, (result as FptnTokenParseResult.Parsed).token.version)
+    }
+
+    @Test
+    fun `tokens must obey native credential hostname and fingerprint byte boundaries`() {
+        fun payload(
+            username: String = "u", password: String = "p",
+            host: String = "vpn.example", fingerprint: String = ""
+        ): String =
+            encode(
+                "fptn:",
+                JSONObject()
+                    .put("username", username).put("password", password)
+                    .put(
+                        "servers",
+                        JSONArray().put(
+                            JSONObject()
+                                .put("name", "Main").put("host", host)
+                                .put("port", 443).put("md5_fingerprint", fingerprint)
+                        )
+                    )
+                    .toString()
+            )
+        val exact = payload(
+            username = "é".repeat(8192), password = "p".repeat(16384),
+            host = "h".repeat(253), fingerprint = "a".repeat(128)
+        )
+        assertTrue(FptnDesktopTokenParser.parse(exact) is FptnTokenParseResult.Parsed)
+        for (bad in listOf(
+            payload(username = ""), payload(password = ""), payload(host = ""), payload(host = " "),
+            payload(username = "é".repeat(8193)), payload(password = "p".repeat(16385)),
+            payload(host = "h".repeat(254)), payload(fingerprint = "a".repeat(129)),
+            payload(username = "u\u0000x"), payload(password = "p\u0000x"),
+            payload(host = "host\u0000example"), payload(fingerprint = "\u0000"),
+        )) {
+            assertEquals(FptnTokenParseResult.InvalidToken, FptnDesktopTokenParser.parse(bad))
+        }
+        assertTrue(FptnDesktopTokenParser.parse(payload(password = " ")) is FptnTokenParseResult.Parsed)
     }
 
     private fun encode(prefix: String, payload: String): String =

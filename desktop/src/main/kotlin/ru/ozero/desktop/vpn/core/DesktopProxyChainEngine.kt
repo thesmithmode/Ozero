@@ -35,7 +35,10 @@ class DesktopProxyChainEngine(
             startedTail.onExit?.whenComplete { code, failure ->
                 if (failure != null) exitSignal.completeExceptionally(failure) else exitSignal.complete(code)
             }
-            return ProxyEngineSession(startedTail.host, startedTail.port, exitSignal) {
+            return ProxyEngineSession(
+                startedTail.host, startedTail.port, exitSignal,
+                linuxByeDpiLeaseId = startedHead.linuxByeDpiLeaseId,
+            ) {
                 synchronized(this) {
                     if (headSession === startedHead && tailSession === startedTail) stopSessions()
                 }

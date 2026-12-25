@@ -96,7 +96,7 @@ internal class MainSettingsSideEffectsTest : MainAppContentFixture() {
     fun `a new login registration cannot resurrect the startup attempt cancelled earlier in the same session`() {
         DesktopPreferencesStore().save(DesktopUserPreferences(autoConnect = true, manualEngineId = "WARP"))
         val registry = Registry()
-        registry.commands[DesktopAutoStartManager.APP_VALUE_NAME] = "existing"
+        registry.commands[DesktopAutoStartManager.APP_VALUE_NAME] = "\"C:\\fixture\\old\\Ozero.exe\""
         content(configure = {
             settingsWithRegistry(registry)
             warpRuntimeSupport = warpRuntimeSupport.copy(state = DesktopWarpRuntimeState.CHECKING)
@@ -119,6 +119,38 @@ internal class MainSettingsSideEffectsTest : MainAppContentFixture() {
     }
 
     @Test
+    fun `disabling a foreign login command preserves saved intent until an owned entry can be removed`() {
+        val registry = Registry()
+        val original = "existing"
+        registry.commands[DesktopAutoStartManager.APP_VALUE_NAME] = original
+        content(configure = {
+            settingsWithRegistry(registry)
+            userPreferences = userPreferences.copy(autoConnect = true)
+            preferencesStore.save(userPreferences)
+        }) { state ->
+            val toggle = onNode(autoStart)
+            val previous = state.preferencesStore.snapshot()
+            toggle.assertIsOn()
+            click(toggle)
+            toggle.assertIsOn()
+            assertArrayEquals(previous, state.preferencesStore.snapshot())
+            assertEquals(original, registry.commands[DesktopAutoStartManager.APP_VALUE_NAME])
+            val failure = "The Windows Run entry for Ozero is not managed by this application."
+            assertEquals(failure, state.autoStartError)
+            onNodeWithText(failure).assertExists()
+            assertTrue(state.preferencesStore.load().autoConnect)
+            runOnIdle {
+                registry.commands[DesktopAutoStartManager.APP_VALUE_NAME] = "\"C:\\fixture\\old\\Ozero.exe\""
+            }
+            click(toggle)
+            toggle.assertIsOff()
+            assertTrue(registry.commands.isEmpty())
+            assertFalse(state.preferencesStore.load().autoConnect)
+            assertNull(state.autoStartError)
+        }
+    }
+
+    @Test
     fun `a stale disabled preference does not replace or delete an existing login command`() {
         val registry = Registry()
         val original = "managed-launcher --existing-option"
@@ -133,9 +165,10 @@ internal class MainSettingsSideEffectsTest : MainAppContentFixture() {
                 onNodeWithText(checkNotNull(state.autoStartError)).assertExists()
             }
             click(toggle)
-            toggle.assertIsOn()
-            assertTrue(state.preferencesStore.load().autoConnect)
+            toggle.assertIsOff()
+            assertFalse(state.preferencesStore.load().autoConnect)
             assertEquals(original, registry.commands[DesktopAutoStartManager.APP_VALUE_NAME])
+            assertEquals(DesktopAutoStartManager.REGISTRATION_MISMATCH, state.autoStartError)
         }
     }
 

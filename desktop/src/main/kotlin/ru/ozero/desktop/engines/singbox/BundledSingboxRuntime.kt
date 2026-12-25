@@ -7,7 +7,6 @@ import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
-import java.nio.file.attribute.PosixFilePermissions
 import java.util.Collections
 import java.util.EnumSet
 import java.util.IdentityHashMap
@@ -20,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
+import ru.ozero.desktop.settings.DesktopExecutableWorkspace
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
@@ -100,14 +100,7 @@ class BundledSingboxRuntime internal constructor(
             }
         }
 
-        private fun createPrivateDirectory(): Path = try {
-            Files.createTempDirectory(
-                "ozero-singbox-",
-                PosixFilePermissions.asFileAttribute(PRIVATE_DIRECTORY_PERMISSIONS),
-            )
-        } catch (_: UnsupportedOperationException) {
-            Files.createTempDirectory("ozero-singbox-")
-        }
+        private fun createPrivateDirectory(): Path = DesktopExecutableWorkspace.create("ozero-singbox-")
 
         private fun copyResource(resource: String, target: Path, maxBytes: Long) {
             val input = BundledSingboxRuntime::class.java.getResourceAsStream(resource)
@@ -151,11 +144,6 @@ class BundledSingboxRuntime internal constructor(
             val libraryName: String,
         )
 
-        private val PRIVATE_DIRECTORY_PERMISSIONS = EnumSet.of(
-            PosixFilePermission.OWNER_READ,
-            PosixFilePermission.OWNER_WRITE,
-            PosixFilePermission.OWNER_EXECUTE,
-        )
         private val PRIVATE_FILE_PERMISSIONS = EnumSet.of(
             PosixFilePermission.OWNER_READ,
             PosixFilePermission.OWNER_WRITE,
@@ -180,6 +168,7 @@ class SingboxDesktopProfile private constructor(
         private const val MAX_PROFILE_BYTES = 2 * 1024 * 1024
 
         fun read(path: Path): SingboxDesktopProfile {
+            if (!Files.isRegularFile(path)) throw IOException("Not a regular sing-box profile file.")
             val bytes = Files.newInputStream(path).use { input ->
                 val data = input.readNBytes(MAX_PROFILE_BYTES + 1)
                 require(data.size <= MAX_PROFILE_BYTES) { "The sing-box JSON profile is too large." }
@@ -282,23 +271,29 @@ class SingboxDesktopConnection internal constructor(
         next
     }
 
-    fun snapshot(): Snapshot {
+    fun snapshot(): Snapshot = synchronized(lock) {
+        val currentOperation = operation
         val controllerState = controller.currentState
         val cleanupPending = controllerState == DesktopVpnController.State.STOPPED &&
-            operation != Operation.CONNECT &&
+            currentOperation == null &&
             (engine != null || runtime != null)
-        val currentState = if (cleanupPending) DesktopVpnController.State.FAILED else controllerState
+        val currentState = when {
+            cleanupPending -> DesktopVpnController.State.FAILED
+            controllerState == DesktopVpnController.State.STOPPED && currentOperation == Operation.DISCONNECT ->
+                DesktopVpnController.State.STOPPING
+            else -> controllerState
+        }
         val fallbackError = if (currentState == DesktopVpnController.State.FAILED) {
             "Туннель завершился с ошибкой или очистка не завершена. Нажмите «Отключить», чтобы повторить."
         } else {
             null
         }
-        return Snapshot(
+        Snapshot(
             state = currentState,
-            operationPending = operation != null,
-            disconnecting = operation == Operation.DISCONNECT,
+            operationPending = currentOperation != null,
+            disconnecting = currentOperation == Operation.DISCONNECT,
             errorMessage = errorMessage ?: fallbackError,
-            diagnosticFailure = diagnosticFailure,
+            diagnosticFailure = diagnosticFailure ?: controller.currentFailure,
         )
     }
 
@@ -457,6 +452,7 @@ class SingboxDesktopConnection internal constructor(
             if (closed || operation != null || !hasPendingCleanup()) return
             operation = Operation.DISCONNECT
             errorMessage = null
+            diagnosticFailure = null
             publishSnapshot()
             executor.execute {
                 try {
@@ -493,6 +489,8 @@ class SingboxDesktopConnection internal constructor(
             executor.submit<Boolean> {
                 synchronized(lock) {
                     operation = Operation.DISCONNECT
+                    errorMessage = null
+                    diagnosticFailure = null
                     publishSnapshot()
                 }
                 try {
@@ -613,6 +611,7 @@ class SingboxDesktopConnection internal constructor(
         private val controller: DesktopVpnController,
     ) : DesktopProxyRuntimeController {
         override val currentState: DesktopVpnController.State get() = controller.state
+        override val currentFailure: Throwable? get() = controller.failure
 
         override fun markVerified(): Boolean = controller.markVerified()
 

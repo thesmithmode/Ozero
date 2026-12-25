@@ -33,17 +33,17 @@ internal class DesktopConnectQueueRegressionTest : MainDesktopActionFixture() {
     @Test
     fun `completed and cancelled attempts resume the latest selection without starting an unconfigured engine`() {
         with(desktop) {
-            userPreferences = userPreferences.copy(manualEngineId = "OPERA", operaServerAddress = null)
+            userPreferences = userPreferences.copy(manualEngineId = "MASQUE")
             for (result in listOf(Result.Cancelled, Result.Connected("SINGBOX"))) {
                 homeSwitchQueued = true
-                homeSwitchSelection = DesktopHomeSwitchSelection("OPERA", "SINGBOX")
+                homeSwitchSelection = DesktopHomeSwitchSelection("MASQUE", "SINGBOX")
                 autoConnectPending = true
                 profileError = null
                 finishDesktopConnect(result, null, "SINGBOX", listOf("SINGBOX"))
                 assertFalse(homeSwitchQueued)
                 assertFalse(autoConnectPending)
                 assertNull(homeSwitchSelection)
-                assertEquals(manualEngineSetupMessage("OPERA"), profileError)
+                assertEquals(manualEngineSetupMessage("MASQUE"), profileError)
             }
         }
     }
@@ -51,7 +51,7 @@ internal class DesktopConnectQueueRegressionTest : MainDesktopActionFixture() {
     @Test
     fun `failed or missing results never resume a queued selection`() {
         with(desktop) {
-            userPreferences = userPreferences.copy(manualEngineId = "OPERA", operaServerAddress = null)
+            userPreferences = userPreferences.copy(manualEngineId = "MASQUE")
             val outcomes = listOf(
                 Result.Exhausted("offline") to null,
                 Result.Blocked("SINGBOX", "blocked") to null,
@@ -62,7 +62,7 @@ internal class DesktopConnectQueueRegressionTest : MainDesktopActionFixture() {
             )
             for ((result, failure) in outcomes) {
                 homeSwitchQueued = true
-                homeSwitchSelection = DesktopHomeSwitchSelection("OPERA", "SINGBOX")
+                homeSwitchSelection = DesktopHomeSwitchSelection("MASQUE", "SINGBOX")
                 autoConnectPending = true
                 finishDesktopConnect(result, failure, "SINGBOX", listOf("SINGBOX"))
                 assertFalse(homeSwitchQueued)

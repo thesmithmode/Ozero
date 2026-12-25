@@ -21,6 +21,16 @@ FIXTURE_SPEC.loader.exec_module(fixture)
 
 
 class HandoverRouteSnapshotTest(unittest.TestCase):
+    def test_private_handover_script_tree_has_all_transitive_imports(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            destination = Path(temporary) / "staged"
+            handover.stage_handover_scripts(destination)
+            self.assertTrue(callable(runpy.run_path(str(destination / SCRIPT.name))["exercise"]))
+            # The original isolated copy omitted this newly mandatory import.
+            (destination / "installed_linux_coverage.py").unlink()
+            with self.assertRaises(FileNotFoundError):
+                runpy.run_path(str(destination / SCRIPT.name))
+
     def test_isolated_labs_reset_inherited_signals_before_starting_children(self):
         ipv6 = runpy.run_path(str(SCRIPT.with_name("smoke_linux_deb_ipv6_block.py")))
         descriptors = list(range(len(handover.lab.NS_TYPES)))

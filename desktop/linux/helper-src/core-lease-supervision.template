@@ -1,3 +1,84 @@
+def verify_policy_bydpi_lease(lease_id, uid):
+    state = read_state(lease_id)
+    if (state is None or state["uid"] != uid or state["mode"] != "byedpi" or state["phase"] != "active"
+            or bydpi_listener_state(state["pid"], state["startTicks"], state["listenPort"]) != "owned"):
+        raise HelperError("The policy TUN requires its exact active ByeDPI process lease")
+    return state
+
+
+def policy_native_states(uid, byedpi_id=None, startup_guard_id=None):
+    if byedpi_id is not None:
+        verify_policy_bydpi_lease(byedpi_id, uid)
+    if startup_guard_id is not None:
+        guard = owned_startup_guard(startup_guard_id, uid)
+        if guard["brokerPid"] != os.getpid() or proc_start_ticks(os.getpid()) != guard["brokerStartTicks"]:
+            raise HelperError("The startup guard belongs to another broker session")
+        require_startup_guard_blocked(startup_guard_id, uid)
+    return [state for lease_id in lease_files() if (state := read_state(lease_id)) is not None
+            and lease_id != byedpi_id and lease_id != startup_guard_id]
+
+
+def validate_singbox_parent_group(parent_ids, uid, byedpi_id=None):
+    states = policy_native_states(uid, byedpi_id)
+    parents = [state for state in states if state["uuid"] in parent_ids]
+    if (
+        len(parents) != len(parent_ids)
+        or len({state["mode"] for state in parents}) != len(parents)
+        or not parents or not parents[0].get("policyGroupId")
+        or any(
+            state["uid"] != uid or state["phase"] != "active" or not native_policy_egress(state)
+            or not native_parent_identity_current(state) or state.get("policyGroupId") != parents[0]["policyGroupId"]
+            for state in parents
+        )
+    ):
+        raise HelperError("The policy TUN egress group must contain exactly the active same-user native leases")
+    auxiliary = [state for state in states if state["uuid"] not in parent_ids]
+    if len(auxiliary) > 1 or any(
+        not any(matches_full_warp_relay(state, parent, uid) for parent in parents)
+        for state in auxiliary
+    ):
+        raise HelperError("The policy TUN egress group has an unrelated or inactive WARP relay")
+    return parent_ids
+
+
+def validate_singbox_parent_lease(parent_lease_id, uid, byedpi_id=None, startup_guard_id=None):
+    if startup_guard_id is not None and parent_lease_id is not None:
+        raise HelperError("Startup protection requires a separately scoped native target")
+    states = (policy_native_states(uid, byedpi_id, startup_guard_id=startup_guard_id)
+              if startup_guard_id is not None else policy_native_states(uid, byedpi_id))
+    if parent_lease_id is None:
+        if states:
+            raise HelperError("A policy TUN target lease is required when another Ozero session is active")
+        return None
+    matches = [state for state in states if state["uuid"] == parent_lease_id]
+    if len(matches) != 1:
+        raise HelperError("The policy TUN target lease is unavailable")
+    parent = matches[0]
+    if parent["uid"] != uid or parent["phase"] != "active" or parent.get("policyGroupId") is not None:
+        raise HelperError("The policy TUN target lease is not active for this user")
+    if parent["mode"] == "warp":
+        permitted = parent.get("plan", {}).get("egressOnly") is True
+    elif parent["mode"] in {"fptn-tun", "urnetwork-tun"}:
+        permitted = True
+    else:
+        permitted = False
+    if not permitted or not native_parent_identity_current(parent):
+        raise HelperError("The policy TUN target must be an active egress-only WARP, FPTN, or URnetwork lease")
+    for state in states:
+        if state["uuid"] == parent_lease_id:
+            continue
+        if (
+            state["mode"] == "tgwss-warp-egress"
+            and state["uid"] == uid
+            and state.get("parentUuid") == parent_lease_id
+        ):
+            continue
+        if state["mode"] == "routes" and state.get("tunnelUuid", state.get("hevUuid")) == parent_lease_id:
+            raise HelperError("The policy TUN target already owns system routes")
+        raise HelperError("Only the selected egress-only target may coexist with a policy TUN")
+    return parent_lease_id
+
+
 def create_bydpi_lease(lease_id, uid, gid, request):
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A ByeDPI lease with this ID already exists")
@@ -242,6 +323,9 @@ def stop_lease(lease_id, uid, started_process=None, started_mode=None, start_tic
     ):
         terminate_started_child(started_process, start_ticks)
         raise HelperError("The route lease identity changed during cleanup")
+    if state["mode"] == "startup-guard":
+        stop_startup_guard(state)
+        return
     if state["mode"] == "routes":
         rollback_routes(state)
         cleanup_failed_hev_for_route(state, uid)
@@ -249,7 +333,7 @@ def stop_lease(lease_id, uid, started_process=None, started_mode=None, start_tic
     if state["mode"] == "warp":
         for dependent_id in lease_files():
             dependent = read_state(dependent_id)
-            if dependent is not None and dependent["mode"] == "singbox-tun" and dependent.get("parentUuid") == lease_id:
+            if dependent is not None and dependent["mode"] == "singbox-tun" and lease_id in policy_parent_ids(dependent):
                 raise HelperError("The policy TUN must be stopped before its WARP target")
             if dependent is not None and dependent["mode"] == "tgwss-warp-egress" and dependent.get("parentUuid") == lease_id:
                 raise HelperError("Telegram WSS must stop before its WARP target")
@@ -273,12 +357,17 @@ def stop_lease(lease_id, uid, started_process=None, started_mode=None, start_tic
                 dependent is not None
                 and dependent["mode"] == "singbox-tun"
                 and dependent["uid"] == uid
-                and dependent.get("parentUuid") == lease_id
+                and lease_id in policy_parent_ids(dependent)
             ):
                 raise HelperError("The policy TUN must be stopped before its egress target")
+        if state["mode"] == "singbox-tun":
+            retire_classifier_auxiliary_routes(state)
         state["phase"] = "stopping"
         write_state(state)
-        remove_persistent_tun(state["interfaceName"])
+        if state["mode"] == "singbox-tun":
+            remove_persistent_tun(state["interfaceName"])
+        else:
+            remove_owned_native_tun(state)
         remove_state(lease_id)
         return
     if state["mode"] == "byedpi":
@@ -290,12 +379,12 @@ def stop_lease(lease_id, uid, started_process=None, started_mode=None, start_tic
     state["phase"] = "stopping"
     write_state(state)
     terminate_owned_process(state)
-    route_cleanup_failed = False
+    route_cleanup_failure = None
     try:
         dependent_ids = lease_files()
-    except HelperError:
+    except HelperError as failure:
         dependent_ids = []
-        route_cleanup_failed = True
+        route_cleanup_failure = failure
     for dependent_id in dependent_ids:
         if dependent_id == lease_id:
             continue
@@ -309,12 +398,15 @@ def stop_lease(lease_id, uid, started_process=None, started_mode=None, start_tic
                 and dependent["plan"]["interfaceName"] == state["interfaceName"]
             ):
                 rollback_routes(dependent)
-        except HelperError:
-            route_cleanup_failed = True
+        except HelperError as failure:
+            if route_cleanup_failure is None:
+                route_cleanup_failure = failure
+    if route_cleanup_failure is not None:
+        # Keep the exact stopped parent journal and config so another Stop can
+        # finish dependent route/DNS cleanup. Removing it here loses ownership.
+        raise HelperError("HEV stopped, but a dependent route lease could not be fully removed") from route_cleanup_failure
     remove_hev_config(lease_id, uid)
     remove_state(lease_id)
-    if route_cleanup_failed:
-        raise HelperError("HEV stopped, but a dependent route lease could not be fully removed")
 
 
 def signal_stop_requested(_signal, _frame):

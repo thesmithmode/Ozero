@@ -1,4 +1,5 @@
 import contextlib
+import copy
 import importlib.machinery
 import importlib.util
 import io
@@ -57,6 +58,7 @@ class HelperStartRoutesCoverageTest(unittest.TestCase):
 
         with mock.patch.object(helper, "STOP_REQUESTED", False), \
                 mock.patch.object(helper, "lease_lock", return_value=contextlib.nullcontext()), \
+                mock.patch.object(helper, "lease_files", return_value=[]), \
                 mock.patch.object(helper.os.path, "lexists", return_value=False), \
                 mock.patch.object(helper, "ensure_no_route_lease"), \
                 mock.patch.object(helper, "find_active_hev_lease", return_value={"uuid": "tunnel"}), \
@@ -73,7 +75,7 @@ class HelperStartRoutesCoverageTest(unittest.TestCase):
         self.assertEqual(operations[:1], rolled_back)
 
     def start(self, route_plan, network=None, bridge=None, operations=None, interrupted=False,
-              rollback=None, restore_failure=None, cancel_event=None):
+              rollback=None, restore_failure=None, cancel_event=None, add_result=None):
         network = network or mock.Mock()
         bridge = bridge or mock.Mock()
         operations = operations if operations is not None else []
@@ -90,7 +92,7 @@ class HelperStartRoutesCoverageTest(unittest.TestCase):
                 mock.patch.object(helper, "validate_handoff_connections", side_effect=lambda rows: rows), \
                 mock.patch.object(helper, "write_state") as write, \
                 mock.patch.object(helper, "planned_route_operations", return_value=operations), \
-                mock.patch.object(helper, "add_route_operation") as add, \
+                mock.patch.object(helper, "add_route_operation", return_value=add_result) as add, \
                 mock.patch.object(helper, "rollback_routes", side_effect=rollback) as rollback_routes, \
                 mock.patch.object(helper, "restore_managed_vpns", side_effect=restore_failure) as restore, \
                 mock.patch.object(helper, "remove_state") as remove, \
@@ -118,11 +120,25 @@ class HelperStartRoutesCoverageTest(unittest.TestCase):
         rollback.assert_not_called()
         self.assertEqual("active", write.call_args.args[0]["phase"])
 
+    def test_owned_nft_dns_snapshot_is_journaled_for_non_policy_tunnels(self):
+        operation = {"kind": "dns", "servers": ["9.9.9.9"]}
+        fingerprint = "a" * 64
+        for interface, external in (("ozero0", False), (helper.POLICY_TUN_INTERFACE, True),
+                                    ("ozero-fptn", True), ("ozero-urnet", True)):
+            with self.subTest(interface=interface), mock.patch.object(helper, "warp_dns_backend", return_value="nftables"):
+                failure, calls = self.start(plan(interfaceName=interface, externalTunnel=external),
+                                            operations=[operation], add_result=fingerprint)
+                self.assertIsNone(failure)
+                state = calls[7].call_args.args[0]
+                self.assertEqual("active", state["phase"])
+                self.assertEqual(fingerprint, state["dnsGuardFingerprint"])
+                self.assertEqual([operation], state["applied"])
+
     def test_preflight_failure_honors_pending_yield_before_restore(self):
         cancelled = threading.Event()
         cancelled.begin_rollback = lambda: True
 
-        def handoff_then_fail(_interface, allow_managed_vpn_handover, on_handoff):
+        def handoff_then_fail(_interface, allow_managed_vpn_handover, on_handoff, **_kwargs):
             on_handoff({"uuid": "vpn-id", "type": "vpn", "device": "tun9"})
             raise helper.HelperError("network conflict")
 
@@ -156,7 +172,7 @@ class HelperStartRoutesCoverageTest(unittest.TestCase):
         self.assertRegex(str(failure), "tables busy")
         calls[6].assert_not_called()
 
-        def handoff_then_fail(_interface, allow_managed_vpn_handover, on_handoff):
+        def handoff_then_fail(_interface, allow_managed_vpn_handover, on_handoff, **_kwargs):
             self.assertTrue(allow_managed_vpn_handover)
             on_handoff({"uuid": "vpn-id", "type": "vpn", "device": "tun9"})
             raise helper.HelperError("network conflict")
@@ -190,21 +206,26 @@ class HelperWarpLeaseCoverageTest(unittest.TestCase):
         return {
             "interfaceName": "ozero0",
             "profile": "[Interface]\nPrivateKey = test\n",
+            **({"egressFamilies": [4]} if egress_only else {}),
             "plan": {"mtu": 1380, "addresses": ["10.0.0.1/32"], "egressOnly": egress_only},
             "dnsServers": ["9.9.9.9"],
             "consentHandover": True,
         }
 
     def start_with_mocks(self, request, cancel_event=None, wait_ready=True, cleanup_failure=None,
-                         active=True, route_preflight=None):
+                         active=True, route_preflight=None, dns_backend="nftables"):
         listener = mock.Mock()
         process = mock.Mock(pid=42)
+        snapshots = []
+        fingerprint = "a" * 64 if dns_backend == "nftables" else None
         with contextlib.ExitStack() as stack:
             stack.enter_context(mock.patch.object(helper.os.path, "lexists", return_value=False))
             stack.enter_context(mock.patch.object(helper, "lease_files", return_value=[]))
             stack.enter_context(mock.patch.object(helper, "ensure_awg_uapi_directory"))
             stack.enter_context(mock.patch.object(helper, "ensure_no_route_lease"))
-            write = stack.enter_context(mock.patch.object(helper, "write_state"))
+            write = stack.enter_context(mock.patch.object(
+                helper, "write_state", side_effect=lambda state, **_: snapshots.append(copy.deepcopy(state)),
+            ))
             create_tun = stack.enter_context(mock.patch.object(helper, "create_warp_tun", return_value=7))
             stack.enter_context(mock.patch.object(helper.socket, "socket", return_value=listener))
             stack.enter_context(mock.patch.object(helper.socket, "if_nametoindex", return_value=42))
@@ -220,8 +241,14 @@ class HelperWarpLeaseCoverageTest(unittest.TestCase):
                 helper, "validate_route_network_state", side_effect=route_preflight,
             ))
             apply_routes = stack.enter_context(mock.patch.object(helper, "apply_warp_routes"))
-            apply_dns = stack.enter_context(mock.patch.object(helper, "apply_warp_dns"))
-            handshake = stack.enter_context(mock.patch.object(helper, "verify_warp_handshake"))
+            stack.enter_context(mock.patch.object(helper, "warp_dns_backend", return_value=dns_backend))
+            apply_dns = stack.enter_context(mock.patch.object(helper, "apply_warp_dns", return_value=fingerprint))
+            def verify_handshake(*_args):
+                expected = None if request["plan"]["egressOnly"] else fingerprint
+                self.assertEqual(expected, snapshots[-1].get("dnsGuardFingerprint"))
+            handshake = stack.enter_context(mock.patch.object(
+                helper, "verify_warp_handshake", side_effect=verify_handshake,
+            ))
             cleanup = stack.enter_context(mock.patch.object(
                 helper, "cleanup_warp_state", side_effect=cleanup_failure,
             ))
@@ -244,12 +271,22 @@ class HelperWarpLeaseCoverageTest(unittest.TestCase):
                 tun.assert_called_once_with("ozero0")
                 configure.assert_called_once_with("ozero0", self.request(egress_only)["profile"], process, None)
                 self.assertEqual(3, run_ip.call_count)
-                validate.assert_called_once_with("ozero0", allow_managed_vpn_handover=True, on_handoff=mock.ANY)
+                validate.assert_called_once_with("ozero0", allow_managed_vpn_handover=True, on_handoff=mock.ANY,
+                                                 early_capture=True)
                 routes.assert_called_once()
                 self.assertEqual(not egress_only, dns.called)
+                self.assertEqual([4] if egress_only else None, write.call_args.args[0].get("egressFamilies"))
                 handshake.assert_called_once_with("ozero0", process, None)
                 cleanup.assert_not_called()
                 listener.close.assert_called_once_with()
+
+    def test_resolved_warp_lease_does_not_record_nft_guard_fingerprint(self):
+        result, failure, calls = self.start_with_mocks(self.request(), dns_backend="resolved")
+        self.assertIsNone(failure)
+        self.assertIsNotNone(result)
+        state = calls[2].call_args.args[0]
+        self.assertEqual("resolved", state["dnsBackend"])
+        self.assertNotIn("dnsGuardFingerprint", state)
 
     def test_start_warp_lease_cancellation_and_failed_preflight_clean_up(self):
         cancelled = threading.Event()
@@ -308,7 +345,7 @@ class HelperWarpLeaseCoverageTest(unittest.TestCase):
     def test_start_warp_lease_journals_consented_handover_before_route_setup(self):
         handoff = {"uuid": "11111111-1111-4111-8111-111111111111", "type": "vpn", "device": "tun9"}
 
-        def report_handoff(_interface, allow_managed_vpn_handover, on_handoff):
+        def report_handoff(_interface, allow_managed_vpn_handover, on_handoff, **_kwargs):
             self.assertTrue(allow_managed_vpn_handover)
             on_handoff(handoff)
 

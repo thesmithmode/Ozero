@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import androidx.compose.foundation.layout.size
+import java.io.File
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -11,11 +12,14 @@ import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.opera.OperaDesktopRegion
 import ru.ozero.desktop.engines.opera.OperaDesktopServerListState
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.cancelWarpConnectAttempt
+import ru.ozero.desktop.session.DesktopTrafficHistoryUpdate
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
 import ru.ozero.desktop.settings.DesktopLogStore
+import ru.ozero.desktop.settings.DesktopTrafficHistoryRead
 import ru.ozero.desktop.settings.DesktopWarpProfileSlot
 import ru.ozero.desktop.settings.nextDesktopWarpProfileSlotName
 import ru.ozero.desktop.settings.persistDesktopWarpProfiles
@@ -104,8 +108,12 @@ internal val DesktopAppState.cancelWarpConnect: () -> Boolean get() = {
     attemptCancelled || engineCancelled
 }
 
-internal val DesktopAppState.savedProfileId get() = userPreferences.selectedServerId?.takeIf {
-    userPreferences.lastEngineId == SINGBOX_ENGINE_ID && it.startsWith(SINGBOX_PROFILE_ID_PREFIX)
+internal val DesktopAppState.savedProfileId get() = if (userPreferences.singboxAutoSelect) {
+    SINGBOX_AUTOMATIC_SELECTION_ID
+} else {
+    userPreferences.selectedServerId?.takeIf {
+        userPreferences.lastEngineId == SINGBOX_ENGINE_ID && it.startsWith(SINGBOX_PROFILE_ID_PREFIX)
+    }
 }
 
 internal val DesktopAppState.selectedSubscriptionProfileId get() = savedProfileId?.removePrefix(
@@ -212,16 +220,29 @@ internal val DesktopAppState.clearDesktopLogs: () -> Unit get() = {
     }
 }
 
+/** UI-owned publication order: IO may finish before a much older tick resumes on Main. */
+private fun DesktopAppState.publishTrafficHistory(read: DesktopTrafficHistoryRead): Boolean {
+    if (read.revision < lastPublishedTrafficHistoryRevision) return false
+    lastPublishedTrafficHistoryRevision = read.revision
+    desktopTrafficSessions = read.sessions
+    return true
+}
+
+internal fun DesktopAppState.publishTrafficHistoryUpdate(update: DesktopTrafficHistoryUpdate) {
+    update.liveTraffic?.let { liveTraffic = it }
+    if (update.historyRead?.let { publishTrafficHistory(it) } == false) return
+    if (update.errorChanged) desktopTrafficStatsError = update.error
+}
+
 internal val DesktopAppState.deleteDesktopTrafficSession: (String) -> Unit get() = { id ->
-    coroutineScope.launch(Dispatchers.IO) {
+    launchDiagnosticOperation {
         val result = runCatching {
             desktopTrafficStatsStore.deleteSession(id)
-            desktopTrafficStatsStore.load()
+            desktopTrafficStatsStore.loadForPublication()
         }
         withContext(Dispatchers.Main) {
             result.onSuccess {
-                desktopTrafficSessions = it
-                desktopTrafficStatsError = null
+                if (publishTrafficHistory(it)) desktopTrafficStatsError = null
             }.onFailure {
                 desktopTrafficStatsError = "Не удалось удалить сессию из истории статистики."
             }
@@ -230,15 +251,14 @@ internal val DesktopAppState.deleteDesktopTrafficSession: (String) -> Unit get()
 }
 
 internal val DesktopAppState.clearDesktopTrafficSessions: () -> Unit get() = {
-    coroutineScope.launch(Dispatchers.IO) {
+    launchDiagnosticOperation {
         val result = runCatching {
             desktopTrafficStatsStore.clearCompleted()
-            desktopTrafficStatsStore.load()
+            desktopTrafficStatsStore.loadForPublication()
         }
         withContext(Dispatchers.Main) {
             result.onSuccess {
-                desktopTrafficSessions = it
-                desktopTrafficStatsError = null
+                if (publishTrafficHistory(it)) desktopTrafficStatsError = null
             }.onFailure {
                 desktopTrafficStatsError = "Не удалось очистить историю статистики."
             }
@@ -273,6 +293,19 @@ internal fun DesktopAppState.saveWarpProfiles(
             warpProfileError = "Не удалось сохранить профиль WARP на устройстве."
         },
     )
+}
+
+// A manual row callback may outlive the catalog or the preference generation it was rendered for.
+// Keep owned import/registration persistence separate from this UI action.
+internal val DesktopAppState.selectManualWarpProfile: (String) -> Unit get() = select@{ id ->
+    if (desktopBackupBusy || preferenceGenerationBlocked || !warpCatalogUsable()) return@select
+    val snapshot = warpConnectionSnapshot
+    val idle = snapshot.state == DesktopWarpConnection.State.STOPPED ||
+        snapshot.state == DesktopWarpConnection.State.FAILED
+    if (warpRegistrationInProgress || proxyConnectionSnapshot.sharedPolicyOwns("warp")) return@select
+    if (!idle || warpSessionBusy) return@select
+    if (warpProfiles.none { it.id == id }) return@select
+    saveWarpProfileSelection(id)
 }
 
 internal val DesktopAppState.saveWarpProfileSelection: (String?) -> Unit get() = { id ->
@@ -374,19 +407,34 @@ internal val DesktopAppState.cancelWarpProfileGeneration: () -> Unit get() = {
     warpRegistrationJob?.cancel()
 }
 
-internal val DesktopAppState.importSingboxProfile: () -> Unit get() = pick@{
-    if (singboxProfileChangeBlocked()) return@pick
-    val selectedFile = ui.chooseSingboxProfileFile()
-    if (selectedFile != null && !singboxProfileChangeBlocked()) {
-        singboxImportError = null
-        profileSaveError = null
-        try {
-            profile = SingboxDesktopProfile.read(selectedFile.toPath())
-        } catch (failure: IllegalArgumentException) {
-            singboxImportError = failure.message ?: "Профиль sing-box не поддерживается."
-        } catch (failure: Exception) {
-            DesktopApplicationExceptionLogging.recordCaught("Desktop", "Read sing-box profile", failure)
-            singboxImportError = "Не удалось прочитать JSON-файл профиля."
-        }
+internal val DesktopAppState.importSingboxProfile: () -> Unit get() = { startSingboxProfileImport() }
+
+internal fun DesktopAppState.startSingboxProfileImport(
+    read: (File) -> SingboxDesktopProfile = { SingboxDesktopProfile.read(it.toPath()) },
+) {
+    if (singboxProfileImportJob?.isActive == true || singboxProfileChangeBlocked()) return
+    val file = ui.chooseSingboxProfileFile() ?: return
+    if (singboxProfileImportJob?.isActive == true || singboxProfileChangeBlocked()) return
+    val originalProfile = profile
+    val originalSelection = userPreferences.selectedServerId
+    val originalEngine = userPreferences.lastEngineId
+    singboxImportError = null
+    profileSaveError = null
+    singboxProfileImportJob = coroutineScope.launch(Dispatchers.Main) {
+        val result = readDesktopProfileFile(file, read)
+        // The rest of the application stays interactive while the selected file is read.
+        if (profile !== originalProfile || userPreferences.selectedServerId != originalSelection) return@launch
+        if (userPreferences.lastEngineId != originalEngine || singboxProfileChangeBlocked()) return@launch
+        result.fold(
+            onSuccess = { profile = it },
+            onFailure = { failure ->
+                if (failure is IllegalArgumentException) {
+                    singboxImportError = failure.message ?: "Профиль sing-box не поддерживается."
+                } else {
+                    DesktopApplicationExceptionLogging.recordCaught("Desktop", "Read sing-box profile", failure)
+                    singboxImportError = "Не удалось прочитать JSON-файл профиля."
+                }
+            },
+        )
     }
 }

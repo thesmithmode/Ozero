@@ -52,6 +52,29 @@ class HelperHandoverRecheckTest(unittest.TestCase):
                 self.assertRaises(helper.MissingHelperDependency):
             helper.validate_route_network_state("ozero0", True, mock.Mock())
 
+    def test_second_owner_after_one_consent_is_reported_without_another_handover(self):
+        disconnected = []
+        first = (52, "tun0", "openvpn uid=0")
+        second = (53, "tun1", "tailscaled uid=1000")
+
+        def query(arguments, **_kwargs):
+            if "rule" in arguments and not disconnected:
+                return [{"priority": 1000, "table": 52}]
+            return []
+
+        with mock.patch.object(helper.os.path, "exists", return_value=True), \
+                mock.patch.object(helper, "query_ip_json", side_effect=query), \
+                mock.patch.object(helper, "describe_conflicting_tunnel", return_value=first), \
+                mock.patch.object(helper, "describe_main_route_conflict", side_effect=lambda *_: second if disconnected else None), \
+                mock.patch.object(helper, "describe_fakeip_address_conflict", return_value=None), \
+                mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None), \
+                mock.patch.object(helper, "recognize_vpn_handover", return_value=("network-manager", ("profile", "vpn"), None, "confirmed")), \
+                mock.patch.object(helper, "disconnect_network_manager_vpn", side_effect=lambda *_: disconnected.append(True)), \
+                self.assertRaises(helper.RouteConflictError) as raised:
+            helper.validate_route_network_state("ozero0", True, mock.Mock())
+        self.assertEqual("tun1", raised.exception.interface_name)
+        self.assertEqual([True], disconnected)
+
 
 class HelperLanBypassBoundaryTest(unittest.TestCase):
     def test_ipv4_only_tunnel_preserves_ipv6_local_networks(self):

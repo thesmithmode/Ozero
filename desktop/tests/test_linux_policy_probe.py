@@ -1,9 +1,11 @@
+import errno
 import io
 import json
 import pathlib
 import runpy
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import unittest
@@ -130,6 +132,100 @@ class LinuxPolicyProbeTest(unittest.TestCase):
             self.probe("unavailable")
         self.lookup.assert_not_called()
 
+    def static_dns_reply(self, _size):
+        packet = self.raw.send.call_args.args[0]
+        transaction = struct.unpack_from("!H", packet)[0]
+        return (struct.pack("!6H", transaction, 0x8180, 1, 1, 0, 0) + packet[12:]
+                + b"\xc0\x0c" + struct.pack("!HHIH", 1, 1, 30, 4) + socket.inet_aton(FAKE))
+
+    def test_static_dns_proves_bound_transport_without_claiming_system_dns_is_verified(self):
+        self.dns = PREFIX
+        self.resolv = "nameserver 192.0.2.53\n"
+        self.raw.recv.side_effect = self.static_dns_reply
+        self.probe("egress")
+        self.lookup.assert_not_called()
+        self.assertEqual([call((DNS, 53)), call((FAKE, 443))], self.raw.connect.call_args_list)
+        self.assertEqual([call((SOURCE, 0)), call((SOURCE, 0))], self.raw.bind.call_args_list)
+        self.assertEqual([call(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b"ozero-sbox\0")] * 2,
+                         self.raw.setsockopt.call_args_list)
+        self.assertIn(b"\x05ipapi\x02co\x00", self.raw.send.call_args.args[0])
+
+    def test_static_dns_never_uses_unbound_resolution_or_accepts_invalid_reply(self):
+        for resolv in ("nameserver", ""):
+            self.resolv = resolv
+            self.probe("unavailable")
+        self.resolv = "nameserver 127.0.0.1"
+        self.raw.recv.side_effect = lambda size: self.static_dns_reply(size)[:-1]
+        self.probe("unavailable")
+        self.lookup.assert_not_called()
+        self.assertTrue(all(args.args == ((DNS, 53),) for args in self.raw.connect.call_args_list))
+
+    def test_static_dns_rejects_mismatched_headers_and_malformed_names_before_any_https(self):
+        self.resolv = "nameserver 192.0.2.53"
+        self.hosts = HOSTS[:1]
+        def malformed_reply(kind):
+            request = self.raw.send.call_args.args[0]
+            transaction = struct.unpack_from("!H", request)[0]
+            header = struct.pack("!6H", transaction, 0x8180, 1, 1, 0, 0)
+            question = request[12:]
+            answer = struct.pack("!HHIH", 1, 1, 30, 4) + socket.inet_aton(FAKE)
+            cases = {
+                "short-header": b"short",
+                "wrong-transaction": struct.pack("!H", transaction ^ 1) + header[2:] + question + b"\xc0\x0c" + answer,
+                "truncated-header": header + question + b"\xc0\x0c" + answer[:7],
+                "missing-name": header + question,
+                "out-of-bounds-pointer": header + question + b"\xc0\xff" + answer,
+                "invalid-label": header + question + b"\x40" + answer,
+                "too-many-labels": header + question + b"\x01a" * 128 + b"\x00" + answer,
+                "oversized-datagram": b"x" * 4097,
+            }
+            return cases[kind]
+        for kind in ("short-header", "wrong-transaction", "truncated-header", "missing-name",
+                     "out-of-bounds-pointer", "invalid-label", "too-many-labels", "oversized-datagram"):
+            with self.subTest(kind=kind):
+                self.raw.reset_mock()
+                self.raw.recv.side_effect = lambda _, kind=kind: malformed_reply(kind)
+                self.probe("unavailable")
+                self.raw.connect.assert_called_once_with((DNS, 53))
+        self.lookup.assert_not_called()
+        self.context.wrap_socket.assert_not_called()
+
+    def test_static_dns_accepts_uncompressed_names_and_ignores_unrelated_record_types(self):
+        self.resolv = "nameserver 192.0.2.53"
+        self.hosts = HOSTS[:1]
+        def reply(_):
+            request = self.raw.send.call_args.args[0]
+            transaction = struct.unpack_from("!H", request)[0]
+            question = request[12:]
+            header = struct.pack("!6H", transaction, 0x8180, 1, 2, 0, 0)
+            name = question[:-4]
+            unrelated = name + struct.pack("!HHIH", 16, 1, 30, 1) + b"\x00"
+            answer = name + struct.pack("!HHIH", 1, 1, 30, 4) + socket.inet_aton(FAKE)
+            return header + question + unrelated + answer
+        self.raw.recv.side_effect = reply
+        self.probe("egress")
+        self.assertEqual([call((DNS, 53)), call((FAKE, 443))], self.raw.connect.call_args_list)
+
+    def test_static_dns_bind_denial_and_nonconnect_errors_do_not_claim_failed_tunnel(self):
+        self.resolv = "nameserver 192.0.2.53"
+        self.raw.setsockopt.side_effect = PermissionError()
+        self.probe("unavailable")
+        self.raw.send.assert_not_called()
+        self.lookup.assert_not_called()
+        self.resolv = "nameserver 127.0.0.53"
+        self.raw.setsockopt.side_effect = None
+        self.raw.connect.side_effect = OSError(errno.ENETUNREACH, "bound route unreachable")
+        self.probe("endpoints")
+        self.raw.connect.side_effect = OSError(errno.EIO, "local I/O")
+        self.probe("unavailable")
+
+    def test_static_invalid_resolver_route_does_not_send_dns(self):
+        self.resolv = "nameserver 192.0.2.53"
+        self.routes[DNS] = "eth0"
+        self.probe("route")
+        self.lookup.assert_not_called()
+        self.raw.send.assert_not_called()
+
     def test_wrong_resolver_or_missing_catchall_fails_before_dns(self):
         self.dns = PREFIX + "192.0.2.1"
         self.probe("dns")
@@ -237,6 +333,17 @@ class LinuxPolicyProbeTest(unittest.TestCase):
         self.probe("unavailable")
         self.assertEqual(self.lookup.call_count, len(ALL_HOSTS))
         self.socket.assert_not_called()
+
+    def test_multiple_proven_route_https_connection_failures_are_distinct_from_http_outages(self):
+        self.hosts = HOSTS
+        self.raw.connect.side_effect = ConnectionRefusedError()
+        self.probe("endpoints")
+        self.hosts = HOSTS[:1]
+        self.probe("unavailable")
+        self.hosts = HOSTS
+        self.raw.connect.side_effect = None
+        self.context.wrap_socket.side_effect = ssl.SSLCertVerificationError()
+        self.probe("unavailable")
 
     def test_all_services_unreachable_is_inconclusive_not_a_teardown(self):
         self.hosts = ALL_HOSTS

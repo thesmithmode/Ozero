@@ -1,15 +1,16 @@
 package ru.ozero.desktop
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
-import ru.ozero.desktop.settings.DESKTOP_SUBSCRIPTION_REMOVE_TEST_TAG_PREFIX
 
 @OptIn(ExperimentalTestApi::class)
 internal class MainSubscriptionEditorContentTest : MainAppContentFixture() {
@@ -24,7 +25,7 @@ internal class MainSubscriptionEditorContentTest : MainAppContentFixture() {
             userPreferences = userPreferences.copy(singboxChainProfileIds = listOf(missingId))
             preferencesStore.save(userPreferences)
         }) { state ->
-            val remove = onNodeWithText("Убрать недоступный узел 1")
+            val remove = singboxText("Убрать недоступный узел 1")
             remove.assertIsEnabled()
             assertEquals(listOf(missingId), state.preferencesStore.load().singboxChainProfileIds)
             assertEquals(true, state.resolveConfiguredSingbox().isFailure)
@@ -41,7 +42,7 @@ internal class MainSubscriptionEditorContentTest : MainAppContentFixture() {
             assertEquals(listOf(missingId), state.preferencesStore.load().singboxChainProfileIds)
             runOnIdle { state.subscriptionGroups = listOf(group) }
             settle()
-            click(remove)
+            click(singboxText("Убрать недоступный узел 1"))
             remove.assertDoesNotExist()
             assertEquals(emptyList<String>(), state.preferencesStore.load().singboxChainProfileIds)
             assertEquals(group.profiles.first().profileJson, state.resolveConfiguredSingbox().getOrThrow().sourceJson)
@@ -59,15 +60,15 @@ internal class MainSubscriptionEditorContentTest : MainAppContentFixture() {
             userPreferences = userPreferences.copy(singboxChainProfileIds = chain)
             preferencesStore.save(userPreferences)
         }) { state ->
-            onNodeWithText("Достигнут лимит: 8 узлов.").assertExists()
-            val add = onAllNodesWithText("Добавить в цепочку")
-            add[1].assertIsNotEnabled()
+            singboxText("Достигнут лимит: 8 узлов.").assertExists()
+            profileAction(groups.last(), profiles.last(), "Добавить в цепочку").assertIsNotEnabled()
             runOnIdle { state.changeSingboxChainMember(profiles.last().id, add = true) }
             assertEquals(chain, state.preferencesStore.load().singboxChainProfileIds)
             assertEquals("В цепочке может быть не более 8 узлов.", state.profileSaveError)
-            click("Узел 1")
+            click(profileAction(groups.first(), profiles[1], "Узел 1"))
+            scrollLazy("subscription-info")
             onNodeWithText("Достигнут лимит: 8 узлов.").assertDoesNotExist()
-            click(add[2])
+            click(profileAction(groups.last(), profiles.last(), "Добавить в цепочку"))
             assertEquals(chain.drop(1) + profiles.last().id, state.preferencesStore.load().singboxChainProfileIds)
         }
     }
@@ -80,7 +81,7 @@ internal class MainSubscriptionEditorContentTest : MainAppContentFixture() {
             subscriptionGroups = listOf(original)
             subscriptionStore.save(subscriptionGroups)
         }) { state ->
-            click(onNodeWithTag("$DESKTOP_SUBSCRIPTION_REMOVE_TEST_TAG_PREFIX${original.id}"))
+            click(groupAction(original, "Удалить"))
             val confirm = onAllNodesWithText("Удалить")[1]
             confirm.assertIsEnabled()
             runOnIdle { state.refreshingSubscriptionId = original.id }
@@ -95,7 +96,7 @@ internal class MainSubscriptionEditorContentTest : MainAppContentFixture() {
             onNodeWithText("Источник больше не доступен.").assertExists()
             confirm.assertIsNotEnabled()
             click("Отмена")
-            onNodeWithTag("$DESKTOP_SUBSCRIPTION_REMOVE_TEST_TAG_PREFIX${replacement.id}").assertIsEnabled()
+            groupAction(replacement, "Удалить").assertIsEnabled()
             assertEquals(listOf(replacement), state.subscriptionStore.load())
         }
     }
@@ -107,20 +108,21 @@ internal class MainSubscriptionEditorContentTest : MainAppContentFixture() {
             subscriptionGroups = listOf(original)
             subscriptionStore.save(subscriptionGroups)
         }) { state ->
+            groupAction(original, "Не проверять сертификат TLS").assertExists()
             onNodeWithText("Повторить без проверки сертификата").assertDoesNotExist()
-            onNodeWithText("Не проверять сертификат TLS").assertExists()
-            click("Изменить")
-            val cancel = onNodeWithText("Отменить изменение")
+            click(groupAction(original, "Изменить"))
+            onNode(hasSetTextAction() and hasText("Office")).assertIsDisplayed()
+            val cancel = singboxText("Отменить изменение")
             cancel.assertIsEnabled()
             runOnIdle { state.refreshingSubscriptionId = original.id }
             settle()
             cancel.assertIsNotEnabled()
-            onNodeWithText("Сохранить подписку").assertIsNotEnabled()
+            singboxText("Сохранить подписку").assertIsNotEnabled()
             runOnIdle { state.refreshingSubscriptionId = null }
             settle()
             click(cancel)
             cancel.assertDoesNotExist()
-            onNodeWithText("Добавить подписку").assertIsNotEnabled()
+            singboxText("Добавить подписку").assertIsNotEnabled()
             assertEquals(listOf(original), state.subscriptionStore.load())
             assertNull(state.subscriptionError)
         }

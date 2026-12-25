@@ -54,10 +54,10 @@ fun DesktopAutoModeSettingsScreen(
         }
         item {
             AutoPriorityRows(
-                items = priority,
+                items = priority.distinctBy(::desktopVisibleEngineId),
                 visible = { id -> DesktopEngineOption.entries.any { it.name == id } },
                 id = { it },
-                name = { DesktopEngineOption.valueOf(it).displayName },
+                name = { DesktopEngineOption.valueOf(desktopVisibleEngineId(it) ?: it).displayName },
                 onMove = onMove,
                 header = null,
                 summary = desktopString("settings_auto_priority_summary"),
@@ -85,16 +85,14 @@ fun DesktopAutoModeSettingsScreen(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = "Цепочка ByeDPI → Sing-box",
+                        text = desktopString("desktop_auto_chain_title"),
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.weight(1f),
                     )
                     Switch(checked = proxyChainEnabled, onCheckedChange = onProxyChainEnabledChange)
                 }
                 Text(
-                    text = "По умолчанию ByeDPI работает отдельно. Если включить цепочку, при подключении " +
-                        "Sing-box сначала запускается ByeDPI, затем Sing-box направляет proxy-трафик через " +
-                        "локальный SOCKS ByeDPI.",
+                    text = desktopString("desktop_auto_chain_summary"),
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -116,21 +114,17 @@ private fun UrnetworkAutoFallback(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text("URnetwork как резерв для WARP", style = MaterialTheme.typography.titleMedium)
+        Text(desktopString("desktop_auto_urnetwork_title"), style = MaterialTheme.typography.titleMedium)
         Text(
             when {
                 !inPriority ->
-                    "При добавлении URnetwork включится режим Авто " +
-                        "для следующего подключения. Порядок остальных движков сохранится."
-                !afterWarp -> "Чтобы сначала пробовать WARP, переместите его выше URnetwork в списке."
+                    desktopString("desktop_auto_urnetwork_add_hint")
+                !afterWarp -> desktopString("desktop_auto_urnetwork_order_hint")
                 !termsAccepted ->
-                    "Без согласия с условиями Auto пропускает URnetwork. " +
-                        "После принятия условий для следующего подключения будет выбран режим Авто. " +
-                        "Доступность зависит от сети."
-                !autoSelected -> "Условия приняты. Выберите Авто для следующего подключения."
+                    desktopString("desktop_auto_urnetwork_terms_hint")
+                !autoSelected -> desktopString("desktop_auto_urnetwork_auto_hint")
                 else ->
-                    "Если WARP не запустится и завершит очистку, Авто сможет попробовать URnetwork " +
-                        "в порядке списка. Доступность зависит от сети."
+                    desktopString("desktop_auto_urnetwork_ready_hint")
             },
             style = MaterialTheme.typography.bodySmall,
         )
@@ -143,13 +137,13 @@ private fun UrnetworkAutoFallback(
             ) {
                 Text(
                     when {
-                        !inPriority -> "Добавить URnetwork после WARP"
-                        termsAccepted -> "Выбрать Авто"
-                        else -> "Условия URnetwork и выбор Авто"
+                        !inPriority -> desktopString("desktop_auto_urnetwork_add")
+                        termsAccepted -> desktopString("desktop_auto_urnetwork_choose_auto")
+                        else -> desktopString("desktop_auto_urnetwork_terms")
                     },
                 )
             }
-            if (saveFailed) Text("Не удалось сохранить режим Авто.", color = MaterialTheme.colorScheme.error)
+            if (saveFailed) Text(desktopString("desktop_auto_save_failed"), color = MaterialTheme.colorScheme.error)
             if (showTerms && !termsAccepted) {
                 UrnetworkTermsDialog(enableAuto, onDismiss = { showTerms = false })
             }

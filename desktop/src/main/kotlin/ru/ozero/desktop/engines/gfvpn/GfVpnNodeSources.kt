@@ -43,7 +43,12 @@ class GfVpnHttpClient(
 class GfVpnSubscriptionSource(private val http: GfVpnHttpGet = GfVpnHttpClient()) {
     fun fetch(url: String, ipv6Enabled: Boolean = true): List<GfVpnNode> {
         val uri = GfVpnSources.requireHttpUri(url)
-        val nodes = GfVpnShareLinks.parseAll(http.get(uri, emptyMap(), ipv6Enabled))
+        val body = http.get(uri, emptyMap(), ipv6Enabled)
+        val nodes = if (uri.toString() == GfVpnPublicSource.URL) {
+            GfVpnShareLinks.parseAdmitted(body, ::safePublicSourceNode)
+        } else {
+            GfVpnShareLinks.parseAll(body)
+        }
         if (nodes.isEmpty()) throw IOException("Подписка не содержит поддерживаемых серверов")
         return nodes
     }

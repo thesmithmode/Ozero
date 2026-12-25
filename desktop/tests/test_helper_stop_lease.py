@@ -111,6 +111,43 @@ class HelperStopLeaseTest(unittest.TestCase):
         terminate.assert_called_once_with(state)
         remove_state.assert_called_once_with(self.lease_id)
 
+    def test_failed_dependent_cleanup_retries_same_stopped_hev_parent_before_removing_journal(self):
+        dependent_id = "22345678-1234-4234-8234-123456789abc"
+        state = {"uid": 1000, "mode": "hev", "interfaceName": "ozero-hev1", "phase": "active"}
+        dependent = {"uid": 1000, "mode": "routes", "tunnelUuid": self.lease_id,
+                     "plan": {"interfaceName": "ozero-hev1"}}
+        states = {self.lease_id: state, dependent_id: dependent}
+        attempts = []
+        typed = helper.ResolverInspectionError("controlled resolver cleanup failure")
+
+        def rollback(value):
+            self.assertIs(dependent, value)
+            attempts.append(value)
+            if len(attempts) == 1:
+                raise typed
+            del states[dependent_id]
+
+        with mock.patch.object(helper, "read_state", side_effect=states.get), \
+                mock.patch.object(helper, "lease_files", side_effect=lambda: list(states)), \
+                mock.patch.object(helper, "write_state"), \
+                mock.patch.object(helper, "terminate_owned_process") as terminate, \
+                mock.patch.object(helper, "rollback_routes", side_effect=rollback), \
+                mock.patch.object(helper, "remove_hev_config") as remove_config, \
+                mock.patch.object(helper, "remove_state", side_effect=states.pop) as removal:
+            with self.assertRaisesRegex(helper.HelperError, "dependent route lease could not be fully removed") as failure:
+                helper.stop_lease(self.lease_id, 1000)
+            self.assertIs(typed, failure.exception.__cause__)
+            self.assertEqual("stopping", states[self.lease_id]["phase"])
+            self.assertIn(dependent_id, states)
+            remove_config.assert_not_called()
+            removal.assert_not_called()
+            helper.stop_lease(self.lease_id, 1000)
+        self.assertEqual(2, len(attempts))
+        self.assertEqual(2, terminate.call_count)
+        remove_config.assert_called_once_with(self.lease_id, 1000)
+        removal.assert_called_once_with(self.lease_id)
+        self.assertEqual({}, states)
+
     def test_hev_cleans_dependent_routes_and_reports_incomplete_cleanup(self):
         state = {"uid": 1000, "mode": "hev", "interfaceName": "ozero-hev1"}
         dependent = {
@@ -135,10 +172,12 @@ class HelperStopLeaseTest(unittest.TestCase):
                 mock.patch.object(helper, "lease_files", side_effect=helper.HelperError("state read failed")), \
                 mock.patch.object(helper, "write_state"), \
                 mock.patch.object(helper, "terminate_owned_process"), \
-                mock.patch.object(helper, "remove_hev_config"), \
-                mock.patch.object(helper, "remove_state"):
+                mock.patch.object(helper, "remove_hev_config") as remove_config, \
+                mock.patch.object(helper, "remove_state") as remove_state:
             with self.assertRaisesRegex(helper.HelperError, "dependent route lease could not be fully removed"):
                 helper.stop_lease(self.lease_id, 1000)
+            remove_config.assert_not_called()
+            remove_state.assert_not_called()
 
 
 if __name__ == "__main__":

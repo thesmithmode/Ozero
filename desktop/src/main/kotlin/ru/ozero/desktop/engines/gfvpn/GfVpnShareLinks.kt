@@ -46,20 +46,23 @@ object GfVpnShareLinks {
      * Parses a subscription body or pasted text into nodes. Invalid lines are skipped so one broken
      * entry does not drop the whole subscription.
      */
-    fun parseAll(text: String): List<GfVpnNode> {
+    fun parseAll(text: String): List<GfVpnNode> = parseAdmitted(text) { true }
+
+    internal fun parseAdmitted(text: String, allowed: (GfVpnNode) -> Boolean): List<GfVpnNode> {
         val body = text.trim().removePrefix("\uFEFF")
         if (body.isEmpty()) return emptyList()
         if (body.contains("[Interface]", ignoreCase = true)) {
-            return listOfNotNull(runCatching { GfVpnWireGuardLinks.parseConf(body) }.getOrNull())
+            return listOfNotNull(runCatching { GfVpnWireGuardLinks.parseConf(body) }.getOrNull()).filter(allowed)
         }
         val decoded = if (body.contains("://")) body else decodeBase64Text(body) ?: return emptyList()
         if (decoded.contains("[Interface]", ignoreCase = true)) {
-            return listOfNotNull(runCatching { GfVpnWireGuardLinks.parseConf(decoded) }.getOrNull())
+            return listOfNotNull(runCatching { GfVpnWireGuardLinks.parseConf(decoded) }.getOrNull()).filter(allowed)
         }
         return decoded.lineSequence()
             .map(String::trim)
             .filter { it.isNotEmpty() && !it.startsWith("#") && !it.startsWith("//") }
             .mapNotNull { line -> runCatching { parse(line) }.getOrNull() }
+            .filter(allowed)
             .distinctBy(GfVpnNode::key)
             .take(MAX_NODES)
             .toList()

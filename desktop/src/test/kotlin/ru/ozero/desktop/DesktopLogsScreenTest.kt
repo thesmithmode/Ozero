@@ -2,6 +2,7 @@ package ru.ozero.desktop
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -27,7 +28,10 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
+import ru.ozero.desktop.settings.DesktopStrings
+import ru.ozero.desktop.settings.LocalDesktopLanguageTag
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopLogsScreenTest {
@@ -85,6 +89,46 @@ class DesktopLogsScreenTest {
         onNodeWithText("failed").assertIsDisplayed()
         onNodeWithText("retrying").assertDoesNotExist()
     }
+
+    @ParameterizedTest
+    @CsvSource("ru,320", "de,320", "en,460")
+    fun `long log file path does not hide entries or actions in a compact window`(language: String, width: Int) =
+        runComposeUiTest {
+            val logPath = "/home/private-user/.local/state/ozero/logs/desktop.log"
+            val entries = listOf(
+                "2026-12-08T10:00:00Z INFO [Desktop] first-log-marker",
+                "2026-12-08T10:01:00Z ERROR [Desktop] last-log-marker",
+            )
+            val copied = mutableListOf<String>()
+            var refreshes = 0
+            setContent {
+                OzeroDesktopTheme {
+                    CompositionLocalProvider(LocalDesktopLanguageTag provides language) {
+                        DesktopLogsScreen(
+                            modifier = Modifier.size(width.dp, 520.dp),
+                            entries = entries,
+                            error = null,
+                            actionMessage = null,
+                            logLocation = logPath,
+                            onRefresh = { refreshes++ },
+                            onClear = {},
+                            onCopy = { copied += it },
+                            onExport = {},
+                        )
+                    }
+                }
+            }
+
+            onNodeWithText("first-log-marker").assertIsDisplayed()
+            onNodeWithText("last-log-marker").assertIsDisplayed()
+            onNodeWithText("2 / 2").assertIsDisplayed()
+            onNodeWithText(DesktopStrings.get("desktop_logs_file", language, logPath)).assertIsDisplayed()
+            onNodeWithText(DesktopStrings.get("ip_card_refresh", language)).assertIsDisplayed().performClick()
+            onNodeWithText(DesktopStrings.get("desktop_logs_copy_all", language)).assertIsDisplayed().performClick()
+            onNodeWithText(DesktopStrings.get("logs_copy", language)).assertIsDisplayed().performClick()
+            assertEquals(1, refreshes)
+            assertEquals(listOf(entries.joinToString("\n"), entries.joinToString("\n")), copied)
+        }
 
     @Test
     fun `component filter resets when refreshed entries no longer contain that component`() = runComposeUiTest {

@@ -9,6 +9,7 @@ internal fun SingboxDesktopProfile.runtimeJson(ipv6Enabled: Boolean): String {
     require(upstreamHosts.none { ':' in it }) { IPV6_SERVER_ERROR }
     val root = JSONObject(sourceJson)
     val dns = root.optJSONObject("dns") ?: JSONObject().also { root.put("dns", it) }
+    requireCanonicalSingboxFields(dns, "strategy", "rules", "servers")
     dns.put("strategy", "ipv4_only")
     val dnsRules = restrictDnsRules(dns.optJSONArray("rules"))
     var legacyFilters = false
@@ -36,6 +37,7 @@ internal fun SingboxDesktopProfile.runtimeJson(ipv6Enabled: Boolean): String {
         },
     )
     val route = root.optJSONObject("route") ?: JSONObject().also { root.put("route", it) }
+    requireCanonicalSingboxFields(route, "rules", "default_domain_resolver", "final")
     restrictResolver(route, "default_domain_resolver")
     val routeRules = route.optJSONArray("rules")
     visitRules(routeRules) { rule ->
@@ -62,6 +64,10 @@ private fun restrictEntries(root: JSONObject, dns: JSONObject) {
 }
 
 private fun restrictEntry(entry: JSONObject) {
+    requireCanonicalSingboxFields(
+        entry, "type", "server", "override_address", "address", "address_strategy", "strategy",
+        "domain_resolver", "domain_strategy", "inet6_bind_address", "local_address", "peers", "allowed_ips",
+    )
     requireIpv4Host(entry.optString("server"))
     requireIpv4Host(entry.optString("override_address"))
     if (entry.optString("type") == "wireguard") {
@@ -94,6 +100,7 @@ private fun restrictWireGuard(entry: JSONObject) {
     val peers = entry.optJSONArray("peers") ?: return
     for (index in 0 until peers.length()) {
         val peer = peers.optJSONObject(index) ?: continue
+        requireCanonicalSingboxFields(peer, "address", "server", "allowed_ips")
         requireIpv4Host(peer.optString("address"))
         requireIpv4Host(peer.optString("server"))
         restrictPrefixes(peer, "allowed_ips")
@@ -123,6 +130,10 @@ private fun restrictDnsRules(rules: JSONArray?): JSONArray {
     if (rules == null) return result
     for (index in 0 until rules.length()) {
         val rule = rules.optJSONObject(index) ?: continue
+        requireCanonicalSingboxFields(
+            rule, "strategy", "rules", "action", "timeout", "disable_cache", "disable_optimistic_cache",
+            "rewrite_ttl", "client_subnet", "remove_client_subnet",
+        )
         val hadStrategy = rule.has("strategy")
         rule.remove("strategy")
         val nested = rule.optJSONArray("rules")
@@ -147,7 +158,10 @@ private fun prependRule(rules: JSONArray?, first: JSONObject): JSONArray = JSONA
 private fun restrictResolver(owner: JSONObject, key: String) {
     when (val resolver = owner.opt(key)) {
         is String -> owner.put(key, JSONObject().put("server", resolver).put("strategy", "ipv4_only"))
-        is JSONObject -> resolver.put("strategy", "ipv4_only")
+        is JSONObject -> {
+            requireCanonicalSingboxFields(resolver, "strategy", "server")
+            resolver.put("strategy", "ipv4_only")
+        }
     }
 }
 
@@ -155,6 +169,10 @@ private fun visitRules(rules: JSONArray?, visit: (JSONObject) -> Unit) {
     if (rules == null) return
     for (index in 0 until rules.length()) {
         val rule = rules.optJSONObject(index) ?: continue
+        requireCanonicalSingboxFields(
+            rule, "rules", "action", "strategy", "override_address", "ip_cidr", "ip_is_private",
+            "rule_set", "rule_set_ip_cidr_accept_empty", "query_type", "rcode",
+        )
         visit(rule)
         visitRules(rule.optJSONArray("rules"), visit)
     }

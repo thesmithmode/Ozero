@@ -28,6 +28,8 @@ data class RoutePlan(
     val warpTelegramRoutes: List<WarpTelegramRoute> = emptyList(),
     /** Explicit user consent to temporarily hand over an identified managed VPN on Linux. */
     val consentHandover: Boolean = false,
+    /** Explicit group of Linux-only native egress leases for one policy connection. */
+    val policyGroupId: String? = null,
 ) {
     init {
         require(version == CURRENT_VERSION) { "Unsupported route plan version $version" }
@@ -45,9 +47,8 @@ data class RoutePlan(
         require(mtu in MIN_MTU..MAX_MTU) { "MTU must be between $MIN_MTU and $MAX_MTU" }
         require(fwmark == null || fwmark > 0) { "fwmark must be a positive signed 32-bit integer" }
         require(
-            bridgeRouteTables.size <= 1 &&
-                bridgeRouteTables.distinct().size == bridgeRouteTables.size &&
-                bridgeRouteTables.all { it == SINGBOX_BRIDGE_TABLE_INDEX_BASE }
+            bridgeRouteTables.size <= SINGBOX_BRIDGE_TABLE_INDEX_COUNT &&
+                bridgeRouteTables == bridgeRouteTables.indices.map { SINGBOX_BRIDGE_TABLE_INDEX_BASE + it }
         ) { "Bridge route tables must use the reserved sing-box table range." }
         require(
             bridgeRouteTables.isEmpty() ||
@@ -55,6 +56,16 @@ data class RoutePlan(
                     externalTunnel && interfaceName == SINGBOX_LINUX_INTERFACE && !egressOnly
                     )
         ) { "Bridge route tables require a full sing-box TUN route lease." }
+        require(
+            policyGroupId == null ||
+                (
+                    egressOnly &&
+                        fwmark == MARKED_PROXY_FWMARK &&
+                        java.util.UUID.fromString(policyGroupId).toString() == policyGroupId
+                    )
+        ) {
+            "A policy group requires a canonical Linux egress lease identifier."
+        }
         require(addresses.size <= MAX_PLAN_ENTRIES) { "Too many tunnel addresses" }
         require(tunnelRoutes.size in (if (egressOnly) 0..MAX_PLAN_ENTRIES else 1..MAX_PLAN_ENTRIES)) {
             "Tunnel route count is outside the supported limit"
@@ -130,6 +141,7 @@ data class RoutePlan(
         const val FPTN_WINDOWS_INTERFACE = "ozero-fptn"
         const val SINGBOX_LINUX_INTERFACE = "ozero-sbox"
         const val SINGBOX_BRIDGE_TABLE_INDEX_BASE = 20_300
+        const val SINGBOX_BRIDGE_TABLE_INDEX_COUNT = 3
         const val SINGBOX_WINDOWS_INTERFACE = "ozero-sbox"
 
         // sing-box system/mixed stacks need a second address inside the first prefix.

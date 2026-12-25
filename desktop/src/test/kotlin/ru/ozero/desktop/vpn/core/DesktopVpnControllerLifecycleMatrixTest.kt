@@ -2,6 +2,7 @@ package ru.ozero.desktop.vpn.core
 
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -176,6 +177,27 @@ class DesktopVpnControllerLifecycleMatrixTest {
     }
 
     @Test
+    fun `Linux helper reader can publish an exit before the explicit Stop response`() {
+        val response = CountDownLatch(1)
+        val fixture = fixture(
+            mutableListOf(),
+            asyncProcessObservation = true,
+            beforeProcessClose = { exit ->
+                Thread({
+                    exit.complete(17)
+                    response.countDown()
+                }, "synthetic-broker-reader").apply { isDaemon = true }.start()
+                check(response.await(1, TimeUnit.SECONDS)) { "The helper response reader was blocked by Stop" }
+            },
+        )
+        fixture.connect()
+        assertEquals(DesktopVpnController.State.STOPPED, fixture.controller.stop())
+        assertTrue(response.await(2, TimeUnit.SECONDS))
+        assertEquals(1, fixture.proxyCloseAttempts())
+        assertEquals("route-close", fixture.events.last())
+    }
+
+    @Test
     fun `stale exit from a previous generation cannot fail the replacement session`() {
         val events = mutableListOf<String>()
         val fixture = fixture(events, processCount = 2)
@@ -300,6 +322,8 @@ class DesktopVpnControllerLifecycleMatrixTest {
         routeCloseFailures: Int = 0,
         engineExitsBeforeRouteActivation: Boolean = false,
         engineExitsDuringRouteActivation: Boolean = false,
+        asyncProcessObservation: Boolean = false,
+        beforeProcessClose: (CompletableFuture<Int>) -> Unit = {},
     ): Fixture {
         val tunnelConfig = HevSocksTunnelConfig(startupGraceMillis = 0)
         val routePlan = DesktopRoutePlanFactory.create(tunnelConfig, listOf("192.0.2.1"))
@@ -356,6 +380,14 @@ class DesktopVpnControllerLifecycleMatrixTest {
 
                 override fun isAlive(): Boolean = alive
 
+                override fun observeExit(action: () -> Unit) {
+                    if (asyncProcessObservation) {
+                        onExit.whenCompleteAsync { _, _ -> action() }
+                    } else {
+                        super.observeExit(action)
+                    }
+                }
+
                 override fun awaitExit(timeoutMillis: Long): Boolean = false
 
                 override fun exitCodeOrNull(): Int? = onExit.getNow(null)
@@ -366,6 +398,7 @@ class DesktopVpnControllerLifecycleMatrixTest {
                     if (processCloseAttempts <= processCloseFailures) {
                         throw IllegalStateException("temporary tunnel close failure $index")
                     }
+                    beforeProcessClose(onExit)
                     alive = false
                 }
             }

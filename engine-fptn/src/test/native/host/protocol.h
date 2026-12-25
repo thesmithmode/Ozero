@@ -155,7 +155,7 @@ inline bool retry = false, ready = true;
 inline bool fail_factory = false, null_factory = false, expire_window = false;
 inline thread_local std::chrono::seconds offset{};
 inline std::promise<void>* worker_exited = nullptr;
-inline int attempts = 0, send_error = 0;
+inline int attempts = 0, send_error = 0, stop_error = 0;
 inline common::network::IPPacketData sent;
 struct Connection {
   std::atomic<bool> stopped{false};
@@ -175,6 +175,7 @@ struct Connection {
     stopped.wait(false);
   }
   void Stop() {
+    if (stop_error) throw std::runtime_error("stop failed");
     stopped = true;
     stopped.notify_all();
   }

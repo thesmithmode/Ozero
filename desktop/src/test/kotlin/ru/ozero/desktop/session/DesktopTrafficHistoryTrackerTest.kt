@@ -15,6 +15,8 @@ import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.settings.DesktopSessionStatus
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.windows.WindowsInterfaceCounters
+import ru.ozero.desktop.vpn.windows.WindowsTunTrafficSampler
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -26,7 +28,12 @@ class DesktopTrafficHistoryTrackerTest {
     private val sysClassNet by lazy { directory.resolve("net") }
     private val store by lazy { DesktopTrafficStatsStore(directory.resolve("traffic.json")) }
 
-    private fun tracker(linuxHost: Boolean, checkpointMillis: Long = 15_000L) = DesktopTrafficHistoryTracker(
+    private fun tracker(
+        linuxHost: Boolean,
+        checkpointMillis: Long = 15_000L,
+        windowsHost: Boolean = false,
+        windowsSampler: WindowsTunTrafficSampler = WindowsTunTrafficSampler(isWindowsHost = { false }),
+    ) = DesktopTrafficHistoryTracker(
         store = store,
         recorder = store.sessionRecorder(),
         byeDpi = object : DesktopByeDpiTrafficSource {
@@ -36,6 +43,8 @@ class DesktopTrafficHistoryTrackerTest {
         linuxHost = linuxHost,
         sampler = DesktopLinuxTrafficSampler(sysClassNet),
         checkpointMillis = checkpointMillis,
+        windowsHost = windowsHost,
+        windowsSampler = windowsSampler,
     )
 
     private fun counters(name: String, received: Long, sent: Long) {
@@ -82,6 +91,87 @@ class DesktopTrafficHistoryTrackerTest {
         assertEquals("URNETWORK", session.engineId)
         assertEquals(4_000L, session.rxBytes)
         assertEquals(500L, session.txBytes)
+    }
+
+    @Test
+    fun `Windows policy counters use the shared singbox classifier for FPTN sessions`() {
+        var raw = WindowsInterfaceCounters(10, 7, 1_000, 500)
+        val sampler = WindowsTunTrafficSampler(
+            isWindowsHost = { true },
+            readCounters = { alias ->
+                assertEquals("ozero-sbox", alias)
+                raw
+            },
+        )
+        val tracker = tracker(linuxHost = false, windowsHost = true, windowsSampler = sampler)
+        val active = idle.copy(
+            proxy = idle.proxy.copy(state = DesktopVpnController.State.VERIFIED, engineId = "fptn"),
+            fptn = idle.fptn.copy(state = DesktopVpnController.State.VERIFIED),
+        )
+        tracker.observe(active, 1_000)
+        raw = WindowsInterfaceCounters(10, 7, 1_100, 550)
+        tracker.observe(active, 2_000)
+        raw = WindowsInterfaceCounters(10, 7, 1_150, 570)
+        tracker.observe(active, 3_000)
+        val session = requireNotNull(tracker.observe(idle, 4_000).sessions).single()
+        assertEquals("FPTN", session.engineId)
+        assertEquals(150L, session.rxBytes)
+        assertEquals(70L, session.txBytes)
+    }
+
+    @Test
+    fun `Windows WARP uses classifier traffic once and rebases on reconnect`() {
+        var raw = WindowsInterfaceCounters(10, 7, 1_000, 500)
+        val sampler = WindowsTunTrafficSampler(
+            isWindowsHost = { true },
+            readCounters = { alias ->
+                assertEquals("ozero-sbox", alias)
+                raw
+            },
+        )
+        val tracker = tracker(linuxHost = false, windowsHost = true, windowsSampler = sampler, checkpointMillis = 0L)
+        val active = warp(DesktopWarpConnection.State.VERIFIED).copy(
+            proxy = idle.proxy.copy(state = DesktopVpnController.State.VERIFIED, engineId = "warp"),
+        )
+        tracker.observe(active, 1_000)
+        raw = WindowsInterfaceCounters(10, 7, 1_100, 550)
+        val live = requireNotNull(tracker.observe(active, 2_000).liveTraffic)
+        assertEquals(100L, live.rxBytes)
+        assertEquals(50L, live.txBytes)
+        val first = requireNotNull(tracker.observe(idle, 3_000).sessions).single()
+        assertEquals("WARP", first.engineId)
+        assertEquals(100L, first.rxBytes)
+        assertEquals(50L, first.txBytes)
+
+        raw = WindowsInterfaceCounters(11, 8, 9_000, 3_000)
+        tracker.observe(active, 4_000)
+        raw = WindowsInterfaceCounters(11, 8, 9_020, 3_010)
+        tracker.observe(active, 5_000)
+        val sessions = requireNotNull(tracker.observe(idle, 6_000).sessions)
+        assertEquals(2, sessions.size)
+        assertEquals(listOf(100L, 20L), sessions.map { it.rxBytes })
+        assertEquals(listOf(50L, 10L), sessions.map { it.txBytes })
+    }
+
+    @Test
+    fun `Windows policy adapter replacement retains measured totals in the current session`() {
+        var raw = WindowsInterfaceCounters(10, 7, 1_000, 500)
+        val sampler = WindowsTunTrafficSampler(isWindowsHost = { true }, readCounters = { raw })
+        val tracker = tracker(linuxHost = false, windowsHost = true, windowsSampler = sampler)
+        val active = idle.copy(
+            proxy = idle.proxy.copy(state = DesktopVpnController.State.VERIFIED, engineId = "fptn"),
+            fptn = idle.fptn.copy(state = DesktopVpnController.State.VERIFIED),
+        )
+        tracker.observe(active, 1_000)
+        raw = WindowsInterfaceCounters(10, 7, 1_100, 550)
+        tracker.observe(active, 2_000)
+        raw = WindowsInterfaceCounters(11, 8, 7_000, 8_000)
+        tracker.observe(active, 3_000)
+        raw = WindowsInterfaceCounters(11, 8, 7_020, 8_030)
+        tracker.observe(active, 4_000)
+        val session = requireNotNull(tracker.observe(idle, 5_000).sessions).single()
+        assertEquals(120L, session.rxBytes)
+        assertEquals(80L, session.txBytes)
     }
 
     @Test

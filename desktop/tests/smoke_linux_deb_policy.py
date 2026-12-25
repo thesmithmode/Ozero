@@ -9,11 +9,13 @@ from pathlib import Path
 import pwd
 import runpy
 import select
+import shutil
 import socket
 import subprocess
 import sys
 import threading
 import time
+import zipfile
 from types import SimpleNamespace
 
 
@@ -25,15 +27,26 @@ DNS = "1.1.1.1"
 TUN = "ozero-sbox"
 EXPECTED = {"203.0.113.7": b"policy-ipv4", "2001:db8::7": b"policy-ipv6", "ozero.test": b"policy-domain"}
 GROUP_EXPECTED = {
+    "203.0.113.15": b"policy-process-name",
+    "2001:db8::15": b"policy-process-path",
     "203.0.113.7": b"policy-ipv4",
     "2001:db8::7": b"policy-ipv6",
     "allowed.ozero.test": b"policy-allowed",
+    "203.0.113.16": b"policy-process-name-retry",
+    "2001:db8::16": b"policy-process-path-retry",
     "203.0.113.8": b"policy-ipv4-retry",
     "2001:db8::8": b"policy-ipv6-retry",
     "overlap.ozero.test": b"policy-overlap",
 }
 DIRECT_DNS = "77.88.8.8"
 DIRECT_IP = "203.0.113.9"
+GF_DEST = "203.0.113.14"
+# Xray only permits plain VLESS on a private IP or domain. The peer is RFC1918 and isolated.
+GF_PEER = "10.253.164.2"
+GF_PORT = 1082
+GF_UUID = "b831381d-6324-4d53-ad4f-8cda48b30811"
+GF_MARKER = b"policy-gfvpn"
+XRAY_RESOURCE = "native/gfvpn/linux-x86_64/xray"
 POLICY_DOMAIN_IPS = {
     b"ozero.test": "203.0.113.10",
     b"allowed.ozero.test": "203.0.113.11",
@@ -42,6 +55,15 @@ POLICY_DOMAIN_IPS = {
 }
 POLICY_IP_DOMAINS = {address: name.decode("ascii") for name, address in POLICY_DOMAIN_IPS.items()}
 RUN = ("/usr/bin/python3", "-I", "-B")
+installed_coverage = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("installed_linux_coverage.py"))))
+
+
+def coverage_child_environment():
+    return installed_coverage.coverage_child_environment()
+
+
+def coverage_java_environment(user, scenario, base_options=""):
+    return installed_coverage.java_environment(user.pw_uid, scenario, base_options)
 
 
 def read_exact(stream, size):
@@ -186,9 +208,9 @@ def serve_marker(listener, client, remaining, ordered=False, lock=None, resolved
         return finished
 
 
-def peer(groups=False):
+def peer(groups=False, expected=None):
     require(os.geteuid() != 0, "The SOCKS peer must run as the unprivileged user")
-    remaining = (GROUP_EXPECTED if groups else EXPECTED).copy()
+    remaining = (expected if expected is not None else (GROUP_EXPECTED if groups else EXPECTED)).copy()
     with socket.socket() as listener:
         listener.bind((lab.ENDPOINT, 1081))
         listener.listen()
@@ -239,6 +261,99 @@ def peer(groups=False):
 
 def group_peer():
     peer(groups=True)
+
+
+def gf_primary_peer():
+    peer(expected={"203.0.113.7": b"policy-primary", GF_DEST: b"policy-primary-process"})
+
+
+def gf_marker_peer():
+    require(os.geteuid() != 0, "The gfVPN marker peer must be unprivileged")
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind((GF_DEST, 18080))
+        listener.listen()
+        listener.settimeout(120)
+        print("ready", flush=True)
+        mixed_count = 0
+        auto_probe = False
+        auto_data = False
+        while mixed_count < 2 or not (auto_probe and auto_data):
+            connection, source = listener.accept()
+            # A physical bypass from the client namespace is never accepted as proxy evidence.
+            require(source[0] in (GF_DEST, GF_PEER, lab.ENDPOINT, "127.0.0.1"), "gfVPN marker arrived from the client")
+            with connection, connection.makefile("rb") as stream:
+                connection.settimeout(8)
+                request = stream.readline(256)
+                for _ in range(32):
+                    if stream.readline(2048) == b"\r\n":
+                        break
+                else:
+                    raise RuntimeError("Malformed gfVPN marker headers")
+                if request in (b"HEAD /ozero-auto-probe HTTP/1.1\r\n", b"GET /ozero-auto-probe HTTP/1.1\r\n"):
+                    connection.sendall(b"HTTP/1.1 204 No Content\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+                    if not auto_probe:
+                        print("auto-probe", flush=True)
+                    auto_probe = True
+                    continue
+                if request == b"GET /ozero-auto-data HTTP/1.1\r\n":
+                    marker = b"policy-auto"
+                    auto_data = True
+                    print("auto-data", flush=True)
+                else:
+                    require(request == b"GET /ozero-vpn-smoke HTTP/1.1\r\n", "Missing gfVPN marker request")
+                    marker = GF_MARKER
+                    mixed_count += 1
+                    print("marker", flush=True)
+                connection.sendall(
+                    b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s"
+                    % (len(marker), marker)
+                )
+
+
+def start_gf_xray_peer(stack, namespace, user):
+    directory = LAB / "gfvpn"
+    directory.mkdir(mode=0o700)
+    binary = directory / "xray"
+    matching = []
+    for jar in Path("/opt/ozero/lib/app").glob("*.jar"):
+        with zipfile.ZipFile(jar) as archive:
+            if XRAY_RESOURCE in archive.namelist():
+                matching.append(jar)
+    require(len(matching) == 1, "Installed gfVPN Xray binary is missing or ambiguous")
+    with zipfile.ZipFile(matching[0]) as archive, archive.open(XRAY_RESOURCE) as source, binary.open("wb") as target:
+        shutil.copyfileobj(source, target)
+    binary.chmod(0o700)
+    config = directory / "peer.json"
+    config.write_text(json.dumps({
+        "log": {"loglevel": "none"},
+        "inbounds": [{"listen": GF_PEER, "port": GF_PORT, "protocol": "vless",
+                      "settings": {"clients": [{"id": GF_UUID}], "decryption": "none"}}],
+        "outbounds": [{"protocol": "freedom", "settings": {"finalRules": [
+            {"action": "allow", "network": "tcp", "ip": [GF_DEST + "/32"], "port": 18080},
+            {"action": "block"},
+        ]}}],
+    }), encoding="utf-8")
+    config.chmod(0o600)
+    for path in (directory, binary, config):
+        os.chown(path, user.pw_uid, user.pw_gid)
+    process = subprocess.Popen(
+        [*lab.netns(namespace), "/usr/sbin/runuser", "-u", user.pw_name, "--",
+         str(binary), "run", "-c", str(config)],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    stack.callback(lab.stop_process, process)
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        require(process.poll() is None, "The packaged gfVPN peer exited before readiness")
+        ready = subprocess.run(
+            [*lab.netns(namespace), *RUN, "-c",
+             f'import socket; socket.create_connection(("{GF_PEER}", {GF_PORT}), .5).close()'],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2,
+        )
+        if ready.returncode == 0:
+            return process
+        time.sleep(.1)
+    raise RuntimeError("The packaged gfVPN peer did not become ready")
 
 
 def direct_dns_answer(data):
@@ -329,7 +444,7 @@ def install_private_resolver():
 
 def start_service(stack, namespace, user, action, uid):
     prefix = [*lab.netns(namespace)]
-    if action in ("peer", "group_peer"):
+    if action in ("peer", "group_peer", "gf_primary_peer", "gf_marker_peer"):
         prefix += ["/usr/sbin/runuser", "-u", user, "--"]
     process = subprocess.Popen(
         [*prefix, *RUN, "-c", 'import runpy,sys; runpy.run_path(sys.argv[1])[sys.argv[2]](*map(int,sys.argv[3:]))',
@@ -343,11 +458,18 @@ def start_service(stack, namespace, user, action, uid):
     return process
 
 
-def verify_cleanup(client, calls, state, cycles=1):
+def verify_cleanup(client, calls, state, cycles=1, *, guarded=False):
     journal = lab.deb.read_dns_calls(calls)
-    expected = [["dns", TUN, DNS], ["domain", TUN, "~."], ["default-route", TUN, "yes"], ["revert", TUN]]
+    expected = [["dns", TUN, DNS], ["domain", TUN, "~."], ["default-route", TUN, "yes"]]
+    if guarded:
+        # Handoff reads the exact installed settings before removing its packet gate.
+        # Keep the entire ordered transaction, including readbacks, rather than
+        # suppressing resolver calls or admitting an additional mutation.
+        expected.extend([["dns", TUN], ["domain", TUN], ["default-route", TUN]])
+    expected.append(["revert", TUN])
     operations = [op for op in journal if len(op) >= 2 and op[1] == TUN]
-    require(operations == expected * cycles and not state.exists(), "Policy DNS settings were not installed and reverted")
+    require(operations == expected * cycles and not state.exists() and not state.with_suffix(".metadata").exists(),
+            "Policy DNS settings were not installed and reverted")
     lab.deb.assert_interface_absent(client, TUN)
     lab.deb.assert_network_state(client, clean=True)
     require(not list(lab.deb.STATE_DIRECTORY.glob("*.json")), "A helper lease survived policy disconnect")
@@ -368,37 +490,90 @@ def wait_ipv6_ready(client):
         time.sleep(0.1)
 
 
-def exercise(uid, launcher, groups=False):
+def isolated_native_workspace_environment(user, scenario="policy-ordinary"):
+    # The enclosing lab has a private /run mount and no external network. Do not remount host /tmp.
+    java_temp = LAB / "java-noexec"
+    cache_home = LAB / "native-cache"
+    java_temp.mkdir()
+    cache_home.mkdir(mode=0o700)
+    os.chown(cache_home, user.pw_uid, user.pw_gid)
+    lab.command("/usr/bin/mount", "-n", "-t", "tmpfs", "-o",
+                f"mode=0700,uid={user.pw_uid},gid={user.pw_gid},nosuid,nodev,noexec,size=512M",
+                "tmpfs", str(java_temp))
+    require(os.statvfs(java_temp).f_flag & os.ST_NOEXEC, "Java temporary mount is not noexec")
+    require(not os.statvfs(cache_home).f_flag & os.ST_NOEXEC, "Native cache mount is not executable")
+    test_binary = java_temp / "exec-refused"
+    shutil.copyfile("/bin/true", test_binary)
+    test_binary.chmod(0o755)
+    try:
+        subprocess.run([str(test_binary)], check=True)
+    except PermissionError:
+        pass
+    else:
+        raise RuntimeError("Temporary mount unexpectedly allowed a native executable")
+    finally:
+        test_binary.unlink()
+    print("OZERO_INSTALLED_JAVA_NOEXEC_CONFIRMED", flush=True)
+    return [*coverage_java_environment(user, scenario, "-Djava.io.tmpdir=" + str(java_temp)),
+            "XDG_CACHE_HOME=" + str(cache_home)]
+
+
+def verify_native_workspaces_retired():
+    runtime = LAB / "native-cache/ozero/runtime"
+    require(runtime.is_dir() and not list(runtime.iterdir()), "A native executable workspace survived cleanup")
+    print("OZERO_INSTALLED_NATIVE_NOEXEC_TRAFFIC_AND_CLEANUP_OK", flush=True)
+
+
+def exercise(uid, launcher, groups=False, gfvpn=False):
     user = pwd.getpwuid(uid)
     client, server = lab.create_pair()
     LAB.mkdir()
     namespace = lab.command(*lab.netns(client), "/usr/bin/readlink", "/proc/self/ns/net")
     (LAB / "client-netns").write_text(namespace)
+    scenario = "policy-groups" if groups else "policy-gfvpn" if gfvpn else "policy-ordinary"
+    runtime_environment = isolated_native_workspace_environment(user, scenario)
     calls, state = install_private_resolver()
     helper = SimpleNamespace(**runpy.run_path(lab.deb.HELPER))
     require(helper.warp_dns_backend() == "resolved", "Isolated resolver fixture is not active")
-    if groups:
+    if groups or gfvpn:
         configure_direct_peer(client, server)
+    if gfvpn:
+        lab.deb.run_ip(server, "address", "add", GF_DEST + "/32", "dev", "lab1")
+        lab.deb.run_ip(server, "address", "add", GF_PEER + "/32", "dev", "lab1")
     with ExitStack() as stack:
-        upstream = start_service(stack, server, user.pw_name, "group_peer" if groups else "peer", uid)
+        peer_action = "gf_primary_peer" if gfvpn else "group_peer" if groups else "peer"
+        upstream = start_service(stack, server, user.pw_name, peer_action, uid)
         direct_peer = start_service(stack, server, user.pw_name, "direct", uid) if groups else None
+        gf_marker = start_service(stack, server, user.pw_name, "gf_marker_peer", uid) if gfvpn else None
+        gf_xray = start_gf_xray_peer(stack, server, user) if gfvpn else None
         resolver = start_service(stack, client, user.pw_name, "stub", uid)
         wait_ipv6_ready(client)
         result = subprocess.run(
             [*lab.netns(client), "/usr/sbin/runuser", "-u", user.pw_name, "--", "/usr/bin/env",
-             "HOME=" + user.pw_dir, "OZERO_INSTALLED_POLICY_LAB=1",
-             "OZERO_INSTALLED_POLICY_GROUPS=" + ("1" if groups else "0"), "/usr/bin/xvfb-run", "-a",
-             launcher, "--linux-installed-vpn-smoke"],
+             "HOME=" + user.pw_dir, *runtime_environment, "OZERO_INSTALLED_POLICY_LAB=1",
+             "OZERO_INSTALLED_POLICY_GROUPS=" + ("1" if groups else "0"),
+             "OZERO_INSTALLED_POLICY_GFVPN_SECONDARY=" + ("1" if gfvpn else "0"),
+             "/usr/bin/xvfb-run", "-a", launcher, "--linux-installed-vpn-smoke"],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=280 if groups else 220,
         )
         print(result.stdout, flush=True)
         result.check_returncode()
         require("OZERO_INSTALLED_LINUX_POLICY_TUN_OK" in result.stdout.splitlines(), "Missing application marker")
         if groups:
-            require("OZERO_INSTALLED_LINUX_POLICY_GROUPS_OK" in result.stdout.splitlines(),
-                    "Missing policy group ordering marker")
+            for marker in ("OZERO_INSTALLED_LINUX_POLICY_GROUPS_OK",
+                           "OZERO_POLICY_PROCESS_NAME_PATH_BLOCK_OK", "OZERO_POLICY_PROCESS_NAME_PATH_AUTO_OK"):
+                require(marker in result.stdout.splitlines(), "Missing policy group/process marker: " + marker)
+        elif gfvpn:
+            for marker in ("OZERO_GFVPN_SECONDARY_TRAFFIC_OK", "OZERO_GFVPN_SECONDARY_CLEANUP_OK",
+                           "OZERO_SINGBOX_AUTOMATIC_EGRESS_OK", "OZERO_POLICY_PROCESS_ENGINE_PRECEDENCE_OK"):
+                require(marker in result.stdout.splitlines(), "Missing gfVPN policy marker: " + marker)
         else:
-            for marker in ("OZERO_POLICY_DNS_UDP_AND_SYSTEM_OK", "OZERO_POLICY_UPSTREAM_LOSS_CONFIRMED"):
+            for marker in (
+                "OZERO_INSTALLED_URNETWORK_TUN_FAILED_PREPARATION_CLEANUP_OK",
+                "OZERO_INSTALLED_URNETWORK_TUN_PREPARATION_RECONNECT_OK",
+                "OZERO_INSTALLED_JVM_GUARDED_POLICY_TRAFFIC_CLEANUP_OK",
+                "OZERO_POLICY_DNS_UDP_AND_SYSTEM_OK", "OZERO_POLICY_UPSTREAM_LOSS_CONFIRMED",
+            ):
                 require(marker in result.stdout.splitlines(), "Missing policy assertion marker: " + marker)
         require(upstream.wait(timeout=5) == 0, "The policy peer did not serve all markers")
         if groups:
@@ -406,14 +581,28 @@ def exercise(uid, launcher, groups=False):
             lab.stop_process(direct_peer)
             require(direct_peer.stdout.read().splitlines() == ["dns", "http"] * 2,
                     "Direct DNS and HTTP did not use the controlled peer exactly once per cycle")
+        elif gfvpn:
+            require(gf_marker.wait(timeout=5) == 0, "The controlled VLESS peer did not finish")
+            markers = gf_marker.stdout.read().splitlines()
+            require(markers[:2] == ["marker", "marker"] and markers.count("marker") == 2
+                    and "auto-probe" in markers and "auto-data" in markers,
+                    "The peer did not observe readiness, policy traffic, and native Auto probe and data")
+            require(gf_xray.poll() is None, "The isolated Xray peer exited unexpectedly")
         else:
             require(resolver.poll() is None and select.select([resolver.stdout], [], [], 5)[0]
                     and resolver.stdout.readline() == "forwarded\n", "System DNS did not use the test stub")
-        verify_cleanup(client, calls, state, cycles=2 if groups else 1)
+        verify_cleanup(client, calls, state, cycles=2 if groups else 1, guarded=not groups and not gfvpn)
+        if not groups and not gfvpn:
+            guard = subprocess.run([*lab.netns(client), "/usr/sbin/nft", "-j", "list", "table", "inet",
+                                    "ozero_startup_guard"], capture_output=True, text=True, timeout=10)
+            require(guard.returncode == 1 and not guard.stdout.strip() and "No such file or directory" in guard.stderr,
+                    "The JVM startup packet guard survived completed controller Stop")
+        if gfvpn:
+            verify_native_workspaces_retired()
     print("OZERO_INSTALLED_LINUX_POLICY_LAB_OK", flush=True)
 
 
-def isolated(uid, launcher, descriptors, groups=False):
+def isolated(uid, launcher, descriptors, groups=False, gfvpn=False, scenario=None):
     require(os.getpid() == 1 and len(descriptors) == len(lab.NS_TYPES), "Missing private PID namespace")
     for kind, fd in zip(lab.NS_TYPES, descriptors):
         require(os.fstat(fd).st_ino != os.stat("/proc/self/ns/" + kind).st_ino, "Missing private " + kind)
@@ -425,7 +614,11 @@ def isolated(uid, launcher, descriptors, groups=False):
         require(not any(tag.startswith("shared:") for tag in tags), "Mount propagation is not private")
     # Keep namespace handles, helper state and resolver fixtures off the host.
     lab.command("/usr/bin/mount", "-n", "-t", "tmpfs", "-o", "mode=0755,nosuid,nodev", "tmpfs", "/run")
-    exercise(uid, launcher, groups)
+    installed_coverage.mount_offline_instrumentation(uid)
+    if scenario is None:
+        exercise(uid, launcher, groups, gfvpn)
+    else:
+        scenario(uid, launcher)
 
 
 def main():
@@ -441,15 +634,16 @@ def main():
             fd = os.open("/proc/self/ns/" + kind, os.O_RDONLY)
             stack.callback(os.close, fd)
             descriptors.append(fd)
-        for groups in (False, True):
+        for mode in (0, 1, 2):
             subprocess.run(
                 ["/usr/bin/unshare", "--mount", "--net", "--pid", "--fork", "--kill-child", "--mount-proc",
                  "--propagation", "private", "--", *RUN, "-c",
                  'import runpy,sys; runpy.run_path(sys.argv[1])["isolated"]('
-                 'int(sys.argv[2]),sys.argv[3],list(map(int,sys.argv[5:])),sys.argv[4]=="1")',
-                 str(Path(__file__).resolve()), str(args.owner_uid), args.launcher, str(int(groups)), *map(str, descriptors)],
+                 'int(sys.argv[2]),sys.argv[3],list(map(int,sys.argv[5:])),sys.argv[4]=="1",sys.argv[4]=="2")',
+                 str(Path(__file__).resolve()), str(args.owner_uid), args.launcher, str(mode), *map(str, descriptors)],
                 check=True, pass_fds=descriptors, timeout=350,
-                env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8", "HOME": "/"},
+                env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8", "HOME": "/",
+                     **coverage_child_environment()},
             )
 
 

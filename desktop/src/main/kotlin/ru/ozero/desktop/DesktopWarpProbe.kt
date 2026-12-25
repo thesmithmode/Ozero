@@ -6,6 +6,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.remember
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
@@ -16,11 +17,12 @@ import ru.ozero.desktop.settings.DesktopUserPreferences
 
 internal data class DesktopWarpProbe(
     val platform: DesktopWarpPlatform,
+    val isSystemProbe: Boolean = false,
     val inspect: () -> DesktopWarpRuntimeSupport,
 )
 
 internal val LocalDesktopWarpProbe = staticCompositionLocalOf {
-    DesktopWarpProbe(DesktopWarpSupport.currentPlatform(), DesktopWarpSupport::current)
+    DesktopWarpProbe(DesktopWarpSupport.currentPlatform(), isSystemProbe = true, inspect = DesktopWarpSupport::current)
 }
 
 @Composable
@@ -33,6 +35,7 @@ internal fun rememberDesktopWarpRuntimeSupport(
         return remember(platform) { probe() }
     }
 
+    val isSystemProbe = LocalDesktopWarpProbe.current.isSystemProbe
     // The Windows broker can spend several seconds waiting for the named pipe.
     // Keep the result at the app root so switching screens never repeats the wait.
     val pending = remember(platform) {
@@ -45,7 +48,11 @@ internal fun rememberDesktopWarpRuntimeSupport(
     }
     return key(platform, retryGeneration) {
         produceState(pending) {
-            value = withContext(Dispatchers.IO) { probe() }
+            value = if (platform == DesktopWarpPlatform.WINDOWS_X64 && isSystemProbe) {
+                runInterruptible(Dispatchers.IO) { windowsWarpProbeWorker.inspect(probe) }
+            } else {
+                withContext(Dispatchers.IO) { probe() }
+            }
         }.value
     }
 }

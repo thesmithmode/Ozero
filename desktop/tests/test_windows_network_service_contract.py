@@ -19,6 +19,75 @@ PACKAGE_STAGER = ROOT / "desktop/windows/Stage-ServicePackage.ps1"
 
 
 class WindowsNetworkServiceContractTest(unittest.TestCase):
+    def test_bootstrapper_registry_and_owned_cleanup_policy(self):
+        powershell = shutil.which("pwsh")
+        if powershell is None:
+            self.skipTest("PowerShell is unavailable")
+        script = ROOT / "desktop/tests/powershell-coverage/bootstrap-cases.ps1"
+        result = subprocess.run(
+            [powershell, "-NoProfile", "-File", str(script)],
+            cwd=ROOT, capture_output=True, text=True, timeout=90,
+        )
+        self.assertEqual(0, result.returncode, result.stderr or result.stdout)
+        self.assertIn("Bootstrapper policy tests passed", result.stdout)
+
+    def test_native_bootstrapper_pins_release_and_checks_real_service_in_smoke(self):
+        native = (ROOT / "desktop/windows/OzeroBootstrapper.cpp").read_text(encoding="utf-8")
+        builder = (ROOT / "desktop/windows/Build-ServiceBootstrapper.ps1").read_text(encoding="utf-8")
+        runner = (ROOT / "desktop/windows/Invoke-ServiceBootstrap.ps1").read_text(encoding="utf-8")
+        smoke = (ROOT / "desktop/windows/Test-ServiceBootstrapper.ps1").read_text(encoding="utf-8")
+        workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
+        self.assertIn("SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)", native)
+        self.assertIn("WinVerifyTrust", native)
+        self.assertIn("CERT_SHA1_HASH_PROP_ID", native)
+        self.assertIn("OZERO_SCRIPT_HASH", native)
+        self.assertIn("CREATE_UNICODE_ENVIRONMENT", native)
+        self.assertIn("OZERO_MANIFEST_HASH", native)
+        self.assertIn("MOVEFILE_DELAY_UNTIL_REBOOT", native)
+        self.assertIn("ERROR_SUCCESS_REBOOT_REQUIRED", native)
+        self.assertIn("OzeroPendingRemoval", runner)
+        self.assertIn("Directory]::Move($setupRoot, $backupRoot)", runner)
+        self.assertIn("-KeepBackup", runner)
+        self.assertIn("OzeroServiceApp", runner)
+        self.assertIn("OZERO_UNINSTALL_HASH", native)
+        self.assertIn("OZERO_MODULE_HASH", native)
+        self.assertIn("Global\\\\OzeroServiceSetup-operation-v1", native)
+        self.assertIn("/DEPENDENTLOADFLAG:0x800", builder)
+        self.assertIn("Set-AuthenticodeSignature", builder)
+        self.assertIn("Test-OzeroPackage", runner)
+        self.assertIn("Assert-Publisher $To", runner)
+        self.assertLess(runner.index("Installer component does not match the signed release"), runner.index("Import-Module"))
+        self.assertIn("Modified bootstrap script was not rejected", smoke)
+        self.assertIn("Modified package manifest was not rejected", smoke)
+        self.assertIn("A different validly signed sidecar was not rejected", smoke)
+        self.assertIn("A later MSI installation changed or collided", smoke)
+        self.assertIn("Remove-Item -LiteralPath $root, $updateRoot, $failureRoot", smoke)
+        self.assertIn("$remove.ExitCode -ne 3010", smoke)
+        self.assertIn("Start-Process -FilePath $bootstrapper -ArgumentList '--install'", smoke)
+        self.assertIn("Start-Process -FilePath $installedExe -ArgumentList '--uninstall'", smoke)
+        self.assertIn("Bootstrapper did not start the network service", smoke)
+        self.assertIn("desktop/windows/Test-ServiceBootstrapper.ps1", workflow)
+        self.assertIn("Exercise installed Windows network service lifecycle after EXE", workflow)
+
+    def test_installer_rejects_untrusted_runtime_and_journal_tree_acls(self):
+        module = PACKAGE_MODULE.read_text(encoding="utf-8")
+        installer = INSTALLER.read_text(encoding="utf-8")
+        updater = UPDATER.read_text(encoding="utf-8")
+        uninstaller = UNINSTALLER.read_text(encoding="utf-8")
+        safe_item = module[module.index("function Assert-OzeroSafeItem"):module.index("function Assert-OzeroSafeTree")]
+        safe_tree = module[module.index("function Assert-OzeroSafeTree"):module.index("function Set-OzeroInstallAcl")]
+        self.assertIn("ReparsePoint", safe_item)
+        self.assertIn("GetOwner([Security.Principal.SecurityIdentifier])", safe_item)
+        self.assertIn("Untrusted write access", safe_item)
+        self.assertIn("0x500D0156", safe_item)
+        self.assertLess(safe_tree.index("Assert-OzeroSafeItem"), safe_tree.index("Get-ChildItem"))
+        self.assertLess(installer.index("Assert-OzeroSafeTree -Root $dataRoot"), installer.index("$runtimeMarker ="))
+        self.assertLess(installer.index("Assert-OzeroSafeTree -Root $installDir"), installer.index("Test-OzeroPackage `"))
+        self.assertLess(updater.index("Assert-OzeroSafeTree -Root $dataRoot"), updater.index("$msiMarker ="))
+        self.assertLess(uninstaller.index("Assert-OzeroSafeTree -Root $dataRoot"), uninstaller.index("Get-Content"))
+        workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
+        self.assertIn("desktop/windows/Test-ServiceAclSafety.ps1", workflow)
+
     def test_windows_route_lookup_has_its_own_bounded_timeout(self):
         source = (SERVICE_SOURCE.parents[1] / "routing/WindowsRouteConfigurator.kt").read_text(encoding="utf-8")
         self.assertIn("COMMAND_TIMEOUT = Duration.ofSeconds(12)", source)
@@ -283,6 +352,9 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("-TimeoutSeconds 60", installer)
         self.assertIn("Stop-OzeroService -Name 'OzeroNetworkBroker'", installer)
         self.assertIn("Wait-OzeroServiceTransition", updater)
+        self.assertIn("Get-OzeroMsiProductCode", updater)
+        self.assertLess(updater.index("MSI registration exists"), updater.index("Move-Item -LiteralPath $target"))
+        self.assertIn("installed-msi-owner.txt", installer)
         self.assertIn("-ExpectedImagePath (Join-Path $target 'Ozero.exe')", updater)
         self.assertIn("Stop-OzeroService -Name 'OzeroNetworkBroker'", uninstaller)
         self.assertIn("Stop-OzeroService -Name 'OzeroNetworkBroker'", installer)
@@ -304,7 +376,14 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         existing_service_check = installer.index("$existing = Get-Service -Name 'OzeroNetworkBroker'")
         package_creation = installer.index("New-Item -ItemType Directory -Path $installDir")
         self.assertLess(existing_service_check, package_creation)
-        self.assertIn("if ($existing) { throw 'The Ozero network service already exists without its installation directory.", installer)
+        self.assertIn("The Ozero network service already exists. Preserve it and use the signed updater.", installer)
+        self.assertIn("-ManifestPath (Join-Path $packageRoot 'package.sha256')", installer)
+        self.assertIn("installed-runtime-owner.txt", installer)
+        self.assertIn("$installDirectoryCreated = $true", installer)
+        self.assertLess(installer.index("Installation root cannot be a reparse point."), installer.index("Copy-Item -Destination $installDir"))
+        self.assertIn("A service-owned runtime marker already exists.", installer)
+        self.assertIn("Remove-Item -LiteralPath $runtimeMarker -Force", installer)
+        self.assertGreater(installer.rindex("Test-OzeroPackage"), installer.index("Set-OzeroInstallAcl"))
         self.assertIn("$serviceCreated = $false", installer)
         self.assertLess(installer.index("$serviceCreated = $true"), installer.index("sc.exe sdset OzeroNetworkBroker"))
         rollback = installer[installer.index("} catch {"):]
@@ -472,7 +551,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertLess(reset_call, inheritance_call)
 
     def test_installed_warp_smoke_requires_unelevated_ui_and_starts_via_broker(self):
-        smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(encoding="utf-8")
+        smoke = (ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(encoding="utf-8")
         connection = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/engines/warp/DesktopWarpConnection.kt").read_text(encoding="utf-8")
         self.assertIn("WindowsElevationStatus.UNELEVATED", smoke)
         self.assertIn("WindowsNetworkBrokerClient.shared.startWarpSession", connection)
@@ -484,7 +563,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn('"package:health-check-started"', smoke)
         self.assertIn('"package:warp-rollback-started"', smoke)
         self.assertIn('"package:hev-started"', smoke)
-        warp_smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWarpPackageSmoke.kt").read_text(encoding="utf-8")
+        warp_smoke = (ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/DesktopWarpPackageSmoke.kt").read_text(encoding="utf-8")
         self.assertIn('"package:generated-warp-runtime-started"', warp_smoke)
         self.assertIn('"package:generated-warp-runtime-active"', warp_smoke)
         self.assertIn('"package:generated-warp-runtime-stop-started"', warp_smoke)
@@ -675,7 +754,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertNotIn("https://", summary)
 
     def test_installed_windows_hev_smoke_proves_http_dns_reconnect_and_route_restore(self):
-        smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
+        smoke = (ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
             encoding="utf-8",
         )
         self.assertIn("verifyInstalledHevTraffic(reportStage)", smoke)
@@ -696,9 +775,8 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
     def test_windows_installed_smoke_launches_with_verified_same_user_limited_token(self):
         workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
         smoke_helper = (ROOT / "desktop/tests/Invoke-LimitedTokenProcess.ps1").read_text(encoding="utf-8")
-        signing_setup = workflow[
-            workflow.index("$signedFiles = @("):workflow.index("New-PackageManifest.ps1")
-        ]
+        signing_start = workflow.index("$signedFiles = @(")
+        signing_setup = workflow[signing_start:workflow.index("New-PackageManifest.ps1", signing_start)]
         installed_smoke = workflow[
             workflow.index("function Invoke-InstalledOzeroCommand"):workflow.index("try {", workflow.index("function Invoke-InstalledOzeroCommand"))
         ]
@@ -748,7 +826,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertEqual(smoke_helper.count("Add-Type -TypeDefinition $source -Language CSharp"), 1)
 
     def test_installed_warp_smoke_injects_post_lease_failure_and_proves_exact_route_restore(self):
-        smoke_path = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt"
+        smoke_path = ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt"
         smoke = smoke_path.read_text(encoding="utf-8")
         self.assertIn("verifyInstalledWarpFailureRollback(reportStage)", smoke)
         self.assertIn("internal fun verifyInstalledWarpFailureRollback(", smoke)
@@ -785,7 +863,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertNotIn("https://", smoke[smoke.index("private val ROLLBACK_PROFILE"):])
 
     def test_installed_warp_rollback_reports_only_fixed_phases(self):
-        smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
+        smoke = (ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
             encoding="utf-8",
         )
         sanitizer = (ROOT / "desktop/tests/Get-SafeSmokeStages.ps1").read_text(encoding="utf-8")
@@ -813,7 +891,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
             self.assertIn(f"'warp-rollback-{stage}'", sanitizer)
 
     def test_installed_warp_smoke_uses_distinct_typed_route_and_service_observer_operations(self):
-        smoke_path = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt"
+        smoke_path = ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt"
         smoke = smoke_path.read_text(encoding="utf-8")
         route_query = smoke[
             smoke.index("internal fun routeSnapshot"):smoke.index("internal fun warpTunnelServiceExists")
@@ -835,7 +913,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn('fields[0] in values', smoke)
 
     def test_installed_warp_smoke_uses_bounded_validated_elevated_observer(self):
-        smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
+        smoke = (ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
             encoding="utf-8",
         )
         workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
@@ -870,7 +948,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
     def test_installed_service_observer_accepts_runtime_service_names_only(self):
         windows_source = SERVICE_SOURCE.parent
         provider = (windows_source / "WindowsAmneziaWarpSessionProvider.kt").read_text(encoding="utf-8")
-        smoke = (windows_source.parents[1] / "DesktopWindowsPackageSmoke.kt").read_text(encoding="utf-8")
+        smoke = (ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(encoding="utf-8")
         observer = (ROOT / "desktop/tests/Invoke-WindowsRouteObserver.ps1").read_text(encoding="utf-8")
         alias = "ozero0123abcde"
         prefixes = re.findall(r'"([A-Za-z]+)\\\$\$tunnelName"', provider)
@@ -892,7 +970,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
                 self.assertIsNone(pattern.fullmatch(name))
 
     def test_installed_route_observer_scopes_and_validates_route_rows(self):
-        smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
+        smoke = (ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
             encoding="utf-8",
         )
         route_snapshot = smoke[smoke.index("internal fun routeSnapshot"):smoke.index("internal fun warpTunnelServiceExists")]
@@ -913,8 +991,8 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("route-query-result-validated", smoke)
 
     def test_installed_route_observer_processes_mocked_routes_as_six_field_rows(self):
-        powershell = shutil.which("pwsh") or "/workspace/ozero-review-tools/pwsh/pwsh"
-        if not pathlib.Path(powershell).is_file():
+        powershell = shutil.which("pwsh")
+        if powershell is None:
             self.skipTest("PowerShell is unavailable")
         observer = ROOT / "desktop/tests/Invoke-WindowsRouteObserver.ps1"
         with tempfile.TemporaryDirectory() as temp_directory:
@@ -996,6 +1074,12 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertEqual(workflow.count("desktop/build/compose/binaries/main/app/Ozero/THIRD-PARTY-SOURCE.txt"), 2)
         self.assertIn("-DistributionRoot 'desktop/build/compose/binaries/main/app/Ozero'", workflow)
         self.assertNotIn("-DistributionRoot 'desktop/build/compose/binaries/main/exe'", workflow)
+        self.assertIn("Start-Process -FilePath $installerCopy", workflow)
+        self.assertIn("@('/quiet', '/norestart')", workflow)
+        self.assertIn("Get-OzeroMsiProducts", workflow)
+        self.assertIn("$_.DisplayName -eq 'Ozero'", workflow)
+        self.assertIn("@('/x', $productCode, '/qn', '/norestart')", workflow)
+        self.assertNotIn("@('/uninstall')", workflow)
 
     def test_admin_scripts_pin_signed_binary_and_block_uninstall_with_recovery_state(self):
         for path in (INSTALLER, UPDATER):
@@ -1018,6 +1102,8 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         uninstall = UNINSTALLER.read_text(encoding="utf-8")
         self.assertIn("Get-AuthenticodeSignature", uninstall)
         self.assertIn("network-lease.bin", uninstall)
+        self.assertIn("installed-runtime-owner.txt", uninstall)
+        self.assertIn("if ($serviceOwnsRuntime -and (Test-Path -LiteralPath $installDir))", uninstall)
         self.assertIn("dns-recovery.bin", uninstall)
         self.assertIn("warp-lease.bin", uninstall)
         self.assertIn("HevRuntime", uninstall)
@@ -1090,7 +1176,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertNotIn("requestBytes", trace_writer)
         trace = workflow[
             workflow.index("if ($healthcheckStagePath -and (Test-Path"):
-            workflow.index("if ($thumbprint -and (Get-Service")
+            workflow.index("if ($serviceInstallAttempted -and $thumbprint -and (Get-Service")
         ]
         self.assertIn("Copy-Item", trace)
         self.assertIn("health-rpc.trace", trace)

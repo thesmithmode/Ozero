@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -81,7 +82,7 @@ internal abstract class OzeroDesktopAppNavigationTestFixture {
     protected fun withApp(
         splitTunnelScrollState: ScrollState? = null,
         homeScrollState: ScrollState? = null,
-        singboxSettingsScrollState: ScrollState? = null,
+        singboxSettingsScrollState: LazyListState? = null,
         warpRuntimeSupport: DesktopWarpRuntimeSupport = windowsWarpSupport(serviceAvailable = false),
         content: ComposeUiTest.() -> Unit,
     ) {
@@ -90,7 +91,7 @@ internal abstract class OzeroDesktopAppNavigationTestFixture {
                 mainClock.autoAdvance = false
                 val splitTunnelScroll = splitTunnelScrollState ?: ScrollState(0)
                 fixture.homeScrollState = homeScrollState
-                val singboxScroll = singboxSettingsScrollState ?: ScrollState(0)
+                val singboxScroll = singboxSettingsScrollState ?: LazyListState()
                 setContent {
                     fixture.Content(
                         singboxSettingsScrollState = singboxScroll,
@@ -125,6 +126,23 @@ internal abstract class OzeroDesktopAppNavigationTestFixture {
 
     protected fun ComposeUiTest.scrollToStart(scrollState: ScrollState) {
         runOnIdle { scrollState.dispatchRawDelta(-scrollState.value.toFloat()) }
+        mainClock.advanceTimeBy(100)
+    }
+
+    protected fun ComposeUiTest.scrollTo(scrollState: LazyListState, node: SemanticsNodeInteraction) {
+        if (runCatching { node.assertIsDisplayed() }.isSuccess) return
+        scrollToStart(scrollState)
+        repeat(50) {
+            if (runCatching { node.assertIsDisplayed() }.isSuccess) return
+            if (!scrollState.canScrollForward) return@repeat
+            runOnIdle { scrollState.dispatchRawDelta(240f) }
+            mainClock.advanceTimeBy(16)
+        }
+        node.assertIsDisplayed()
+    }
+
+    protected fun ComposeUiTest.scrollToStart(scrollState: LazyListState) {
+        runOnIdle { scrollState.requestScrollToItem(0) }
         mainClock.advanceTimeBy(100)
     }
 

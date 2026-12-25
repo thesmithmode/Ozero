@@ -22,7 +22,14 @@ class LinuxBridgeRouteTablePlanTest {
     @Test
     fun `bridge route table plan only accepts its reserved singbox lease`() {
         plan()
+        plan(bridgeRouteTables = listOf(20300, 20301, 20302))
 
+        assertThrows(IllegalArgumentException::class.java) {
+            plan(bridgeRouteTables = listOf(20300, 20302))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            plan(bridgeRouteTables = listOf(20300, 20301, 20302, 20303))
+        }
         assertThrows(IllegalArgumentException::class.java) {
             plan(bridgeRouteTables = listOf(RoutePlan.SINGBOX_BRIDGE_TABLE_INDEX_BASE + 1))
         }

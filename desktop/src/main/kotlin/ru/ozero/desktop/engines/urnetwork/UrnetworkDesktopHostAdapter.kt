@@ -37,9 +37,13 @@ internal class UrnetworkDesktopHostAdapter(
     private val tunnelFactory: UrnetworkTunnelFactory = UrnetworkTunnelFactory(::openPlatformTunnel),
     private val routePlanFactory: (String, Boolean) -> RoutePlan = ::createRoutePlan,
     private val endpointResolver: ((String) -> List<String>)? = null,
+    private val performanceSettings: () -> UrnetworkDesktopPerformanceSettings? = { null },
+    private val selectedLocation: () -> UrnetworkDesktopLocationChoice? = { null },
 ) {
     fun start(termsAccepted: Boolean): UrnetworkDesktopSdkSession {
         require(termsAccepted) { "URnetwork terms must be accepted before connecting" }
+        val performance = performanceSettings()
+        val location = selectedLocation()
         val linux = isLinux()
         var tunLease: AutoCloseable? = null
         var tunnel: ManagedUrnetworkTunnel? = null
@@ -59,6 +63,8 @@ internal class UrnetworkDesktopHostAdapter(
                 appVersion = appVersion,
                 termsAccepted = termsAccepted,
                 callerOwnsStartupResources = true,
+                performanceSettings = performance,
+                selectedLocation = location,
             )
         } catch (failure: Throwable) {
             val pendingRoutes = routeLease ?: (failure as? RouteConfigurationException)?.pendingCleanup
@@ -82,8 +88,14 @@ internal class UrnetworkDesktopHostAdapter(
         }
     }
 
-    fun prepareEgressTarget(termsAccepted: Boolean, ipv6Enabled: Boolean = true): UrnetworkDesktopEgressTarget {
+    fun prepareEgressTarget(
+        termsAccepted: Boolean,
+        ipv6Enabled: Boolean = true,
+        policyGroupId: String? = null,
+    ): UrnetworkDesktopEgressTarget {
         require(termsAccepted) { "URnetwork terms must be accepted before connecting" }
+        val performance = performanceSettings()
+        val location = selectedLocation()
         val linux = isLinux()
         var tunLease: AutoCloseable? = null
         var tunnel: ManagedUrnetworkTunnel? = null
@@ -91,7 +103,7 @@ internal class UrnetworkDesktopHostAdapter(
             if (linux) {
                 val linuxRoutes = routeConfigurator as? LinuxRouteConfigurator
                     ?: throw RouteConfigurationException("Linux URnetwork requires the privileged TUN lease helper")
-                tunLease = linuxRoutes.createUrnetworkTunLease(URNETWORK_TUN_ADDRESSES, URNETWORK_MTU)
+                tunLease = linuxRoutes.createUrnetworkTunLease(URNETWORK_TUN_ADDRESSES, URNETWORK_MTU, policyGroupId)
             }
             val activeTunnel = tunnelFactory.open()
             tunnel = activeTunnel
@@ -113,11 +125,16 @@ internal class UrnetworkDesktopHostAdapter(
                     appVersion = appVersion,
                     termsAccepted = termsAccepted,
                     callerOwnsStartupResources = true,
+                    performanceSettings = performance,
+                    selectedLocation = location,
                 )
             }
         } catch (failure: Throwable) {
             val priorCleanup = (failure as? UrnetworkStartupCleanupException)?.pendingCleanup
-            val cleanup = RetryableUrnetworkStartupCleanup(listOfNotNull(tunnel, priorCleanup, tunLease))
+            // The helper may allocate its exact TUN lease before rejecting READY.
+            // Assignment to tunLease has not happened if createUrnetworkTunLease throws.
+            val retainedTunLease = tunLease ?: (failure as? RouteConfigurationException)?.pendingCleanup
+            val cleanup = RetryableUrnetworkStartupCleanup(listOfNotNull(tunnel, priorCleanup, retainedTunLease))
             try {
                 cleanup.close()
             } catch (cleanupFailure: Throwable) {

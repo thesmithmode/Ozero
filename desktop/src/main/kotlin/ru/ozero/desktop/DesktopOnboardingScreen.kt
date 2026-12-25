@@ -59,14 +59,6 @@ internal fun shouldShowDesktopOnboarding(
 
 private enum class SetupPage { Language, Intro, Backup, Permissions }
 
-/**
- * Android onboarding_body_3 lists Android-only permissions (notifications, VpnService, battery);
- * on a PC the system network service or helper is what needs rights, so only this text differs.
- */
-internal const val DESKTOP_ONBOARDING_PERMISSIONS_BODY =
-    "Для настройки VPN нужны системные права. Ozero использует установленную сетевую службу " +
-        "или системный помощник. Запускайте приложение от обычного пользователя."
-
 @Composable
 internal fun DesktopOnboardingScreen(
     importBusy: Boolean,
@@ -97,13 +89,13 @@ internal fun DesktopOnboardingScreen(
                 SetupPage.Backup -> SetupBackup(importBusy, importMessage, onImport)
                 SetupPage.Permissions -> SetupExplanation(
                     desktopString("onboarding_title_3"),
-                    DESKTOP_ONBOARDING_PERMISSIONS_BODY,
+                    desktopString("desktop_onboarding_permissions"),
                 )
             }
         }
         if (saveFailed) {
             Text(
-                "Не удалось сохранить настройки. Проверьте доступ к настройкам и повторите попытку.",
+                desktopString("desktop_onboarding_save_failed"),
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall,
             )

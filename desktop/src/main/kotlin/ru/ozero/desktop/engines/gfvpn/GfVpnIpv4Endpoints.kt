@@ -82,8 +82,9 @@ internal fun GfVpnNode.withIpv4Address(address: String): GfVpnNode = copy(
 internal fun ipv4Probe(
     addresses: Map<String, List<String>>,
     probe: GfVpnLatencyProbe,
+    onReachableAddress: (GfVpnNode, String) -> Unit = { _, _ -> },
 ): GfVpnLatencyProbe = GfVpnLatencyProbe { node ->
     addresses[node.host].orEmpty().firstNotNullOfOrNull { address ->
-        probe.latencyMs(node.withIpv4Address(address))
+        probe.latencyMs(node.withIpv4Address(address))?.also { onReachableAddress(node, address) }
     }
 }

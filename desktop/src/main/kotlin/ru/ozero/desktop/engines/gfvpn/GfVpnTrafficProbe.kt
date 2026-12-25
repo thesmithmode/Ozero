@@ -21,13 +21,15 @@ import ru.ozero.desktop.vpn.core.SocksCredentials
 internal object GfVpnTrafficProbe {
     internal enum class Format { TRACE, DNS }
 
-    internal data class Endpoint(val url: String, val format: Format)
+    internal data class Endpoint(val url: String, val format: Format, val remoteDns: Boolean = false)
 
     internal data class TestTrust(val factory: SSLSocketFactory, val manager: X509TrustManager)
 
     private val endpoints = listOf(
         Endpoint("https://1.1.1.1/cdn-cgi/trace", Format.TRACE),
         Endpoint("https://8.8.8.8/resolve?name=example.com&type=A", Format.DNS),
+        Endpoint("https://www.cloudflare.com/cdn-cgi/trace", Format.TRACE, remoteDns = true),
+        Endpoint("https://dns.google/resolve?name=example.com&type=A", Format.DNS, remoteDns = true),
     )
 
     fun verify(port: Int, credentials: SocksCredentials): Boolean = verify(port, credentials, endpoints)
@@ -38,38 +40,53 @@ internal object GfVpnTrafficProbe {
         targets: List<Endpoint>,
         trust: TestTrust? = null,
     ): Boolean {
-        val sockets = try {
-            WarpSocksSocketFactory(port, credentials.username, credentials.password)
-        } catch (_: IllegalArgumentException) {
-            return false
-        }
-        val builder = OkHttpClient.Builder()
-            .socketFactory(sockets)
-            .proxy(Proxy.NO_PROXY)
-            .dns(
-                object : Dns {
-                    override fun lookup(hostname: String): List<InetAddress> =
-                        listOf(numericAddress(hostname) ?: throw UnknownHostException("Numeric address required"))
-                },
-            )
-            .connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .callTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .retryOnConnectionFailure(false)
-        if (trust != null) builder.sslSocketFactory(trust.factory, trust.manager)
-        val client = builder.build()
-        return try {
-            targets.any { target -> fetch(client, target) }
-        } finally {
-            client.connectionPool.evictAll()
+        return targets.any { target ->
+            val url = target.url.toHttpUrlOrNull() ?: return@any false
+            val numericHost = numericAddress(url.host) != null
+            if (!url.isHttps || target.remoteDns == numericHost) return@any false
+            val sockets = try {
+                WarpSocksSocketFactory(
+                    port, credentials.username, credentials.password,
+                    remoteDestinationDomain = url.host.takeIf { target.remoteDns },
+                )
+            } catch (_: IllegalArgumentException) {
+                return@any false
+            }
+            val builder = OkHttpClient.Builder()
+                .socketFactory(sockets)
+                .proxy(Proxy.NO_PROXY)
+                .dns(object : Dns {
+                    override fun lookup(hostname: String): List<InetAddress> {
+                        if (hostname != url.host) throw UnknownHostException("Unexpected probe host")
+                        // OkHttp requires an address, but the SOCKS factory sends the original
+                        // domain as ATYP 3; this placeholder is never contacted or resolved.
+                        val address = if (target.remoteDns) {
+                            InetAddress.getByAddress(hostname, byteArrayOf(0, 0, 0, 0))
+                        } else {
+                            numericAddress(hostname) ?: throw UnknownHostException("Numeric address required")
+                        }
+                        return listOf(address)
+                    }
+                })
+                .connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .callTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .retryOnConnectionFailure(false)
+            if (trust != null) builder.sslSocketFactory(trust.factory, trust.manager)
+            val client = builder.build()
+            try {
+                fetch(client, target)
+            } finally {
+                client.connectionPool.evictAll()
+            }
         }
     }
 
     private fun fetch(client: OkHttpClient, target: Endpoint): Boolean {
         val url = target.url.toHttpUrlOrNull() ?: return false
-        if (!url.isHttps || numericAddress(url.host) == null) return false
+        if (!url.isHttps) return false
         return try {
             client.newCall(Request.Builder().url(url).get().build()).execute().use { response ->
                 if (response.code != 200) return false

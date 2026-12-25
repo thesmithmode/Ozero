@@ -24,8 +24,9 @@ import ru.ozero.app.ui.settings.SwitchRow
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.settings.desktopCanSelectEngine
-import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
-import ru.ozero.desktop.settings.DesktopEngineOption
+import ru.ozero.desktop.settings.desktopEngineForSelection
+import ru.ozero.desktop.settings.desktopVisibleEngineId
+import ru.ozero.desktop.settings.desktopVisibleEngines
 import ru.ozero.desktop.settings.DesktopKillSwitchRow
 import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.LocalDesktopLanguageTag
@@ -46,7 +47,6 @@ internal fun SettingsPage(
     onAutoStartToggle: (Boolean) -> Unit,
     networkSettings: DesktopNetworkSettings,
     preferencesError: String?,
-    onOpenServers: () -> Unit,
     onOpenSplitTunnel: () -> Unit,
     onNavigate: (SettingsDestination) -> Unit,
 ) {
@@ -63,7 +63,6 @@ internal fun SettingsPage(
             gfVpnSupported = networkSettings.gfVpnSupported,
             onManualEngineSelect = onManualEngineSelect,
             preferencesError = preferencesError,
-            onOpenServers = onOpenServers,
             onNavigate = onNavigate,
         )
         SettingsEngineDestinationsSection(networkSettings.gfVpnSupported, onNavigate)
@@ -94,7 +93,6 @@ private fun SettingsConnectionSection(
     gfVpnSupported: Boolean,
     onManualEngineSelect: (String?) -> Unit,
     preferencesError: String?,
-    onOpenServers: () -> Unit,
     onNavigate: (SettingsDestination) -> Unit,
 ) {
     SectionHeader(desktopString("settings_section_connection"))
@@ -136,19 +134,19 @@ private fun SettingsConnectionSection(
         onClick = { onManualEngineSelect(null) },
         tag = "desktop-settings-engine-auto",
     )
-    DesktopEngineOption.entries.forEach { engine ->
+    desktopVisibleEngines.forEach { engine ->
         RadioRow(
-            selected = manualEngineId == engine.name,
+            selected = desktopVisibleEngineId(manualEngineId) == engine.name,
             label = engine.displayName,
             enabled = desktopCanSelectEngine(engine.name, gfVpnSupported),
-            onClick = { onManualEngineSelect(engine.name) },
+            onClick = { onManualEngineSelect(desktopEngineForSelection(engine.name, manualEngineId)) },
             tag = "desktop-settings-engine-${engine.name.lowercase()}",
         )
     }
     NavRow(
-        desktopString("settings_servers_title"),
-        desktopString("settings_servers_summary"),
-        onClick = onOpenServers,
+        desktopString("singbox_chain_title"),
+        desktopString("singbox_chain_summary"),
+        onClick = { onNavigate(SettingsDestination.Singbox) },
     )
     NavRow(
         desktopString("settings_auto_mode_open_title"),
@@ -182,12 +180,9 @@ private fun SettingsEngineDestinationsSection(gfVpnSupported: Boolean, onNavigat
         ) { onNavigate(SettingsDestination.Urnetwork) },
         warp = EngineSettingsLink(
             desktopString("settings_warp_title"),
-            desktopString("settings_warp_summary"),
+            "AmneziaWG · MASQUE",
         ) { onNavigate(SettingsDestination.Warp) },
-        masque = EngineSettingsLink(
-            desktopString("masque_title"),
-            desktopString("masque_summary"),
-        ) { onNavigate(SettingsDestination.Masque) },
+        masque = null,
         fptn = EngineSettingsLink(
             desktopString("settings_fptn_title"),
             desktopString("settings_fptn_summary"),
@@ -316,11 +311,7 @@ internal fun SettingsDestinationPage(
             GfVpnV2Runtime.bundled().supported,
             LocalDesktopLanguageTag.current,
         )
-        SettingsDestination.TelegramWss -> if (LocalDesktopLanguageTag.current == "ru") {
-            DESKTOP_TGWSS_BLOCKER_UI
-        } else {
-            desktopString("desktop_tg_unavailable")
-        }
+        SettingsDestination.TelegramWss -> desktopString("desktop_tg_unavailable")
         SettingsDestination.Urnetwork -> desktopUrnetworkRuntimeNotice(
             UrnetworkDesktopHostAdapter.isSupportedPlatform(),
         )

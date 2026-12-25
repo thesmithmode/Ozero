@@ -41,6 +41,8 @@ class DesktopProxyConnection internal constructor(
         val policyProofGeneration: Long = 0,
         /** Failed attempt that has released every resource; its name is for logs, not controls. */
         val diagnosticEngineId: String? = null,
+        /** Targets reserved during startup or still owned for cleanup, including failed targets. */
+        val reservedEngineIds: List<String> = emptyList(),
     )
 
     sealed interface StartOutcome {
@@ -85,23 +87,31 @@ class DesktopProxyConnection internal constructor(
     private var closed = false
     private var closeTask: Future<Boolean>? = null
 
-    fun snapshot(): Snapshot {
+    fun snapshot(): Snapshot = synchronized(lock) {
+        val currentOperation = operation
+        val ownedEngine = activeEngine
         val currentState = controller.currentState
         val cleanupPending = currentState == DesktopVpnController.State.STOPPED &&
-            operation != Operation.CONNECT &&
-            activeEngine != null
-        return Snapshot(
-            state = if (cleanupPending) DesktopVpnController.State.FAILED else currentState,
-            operationPending = operation != null,
-            disconnecting = operation == Operation.DISCONNECT,
-            engineId = activeEngine?.id,
+            currentOperation == null &&
+            ownedEngine != null
+        val visibleState = when {
+            cleanupPending -> DesktopVpnController.State.FAILED
+            currentState == DesktopVpnController.State.STOPPED && currentOperation == Operation.DISCONNECT ->
+                DesktopVpnController.State.STOPPING
+            else -> currentState
+        }
+        Snapshot(
+            state = visibleState,
+            operationPending = currentOperation != null,
+            disconnecting = currentOperation == Operation.DISCONNECT,
+            engineId = ownedEngine?.id,
             errorMessage = errorMessage ?: when {
                 cleanupPending -> CLEANUP_RETRY
                 currentState == DesktopVpnController.State.FAILED ->
                     "VPN-движок или системный туннель завершился с ошибкой. Нажмите «Отключить», чтобы очистить сеанс."
                 else -> null
             },
-            diagnosticFailure = diagnosticFailure,
+            diagnosticFailure = diagnosticFailure ?: controller.currentFailure,
         )
     }
 
@@ -264,6 +274,7 @@ class DesktopProxyConnection internal constructor(
             if (operation != null || !hasPendingCleanup()) return
             operation = Operation.DISCONNECT
             errorMessage = null
+            diagnosticFailure = null
             executor.execute {
                 try {
                     val state = controller.stop()
@@ -273,10 +284,11 @@ class DesktopProxyConnection internal constructor(
                         errorMessage = "Не удалось очистить системный туннель. $CLEANUP_RETRY"
                     }
                 } catch (failure: Throwable) {
+                    diagnosticFailure = failure
                     DesktopApplicationExceptionLogging.recordCaught("Proxy", "Clean up system tunnel", failure)
                     errorMessage = "Не удалось отключить системный туннель. $CLEANUP_RETRY"
                 } finally {
-                    operation = null
+                    synchronized(lock) { operation = null }
                 }
             }
         }
@@ -293,15 +305,20 @@ class DesktopProxyConnection internal constructor(
                 startupThread?.interrupt()
             }
             executor.submit<Boolean> {
-                operation = Operation.DISCONNECT
+                synchronized(lock) {
+                    operation = Operation.DISCONNECT
+                    errorMessage = null
+                    diagnosticFailure = null
+                }
                 try {
                     if (controller.stop() != DesktopVpnController.State.STOPPED) return@submit false
                     closeEngineIfIdle().also { if (it) executor.shutdown() }
                 } catch (failure: Throwable) {
+                    diagnosticFailure = failure
                     DesktopApplicationExceptionLogging.recordCaught("Proxy", "Stop proxy controller", failure)
                     false
                 } finally {
-                    operation = null
+                    synchronized(lock) { operation = null }
                 }
             }.also { closeTask = it }
         }
@@ -343,6 +360,7 @@ class DesktopProxyConnection internal constructor(
             activeEngine = null
             true
         } catch (failure: Exception) {
+            if (diagnosticFailure == null) diagnosticFailure = failure
             DesktopApplicationExceptionLogging.recordCaught("Proxy", "Stop proxy", failure)
             false
         }
@@ -378,6 +396,7 @@ class DesktopProxyConnection internal constructor(
         private val controller: DesktopVpnController,
     ) : DesktopProxyRuntimeController {
         override val currentState: DesktopVpnController.State get() = controller.state
+        override val currentFailure: Throwable? get() = controller.failure
 
         override fun markVerified(): Boolean = controller.markVerified()
 

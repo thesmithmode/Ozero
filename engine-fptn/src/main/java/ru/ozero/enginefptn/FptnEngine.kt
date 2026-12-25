@@ -8,20 +8,18 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -38,7 +36,6 @@ import ru.ozero.enginescore.TunAttachResult
 import ru.ozero.enginescore.TunFdAcceptor
 import ru.ozero.enginescore.TunSpec
 import ru.ozero.enginescore.Upstream
-import ru.ozero.enginescore.VpnSocketProtectorHolder
 import ru.ozero.enginescore.settings.SettingsModel
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -61,17 +58,14 @@ class FptnEngine(
 
     private val authRequestSequence = AtomicLong()
     private val _stats = MutableStateFlow(EngineStats())
-    private var tunScope: CoroutineScope? = null
-
-    @Volatile
-    private var _nativeHandle: Long = 0L
+    private val transportMutex = Mutex()
+    private val transport = FptnTunTransport(wsClient, tunIo, _stats, onEngineFailed)
 
     private var _currentServer: FptnServer? = null
     private var _currentServerIp: String? = null
     private var _accessToken: String? = null
     private var _bypassMethod: String = FptnBypassMethod.DEFAULT.strategyName
     private var _sniDomain: String = FptnConfig.DEFAULT_SNI_DOMAIN
-    private var _pfd: ParcelFileDescriptor? = null
 
     override val id = EngineId.FPTN
 
@@ -126,6 +120,20 @@ class FptnEngine(
     )
 
     override suspend fun start(config: EngineConfig, upstream: Upstream): StartResult {
+        val previousTransportFailure = transportMutex.withLock {
+            if (!transport.hasOwnedTransport) return@withLock null
+            if (!transport.cleanupPending) return@withLock "Previous FPTN session must be stopped"
+            try {
+                transport.stop()
+                null
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Exception) {
+                PersistentLoggers.error(TAG, "Previous FPTN cleanup failed: ${failure.javaClass.simpleName}")
+                "Previous FPTN transport cleanup failed"
+            }
+        }
+        if (previousTransportFailure != null) return StartResult.Failure(previousTransportFailure)
         val fptn = config as? EngineConfig.Fptn
             ?: return StartResult.Failure("Expected EngineConfig.Fptn")
 
@@ -219,152 +227,33 @@ class FptnEngine(
         return StartResult.Success(socksPort = 0)
     }
 
-    override suspend fun attachTun(tunFd: Int): TunAttachResult {
-        val server = _currentServer ?: return TunAttachResult.Failure("Engine not started")
-        val serverIp = _currentServerIp ?: return TunAttachResult.Failure("No resolved server IP")
-        val token = _accessToken ?: return TunAttachResult.Failure("No access token")
-
-        Log.d(TAG, "attachTun: opening TUN")
-
-        val tun = tunIo.open(tunFd)
-        val fos = tun.output
-
-        wsClient.onOpen = {
-            Log.d(TAG, "WS connected")
-            _stats.value = _stats.value.copy(activeConnections = 1, connectedSince = System.currentTimeMillis())
-        }
-        wsClient.onMessage = { bytes ->
-            try {
-                fos.write(bytes)
-            } catch (_: Exception) {
-            }
-        }
-        wsClient.onFailure = {
-            PersistentLoggers.error(TAG, "WS failure: all reconnect attempts exhausted")
-            _stats.value = _stats.value.copy(activeConnections = 0, connectedSince = 0L)
-            onEngineFailed("fptn-ws-reconnect-exhausted")
-        }
-        wsClient.onSocketOpened = { socketFd ->
-            if (VpnSocketProtectorHolder.protectIfBound(socketFd) == false) {
-                PersistentLoggers.error(TAG, "WS socket protection failed")
-                onEngineFailed("fptn-ws-socket-protection-failed")
-            }
-        }
-
-        Log.d(TAG, "attachTun: creating native handle method=$_bypassMethod")
-        val handle = runCatching {
-            wsClient.nativeCreate(
-                serverIp = serverIp,
-                serverPort = server.port,
-                tunIpv4 = "10.10.0.1",
-                tunIpv6 = "fd00::1",
-                sni = _sniDomain,
-                accessToken = token,
-                md5Fingerprint = server.md5Fingerprint,
-                censorshipStrategy = _bypassMethod,
-            )
-        }.getOrElse { e ->
-            tun.close()
-            tun.abortAttach()
-            _pfd = null
-            PersistentLoggers.error(TAG, "nativeCreate failed: ${e.message}")
-            return TunAttachResult.Failure("nativeCreate failed: ${e.message}")
-        }
-        Log.d(TAG, "attachTun: handle=$handle, starting WS thread")
-        runCatching { wsClient.nativeRun(handle) }.getOrElse { e ->
-            tun.close()
-            tun.abortAttach()
-            _pfd = null
-            runCatching { wsClient.nativeDestroy(handle) }
-            PersistentLoggers.error(TAG, "nativeRun failed: ${e.message}")
-            return TunAttachResult.Failure("nativeRun failed: ${e.message}")
-        }
-        runCatching { tun.completeAttach() }.getOrElse { e ->
-            tun.close()
-            tun.abortAttach()
-            runCatching { wsClient.nativeDestroy(handle) }
-            PersistentLoggers.error(TAG, "attachTun ownership transfer failed: ${e.message}")
-            return TunAttachResult.Failure("attachTun ownership transfer failed: ${e.message}")
-        }
-        _nativeHandle = handle
-        _pfd = tun.pfd
-
-        tunScope?.cancel()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        tunScope = scope
-
-        scope.launch {
-            tun.input.use { fis ->
-                val buf = ByteArray(65535)
-                try {
-                    while (isActive) {
-                        val n = fis.read(buf)
-                        if (n > 0) {
-                            wsClient.nativeSend(handle, buf.copyOf(n), n.toLong())
-                        }
-                    }
-                } catch (e: Exception) {
-                    if (isActive && _nativeHandle == handle) {
-                        PersistentLoggers.error(TAG, "TUN read loop terminated: ${e.javaClass.simpleName}")
-                    } else {
-                        Log.d(TAG, "TUN read loop stopped: ${e.javaClass.simpleName}")
-                    }
-                }
-            }
-        }
-
-        Log.d(TAG, "attachTun: TUN read loop launched")
-        return TunAttachResult.Success
+    override suspend fun attachTun(tunFd: Int): TunAttachResult = transportMutex.withLock {
+        val server = _currentServer ?: return@withLock TunAttachResult.Failure("Engine not started")
+        val serverIp = _currentServerIp ?: return@withLock TunAttachResult.Failure("No resolved server IP")
+        val token = _accessToken ?: return@withLock TunAttachResult.Failure("No access token")
+        transport.attach(
+            tunFd = tunFd,
+            server = server,
+            serverIp = serverIp,
+            token = token,
+            bypassMethod = _bypassMethod,
+            sniDomain = _sniDomain,
+        )
     }
 
-    override suspend fun awaitReady(): EnginePlugin.ReadyResult {
-        val handle = _nativeHandle
-        if (handle == 0L) {
-            PersistentLoggers.error(TAG, "awaitReady: no native handle")
-            return EnginePlugin.ReadyResult.Timeout("No WS handle")
-        }
-
-        Log.d(TAG, "awaitReady: polling WS started (timeout=${READY_TIMEOUT_MS}ms)")
-        val deadline = System.currentTimeMillis() + READY_TIMEOUT_MS
-        while (System.currentTimeMillis() < deadline) {
-            if (wsClient.nativeIsStarted(handle)) {
-                Log.d(TAG, "awaitReady: WS ready")
-                return EnginePlugin.ReadyResult.Ready
-            }
-            delay(READY_POLL_MS)
-        }
-        PersistentLoggers.error(TAG, "awaitReady: timeout after ${READY_TIMEOUT_MS}ms - WS never started")
-        return EnginePlugin.ReadyResult.Timeout("FPTN WebSocket not started within ${READY_TIMEOUT_MS}ms")
-    }
+    override suspend fun awaitReady(): EnginePlugin.ReadyResult = transport.awaitReady()
 
     override suspend fun stop() {
-        Log.d(TAG, "stop: begin")
-        val scope = tunScope
-        tunScope = null
-        val h = _nativeHandle
-        _nativeHandle = 0L
-        try {
-            if (h != 0L) {
-                Log.d(TAG, "stop: nativeStop handle=$h")
-                wsClient.nativeStop(h)
-            }
-            _pfd?.close()
-            _pfd = null
-            scope?.cancel()
-
-            scope?.coroutineContext?.get(Job)?.join()
-            Log.d(TAG, "stop: TUN loop joined")
-        } finally {
-            withContext(NonCancellable) {
-                if (h != 0L) {
-                    wsClient.nativeDestroy(h)
-                    Log.d(TAG, "stop: nativeDestroy done")
-                }
+        transportMutex.withLock {
+            try {
+                Log.d(TAG, "stop: begin")
+                transport.stop()
+            } finally {
                 _currentServer = null
                 _currentServerIp = null
                 _accessToken = null
+                Log.d(TAG, "stop: done")
             }
-            Log.d(TAG, "stop: done")
         }
     }
 
@@ -618,7 +507,7 @@ class FptnEngine(
                 sni = sniDomain,
                 md5Fingerprint = server.md5Fingerprint,
                 censorshipStrategy = bypassMethod,
-            )
+            ).also { check(it != 0L) { "Native FPTN HTTP handle is empty" } }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -707,8 +596,6 @@ class FptnEngine(
         internal const val MANUAL_AUTH_MAX_ATTEMPTS = 2
         internal const val MANUAL_STARTUP_AUTH_BUDGET_MS = 20_000L
         internal const val AUTO_STARTUP_AUTH_BUDGET_MS = 25_000L
-        private const val READY_TIMEOUT_MS = 30_000L
-        private const val READY_POLL_MS = 300L
         private const val PROBE_CONNECT_TIMEOUT_MS = 3_000
         internal const val FPTN_INVALID_TOKEN = "Invalid FPTN token"
         internal const val FPTN_NO_SERVER_AVAILABLE = "No FPTN server available"

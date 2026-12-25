@@ -1,13 +1,16 @@
 package ru.ozero.desktop.settings
 
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
@@ -15,12 +18,14 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import ru.ozero.app.ui.settings.SettingsOptionCard
@@ -28,44 +33,63 @@ import ru.ozero.app.ui.settings.SettingsToggle
 import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
 import ru.ozero.desktop.engines.gfvpn.GfVpnNode
 import ru.ozero.desktop.engines.gfvpn.GfVpnNodeSelector
+import ru.ozero.desktop.engines.gfvpn.GfVpnProtocol
+import ru.ozero.desktop.engines.gfvpn.GfVpnPublicSource
 import ru.ozero.desktop.engines.gfvpn.GfVpnRuntimeKind
 import ru.ozero.desktop.engines.gfvpn.GfVpnTcpLatencyProbe
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
+internal const val DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG = "desktop-gfvpn-settings-scroll"
 internal const val DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX = "desktop-gfvpn-node-"
 
 /** Connection status, action and label for gfVPN v2. */
 internal data class DesktopGfVpnPresentation(val status: String, val connectAction: Boolean?, val label: String)
 
-internal fun desktopGfVpnPresentation(state: DesktopVpnController.State): DesktopGfVpnPresentation = when (state) {
-    DesktopVpnController.State.STOPPED -> DesktopGfVpnPresentation("Отключено", true, "Подключить gfVPN")
-    DesktopVpnController.State.STARTING -> DesktopGfVpnPresentation("Подключение…", null, "Подключение…")
-    DesktopVpnController.State.ACTIVE_UNVERIFIED ->
-        DesktopGfVpnPresentation("Проверка подключения…", false, "Отключить gfVPN")
-    DesktopVpnController.State.VERIFIED ->
-        DesktopGfVpnPresentation("Подключено; внешний трафик проверен", false, "Отключить gfVPN")
-    DesktopVpnController.State.STOPPING -> DesktopGfVpnPresentation("Отключение…", null, "Отключение…")
-    // DesktopPolicyRuntime reports FAILED while a failed runner or target still needs cleanup.
-    // Retrying startTargets with such an owner is rejected. A clean start failure is already STOPPED.
-    DesktopVpnController.State.FAILED -> DesktopGfVpnPresentation("Ошибка соединения", false, "Завершить отключение")
+internal fun desktopGfVpnPresentation(
+    state: DesktopVpnController.State,
+    languageTag: String = "ru",
+): DesktopGfVpnPresentation {
+    fun label(key: String): String = DesktopStrings.get(key, languageTag)
+    fun presentation(status: String, action: Boolean?, button: String) =
+        DesktopGfVpnPresentation(label(status), action, label(button))
+
+    return when (state) {
+        DesktopVpnController.State.STOPPED ->
+            presentation("main_status_disconnected", true, "desktop_gfvpn_connect")
+        DesktopVpnController.State.STARTING ->
+            presentation("main_status_connecting", null, "main_status_connecting")
+        DesktopVpnController.State.ACTIVE_UNVERIFIED ->
+            presentation("desktop_status_checking", false, "desktop_gfvpn_disconnect")
+        DesktopVpnController.State.VERIFIED ->
+            presentation("desktop_gfvpn_verified", false, "desktop_gfvpn_disconnect")
+        DesktopVpnController.State.STOPPING ->
+            presentation("main_status_disconnecting", null, "main_status_disconnecting")
+        // FAILED may still own a runner that needs cleanup before starting another connection.
+        DesktopVpnController.State.FAILED ->
+            presentation("desktop_gfvpn_failed", false, "desktop_gfvpn_finish_stop")
+    }
 }
 
 /** Latency label: measured milliseconds, UDP nodes that a TCP handshake cannot measure, or unreachable. */
-internal fun desktopGfVpnLatencyLabel(node: GfVpnNode, latencies: Map<String, Long?>): String? {
+internal fun desktopGfVpnLatencyLabel(
+    node: GfVpnNode,
+    latencies: Map<String, Long?>,
+    languageTag: String = "ru",
+): String? {
     if (node.key !in latencies) return null
     val latency = latencies[node.key]
     return when {
-        latency == null -> "недоступен"
+        latency == null -> DesktopStrings.get("desktop_gfvpn_unreachable", languageTag)
         node.protocol.runtime != GfVpnRuntimeKind.XRAY && latency == GfVpnTcpLatencyProbe.UDP_UNMEASURED -> "UDP"
-        else -> "$latency мс"
+        else -> DesktopStrings.get("desktop_gfvpn_latency_ms", languageTag, latency)
     }
 }
 
 /** User actions of the gfVPN settings screen. */
 class DesktopGfVpnActions(
     val onSave: (GfVpnV2Settings) -> Unit = {},
-    val onRefresh: () -> Unit = {},
+    val onRefresh: (() -> Unit)? = {},
     val onMeasure: () -> Unit = {},
     val onSelect: (String) -> Unit = {},
     val onAutoEnabled: (Boolean) -> Unit = {},
@@ -74,6 +98,16 @@ class DesktopGfVpnActions(
 )
 
 private fun lines(text: String): List<String> = text.split('\n').map(String::trim).filter(String::isNotEmpty)
+
+private fun GfVpnV2Settings.hasSourceEdits(
+    manual: String,
+    subscriptions: String,
+    backend: String,
+    apiKey: String,
+): Boolean = manual != manualLinks ||
+    lines(subscriptions) != subscriptionUrls ||
+    backend != backendSpec ||
+    apiKey != backendApiKey
 
 @Composable
 fun DesktopGfVpnSettingsScreen(
@@ -88,7 +122,7 @@ fun DesktopGfVpnSettingsScreen(
     operationPending: Boolean,
     actions: DesktopGfVpnActions,
     modifier: Modifier = Modifier,
-    scrollState: ScrollState = rememberScrollState(),
+    scrollState: LazyListState = rememberLazyListState(),
     showTitle: Boolean = true,
     runtimeSupported: Boolean = true,
 ) {
@@ -98,82 +132,89 @@ fun DesktopGfVpnSettingsScreen(
     }
     var backend by remember(settings.backendSpec) { mutableStateOf(settings.backendSpec) }
     var apiKey by remember(settings.backendApiKey) { mutableStateOf(settings.backendApiKey) }
-    val unsaved = manual != settings.manualLinks ||
-        lines(subscriptions) != settings.subscriptionUrls ||
-        backend != settings.backendSpec ||
-        apiKey != settings.backendApiKey
+    var sourceFeedback by remember { mutableStateOf(false) }
+    var pendingPublicSource by remember { mutableStateOf<GfVpnV2Settings?>(null) }
+    val feedbackNearSources = sourceFeedback && state == DesktopVpnController.State.STOPPED
+    val callbacks = actions.withSourceFeedback { sourceFeedback = it }
+    val unsaved = settings.hasSourceEdits(manual, subscriptions, backend, apiKey)
     val editingEnabled = state == DesktopVpnController.State.STOPPED && !operationPending && !busy
-    val presentation = desktopGfVpnPresentation(state)
-    Column(
-        modifier = modifier.fillMaxWidth().padding(16.dp).verticalScroll(scrollState),
+    val presentation = desktopGfVpnPresentation(state, LocalDesktopLanguageTag.current)
+    val configured = hasGfVpnStartInput(settings, nodes)
+    val russian = LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)
+    LaunchedEffect(settings, pendingPublicSource, error) {
+        val expected = pendingPublicSource ?: return@LaunchedEffect
+        if (settings == expected) {
+            pendingPublicSource = null
+            callbacks.onRefresh?.invoke()
+        } else if (error != null) {
+            pendingPublicSource = null
+        }
+    }
+    LazyColumn(
+        modifier = modifier.fillMaxWidth().testTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG),
+        state = scrollState,
+        contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        if (showTitle) Text("gfVPN", style = MaterialTheme.typography.titleLarge)
-        DesktopGfVpnConnectionCard(
-            presentation = presentation,
-            state = state,
-            connectEnabled = runtimeSupported && nodes.isNotEmpty() && !unsaved && !operationPending && !busy,
-            runtimeSupported = runtimeSupported,
-            disconnectEnabled = !operationPending,
-            autoEnabled = autoEnabled,
-            autoToggleEnabled = editingEnabled && (runtimeSupported || autoEnabled),
-            onConnect = actions.onConnect,
-            onDisconnect = actions.onDisconnect,
-            onAutoEnabled = actions.onAutoEnabled,
-        )
-        DesktopGfVpnServerList(
-            selection = settings.selection,
+        if (showTitle) item("title") { Text("gfVPN", style = MaterialTheme.typography.titleLarge) }
+        item("connection") {
+            DesktopGfVpnConnectionCard(
+                presentation = presentation,
+                state = state,
+                connectEnabled = runtimeSupported && configured && !unsaved && !operationPending && !busy,
+                runtimeSupported = runtimeSupported,
+                disconnectEnabled = !operationPending,
+                autoEnabled = autoEnabled,
+                autoToggleEnabled = editingEnabled && (runtimeSupported || autoEnabled),
+                onConnect = callbacks.onConnect,
+                onDisconnect = callbacks.onDisconnect,
+                onAutoEnabled = callbacks.onAutoEnabled,
+            )
+        }
+        if (!feedbackNearSources) gfVpnStatusItems(message, error)
+        gfVpnServerItems(
+            selection = GfVpnNodeSelector.canonicalSelection(nodes, settings.selection),
             nodes = nodes,
+            emptyTextKey = if (configured) "desktop_gfvpn_load_source" else "desktop_gfvpn_add_source",
             latencies = latencies,
             enabled = editingEnabled,
-            onSelect = actions.onSelect,
-            onMeasure = actions.onMeasure,
+            onSelect = callbacks.onSelect,
+            onMeasure = callbacks.onMeasure,
         )
-        Text("Ссылки и подписки", style = MaterialTheme.typography.titleMedium)
-        OutlinedTextField(
-            value = manual,
-            onValueChange = { manual = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Ссылки серверов (по одной на строку)") },
-            supportingText = {
-                Text("vless://, vmess://, trojan://, hy2://, wireguard:// или конфиг WireGuard (WARP)")
-            },
-            minLines = 4,
-            enabled = editingEnabled,
+        gfVpnPublicItems(
+            settings = settings,
+            callbacks = callbacks,
+            russian = russian,
+            enabled = editingEnabled && !unsaved && pendingPublicSource == null,
+            onPending = { pendingPublicSource = it },
         )
-        OutlinedTextField(
-            value = subscriptions,
-            onValueChange = { subscriptions = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Адреса подписок (по одному на строку)") },
-            supportingText = { Text("Формат v2rayNG/Hiddify: список ссылок, обычный или base64.") },
-            minLines = 2,
-            enabled = editingEnabled,
+        gfVpnSourceFields(
+            manual = manual,
+            onManual = { manual = it },
+            subscriptions = subscriptions,
+            onSubscriptions = { subscriptions = it },
+            backend = backend,
+            onBackend = { backend = it },
+            apiKey = apiKey,
+            onApiKey = { apiKey = it },
+            editingEnabled = editingEnabled,
         )
-        OutlinedTextField(
-            value = backend,
-            onValueChange = { backend = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Источник get_config: url;front;pubkey (необязательно)") },
-            singleLine = true,
-            enabled = editingEnabled,
-        )
-        OutlinedTextField(
-            value = apiKey,
-            onValueChange = { apiKey = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Ключ доступа к get_config (необязательно)") },
-            visualTransformation = PasswordVisualTransformation(),
-            singleLine = true,
-            enabled = editingEnabled,
-        )
-        message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        if (unsaved) Text("Сохраните изменения перед подключением.", style = MaterialTheme.typography.bodySmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = {
-                    actions.onSave(
+        if (unsaved) {
+            item("unsaved") {
+                Text(desktopString("desktop_gfvpn_save_before_connect"), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        item("source-actions") {
+            GfVpnSourceActions(
+                canSave = editingEnabled && unsaved,
+                canRefresh = editingEnabled &&
+                    callbacks.onRefresh != null &&
+                    !unsaved &&
+                    (settings.subscriptionUrls.isNotEmpty() || settings.backendSpec.isNotBlank()),
+                message = message.takeIf { feedbackNearSources },
+                error = error.takeIf { feedbackNearSources },
+                onSave = {
+                    callbacks.onSave(
                         settings.withEditedSources(
                             manualLinks = manual.trim(),
                             subscriptionUrls = lines(subscriptions),
@@ -182,15 +223,231 @@ fun DesktopGfVpnSettingsScreen(
                         ),
                     )
                 },
-                enabled = editingEnabled && unsaved,
-            ) { Text("Сохранить") }
+                onRefresh = { callbacks.onRefresh?.invoke() },
+            )
+        }
+    }
+}
+
+private fun LazyListScope.gfVpnPublicItems(
+    settings: GfVpnV2Settings,
+    callbacks: DesktopGfVpnActions,
+    russian: Boolean,
+    enabled: Boolean,
+    onPending: (GfVpnV2Settings) -> Unit,
+) {
+    val existingSources = settings.subscriptionUrls.filter(String::isNotBlank)
+    val publicSourceOnly = settings.backendSpec.isBlank() &&
+        (existingSources.isEmpty() || existingSources == listOf(GfVpnPublicSource.URL))
+    item("sources") { Text(desktopString("desktop_gfvpn_sources"), style = MaterialTheme.typography.titleMedium) }
+    item("public-subscription") {
+        GfVpnPublicSubscriptionCard(
+            russian = russian,
+            enabled = enabled && publicSourceOnly && callbacks.onRefresh != null,
+            publicSourceOnly = publicSourceOnly,
+            onLoad = {
+                if (existingSources == listOf(GfVpnPublicSource.URL)) {
+                    callbacks.onRefresh?.invoke()
+                } else {
+                    val next = settings.withPublicSource()
+                    onPending(next)
+                    callbacks.onSave(next)
+                }
+            },
+        )
+    }
+    item("public-source") { GfVpnCyberportalCard(russian) }
+}
+
+private fun GfVpnV2Settings.withPublicSource(): GfVpnV2Settings = withEditedSources(
+    manualLinks = manualLinks,
+    subscriptionUrls = listOf(GfVpnPublicSource.URL),
+    backendSpec = backendSpec,
+    backendApiKey = backendApiKey,
+)
+
+@Composable
+private fun GfVpnPublicSubscriptionCard(
+    russian: Boolean,
+    enabled: Boolean,
+    publicSourceOnly: Boolean,
+    onLoad: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            if (russian) {
+                "Бесплатный список Pawdroid на GitHub: при загрузке GitHub увидит ваш IP. " +
+                    "Узлы сторонние и могут видеть ваш трафик; после загрузки список периодически обновляется. " +
+                    "Загружайте только если доверяете источнику."
+            } else {
+                "Free Pawdroid list on GitHub: GitHub sees your IP when loading. " +
+                    "Third-party nodes can see your traffic; the list refreshes periodically after loading. " +
+                    "Load only if you trust the source."
+            },
+            style = MaterialTheme.typography.bodySmall,
+        )
+        OutlinedButton(enabled = enabled, modifier = Modifier.testTag("gfvpn-load-public-source"), onClick = onLoad) {
+            Text(if (russian) "Загрузить список Pawdroid" else "Load Pawdroid list")
+        }
+        if (!publicSourceOnly) {
+            Text(
+                if (russian) {
+                    "Загрузка в один клик доступна при отсутствии других подписок и backend."
+                } else {
+                    "One-click loading is available when no other subscriptions or backend are configured."
+                },
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
+@Composable
+private fun GfVpnCyberportalCard(russian: Boolean) {
+    val uriHandler = LocalUriHandler.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            if (russian) {
+                "Сторонний источник: Киберпортал. Сайт увидит ваш IP; " +
+                    "доверяйте ему и полученным серверам. Скопируйте ссылку вручную."
+            } else {
+                "Third-party source: Cyberportal. The site sees your IP; " +
+                    "trust it and the resulting servers. Copy a link manually."
+            },
+            style = MaterialTheme.typography.bodySmall,
+        )
+        OutlinedButton(
+            onClick = { runCatching { uriHandler.openUri("https://warp-gen.cyb-portal.org/vless-keys") } },
+            modifier = Modifier.testTag("gfvpn-open-public-source"),
+        ) {
+            Text(if (russian) "Открыть Киберпортал" else "Open Cyberportal")
+        }
+    }
+}
+
+private fun LazyListScope.gfVpnSourceFields(
+    manual: String,
+    onManual: (String) -> Unit,
+    subscriptions: String,
+    onSubscriptions: (String) -> Unit,
+    backend: String,
+    onBackend: (String) -> Unit,
+    apiKey: String,
+    onApiKey: (String) -> Unit,
+    editingEnabled: Boolean,
+) {
+    item("manual") {
+        OutlinedTextField(
+            value = manual,
+            onValueChange = onManual,
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text(desktopString("desktop_gfvpn_links")) },
+            supportingText = { Text(desktopString("desktop_gfvpn_links_hint")) },
+            minLines = 4,
+            enabled = editingEnabled,
+        )
+    }
+    item("subscriptions") {
+        OutlinedTextField(
+            value = subscriptions,
+            onValueChange = onSubscriptions,
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text(desktopString("desktop_gfvpn_subscription_urls")) },
+            supportingText = { Text(desktopString("desktop_gfvpn_subscription_hint")) },
+            minLines = 2,
+            enabled = editingEnabled,
+        )
+    }
+    item("backend") {
+        OutlinedTextField(
+            value = backend,
+            onValueChange = onBackend,
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text(desktopString("desktop_gfvpn_backend")) },
+            singleLine = true,
+            enabled = editingEnabled,
+        )
+    }
+    item("api-key") { GfVpnBackendKeyField(apiKey, onApiKey, editingEnabled) }
+}
+
+private fun DesktopGfVpnActions.withSourceFeedback(onLocation: (Boolean) -> Unit) = DesktopGfVpnActions(
+    onSave = {
+        onLocation(true)
+        onSave(it)
+    },
+    onRefresh = onRefresh?.let { refresh ->
+        {
+            onLocation(true)
+            refresh()
+        }
+    },
+    onMeasure = {
+        onLocation(false)
+        onMeasure()
+    },
+    onSelect = {
+        onLocation(false)
+        onSelect(it)
+    },
+    onAutoEnabled = {
+        onLocation(false)
+        onAutoEnabled(it)
+    },
+    onConnect = {
+        onLocation(false)
+        onConnect()
+    },
+    onDisconnect = {
+        onLocation(false)
+        onDisconnect()
+    },
+)
+
+private fun LazyListScope.gfVpnStatusItems(message: String?, error: String?) {
+    if (message == null && error == null) return
+    item("messages") { GfVpnStatusText(message, error) }
+}
+
+@Composable
+private fun GfVpnStatusText(message: String?, error: String?) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+@Composable
+private fun GfVpnBackendKeyField(value: String, onChange: (String) -> Unit, enabled: Boolean) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(desktopString("desktop_gfvpn_api_key")) },
+        visualTransformation = PasswordVisualTransformation(),
+        singleLine = true,
+        enabled = enabled,
+    )
+}
+
+@Composable
+private fun GfVpnSourceActions(
+    canSave: Boolean,
+    canRefresh: Boolean,
+    message: String?,
+    error: String?,
+    onSave: () -> Unit,
+    onRefresh: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (message != null || error != null) GfVpnStatusText(message, error)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onSave, enabled = canSave) { Text(desktopString("singbox_save_button")) }
             OutlinedButton(
-                onClick = actions.onRefresh,
-                enabled = editingEnabled &&
-                    !unsaved &&
-                    (settings.subscriptionUrls.isNotEmpty() || settings.backendSpec.isNotBlank()),
+                onClick = onRefresh,
+                enabled = canRefresh,
                 colors = desktopSurfaceOutlinedButtonColors(),
-            ) { Text("Обновить подписки") }
+            ) { Text(desktopString("desktop_gfvpn_refresh")) }
         }
     }
 }
@@ -210,10 +467,9 @@ private fun DesktopGfVpnConnectionCard(
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Подключение", style = MaterialTheme.typography.titleSmall)
+            Text(desktopString("settings_section_connection"), style = MaterialTheme.typography.titleSmall)
             Text(
-                "gfVPN v2 запускает Xray-core (VLESS, Reality, VMess, Trojan), hysteria2 или WireGuard (WARP) " +
-                    "для выбранного сервера и пропускает трафик через маршрутизацию Ozero.",
+                desktopString("desktop_gfvpn_runtime_description"),
                 style = MaterialTheme.typography.bodyMedium,
             )
             Text(desktopString("gfvpn_trust_warning"), style = MaterialTheme.typography.bodySmall)
@@ -237,42 +493,62 @@ private fun DesktopGfVpnConnectionCard(
                 ) { Text(presentation.label) }
                 null -> OutlinedButton(onClick = {}, enabled = false) { Text(presentation.label) }
             }
-            SettingsToggle("Использовать в Auto-режиме", autoEnabled, autoToggleEnabled, onAutoEnabled)
+            SettingsToggle(desktopString("desktop_gfvpn_auto_toggle"), autoEnabled, autoToggleEnabled, onAutoEnabled)
         }
     }
 }
 
-@Composable
-private fun DesktopGfVpnServerList(
+private fun LazyListScope.gfVpnServerItems(
     selection: String,
     nodes: List<GfVpnNode>,
+    emptyTextKey: String,
     latencies: Map<String, Long?>,
     enabled: Boolean,
     onSelect: (String) -> Unit,
     onMeasure: () -> Unit,
 ) {
-    Text("Серверы", style = MaterialTheme.typography.titleMedium)
+    item("server-heading") {
+        Text(desktopString("desktop_servers_heading"), style = MaterialTheme.typography.titleMedium)
+    }
     if (nodes.isEmpty()) {
-        Text("Добавьте ссылку на сервер или подписку.", style = MaterialTheme.typography.bodyMedium)
+        item("empty") { Text(desktopString(emptyTextKey), style = MaterialTheme.typography.bodyMedium) }
         return
     }
-    val countries = nodes.mapNotNull(GfVpnNode::country).distinct().sorted()
-    val options = listOf(GfVpnNodeSelector.AUTO to "Авто — самый быстрый доступный") +
-        countries.map { "country:$it" to "Страна: $it" } +
-        nodes.map { node ->
-            val latency = desktopGfVpnLatencyLabel(node, latencies)?.let { " · $it" }.orEmpty()
-            node.key to node.label + " · " + node.protocol.scheme + latency
+    item("measure") {
+        OutlinedButton(onClick = onMeasure, enabled = enabled, colors = desktopSurfaceOutlinedButtonColors()) {
+            Text(desktopString("desktop_gfvpn_measure"))
         }
-    options.forEach { (key, label) ->
-        SettingsOptionCard(
-            label = label,
-            selected = selection == key,
-            enabled = enabled,
-            onClick = { onSelect(key) },
-            modifier = Modifier.testTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + key),
+    }
+    item("fastest") {
+        GfVpnOption(GfVpnNodeSelector.AUTO, desktopString("desktop_gfvpn_fastest"), selection, enabled, onSelect)
+    }
+    items(nodes.mapNotNull(GfVpnNode::country).distinct().sorted(), key = { "country:$it" }) { country ->
+        GfVpnOption(
+            "country:$country", desktopString("desktop_gfvpn_country_label", country), selection, enabled, onSelect,
         )
     }
-    OutlinedButton(onClick = onMeasure, enabled = enabled, colors = desktopSurfaceOutlinedButtonColors()) {
-        Text("Проверить задержку")
+    items(nodes, key = { "node:" + it.key }) { node ->
+        val latency = desktopGfVpnLatencyLabel(node, latencies, LocalDesktopLanguageTag.current)?.let {
+            " · $it"
+        }.orEmpty()
+        val addressLabel = if (node.protocol == GfVpnProtocol.WIREGUARD) {
+            " · " + node.localAddresses.joinToString(", ")
+        } else {
+            ""
+        }
+        GfVpnOption(
+            node.key, node.label + " · " + node.protocol.scheme + addressLabel + latency, selection, enabled, onSelect,
+        )
     }
+}
+
+@Composable
+private fun GfVpnOption(key: String, label: String, selection: String, enabled: Boolean, onSelect: (String) -> Unit) {
+    SettingsOptionCard(
+        label = label,
+        selected = selection == key,
+        enabled = enabled,
+        onClick = { onSelect(key) },
+        modifier = Modifier.testTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + key),
+    )
 }

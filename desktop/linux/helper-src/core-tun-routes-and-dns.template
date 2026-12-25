@@ -1,6 +1,28 @@
-def remove_route_operation(operation, plan, dns_backend=None, link_index=None, owner=None):
+def remove_route_operation(operation, plan, dns_backend=None, link_index=None, owner=None, bridge_state=None,
+                           dns_fingerprint=None):
+    if operation["kind"].startswith("early_"):
+        if link_index is None:
+            priority = {"early_bypass": EARLY_BYPASS_PRIORITY, "early_mark": EARLY_MARK_PRIORITY,
+                        "early_capture": EARLY_CAPTURE_PRIORITY, "early_reject": EARLY_REJECT_PRIORITY,
+                        "early_continue": EARLY_CONTINUE_PRIORITY}[operation["kind"]]
+            rules = query_ip_json(["-" + str(operation["family"]), "rule", "show"])
+            if (not isinstance(rules, list) or any(not isinstance(rule, dict) or route_rule_priority(rule) is None
+                                                   for rule in rules)
+                    or any(route_rule_priority(rule) == priority for rule in rules)):
+                raise HelperError("Early route ownership cannot be established; cleanup must be retried")
+            return
+        run_ip(early_local_rule_command(operation, "del"), allow_missing=True)
+        return
+    if operation["kind"] == "bridge_return_guard":
+        if operation not in planned_bridge_return_guards(plan):
+            raise HelperError("The Bridge return guard is invalid")
+        remove_bridge_return_guard(operation)
+        return
     if operation["kind"] == "dns":
-        revert_warp_dns(plan["interfaceName"], dns_backend, link_index, owner)
+        if dns_fingerprint is None:
+            revert_warp_dns(plan["interfaceName"], dns_backend, link_index, owner)
+        else:
+            revert_warp_dns(plan["interfaceName"], dns_backend, link_index, owner, dns_fingerprint)
         return
     if operation["kind"] == "bridge_route_table":
         if operation["value"] not in plan["bridgeRouteTables"]:
@@ -10,7 +32,26 @@ def remove_route_operation(operation, plan, dns_backend=None, link_index=None, o
             if any(bridge_route_table_routes(table, family) or bridge_route_table_rules(table, family) for family in FAMILIES):
                 raise HelperError("Legacy Bridge table ownership cannot be established; cleanup must be retried")
             return
-        cleanup_bridge_route_table(operation["value"])
+        if bridge_state is None:
+            cleanup_bridge_route_table(operation["value"])
+        elif bridge_state.get("bridgeHostState", {}).get("phase") in (None, "captured"):
+            # No native Bridge startup ever owned this reservation.
+            if any(bridge_route_table_routes(operation["value"], family)
+                   or bridge_route_table_rules(operation["value"], family) for family in FAMILIES):
+                raise HelperError("An unstarted Bridge reservation contains unknown network resources")
+        else:
+            index = plan["bridgeRouteTables"].index(operation["value"])
+            policy = read_state(bridge_state["tunnelUuid"])
+            egress = set()
+            if policy is not None and policy["uid"] == bridge_state["uid"] and policy["mode"] == "singbox-tun":
+                for parent_id in policy_parent_ids(policy):
+                    parent = read_state(parent_id)
+                    if parent is not None and parent["uid"] == bridge_state["uid"] and native_policy_egress(parent):
+                        egress.add(parent["interfaceName"])
+            cleanup_bridge_route_table(
+                operation["value"], bridge_name=bridge_name_prefixes(bridge_state)[index] + "0",
+                return_ports=bridge_return_ports(plan, operation["value"]), allowed_egress=egress,
+            )
         return
     family = "-" + str(operation["family"])
     interface_name = plan["interfaceName"]
@@ -149,7 +190,18 @@ def remove_route_operation(operation, plan, dns_backend=None, link_index=None, o
     run_ip(arguments, allow_missing=True)
 
 
-def start_routes(lease_id, uid, plan, cancel_event=None):
+def bound_egress_parents(tunnel_state, uid):
+    interfaces = []
+    for parent_id in policy_parent_ids(tunnel_state):
+        parent = read_state(parent_id)
+        if (not parent or parent["uid"] != uid or parent["phase"] != "active"
+                or not native_policy_egress(parent) or not native_parent_identity_current(parent)):
+            raise HelperError("The bound IPv4 guard lost its original Bridge egress")
+        interfaces.append(parent["interfaceName"])
+    return interfaces
+
+
+def start_routes(lease_id, uid, plan, cancel_event=None, startup_guard_id=None):
     def check_cancelled(include_global=True):
         if (include_global and STOP_REQUESTED) or (cancel_event is not None and cancel_event.is_set()):
             raise HelperError("Route setup was interrupted")
@@ -158,6 +210,12 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A route lease with this ID already exists")
     ensure_no_route_lease()
+    if startup_guard_id is not None:
+        if plan["consentHandover"]:
+            raise HelperError("Startup protection cannot consent to a later foreign VPN handover")
+        if plan["bridgeRouteTables"] or (plan["externalTunnel"] and plan["interfaceName"] != POLICY_TUN_INTERFACE):
+            raise HelperError("Startup protection requires a separately scoped native target")
+        require_startup_guard_blocked(startup_guard_id, uid)
     if plan["externalTunnel"] and plan["interfaceName"] == "ozero-fptn":
         tunnel_state = find_active_fptn_tun_lease(uid, plan["interfaceName"])
     elif plan["externalTunnel"] and plan["interfaceName"] == POLICY_TUN_INTERFACE:
@@ -167,6 +225,14 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
         tunnel_state = find_active_urnetwork_tun_lease(uid, plan["interfaceName"])
     else:
         tunnel_state = find_active_hev_lease(uid, plan["interfaceName"])
+    if startup_guard_id is not None and plan["externalTunnel"] and policy_parent_ids(tunnel_state):
+        raise HelperError("Startup protection requires a separately scoped native target")
+    validate_policy_group_route_plan(tunnel_state, plan)
+    # Preserve the system-level LAN bypass on ordinary hosts. An earlier
+    # foreign lookup that routes LAN or CGNAT cannot be safely admitted in that
+    # mode because the bypass itself precedes classifier policy.
+    allow_early_capture = not (plan["externalTunnel"] and plan["interfaceName"] == POLICY_TUN_INTERFACE
+                               and plan["bypassLan"])
     ensure_tun_interface(plan["interfaceName"], plan)
     state = {
         "version": STATE_VERSION,
@@ -179,7 +245,11 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
         "applied": [],
         "dnsBackend": None,
         "handoffConnections": [],
+        **({"startupGuardUuid": startup_guard_id} if startup_guard_id is not None else {}),
     }
+    guard_bridge_returns = bool(plan["bridgeRouteTables"])
+    if guard_bridge_returns:
+        state["bridgeReturnGuards"] = True
     state_created = False
 
     def record_handoff(connection):
@@ -195,11 +265,17 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
         check_cancelled(include_global=False)
         validate_bridge_route_tables_available(plan)
         check_cancelled(include_global=False)
-        validate_route_network_state(
-            plan["interfaceName"],
-            allow_managed_vpn_handover=plan["consentHandover"],
-            on_handoff=record_handoff,
+        relay_state = find_owned_full_warp_relay(tunnel_state, uid)
+        auxiliary_rules, _ = prepare_classifier_auxiliary_cleanup(tunnel_state)
+        capture_required = validate_route_network_state(
+            plan["interfaceName"], allow_managed_vpn_handover=plan["consentHandover"], on_handoff=record_handoff,
+            early_capture=allow_early_capture,
+            **({"reject_foreign_lookups": True} if not allow_early_capture else {}),
+            **({"owned_warp_relay": relay_state} if relay_state is not None else {}),
+            **({"owned_classifier_auxiliary": auxiliary_rules} if auxiliary_rules else {}),
         )
+        if allow_early_capture and capture_required is True:
+            state["earlyLocalCapture"] = True
         check_cancelled(include_global=False)
     except HelperError as failure:
         if state_created:
@@ -215,9 +291,13 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
     if not state_created:
         write_state(state, create=True)
     try:
-        state["linkIndex"] = tunnel_link_index(plan["interfaceName"])
+        link_index = tunnel_link_index(plan["interfaceName"])
+        if tunnel_state.get("linkIndex") is not None and tunnel_state["linkIndex"] != link_index:
+            raise HelperError("The original tunnel link identity changed during route preflight")
+        state["linkIndex"] = link_index
         write_state(state)
-        for operation in planned_route_operations(plan):
+        for operation in planned_route_operations(plan, guard_bridge_returns,
+                                                  early_capture=state.get("earlyLocalCapture", False)):
             check_cancelled()
             if operation["kind"] == "dns":
                 state["dnsBackend"] = warp_dns_backend()
@@ -225,10 +305,33 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
             # kernel change but before the next state write, stop can still undo it.
             state["applied"].append(operation)
             write_state(state)
-            add_route_operation(operation, plan, state.get("dnsBackend"), state["linkIndex"], state["uuid"])
+            if operation["kind"] == "bound_egress":
+                parents = bound_egress_parents(tunnel_state, uid)
+                state["boundGuardFingerprint"] = apply_bound_egress(plan, state["uuid"], parents)
+                write_state(state)
+                continue
+            try:
+                fingerprint = add_route_operation(operation, plan, state.get("dnsBackend"), state["linkIndex"], state["uuid"])
+            except ResolvedNonExclusiveRoot:
+                if operation["kind"] != "dns":
+                    raise
+                start_guarded_resolved_dns(state, plan["interfaceName"], operation["servers"])
+                fingerprint = None
+            if (
+                operation["kind"] == "dns" and state["dnsBackend"] == "nftables"
+                and isinstance(fingerprint, str)
+            ):
+                state["dnsGuardFingerprint"] = fingerprint
+                write_state(state)
         check_cancelled()
         state["phase"] = "active"
         write_state(state)
+        if startup_guard_id is not None:
+            # Marked standalone ByeDPI starts its root-protected listener
+            # after routes. Until the actual classifier has attached, retain
+            # the independent packet gate even though the route lease is active.
+            if not plan["externalTunnel"] or tunnel_state.get("classifierUuid") is not None:
+                handoff_startup_guard(state)
     except HelperError as failure:
         try:
             prepare_start_handoff_rollback(state, cancel_event)
@@ -238,20 +341,96 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
         raise failure
 
 
+def native_parent_identity_current(state):
+    index = state.get("linkIndex")
+    if index is not None:
+        return tunnel_link_matches(state["interfaceName"], index)
+    # Historical journals remain readable, but new active leases must have
+    # their originally created interface identity.
+    return state.get("nativeIdentityRequired") is not True
+
+
+def remove_owned_native_tun(state):
+    interface_name = state["interfaceName"]
+    if not native_parent_identity_current(state):
+        if legacy_link_exists(interface_name):
+            raise HelperError("The original native TUN link identity changed; cleanup must be retried")
+        return
+    remove_persistent_tun(interface_name)
+
+
+# The pinned FPTN host ABI uses these exact client addresses and MTU.
+FPTN_TUN_ADDRESSES = ("10.0.0.1/32", "fd00::1/126")
+FPTN_TUN_MTU = 1420
+FPTN_ADDRESS_CONFLICT = "The fixed FPTN TUN addresses conflict with an existing network"
+
+
+def validate_fptn_addresses_available():
+    expected = [ipaddress.ip_interface(address).network for address in FPTN_TUN_ADDRESSES]
+    interfaces = query_ip_json(["address", "show"])
+    if not isinstance(interfaces, list):
+        raise HelperError("Interface addresses could not be inspected")
+    for interface in interfaces:
+        if not isinstance(interface, dict) or not isinstance(interface.get("addr_info"), list):
+            raise HelperError("Interface addresses could not be inspected")
+        for address in interface["addr_info"]:
+            try:
+                observed = ipaddress.ip_network(f'{address["local"]}/{address["prefixlen"]}', strict=False)
+            except (KeyError, TypeError, ValueError):
+                raise HelperError("Interface addresses could not be inspected") from None
+            if any(observed.version == network.version and observed.overlaps(network) for network in expected):
+                raise HelperError(FPTN_ADDRESS_CONFLICT)
+
+    # A static on-link gateway can exist even outside an assigned /32 or /128.
+    for family, network in zip(FAMILIES, expected):
+        routes = query_ip_json(["-" + str(family), "route", "show", "table", "254"], allow_missing=True)
+        if not isinstance(routes, list):
+            raise HelperError("The main route table could not be inspected")
+        for route in routes:
+            if not isinstance(route, dict):
+                raise HelperError("The main route table could not be inspected")
+            if "gateway" in route:
+                try:
+                    gateway = ipaddress.ip_address(route["gateway"])
+                except (TypeError, ValueError):
+                    raise HelperError("The main route table could not be inspected") from None
+                if gateway in network:
+                    raise HelperError(FPTN_ADDRESS_CONFLICT)
+
+
+def configure_owned_fptn_tun(state):
+    name = state["interfaceName"]
+    # The identity is persisted before the first interface mutation so rollback
+    # can remove only this persistent link after a partial setup failure.
+    commands = (
+        ["link", "set", "dev", name, "mtu", str(FPTN_TUN_MTU)],
+        ["address", "add", FPTN_TUN_ADDRESSES[0], "dev", name],
+        ["-6", "address", "add", FPTN_TUN_ADDRESSES[1], "dev", name, "nodad"],
+        ["link", "set", "dev", name, "up"],
+    )
+    for command in commands:
+        if not native_parent_identity_current(state):
+            raise HelperError("The original FPTN TUN link identity changed")
+        run_ip(command)
+    if not native_parent_identity_current(state):
+        raise HelperError("The original FPTN TUN link identity changed")
+
+
 def start_fptn_tun(lease_id, uid, gid, request):
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("An FPTN TUN lease with this ID already exists")
-    for active_id in lease_files():
-        if read_state(active_id) is not None:
-            raise HelperError("Another Ozero tunnel session is already active")
+    validate_native_policy_group_start(uid, "fptn-tun", request.get("policyGroupId"))
     if os.path.lexists("/sys/class/net/ozero-fptn"):
         raise HelperError("The FPTN TUN interface is already in use")
+    validate_fptn_addresses_available()
     state = {
         "version": STATE_VERSION,
         "uuid": lease_id,
         "uid": uid,
         "mode": "fptn-tun",
         "phase": "starting",
+        "nativeIdentityRequired": True,
+        **({"policyGroupId": request["policyGroupId"]} if "policyGroupId" in request else {}),
         "interfaceName": request["interfaceName"],
     }
     write_state(state, create=True)
@@ -260,11 +439,14 @@ def start_fptn_tun(lease_id, uid, gid, request):
             "tuntap", "add", "dev", request["interfaceName"], "mode", "tun",
             "user", str(uid), "group", str(gid),
         ])
+        state["linkIndex"] = tunnel_link_index(request["interfaceName"])
+        write_state(state)
+        configure_owned_fptn_tun(state)
         state["phase"] = "active"
         write_state(state)
     except HelperError as failure:
         try:
-            remove_persistent_tun(request["interfaceName"])
+            remove_owned_native_tun(state)
             remove_state(lease_id)
         except HelperError:
             state["phase"] = "stopping"
@@ -276,9 +458,7 @@ def start_fptn_tun(lease_id, uid, gid, request):
 def start_urnetwork_tun(lease_id, uid, gid, request):
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A URnetwork TUN lease with this ID already exists")
-    for active_id in lease_files():
-        if read_state(active_id) is not None:
-            raise HelperError("Another Ozero tunnel session is already active")
+    validate_native_policy_group_start(uid, "urnetwork-tun", request.get("policyGroupId"))
     if os.path.lexists("/sys/class/net/ozero-urnet"):
         raise HelperError("The URnetwork TUN interface is already in use")
     state = {
@@ -287,6 +467,8 @@ def start_urnetwork_tun(lease_id, uid, gid, request):
         "uid": uid,
         "mode": "urnetwork-tun",
         "phase": "starting",
+        "nativeIdentityRequired": True,
+        **({"policyGroupId": request["policyGroupId"]} if "policyGroupId" in request else {}),
         "interfaceName": request["interfaceName"],
         "addresses": request["addresses"],
         "mtu": request["mtu"],
@@ -297,6 +479,8 @@ def start_urnetwork_tun(lease_id, uid, gid, request):
             "tuntap", "add", "dev", request["interfaceName"], "mode", "tun",
             "user", str(uid), "group", str(gid),
         ])
+        state["linkIndex"] = tunnel_link_index(request["interfaceName"])
+        write_state(state)
         run_ip(["link", "set", "dev", request["interfaceName"], "mtu", str(request["mtu"])])
         for address in request["addresses"]:
             run_ip(["address", "add", address, "dev", request["interfaceName"]])
@@ -305,7 +489,7 @@ def start_urnetwork_tun(lease_id, uid, gid, request):
         write_state(state)
     except HelperError as failure:
         try:
-            remove_persistent_tun(request["interfaceName"])
+            remove_owned_native_tun(state)
             remove_state(lease_id)
         except HelperError:
             state["phase"] = "stopping"
@@ -314,10 +498,20 @@ def start_urnetwork_tun(lease_id, uid, gid, request):
         raise failure
 
 
-def start_singbox_tun(lease_id, uid, gid, request):
+def start_singbox_tun(lease_id, uid, gid, request, startup_guard_id=None):
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A sing-box TUN lease with this ID already exists")
-    parent_uuid = validate_singbox_parent_lease(request.get("parentLeaseId"), uid)
+    byedpi = request.get("byeDpiLeaseId")
+    auxiliary = {"byedpi_id": byedpi} if byedpi is not None else {}
+    if startup_guard_id is not None:
+        if request.get("parentLeaseId") is not None or "parentLeaseIds" in request:
+            raise HelperError("Startup protection requires a separately scoped native target")
+        auxiliary["startup_guard_id"] = startup_guard_id
+    parents = (
+        {"parentUuids": validate_singbox_parent_group(request["parentLeaseIds"], uid, **auxiliary)}
+        if "parentLeaseIds" in request
+        else {"parentUuid": validate_singbox_parent_lease(request.get("parentLeaseId"), uid, **auxiliary)}
+    )
     if os.path.lexists("/sys/class/net/" + POLICY_TUN_INTERFACE):
         raise HelperError("The sing-box TUN interface is already in use")
     state = {
@@ -329,7 +523,8 @@ def start_singbox_tun(lease_id, uid, gid, request):
         "interfaceName": request["interfaceName"],
         "addresses": request["addresses"],
         "mtu": request["mtu"],
-        "parentUuid": parent_uuid,
+        **parents,
+        **({"byeDpiUuid": byedpi} if byedpi is not None else {}),
     }
     write_state(state, create=True)
     try:
@@ -357,13 +552,28 @@ def start_singbox_tun(lease_id, uid, gid, request):
 
 
 def rollback_routes(state):
+    if state.get("startupGuardUuid") is not None:
+        rearm_startup_guard(state)
     preserve_on_conflict = state.get("preserveOnConflict", state.get("phase") != "active")
     state["preserveOnConflict"] = preserve_on_conflict
     state["phase"] = "stopping"
     write_state(state)
+    cleanup_bridge_host_state(state)
+    cleanup_bridge_probe_lookups(state)
     while state["applied"]:
         operation = state["applied"][-1]
-        remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
+        if operation["kind"] == "bound_egress":
+            remove_bound_egress(state)
+        elif operation["kind"] == "bridge_route_table" and state.get("bridgeReturnGuards") is True:
+            remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"),
+                                   state["uuid"], bridge_state=state)
+        elif operation["kind"] == "dns" and state.get("dnsBackend") == "resolved-guarded":
+            revert_guarded_resolved_dns(state, state["plan"]["interfaceName"])
+        elif operation["kind"] == "dns" and "dnsGuardFingerprint" in state:
+            remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"),
+                                   state["uuid"], dns_fingerprint=state["dnsGuardFingerprint"])
+        else:
+            remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
         state["applied"].pop()
         write_state(state)
     restore_managed_vpns(state, preserve_on_conflict=preserve_on_conflict)
@@ -461,333 +671,3 @@ def ensure_awg_uapi_directory():
     if os.path.realpath(AWG_UAPI_DIRECTORY) != directory:
         raise HelperError("The AmneziaWG UAPI path is not trusted")
     return directory
-
-
-def read_resolver_config(path):
-    # The helper is privileged. Never block on a FIFO or include host configuration in errors.
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK | os.O_NOCTTY)
-        with os.fdopen(fd, "rb") as stream:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                raise ResolverInspectionError("Unexpected system resolver configuration file")
-            data = stream.read(65537)
-        if len(data) > 65536 or b"\0" in data:
-            raise ResolverInspectionError("Invalid system resolver configuration")
-        return data.decode("ascii", "replace").splitlines()
-    except OSError:
-        raise ResolverInspectionError("System resolver configuration is unavailable") from None
-
-
-def system_resolver_nameservers():
-    servers = set()
-    for line in read_resolver_config(RESOLV_CONF):
-        fields = line.partition("#")[0].partition(";")[0].split()
-        if not fields or fields[0] != "nameserver":
-            continue
-        try:
-            servers.add(ipaddress.ip_address(fields[1]).compressed)
-        except (IndexError, ValueError):
-            raise ResolverInspectionError("Invalid system DNS server") from None
-    return servers
-
-
-def verify_system_dns(dns_servers):
-    # Applications may read resolv.conf directly even when NSS uses resolve.
-    # Per-link routing cannot protect those applications from upstream DNS.
-    servers = system_resolver_nameservers()
-    if not servers or not servers <= {"127.0.0.53", "127.0.0.54"}:
-        raise ResolverInspectionError("System DNS does not use the VPN resolver")
-
-
-def run_resolvectl(arguments):
-    resolved_status(arguments, inspection=False)
-
-
-def systemd_resolved_manages_dns():
-    """Return True only when per-link resolvectl settings actually reach applications.
-
-    Debian 12 ships without systemd-resolved, and some Ubuntu setups keep a static
-    resolv.conf next to a running resolved. Both need the nftables DNS redirect instead.
-    """
-    if not os.path.lexists(RESOLVECTL_PATH):
-        return False
-    if not any(os.path.isfile(path) for path in SYSTEMD_RESOLVED_RUNTIME_FILES):
-        return False
-    # The non-stub systemd file lists upstreams without per-link routing.
-    # NSS alone cannot cover programs that read resolv.conf directly.
-    try:
-        servers = system_resolver_nameservers()
-    except ResolverInspectionError:
-        return False
-    return bool(servers) and servers <= {"127.0.0.53", "127.0.0.54"}
-
-
-def warp_dns_backend():
-    return "resolved" if systemd_resolved_manages_dns() else "nftables"
-
-
-def validate_dns_backend_installation():
-    if warp_dns_backend() == "resolved":
-        validate_installed_executable(RESOLVECTL_PATH)
-        return
-    try:
-        validate_installed_executable(NFT_PATH)
-    except MissingHelperDependency:
-        raise
-    except HelperError as failure:
-        if not os.path.lexists(NFT_PATH):
-            raise MissingHelperDependency("nft is unavailable") from None
-        raise failure
-
-
-def nft_dns_redirect_ruleset(dns_servers, tunnel_ipv6=False, interface_name="ozero0"):
-    """Redirect local DNS over our tunnel, leaving other tunnel traffic alone.
-
-    Loopback stubs (systemd-resolved, dnsmasq, unbound) stay reachable; their upstream
-    queries are rewritten like any other, so /etc/resolv.conf is never edited.
-    """
-    if not isinstance(interface_name, str) or not re.fullmatch(r"(?i:ozero)[A-Za-z0-9_.-]{0,10}", interface_name):
-        raise DnsRedirectError("The DNS redirect tunnel identity is invalid")
-    foreign_tunnel = (
-        'meta oifname != "' + interface_name + '" '
-        'meta oifkind { "tun", "wireguard", "vti", "vti6", "xfrm", "ovpn" } return'
-    )
-    ipv4 = []
-    ipv6 = []
-    for server in dns_servers:
-        address = ipaddress.ip_address(server)
-        (ipv4 if address.version == 4 else ipv6).append(address.compressed)
-    if not ipv4 and not ipv6:
-        raise DnsRedirectError("The tunnel DNS server list is empty")
-    lines = [
-        "table inet " + NFT_DNS_TABLE + " {",
-        "  chain output_nat {",
-        "    type nat hook output priority -100; policy accept;",
-        "    ip daddr 127.0.0.0/8 return",
-        "    ip6 daddr ::1 return",
-        "    " + foreign_tunnel,
-    ]
-    if ipv4:
-        lines.append("    ip daddr { " + ", ".join(ipv4) + " } return")
-        lines.append("    meta nfproto ipv4 meta l4proto { tcp, udp } th dport 53 dnat ip to " + ipv4[0])
-    if ipv6 and tunnel_ipv6:
-        lines.append("    ip6 daddr { " + ", ".join(ipv6) + " } return")
-        lines.append("    meta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 dnat ip6 to " + ipv6[0])
-    lines.append("  }")
-    lines.extend([
-        "  chain dns_egress {",
-        "    ip daddr 127.0.0.0/8 return",
-        "    ip6 daddr ::1 return",
-        "    " + foreign_tunnel,
-        # Existing conntrack entries can bypass the NAT hook. Never allow their
-        # DNS packets to escape over the physical link while this lease is active.
-        '    meta l4proto { tcp, udp } th dport 53 meta oifname != "' + interface_name + '" drop',
-    ])
-    if not ipv4:
-        lines.append("    ip daddr != 127.0.0.0/8 meta l4proto { tcp, udp } th dport 53 drop")
-    if not (ipv6 and tunnel_ipv6):
-        # Without a tunnel IPv6 resolver an IPv6 query would leave through the physical link.
-        lines.append("    meta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 drop")
-    lines.append("  }")
-    lines.extend([
-        "  chain postrouting_filter {",
-        "    type filter hook postrouting priority 0; policy accept;",
-        # A socket UID exists for local socket traffic. Forwarded packets have
-        # no local socket, so they cannot enter this chain.
-        "    meta skuid >= 0 jump dns_egress",
-        "  }",
-    ])
-    lines.append("}")
-    return "\n".join(lines) + "\n"
-
-
-def run_nft(arguments, input_text=None, stage="The DNS redirect could not be applied"):
-    command = "nft " + " ".join(arguments)
-    try:
-        result = subprocess.run(
-            [NFT_PATH, *arguments],
-            input=None if input_text is None else input_text.encode("utf-8"),
-            stdin=subprocess.DEVNULL if input_text is None else None,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=IP_TIMEOUT_SECONDS,
-            check=False,
-            close_fds=True,
-            env=SAFE_ENVIRONMENT,
-            shell=False,
-        )
-    except FileNotFoundError:
-        raise MissingHelperDependency("nft is unavailable") from None
-    except subprocess.TimeoutExpired:
-        raise DnsRedirectError(f"{stage}: {command} timed out after {IP_TIMEOUT_SECONDS}s") from None
-    except OSError as failure:
-        raise DnsRedirectError(f"{stage}: could not execute {command} (errno {failure.errno})") from None
-    return result
-
-
-def nft_failure_detail(result):
-    text = result.stderr[:MAX_PROC_OUTPUT_BYTES].decode("utf-8", "replace")
-    return " ".join(text.split())[:160] or "no diagnostic output"
-
-
-def nft_dns_redirect_present():
-    if not os.path.lexists(NFT_PATH):
-        return False
-    result = run_nft(["list", "table", "inet", NFT_DNS_TABLE], stage="The DNS redirect could not be inspected")
-    return result.returncode == 0
-
-
-def nft_dns_redirect_handle(owner):
-    if owner is None:
-        return None
-    expected = "ozero_" + validate_uuid(owner).replace("-", "")
-    if not os.path.lexists(NFT_PATH):
-        raise MissingHelperDependency("nft is unavailable")
-    result = run_nft(["-j", "list", "table", "inet", NFT_DNS_TABLE], stage="The DNS redirect could not be inspected")
-    if result.returncode != 0:
-        detail = nft_failure_detail(result)
-        if "No such file or directory" in detail or "does not exist" in detail:
-            return None
-        raise DnsRedirectError(f"The DNS redirect could not be inspected: {detail}")
-    try:
-        entries = json.loads(result.stdout)["nftables"]
-        handle = None
-        marker = False
-        for entry in entries:
-            table = entry.get("table", {})
-            if (table.get("family") == "inet" and table.get("name") == NFT_DNS_TABLE
-                    and type(table.get("handle")) is int
-                    and table["handle"] > 0):
-                handle = table["handle"]
-            chain = entry.get("chain", {})
-            if (chain.get("family") == "inet" and chain.get("table") == NFT_DNS_TABLE
-                    and chain.get("name") == expected):
-                marker = True
-        return handle if marker else None
-    except (ValueError, KeyError, TypeError, AttributeError):
-        raise DnsRedirectError("The DNS redirect ownership could not be inspected") from None
-
-
-def apply_nft_dns_redirect(dns_servers, tunnel_ipv6=False, owner=None, interface_name="ozero0"):
-    if owner is None:
-        raise DnsRedirectError("The DNS redirect lease identity is unavailable")
-    owner = validate_uuid(owner)
-    ruleset = nft_dns_redirect_ruleset(dns_servers, tunnel_ipv6, interface_name)
-    # Exclusive creation preserves any existing table owned by another process.
-    script = ("create table inet " + NFT_DNS_TABLE + "\n" + ruleset
-              + "add chain inet " + NFT_DNS_TABLE + " ozero_" + owner.replace("-", "") + "\n")
-    result = run_nft(["-f", "-"], input_text=script)
-    if result.returncode != 0:
-        raise DnsRedirectError(
-            f"The DNS redirect could not be applied: nft exited with status {result.returncode} "
-            f"({nft_failure_detail(result)})"
-        )
-    if nft_dns_redirect_handle(owner) is None:
-        raise DnsRedirectError("The DNS redirect could not be verified after nft applied it")
-
-
-def remove_nft_dns_redirect(owner=None):
-    handle = nft_dns_redirect_handle(owner)
-    if handle is None:
-        return
-    result = run_nft(["delete", "table", "inet", "handle", str(handle)], stage="The DNS redirect could not be removed")
-    if result.returncode == 0:
-        return
-    detail = nft_failure_detail(result)
-    if "No such file or directory" in detail or "does not exist" in detail:
-        return
-    raise DnsRedirectError(
-        f"The DNS redirect could not be removed: nft exited with status {result.returncode} ({detail})"
-    )
-
-
-def tunnel_link_index(interface_name):
-    try:
-        index = socket.if_nametoindex(interface_name)
-    except OSError:
-        raise HelperError("The tunnel link identity is unavailable") from None
-    if index <= 0:
-        raise HelperError("The tunnel link identity is unavailable")
-    return index
-
-
-def tunnel_link_matches(interface_name, link_index):
-    if link_index is None:
-        return False
-    try:
-        current_index = socket.if_nametoindex(interface_name)
-    except OSError:
-        return False
-    return current_index == link_index
-
-
-def revert_warp_dns(interface_name, backend=None, link_index=None, owner=None):
-    if link_index is None:
-        # Legacy journals did not record link identity or tag the nft table.
-        # Never revert a link by name or delete an untagged table.
-        if backend in (None, "resolved") and legacy_link_exists(interface_name):
-            raise HelperError("Legacy DNS link ownership cannot be established; cleanup must be retried")
-        if backend in (None, "nftables") and legacy_nft_table_exists():
-            if owner is not None and nft_dns_redirect_handle(owner) is not None:
-                remove_nft_dns_redirect(owner)
-                return
-            raise DnsRedirectError("Legacy DNS redirect ownership cannot be established; cleanup must be retried")
-        return
-    matches = tunnel_link_matches(interface_name, link_index)
-    if backend == "nftables" and link_index is not None:
-        # A tagged table can outlive its link. Its lease identity proves ownership.
-        remove_nft_dns_redirect(owner)
-    elif backend == "resolved" and matches:
-        run_resolvectl(["revert", str(link_index)])
-
-
-def legacy_link_exists(interface_name):
-    try:
-        return socket.if_nametoindex(interface_name) != 0
-    except OSError:
-        # Verify absence through netlink rather than treating every error as absence.
-        links = query_ip_json(["link", "show"])
-        if not isinstance(links, list) or any(not isinstance(link, dict) for link in links):
-            raise HelperError("The legacy tunnel link could not be inspected")
-        return any(link.get("ifname") == interface_name for link in links)
-
-
-def legacy_nft_table_exists():
-    if not os.path.lexists(NFT_PATH):
-        raise MissingHelperDependency("nft is unavailable; legacy DNS redirect cannot be inspected")
-    result = run_nft(["-j", "list", "table", "inet", NFT_DNS_TABLE], stage="The DNS redirect could not be inspected")
-    if result.returncode == 0:
-        return True
-    detail = nft_failure_detail(result)
-    if "No such file or directory" in detail or "does not exist" in detail:
-        return False
-    raise DnsRedirectError(f"The legacy DNS redirect could not be inspected: {detail}")
-
-
-def interface_has_ipv6(interface_name, proc_path="/proc/net/if_inet6"):
-    try:
-        with open(proc_path, "r", encoding="ascii", errors="replace") as stream:
-            entries = stream.read(1 << 20).splitlines()
-    except OSError:
-        return False
-    for entry in entries:
-        fields = entry.split()
-        # Link-local (scope 0x20) addresses cannot carry DNS through the tunnel.
-        if len(fields) == 6 and fields[5] == interface_name and fields[3] != "20":
-            return True
-    return False
-
-
-def apply_warp_dns(interface_name, dns_servers, backend=None, link_index=None, owner=None):
-    if link_index is not None and tunnel_link_index(interface_name) != link_index:
-        raise HelperError("The tunnel link identity changed")
-    if (backend or warp_dns_backend()) != "resolved":
-        apply_nft_dns_redirect(dns_servers, tunnel_ipv6=interface_has_ipv6(interface_name), owner=owner,
-                               interface_name=interface_name)
-        return
-    validate_resolved_dns_root_exclusive(interface_name)
-    link = str(link_index) if link_index is not None else interface_name
-    run_resolvectl(["dns", link, *dns_servers])
-    run_resolvectl(["domain", link, "~."])
-    run_resolvectl(["default-route", link, "yes"])
-    verify_system_dns(dns_servers)

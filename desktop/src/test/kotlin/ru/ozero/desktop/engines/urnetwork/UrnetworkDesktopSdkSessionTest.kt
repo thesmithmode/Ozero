@@ -7,6 +7,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.json.JSONObject
@@ -52,6 +53,46 @@ class UrnetworkDesktopSdkSessionTest {
         assertEquals(1, calls.count { it == "urnet_network_space_close" })
         assertEquals(1, calls.count { it == "urnet_network_space_manager_close" })
         assertEquals(1, calls.count { it == "urnet_connect_view_controller_disconnect" })
+    }
+
+    @Test
+    fun `service controller release failure retains the device and route until retry`() {
+        val calls = mutableListOf<String>()
+        var failLocationRelease = true
+        val api = nativeApi(calls) { name, args ->
+            when (name) {
+                "urnet_device_local_open_locations_view_controller" -> 31L
+                "urnet_device_local_open_subscription_balance_view_controller" -> 32L
+                "urnet_connect_view_controller_get_selected_location" -> Memory(3).apply { setString(0, "{}") }
+                "urnet_subscription_balance_view_controller_get_last_fetch_error" -> Memory(1).apply {
+                    setString(0, "")
+                }
+                "urnet_subscription_balance_view_controller_get_is_loaded" -> 0.toByte()
+                "urnet_locations_view_controller_filter_locations",
+                "urnet_subscription_balance_view_controller_start",
+                "urnet_device_local_close_locations_view_controller",
+                "urnet_subscription_balance_view_controller_close" -> {
+                    calls += name
+                    Unit
+                }
+                "urnet_release" -> if (args.first() == 31L && failLocationRelease) 0.toByte() else null
+                else -> null
+            }
+        }
+        val bridge = UrnetworkPacketTunnelBridge(TestTunnel(), TestPacketPort())
+        val session = newSession(api, bootstrap(), bridge, calls, bridge.start())
+        assertEquals(UrnetworkServiceLoad.LOADING, session.serviceSnapshot("")?.balanceLoad)
+        assertThrows(IllegalStateException::class.java) { session.close() }
+        assertFalse("urnet_device_close" in calls)
+        assertFalse("route.close" in calls)
+        assertNull(session.serviceSnapshot(""))
+        failLocationRelease = false
+        session.close()
+        assertEquals(1, calls.count { it == "urnet_device_local_close_locations_view_controller" })
+        assertEquals(1, calls.count { it == "urnet_subscription_balance_view_controller_close" })
+        assertTrue(calls.indexOf("urnet_release:31") < calls.indexOf("urnet_device_close"))
+        assertTrue(calls.indexOf("urnet_release:32") < calls.indexOf("urnet_device_close"))
+        assertEquals(1, calls.count { it == "route.close" })
     }
 
     @Test

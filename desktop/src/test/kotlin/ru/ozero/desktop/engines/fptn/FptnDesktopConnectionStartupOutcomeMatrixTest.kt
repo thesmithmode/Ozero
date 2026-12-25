@@ -12,7 +12,6 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.stream.Stream
-import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -72,25 +71,12 @@ class FptnDesktopConnectionStartupOutcomeMatrixTest {
     ) {
         val connection = FptnDesktopConnection()
         try {
-            val event = invokePrivate(
-                connection,
-                "readEvent",
-                arrayOf(BufferedReader::class.java, Process::class.java),
+            val event = connection.readEvent(
                 BufferedReader(StringReader("{\"event\":\"ERROR\",\"code\":$code}")),
                 MatrixProcess(),
-            ) as JSONObject
-            val nativeMessage = invokePrivate(
-                connection,
-                "errorForCode",
-                arrayOf(Int::class.javaPrimitiveType!!),
-                event.optInt("code", 9),
-            ) as String
-            val userMessage = invokePrivate(
-                connection,
-                "safeFailure",
-                arrayOf(Throwable::class.java),
-                IllegalStateException(nativeMessage),
-            ) as String
+            )
+            val nativeMessage = connection.errorForCode(event.optInt("code", 9))
+            val userMessage = connection.safeFailure(IllegalStateException(nativeMessage))
 
             assertEquals("ERROR", event.optString("event"))
             assertEquals(expectedNativeMessage, nativeMessage)
@@ -143,16 +129,6 @@ class FptnDesktopConnectionStartupOutcomeMatrixTest {
         }
         throw AssertionError("FPTN did not reach $expected: ${connection.snapshot()}")
     }
-
-    private fun invokePrivate(
-        instance: Any,
-        name: String,
-        parameterTypes: Array<Class<*>>,
-        vararg args: Any,
-    ): Any =
-        instance.javaClass.getDeclaredMethod(name, *parameterTypes)
-            .apply { isAccessible = true }
-            .invoke(instance, *args)
 
     private class SessionFixture(failRouteCloseCount: Int = 0) {
         val workspace: Path = Files.createTempDirectory("ozero-fptn-startup-outcome")

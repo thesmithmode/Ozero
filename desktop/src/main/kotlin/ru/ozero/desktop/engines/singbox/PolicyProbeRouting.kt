@@ -1,0 +1,48 @@
+package ru.ozero.desktop.engines.singbox
+
+import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
+import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
+import ru.ozero.desktop.vpn.routing.DesktopRoutingRule
+import ru.ozero.shared.routing.RoutingRulePreview
+import ru.ozero.shared.routing.RoutingRulePreviewResult
+import ru.ozero.shared.routingui.RoutingConfig
+import ru.ozero.shared.routingui.RoutingGroupAction
+import ru.ozero.shared.routingui.RoutingGroupActionKind
+
+/** Project the effective groups onto the fixed public HTTPS endpoints, not onto arbitrary user traffic. */
+internal fun publicHealthProbePolicy(routing: RoutingConfig, engineId: String): DesktopRoutingPolicy {
+    val denied = PROBE_HOSTS.filterNot { routing.permitsPublicHealthProbe(it, engineId) }
+    val exclusions = if (denied.isEmpty()) {
+        emptyList()
+    } else {
+        listOf(
+            DesktopRoutingRule("health-exclusions", 0, true, domains = denied, action = DesktopRoutingAction.BLOCK),
+        )
+    }
+    return DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, exclusions)
+}
+
+private fun RoutingConfig.permitsPublicHealthProbe(host: String, engineId: String): Boolean {
+    // Each user group precedes the compiler's public-health override. For an unresolvable
+    // process/IP/SRS selector both match and fall-through are possible: neither may escape.
+    for (group in enabledGroups) {
+        val matching = RoutingRulePreview.check(copy(groups = listOf(group), privateDirect = false), host)
+        val throughActive = group.action.usesEngine(engineId)
+        when (matching) {
+            is RoutingRulePreviewResult.Match -> return throughActive
+            is RoutingRulePreviewResult.Uncertain -> if (!throughActive) return false
+            is RoutingRulePreviewResult.Default -> Unit
+            RoutingRulePreviewResult.InvalidDomain -> return false
+        }
+    }
+    // Only final Direct is overridden by the compiler for its known public probe destinations.
+    // Windows cannot start a configuration containing Direct. This permission is not itself a
+    // verification: the OS-specific verifier must still establish a new successful connection.
+    return finalAction.usesEngine(engineId) || finalAction.kind == RoutingGroupActionKind.DIRECT
+}
+
+private fun RoutingGroupAction.usesEngine(active: String): Boolean = when (kind) {
+    RoutingGroupActionKind.AUTO -> true
+    RoutingGroupActionKind.ENGINE -> engineId == active
+    RoutingGroupActionKind.DIRECT, RoutingGroupActionKind.BLOCK -> false
+}

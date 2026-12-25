@@ -3,9 +3,14 @@ package ru.ozero.desktop.vpn.linux
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.IOException
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.nio.ByteBuffer
+import java.nio.channels.SelectionKey
+import java.nio.channels.Selector
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import java.util.concurrent.CompletableFuture
@@ -13,10 +18,28 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class LinuxTelegramUnderlayRelayTest {
+    @Test
+    fun `full fallback request is explicit and cannot be applied to physical underlay`() {
+        val parent = "11111111-1111-4111-8111-111111111111"
+        val request = LinuxTelegramUnderlayRelay.buildStartRequest(
+            1000, "tgwss-warp-egress", 439, parent, "ozero-warp-lab", fullFallbackIpv6 = false,
+        )
+        assertTrue(request.getBoolean("fullFallback"))
+        assertFalse(request.getBoolean("ipv6Enabled"))
+        assertEquals(parent, request.getString("parentLeaseId"))
+        assertThrows(IllegalArgumentException::class.java) {
+            LinuxTelegramUnderlayRelay.buildStartRequest(
+                1000, "tgwss-underlay", 438, null, null, fullFallbackIpv6 = true,
+            )
+        }
+    }
+
     @Test
     fun `default socket connect allows the bounded handshake budget instead of one millisecond`() {
         assertEquals(5_000, LinuxTelegramUnderlayRelay.underlayConnectTimeoutMillis(0))
@@ -210,9 +233,92 @@ class LinuxTelegramUnderlayRelayTest {
         )
     }
 
+    @Test
+    fun `full fallback UDP negotiates the exact local source port and relays real framed packets`() {
+        val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+        DatagramSocket(0, loopback).use { peer ->
+            peer.soTimeout = 3_000
+            val port = peer.localPort
+            var actualSource = 0
+            val handshake = runSocksHandshake(
+                reply = byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, (port shr 8).toByte(), port.toByte()),
+                fullFallbackIpv6 = true,
+            ) { session ->
+                session.openFullWarpUdpAssociation().use { association ->
+                    check(!association.channel.isBlocking)
+                    actualSource = (association.channel.localAddress as InetSocketAddress).port
+                    val message = byteArrayOf(0, 0, 0, 1, 93, 184.toByte(), 216.toByte(), 34, 0x46, 0xA0.toByte(), 7)
+                    assertEquals(message.size, association.channel.write(ByteBuffer.wrap(message)))
+                    val received = DatagramPacket(ByteArray(128), 128)
+                    peer.receive(received)
+                    assertEquals(actualSource, received.port)
+                    assertArrayEquals(message, received.data.copyOf(received.length))
+                    val reply = message + byteArrayOf(8, 9, 10)
+                    peer.send(DatagramPacket(reply, reply.size, received.socketAddress))
+                    Selector.open().use { selector ->
+                        association.channel.register(selector, SelectionKey.OP_READ)
+                        assertTrue(selector.select(3_000) > 0)
+                        val result = ByteBuffer.allocate(128)
+                        assertEquals(reply.size, association.channel.read(result))
+                        assertArrayEquals(reply, result.array().copyOf(result.position()))
+                    }
+                }
+            }
+            assertArrayEquals(
+                byteArrayOf(5, 3, 0, 1, 127, 0, 0, 1, (actualSource shr 8).toByte(), actualSource.toByte()),
+                handshake.connectRequest,
+            )
+            assertEquals(32, handshake.authentication[13].toInt() and 0xff)
+            // The association was closed, not retained until the session is torn down.
+            DatagramSocket(actualSource, loopback).use { assertTrue(it.isBound) }
+        }
+    }
+
+    @Test
+    fun `invalid full UDP helper endpoint aborts the control and releases its bound local port`() {
+        val cases = listOf(
+            byteArrayOf(5, 0, 0, 1, 192.toByte(), 0, 2, 1, 1, 2) to IOException::class.java,
+            byteArrayOf(5, 5, 0, 1, 127, 0, 0, 1, 1, 2) to IOException::class.java,
+            byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 0) to IllegalStateException::class.java,
+        )
+        val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+        for ((reply, expectedFailure) in cases) {
+            val handshake = runSocksHandshake(reply = reply, fullFallbackIpv6 = true) { session ->
+                assertThrows(expectedFailure) { session.openFullWarpUdpAssociation() }
+            }
+            val request = handshake.connectRequest
+            assertArrayEquals(byteArrayOf(5, 3, 0, 1, 127, 0, 0, 1), request.copyOfRange(0, 8))
+            val port = ((request[8].toInt() and 0xff) shl 8) or (request[9].toInt() and 0xff)
+            assertTrue(port > 0)
+            DatagramSocket(port, loopback).use { assertTrue(it.isBound) }
+        }
+    }
+
+    @Test
+    fun `full fallback IPv4-only mode refuses IPv6 and printable DNS auth uses the exact session secret`() {
+        newSession(12345, fullFallbackIpv6 = false).use { session ->
+            assertThrows(IllegalStateException::class.java) {
+                session.connectFullWarpTarget(InetSocketAddress(InetAddress.getByName("2606:4700:4700::1111"), 443), 1)
+            }
+        }
+        val handshake = runSocksHandshake(
+            reply = byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 0), fullFallbackIpv6 = false,
+        ) { session ->
+            session.fullWarpDnsSocketFactory()
+                .createSocket(InetAddress.getByAddress(byteArrayOf(1, 1, 1, 1)), 443).close()
+        }
+        val token = ByteArray(32) { (it + 1).toByte() }
+        assertArrayEquals(
+            Base64.getUrlEncoder().withoutPadding().encode(token),
+            handshake.authentication.copyOfRange(14, handshake.authentication.size),
+        )
+        assertArrayEquals(byteArrayOf(5, 1, 0, 1, 1, 1, 1, 1, 1, 0xBB.toByte()), handshake.connectRequest)
+    }
+
     private fun runSocksHandshake(
         reply: ByteArray,
         expectConnectFailure: Boolean = false,
+        fullFallbackIpv6: Boolean? = null,
         connect: (LinuxTelegramUnderlayRelay.Session) -> Unit,
     ): SocksHandshake {
         val token = ByteArray(32) { (it + 1).toByte() }
@@ -254,7 +360,7 @@ class LinuxTelegramUnderlayRelayTest {
                 }.toByteArray()
                 output.write(reply)
                 output.flush()
-                if (!expectConnectFailure) socket.getInputStream().read()
+                if (!expectConnectFailure) assertEquals(-1, input.read())
                 SocksHandshake(greeting, authentication, connectRequest)
             }
         }
@@ -267,8 +373,9 @@ class LinuxTelegramUnderlayRelayTest {
                 ) {},
                 port = server.localPort,
                 token = token,
+                fullFallbackIpv6 = fullFallbackIpv6,
             )
-            connect(session)
+            session.use { connect(it) }
             return future.get(3, TimeUnit.SECONDS)
         } finally {
             server.close()
@@ -276,7 +383,10 @@ class LinuxTelegramUnderlayRelayTest {
         }
     }
 
-    private fun newSession(port: Int): LinuxTelegramUnderlayRelay.Session = LinuxTelegramUnderlayRelay.Session(
+    private fun newSession(
+        port: Int,
+        fullFallbackIpv6: Boolean? = null,
+    ): LinuxTelegramUnderlayRelay.Session = LinuxTelegramUnderlayRelay.Session(
         lease = LinuxHelperSessionLease(
             leaseId = "12345678-1234-4234-8234-123456789abc",
             ready = LinuxHelperReady(ready = "READY", port = port, token = ByteArray(32)),
@@ -284,6 +394,7 @@ class LinuxTelegramUnderlayRelayTest {
         ) {},
         port = port,
         token = ByteArray(32),
+        fullFallbackIpv6 = fullFallbackIpv6,
     )
 
     private data class SocksHandshake(

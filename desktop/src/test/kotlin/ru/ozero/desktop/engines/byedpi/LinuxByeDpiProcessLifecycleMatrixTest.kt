@@ -51,11 +51,52 @@ class LinuxByeDpiProcessLifecycleMatrixTest {
                 fixture.launcher.start(fixture.executable, 10_801, emptyList())
             }
 
-            assertEquals(case.failureMessage, failure.message)
             assertEquals(1, fixture.helper.stopTimeouts.size)
             assertEquals(120_000L, fixture.helper.stopTimeouts.single())
-            if (case.stopFailure) assertEquals(1, failure.suppressed.size)
+            if (case.stopFailure) {
+                val pending = failure as ByeDpiLaunchException
+                assertEquals(case.failureMessage, pending.cause?.message)
+                assertEquals(1, pending.cause?.suppressed?.size)
+                assertFalse(pending.pendingProcess is ByeDpiManagedProcess)
+                fixture.helper.stopFailure = false
+                assertTrue(pending.pendingProcess.terminate(5))
+                assertEquals(listOf(120_000L, 120_000L), fixture.helper.stopTimeouts)
+                assertEquals(listOf(fixture.helper.requestedLeaseId), fixture.helper.pendingStops)
+            } else {
+                assertEquals(case.failureMessage, failure.message)
+            }
         }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `startup without READY and failed broker cleanup retains exact owner and blocks another start`() {
+        val fixture = fixture(LinuxHelperReady("READY 42424", 42_424), alive = true, stopFailure = true)
+        fixture.helper.startFailure = IOException("start timed out")
+        fixture.helper.reportPendingStart = true
+        assertTrue(fixture.executable.toFile().setExecutable(true))
+        val engine = ByeDpiDesktopEngine.forTesting(
+            executable = fixture.executable,
+            processLauncher = fixture.launcher,
+            availabilityProvider = { ByeDpiDesktopCapabilities(true, true, true, "ready") },
+            portAllocator = { 24_321 },
+            readinessProbe = { error("No ready process") },
+        )
+        val first = assertThrows(IllegalStateException::class.java) {
+            engine.start("""{"socksPort":0}""")
+        }
+        val carrier = first.cause as ByeDpiLaunchException
+        assertFalse(carrier.pendingProcess is ByeDpiManagedProcess)
+        assertEquals("start timed out", carrier.cause?.message)
+        assertTrue(engine.state() is ByeDpiDesktopEngine.State.Failed)
+        assertThrows(IOException::class.java) { engine.stop() }
+        assertTrue(engine.state() is ByeDpiDesktopEngine.State.Failed)
+        assertThrows(IOException::class.java) { engine.start("""{"socksPort":0}""") }
+        assertEquals(1, fixture.helper.startCount)
+        fixture.helper.stopFailure = false
+        assertEquals(ByeDpiDesktopEngine.State.Stopped, engine.stop())
+        assertEquals(List(3) { fixture.helper.requestedLeaseId }, fixture.helper.pendingStops)
+        assertEquals(1, fixture.helper.startCount)
     }
 
     @Test
@@ -192,11 +233,15 @@ class LinuxByeDpiProcessLifecycleMatrixTest {
     private class FakeHelper(
         ready: LinuxHelperReady = LinuxHelperReady("READY 42424", 42_424),
         exited: Boolean = false,
-        private val stopFailure: Boolean = false,
+        var stopFailure: Boolean = false,
     ) : LinuxByeDpiHelper {
         private val exitSignal = CompletableFuture<Int>().also { if (exited) it.complete(9) }
         val stopTimeouts = mutableListOf<Long>()
         val cancelTimeouts = mutableListOf<Long>()
+        val pendingStops = mutableListOf<String>()
+        var requestedLeaseId: String? = null
+            private set
+        var reportPendingStart = false
         var startCount = 0
             private set
         var startTimeout: Long? = null
@@ -213,17 +258,31 @@ class LinuxByeDpiProcessLifecycleMatrixTest {
             if (!exitSignal.isDone) exitSignal.complete(0)
         }
 
+        override fun stop(leaseId: String, timeoutMillis: Long) {
+            pendingStops += leaseId
+            lease.stop(timeoutMillis)
+        }
+
         override fun cancelPendingStart(timeoutMillis: Long): Boolean {
             cancelTimeouts += timeoutMillis
             cancelFailure?.let { throw it }
             return cancelResult
         }
 
-        override fun start(leaseId: String, payload: JSONObject, timeoutMillis: Long): LinuxHelperSessionLease {
+        override fun start(
+            leaseId: String,
+            payload: JSONObject,
+            timeoutMillis: Long,
+            onCleanupFailed: (String) -> Unit,
+        ): LinuxHelperSessionLease {
             startCount += 1
+            requestedLeaseId = leaseId
             startTimeout = timeoutMillis
             this.payload = payload
-            startFailure?.let { throw it }
+            startFailure?.let {
+                if (reportPendingStart) onCleanupFailed(leaseId)
+                throw it
+            }
             return lease
         }
     }

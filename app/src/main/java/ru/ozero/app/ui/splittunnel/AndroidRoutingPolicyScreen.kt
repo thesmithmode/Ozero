@@ -116,7 +116,11 @@ internal fun AndroidRoutingPolicyScreen(
             onDismiss = { editor.preset = null },
             onConfirm = {
                 if (config != null && enabled) {
-                    val next = if (selected == "russia") androidRussiaPreset() else RoutingPresets.fullTunnel()
+                    val next = if (selected == "russia") {
+                        RoutingPresets.russiaForAndroid()
+                    } else {
+                        RoutingPresets.fullTunnel()
+                    }
                     onChange(next.copy(dnsProvider = config.dnsProvider))
                     editor.draft = null
                 }
@@ -430,15 +434,6 @@ private fun androidActionLabel(action: ru.ozero.shared.routingui.RoutingGroupAct
 
 private fun androidGroupSummary(group: RoutingGroup): String {
     return "${androidActionLabel(group.action)} · ${routingGroupSourceSummary(group)}"
-}
-
-private fun androidRussiaPreset(): RoutingConfig {
-    val preset = RoutingPresets.russia()
-    return preset.copy(
-        groups = preset.groups.map { group ->
-            group.copy(sources = group.sources.copy(processNames = emptyList()))
-        },
-    )
 }
 
 @Composable

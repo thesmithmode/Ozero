@@ -570,8 +570,12 @@ class FptnEngineTest {
         assertEquals(listOf("127.0.0.1", "127.0.0.1"), ws.createdServerIps)
         assertEquals(listOf("access", "access"), ws.createdAccessTokens)
         assertEquals(listOf(11L, 11L), ws.runHandles)
+        assertEquals(listOf(11L), ws.stoppedHandles)
+        assertEquals(listOf(11L), ws.destroyedHandles)
 
         engine.stop()
+        assertEquals(listOf(11L, 11L), ws.stoppedHandles)
+        assertEquals(listOf(11L, 11L), ws.destroyedHandles)
     }
 
     @Test
@@ -714,6 +718,150 @@ class FptnEngineTest {
     }
 
     @Test
+    fun `failure to open tun is reported without allocating a native client`() = runTest {
+        val ws = FakeWebSocketClient()
+        engine = FptnEngine(
+            store,
+            wsClient = ws,
+            httpsClient = FakeHttpsClient(
+                postResponses = ArrayDeque(listOf(FptnNativeResponse(200, """{"access_token":"access"}""", ""))),
+            ),
+            tunIo = object : FptnTunIo {
+                override fun open(tunFd: Int): FptnTunStreams = throw IOException("fixture open failure")
+            },
+        )
+        assertIs<StartResult.Success>(
+            engine.start(EngineConfig.Fptn(token = "fptn:${validTokenB64(host = "127.0.0.1")}"), Upstream.None),
+        )
+        assertEquals("Could not open FPTN TUN", assertIs<TunAttachResult.Failure>(engine.attachTun(42)).reason)
+        assertTrue(ws.createdServerIps.isEmpty())
+        engine.stop()
+        assertTrue(ws.destroyedHandles.isEmpty())
+    }
+
+    @Test
+    fun `empty native handle never starts or transfers tun ownership`() = runTest {
+        val ws = FakeWebSocketClient(createdHandle = 0L)
+        var aborted = false
+        var transferred = false
+        engine = FptnEngine(
+            store,
+            wsClient = ws,
+            httpsClient = FakeHttpsClient(
+                postResponses = ArrayDeque(listOf(FptnNativeResponse(200, """{"access_token":"access"}""", ""))),
+            ),
+            tunIo = fakeTunIo(onAttachAbort = { aborted = true }, onAttachComplete = { transferred = true }),
+        )
+        assertIs<StartResult.Success>(
+            engine.start(EngineConfig.Fptn(token = "fptn:${validTokenB64(host = "127.0.0.1")}"), Upstream.None),
+        )
+
+        assertIs<TunAttachResult.Failure>(engine.attachTun(DETACHED_READ_WRITE_FD))
+        assertTrue(aborted)
+        assertFalse(transferred)
+        assertTrue(ws.runHandles.isEmpty())
+        assertTrue(ws.destroyedHandles.isEmpty())
+    }
+
+    @Test
+    fun `native refusal to start aborts transfer and releases the client`() = runTest {
+        val ws = FakeWebSocketClient(runResult = false)
+        var aborted = false
+        var transferred = false
+        engine = FptnEngine(
+            store,
+            wsClient = ws,
+            httpsClient = FakeHttpsClient(
+                postResponses = ArrayDeque(listOf(FptnNativeResponse(200, """{"access_token":"access"}""", ""))),
+            ),
+            tunIo = fakeTunIo(onAttachAbort = { aborted = true }, onAttachComplete = { transferred = true }),
+        )
+        assertIs<StartResult.Success>(
+            engine.start(EngineConfig.Fptn(token = "fptn:${validTokenB64(host = "127.0.0.1")}"), Upstream.None),
+        )
+
+        assertIs<TunAttachResult.Failure>(engine.attachTun(DETACHED_READ_WRITE_FD))
+        assertTrue(aborted)
+        assertFalse(transferred)
+        assertEquals(listOf(11L), ws.destroyedHandles)
+        engine.stop()
+        assertEquals(listOf(11L), ws.destroyedHandles)
+    }
+
+    @Test
+    fun `failed native destruction retains owner for retry instead of replacing it`() = runTest {
+        val ws = FakeWebSocketClient(runResult = false)
+        ws.destroyFailure = IllegalStateException("destroy unavailable")
+        val config = EngineConfig.Fptn(token = "fptn:${validTokenB64(host = "127.0.0.1")}")
+        engine = FptnEngine(
+            store,
+            wsClient = ws,
+            httpsClient = FakeHttpsClient(
+                postResponses = ArrayDeque(listOf(FptnNativeResponse(200, """{"access_token":"access"}""", ""))),
+            ),
+            tunIo = fakeTunIo(),
+        )
+        assertIs<StartResult.Success>(engine.start(config, Upstream.None))
+        assertIs<TunAttachResult.Failure>(engine.attachTun(DETACHED_READ_WRITE_FD))
+        assertIs<StartResult.Failure>(engine.start(config, Upstream.None))
+        assertEquals(listOf(11L, 11L), ws.destroyedHandles)
+        assertEquals(listOf(11L), ws.runHandles)
+        assertFailsWith<IllegalStateException> { engine.stop() }
+        assertEquals(listOf(11L, 11L, 11L), ws.destroyedHandles)
+
+        // The chain may have removed the failed engine from its active list.
+        // The next start itself must perform the retained cleanup before auth.
+        ws.destroyFailure = null
+        assertIs<StartResult.Success>(engine.start(config, Upstream.None))
+        assertEquals(listOf(11L, 11L, 11L, 11L), ws.destroyedHandles)
+    }
+
+    @Test
+    fun `start never silently replaces an active transport`() = runTest {
+        val ws = FakeWebSocketClient()
+        val config = EngineConfig.Fptn(token = "fptn:${validTokenB64(host = "127.0.0.1")}")
+        engine = FptnEngine(
+            store,
+            wsClient = ws,
+            httpsClient = FakeHttpsClient(
+                postResponses = ArrayDeque(listOf(FptnNativeResponse(200, """{"access_token":"access"}""", ""))),
+            ),
+            tunIo = fakeTunIo(),
+        )
+        assertIs<StartResult.Success>(engine.start(config, Upstream.None))
+        assertIs<TunAttachResult.Success>(engine.attachTun(DETACHED_READ_WRITE_FD))
+        assertIs<StartResult.Failure>(engine.start(config, Upstream.None))
+        assertTrue(ws.stoppedHandles.isEmpty())
+        assertTrue(ws.destroyedHandles.isEmpty())
+        engine.stop()
+        assertEquals(listOf(11L), ws.destroyedHandles)
+    }
+
+    @Test
+    fun `native stop exception does not skip destruction and later stop is idempotent`() = runTest {
+        val ws = FakeWebSocketClient()
+        engine = FptnEngine(
+            store,
+            wsClient = ws,
+            httpsClient = FakeHttpsClient(
+                postResponses = ArrayDeque(listOf(FptnNativeResponse(200, """{"access_token":"access"}""", ""))),
+            ),
+            tunIo = fakeTunIo(),
+        )
+        assertIs<StartResult.Success>(
+            engine.start(EngineConfig.Fptn(token = "fptn:${validTokenB64(host = "127.0.0.1")}"), Upstream.None),
+        )
+        assertIs<TunAttachResult.Success>(engine.attachTun(DETACHED_READ_WRITE_FD))
+
+        ws.stopFailure = IllegalStateException("stop unavailable")
+        assertFailsWith<IllegalStateException> { engine.stop() }
+        assertEquals(listOf(11L), ws.destroyedHandles)
+        assertIs<TunAttachResult.Failure>(engine.attachTun(DETACHED_READ_WRITE_FD))
+        engine.stop()
+        assertEquals(listOf(11L), ws.destroyedHandles)
+    }
+
+    @Test
     fun `attachTun completes fd transfer only after native startup succeeds`() = runTest {
         var attachCompleted = false
         engine = FptnEngine(
@@ -758,7 +906,7 @@ class FptnEngineTest {
         assertTrue(failure.reason.contains("ownership transfer failed"))
         assertTrue(attachAborted)
         assertEquals(listOf(11L), ws.destroyedHandles)
-        assertNull(engine.getPrivate("_pfd"))
+        assertNull(checkNotNull(engine.getPrivate("transport")).getPrivate("_pfd"))
     }
 
     @Test
@@ -1824,12 +1972,16 @@ class FptnEngineTest {
         override val loadError: String? = null,
         private val createFailure: RuntimeException? = null,
         private val runFailure: RuntimeException? = null,
+        private val createdHandle: Long = 11L,
+        private val runResult: Boolean = true,
     ) : FptnWebSocketClient {
         override var onOpen: () -> Unit = {}
         override var onMessage: (ByteArray) -> Unit = {}
         override var onFailure: () -> Unit = {}
         override var onSocketOpened: (Int) -> Unit = {}
         var loadCalls = 0
+        var destroyFailure: RuntimeException? = null
+        var stopFailure: RuntimeException? = null
         val createdServerIps = mutableListOf<String>()
         val createdAccessTokens = mutableListOf<String>()
         val runHandles = mutableListOf<Long>()
@@ -1855,21 +2007,23 @@ class FptnEngineTest {
             createFailure?.let { throw it }
             createdServerIps += serverIp
             createdAccessTokens += accessToken
-            return 11L
+            return createdHandle
         }
 
         override fun nativeDestroy(handle: Long) {
             destroyedHandles += handle
+            destroyFailure?.let { throw it }
         }
 
         override fun nativeRun(handle: Long): Boolean {
             runFailure?.let { throw it }
             runHandles += handle
-            return true
+            return runResult
         }
 
         override fun nativeStop(handle: Long): Boolean {
             stoppedHandles += handle
+            stopFailure?.let { throw it }
             return true
         }
 

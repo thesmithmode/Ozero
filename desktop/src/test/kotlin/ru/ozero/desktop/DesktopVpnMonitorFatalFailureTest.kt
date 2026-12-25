@@ -20,7 +20,9 @@ class DesktopVpnMonitorFatalFailureTest {
         val caught = runCatching {
             runBlocking { DesktopVpnNetworkChanges.withSafetyPolling(native, emptyFlow()).toList() }
         }.exceptionOrNull()
-        assertSame(failure, caught)
+        // Coroutine stack-trace recovery may wrap the same fatal error across a channel boundary.
+        assertEquals(AssertionError::class.java, caught?.javaClass)
+        assertSame(failure, generateSequence(caught) { it.cause }.last())
         assertEquals(1, attempts)
     }
 }

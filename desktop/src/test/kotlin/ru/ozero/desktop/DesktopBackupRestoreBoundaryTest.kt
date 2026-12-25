@@ -1,6 +1,15 @@
 package ru.ozero.desktop
 
 import java.io.IOException
+import java.nio.file.Files
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import ru.ozero.desktop.settings.DesktopBackupArchive
+import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.shared.routingui.RoutingGroup
+import ru.ozero.shared.routingui.RoutingGroupAction
+import ru.ozero.shared.routingui.RoutingGroupSources
+import ru.ozero.shared.routingui.RoutingPresets
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
@@ -26,7 +35,7 @@ internal class DesktopBackupRestoreBoundaryTest : MainOrchestrationFixture() {
             assertEquals(
                 "Восстановлено: Настройки, WARP, FPTN и sing-box. Нет в файле: " +
                     "Профиль и транспорт WARP 2, Параметры и списки ByeDPI.",
-                restored.message(BackupCategory.entries.toSet()),
+                restored.message(BackupCategory.standard),
             )
         }
     }
@@ -46,6 +55,61 @@ internal class DesktopBackupRestoreBoundaryTest : MainOrchestrationFixture() {
                 state.restoreDesktopBackup(bad, setOf(BackupCategory.BYEDPI), onboardingImport = true)
                 assertEquals(previous, state.preferencesStore.load())
             }
+        }
+    }
+
+    @Test
+    fun `grouped routes round trip while legacy or partial restores preserve local policy`() {
+        val rules = RoutingPresets.fullTunnel().copy(
+            privateDirect = false,
+            groups = listOf(
+                RoutingGroup(
+                    id = "blocked-ads",
+                    name = "Ads",
+                    enabled = true,
+                    action = RoutingGroupAction.Block,
+                    sources = RoutingGroupSources(domainSuffixes = listOf("ads.example")),
+                ),
+            ),
+        )
+        val file = home.resolve("routing.ozbk")
+        val password = "exchange-passphrase".toCharArray()
+        DesktopBackupArchive.write(file, archive.copy(routingConfig = rules), password)
+        val fromDisk = DesktopBackupArchive.read(file, password)
+        assertEquals(rules, fromDisk.routingConfig)
+        val store = DesktopRoutingPolicyStore(home.resolve("recipient").resolve("policy.json"))
+        DesktopAppTestFixture(home, routingPolicyStore = store).use { fixture ->
+            val state = fixture.contentState()
+            state.applyDesktopRestore(state.restoreDesktopBackup(fromDisk, core, onboardingImport = true))
+            assertEquals(rules, state.routingPolicyStore.backupConfig())
+            assertEquals(rules, state.routingEditor.config)
+            state.restoreDesktopBackup(archive, core, onboardingImport = true)
+            state.restoreDesktopBackup(fromDisk, setOf(BackupCategory.MASQUE), onboardingImport = true)
+            assertEquals(rules, state.routingPolicyStore.backupConfig())
+        }
+        DesktopBackupArchive.write(
+            file,
+            archive.copy(routingConfig = rules, categories = setOf(BackupCategory.BYEDPI)),
+            password,
+        )
+        assertNull(DesktopBackupArchive.read(file, password).routingConfig)
+        password.fill('\u0000')
+    }
+
+    @Test
+    fun `late write failures roll routing back to the original bytes or an absent file`() {
+        val path = home.resolve("routing-payload.json")
+        val store = DesktopRoutingPolicyStore(path)
+        assertNull(store.backupConfig())
+        for (prior in listOf(null, """{"legacy":"preserve these exact bytes"}""".toByteArray())) {
+            if (prior != null) Files.write(path, prior)
+            assertThrows(DesktopBackupStoreWriteException::class.java) {
+                DesktopBackupStoreTransaction.run {
+                    replace(store::snapshot, store::restoreSnapshot) { store.saveConfig(RoutingPresets.fullTunnel()) }
+                    throw IOException("later store failed")
+                }
+            }
+            if (prior == null) assertNull(store.snapshot()) else assertArrayEquals(prior, store.snapshot())
         }
     }
 

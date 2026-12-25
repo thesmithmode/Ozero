@@ -30,12 +30,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import ru.ozero.app.ui.settings.engines.FptnAboutCard
 import ru.ozero.app.ui.settings.engines.FptnCard
 import ru.ozero.app.ui.settings.engines.FptnCardHeader
 import ru.ozero.app.ui.settings.engines.FptnTokenCard
 import ru.ozero.app.ui.settings.engines.FptnTokenLabels
+import ru.ozero.desktop.SHARED_POLICY_ENGINE_MESSAGE
 import ru.ozero.desktop.engines.fptn.FptnDesktopServer
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
@@ -53,6 +55,9 @@ class FptnTokenActions(
     val save: (String) -> Boolean = { false },
     val clearError: () -> Unit = {},
     val connectionError: String? = null,
+    val sharedPolicy: Boolean = false,
+    val autoSelect: Boolean = false,
+    val selectAuto: (() -> Unit)? = null,
 )
 
 @Composable
@@ -72,13 +77,13 @@ fun FptnDesktopSettingsScreen(
     scrollState: ScrollState = rememberScrollState(),
     tokenActions: FptnTokenActions = FptnTokenActions(),
 ) {
+    val sharedPolicy = tokenActions.sharedPolicy
     val active = state in setOf(
         DesktopVpnController.State.ACTIVE_UNVERIFIED,
         DesktopVpnController.State.VERIFIED,
     )
     val connected = state == DesktopVpnController.State.VERIFIED
-    var tokenDraft by remember(servers) { mutableStateOf("") }
-    val canSelectServer = canSelectFptnServer(state, operationPending)
+    val canSelectServer = !sharedPolicy && canSelectFptnServer(state, operationPending)
     val canConnect = servers.isNotEmpty() &&
         selectedServer != null &&
         state == DesktopVpnController.State.STOPPED &&
@@ -91,68 +96,70 @@ fun FptnDesktopSettingsScreen(
         OutlinedButton(onClick = onImport, enabled = canSelectServer) {
             Text(if (servers.isEmpty()) "Импортировать токен" else "Заменить токен")
         }
-        FptnTokenCard(
-            tokenDraft = tokenDraft,
-            error = tokenActions.importError,
-            labels = FptnTokenLabels(
-                title = desktopString("fptn_section_token"),
-                description = desktopString("fptn_section_token_description"),
-                hint = desktopString("fptn_token_hint"),
-                save = desktopString("fptn_token_save"),
-                edit = desktopString("fptn_token_edit"),
-                botHint = desktopString("fptn_bot_hint"),
-            ),
-            tokenEditing = true,
-            tokenSaving = !canSelectServer,
-            maskDraft = true,
-            onDraftChange = {
-                tokenDraft = it
-                tokenActions.clearError()
-            },
-            onEdit = {},
-            onSave = { if (tokenActions.save(tokenDraft.trim())) tokenDraft = "" },
-        )
+        DesktopFptnTokenCard(servers, canSelectServer, tokenActions)
         FptnCard("fptn_bypass_card") {
             FptnCardHeader(Icons.Filled.Lock, "SNI")
             FptnSniEditor(
                 state = sniEditorState,
                 actions = sniEditorActions,
-                enabled = state == DesktopVpnController.State.STOPPED && !operationPending,
+                enabled = canSelectServer,
             )
         }
         if (servers.isNotEmpty()) {
             FptnCard("fptn_server_list") {
-                FptnCardHeader(Icons.Filled.LocationOn, "Ваши VPN-серверы")
+                FptnCardHeader(Icons.Filled.LocationOn, desktopString("fptn_section_servers"))
+                tokenActions.selectAuto?.let { selectAuto ->
+                    FptnAutoServerRow(tokenActions.autoSelect, canSelectServer, selectAuto)
+                }
                 servers.forEach { server ->
-                    FptnServerRow(server, server == selectedServer, canSelectServer) { onSelectServer(server) }
+                    FptnServerRow(server, !tokenActions.autoSelect && server == selectedServer, canSelectServer) {
+                        onSelectServer(server)
+                    }
                 }
             }
         }
         tokenActions.connectionError?.takeUnless { it == failure }?.let { StatusCard(it) }
         failure?.let { StatusCard(it) }
-        Button(
-            onClick = if (active || state == DesktopVpnController.State.FAILED) onDisconnect else onConnect,
-            modifier = Modifier.fillMaxWidth(),
-            enabled = if (active || state == DesktopVpnController.State.FAILED) {
-                !operationPending
-            } else {
-                canConnect
-            },
-        ) {
-            Text(
-                when {
-                    operationPending -> "Подождите…"
-                    state == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "Проверка подключения…"
-                    connected || state == DesktopVpnController.State.FAILED -> "Отключить FPTN"
-                    else -> "Подключить FPTN"
+        if (sharedPolicy) {
+            StatusCard(SHARED_POLICY_ENGINE_MESSAGE)
+        } else {
+            Button(
+                onClick = if (active || state == DesktopVpnController.State.FAILED) onDisconnect else onConnect,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = if (active || state == DesktopVpnController.State.FAILED) {
+                    !operationPending
+                } else {
+                    canConnect
                 },
-            )
+            ) {
+                Text(
+                    when {
+                        operationPending -> "Подождите…"
+                        state == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "Проверка подключения…"
+                        connected || state == DesktopVpnController.State.FAILED -> "Отключить FPTN"
+                        else -> "Подключить FPTN"
+                    },
+                )
+            }
         }
         Text(FPTN_DESKTOP_TUN_NOTE, style = MaterialTheme.typography.bodySmall)
         Text(
             "Токен хранится локально, чтобы его не приходилось импортировать при каждом запуске.",
             style = MaterialTheme.typography.bodySmall,
         )
+    }
+}
+
+@Composable
+private fun FptnAutoServerRow(selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().testTag("fptn_server_auto")
+            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null, enabled = enabled)
+        Text(desktopString("fptn_server_auto"), modifier = Modifier.padding(start = 8.dp))
     }
 }
 
@@ -189,9 +196,9 @@ private fun FptnSniEditor(
     OutlinedTextField(
         value = state.draft,
         onValueChange = actions.onChange,
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-        label = { Text("SNI-домен") },
-        supportingText = { Text(state.error ?: "Сохранённое значение: ${state.saved}") },
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("fptn_sni_field"),
+        label = { Text(desktopString("fptn_section_sni")) },
+        supportingText = { Text(state.error ?: desktopString("desktop_fptn_saved_value", state.saved)) },
         isError = state.error != null,
         singleLine = true,
         enabled = enabled,
@@ -200,11 +207,13 @@ private fun FptnSniEditor(
         Button(
             onClick = actions.onSave,
             enabled = enabled && state.draft != state.saved,
-        ) { Text("Сохранить SNI") }
+            modifier = Modifier.testTag("fptn_sni_save"),
+        ) { Text(desktopString("fptn_sni_save")) }
         OutlinedButton(
             onClick = actions.onReset,
-            enabled = enabled && state.saved != DEFAULT_FPTN_SNI_DOMAIN,
-        ) { Text("По умолчанию") }
+            enabled = enabled && (state.saved != DEFAULT_FPTN_SNI_DOMAIN || state.draft != DEFAULT_FPTN_SNI_DOMAIN),
+            modifier = Modifier.testTag("fptn_sni_reset"),
+        ) { Text(desktopString("fptn_sni_reset")) }
     }
 }
 
@@ -221,4 +230,45 @@ private fun StatusCard(message: String) {
             color = MaterialTheme.colorScheme.onErrorContainer,
         )
     }
+}
+
+@Composable
+private fun DesktopFptnTokenCard(
+    servers: List<FptnDesktopServer>,
+    canSelectServer: Boolean,
+    tokenActions: FptnTokenActions,
+) {
+    var tokenDraft by remember(servers) { mutableStateOf("") }
+    var tokenEditing by remember(servers) { mutableStateOf(servers.isEmpty()) }
+    FptnTokenCard(
+        tokenDraft = if (tokenEditing) tokenDraft else "********",
+        error = tokenActions.importError,
+        labels = FptnTokenLabels(
+            title = desktopString("fptn_section_token"),
+            description = desktopString("fptn_section_token_description"),
+            hint = desktopString("fptn_token_hint"),
+            save = desktopString("fptn_token_save"),
+            edit = desktopString("fptn_token_edit"),
+            botHint = desktopString("fptn_bot_hint"),
+        ),
+        tokenEditing = tokenEditing,
+        tokenSaving = !canSelectServer,
+        maskDraft = true,
+        onDraftChange = {
+            tokenDraft = it
+            tokenActions.clearError()
+        },
+        onEdit = {
+            if (canSelectServer) {
+                tokenDraft = ""
+                tokenEditing = true
+            }
+        },
+        onSave = {
+            if (tokenActions.save(tokenDraft.trim())) {
+                tokenDraft = ""
+                if (servers.isNotEmpty()) tokenEditing = false
+            }
+        },
+    )
 }

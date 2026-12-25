@@ -1,4 +1,12 @@
-def cleanup_singbox_policy_tun(policy_lease_id, uid):
+def append_cleanup_note(failure, message):
+    notes = getattr(failure, "__notes__", None)
+    if notes is None:
+        failure.__notes__ = [message]
+    else:
+        notes.append(message)
+
+
+def cleanup_singbox_policy_tun(policy_lease_id, uid, classifier_lease_id=None):
     """Remove only the policy TUN and route leases owned by its recorded lease."""
     with lease_lock():
         policy_state = read_state(policy_lease_id)
@@ -8,8 +16,12 @@ def cleanup_singbox_policy_tun(policy_lease_id, uid):
             policy_state.get("uid") != uid
             or policy_state.get("mode") != "singbox-tun"
             or policy_state.get("interfaceName") != POLICY_TUN_INTERFACE
+            or policy_state.get("classifierUuid") != classifier_lease_id
         ):
             raise HelperError("The sing-box policy TUN lease identity changed")
+        # Process ownership has already been stopped. Retire its exact auxiliary
+        # policy rules before releasing the independent fail-closed route guard.
+        retire_classifier_auxiliary_routes(policy_state)
         route_lease_ids = []
         for route_lease_id in lease_files():
             route_state = read_state(route_lease_id)
@@ -26,11 +38,371 @@ def cleanup_singbox_policy_tun(policy_lease_id, uid):
     stop_owned_lease(policy_lease_id, uid)
 
 
+# An independent temporary packet guard covers the interval before a candidate
+# owns its route lease and the interval after a failed candidate is retired.
+# No bootstrap exception is implicit: only loopback is allowed until the exact
+# guarded route lease is active. Scoped engine bootstrap is a separate capability.
+STARTUP_GUARD_TABLE = "ozero_startup_guard"
+
+
+def validate_startup_guard_state(value, lease_id):
+    fields = {"version", "uuid", "uid", "mode", "phase", "guardStatus", "fingerprint", "routeUuid",
+              "brokerPid", "brokerStartTicks", "readyClassifier"}
+    if (
+        not isinstance(value, dict) or set(value) != fields
+        or type(value["version"]) is not int or value["version"] != STATE_VERSION
+        or value["uuid"] != lease_id or value["mode"] != "startup-guard"
+        or type(value["uid"]) is not int or value["uid"] <= 0
+        or type(value["brokerPid"]) is not int or value["brokerPid"] <= 1
+        or type(value["brokerStartTicks"]) is not int or value["brokerStartTicks"] < 0
+        or not isinstance(value["phase"], str)
+        or value["phase"] not in {"starting", "active", "stopping"}
+    ):
+        raise HelperError("The startup guard journal is invalid")
+    status = value["guardStatus"]
+    if not isinstance(status, str) or status not in {"creating", "blocked", "handoff", "handed-off", "rearming"}:
+        raise HelperError("The startup guard transition is invalid")
+    fingerprint, route_id = value["fingerprint"], value["routeUuid"]
+    if status in {"blocked", "handoff"}:
+        if not isinstance(fingerprint, str) or re.fullmatch(r"[0-9a-f]{64}", fingerprint) is None:
+            raise HelperError("The startup guard fingerprint is invalid")
+    elif fingerprint is not None:
+        raise HelperError("The startup guard fingerprint transition is invalid")
+    if status in {"handoff", "handed-off", "rearming"}:
+        if validate_uuid(route_id) == validate_uuid(lease_id):
+            raise HelperError("The startup guard route identity is invalid")
+    elif route_id is not None:
+        raise HelperError("The startup guard route transition is invalid")
+    ready = value["readyClassifier"]
+    if ready is not None:
+        if (status == "creating" or not isinstance(ready, dict)
+                or set(ready) != {"uuid", "tunnelUuid", "pid", "startTicks", "gid"}
+                or validate_uuid(ready["uuid"]) == validate_uuid(ready["tunnelUuid"])
+                or value["uuid"] in {ready["uuid"], ready["tunnelUuid"]}
+                or type(ready["pid"]) is not int or ready["pid"] <= 1
+                or type(ready["gid"]) is not int or not 0 <= ready["gid"] <= 0xFFFFFFFF
+                or type(ready["startTicks"]) is not int or ready["startTicks"] < 0):
+            raise HelperError("The startup classifier readiness identity is invalid")
+    if value["phase"] == "starting" and status != "creating":
+        raise HelperError("The startup guard phase is invalid")
+    if value["phase"] == "active" and status == "creating":
+        raise HelperError("The startup guard phase is invalid")
+    return dict(value)
+
+
+def startup_guard_ruleset(owner):
+    marker = "owner_" + validate_uuid(owner).replace("-", "")
+    table = STARTUP_GUARD_TABLE
+    return "\n".join([
+        f"create table inet {table}",
+        f"add chain inet {table} {marker}",
+        f"add chain inet {table} output {{ type filter hook output priority 100; policy drop; }}",
+        f"add chain inet {table} forward {{ type filter hook forward priority 100; policy drop; }}",
+        f"add chain inet {table} final_egress {{ type filter hook postrouting priority 300; policy drop; }}",
+        f'add rule inet {table} output meta oifname "lo" accept',
+        f'add rule inet {table} final_egress meta oifname "lo" accept',
+    ]) + "\n"
+
+
+def startup_guard_snapshot(owner):
+    marker = "owner_" + validate_uuid(owner).replace("-", "")
+    table = STARTUP_GUARD_TABLE
+    result = run_nft(["-j", "list", "table", "inet", table], stage="The startup guard could not be inspected")
+    if result.returncode != 0:
+        if not result.stdout.strip() and result.returncode == 1 and "No such file or directory" in nft_failure_detail(result):
+            return None
+        raise HelperError("The startup guard could not be inspected")
+    try:
+        objects = json.loads(result.stdout)["nftables"]
+        if not isinstance(objects, list) or any(not isinstance(entry, dict) or len(entry) != 1 for entry in objects):
+            raise ValueError("Unexpected startup guard JSON")
+        entries = [entry for entry in objects if "metainfo" not in entry]
+        if len(entries) != 7:
+            raise ValueError("Unexpected startup guard objects")
+        tables = [entry["table"] for entry in entries if set(entry) == {"table"}]
+        chains = [entry["chain"] for entry in entries if set(entry) == {"chain"}]
+        rules = [entry["rule"] for entry in entries if set(entry) == {"rule"}]
+        if len(tables) != 1 or len(chains) != 4 or len(rules) != 2:
+            raise ValueError("Unexpected startup guard shape")
+        if any(type(row.get("handle")) is not int or row["handle"] <= 0 for row in tables + chains + rules):
+            raise ValueError("Missing startup guard handles")
+        expected_table = {"family": "inet", "name": table}
+        if {k: v for k, v in tables[0].items() if k != "handle"} != expected_table:
+            raise ValueError("Unexpected startup guard table")
+        expected_chains = {
+            marker: {},
+            "output": {"type": "filter", "hook": "output", "prio": 100, "policy": "drop"},
+            "forward": {"type": "filter", "hook": "forward", "prio": 100, "policy": "drop"},
+            "final_egress": {"type": "filter", "hook": "postrouting", "prio": 300, "policy": "drop"},
+        }
+        for chain in chains:
+            expected = expected_chains.pop(chain["name"])
+            identity = {"family": "inet", "table": table, "name": chain["name"], **expected}
+            if {k: v for k, v in chain.items() if k != "handle"} != identity:
+                raise ValueError("Unexpected startup guard chain")
+        expected_rules = {"output", "final_egress"}
+        loopback = [{"match": {"op": "==", "left": {"meta": {"key": "oifname"}}, "right": "lo"}}, {"accept": None}]
+        for rule in rules:
+            expected_rules.remove(rule["chain"])
+            identity = {"family": "inet", "table": table, "chain": rule["chain"], "expr": loopback}
+            if {k: v for k, v in rule.items() if k != "handle"} != identity:
+                raise ValueError("Unexpected startup guard permission")
+        if expected_chains or expected_rules:
+            raise ValueError("Incomplete startup guard")
+        return tables[0]["handle"], hashlib.sha256(serialize_json(entries)).hexdigest()
+    except (AttributeError, KeyError, TypeError, ValueError):
+        raise HelperError("The startup guard ownership or rules changed") from None
+
+
+def install_startup_guard_table(state):
+    if startup_guard_snapshot(state["uuid"]) is not None:
+        raise HelperError("A startup guard already exists")
+    result = run_nft(["-f", "-"], input_text=startup_guard_ruleset(state["uuid"]),
+                     stage="The startup guard could not be installed")
+    if result.returncode != 0:
+        raise HelperError("The startup guard could not be installed")
+    snapshot = startup_guard_snapshot(state["uuid"])
+    if snapshot is None:
+        raise HelperError("The startup guard could not be verified")
+    return snapshot[1]
+
+
+def remove_startup_guard_table(state, allow_absent=False):
+    snapshot = startup_guard_snapshot(state["uuid"])
+    if snapshot is None:
+        if allow_absent:
+            return
+        raise HelperError("The startup guard disappeared unexpectedly")
+    handle, fingerprint = snapshot
+    if state["fingerprint"] is not None and fingerprint != state["fingerprint"]:
+        raise HelperError("The startup guard fingerprint changed")
+    # An interrupted first create/rearm may have no saved digest. The snapshot
+    # still proved the complete, fixed deny-only rules and exact owner marker.
+    result = run_nft(["delete", "table", "inet", "handle", str(handle)],
+                     stage="The startup guard could not be removed")
+    if result.returncode != 0 or startup_guard_snapshot(state["uuid"]) is not None:
+        raise HelperError("The startup guard could not be removed")
+
+
+def start_startup_guard(lease_id, uid):
+    validate_installed_executable(NFT_PATH)
+    if os.path.lexists(state_path(lease_id)):
+        raise HelperError("A startup guard lease with this ID already exists")
+    if lease_files():
+        raise HelperError("Another network session is already active before startup protection")
+    broker_pid = os.getpid()
+    broker_ticks = proc_start_ticks(broker_pid)
+    if broker_ticks is None:
+        raise HelperError("The startup guard broker identity is unavailable")
+    # Each real broker tracks its pending lease before starting the worker.
+    # Under the lease lock this also excludes an in-flight native start that
+    # checked the absence of a guard before allocating its root journal.
+    manifests = read_broker_manifests()
+    own = [manifest for manifest in manifests if manifest["pid"] == broker_pid
+           and manifest["uid"] == uid and manifest["startTicks"] == broker_ticks]
+    if len(own) != 1 or own[0]["leaseIds"] != [lease_id] or any(
+        manifest["leaseIds"] for manifest in manifests if manifest is not own[0]
+    ):
+        raise HelperError("Startup protection requires an idle exact broker session")
+    # Refuse a foreign VPN or unresolved earlier policy before the table can
+    # disrupt its traffic. Handover itself is a separate explicitly consented
+    # operation; the first guarded candidate cannot silently perform it here.
+    validate_route_network_state(None, before_tunnel=True, early_capture=True)
+    # Do not claim forwarding protection on a host with pre-existing nft flow
+    # offload, which may bypass the ordinary FORWARD/POSTROUTING hooks.
+    ruleset = run_nft(["-j", "list", "ruleset"], stage="The startup guard preflight failed")
+    try:
+        entries = json.loads(ruleset.stdout)["nftables"]
+        if ruleset.returncode != 0 or not isinstance(entries, list) or any("flowtable" in row for row in entries):
+            raise ValueError("unsupported offload")
+    except (TypeError, ValueError, KeyError):
+        raise HelperError("The startup guard cannot protect the current network rules") from None
+    state = {"version": STATE_VERSION, "uuid": lease_id, "uid": uid, "mode": "startup-guard",
+             "phase": "starting", "guardStatus": "creating", "fingerprint": None, "routeUuid": None,
+             "brokerPid": broker_pid, "brokerStartTicks": broker_ticks, "readyClassifier": None}
+    if startup_guard_snapshot(lease_id) is not None:
+        raise HelperError("A startup guard already exists")
+    write_state(state, create=True)
+    state["fingerprint"] = install_startup_guard_table(state)
+    state["guardStatus"] = "blocked"
+    state["phase"] = "active"
+    write_state(state)
+
+
+def startup_guard_for_broker(uid, mode, guard_id=None, request=None):
+    guards = [state for lease_id in lease_files() if (state := read_state(lease_id)) is not None
+              and state["mode"] == "startup-guard"]
+    if not guards:
+        if guard_id is not None:
+            raise HelperError("The startup guard lease is unavailable")
+        return
+    if len(guards) != 1:
+        raise HelperError("More than one startup guard is active")
+    state = guards[0]
+    if (state["uid"] != uid or state["brokerPid"] != os.getpid()
+            or proc_start_ticks(os.getpid()) != state["brokerStartTicks"] or state["phase"] != "active"):
+        raise HelperError("The startup guard belongs to another broker session")
+    # Local-proxy classifiers need no pre-handoff external transport. A
+    # native Bridge parent or a provider helper still needs its own audited
+    # bootstrap scope; do not make a generic mark or caller UID exception.
+    safe_classifier = request is not None and (
+        (mode == "singbox-tun" and request.get("parentLeaseId") is None and not request.get("parentLeaseIds"))
+        or (mode == "singbox-run" and request.get("bridgeInterface") is None)
+    )
+    if mode not in {"hev", "byedpi", "routes"} and not safe_classifier:
+        raise HelperError("This candidate requires separately scoped startup transport")
+    if state["guardStatus"] != "blocked" or (mode == "routes" and guard_id != state["uuid"]):
+        raise HelperError("The candidate does not own the blocked startup guard")
+    require_startup_guard_blocked(state["uuid"], uid)
+    return state["uuid"]
+
+
+def owned_startup_guard(guard_id, uid):
+    state = read_state(guard_id)
+    if state is None or state["uid"] != uid or state["mode"] != "startup-guard" or state["phase"] != "active":
+        raise HelperError("The startup guard lease is unavailable")
+    return state
+
+
+def require_startup_guard_blocked(guard_id, uid):
+    state = owned_startup_guard(guard_id, uid)
+    snapshot = startup_guard_snapshot(guard_id)
+    if state["guardStatus"] != "blocked" or snapshot is None or snapshot[1] != state["fingerprint"]:
+        raise HelperError("The startup packet guard is no longer intact")
+
+
+def update_startup_classifier_ready(guard_id, uid, ready):
+    state = owned_startup_guard(guard_id, uid)
+    require_startup_guard_blocked(guard_id, uid)
+    if state["readyClassifier"] != ready:
+        state["readyClassifier"] = ready
+        write_state(state)
+
+
+def require_startup_classifier_ready(route_state, parent):
+    guard = owned_startup_guard(route_state["startupGuardUuid"], route_state["uid"])
+    ready = guard["readyClassifier"]
+    if (ready is None or ready["uuid"] != parent.get("classifierUuid") or ready["tunnelUuid"] != parent["uuid"]
+            or proc_start_ticks(ready["pid"]) != ready["startTicks"]
+            or not verify_tunnel_process_privileges(ready["pid"], ready["startTicks"], route_state["uid"],
+                                                   ready["gid"], SINGBOX_PATH, "sing-box")):
+        raise HelperError("Startup handoff requires the actual ready classifier generation")
+
+
+def require_startup_route_guard(route_state):
+    plan = route_state["plan"]
+    require_bound_egress(route_state)
+    if (
+        route_state["phase"] != "active" or plan["bridgeRouteTables"]
+        or route_state["applied"] != planned_route_operations(plan, early_capture=route_state.get("earlyLocalCapture", False))
+        or not tunnel_link_matches(plan["interfaceName"], route_state.get("linkIndex"))
+    ):
+        raise HelperError("Startup handoff requires the complete original route guard")
+    auxiliary_rules = []
+    if plan["externalTunnel"]:
+        if plan["interfaceName"] != POLICY_TUN_INTERFACE:
+            raise HelperError("Startup handoff does not support this external tunnel")
+        parent = find_active_singbox_tun_lease(route_state["uid"], plan["interfaceName"])
+        if policy_parent_ids(parent) or parent.get("classifierUuid") is None:
+            raise HelperError("Startup handoff must use its own local-proxy classifier")
+        ensure_singbox_tun_interface(parent, plan)
+        require_startup_classifier_ready(route_state, parent)
+        auxiliary_rules, commands = prepare_classifier_auxiliary_cleanup(parent)
+        if "classifierAuxiliary" in parent and (len(auxiliary_rules) != 1 or len(commands) != 2):
+            raise HelperError("Startup handoff requires the complete classifier auxiliary guard")
+    else:
+        parent = find_active_hev_lease(route_state["uid"], plan["interfaceName"])
+        ensure_tun_interface(plan["interfaceName"], plan)
+    if parent["uuid"] != route_state["tunnelUuid"]:
+        raise HelperError("The startup route parent changed")
+    for family in FAMILIES:
+        options = {"bridge_rules": auxiliary_rules} if family == 6 and auxiliary_rules else {}
+        require_retained_guard_family(family, route_state["applied"], None,
+                                      interface_name=plan["interfaceName"], **options)
+    require_retained_dns_guard(route_state)
+
+
+def handoff_startup_guard(route_state):
+    guard_id = route_state["startupGuardUuid"]
+    state = owned_startup_guard(guard_id, route_state["uid"])
+    require_startup_guard_blocked(guard_id, route_state["uid"])
+    require_startup_route_guard(route_state)
+    state["guardStatus"] = "handoff"
+    state["routeUuid"] = route_state["uuid"]
+    write_state(state)
+    remove_startup_guard_table(state)
+    state["guardStatus"] = "handed-off"
+    state["fingerprint"] = None
+    write_state(state)
+
+
+def rearm_startup_guard(route_state):
+    guard_id = route_state.get("startupGuardUuid")
+    if guard_id is None:
+        return
+    state = owned_startup_guard(guard_id, route_state["uid"])
+    if state["guardStatus"] == "blocked":
+        require_startup_guard_blocked(guard_id, route_state["uid"])
+        return
+    if state["routeUuid"] != route_state["uuid"] or state["guardStatus"] not in {"handoff", "handed-off", "rearming"}:
+        raise HelperError("The route does not own this startup guard handoff")
+    snapshot = startup_guard_snapshot(guard_id)
+    if state["guardStatus"] == "handoff" and snapshot is not None and snapshot[1] != state["fingerprint"]:
+        raise HelperError("The startup guard fingerprint changed")
+    if state["guardStatus"] == "handed-off" and snapshot is not None:
+        raise HelperError("A startup guard appeared during route ownership")
+    if snapshot is None:
+        state["guardStatus"] = "rearming"
+        state["fingerprint"] = None
+        write_state(state)
+        fingerprint = install_startup_guard_table(state)
+    else:
+        fingerprint = snapshot[1]
+    state["guardStatus"] = "blocked"
+    state["routeUuid"] = None
+    state["fingerprint"] = fingerprint
+    state["readyClassifier"] = None
+    write_state(state)
+
+
+def stop_startup_guard(state):
+    # A second authorized broker of the same UID cannot remove a live
+    # owner's guard during the interval before its next candidate journals.
+    if (proc_start_ticks(state["brokerPid"]) == state["brokerStartTicks"]
+            and state["brokerPid"] != os.getpid()):
+        raise HelperError("The startup guard belongs to another live broker session")
+    # Generic Stop must never drop protection while a candidate or its
+    # failed-cleanup root lease still exists. EOF/orphan cleanup retires
+    # all other exact leases before this one.
+    for existing_id in lease_files():
+        if existing_id == state["uuid"]:
+            continue
+        existing = read_state(existing_id)
+        if existing is not None and existing["uid"] == state["uid"]:
+            raise HelperError("The startup guard cannot stop before its candidate leases")
+    if state["guardStatus"] in {"handoff", "handed-off", "rearming"}:
+        raise HelperError("The startup guard handoff must be retired before Stop")
+    state["phase"] = "stopping"
+    write_state(state)
+    remove_startup_guard_table(state, allow_absent=True)
+    remove_state(state["uuid"])
+
+
 def validate_session_start_payload(value, uid):
     if not isinstance(value, dict):
         raise HelperError("Start payload must be an object")
     mode = value.get("mode")
+    if mode == "startup-guard":
+        if set(value) != {"version", "mode"} or type(value["version"]) is not int or value["version"] != PLAN_VERSION:
+            raise HelperError("Startup guard request is invalid")
+        return dict(value)
     if mode == "routes":
+        if "startupGuardId" in value:
+            guard_id = validate_uuid(value["startupGuardId"])
+            plan = validate_routes_request({key: item for key, item in value.items() if key != "startupGuardId"})
+            if plan["consentHandover"]:
+                raise HelperError("Startup protection cannot consent to a later foreign VPN handover")
+            return {**plan, "startupGuardId": guard_id}
         return validate_routes_request(value)
     if mode == "warp":
         return validate_warp_request(value)
@@ -189,28 +561,42 @@ def wait_for_managed_process_ready(lease_id, uid, gid, process, start_ticks, mod
     raise HelperError("The tunnel process did not become ready")
 
 
+def mark_monitored_lease_failed(lease_id, uid):
+    with lease_lock():
+        state = read_state(lease_id)
+        if state is not None and state["uid"] == uid and state["phase"] != "stopping":
+            state["phase"] = "failed"
+            write_state(state)
+
+
+def report_monitored_lease_exit(lease_id, uid, exit_code, on_exit):
+    try:
+        mark_monitored_lease_failed(lease_id, uid)
+    except Exception:
+        # An unreadable journal is not evidence that a tunnel is still alive.
+        # Never clean up the guard here, and always report the process loss.
+        with contextlib.suppress(Exception), HELPER_DIAGNOSTIC_OUTPUT_LOCK:
+            sys.stderr.write("Ozero network helper could not record failed lease; protection retained\n")
+            sys.stderr.flush()
+    finally:
+        on_exit(exit_code)
+
+
 def monitor_managed_process(lease_id, uid, process, mode, interface_name=None):
     def monitor(on_exit, stop_requested):
         next_health_check = time.monotonic() + HEV_HEALTH_CHECK_INTERVAL_SECONDS
         while not stop_requested.is_set():
             exit_code = process.poll()
             if exit_code is not None:
-                with lease_lock():
-                    state = read_state(lease_id)
-                    if state is not None and state["uid"] == uid and state["phase"] != "stopping":
-                        state["phase"] = "failed"
-                        write_state(state)
-                on_exit(exit_code)
+                report_monitored_lease_exit(lease_id, uid, exit_code, on_exit)
                 return
             if mode == "hev" and time.monotonic() >= next_health_check:
-                next_health_check = time.monotonic() + HEV_HEALTH_CHECK_INTERVAL_SECONDS
                 if not active_interface(interface_name):
-                    try:
-                        stop_owned_lease(lease_id, uid)
-                    except Exception:
-                        pass
-                    on_exit(1)
+                    # Losing a TUN device must never remove the unreachable route
+                    # guard. The UI sees failure and explicit Stop owns cleanup.
+                    report_monitored_lease_exit(lease_id, uid, 1, on_exit)
                     return
+                next_health_check = time.monotonic() + HEV_HEALTH_CHECK_INTERVAL_SECONDS
             stop_requested.wait(0.2)
     return monitor
 
@@ -332,283 +718,3 @@ def engine_log_detail(process):
     if not isinstance(capture, BoundedSingboxLog):
         return ""
     return capture.diagnostic()
-
-
-def start_singbox_process(uid, gid, config_json):
-    """Run the packaged sing-box as the caller with only CAP_NET_ADMIN.
-
-    The validated config reaches sing-box through an inherited sealed memfd, so no
-    caller-writable path is read with network-admin rights.
-    """
-    config_json, rule_set_descriptors = materialize_singbox_rule_sets(config_json, uid)
-    descriptor = os.memfd_create("ozero-singbox-policy", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
-    try:
-        os.write(descriptor, config_json.encode("utf-8"))
-        fcntl.fcntl(
-            descriptor,
-            fcntl.F_ADD_SEALS,
-            fcntl.F_SEAL_SEAL | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_GROW | fcntl.F_SEAL_WRITE,
-        )
-        os.lseek(descriptor, 0, os.SEEK_SET)
-        os.set_inheritable(descriptor, True)
-        try:
-            process = launch_parent_bound_process(
-                [
-                    SETPRIV_PATH,
-                    "--reuid=" + str(uid),
-                    "--regid=" + str(gid),
-                    "--clear-groups",
-                    "--bounding-set=-all,+net_admin",
-                    "--inh-caps=-all,+net_admin",
-                    "--ambient-caps=-all,+net_admin",
-                    "--no-new-privs",
-                    "--pdeathsig=TERM",
-                    "--",
-                    SINGBOX_PATH,
-                    "run",
-                    "--disable-color",
-                    "-c",
-                    "/dev/fd/" + str(descriptor),
-                ],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
-                close_fds=True,
-                pass_fds=(descriptor, *rule_set_descriptors),
-                env=dict(SAFE_ENVIRONMENT),
-                shell=False,
-                start_new_session=True,
-                cwd="/",
-            )
-            process._ozero_log_capture = BoundedSingboxLog(process)
-        except (OSError, subprocess.SubprocessError):
-            raise HelperError("The packaged sing-box runtime could not be started") from None
-    finally:
-        os.close(descriptor)
-        for rule_set_descriptor in rule_set_descriptors:
-            os.close(rule_set_descriptor)
-    start_ticks = proc_start_ticks(process.pid)
-    if start_ticks is None:
-        terminate_started_process(process)
-        raise HelperError("The sing-box process could not be tracked")
-    return process, start_ticks
-
-
-def wait_for_singbox_process_privileges(process, start_ticks, uid, gid, cancel_event=None):
-    deadline = time.monotonic() + AWG_STARTUP_TIMEOUT_SECONDS
-    while True:
-        if verify_tunnel_process_privileges(process.pid, start_ticks, uid, gid, SINGBOX_PATH, "sing-box"):
-            return True
-        if process.poll() is not None or STOP_REQUESTED:
-            return False
-        if cancel_event is not None and cancel_event.is_set():
-            return False
-        if time.monotonic() >= deadline:
-            return False
-        time.sleep(0.05)
-
-
-def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
-    validate_installation(require_singbox=True)
-    with lease_lock():
-        policy_tun_state = validate_singbox_run_leases(uid, request["bridgeInterface"])
-        process, start_ticks = start_singbox_process(uid, gid, request["config"])
-    try:
-        if not wait_for_singbox_process_privileges(process, start_ticks, uid, gid, cancel_event):
-            failure_message = "sing-box exited before its identity could be verified"
-            capture = getattr(process, "_ozero_log_capture", None)
-            if isinstance(capture, BoundedSingboxLog):
-                detail = capture.diagnostic()
-                if detail:
-                    failure_message += ": " + detail
-            raise HelperError(failure_message)
-    except BaseException as start_failure:
-        process_stopped = process.poll() is not None
-        try:
-            terminate_started_process(process)
-        except BaseException as cleanup_failure:
-            start_failure.add_note("sing-box process cleanup also failed")
-            start_failure.__context__ = cleanup_failure
-            process_stopped = process.poll() is not None
-        else:
-            process_stopped = process.poll() is not None
-        if process_stopped:
-            try:
-                cleanup_singbox_policy_tun(policy_tun_state["uuid"], uid)
-            except BaseException as cleanup_failure:
-                start_failure.add_note("Policy TUN cleanup also failed")
-                start_failure.__context__ = cleanup_failure
-        raise
-
-    def cleanup_singbox_run():
-        process_failure = None
-        try:
-            terminate_started_process(process)
-        except BaseException as failure:
-            process_failure = failure
-        if process.poll() is not None:
-            try:
-                cleanup_singbox_policy_tun(policy_tun_state["uuid"], uid)
-            except BaseException as failure:
-                if process_failure is None:
-                    process_failure = failure
-                else:
-                    process_failure.add_note("Policy TUN cleanup also failed")
-                    process_failure.__context__ = failure
-        if process_failure is not None:
-            raise process_failure
-
-    return SessionBrokerLease(
-        {"ready": "READY", "pid": process.pid},
-        cleanup_singbox_run,
-        monitor_managed_process(lease_id, uid, process, "singbox-run"),
-    )
-
-
-def validate_broker_stop_owner(lease_id, uid):
-    state = read_state(lease_id)
-    if state is not None and state["uid"] != uid:
-        raise HelperError("The route lease belongs to another user")
-
-
-def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
-    # SessionBroker already validated the payload; validated requests have another shape.
-    mode = request["mode"]
-    if cancel_event.is_set() or STOP_REQUESTED:
-        raise HelperError("Start cancelled")
-    cleanup = lambda: stop_owned_lease(lease_id, uid)
-    if mode == "routes":
-        with lease_lock():
-            start_routes(lease_id, uid, request, cancel_event)
-        return SessionBrokerLease({}, cleanup)
-    if mode == "fptn-tun":
-        with lease_lock():
-            start_fptn_tun(lease_id, uid, gid, request)
-        return SessionBrokerLease({}, cleanup)
-    if mode == "urnetwork-tun":
-        with lease_lock():
-            start_urnetwork_tun(lease_id, uid, gid, request)
-        return SessionBrokerLease({}, cleanup)
-    if mode == "singbox-tun":
-        with lease_lock():
-            start_singbox_tun(lease_id, uid, gid, request)
-        return SessionBrokerLease({}, cleanup)
-    if mode == "singbox-run":
-        return start_singbox_run_lease(lease_id, uid, gid, request, cancel_event)
-    if mode == "tgwss-underlay":
-        relay = TgwssRelaySession(request["socketMark"])
-        result = {"ready": "READY", "port": relay.port, "token": relay.token}
-        return SessionBrokerLease(result, relay.close, relay.monitor)
-    if mode == "tgwss-warp-egress":
-        with lease_lock():
-            start_tgwss_underlay_routes(
-                lease_id, uid, request["parentLeaseId"], request["interfaceName"],
-            )
-        relay = None
-
-        def cleanup_warp_egress_tgwss():
-            failure = None
-            if relay is not None:
-                try:
-                    relay.close()
-                except BaseException as close_failure:
-                    failure = close_failure
-            try:
-                stop_owned_lease(lease_id, uid)
-            except BaseException as route_failure:
-                if failure is None:
-                    failure = route_failure
-                else:
-                    failure.add_note("TGWSS route cleanup also failed")
-                    failure.__context__ = route_failure
-            if failure is not None:
-                raise failure
-
-        try:
-            relay = TgwssRelaySession(request["socketMark"])
-            result = {"ready": "READY", "port": relay.port, "token": relay.token}
-            return SessionBrokerLease(
-                result,
-                cleanup_warp_egress_tgwss,
-                relay.monitor,
-            )
-        except BaseException as start_failure:
-            try:
-                cleanup_warp_egress_tgwss()
-            except BaseException as cleanup_failure:
-                start_failure.add_note("TGWSS startup rollback also failed")
-                start_failure.__context__ = cleanup_failure
-            raise
-    if mode == "warp":
-        validate_installation(require_warp=True)
-        validate_warp_runtime()
-        with lease_lock():
-            process, _ = start_warp_lease(lease_id, uid, gid, request, cancel_event)
-        return SessionBrokerLease(
-            {"ready": "READY"},
-            cleanup,
-            monitor_managed_process(lease_id, uid, process, mode),
-        )
-    if mode == "byedpi":
-        validate_installation(require_bydpi=True)
-        validate_bydpi_binary()
-        with lease_lock():
-            process, start_ticks = create_bydpi_lease(lease_id, uid, gid, request)
-        try:
-            ready = wait_for_managed_process_ready(
-                lease_id, uid, gid, process, start_ticks, mode, request["listenPort"], cancel_event,
-            )
-        except BaseException as start_failure:
-            try:
-                cleanup_failed_managed_start(lease_id, uid, mode, process, start_ticks)
-            except BaseException as cleanup_failure:
-                start_failure.add_note("ByeDPI startup cleanup also failed")
-                start_failure.__context__ = cleanup_failure
-            raise
-        return SessionBrokerLease(
-            {"ready": ready, "pid": process.pid},
-            lambda: stop_managed_child_lease(lease_id, uid, process, mode, start_ticks),
-            monitor_managed_process(lease_id, uid, process, mode),
-        )
-    if mode == "hev":
-        validate_installation(require_hev=True)
-        validate_hev_binary(request["runtimeSha256"])
-        validate_hev_signal_stack_preflight()
-        with lease_lock():
-            process, start_ticks = create_hev_lease(lease_id, uid, gid, request)
-        try:
-            ready = wait_for_managed_process_ready(
-                lease_id, uid, gid, process, start_ticks, mode, request["interfaceName"], cancel_event,
-            )
-        except BaseException as start_failure:
-            try:
-                cleanup_failed_managed_start(lease_id, uid, mode, process, start_ticks)
-            except BaseException as cleanup_failure:
-                start_failure.add_note("HEV startup cleanup also failed")
-                start_failure.__context__ = cleanup_failure
-            raise
-        return SessionBrokerLease(
-            {"ready": ready},
-            cleanup,
-            monitor_managed_process(lease_id, uid, process, mode, request["interfaceName"]),
-        )
-    raise HelperError("Request mode is unsupported")
-
-
-def stop_session_lease(lease_id, uid, lease):
-    if lease is not None:
-        lease.stop()
-    else:
-        with FAILED_START_CLEANUPS_LOCK:
-            failed_start = FAILED_START_CLEANUPS.get(lease_id)
-        if failed_start is not None:
-            if failed_start[0] != uid:
-                raise HelperError("The failed startup belongs to another user")
-            cleanup_failed_managed_start(lease_id, uid, failed_start[1], failed_start[2], failed_start[3])
-        else:
-            stop_owned_lease(lease_id, uid)
-
-
-def log_session_startup_failure(failure):
-    broker = SessionBroker(0, 0, -1, None, error_output=sys.stderr, persistent_recovery=False)
-    broker._emit_diagnostic("request", failure)

@@ -6,17 +6,19 @@ import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
-import java.nio.file.attribute.PosixFilePermissions
 import java.util.Comparator
 import java.util.EnumSet
 import java.util.Locale
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import ru.ozero.desktop.engines.masque.DesktopMasqueAdapter
 import ru.ozero.desktop.engines.masque.MasqueProfile
 import ru.ozero.desktop.engines.opera.OperaDesktopEngine
 import ru.ozero.desktop.engines.opera.OperaDesktopRegion
 import ru.ozero.desktop.engines.opera.OperaDesktopServer
 import ru.ozero.desktop.engines.opera.OperaDesktopServerCatalog
-import ru.ozero.desktop.engines.opera.OperaCatalogCleanupTimeoutException
+import ru.ozero.desktop.settings.DesktopExecutableWorkspace
+import ru.ozero.desktop.settings.runOwnedNativeInterruptible
 
 /** Public singleton API backed by production runtime and filesystem dependencies. */
 object DesktopProxyEngineFactory {
@@ -30,10 +32,26 @@ object DesktopProxyEngineFactory {
         deleteTree = ::deleteTree,
         createAdapter = ::createAdapter,
         registerMasque = { binary, registrationDirectory, acceptedTerms ->
-            DesktopMasqueAdapter(binary, registrationDirectory).register(acceptedTerms)
+            val adapter = DesktopMasqueAdapter(binary, registrationDirectory)
+            try {
+                adapter.register(acceptedTerms)
+            } catch (failure: Throwable) {
+                if (adapter.hasPendingRegistrationCleanup) {
+                    throw DesktopStagedCleanupPending(failure, adapter::close)
+                }
+                throw failure
+            }
         },
         listOperaServers = { binary, catalogDirectory, region ->
-            OperaDesktopServerCatalog(binary.toFile(), catalogDirectory.toFile()).list(region)
+            val catalog = OperaDesktopServerCatalog(binary.toFile(), catalogDirectory.toFile())
+            try {
+                catalog.listBlocking(region)
+            } catch (failure: Throwable) {
+                if (catalog.hasPendingCleanup) {
+                    throw DesktopStagedCleanupPending(failure, catalog::close)
+                }
+                throw failure
+            }
         },
     )
 
@@ -51,22 +69,13 @@ object DesktopProxyEngineFactory {
 
     fun registerMasque(acceptedTerms: Boolean): MasqueProfile = implementation.registerMasque(acceptedTerms)
 
+    internal fun stopMasqueRegistrationAndClose(): Boolean = implementation.stopMasqueRegistrationAndClose()
+
+    internal fun stopOperaCatalogAndClose(): Boolean = implementation.stopOperaCatalogAndClose()
+
     fun create(engineId: String): DesktopProxyEngine = implementation.create(engineId)
 
-    private val PRIVATE_DIRECTORY_PERMISSIONS = EnumSet.of(
-        PosixFilePermission.OWNER_READ,
-        PosixFilePermission.OWNER_WRITE,
-        PosixFilePermission.OWNER_EXECUTE,
-    )
-
-    private fun createPrivateDirectory(): Path {
-        val permissions = PosixFilePermissions.asFileAttribute(PRIVATE_DIRECTORY_PERMISSIONS)
-        return try {
-            Files.createTempDirectory("ozero-desktop-proxy-", permissions)
-        } catch (_: UnsupportedOperationException) {
-            Files.createTempDirectory("ozero-desktop-proxy-")
-        }
-    }
+    private fun createPrivateDirectory(): Path = DesktopExecutableWorkspace.create("ozero-desktop-proxy-")
 
     private fun setPrivatePermissions(path: Path, permissions: Set<PosixFilePermission>) {
         try {
@@ -90,44 +99,48 @@ internal class DesktopProxyEngineFactoryImplementation(
     private val deleteTree: (Path) -> Unit,
     private val createAdapter: (String, Path, Path) -> DesktopLoopbackOnlyProxyEngine,
     private val registerMasque: (Path, Path, Boolean) -> MasqueProfile,
-    private val listOperaServers: suspend (Path, Path, OperaDesktopRegion) -> List<OperaDesktopServer>,
+    private val listOperaServers: (Path, Path, OperaDesktopRegion) -> List<OperaDesktopServer>,
     private val maxRuntimeBytes: Long = MAX_RUNTIME_BYTES,
 ) {
+    private val registrationOwner = DesktopStagedProcessOwner("MASQUE registration", deleteTree)
+    private val catalogOwner = DesktopStagedProcessOwner("Opera server check", deleteTree)
+    private val catalogRequests = Mutex()
+
     fun supportedEngineIds(): Set<String> = setOf(
         DesktopProxyEngineFactory.MASQUE_ID,
         DesktopProxyEngineFactory.OPERA_ID,
     )
 
-    suspend fun listOperaServers(region: OperaDesktopRegion): List<OperaDesktopServer> {
-        val target = target(DesktopProxyEngineFactory.OPERA_ID)
-        val workspace = createWorkspace()
-        var retainWorkspaceForActiveRuntime = false
-        try {
-            val binary = workspace.resolve(target.fileName)
-            copyResource(target.resource, binary)
-            setPermissions(binary, PRIVATE_EXECUTABLE_PERMISSIONS)
-            return listOperaServers(binary, workspace.resolve("catalog"), region)
-        } catch (failure: OperaCatalogCleanupTimeoutException) {
-            retainWorkspaceForActiveRuntime = failure.runtimeMayStillBeActive
-            throw failure
-        } finally {
-            if (!retainWorkspaceForActiveRuntime) deleteTree(workspace)
+    suspend fun listOperaServers(region: OperaDesktopRegion): List<OperaDesktopServer> = catalogRequests.withLock {
+        // Region changes cancel the previous listing. Do not stage the next
+        // native runtime until its actual retirement (not just UI cancellation).
+        runOwnedNativeInterruptible {
+            val target = target(DesktopProxyEngineFactory.OPERA_ID)
+            catalogOwner.run(createWorkspace) { workspace ->
+                val binary = workspace.resolve(target.fileName)
+                copyResource(target.resource, binary)
+                setPermissions(binary, PRIVATE_EXECUTABLE_PERMISSIONS)
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                listOperaServers(binary, workspace.resolve("catalog"), region)
+            }
         }
     }
+
+    fun stopOperaCatalogAndClose(): Boolean = catalogOwner.stopAndClose()
 
     fun registerMasque(acceptedTerms: Boolean): MasqueProfile {
         require(acceptedTerms) { "Cloudflare terms must be accepted explicitly" }
         val target = target(DesktopProxyEngineFactory.MASQUE_ID)
-        val workspace = createWorkspace()
-        try {
+        return registrationOwner.run(createWorkspace) { workspace ->
             val binary = workspace.resolve(target.fileName)
             copyResource(target.resource, binary)
             setPermissions(binary, PRIVATE_EXECUTABLE_PERMISSIONS)
-            return registerMasque(binary, workspace.resolve("masque-registration"), acceptedTerms)
-        } finally {
-            deleteTree(workspace)
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            registerMasque(binary, workspace.resolve("masque-registration"), acceptedTerms)
         }
     }
+
+    fun stopMasqueRegistrationAndClose(): Boolean = registrationOwner.stopAndClose()
 
     fun create(engineId: String): DesktopProxyEngine {
         require(engineId in supportedEngineIds()) { "Unsupported desktop proxy engine" }
@@ -231,22 +244,26 @@ private class ManagedDesktopProxyEngine(
     private val workspace: Path,
     private val deleteTree: (Path) -> Unit,
 ) : DesktopLoopbackOnlyProxyEngine, AutoCloseable {
+    private var delegateClosed = false
+    private var closed = false
     override val id: String get() = delegate.id
 
-    override fun start(configJson: String): ProxyEngineSession = delegate.start(configJson)
+    @Synchronized
+    override fun start(configJson: String): ProxyEngineSession {
+        check(!delegateClosed && !closed) { "Desktop proxy runtime is closed" }
+        return delegate.start(configJson)
+    }
 
+    @Synchronized
     override fun close() {
-        var failure: Throwable? = null
-        try {
+        if (closed) return
+        if (!delegateClosed) {
+            // Keep exact executable/session files until the actual child owner
+            // confirms retirement. Retrying Stop must preserve those resources.
             (delegate as? AutoCloseable)?.close()
-        } catch (closeFailure: Throwable) {
-            failure = closeFailure
+            delegateClosed = true
         }
-        try {
-            deleteTree(workspace)
-        } catch (cleanupFailure: Throwable) {
-            if (failure == null) failure = cleanupFailure else failure?.addSuppressed(cleanupFailure)
-        }
-        failure?.let { throw it }
+        deleteTree(workspace)
+        closed = true
     }
 }

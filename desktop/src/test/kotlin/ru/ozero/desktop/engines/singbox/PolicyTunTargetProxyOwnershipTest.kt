@@ -3,12 +3,15 @@ package ru.ozero.desktop.engines.singbox
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
+import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.vpn.core.DesktopProxyChainEngine
@@ -28,17 +31,60 @@ class PolicyTunTargetProxyOwnershipTest {
     }
 
     @Test
+    fun `factory-owned invalid input closes the owner but an unowned direct call does not`() {
+        val engine = Engine()
+        assertThrows(IllegalArgumentException::class.java) {
+            PolicyTunTargetProxy.startOwned(engine, "{}", emptyList())
+        }
+        assertEquals(listOf("owner"), engine.events)
+        engine.events.clear()
+        val cleanup = IllegalStateException("owner")
+        engine.ownerError = cleanup
+        val failure = assertThrows(PolicyTargetStartupFailure::class.java) {
+            PolicyTunTargetProxy.startOwned(engine, "{}", emptyList())
+        }
+        assertTrue(failure.primaryFailure is IllegalArgumentException)
+        assertSame(cleanup, failure.primaryFailure.suppressed.single())
+        assertEquals(listOf("owner"), engine.events)
+        engine.ownerError = null
+        failure.pendingCleanup.close()
+        assertEquals(listOf("owner", "owner"), engine.events)
+    }
+
+    @Test
+    fun `automatic Opera binds exactly the selected upstream before policy installation`() {
+        val engine = Engine()
+        engine.operaSelected = "93.184.216.34"
+        val target = engine.open(identifier = "opera", hosts = emptyList())
+        assertEquals(listOf("93.184.216.34"), target.upstreamHosts)
+        target.close()
+        assertEquals(listOf("start", "session", "owner"), engine.events)
+
+        for (invalid in listOf(null, "127.0.0.1", "hostname.example")) {
+            val missing = Engine().apply { operaSelected = invalid }
+            assertThrows(IllegalArgumentException::class.java) {
+                missing.open(identifier = "opera", hosts = emptyList())
+            }
+            assertEquals(listOf("start", "session", "owner"), missing.events)
+        }
+    }
+
+    @Test
     fun `startup failure preserves the primary error and suppressed owner cleanup`() {
         val engine = Engine()
         val failure = IllegalArgumentException("startup")
         engine.startError = failure
         engine.ownerError = IllegalStateException("owner")
 
-        val thrown = assertThrows(IllegalArgumentException::class.java) { engine.open() }
+        val thrown = assertThrows(PolicyTargetStartupFailure::class.java) { engine.open() }
 
-        assertSame(failure, thrown)
-        assertSame(engine.ownerError, thrown.suppressed.single())
+        assertSame(failure, thrown.primaryFailure)
+        assertSame(engine.ownerError, failure.suppressed.single())
         assertEquals(listOf("start", "owner"), engine.events)
+        engine.ownerError = null
+        thrown.pendingCleanup.close()
+        thrown.pendingCleanup.close()
+        assertEquals(listOf("start", "owner", "owner"), engine.events)
     }
 
     @Test
@@ -49,10 +95,21 @@ class PolicyTunTargetProxyOwnershipTest {
             engine.sessionError = IllegalArgumentException("session")
             engine.ownerError = IllegalStateException("owner")
 
-            val error = assertThrows(RuntimeException::class.java) { engine.open() }
+            val error = assertThrows(PolicyTargetStartupFailure::class.java) { engine.open() }
 
             assertEquals(listOf("start", "session", "owner"), engine.events)
-            assertEquals(listOf(engine.sessionError, engine.ownerError), error.suppressed.toList())
+            assertEquals(listOf(engine.sessionError, engine.ownerError), error.primaryFailure.suppressed.toList())
+            engine.ownerError = null
+            assertSame(
+                engine.sessionError,
+                assertThrows(IllegalArgumentException::class.java) {
+                    error.pendingCleanup.close()
+                }
+            )
+            engine.sessionError = null
+            error.pendingCleanup.close()
+            error.pendingCleanup.close()
+            assertEquals(listOf("start", "session", "owner", "session", "owner", "session"), engine.events)
         }
     }
 
@@ -93,8 +150,11 @@ class PolicyTunTargetProxyOwnershipTest {
         primary.addSuppressed(cleanup)
         engine.startError = primary
         engine.ownerError = cleanup
-        assertSame(primary, assertThrows(IllegalStateException::class.java) { engine.open() })
+        val pending = assertThrows(PolicyTargetStartupFailure::class.java) { engine.open() }
+        assertSame(primary, pending.primaryFailure)
         assertSame(cleanup, primary.suppressed.singleOrNull())
+        engine.ownerError = null
+        pending.pendingCleanup.close()
 
         engine.startError = null
         val target = engine.open()
@@ -119,7 +179,7 @@ class PolicyTunTargetProxyOwnershipTest {
             PolicyTunTargetProxy.start(engine, "{}", listOf("192.0.2.7"), "gfvpn")
         }
         val runtime = GfVpnV2Runtime(
-            resourceOpener = { null },
+            resourceOpener = { java.io.ByteArrayInputStream(byteArrayOf(1)) },
             createWorkspace = { Files.createTempDirectory(temp, "workspace") },
             osName = "Linux",
             architecture = "amd64",
@@ -161,14 +221,121 @@ class PolicyTunTargetProxyOwnershipTest {
     }
 
     @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `marked standalone ByeDPI policy uses numeric DNS and no arbitrary endpoint bypass`() {
+        val lease = "11111111-1111-4111-8111-111111111111"
+        for (invalidLease in listOf(null, "wrong")) {
+            val missing = Engine("byedpi").apply { byeDpiLease = invalidLease }
+            assertThrows(IllegalArgumentException::class.java) { missing.open(hosts = emptyList()) }
+            assertEquals(listOf("start", "session", "owner"), missing.events)
+        }
+        val wrongAlias = Engine("byedpi").apply { byeDpiLease = lease }
+        assertThrows(IllegalArgumentException::class.java) { wrongAlias.open(identifier = "singbox") }
+        assertTrue(wrongAlias.events.isEmpty())
+        val fakeUpstream = Engine("byedpi").apply { byeDpiLease = lease }
+        assertThrows(IllegalArgumentException::class.java) { fakeUpstream.open() }
+        assertEquals(listOf("start", "session", "owner"), fakeUpstream.events)
+        val engine = Engine("byedpi").apply { byeDpiLease = lease }
+        val policy = ru.ozero.shared.routingui.RoutingConfig(privateDirect = false)
+        engine.open(hosts = emptyList()).use { target ->
+            assertTrue(target.supportsIpv6)
+            val config = SingboxPolicyTunConfig.build(policy, target)
+            val route = JSONObject(config).getJSONObject("route")
+            val rules = route.getJSONArray("rules")
+            val actual = (0 until rules.length()).map(rules::getJSONObject)
+            val resolve = actual.single { it.optString("action") == "resolve" }
+            assertEquals(SingboxPolicyTunConfig.ENGINE_DNS_TAG, resolve.getString("server"))
+            assertTrue(actual.indexOf(resolve) < actual.indexOfFirst { it.optString("outbound") == "engine" })
+            val parsed = SingboxPolicyTunConfig.parse(config, target)
+            assertEquals(lease, parsed.linuxByeDpiLeaseId)
+            assertTrue(parsed.upstreamHosts.isEmpty())
+            assertTrue(parsed.ipv6Enabled)
+        }
+        assertEquals(listOf("start", "session", "owner"), engine.events)
+        val v4 = Engine("byedpi").apply { byeDpiLease = lease }
+        PolicyTunTargetProxy.start(v4, """{"args":"-X"}""", emptyList()).use { target ->
+            assertFalse(target.supportsIpv6)
+            assertFalse(SingboxPolicyTunConfig.parse(SingboxPolicyTunConfig.build(policy, target), target).ipv6Enabled)
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `marked ByeDPI group uses its own target while the default proxy keeps its precise upstream`() {
+        val marked = Engine("byedpi").apply {
+            byeDpiLease = "11111111-1111-4111-8111-111111111111"
+            port = 24001
+        }
+        val config = ru.ozero.shared.routingui.RoutingConfig(
+            privateDirect = false,
+            groups = listOf(
+                ru.ozero.shared.routingui.RoutingGroup(
+                    "blocked", "Blocked", true, ru.ozero.shared.routingui.RoutingGroupAction.Block,
+                    ru.ozero.shared.routingui.RoutingGroupSources(domains = listOf("blocked.example")),
+                ),
+                ru.ozero.shared.routingui.RoutingGroup(
+                    "alternate", "Alternate", true, ru.ozero.shared.routingui.RoutingGroupAction.Auto,
+                    ru.ozero.shared.routingui.RoutingGroupSources(domains = listOf("alternate.example")),
+                ),
+                ru.ozero.shared.routingui.RoutingGroup(
+                    "marked", "Marked", true, ru.ozero.shared.routingui.RoutingGroupAction.engine("byedpi"),
+                    ru.ozero.shared.routingui.RoutingGroupSources(domains = listOf("marked.example")),
+                )
+            ),
+        )
+        Engine("singbox").open().use { primary ->
+            marked.open(hosts = emptyList()).use { target ->
+                val targets = listOf(primary, target)
+                val generated = SingboxPolicyTunConfig.build(config, primary, targets)
+                val parsed = SingboxPolicyTunConfig.parse(generated, primary, targets)
+                assertEquals(listOf("192.0.2.1"), parsed.upstreamHosts)
+                assertEquals(marked.byeDpiLease, parsed.linuxByeDpiLeaseId)
+                val root = JSONObject(generated)
+                val rules = root.getJSONObject("route").getJSONArray("rules")
+                val compiled = (0 until rules.length()).map(rules::getJSONObject)
+                val group = compiled.single {
+                    it.optString("action") == "route" && it.optJSONArray("domain")?.optString(0) == "marked.example"
+                }
+                assertTrue(group.getString("outbound") != "engine")
+                val destination = root.getJSONArray("outbounds").let { outbounds ->
+                    (0 until outbounds.length()).map(outbounds::getJSONObject).single {
+                        it.optString("tag") == group.getString("outbound")
+                    }
+                }
+                assertEquals(marked.port, destination.getInt("server_port"))
+                assertEquals("engine", compiled.last().getString("outbound"))
+                val resolve = compiled.single { it.optString("action") == "resolve" }
+                assertEquals(listOf("marked.example"), resolve.getJSONArray("domain").toList())
+                assertEquals(compiled.indexOf(group) - 1, compiled.indexOf(resolve))
+                listOf("blocked.example", "alternate.example").forEach { domain ->
+                    val prior = compiled.single { it.optJSONArray("domain")?.optString(0) == domain }
+                    assertTrue(compiled.indexOf(prior) < compiled.indexOf(resolve))
+                }
+                // Admission rejects a forged resolve that has a broader/different predicate.
+                resolve.put("domain", org.json.JSONArray().put("alternate.example"))
+                assertThrows(IllegalArgumentException::class.java) {
+                    SingboxPolicyTunConfig.parse(root.toString(), primary, targets)
+                }
+            }
+        }
+    }
+
+    @Test
     fun `chained engine is admitted under its routing alias and both sessions follow target ownership`() {
-        val head = Engine("byedpi")
+        val lease = "11111111-1111-4111-8111-111111111111"
+        val head = Engine("byedpi").apply { byeDpiLease = lease }
         val tail = Engine("singbox")
         val hosts = listOf("192.0.2.1")
         val profile = """{"outbounds":[{"type":"socks","server":"192.0.2.1","server_port":1080}]}"""
         val chain = DesktopProxyChainEngine(head, tail, "{}", profile)
         PolicyTunTargetProxy.start(chain, "{}", hosts, "byedpi-singbox").use { target ->
             assertEquals("byedpi-singbox", target.engineId)
+            assertEquals(lease, target.linuxByeDpiLeaseId)
+            val policy = ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy(
+                ru.ozero.desktop.vpn.routing.DesktopRoutingAction.ENGINE, emptyList(), "byedpi-singbox",
+            )
+            val config = SingboxPolicyTunConfig.build(policy, target)
+            assertEquals(lease, SingboxPolicyTunConfig.parse(config, target).linuxByeDpiLeaseId)
             assertFalse(target.isExited())
             head.exit.complete(3)
             assertTrue(target.isExited())
@@ -181,6 +348,9 @@ class PolicyTunTargetProxyOwnershipTest {
         val events = mutableListOf<String>()
         val exit = CompletableFuture<Int>()
         var host = "127.0.0.1"
+        var port = 24000
+        var byeDpiLease: String? = null
+        var operaSelected: String? = null
         var startError: Exception? = null
         var sessionError: Exception? = null
         var ownerError: Exception? = null
@@ -191,7 +361,9 @@ class PolicyTunTargetProxyOwnershipTest {
         override fun start(configJson: String): ProxyEngineSession {
             events += "start"
             startError?.let { throw it }
-            return ProxyEngineSession(host, 24000, exit) {
+            return ProxyEngineSession(
+                host, port, exit, linuxByeDpiLeaseId = byeDpiLease, operaSelectedUpstreamHost = operaSelected,
+            ) {
                 events += "session"
                 sessionError?.let { throw it }
             }

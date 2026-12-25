@@ -1,5 +1,6 @@
 package ru.ozero.desktop.engines.singbox
 
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -41,6 +42,12 @@ class SingboxDesktopProfilePreflightTest {
 
         assertEquals("The sing-box JSON profile must use UTF-8.", failure.message)
         assertTrue(failure.cause is java.nio.charset.CharacterCodingException)
+    }
+
+    @Test
+    fun `directory selection fails before a sing-box stream is opened`() {
+        val failure = assertThrows(IOException::class.java) { SingboxDesktopProfile.read(tempDir) }
+        assertEquals("Not a regular sing-box profile file.", failure.message)
     }
 
     @Test

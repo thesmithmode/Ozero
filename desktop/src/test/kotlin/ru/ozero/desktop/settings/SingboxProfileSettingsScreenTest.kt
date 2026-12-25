@@ -6,6 +6,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
@@ -150,21 +159,54 @@ class SingboxProfileSummaryScreenTest {
 @OptIn(ExperimentalTestApi::class)
 class SingboxProfileSettingsScreenTest {
     @Test
+    fun `maximum subscription catalog composes only visible rows and preserves the editor draft`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val raw = profileJson("cached.example")
+        val groups = (0 until DesktopSubscriptionStore.MAX_GROUPS).map { groupIndex ->
+            group(
+                "g$groupIndex", "Source $groupIndex", groupIndex,
+                profiles =
+                (0 until DesktopSubscriptionStore.MAX_PROFILES_PER_GROUP).map { node ->
+                    DesktopSubscriptionProfile("p$groupIndex-$node", "Node $groupIndex/$node", raw)
+                }
+            )
+        }
+        render(Model(snapshot = stopped, subscriptions = groups), events, width = 740)
+        val rows = SemanticsMatcher("subscription profile rows") {
+            it.config.getOrNull(SemanticsProperties.TestTag)
+                ?.startsWith(DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX) == true
+        }
+        val editor = hasSetTextAction() and hasText("Название")
+        singboxNode(editor).performTextReplacement("Unsaved source")
+        assertTrue(onAllNodes(rows).fetchSemanticsNodes().size < 50)
+        val groupId = groups.last().id
+        val last = groups.last().profiles.last()
+        val tag = DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX + groupId + ":" + last.id
+        onNodeWithTag(tag).assertDoesNotExist()
+        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("profile:$groupId:" + last.id)
+        onNodeWithTag(tag).assertIsDisplayed().performClick()
+        assertEquals(listOf("select:" + last.id), events)
+        assertTrue(onAllNodes(rows).fetchSemanticsNodes().size < 50)
+        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("subscriptions")
+        singboxNode(hasSetTextAction() and hasText("Unsaved source")).assertIsDisplayed()
+    }
+
+    @Test
     fun `incomplete profile identity and other sessions never enable saving or importing`() = runComposeUiTest {
         val events = mutableListOf<String>()
         val profile = SingboxDesktopProfile.parse(profileJson("identity.example"))
         val initial = Model(profile = profile, savedProfileId = "previous", snapshot = stopped)
         val update = render(initial, events)
 
-        onNodeWithText("Ранее выбранный профиль sing-box недоступен.", substring = true).assertExists()
+        singboxText("Ранее выбранный профиль sing-box недоступен.", substring = true).assertExists()
         onNodeWithText("Сохранить выбранный профиль").assertDoesNotExist()
         update(initial.copy(profileId = "current", anotherSession = true))
-        onNodeWithText("Сохранить выбранный профиль").assertIsNotEnabled()
-        onNodeWithText("Выбрать другой JSON-профиль").assertIsNotEnabled()
-        onNodeWithText("Добавить подписку").assertIsNotEnabled()
+        singboxText("Сохранить выбранный профиль").assertIsNotEnabled()
+        singboxText("Выбрать другой JSON-профиль").assertIsNotEnabled()
+        singboxText("Добавить подписку").assertIsNotEnabled()
         update(initial.copy(profileId = "current", savedProfileId = "current"))
-        onNodeWithText("Выбор сохранён").assertExists()
-        onNodeWithText("Выбрать другой JSON-профиль").assertIsEnabled()
+        singboxText("Выбор сохранён").assertExists()
+        singboxText("Выбрать другой JSON-профиль").assertIsEnabled()
         assertTrue(events.isEmpty())
     }
 
@@ -178,9 +220,9 @@ class SingboxProfileSettingsScreenTest {
             width = 320,
         )
 
-        onNodeWithText("Удалить").performScrollTo().assertIsDisplayed()
-        val edit = onNodeWithText("Изменить").fetchSemanticsNode().boundsInRoot
-        val remove = onNodeWithText("Удалить").fetchSemanticsNode().boundsInRoot
+        singboxText("Удалить").performScrollTo().assertIsDisplayed()
+        val edit = singboxText("Изменить").fetchSemanticsNode().boundsInRoot
+        val remove = singboxText("Удалить").fetchSemanticsNode().boundsInRoot
         assertTrue(remove.top > edit.top)
         click("Alpha node")
         assertEquals(listOf("select:node"), events)
@@ -200,10 +242,11 @@ class SingboxProfileSettingsScreenTest {
             events,
         )
 
-        onAllNodesWithText("Последняя проверка:", substring = true).assertCountEquals(2)
-        onNodeWithText("успешно", substring = true).assertExists()
-        onNodeWithText("ошибка", substring = true).assertExists()
-        onNodeWithText("Показаны данные предыдущей загрузки: обновить серверы не удалось.").assertExists()
+        singboxGroupText("ok", "Последняя проверка:", substring = true).assertExists()
+        singboxGroupText("ok", "успешно", substring = true).assertExists()
+        singboxGroupText("failed", "Последняя проверка:", substring = true).assertExists()
+        singboxGroupText("failed", "ошибка", substring = true).assertExists()
+        singboxGroupText("failed", "Показаны данные предыдущей загрузки: обновить серверы не удалось.").assertExists()
     }
 
     @Test
@@ -226,7 +269,7 @@ class SingboxProfileSettingsScreenTest {
             events,
         )
 
-        onNodeWithText("Истекло время ожидания ответа подписки.").assertExists()
+        singboxText("Истекло время ожидания ответа подписки.").assertExists()
         onNodeWithText("Показаны данные предыдущей загрузки: обновить серверы не удалось.").assertDoesNotExist()
     }
 
@@ -246,37 +289,37 @@ class SingboxProfileSettingsScreenTest {
             events,
         )
 
-        onNodeWithText("Добавить подписку").assertIsNotEnabled()
-        onNodeWithText("Обновить все").assertIsNotEnabled()
-        onNodeWithText("Повторить без проверки сертификата").assertIsNotEnabled()
+        singboxText("Добавить подписку").assertIsNotEnabled()
+        singboxText("Обновить все").assertIsNotEnabled()
+        singboxText("Повторить без проверки сертификата").assertIsNotEnabled()
         assertTrue(events.isEmpty(), events.toString())
 
         update(Model(snapshot = stopped, subscriptions = listOf(subscription), refreshing = "secure-source"))
-        onNodeWithText("Обновление…").assertExists()
-        onNodeWithText("Изменить").assertIsNotEnabled()
-        onNodeWithText("Повторить без проверки сертификата").assertIsNotEnabled()
+        singboxText("Обновление…").assertExists()
+        singboxText("Изменить").assertIsNotEnabled()
+        singboxText("Повторить без проверки сертификата").assertIsNotEnabled()
 
         update(Model(snapshot = stopped, subscriptions = listOf(subscription)))
         click("Изменить")
-        onNode(hasSetTextAction() and hasText("https://secure-source.example/sub"))
+        singboxNode(hasSetTextAction() and hasText("https://secure-source.example/sub"))
             .performTextReplacement(" ")
-        onNodeWithText("Сохранить подписку").assertIsNotEnabled()
+        singboxText("Сохранить подписку").assertIsNotEnabled()
         assertTrue(events.none { it.startsWith("edit:") }, events.toString())
 
-        onNode(hasSetTextAction() and hasText(" "))
+        singboxNode(hasSetTextAction() and hasText(" "))
             .performTextReplacement("https://secure-source.example/sub")
-        onNodeWithText("Сохранить подписку").assertIsEnabled()
+        singboxText("Сохранить подписку").assertIsEnabled()
         click("Сохранить подписку")
         assertTrue("edit:secure-source:Secure source:https://secure-source.example/sub" in events, events.toString())
 
         click("Повторить без проверки сертификата")
-        onNodeWithText("Отключить проверку TLS?").assertIsDisplayed()
-        onNodeWithText("Отмена").performClick()
+        singboxText("Отключить проверку TLS?").assertIsDisplayed()
+        singboxText("Отмена").performClick()
         waitForIdle()
         assertTrue(events.none { it.startsWith("insecure:") }, events.toString())
 
         click("Повторить без проверки сертификата")
-        onNodeWithText("Доверять и повторить").performClick()
+        singboxText("Доверять и повторить").performClick()
         waitForIdle()
         assertTrue("insecure:secure-source" in events, events.toString())
     }
@@ -291,12 +334,12 @@ class SingboxProfileSettingsScreenTest {
         val confirm = "Доверять и повторить"
         val stopping = stopped.copy(state = DesktopVpnController.State.STOPPING, disconnecting = true)
         update(initial.copy(snapshot = stopping))
-        onNodeWithText(confirm).assertIsNotEnabled()
+        singboxText(confirm).assertIsNotEnabled()
         update(initial.copy(anotherSession = true))
-        onNodeWithText(confirm).assertIsNotEnabled()
+        singboxText(confirm).assertIsNotEnabled()
         assertTrue(events.isEmpty())
         update(initial)
-        onNodeWithText(confirm).assertIsEnabled().performClick()
+        singboxText(confirm).assertIsEnabled().performClick()
         waitForIdle()
         assertEquals(listOf("insecure:one"), events)
     }
@@ -309,18 +352,18 @@ class SingboxProfileSettingsScreenTest {
         val update = render(initial, events)
         val confirm = "Доверять и повторить"
         click("Повторить без проверки сертификата")
-        onNodeWithText(confirm).assertIsEnabled()
+        singboxText(confirm).assertIsEnabled()
         update(initial.copy(refreshing = AUTO_SUBSCRIPTIONS_REFRESH_ID))
-        onNodeWithText(confirm).assertIsNotEnabled()
+        singboxText(confirm).assertIsNotEnabled()
         update(initial.copy(storeAvailable = false))
-        onNodeWithText(confirm).assertIsNotEnabled()
+        singboxText(confirm).assertIsNotEnabled()
         update(initial.copy(subscriptions = listOf(source.copy(url = "https://changed.example/sub"))))
-        onNodeWithText(confirm).assertIsNotEnabled()
+        singboxText(confirm).assertIsNotEnabled()
         update(initial.copy(subscriptions = listOf(source.copy(lastRefreshErrorCode = null))))
-        onNodeWithText(confirm).assertIsNotEnabled()
+        singboxText(confirm).assertIsNotEnabled()
         update(initial.copy(subscriptions = emptyList()))
-        onNodeWithText(confirm).assertIsNotEnabled()
-        onNodeWithText("Отмена").performClick()
+        singboxText(confirm).assertIsNotEnabled()
+        singboxText("Отмена").performClick()
         waitForIdle()
         onNodeWithText(confirm).assertDoesNotExist()
         assertTrue(events.isEmpty())
@@ -352,16 +395,16 @@ class SingboxProfileSettingsScreenTest {
             events,
         )
 
-        onNodeWithText("Сервер из подписки").assertIsDisplayed()
-        onNodeWithText("Данные этого сервера хранятся в приватном файле подписок.")
+        singboxText("Сервер из подписки").assertIsDisplayed()
+        singboxText("Данные этого сервера хранятся в приватном файле подписок.")
             .assertExists()
-        onNodeWithText("Выбор сохранён").assertIsNotEnabled()
-        onNodeWithText("Серверов маршрута: 6").assertExists()
-        (1..5).forEach { onNodeWithText("node-$it.example").assertExists() }
-        onNodeWithText("И ещё 1").assertExists()
-        onNodeWithText("Показаны данные предыдущей загрузки: обновить серверы не удалось.")
+        singboxText("Выбор сохранён").assertIsNotEnabled()
+        singboxText("Серверов маршрута: 6").assertExists()
+        (1..5).forEach { singboxText("node-$it.example").assertExists() }
+        singboxText("И ещё 1").assertExists()
+        singboxText("Показаны данные предыдущей загрузки: обновить серверы не удалось.")
             .assertExists()
-        onNodeWithText("Истекло время ожидания ответа подписки.").assertExists()
+        singboxText("Истекло время ожидания ответа подписки.").assertExists()
         assertTrue(events.isEmpty(), events.toString())
     }
 
@@ -383,9 +426,9 @@ class SingboxProfileSettingsScreenTest {
         val expected = "Подписка до: ${DesktopLogTimestampFormatter.format(
             java.time.Instant.ofEpochSecond(expiryDate),
         )}"
-        onNodeWithText(expected).assertExists()
-        onNodeWithText("Срок подписки не указан.").assertExists()
-        onNodeWithText("Other source").assertExists()
+        singboxText(expected).assertExists()
+        singboxText("Срок подписки не указан.").assertExists()
+        singboxText("Other source").assertExists()
         onNodeWithText("Подписка до: ${java.time.Instant.ofEpochSecond(expiryDate)}").assertDoesNotExist()
     }
 }
@@ -424,27 +467,27 @@ class SingboxSubscriptionSettingsScreenTest {
             events,
         )
 
-        onNodeWithText("Настройки не сохранены").assertIsDisplayed()
-        onNodeWithText("Сервер из подписки").assertExists()
-        onNodeWithText("Выбор сохранён").assertExists()
-        onNodeWithText("Ошибка хранилища подписок").assertExists()
-        onNodeWithText("Истекло время ожидания ответа подписки.").assertExists()
-        onNodeWithText("Не удалось проверить TLS-сертификат подписки.").assertExists()
-        onNodeWithText("осталось 9 МБ", substring = true).assertExists()
-        onNodeWithText("использовано 5 МБ", substring = true).assertExists()
-        onNodeWithText("Узел 1").assertExists()
-        onNodeWithText("Zulu node").assertIsSelected().assertIsNotEnabled()
-        onNodeWithText("Alpha node").assertIsNotSelected().assertIsEnabled()
+        singboxText("Настройки не сохранены").assertIsDisplayed()
+        singboxText("Сервер из подписки").assertExists()
+        singboxText("Выбор сохранён").assertExists()
+        singboxText("Ошибка хранилища подписок").assertExists()
+        singboxText("Истекло время ожидания ответа подписки.").assertExists()
+        singboxText("Не удалось проверить TLS-сертификат подписки.").assertExists()
+        singboxText("осталось 9 МБ", substring = true).assertExists()
+        singboxText("использовано 5 МБ", substring = true).assertExists()
+        singboxText("Узел 1").assertExists()
+        singboxText("Zulu node").assertIsSelected().assertIsNotEnabled()
+        singboxText("Alpha node").assertIsNotSelected().assertIsEnabled()
 
         click("Выбрать другой JSON-профиль")
         click("Обновить все")
-        click("Обновить", index = 0)
-        onAllNodesWithText("↑")[0].assertIsNotEnabled()
-        onAllNodesWithText("↓")[1].assertIsNotEnabled()
-        onNodeWithText("Выбор сохранён").assertIsNotEnabled()
-        click("↓", index = 0)
-        click("↑", index = 1)
-        click("Выбрать", index = 0)
+        singboxGroupText("first", "Обновить").performClick()
+        singboxGroupText("first", "↑").assertIsNotEnabled()
+        singboxGroupText("second", "↓").assertIsNotEnabled()
+        singboxText("Выбор сохранён").assertIsNotEnabled()
+        singboxGroupText("first", "↓").performClick()
+        singboxGroupText("second", "↑").performClick()
+        singboxText("Alpha node").performClick()
         click("Узел 1")
         assertTrue(
             events.containsAll(
@@ -455,42 +498,38 @@ class SingboxSubscriptionSettingsScreenTest {
         assertTrue(events.any { it.startsWith("select:") })
         assertTrue("chain:node-b:false" in events, events.toString())
 
-        val toggles = onAllNodes(isToggleable())
-        repeat(toggles.fetchSemanticsNodes().size) { index ->
-            toggles[index].performScrollTo()
-            toggles[index].performClick()
-            waitForIdle()
-        }
+        singboxNode(hasTestTag("singbox-sort-name")).assertIsNotSelected().performClick()
+        listOf("first", "second").forEach { toggleSubscriptionFlags(it) }
         assertTrue("sort:true" in events, events.toString())
         assertTrue("secure:first" in events, events.toString())
         assertTrue(events.any { it.startsWith("auto:") }, events.toString())
 
         click("Повторить без проверки сертификата")
-        onNodeWithText("Отключить проверку TLS?").assertIsDisplayed()
-        onNodeWithText("Отмена").performClick()
+        singboxText("Отключить проверку TLS?").assertIsDisplayed()
+        singboxText("Отмена").performClick()
         waitForIdle()
         click("Повторить без проверки сертификата")
-        onNodeWithText("Доверять и повторить").performClick()
+        singboxText("Доверять и повторить").performClick()
         waitForIdle()
         assertTrue("insecure:second" in events)
 
-        click("Изменить", index = 0)
-        onNode(hasSetTextAction() and hasText("First")).performTextReplacement("Renamed")
+        singboxGroupText("first", "Изменить").performClick()
+        singboxNode(hasSetTextAction() and hasText("First")).performTextReplacement("Renamed")
         click("Сохранить подписку")
         assertTrue("edit:first:Renamed:https://first.example/sub" in events, events.toString())
-        click("Изменить", index = 1)
+        singboxGroupText("second", "Изменить").performClick()
         click("Отменить изменение")
 
-        onNode(hasSetTextAction() and hasText("Название")).performTextReplacement("New")
-        onNode(hasSetTextAction() and hasText("URL подписки")).performTextReplacement("https://new.example/sub")
+        singboxNode(hasSetTextAction() and hasText("Название")).performTextReplacement("New")
+        singboxNode(hasSetTextAction() and hasText("URL подписки")).performTextReplacement("https://new.example/sub")
         click("Добавить подписку")
         assertTrue("add:New:https://new.example/sub" in events, events.toString())
 
-        click("Удалить", index = 0)
-        onNodeWithText("Удалить подписку?").assertIsDisplayed()
-        onNodeWithText("Отмена").performClick()
+        singboxGroupText("first", "Удалить").performClick()
+        singboxText("Удалить подписку?").assertIsDisplayed()
+        singboxText("Отмена").performClick()
         waitForIdle()
-        click("Удалить", index = 1)
+        singboxGroupText("second", "Удалить").performClick()
         onAllNodesWithText("Удалить").let { nodes ->
             nodes[nodes.fetchSemanticsNodes().size - 1].performClick()
         }
@@ -498,8 +537,8 @@ class SingboxSubscriptionSettingsScreenTest {
         assertTrue(events.any { it.startsWith("remove:") }, events.toString())
 
         click("Экспортировать JSON-профиль")
-        onNodeWithText("Экспортировать профиль sing-box?").assertIsDisplayed()
-        onNodeWithText("Отмена").performClick()
+        singboxText("Экспортировать профиль sing-box?").assertIsDisplayed()
+        singboxText("Отмена").performClick()
         waitForIdle()
 
         update(
@@ -509,15 +548,15 @@ class SingboxSubscriptionSettingsScreenTest {
                 refreshing = ALL_SUBSCRIPTIONS_REFRESH_ID,
             ),
         )
-        onNodeWithText("Обновляются все подписки…").assertExists()
-        onNodeWithText("Обновление подписок…").assertExists()
-        onNodeWithText("Не удалось обновить подписку.").assertExists()
-        onNodeWithText("Для цепочки сначала выберите основной профиль из подписки.").assertExists()
+        singboxText("Обновляются все подписки…").assertExists()
+        singboxText("Обновление подписок…").assertExists()
+        singboxText("Не удалось обновить подписку.").assertExists()
+        singboxText("Для цепочки сначала выберите основной профиль из подписки.").assertExists()
 
         update(Model(snapshot = stopped, subscriptions = listOf(group("first", "First", 0)), refreshing = "first"))
-        onNodeWithText("Обновление…").assertExists()
+        singboxText("Обновление…").assertExists()
         update(Model(snapshot = stopped, refreshing = AUTO_SUBSCRIPTIONS_REFRESH_ID))
-        onNodeWithText("Выполняется автообновление подписок…").assertExists()
+        singboxText("Выполняется автообновление подписок…").assertExists()
     }
 
     @Test
@@ -526,36 +565,36 @@ class SingboxSubscriptionSettingsScreenTest {
         val manual = SingboxDesktopProfile.parse(profileJson("manual.example", port = 10820))
         val update = render(Model(snapshot = stopped), events)
 
-        onNodeWithText("Поддерживается sing-box с локальным SOCKS-входом на 127.0.0.1.").assertExists()
-        onNodeWithText("Подписок пока нет", substring = true).assertExists()
-        onNodeWithText("Импортировать JSON-профиль").assertIsEnabled()
+        singboxText("Поддерживается sing-box с локальным SOCKS-входом на 127.0.0.1.").assertExists()
+        singboxText("Подписок пока нет", substring = true).assertExists()
+        singboxText("Импортировать JSON-профиль").assertIsEnabled()
 
-        onNode(hasSetTextAction() and hasText("Ссылки серверов")).performTextReplacement("not a link")
+        singboxNode(hasSetTextAction() and hasText("Ссылки серверов")).performTextReplacement("not a link")
         click("Разобрать ссылки")
         onAllNodesWithText("Выбрать").assertCountEquals(0)
 
-        onNode(hasSetTextAction() and hasText("Ссылки серверов")).performTextReplacement(
+        singboxNode(hasSetTextAction() and hasText("Ссылки серверов")).performTextReplacement(
             "trojan://p@trojan.example:443#Trojan",
         )
         click("Разобрать ссылки")
-        onNodeWithText("Trojan").assertExists()
+        singboxText("Trojan").assertExists()
         click("Выбрать")
         assertEquals(1, events.count { it.startsWith("imported:") })
 
         update(Model(profile = manual, profileId = "manual", importError = "Неверный JSON", snapshot = stopped))
-        onNodeWithText("Импортированный профиль").assertExists()
-        onNodeWithText("127.0.0.1:10820").assertExists()
-        onNodeWithText("Неверный JSON").assertExists()
+        singboxText("Импортированный профиль").assertExists()
+        singboxText("127.0.0.1:10820").assertExists()
+        singboxText("Неверный JSON").assertExists()
         click("Сохранить выбранный профиль")
         assertTrue("save" in events, events.toString())
 
         update(Model(savedProfileId = "gone", snapshot = stopped))
-        onNodeWithText("Ранее выбранный профиль sing-box недоступен.", substring = true).assertExists()
+        singboxText("Ранее выбранный профиль sing-box недоступен.", substring = true).assertExists()
 
         update(Model(snapshot = stopped.copy(state = DesktopVpnController.State.ACTIVE_UNVERIFIED)))
-        onNodeWithText("Импортировать JSON-профиль").assertIsNotEnabled()
+        singboxText("Импортировать JSON-профиль").assertIsNotEnabled()
         update(Model(snapshot = stopped, anotherSession = true))
-        onNodeWithText("Импортировать JSON-профиль").assertIsNotEnabled()
+        singboxText("Импортировать JSON-профиль").assertIsNotEnabled()
     }
 
     @Test
@@ -568,19 +607,19 @@ class SingboxSubscriptionSettingsScreenTest {
             events,
         )
 
-        onNodeWithText("Импортировать JSON-профиль").assertIsNotEnabled()
-        onNodeWithText("Добавить подписку").assertIsNotEnabled()
-        onNodeWithText("Ссылки серверов").assertIsNotEnabled()
-        onNodeWithText("Разобрать ссылки").assertIsNotEnabled()
+        singboxText("Импортировать JSON-профиль").assertIsNotEnabled()
+        singboxText("Добавить подписку").assertIsNotEnabled()
+        singboxText("Ссылки серверов").assertIsNotEnabled()
+        singboxText("Разобрать ссылки").assertIsNotEnabled()
         assertTrue(events.isEmpty(), events.toString())
 
         update(Model(snapshot = stopped.copy(disconnecting = true)))
-        onNodeWithText("Импортировать JSON-профиль").assertIsNotEnabled()
-        onNodeWithText("Ссылки серверов").assertIsNotEnabled()
+        singboxText("Импортировать JSON-профиль").assertIsNotEnabled()
+        singboxText("Ссылки серверов").assertIsNotEnabled()
 
         update(Model(snapshot = stopped))
-        onNodeWithText("Импортировать JSON-профиль").assertIsEnabled()
-        onNodeWithText("Ссылки серверов").assertIsEnabled()
+        singboxText("Импортировать JSON-профиль").assertIsEnabled()
+        singboxText("Ссылки серверов").assertIsEnabled()
     }
 
     @Test
@@ -605,19 +644,19 @@ class SingboxSubscriptionSettingsScreenTest {
             events,
         )
 
-        onNodeWithText("Импортировать JSON-профиль").assertIsNotEnabled()
-        onNodeWithText("Разобрать ссылки").assertIsNotEnabled()
-        onNodeWithText("Не удалось найти сервер подписки.").assertExists()
-        onNodeWithText("Сервер подписки вернул ошибку HTTP.").assertExists()
-        onNodeWithText("В подписке не найдены поддерживаемые серверы.").assertExists()
-        onNodeWithText("Ответ подписки превышает допустимый размер.").assertExists()
-        onNodeWithText("URL подписки некорректен.").assertExists()
-        onNodeWithText("Не удалось обновить подписку.").assertExists()
-        onNodeWithText("Источник подписки", substring = true).assertExists()
+        singboxText("Импортировать JSON-профиль").assertIsNotEnabled()
+        singboxText("Разобрать ссылки").assertIsNotEnabled()
+        singboxText("Не удалось найти сервер подписки.").assertExists()
+        singboxText("Сервер подписки вернул ошибку HTTP.").assertExists()
+        singboxText("В подписке не найдены поддерживаемые серверы.").assertExists()
+        singboxText("Ответ подписки превышает допустимый размер.").assertExists()
+        singboxText("URL подписки некорректен.").assertExists()
+        singboxText("Не удалось обновить подписку.").assertExists()
+        singboxText("Источник подписки", substring = true).assertExists()
         assertTrue(events.isEmpty(), events.toString())
 
         update(Model(snapshot = stopped, subscriptions = errorGroups))
-        onNodeWithText("Импортировать JSON-профиль").assertIsEnabled()
+        singboxText("Импортировать JSON-профиль").assertIsEnabled()
         click("Обновить", index = 0)
         assertTrue("refresh:error-0" in events, events.toString())
     }
@@ -630,23 +669,23 @@ class SingboxSubscriptionSettingsScreenTest {
         val unsupported = "vless://00000000-0000-4000-8000-000000000000@other.example:443?" +
             "encryption=none&security=tls&sni=other.example&type=splithttp#Other"
         fun parse(text: String) {
-            onNode(hasSetTextAction() and hasText("Ссылки серверов")).performTextReplacement(text)
+            singboxNode(hasSetTextAction() and hasText("Ссылки серверов")).performTextReplacement(text)
             click("Разобрать ссылки")
         }
 
         parse("$link\n$unsupported")
-        onNodeWithText("Primary").assertExists()
-        onNodeWithText("Пропущено серверов, не поддерживаемых desktop-версией sing-box: 1.").assertExists()
-        onNodeWithText("Разобрать ссылки").assertIsNotEnabled()
+        singboxText("Primary").assertExists()
+        singboxText("Пропущено серверов, не поддерживаемых desktop-версией sing-box: 1.").assertExists()
+        singboxText("Разобрать ссылки").assertIsNotEnabled()
         update(Model(snapshot = stopped, anotherSession = true))
-        onNodeWithText("Выбрать").assertIsNotEnabled()
+        singboxText("Выбрать").assertIsNotEnabled()
         update(Model(snapshot = stopped))
-        onNode(hasSetTextAction() and hasText("Ссылки серверов")).performTextReplacement(unsupported)
+        singboxNode(hasSetTextAction() and hasText("Ссылки серверов")).performTextReplacement(unsupported)
         onNodeWithText("Primary").assertDoesNotExist()
         onNodeWithText("Выбрать").assertDoesNotExist()
         onNodeWithText("Пропущено серверов", substring = true).assertDoesNotExist()
         click("Разобрать ссылки")
-        onNodeWithText("Не найдены серверы, поддерживаемые desktop-версией sing-box.").assertExists()
+        singboxText("Не найдены серверы, поддерживаемые desktop-версией sing-box.").assertExists()
         onNodeWithText("Пропущено серверов", substring = true).assertDoesNotExist()
         onNodeWithText("Primary").assertDoesNotExist()
         onNodeWithText("Выбрать").assertDoesNotExist()
@@ -662,21 +701,21 @@ class SingboxSubscriptionSettingsScreenTest {
         val events = mutableListOf<String>()
         val profile = SingboxDesktopProfile.parse(profileJson("saved.example"))
         render(Model(profile = profile, profileId = "saved", savedProfileId = "saved", snapshot = stopped), events)
-        onNodeWithText("Выбор сохранён").assertIsNotEnabled()
-        onNode(hasSetTextAction() and hasText("Название")).performTextReplacement(" Personal ")
-        onNode(hasSetTextAction() and hasText("URL подписки")).performTextReplacement("   ")
-        onNodeWithText("Добавить подписку").assertIsNotEnabled()
+        singboxText("Выбор сохранён").assertIsNotEnabled()
+        singboxNode(hasSetTextAction() and hasText("Название")).performTextReplacement(" Personal ")
+        singboxNode(hasSetTextAction() and hasText("URL подписки")).performTextReplacement("   ")
+        singboxText("Добавить подписку").assertIsNotEnabled()
         click("Экспортировать JSON-профиль")
-        onNodeWithText("JSON-файл содержит адреса серверов", substring = true).assertExists()
-        onNodeWithText("Отмена").performClick()
+        singboxText("JSON-файл содержит адреса серверов", substring = true).assertExists()
+        singboxText("Отмена").performClick()
         waitForIdle()
         onNodeWithText("Выбрать файл").assertDoesNotExist()
-        onNodeWithText("Выбор сохранён").assertIsNotEnabled()
+        singboxText("Выбор сохранён").assertIsNotEnabled()
         assertTrue(events.isEmpty())
-        onNode(hasSetTextAction() and hasText("URL подписки")).performTextReplacement(" https://sub.example/feed ")
+        singboxNode(hasSetTextAction() and hasText("URL подписки")).performTextReplacement(" https://sub.example/feed ")
         click("Добавить подписку")
         assertEquals(listOf("add:Personal:https://sub.example/feed"), events)
-        onNodeWithText("Добавить подписку").assertIsNotEnabled()
+        singboxText("Добавить подписку").assertIsNotEnabled()
     }
 
     @Test
@@ -687,19 +726,38 @@ class SingboxSubscriptionSettingsScreenTest {
         val update = render(model, events)
         onNodeWithText("Повторить без проверки сертификата").assertDoesNotExist()
         click("Удалить")
-        onNodeWithText("Удалить подписку?").assertExists()
+        singboxText("Удалить подписку?").assertExists()
         update(model.copy(storeAvailable = false))
         onAllNodesWithText("Удалить")[1].assertIsNotEnabled()
         update(model.copy(subscriptions = emptyList()))
-        onNodeWithText("Источник больше не доступен.").assertExists()
-        onNodeWithText("Удалить").assertIsNotEnabled()
-        onNodeWithText("Отмена").performClick()
+        singboxText("Источник больше не доступен.").assertExists()
+        singboxText("Удалить").assertIsNotEnabled()
+        singboxText("Отмена").performClick()
         waitForIdle()
         update(model)
         onNodeWithText("Удалить подписку?").assertDoesNotExist()
-        onNodeWithText("Удалить").assertIsEnabled()
+        singboxText("Удалить").assertIsEnabled()
         assertTrue(events.isEmpty())
     }
+
+    @Test
+    fun `imported Android local group permits rename and selection but has no network refresh controls`() =
+        runComposeUiTest {
+            val events = mutableListOf<String>()
+            val profile = DesktopSubscriptionProfile("local-node", "Local node", profileJson("local.example"))
+            val source = group("local", "Android local", 0, profiles = listOf(profile))
+                .copy(url = "", autoUpdate = false)
+            render(Model(snapshot = stopped, subscriptions = listOf(source)), events)
+            singboxText("Локальная группа").assertIsDisplayed()
+            singboxGroupText("local", "Изменить").assertIsEnabled().performClick()
+            onAllNodesWithText("Обновить").assertCountEquals(0)
+            onAllNodesWithText("Обновлять автоматически").assertCountEquals(0)
+            singboxNode(hasSetTextAction() and hasText("Android local")).performTextReplacement("Renamed local")
+            click("Сохранить подписку")
+            assertTrue("edit:local:Renamed local:" in events, events.toString())
+            click("Local node")
+            assertTrue(events.any { "local-node" in it }, events.toString())
+        }
 
     @Test
     fun `subscription editing cannot overwrite a replaced or removed source`() = runComposeUiTest {
@@ -708,17 +766,17 @@ class SingboxSubscriptionSettingsScreenTest {
         val initial = Model(snapshot = stopped, subscriptions = listOf(source))
         val update = render(initial, events)
         click("Изменить")
-        onNodeWithText("Сохранить подписку").assertIsEnabled()
+        singboxText("Сохранить подписку").assertIsEnabled()
         update(initial.copy(subscriptions = listOf(source.copy(url = "https://changed.example/sub"))))
-        onNodeWithText("Сохранить подписку").assertIsNotEnabled()
-        onNodeWithText("Подписка изменилась или удалена. Отмените изменение и откройте источник заново.")
+        singboxText("Сохранить подписку").assertIsNotEnabled()
+        singboxText("Подписка изменилась или удалена. Отмените изменение и откройте источник заново.")
             .assertExists()
         update(initial.copy(subscriptions = emptyList()))
-        onNodeWithText("Сохранить подписку").assertIsNotEnabled()
+        singboxText("Сохранить подписку").assertIsNotEnabled()
         update(initial.copy(subscriptions = listOf(source.copy(lastUpdated = 42))))
-        onNodeWithText("Сохранить подписку").assertIsEnabled()
+        singboxText("Сохранить подписку").assertIsEnabled()
         click("Отменить изменение")
-        onNodeWithText("Добавить подписку").assertIsNotEnabled()
+        singboxText("Добавить подписку").assertIsNotEnabled()
         assertTrue(events.isEmpty())
     }
 
@@ -732,17 +790,16 @@ class SingboxSubscriptionSettingsScreenTest {
         val initial = Model(snapshot = stopped, subscriptions = listOf(group))
         val update = render(initial, events)
         val add = "Добавить в цепочку"
-        onAllNodesWithText(add).assertCountEquals(3)
-        repeat(3) { onAllNodesWithText(add)[it].assertIsNotEnabled() }
+        profiles.forEach { profile -> singboxProfileAction("source", profile.id, add).assertIsNotEnabled() }
         click("Beta")
         val selected = initial.copy(selectedSubscriptionProfileId = "Beta")
         update(selected)
-        onNodeWithText("Beta").assertIsSelected().assertIsNotEnabled()
-        onAllNodesWithText(add)[1].assertIsNotEnabled()
-        click(add, 2)
+        singboxText("Beta").assertIsSelected().assertIsNotEnabled()
+        singboxProfileAction("source", "Beta", add).assertIsNotEnabled()
+        singboxProfileAction("source", "Gamma", add).assertIsEnabled().performClick()
         val chained = selected.copy(chain = listOf("Gamma", "Alpha"))
         update(chained)
-        onNodeWithText("Узел 2").assertIsEnabled()
+        singboxText("Узел 2").assertIsEnabled()
         listOf(
             chained.copy(storeAvailable = false),
             chained.copy(anotherSession = true),
@@ -750,16 +807,16 @@ class SingboxSubscriptionSettingsScreenTest {
             chained.copy(snapshot = stopped.copy(operationPending = true)),
         ).forEach { busy ->
             update(busy)
-            onNodeWithText("Узел 1").assertIsNotEnabled()
-            onNodeWithText("Alpha").assertIsNotEnabled()
-            onNodeWithText("↑").assertIsNotEnabled()
-            onNodeWithText("↓").assertIsNotEnabled()
+            singboxText("Узел 1").assertIsNotEnabled()
+            singboxText("Alpha").assertIsNotEnabled()
+            singboxText("↑").assertIsNotEnabled()
+            singboxText("↓").assertIsNotEnabled()
         }
         update(chained.copy(refreshing = AUTO_SUBSCRIPTIONS_REFRESH_ID))
-        onNodeWithText("Alpha").assertIsEnabled()
-        onNodeWithText("Beta").assertIsSelected().assertIsNotEnabled()
-        onNodeWithText("Узел 1").assertIsNotEnabled()
-        onNodeWithText("↑").assertIsNotEnabled()
+        singboxText("Alpha").assertIsEnabled()
+        singboxText("Beta").assertIsSelected().assertIsNotEnabled()
+        singboxText("Узел 1").assertIsNotEnabled()
+        singboxText("↑").assertIsNotEnabled()
         update(chained)
         click("Узел 2")
         assertEquals(listOf("select:Beta", "chain:Gamma:true", "chain:Alpha:false"), events)
@@ -773,13 +830,13 @@ class SingboxSubscriptionSettingsScreenTest {
             val second = group("second", "Second", 1, errorCode = "tls_certificate", insecure = true)
             val initial = Model(snapshot = stopped, subscriptions = listOf(first, second))
             val update = render(initial, events)
-            onNodeWithText("Не проверять сертификат TLS").assertExists()
+            singboxText("Не проверять сертификат TLS").assertExists()
             onNodeWithText("Повторить без проверки сертификата").assertDoesNotExist()
             click("Удалить", index = 1)
-            onNodeWithText("источник «Second»", substring = true).assertExists()
+            singboxText("источник «Second»", substring = true).assertExists()
             val renamed = second.copy(name = "Updated", userOrder = 0)
             update(initial.copy(subscriptions = listOf(renamed, first.copy(userOrder = 1))))
-            onNodeWithText("источник «Updated»", substring = true).assertExists()
+            singboxText("источник «Updated»", substring = true).assertExists()
             val confirmations = onAllNodesWithText("Удалить")
             confirmations[confirmations.fetchSemanticsNodes().lastIndex].performClick()
             waitForIdle()
@@ -794,19 +851,19 @@ class SingboxSubscriptionSettingsScreenTest {
         val name = "Я".repeat(128)
         val prefix = "https://example.org/"
         val url = prefix + "x".repeat(4096 - prefix.length)
-        onNode(hasSetTextAction() and hasText("Название")).performTextReplacement(name + "extra")
-        onNodeWithText("Добавить подписку").assertIsNotEnabled()
-        onNode(hasSetTextAction() and hasText("URL подписки")).performTextReplacement(url + "extra")
+        singboxNode(hasSetTextAction() and hasText("Название")).performTextReplacement(name + "extra")
+        singboxText("Добавить подписку").assertIsNotEnabled()
+        singboxNode(hasSetTextAction() and hasText("URL подписки")).performTextReplacement(url + "extra")
         update(initial.copy(refreshing = AUTO_SUBSCRIPTIONS_REFRESH_ID))
-        onNodeWithText("Добавить подписку").assertIsNotEnabled()
-        onNodeWithText("Название").assertIsNotEnabled()
-        onNodeWithText("URL подписки").assertIsNotEnabled()
+        singboxText("Добавить подписку").assertIsNotEnabled()
+        singboxText("Название").assertIsNotEnabled()
+        singboxText("URL подписки").assertIsNotEnabled()
         update(initial)
-        onNode(hasSetTextAction() and hasText(name)).assertIsEnabled()
-        onNode(hasSetTextAction() and hasText(url)).assertIsEnabled()
+        singboxNode(hasSetTextAction() and hasText(name)).assertIsEnabled()
+        singboxNode(hasSetTextAction() and hasText(url)).assertIsEnabled()
         click("Добавить подписку")
         assertEquals(listOf("add:$name:$url"), events)
-        onNodeWithText("Добавить подписку").assertIsNotEnabled()
+        singboxText("Добавить подписку").assertIsNotEnabled()
     }
 }
 
@@ -906,7 +963,7 @@ private fun ComposeUiTest.render(
                         onRefreshAllSubscriptions = { events += "refreshAll" },
                         onRemoveSubscription = { events += "remove:$it" },
                         onMoveSubscription = { id, delta -> events += "move:$id:$delta" },
-                        onAllowInsecureTlsRetry = { events += "insecure:$it" },
+                        onAllowInsecureTlsRetry = { events += "insecure:${it.id}" },
                         onDisableInsecureTls = { events += "secure:$it" },
                         onToggleAutoUpdate = { id, value -> events += "auto:$id:$value" },
                     ),
@@ -933,8 +990,59 @@ private fun ComposeUiTest.render(
 
 @OptIn(ExperimentalTestApi::class)
 private fun ComposeUiTest.click(text: String, index: Int = 0, substring: Boolean = false) {
+    val nodes = onAllNodesWithText(text, substring = substring)
+    if (index == 0 && nodes.fetchSemanticsNodes().isEmpty()) {
+        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG)
+            .performScrollToNode(hasText(text, substring = substring))
+    }
     val node = onAllNodesWithText(text, substring = substring)[index]
     node.performScrollTo()
     node.performClick()
     waitForIdle()
+}
+
+/** Screen tests explicitly navigate to virtualized items; dialog/visible targets need no scroll. */
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.singboxNode(matcher: SemanticsMatcher): SemanticsNodeInteraction {
+    val node = onNode(matcher)
+    if (runCatching { node.assertIsDisplayed() }.isFailure) {
+        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToNode(matcher)
+    }
+    return node
+}
+
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.singboxText(text: String, substring: Boolean = false): SemanticsNodeInteraction =
+    singboxNode(hasText(text, substring = substring))
+
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.singboxGroupText(
+    groupId: String, text: String, substring: Boolean = false,
+): SemanticsNodeInteraction {
+    onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("subscription:$groupId")
+    return onNode(
+        hasText(text, substring = substring) and
+            hasAnyAncestor(hasTestTag(DESKTOP_SUBSCRIPTION_GROUP_TEST_TAG_PREFIX + groupId))
+    )
+}
+
+@OptIn(ExperimentalTestApi::class)
+private fun ComposeUiTest.singboxProfileAction(
+    groupId: String, profileId: String, text: String,
+): SemanticsNodeInteraction {
+    onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("profile:$groupId:$profileId")
+    val tag = DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX + groupId + ":" + profileId + "-row"
+    return onNode(hasText(text) and hasAnyAncestor(hasTestTag(tag)))
+}
+
+@OptIn(ExperimentalTestApi::class)
+private fun ComposeUiTest.toggleSubscriptionFlags(id: String) {
+    onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("subscription:$id")
+    val toggles = onAllNodes(
+        isToggleable() and hasAnyAncestor(hasTestTag(DESKTOP_SUBSCRIPTION_GROUP_TEST_TAG_PREFIX + id)),
+    )
+    repeat(toggles.fetchSemanticsNodes().size) { index ->
+        toggles[index].performScrollTo().performClick()
+        waitForIdle()
+    }
 }

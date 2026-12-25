@@ -5,10 +5,13 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 /** Makes Linux child processes terminate when the desktop JVM exits unexpectedly. */
-internal fun parentBoundCommand(command: List<String>): List<String> {
+internal fun parentBoundCommand(command: List<String>): List<String> = parentBoundCommand(command, false)
+
+internal fun parentBoundCommand(command: List<String>, noNewPrivileges: Boolean): List<String> {
     require(command.isNotEmpty()) { "Process command must not be empty" }
     if (!System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) return command
-    return listOf(SETPRIV, "--pdeathsig=TERM", "--") + command
+    val options = listOf(SETPRIV, "--pdeathsig=TERM") + if (noNewPrivileges) listOf("--no-new-privs") else emptyList()
+    return options + "--" + command
 }
 
 private const val SETPRIV = "/usr/bin/setpriv"
@@ -18,12 +21,20 @@ internal fun startParentBoundProcess(builder: ProcessBuilder): Process {
     return LinuxParentBoundProcessLauncher.start(builder)
 }
 
+/** A native child (such as the Polkit agent) applies PR_SET_PDEATHSIG itself.
+ * Keep its creating thread alive for the JVM lifetime without modifying its command.
+ */
+internal fun startSelfParentBoundLinuxProcess(builder: ProcessBuilder): Process {
+    if (!System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) return builder.start()
+    return LinuxParentBoundProcessLauncher.start(builder)
+}
+
 private fun isLinuxParentBoundCommand(command: List<String>): Boolean =
     System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
         command.size >= 3 &&
         command[0] == SETPRIV &&
         command[1] == "--pdeathsig=TERM" &&
-        command[2] == "--"
+        (command[2] == "--" || (command[2] == "--no-new-privs" && command.getOrNull(3) == "--"))
 
 private object LinuxParentBoundProcessLauncher {
     private val requests = LinkedBlockingQueue<LaunchRequest>()

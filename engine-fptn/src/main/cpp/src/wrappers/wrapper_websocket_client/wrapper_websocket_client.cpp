@@ -48,28 +48,52 @@ WrapperWebsocketClient::~WrapperWebsocketClient() {
 bool WrapperWebsocketClient::Start() {
   const std::unique_lock<std::mutex> lock(mutex_);
   if (running_) return false;
+  if (th_.joinable()) {
+    // A callback can stop its own worker, but replacement must wait until
+    // that worker has completely returned from the callback.
+    if (!worker_finished_) return false;
+    th_.join();
+    client_.reset();
+  }
   running_ = true;
-  th_ = std::thread(&WrapperWebsocketClient::Run, this);
+  worker_finished_ = false;
+  try {
+    th_ = std::thread([this] {
+      try {
+        Run();
+      } catch (...) {
+        running_ = false;
+        try {
+          SPDLOG_ERROR("WebSocket worker terminated unexpectedly");
+        } catch (...) {
+          // Diagnostics must not terminate the worker during error handling.
+        }
+      }
+      worker_finished_ = true;
+    });
+  } catch (...) {
+    running_ = false;
+    worker_finished_ = true;
+    throw;
+  }
   return th_.joinable();
 }
 
+bool WrapperWebsocketClient::IsWorkerThread() const noexcept {
+  return th_.joinable() && std::this_thread::get_id() == th_.get_id();
+}
+
 bool WrapperWebsocketClient::Stop() {
-  auto join = [this] {
-    if (!th_.joinable()) return;
-    if (std::this_thread::get_id() == th_.get_id()) th_.detach();
-    else th_.join();
-  };
-  if (!running_) {
-    join();
-    return true;
-  }
+  const bool self = IsWorkerThread();
   {
     const std::unique_lock<std::mutex> lock(mutex_);
-    if (!running_) return false;
-    running_ = false;
-    if (client_) client_->Stop();
+    const bool was_running = running_.exchange(false);
+    // Retry a failed transport stop on an external call. Ownership is kept
+    // until the worker is joined and the transport can be destroyed.
+    if (client_ && (was_running || !self)) client_->Stop();
   }
-  join();
+  if (self) return true;
+  if (th_.joinable()) th_.join();
   {
     const std::unique_lock<std::mutex> lock(mutex_);
     client_.reset();

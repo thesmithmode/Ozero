@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
+import ru.ozero.desktop.settings.DesktopExecutableWorkspace
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.linux.linuxHelperInstallHint
@@ -127,7 +128,7 @@ class FptnDesktopConnection private constructor(
     )
 
     fun connect(token: FptnDesktopToken, server: FptnDesktopServer, sni: String, bypassLan: Boolean = false) {
-        scheduleConnect(token, server, sni, bypassLan, RoutingMode.FULL_TUNNEL, completion = null)
+        scheduleConnect(token, listOf(server), sni, bypassLan, RoutingMode.FULL_TUNNEL, completion = null)
     }
 
     /** Completes once the startup attempt either reaches ACTIVE or reports its cleanup disposition. */
@@ -138,7 +139,7 @@ class FptnDesktopConnection private constructor(
         bypassLan: Boolean = false,
     ): CompletableFuture<StartAttemptResult> {
         val completion = FptnStartAttemptCompletion()
-        scheduleConnect(token, server, sni, bypassLan, RoutingMode.FULL_TUNNEL, completion)
+        scheduleConnect(token, listOf(server), sni, bypassLan, RoutingMode.FULL_TUNNEL, completion)
         return completion.future
     }
 
@@ -146,15 +147,27 @@ class FptnDesktopConnection private constructor(
         token: FptnDesktopToken,
         server: FptnDesktopServer,
         sni: String,
+        policyGroupId: String? = null,
+    ): CompletableFuture<StartAttemptResult> {
+        return connectEgressAsync(token, listOf(server), sni, policyGroupId)
+    }
+
+    /** Sequential native owners: never create a second TUN until the previous candidate has retired. */
+    internal fun connectEgressAsync(
+        token: FptnDesktopToken,
+        candidates: List<FptnDesktopServer>,
+        sni: String,
+        policyGroupId: String? = null,
     ): CompletableFuture<StartAttemptResult> {
         val completion = FptnStartAttemptCompletion()
         scheduleConnect(
             token,
-            server,
+            candidates.toList(),
             sni,
             bypassLan = false,
             routingMode = RoutingMode.EGRESS_ONLY,
             completion = completion,
+            policyGroupId = policyGroupId,
         )
         return completion.future
     }
@@ -179,13 +192,14 @@ class FptnDesktopConnection private constructor(
 
     private fun scheduleConnect(
         token: FptnDesktopToken,
-        server: FptnDesktopServer,
+        candidates: List<FptnDesktopServer>,
         sni: String,
         bypassLan: Boolean,
         routingMode: RoutingMode,
         completion: FptnStartAttemptCompletion?,
+        policyGroupId: String? = null,
     ) {
-        if (!isValidDesktopFptnSniDomain(sni)) {
+        if (candidates.isEmpty() || !isValidDesktopFptnSniDomain(sni)) {
             require(completion != null) { "Invalid FPTN SNI domain" }
             completion.failed(cleanupLeaseRetained = false)
             return
@@ -207,8 +221,7 @@ class FptnDesktopConnection private constructor(
                 executor.execute {
                     var attemptResult = StartAttemptResult.FAILED_CLEANED_UP
                     try {
-                        val active = runnerStarter?.invoke(token, server, sni, bypassLan, routingMode)
-                            ?: startRunner(token, server, sni, bypassLan, routingMode)
+                        val active = startCandidates(token, candidates, sni, bypassLan, routingMode, policyGroupId)
                         val cancelled = publishStartedRunner(active)
                         if (cancelled) {
                             try {
@@ -260,6 +273,19 @@ class FptnDesktopConnection private constructor(
         }
         if (!accepted) completion?.notStarted()
     }
+
+    private fun startCandidates(
+        token: FptnDesktopToken,
+        candidates: List<FptnDesktopServer>,
+        sni: String,
+        bypassLan: Boolean,
+        routingMode: RoutingMode,
+        policyGroupId: String?,
+    ): FptnRunnerSession =
+        startFptnCandidates(candidates, ::checkConnectCancellation, ::hasPendingCleanup) { server, automatic ->
+            runnerStarter?.invoke(token, server, sni, bypassLan, routingMode)
+                ?: startRunner(token, server, sni, bypassLan, routingMode, policyGroupId, automatic)
+        }
 
     private fun publishStartedRunner(active: FptnRunnerSession): Boolean = synchronized(lock) {
         runner = active
@@ -404,11 +430,22 @@ class FptnDesktopConnection private constructor(
     }
 
     private fun launchRunnerProcess(workspace: Path): Process {
-        val runnerPath = stageRuntime(workspace)
-        val builder = ProcessBuilder(ru.ozero.desktop.settings.parentBoundCommand(listOf(runnerPath.toString())))
+        val installed = if (isWindows()) null else installedLinuxFptnRunner(javaClass)
+        val runnerPath = installed ?: stageRuntime(workspace)
+        val command = ru.ozero.desktop.settings.parentBoundCommand(
+            listOf(runnerPath.toString()),
+            noNewPrivileges = installed != null,
+        )
+        val builder = ProcessBuilder(command)
             .directory(workspace.toFile())
             .redirectErrorStream(false)
-        prependFptnRuntimePath(builder.environment(), workspace, isWindows())
+        if (installed == null) {
+            prependFptnRuntimePath(builder.environment(), workspace, isWindows())
+        } else {
+            val environment = builder.environment()
+            environment.keys.filter { it.startsWith("LD_") }.forEach(environment::remove)
+            environment["LD_LIBRARY_PATH"] = installed.parent.toString()
+        }
         return ru.ozero.desktop.settings.startParentBoundProcess(builder)
     }
 
@@ -418,19 +455,21 @@ class FptnDesktopConnection private constructor(
         sni: String,
         bypassLan: Boolean,
         routingMode: RoutingMode,
+        policyGroupId: String?,
+        automatic: Boolean,
     ): FptnRunnerSession {
         // FPTN's native host API accepts only IPv4. Resolve before creating a TUN or process,
         // then pass a numeric endpoint so native startup cannot invoke system DNS pre-route.
-        val serverIpv4 = resolveServerIpv4(server.host)
+        val serverIpv4 = resolveFptnCandidateIpv4(server.host, automatic, resolveServerIpv4)
         checkConnectCancellation()
-        val workspace = Files.createTempDirectory("ozero-fptn-")
+        val workspace = DesktopExecutableWorkspace.create("ozero-fptn-", linux = !isWindows())
         var process: Process? = null
         var routeLease: AutoCloseable? = null
         var tunLease: AutoCloseable? = null
         try {
             if (!isWindows()) {
                 tunLease = try {
-                    LinuxRouteConfigurator().createFptnTunLease()
+                    LinuxRouteConfigurator().createFptnTunLease(policyGroupId)
                 } catch (failure: RouteConfigurationException) {
                     tunLease = failure.pendingCleanup
                     pendingTunLease = tunLease
@@ -442,23 +481,10 @@ class FptnDesktopConnection private constructor(
             val child = launchRunnerProcessForTesting?.invoke(workspace) ?: launchRunnerProcess(workspace)
             process = child
             ru.ozero.desktop.settings.DesktopEngineOutputLogger("FPTN").drain(child.errorStream)
-            val request = JSONObject()
-                .put("version", 1)
-                .put("serverHost", serverIpv4)
-                .put("serverPort", server.port)
-                .put("sni", sni)
-                .put("md5Fingerprint", server.md5Fingerprint)
-                .put("username", token.username)
-                .put("password", token.password)
-                .put("interfaceName", "ozero-fptn")
-                .put("mtu", DEFAULT_MTU)
-            child.outputStream.write((request.toString() + "\n").toByteArray(StandardCharsets.UTF_8))
-            child.outputStream.flush()
+            writeFptnStartupRequest(child, token, server, serverIpv4, sni)
             val output = child.inputStream.bufferedReader(StandardCharsets.UTF_8)
-            val ready = readEvent(output, child)
-            if (ready.optString("event") != "READY") {
-                throw IllegalStateException(errorForCode(ready.optInt("code", ERROR_INTERNAL)))
-            }
+            val ready = if (automatic) readEvent(output, child, true) else readEvent(output, child)
+            requireFptnReadyEvent(ready, ::errorForCode)
             val negotiatedPlan = parseRoutePlan(ready, bypassLan = bypassLan)
             checkConnectCancellation()
             routeLease = if (routingMode == RoutingMode.EGRESS_ONLY) {
@@ -514,27 +540,9 @@ class FptnDesktopConnection private constructor(
         tunLease: AutoCloseable?,
         workspace: Path,
     ): Nothing {
-        var cleanupFailure: Throwable? = null
-        var remainingRouteLease = routeLease
-        var remainingTunLease = tunLease
-        try {
-            process?.let { stopFptnHostProcess(it) }
-        } catch (error: Throwable) {
-            cleanupFailure = error
-        }
-        if (cleanupFailure == null) {
-            try {
-                remainingRouteLease?.close()
-                remainingRouteLease = null
-                remainingTunLease?.close()
-                remainingTunLease = null
-                pendingTunLease = null
-                deleteTree(workspace)
-            } catch (error: Throwable) {
-                cleanupFailure = error
-            }
-        }
-        if (cleanupFailure == null) throw failure
+        val remaining = retireFailedFptnStart(process, routeLease, tunLease, workspace) {
+            pendingTunLease = null
+        } ?: throw failure
         if (process == null) {
             pendingWorkspace = workspace
         } else {
@@ -542,14 +550,14 @@ class FptnDesktopConnection private constructor(
                 process,
                 process.inputStream.bufferedReader(StandardCharsets.UTF_8),
                 process.outputStream,
-                remainingRouteLease ?: NO_ROUTE_LEASE,
-                remainingTunLease ?: NO_ROUTE_LEASE,
+                remaining.routeLease ?: NO_ROUTE_LEASE,
+                remaining.tunLease ?: NO_ROUTE_LEASE,
                 workspace,
                 null,
             )
             pendingTunLease = null
         }
-        failure.addSuppressed(cleanupFailure)
+        failure.addSuppressed(remaining.failure)
         throw IllegalStateException(CLEANUP_FAILED, failure)
     }
 
@@ -604,7 +612,10 @@ class FptnDesktopConnection private constructor(
                         interfaceExists = runCatching(tunInterfaceExists).getOrDefault(true),
                     )
                 ) {
-                    scheduleUnexpectedExitCleanup(active, FPTN_TUN_LOST)
+                    scheduleUnexpectedExitCleanup(
+                        active,
+                        if (active.egressTarget == null) FPTN_TUN_LOST else FPTN_EGRESS_TUN_LOST,
+                    )
                 }
             },
             TUN_MONITOR_INITIAL_DELAY_MS,
@@ -616,11 +627,25 @@ class FptnDesktopConnection private constructor(
     private fun scheduleUnexpectedExitCleanup(active: FptnRunnerSession, reason: String) {
         runCatching {
             executor.execute {
+                var retainedEgress = false
                 val shouldClean = synchronized(lock) {
+                    val currentOperation = operation
                     if (runner !== active ||
                         !state.isActive() ||
-                        operation != null
+                        currentOperation != null
                     ) {
+                        false
+                    } else if (active.egressTarget != null) {
+                        // The policy owns the route/device dependency. An independent
+                        // FPTN cleanup would compete with policy Stop or tear down
+                        // its parent before protection has been released.
+                        retainedEgress = true
+                        tunMonitor?.cancel(false)
+                        tunMonitor = null
+                        state = DesktopVpnController.State.FAILED
+                        errorMessage = reason
+                        diagnosticFailure = IllegalStateException(reason)
+                        publishSnapshot()
                         false
                     } else {
                         operation = Operation.DISCONNECT
@@ -628,6 +653,11 @@ class FptnDesktopConnection private constructor(
                         publishSnapshot()
                         true
                     }
+                }
+                // On interface loss the child may still be alive. Notify the policy
+                // owner without the FPTN lock before any explicit cleanup request.
+                if (retainedEgress) {
+                    active.egressTarget?.exit?.completeExceptionally(IllegalStateException(reason))
                 }
                 if (!shouldClean) return@execute
 
@@ -651,12 +681,14 @@ class FptnDesktopConnection private constructor(
         bypassLan: Boolean = false,
     ): RoutePlan = parseFptnRoutePlan(event, windows, bypassLan)
 
-    private fun readEvent(reader: BufferedReader, process: Process): JSONObject =
-        readFptnEvent(reader, process) { cancelConnectRequested }
+    internal fun readEvent(reader: BufferedReader, process: Process): JSONObject = readEvent(reader, process, false)
 
-    private fun safeFailure(failure: Throwable): String = safeFptnFailure(failure)
+    private fun readEvent(reader: BufferedReader, process: Process, automatic: Boolean): JSONObject =
+        readFptnEvent(reader, process, automatic) { cancelConnectRequested }
 
-    private fun errorForCode(code: Int): String = fptnErrorForCode(code)
+    internal fun safeFailure(failure: Throwable): String = safeFptnFailure(failure)
+
+    internal fun errorForCode(code: Int): String = fptnErrorForCode(code)
 
     private fun stageRuntime(workspace: Path): Path = stageFptnRuntime(workspace, javaClass)
 
@@ -678,6 +710,116 @@ class FptnDesktopConnection private constructor(
     }
 }
 
+private fun writeFptnStartupRequest(
+    child: Process,
+    token: FptnDesktopToken,
+    server: FptnDesktopServer,
+    serverIpv4: String,
+    sni: String,
+) {
+    val request = JSONObject()
+        .put("version", 1)
+        .put("serverHost", serverIpv4)
+        .put("serverPort", server.port)
+        .put("sni", sni)
+        .put("md5Fingerprint", server.md5Fingerprint)
+        .put("username", token.username)
+        .put("password", token.password)
+        .put("interfaceName", "ozero-fptn")
+        .put("mtu", DEFAULT_MTU)
+    child.outputStream.write((request.toString() + "\n").toByteArray(StandardCharsets.UTF_8))
+    child.outputStream.flush()
+}
+
+private fun resolveFptnCandidateIpv4(
+    host: String,
+    automatic: Boolean,
+    resolveServerIpv4: (String) -> String,
+): String = try {
+    resolveServerIpv4(host)
+} catch (failure: RouteConfigurationException) {
+    if (!automatic || failure.pendingCleanup != null) throw failure
+    throw FptnRetryableEndpointFailure("FPTN server could not be reached", failure)
+}
+
+private fun requireFptnReadyEvent(event: JSONObject, errorForCode: (Int) -> String) {
+    if (event.optString("event") == "READY") return
+    val code = event.optInt("code", ERROR_INTERNAL)
+    val message = errorForCode(code)
+    throw if (code == ERROR_AUTH || code == ERROR_RESOLVE) {
+        FptnRetryableEndpointFailure(message)
+    } else {
+        IllegalStateException(message)
+    }
+}
+
+private data class FailedFptnRetirement(
+    val failure: Throwable,
+    val routeLease: AutoCloseable?,
+    val tunLease: AutoCloseable?,
+)
+
+/** Retire the exact child before routes and TUN; report only still-owned resources on failure. */
+private fun retireFailedFptnStart(
+    process: Process?,
+    routeLease: AutoCloseable?,
+    tunLease: AutoCloseable?,
+    workspace: Path,
+    tunReleased: () -> Unit,
+): FailedFptnRetirement? {
+    var cleanupFailure: Throwable? = null
+    var remainingRouteLease = routeLease
+    var remainingTunLease = tunLease
+    try {
+        process?.let { stopFptnHostProcess(it) }
+    } catch (error: Throwable) {
+        cleanupFailure = error
+    }
+    if (cleanupFailure == null) {
+        try {
+            remainingRouteLease?.close()
+            remainingRouteLease = null
+            remainingTunLease?.close()
+            remainingTunLease = null
+            tunReleased()
+            deleteTree(workspace)
+        } catch (error: Throwable) {
+            cleanupFailure = error
+        }
+    }
+    return cleanupFailure?.let { FailedFptnRetirement(it, remainingRouteLease, remainingTunLease) }
+}
+
+/** Sequential fallback owns each candidate until its cleanup is complete. */
+private fun startFptnCandidates(
+    candidates: List<FptnDesktopServer>,
+    checkConnectCancellation: () -> Unit,
+    hasPendingCleanup: () -> Boolean,
+    start: (FptnDesktopServer, Boolean) -> FptnRunnerSession,
+): FptnRunnerSession {
+    val automatic = candidates.size > 1
+    var lastFailure: FptnRetryableEndpointFailure? = null
+    var retryDeadlineNs: Long? = null
+    for (server in candidates) {
+        checkConnectCancellation()
+        if (retryDeadlineNs?.let { System.nanoTime() - it >= 0 } == true) break
+        try {
+            return start(server, automatic)
+        } catch (failure: FptnRetryableEndpointFailure) {
+            // A helper/route/ownership failure never retries. Even endpoint failures
+            // can continue only when rollback retired every acquired resource.
+            if (!automatic || hasPendingCleanup()) throw failure
+            lastFailure = failure
+            // Do not charge the user's initial Polkit prompt against fallback.
+            if (retryDeadlineNs == null) {
+                retryDeadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(AUTO_RETRY_BUDGET_SECONDS)
+            }
+        }
+    }
+    checkConnectCancellation()
+    throw checkNotNull(lastFailure)
+}
+
 private fun DesktopVpnController.State.isActive(): Boolean =
     this == DesktopVpnController.State.ACTIVE_UNVERIFIED || this == DesktopVpnController.State.VERIFIED
 
@@ -691,6 +833,8 @@ private val SNI_PATTERN = Regex(
 
 private const val CONNECTION_EXITED =
     "Сеанс FPTN завершился неожиданно. Нажмите «Отключить», чтобы очистить маршруты."
+private const val FPTN_EGRESS_TUN_LOST =
+    "Исчез интерфейс TUN FPTN. Защищённые маршруты сохраняются до отключения."
 private const val FPTN_TUN_LOST = "Исчез интерфейс TUN FPTN. Маршруты и защищённая аренда маршрутов очищены."
 private const val MAX_SNI_LENGTH = 253
 private const val DEFAULT_MTU = 1420
@@ -698,9 +842,22 @@ private const val ERROR_INTERNAL = 9
 private const val TUN_MONITOR_INITIAL_DELAY_MS = 500L
 private const val TUN_MONITOR_INTERVAL_MS = 500L
 private const val START_TIMEOUT_SECONDS = 180L
+
+// Native desktop auth and TUN ownership are one serialized operation. Bound retries
+// by monotonic time rather than permanently excluding later servers in long tokens.
+private const val AUTO_RETRY_BUDGET_SECONDS = 45L
+private const val AUTO_CANDIDATE_TIMEOUT_SECONDS = 15L
+
+internal class FptnRetryableEndpointFailure(message: String, cause: Throwable? = null) :
+    IllegalStateException(message, cause)
 private const val MAX_EVENT_LENGTH = 64 * 1024
 
-private fun readFptnEvent(reader: BufferedReader, process: Process, isCancelled: () -> Boolean): JSONObject {
+private fun readFptnEvent(
+    reader: BufferedReader,
+    process: Process,
+    automatic: Boolean,
+    isCancelled: () -> Boolean,
+): JSONObject {
     if (!process.isAlive) {
         // The native runner flushes ERROR before exiting. Read only buffered data: a stale READY
         // must never activate routes, and a pipe left open by another process must not delay cleanup.
@@ -711,7 +868,8 @@ private fun readFptnEvent(reader: BufferedReader, process: Process, isCancelled:
         fptnReadinessFailure("FPTN host runner exited before readiness")
     }
     val line = try {
-        awaitFptnEvent(START_TIMEOUT_SECONDS, TimeUnit.SECONDS, isCancelled) {
+        val timeoutSeconds = if (automatic) AUTO_CANDIDATE_TIMEOUT_SECONDS else START_TIMEOUT_SECONDS
+        awaitFptnEvent(timeoutSeconds, TimeUnit.SECONDS, isCancelled) {
             readBoundedFptnEvent(reader, MAX_EVENT_LENGTH)
         }
     } catch (cancelled: CancellationException) {
@@ -725,6 +883,7 @@ private fun readFptnEvent(reader: BufferedReader, process: Process, isCancelled:
         if (!process.waitFor(STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
             fptnReadinessFailure(CLEANUP_FAILED, timeout)
         }
+        if (automatic) throw FptnRetryableEndpointFailure("FPTN host runner readiness timed out", timeout)
         fptnReadinessFailure("FPTN host runner readiness timed out", timeout)
     } ?: fptnReadinessFailure("FPTN host runner closed its event stream")
     val event = runCatching { JSONObject(line) }.getOrElse {

@@ -47,8 +47,7 @@ internal fun DesktopTab.dockTitleKey(): String = when (this) {
 }
 
 /**
- * Header title in the UI language. Screens Android titles with its own string use it; desktop-only
- * screens (servers, routing) and engine names keep their fixed title.
+ * Header title in the UI language; the legacy servers page is distinct from the Params dock label.
  */
 @androidx.compose.runtime.Composable
 internal fun desktopScreenTitle(tab: DesktopTab, destination: SettingsDestination?): String {
@@ -61,13 +60,13 @@ private val DesktopTab.screenTitleKey: String?
         DesktopTab.Home -> "tab_main"
         DesktopTab.Settings -> "settings_title"
         DesktopTab.SplitTunnel -> "tab_tunneling"
-        DesktopTab.Servers -> null
+        DesktopTab.Servers -> "desktop_servers_heading"
     }
 
 internal enum class SettingsDestination(val title: String, val titleKey: String? = null) {
     AutoMode("Auto-режим", "auto_mode_screen_title"),
     ByeDpi("ByeDPI"),
-    Dns("DNS для TUN"),
+    Dns("DNS для TUN", "desktop_dns_tun"),
     Fptn("FPTN", "fptn_settings_title"),
     GfVpn("gfVPN"),
 

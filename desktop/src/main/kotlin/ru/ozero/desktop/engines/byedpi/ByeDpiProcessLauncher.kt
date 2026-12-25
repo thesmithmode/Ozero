@@ -8,12 +8,23 @@ import ru.ozero.desktop.settings.DesktopEngineOutputLogger
 import ru.ozero.desktop.settings.parentBoundCommand
 import ru.ozero.desktop.settings.startParentBoundProcess
 
-internal interface ByeDpiManagedProcess {
+internal fun interface ByeDpiProcessOwner {
+    fun terminate(timeoutMillis: Long): Boolean
+}
+
+internal interface ByeDpiManagedProcess : ByeDpiProcessOwner {
     val pid: Long
+    val linuxHelperLeaseId: String? get() = null
     val exitSignal: CompletableFuture<Int>
+    fun observeExit(action: (Int?, Throwable?) -> Unit) {
+        exitSignal.whenComplete { code, failure -> action(code, failure) }
+    }
     fun isAlive(): Boolean
     fun drainOutputWithoutLogging()
-    fun terminate(timeoutMillis: Long): Boolean
+
+    /** True only for a recognized startup bind failure, never raw process output. */
+    fun reportedLocalBindCollision(): Boolean = false
+    override fun terminate(timeoutMillis: Long): Boolean
 }
 
 internal fun interface ByeDpiProcessLauncher {
@@ -23,7 +34,7 @@ internal fun interface ByeDpiProcessLauncher {
 internal class ByeDpiLaunchException(
     message: String,
     cause: Throwable,
-    val pendingProcess: ByeDpiManagedProcess,
+    val pendingProcess: ByeDpiProcessOwner,
 ) : IOException(message, cause)
 
 internal class JvmByeDpiProcessLauncher : ByeDpiProcessLauncher {
@@ -52,8 +63,24 @@ internal class JvmManagedByeDpiProcess(private val process: Process) : ByeDpiMan
 
     override fun isAlive(): Boolean = process.isAlive
 
+    @Volatile private var localBindCollision = false
+    private var outputReader: Thread? = null
+
     override fun drainOutputWithoutLogging() {
-        DesktopEngineOutputLogger("ByeDPI").drain(process.inputStream)
+        outputReader = DesktopEngineOutputLogger("ByeDPI").drainProtocol(process.inputStream, onFinished = {}) { line ->
+            if (isByeDpiLocalBindCollision(line, System.getProperty("os.name").startsWith("Windows", true))) {
+                localBindCollision = true
+            }
+        }
+    }
+
+    override fun reportedLocalBindCollision(): Boolean {
+        try {
+            outputReader?.join(OUTPUT_DRAIN_TIMEOUT_MILLIS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+        return localBindCollision
     }
 
     override fun terminate(timeoutMillis: Long): Boolean {
@@ -69,4 +96,20 @@ internal class JvmManagedByeDpiProcess(private val process: Process) : ByeDpiMan
             return !process.isAlive
         }
     }
+
+    private companion object {
+        const val OUTPUT_DRAIN_TIMEOUT_MILLIS = 200L
+    }
 }
+
+/**
+ * The pinned upstream listen_socket calls uniperror("bind"): error.h prints GetLastError on Windows
+ * and perror on Unix. On Windows, binding with SO_REUSEADDR against a socket held with
+ * SO_EXCLUSIVEADDRUSE reports WSAEACCES (10013), not WSAEADDRINUSE (10048).
+ * The diagnostic omits the port; the caller also checks that its port is occupied.
+ * https://github.com/hufrea/byedpi/blob/7efde1b1296eaaa187b70e951894dde17527489c/proxy.c#L965
+ */
+internal fun isByeDpiLocalBindCollision(line: String, windows: Boolean = false): Boolean =
+    line.equals("bind: 10048", ignoreCase = true) ||
+        (windows && line.equals("bind: 10013", ignoreCase = true)) ||
+        line.equals("bind: Address already in use", ignoreCase = true)

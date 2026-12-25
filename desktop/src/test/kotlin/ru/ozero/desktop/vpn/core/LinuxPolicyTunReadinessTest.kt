@@ -159,6 +159,20 @@ class LinuxPolicyTunReadinessTest {
     }
 
     @Test
+    fun `static bound egress and repeated endpoint failure are distinct unverified results`() = runBlocking {
+        val kinds = mapOf(
+            "egress" to LinuxPolicyProbeResult.UnavailableKind.TUNNEL_TRAFFIC_CONFIRMED,
+            "endpoints" to LinuxPolicyProbeResult.UnavailableKind.PROBE_ENDPOINTS_UNREACHABLE,
+            "unavailable" to LinuxPolicyProbeResult.UnavailableKind.CHECKER_UNAVAILABLE,
+        )
+        for ((status, kind) in kinds) {
+            val probe = LinuxPolicyTunReadiness(launch = { ProbeProcess("""{"status":"$status"}""") })
+            val result = probe.verify(policy, "warp")
+            assertTrue(result is LinuxPolicyProbeResult.Unavailable && result.kind == kind)
+        }
+    }
+
+    @Test
     fun `explicit system DNS and route failures stay distinct from service outages`() = runBlocking {
         for ((status, message) in mapOf("dns" to "DNS", "route" to "маршрут")) {
             val probe = LinuxPolicyTunReadiness(launch = { ProbeProcess("""{"status":"$status"}""") })

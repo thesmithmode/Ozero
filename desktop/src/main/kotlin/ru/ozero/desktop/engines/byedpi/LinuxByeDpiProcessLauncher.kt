@@ -12,6 +12,7 @@ import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
+import ru.ozero.desktop.vpn.linux.observeLinuxHelperExit
 
 /** Launches the root-owned marked CIADPI build through the lease-based Linux helper. */
 internal class LinuxByeDpiProcessLauncher(
@@ -32,11 +33,13 @@ internal class LinuxByeDpiProcessLauncher(
 
         val leaseId = UUID.randomUUID().toString()
         var lease: LinuxHelperSessionLease? = null
+        var pending: ByeDpiProcessOwner? = null
         try {
             lease = helper.start(
                 leaseId,
                 JSONObject(serializeRequest(port, arguments)),
                 READY_TIMEOUT_SECONDS * 1_000,
+                onCleanupFailed = { pending = pendingCleanup(leaseId) },
             )
             val pid = lease.ready.pid
                 ?: throw IOException("Linux ByeDPI helper returned no process identity")
@@ -47,11 +50,26 @@ internal class LinuxByeDpiProcessLauncher(
         } catch (failure: Throwable) {
             lease?.let { activeLease ->
                 runCatching { activeLease.stop(CANCEL_TIMEOUT_MILLIS) }
-                    .onFailure(failure::addSuppressed)
+                    .onFailure { cleanupFailure ->
+                        if (cleanupFailure !== failure) failure.addSuppressed(cleanupFailure)
+                        pending = pendingCleanup(leaseId)
+                    }
+            }
+            pending?.let { owner ->
+                throw ByeDpiLaunchException(
+                    "Linux ByeDPI startup failed; lease cleanup must be retried", failure, owner,
+                )
             }
             if (failure is IOException) throw failure
             throw IOException("Could not start the Linux ByeDPI process", failure)
         }
+    }
+
+    // No trustworthy PID or READY state exists yet. Retain only the exact broker
+    // lease cleanup capability; never represent it as a running process.
+    private fun pendingCleanup(leaseId: String): ByeDpiProcessOwner = ByeDpiProcessOwner { timeout ->
+        helper.stop(leaseId, maxOf(timeout, CANCEL_TIMEOUT_MILLIS))
+        true
     }
 
     private fun verifyBundledExecutable(executable: Path) {
@@ -140,15 +158,28 @@ internal class LinuxByeDpiProcessLauncher(
 internal interface LinuxByeDpiHelper {
     fun cancelPendingStart(timeoutMillis: Long): Boolean
 
-    fun start(leaseId: String, payload: JSONObject, timeoutMillis: Long): LinuxHelperSessionLease
+    fun start(
+        leaseId: String,
+        payload: JSONObject,
+        timeoutMillis: Long,
+        onCleanupFailed: (String) -> Unit,
+    ): LinuxHelperSessionLease
+
+    fun stop(leaseId: String, timeoutMillis: Long)
 }
 
 private object SystemLinuxByeDpiHelper : LinuxByeDpiHelper {
     override fun cancelPendingStart(timeoutMillis: Long): Boolean =
         LinuxHelperSessionBroker.cancelPendingStartsAsync(setOf("byedpi"), timeoutMillis)
 
-    override fun start(leaseId: String, payload: JSONObject, timeoutMillis: Long): LinuxHelperSessionLease =
-        LinuxHelperSessionBroker.start(leaseId, payload, timeoutMillis)
+    override fun start(
+        leaseId: String,
+        payload: JSONObject,
+        timeoutMillis: Long,
+        onCleanupFailed: (String) -> Unit,
+    ): LinuxHelperSessionLease = LinuxHelperSessionBroker.start(leaseId, payload, timeoutMillis, onCleanupFailed)
+
+    override fun stop(leaseId: String, timeoutMillis: Long) = LinuxHelperSessionBroker.stop(leaseId, timeoutMillis)
 }
 
 private class LinuxManagedByeDpiProcess(
@@ -156,7 +187,10 @@ private class LinuxManagedByeDpiProcess(
     override val pid: Long,
     private val processAlive: (Long) -> Boolean,
 ) : ByeDpiManagedProcess {
+    override val linuxHelperLeaseId: String get() = lease.leaseId
     override val exitSignal = lease.exitSignal
+
+    override fun observeExit(action: (Int?, Throwable?) -> Unit) = observeLinuxHelperExit(lease.exitSignal, action)
 
     override fun isAlive(): Boolean = !exitSignal.isDone && processAlive(pid)
 

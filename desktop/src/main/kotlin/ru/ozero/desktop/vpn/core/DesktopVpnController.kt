@@ -12,6 +12,7 @@ import ru.ozero.desktop.vpn.routing.RoutePlan
 
 internal interface DesktopProxyRuntimeController {
     val currentState: DesktopVpnController.State
+    val currentFailure: Throwable? get() = null
 
     fun markVerified(): Boolean
 
@@ -117,7 +118,7 @@ class DesktopVpnController internal constructor(
             )
             activeSession = active
             state = State.ACTIVE_UNVERIFIED
-            startedTunnel.processExit.whenComplete { exitCode, exitFailure ->
+            startedTunnel.observeProcessExit { exitCode, exitFailure ->
                 onUnexpectedExit(sessionGeneration, "HEV", exitCode, exitFailure)
             }
             startedTunnel.engineExit?.whenComplete { exitCode, exitFailure ->

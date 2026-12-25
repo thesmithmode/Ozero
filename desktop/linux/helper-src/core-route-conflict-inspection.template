@@ -1,0 +1,469 @@
+def route_rule_priority(rule):
+    raw_priority = rule.get("priority", rule.get("pref"))
+    if type(raw_priority) is int and 0 <= raw_priority <= 0xFFFFFFFF:
+        return raw_priority
+    if isinstance(raw_priority, str) and raw_priority.isascii() and raw_priority.isdecimal():
+        priority = int(raw_priority)
+        if priority <= 0xFFFFFFFF:
+            return priority
+    return None
+
+
+def is_standard_local_rule(rule, priority):
+    if priority != 0:
+        return False
+    priority_key = "priority" if "priority" in rule else "pref" if "pref" in rule else None
+    table_key = "table" if "table" in rule else "lookup" if "lookup" in rule else None
+    if priority_key is None or table_key is None or set(rule) != {priority_key, table_key, "src"}:
+        return False
+    table = rule[table_key]
+    return rule["src"] == "all" and (
+        table == "local" or (type(table) is int and table == 255) or table == "255"
+    )
+
+
+def route_matches_competing_tunnel_destination(route, family):
+    destination = route.get("dst")
+    if destination == "default":
+        return True
+    if not isinstance(destination, str):
+        return False
+    try:
+        network = ipaddress.ip_network(destination, strict=False)
+    except ValueError:
+        return False
+    if network.version != family:
+        return False
+    if network.prefixlen == 0:
+        return True
+    if family == 4:
+        if network in {
+            ipaddress.ip_network("0.0.0.0/1"),
+            ipaddress.ip_network("128.0.0.0/1"),
+        }:
+            return True
+        targets = (ipaddress.ip_network("198.18.0.0/15"),)
+    else:
+        if network in {ipaddress.ip_network("::/1"), ipaddress.ip_network("8000::/1")}:
+            return True
+        targets = ()
+    return any(network.overlaps(target) for target in targets)
+
+
+def describe_tunnel_device(table, device, require_link=False):
+    def unknown():
+        if require_link:
+            raise HelperError("The route device could not be verified")
+        return None
+
+    if not isinstance(device, str) or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device) is None:
+        return unknown()
+    try:
+        links = query_ip_json(["-d", "link", "show", "dev", device])
+    except Exception:
+        return unknown()
+    if not isinstance(links, list) or len(links) != 1 or not isinstance(links[0], dict):
+        return unknown()
+    if require_link and links[0].get("ifname") != device:
+        return unknown()
+    link_info = links[0].get("linkinfo")
+    kind = link_info.get("info_kind") if isinstance(link_info, dict) else None
+    is_kernel_tun = os.path.exists("/sys/class/net/" + device + "/tun_flags")
+    if kind not in {"tun", "wireguard", "ipip", "sit", "gre", "vti", "xfrm", "ip6tnl", "ip6gre"} and not is_kernel_tun:
+        return None
+    try:
+        owner_info = find_tunnel_fd_owner(device)
+    except AmbiguousTunnelOwnerError:
+        # The link is a real conflicting tunnel, but no process identity
+        # was established. Manual recovery is safe; picking a PID is not.
+        return table, device, None
+    owner = "wireguard" if kind == "wireguard" else None
+    if owner_info is not None:
+        owner = f"{owner_info[1]} uid={owner_info[0]}"
+    return table, device, owner
+
+
+def safe_tunnel_owner_name(owner):
+    if not isinstance(owner, str):
+        return None
+    match = re.fullmatch(r"([A-Za-z0-9_.-]{1,128})(?: uid=[0-9]{1,10})?", owner)
+    return match[1] if match is not None else None
+
+
+def recognize_vpn_handover(device, owner):
+    try:
+        active = active_network_manager_vpns()
+        network_manager_matches = [
+            row for row in active if row[2] == device
+        ]
+    except MissingHelperDependency:
+        return None, None, None, "dependency_missing"
+    except HelperError:
+        return None, None, None, "unavailable"
+    if len(network_manager_matches) > 1 or (
+        network_manager_matches and sum(row[0] == network_manager_matches[0][0] for row in active) != 1
+    ):
+        return None, None, None, "ambiguous"
+    if network_manager_matches and network_manager_matches[0][1] == "wireguard":
+        return "network-manager", network_manager_matches[0], None, "confirmed"
+    if safe_tunnel_owner_name(owner) == "openvpn":
+        try:
+            systemd_vpn = openvpn_unit_for_device(device)
+        except HelperError:
+            return None, None, None, "unavailable"
+        if systemd_vpn is not None:
+            return "systemd-openvpn", systemd_vpn[0], systemd_vpn[1], "confirmed"
+    if owner == "wireguard":
+        try:
+            systemd_vpn = wgquick_unit_for_device(device)
+        except HelperError:
+            return None, None, None, "unavailable"
+        if systemd_vpn is not None:
+            return "systemd-wg-quick", systemd_vpn, None, "confirmed"
+    try:
+        network_manager_vpn = network_manager_vpn_by_address(device, active)
+    except MissingHelperDependency:
+        return None, None, None, "dependency_missing"
+    except HelperError:
+        return None, None, None, "unavailable"
+    if network_manager_vpn is not None:
+        return "network-manager", network_manager_vpn, None, "confirmed"
+    return None, None, None, "unsupported"
+
+
+def describe_tunnel_route(table, route):
+    if not isinstance(route, dict):
+        return None
+    return describe_tunnel_device(table, route.get("dev"))
+
+
+def describe_main_route_conflict(routes, family, interface_name):
+    for route in routes:
+        if not isinstance(route, dict) or route.get("dev") == interface_name:
+            continue
+        if not route_matches_competing_tunnel_destination(route, family):
+            continue
+        conflict = describe_tunnel_route("main", route)
+        if conflict is not None:
+            return conflict
+    return None
+
+
+def describe_fakeip_address_conflict(interface_name):
+    addresses = query_ip_json(["-d", "address", "show"])
+    if not isinstance(addresses, list):
+        raise HelperError("Interface addresses could not be inspected")
+    fakeip_range = ipaddress.ip_network("198.18.0.0/15")
+    for link in addresses:
+        if not isinstance(link, dict):
+            continue
+        device = link.get("ifname")
+        if device == interface_name:
+            continue
+        address_info = link.get("addr_info")
+        if not isinstance(address_info, list):
+            continue
+        overlaps_fakeip = False
+        for address in address_info:
+            if not isinstance(address, dict) or address.get("family") != "inet":
+                continue
+            local = address.get("local")
+            prefix = address.get("prefixlen", 32)
+            try:
+                # A wider on-link prefix (for example 198.0.0.1/8) also captures FakeIP answers.
+                overlaps_fakeip = ipaddress.ip_network(f"{local}/{int(prefix)}", strict=False).overlaps(fakeip_range)
+            except (TypeError, ValueError):
+                continue
+            if overlaps_fakeip:
+                break
+        if not overlaps_fakeip:
+            continue
+        conflict = describe_tunnel_device("FakeIP", device)
+        if conflict is not None:
+            return conflict
+    return None
+
+
+def karing_packaged_executable_matches(executable, target, identity):
+    if target not in {"/opt/karing/karing", "/opt/karing/karingService"}:
+        return False
+    if not stat.S_ISREG(identity.st_mode) or identity.st_mode & 0o022:
+        return False
+    try:
+        current = os.stat(executable)
+        target_identity = os.stat(target, follow_symlinks=False)
+        package_dir = os.stat("/opt/karing")
+        if os.readlink(executable) != target or os.path.realpath(executable) != target:
+            return False
+        if (current.st_dev, current.st_ino, current.st_uid, current.st_gid, current.st_mode) != (
+            identity.st_dev, identity.st_ino, identity.st_uid, identity.st_gid, identity.st_mode
+        ):
+            return False
+        if (target_identity.st_dev, target_identity.st_ino, target_identity.st_uid,
+                target_identity.st_gid, target_identity.st_mode) != (
+            identity.st_dev, identity.st_ino, identity.st_uid, identity.st_gid, identity.st_mode
+        ):
+            return False
+        if (not stat.S_ISDIR(package_dir.st_mode) or package_dir.st_uid != 0
+                or package_dir.st_gid != 0 or package_dir.st_mode & 0o022):
+            return False
+    except OSError:
+        return False
+    if identity.st_uid == 0 and identity.st_gid == 0:
+        try:
+            metadata = subprocess.run(
+                ["/usr/bin/dpkg-query", "-W", "-f=${Status}\n", "karing"],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                timeout=IP_TIMEOUT_SECONDS, check=False, close_fds=True,
+                env=SAFE_ENVIRONMENT, shell=False,
+            )
+            owner = subprocess.run(
+                ["/usr/bin/dpkg-query", "-S", target], stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=IP_TIMEOUT_SECONDS,
+                check=False, close_fds=True, env=SAFE_ENVIRONMENT, shell=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return (metadata.returncode == 0 and metadata.stdout == b"install ok installed\n"
+                and owner.returncode == 0
+                and owner.stdout == b"karing: " + os.fsencode(target) + b"\n")
+    # Compatibility with the previously verified 1.2.28 package, whose two
+    # executable files are nobody-owned and whose archive has pinned contents.
+    legacy = {
+        "/opt/karing/karing": (24640, "88f5f71dbd1573e3b288ffaa38b8520c8cfc10091c39513581d83bb49c7f13f6"),
+        "/opt/karing/karingService": (73728248, "d3943acf7684995c9f4655c396fb5cc0c98e0c985d23cba8b054a7b0be185e12"),
+    }
+    expected = legacy.get(target)
+    if identity.st_uid != 65534 or expected is None or identity.st_size != expected[0]:
+        return False
+    try:
+        with open(executable, "rb") as source:
+            opened = os.fstat(source.fileno())
+            if (opened.st_dev, opened.st_ino, opened.st_mode, opened.st_uid, opened.st_size) != (
+                identity.st_dev, identity.st_ino, identity.st_mode, identity.st_uid, identity.st_size
+            ):
+                return False
+            digest = hashlib.sha256()
+            remaining = expected[0]
+            while remaining:
+                chunk = source.read(min(remaining, 1024 * 1024))
+                if not chunk:
+                    return False
+                digest.update(chunk)
+                remaining -= len(chunk)
+            after = os.fstat(source.fileno())
+            return (not source.read(1) and digest.hexdigest() == expected[1]
+                    and (after.st_dev, after.st_ino, after.st_mode, after.st_uid, after.st_size,
+                         after.st_mtime_ns, after.st_ctime_ns)
+                    == (opened.st_dev, opened.st_ino, opened.st_mode, opened.st_uid, opened.st_size,
+                        opened.st_mtime_ns, opened.st_ctime_ns))
+    except OSError:
+        return False
+
+
+def network_manager_vpn_by_address(device, active, target_uuid=None):
+    # A generic VPN may expose its physical parent as DEVICE. Only its active
+    # IP configuration can associate that profile with the actual tunnel.
+    if not any(row[1] == "vpn" for row in active):
+        return None
+    if device is not None and not network_manager_openvpn_tunnel(device):
+        return None
+    interfaces = query_ip_json(["address", "show"])
+    if not isinstance(interfaces, list):
+        raise HelperError("Tunnel addresses could not be inspected")
+    addresses = {}
+    for interface in interfaces:
+        if not isinstance(interface, dict) or not isinstance(interface.get("ifname"), str):
+            raise HelperError("Tunnel addresses could not be inspected")
+        entries = interface.get("addr_info")
+        if not isinstance(entries, list):
+            raise HelperError("Tunnel addresses could not be inspected")
+        for entry in entries:
+            try:
+                address = ipaddress.ip_address(entry["local"])
+            except (KeyError, TypeError, ValueError):
+                raise HelperError("Tunnel addresses could not be inspected") from None
+            addresses.setdefault(address, set()).add(interface["ifname"])
+    matches = []
+    for row in active:
+        if row[1] != "vpn":
+            continue
+        try:
+            result = subprocess.run(
+                [NMCLI_PATH, "--escape", "no", "--get-values", "IP4.ADDRESS,IP6.ADDRESS",
+                 "connection", "show", "--active", "uuid", row[0]],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                timeout=IP_TIMEOUT_SECONDS, check=False, close_fds=True,
+                env=SAFE_ENVIRONMENT, shell=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            raise HelperError("NetworkManager VPN addresses could not be inspected") from None
+        if result.returncode != 0 or len(result.stdout) > MAX_IP_OUTPUT_BYTES or len(result.stderr) > MAX_IP_OUTPUT_BYTES:
+            raise HelperError("NetworkManager VPN addresses could not be inspected")
+        try:
+            values = result.stdout.decode("utf-8", "strict").replace(",", " ").split()
+            vpn_addresses = {ipaddress.ip_interface(value).ip for value in values}
+        except (UnicodeDecodeError, ValueError):
+            raise HelperError("NetworkManager VPN addresses could not be inspected") from None
+        usable = {address for address in vpn_addresses if not (address.is_link_local or address.is_loopback or address.is_unspecified)}
+        if not usable or any(len(addresses.get(address, set())) != 1 for address in usable):
+            return None
+        if device is None:
+            candidates = set.union(*(addresses[address] for address in usable))
+            if len(candidates) != 1:
+                return None
+            matches.append((row, next(iter(candidates))))
+        elif any(device in addresses.get(address, set()) for address in usable):
+            if any(addresses.get(address) != {device} for address in usable):
+                return None
+            matches.append((row, device))
+    selected = [(row, candidate) for row, candidate in matches if target_uuid is None or row[0] == target_uuid]
+    if len(selected) != 1:
+        return None
+    row, candidate = selected[0]
+    if sum(item[0] == row[0] for item in active) != 1 or sum(dev == candidate for _, dev in matches) != 1:
+        return None
+    if device is None and not network_manager_openvpn_tunnel(candidate):
+        return None
+    active_path = network_manager_active_path(row[0])
+    if active_path is None or not nm_openvpn_owner_matches(candidate, active_path):
+        return None
+    return row[0], row[1], candidate
+
+
+def network_manager_openvpn_tunnel(device):
+    tunnel = describe_tunnel_device("main", device)
+    if tunnel is None:
+        return False
+    owner = tunnel[2]
+    if owner == "openvpn uid=0" and openvpn_unit_for_device(device) is not None:
+        return False
+    if owner == "wireguard" and wgquick_unit_for_device(device) is not None:
+        return False
+    return True
+
+
+def cgnat_only_routes(routes, family):
+    # A TUN carrying only these prefixes is not an exit node. All routes must
+    # qualify, even when the first matching device is itself a real kernel TUN.
+    if family != 4 or not isinstance(routes, list) or not routes:
+        return False
+    cgnat = ipaddress.ip_network("100.64.0.0/10")
+    for route in routes:
+        if (not isinstance(route, dict) or route.get("type", "unicast") != "unicast"
+                or not isinstance(route.get("dst"), str)):
+            return False
+        try:
+            network = ipaddress.ip_network(route["dst"], strict=False)
+        except ValueError:
+            return False
+        if network.version != 4 or not network.subnet_of(cgnat):
+            return False
+    return True
+
+
+def inactive_early_lookup(rule, family, allow_routed=False, observed=None):
+    def accepted(routed):
+        if observed is not None:
+            # A foreign lookup can become active after this snapshot. Reserve
+            # the early guard whenever a permitted lookup exists, even if its
+            # table is empty or its default is currently suppressed.
+            observed.append(allow_routed or routed)
+        return True
+
+    selector_keys = {
+        "priority", "pref", "src", "dst", "iif", "oif", "fwmark", "fwmask",
+        "uidrange", "ipproto", "sport", "dport", "tos", "protocol", "table", "lookup",
+        "not", "suppress_prefixlen", "suppress_ifgroup", "iif_detached", "oif_detached",
+    }
+    table = rule.get("table", rule.get("lookup"))
+    if set(rule) - selector_keys or ("table" in rule and "lookup" in rule):
+        return False
+    if table in ("main", "254", 254) and type(rule.get("suppress_prefixlen")) is int:
+        if rule["suppress_prefixlen"] != 0:
+            return False
+        try:
+            routes = query_ip_json(["-" + str(family), "route", "show", "table", "main"])
+        except HelperError:
+            return False
+        if not isinstance(routes, list):
+            return False
+        safe_networks = (
+            (ipaddress.ip_network("10.0.0.0/8"), ipaddress.ip_network("172.16.0.0/12"),
+             ipaddress.ip_network("192.168.0.0/16"), ipaddress.ip_network("169.254.0.0/16"),
+             ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("224.0.0.0/4")) if family == 4 else
+            (ipaddress.ip_network("fc00::/7"), ipaddress.ip_network("fe80::/10"),
+             ipaddress.ip_network("::1/128"), ipaddress.ip_network("ff00::/8"))
+        )
+        routed = False
+        for route in routes:
+            if (not isinstance(route, dict) or route.get("type", "unicast") != "unicast"
+                    or not isinstance(route.get("dst"), str)):
+                return False
+            destination = route["dst"]
+            if destination == "default":
+                continue
+            try:
+                network = ipaddress.ip_network(destination, strict=False)
+            except (TypeError, ValueError):
+                return False
+            if network.version != family:
+                return False
+            if network.prefixlen == 0:
+                continue
+            # A specific route is not inert: only an already planned early
+            # local-output capture can keep it from bypassing the classifier.
+            if not allow_routed:
+                return False
+            routed = True
+            if (not isinstance(route.get("dev"), str) or not route["dev"]
+                    or "via" in route or "nexthops" in route or "multipath" in route
+                    or "nhid" in route or "encap" in route):
+                return False
+            if "gateway" in route:
+                try:
+                    if ipaddress.ip_address(route["gateway"]).version != family:
+                        return False
+                except (TypeError, ValueError):
+                    return False
+            if not any(network.subnet_of(safe) for safe in safe_networks):
+                return False
+            try:
+                if describe_tunnel_device("main", route["dev"], require_link=True) is not None:
+                    return False
+            except HelperError:
+                return False
+        return accepted(routed)
+    if type(table) is not int and not (isinstance(table, str) and re.fullmatch(r"[0-9]{1,10}", table)):
+        return False
+    table = int(table)
+    if (
+        not 0 < table < 0xFFFFFFFF
+        or table in {253, 254, 255, ROUTE_TABLE}
+        or BRIDGE_TABLE_INDEX_BASE <= table < BRIDGE_TABLE_INDEX_BASE + BRIDGE_TABLE_INDEX_COUNT
+    ):
+        return False
+    try:
+        routes = query_ip_json(
+            ["-" + str(family), "route", "show", "table", str(table)], allow_missing=True
+        )
+        if routes == []:
+            return accepted(False)
+        if allow_routed and cgnat_only_routes(routes, family):
+            return accepted(True)
+        return False
+    except HelperError:
+        return False
+    except ValueError:
+        return False
+
+
+def inert_early_control_flow(rule, priority):
+    action = rule.get("action")
+    if action == "nop" or (action is None and "nop" in rule and rule["nop"] is None):
+        return not set(rule) - {"priority", "pref", "src", "action", "protocol", "nop"}
+    target = rule.get("goto")
+    return (
+        action in (None, "goto") and type(target) is int and priority < target < BYPASS_PRIORITY
+        and not set(rule) - {"priority", "pref", "src", "iif", "goto", "action", "protocol", "iif_detached", "unresolved"}
+    )

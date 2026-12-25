@@ -3,11 +3,15 @@ package ru.ozero.app.ui.strategy
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 
 interface SavedStrategyStore {
     fun load(): List<SavedStrategy>
+    fun loadForBackup(): List<SavedStrategy> = throw IOException("Local saved-strategy backup read is unavailable")
     fun save(strategies: List<SavedStrategy>)
+    fun prepareBackupWrite(strategies: List<SavedStrategy>): PreparedStrategyBackupWrite =
+        throw IOException("Local saved-strategy backup snapshot is unavailable")
     fun update(transform: (List<SavedStrategy>) -> List<SavedStrategy>): List<SavedStrategy> {
         val updated = transform(load())
         save(updated)
@@ -22,38 +26,65 @@ class FileSavedStrategyStore(
 ) : SavedStrategyStore {
 
     private val file = File(filesDir, fileName)
+    private val backupFile = StrategyBackupFile(file, this)
 
     @Synchronized
-    override fun update(transform: (List<SavedStrategy>) -> List<SavedStrategy>): List<SavedStrategy> {
-        val updated = transform(load())
-        save(updated)
-        return updated
+    override fun update(transform: (List<SavedStrategy>) -> List<SavedStrategy>): List<SavedStrategy> =
+        backupFile.writeCommitted { before ->
+            val current = before?.let(::decodeOwnedUpdate).orEmpty()
+            val payload = serialize(transform(current)).toByteArray(Charsets.UTF_8)
+            payload to decodeOwnedUpdate(payload)
+        }
+
+    private fun decodeOwnedUpdate(bytes: ByteArray): List<SavedStrategy> = try {
+        decode(decodeStrategyBackupArray(bytes), strict = true)
+    } catch (_: Exception) {
+        // A user edit is not explicit repair of an unreadable or malformed collection.
+        throw IOException("Cannot read local saved strategy update source")
     }
 
     @Synchronized
     override fun load(): List<SavedStrategy> {
         if (!file.exists()) return emptyList()
-        return runCatching {
-            val array = JSONArray(file.readText())
-            (0 until array.length()).map { i ->
-                val o = array.getJSONObject(i)
-                SavedStrategy(
-                    id = o.getString("id"),
-                    command = o.getString("command"),
-                    name = o.optString("name").takeIf { it.isNotBlank() },
-                    isPinned = o.optBoolean("isPinned", false),
-                    addedAt = o.optLong("addedAt", 0L),
-                    lastVerifiedAtMs = o.optLong("lastVerifiedAtMs", 0L),
-                    bestNetworks = o.optJSONArray("bestNetworks")?.let { arr ->
-                        (0 until arr.length()).map { arr.getString(it) }.toSet()
-                    } ?: emptySet(),
-                )
-            }
-        }.getOrDefault(emptyList())
+        return runCatching { decode(JSONArray(file.readText()), strict = false) }.getOrDefault(emptyList())
     }
 
     @Synchronized
+    override fun loadForBackup(): List<SavedStrategy> =
+        readStrategyBackupArray(file)?.let { decode(it, strict = true) }.orEmpty()
+
+    private fun decode(array: JSONArray, strict: Boolean): List<SavedStrategy> =
+        (0 until array.length()).map { i ->
+            val o = array.getJSONObject(i)
+            if (strict) {
+                require(o.opt("id") is String && o.opt("command") is String)
+                require(!o.has("name") || o.isNull("name") || o.opt("name") is String)
+                require(!o.has("isPinned") || o.opt("isPinned") is Boolean)
+            }
+            SavedStrategy(
+                id = o.getString("id"),
+                command = o.getString("command"),
+                name = o.optString("name").takeIf { it.isNotBlank() && (!strict || !o.isNull("name")) },
+                isPinned = o.optBoolean("isPinned", false),
+                addedAt = o.optLong("addedAt", 0L),
+                lastVerifiedAtMs = o.optLong("lastVerifiedAtMs", 0L),
+                bestNetworks = o.optJSONArray("bestNetworks")?.let { arr ->
+                    (0 until arr.length()).map { arr.getString(it) }.toSet()
+                } ?: emptySet(),
+            )
+        }
+
+    @Synchronized
     override fun save(strategies: List<SavedStrategy>) {
+        val payload = serialize(strategies)
+        backupFile.markInteractiveWrite()
+        runCatching { file.writeText(payload) }
+    }
+
+    override fun prepareBackupWrite(strategies: List<SavedStrategy>): PreparedStrategyBackupWrite =
+        backupFile.prepare(serialize(strategies).toByteArray(Charsets.UTF_8))
+
+    private fun serialize(strategies: List<SavedStrategy>): String {
         val trimmed = trimToLimit(strategies)
         val array = JSONArray()
         trimmed.forEach { s ->
@@ -68,7 +99,7 @@ class FileSavedStrategyStore(
                     .put("bestNetworks", JSONArray(s.bestNetworks.toList())),
             )
         }
-        runCatching { file.writeText(array.toString()) }
+        return array.toString()
     }
 
     private fun trimToLimit(strategies: List<SavedStrategy>): List<SavedStrategy> {

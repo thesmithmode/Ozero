@@ -12,6 +12,16 @@ class GfVpnDesktopRuntimeContractTest {
     private val credentials = SocksCredentials("ozero", "secret-value")
 
     @Test
+    fun `legacy bind retry needs the exact requested loopback endpoint`() {
+        assertTrue(isLegacyGfVpnBindFailure("LOCAL_BIND", "127.0.0.1:12345 bind failed", 12345))
+        assertFalse(isLegacyGfVpnBindFailure("LOCAL_BIND", "127.0.0.1:123456 bind failed", 12345))
+        assertFalse(isLegacyGfVpnBindFailure("LOCAL_BIND", "127.0.0.1:12345evil bind failed", 12345))
+        assertFalse(isLegacyGfVpnBindFailure("LOCAL_BIND", "1127.0.0.1:12345 bind failed", 12345))
+        assertFalse(isLegacyGfVpnBindFailure("LOCAL_BIND", "127.0.0.2:12345 bind failed", 12345))
+        assertFalse(isLegacyGfVpnBindFailure("UNKNOWN", "127.0.0.1:12345 bind failed", 12345))
+    }
+
+    @Test
     fun `request line carries session, SOCKS credentials and effective options`() {
         val options = GfVpnDesktopOptions(serverSelection = "whitelist-ru", transport = "VKT", rotation = "true")
         val json = JSONObject(

@@ -12,6 +12,7 @@ import hashlib
 import http.server
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import shutil
@@ -293,20 +294,65 @@ def reject_wrong_name(port, origin_port):
 
 
 @contextmanager
-def running(command, directory, port):
-    process = subprocess.Popen(command, cwd=directory, stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               env={"PATH": "/usr/bin:/bin", "HOME": str(directory), "LC_ALL": "C"})
-    try:
-        wait_ready(process, port)
-        yield
-    finally:
-        process.terminate()
+def running(command, directory, port, log_path=None):
+    with ExitStack() as stack:
+        output = stack.enter_context(log_path.open("wb")) if log_path else subprocess.DEVNULL
+        process = subprocess.Popen(command, cwd=directory, stdin=subprocess.DEVNULL,
+                                   stdout=output, stderr=subprocess.STDOUT if log_path else subprocess.DEVNULL,
+                                   env={"PATH": "/usr/bin:/bin", "HOME": str(directory), "LC_ALL": "C"})
         try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait(timeout=5)
+            wait_ready(process, port)
+            yield
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+
+
+def verify_native_automatic_selection(command, directory, port, proxy, origin):
+    # Preloaded discovery in a loopback-only namespace: use actual native
+    # selection (not a simulated winner) but never connect to a real provider.
+    csv = directory / "discovered.csv"
+    selected_port = proxy.server_address[1]
+    csv.write_text(
+        "country_code,host,ip_address,port\n"
+        f"EU,eu0.sec-tunnel.com,127.0.0.1,{selected_port}\n",
+        encoding="ascii",
+    )
+    base = command.copy()
+    index = base.index("-override-proxy-address")
+    del base[index:index + 2]
+    base[base.index("-verbosity") + 1] = "20"
+    base += ["-discover-csv", str(csv), "-server-selection-timeout", "8s",
+             "-server-selection-test-url", f"http://127.0.0.1:{origin.server_address[1]}/ozero-opera-smoke",
+             "-server-selection-dl-limit", "65536"]
+    # Hold a dead candidate's socket without listen: the real FASTEST probe
+    # must pick the working peer after its authenticated HTTP transfer.
+    with socket.socket() as unavailable:
+        unavailable.bind(("127.0.0.1", 0))
+        for selection in ("first", "random", "fastest"):
+            if selection == "fastest":
+                with csv.open("a", encoding="ascii") as output:
+                    output.write(f"EU,eu0.sec-tunnel.com,127.0.0.1,{unavailable.getsockname()[1]}\n")
+            log = directory / f"{selection}.log"
+            before = len(proxy.events)
+            with running(base + ["-server-selection", selection], directory, port, log):
+                markers = re.findall(
+                    r"^MAIN +: \d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} main\.go:\d+: "
+                    r"INFO +Selected endpoint address: ([^\r\n]+)$",
+                    log.read_text(errors="replace"), flags=re.MULTILINE,
+                )
+                require(markers == [f"127.0.0.1:{selected_port}"],
+                        f"Native {selection} selector did not expose one actual winning address")
+                transfer(port, origin.server_address[1], origin.marker)
+                require(len(proxy.events) >= before + (2 if selection == "fastest" else 1),
+                        f"Native {selection} winner did not transfer real traffic")
+                require(not (proxy.errors or origin.errors), "Native automatic selection fixture failed")
+    print("OZERO_INSTALLED_LINUX_OPERA_NATIVE_AUTOMATIC_SELECTION_OK")
+
 
 
 def main():
@@ -344,6 +390,7 @@ def main():
             require(api.events == ["subscriber", "device"] * 2, "Second local registration was incomplete")
             require(proxy.events == ["connect"] and origin.events == ["origin"],
                     "Wrong-name attempt reached CONNECT or origin")
+        verify_native_automatic_selection(command, directory, port, proxy, origin)
         with socket.socket() as listener:
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             listener.bind(("127.0.0.1", port))

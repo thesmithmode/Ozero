@@ -21,7 +21,12 @@ internal sealed interface LinuxPolicyProbeResult {
     }
 
     data class Failed(val message: String) : LinuxPolicyProbeResult
-    data class Unavailable(val message: String) : LinuxPolicyProbeResult
+    enum class UnavailableKind { CHECKER_UNAVAILABLE, TUNNEL_TRAFFIC_CONFIRMED, PROBE_ENDPOINTS_UNREACHABLE }
+
+    data class Unavailable(
+        val message: String,
+        val kind: UnavailableKind = UnavailableKind.CHECKER_UNAVAILABLE,
+    ) : LinuxPolicyProbeResult
 }
 
 internal class LinuxPolicyTunReadiness(
@@ -80,6 +85,14 @@ internal class LinuxPolicyTunReadiness(
                 )
                 "route" -> LinuxPolicyProbeResult.Failed("Системный маршрут не проходит через туннель Ozero.")
                 "dns" -> LinuxPolicyProbeResult.Failed("Системный DNS не работает через туннель Ozero.")
+                "egress" -> LinuxPolicyProbeResult.Unavailable(
+                    "Трафик через туннель подтверждён. Системный DNS не удалось проверить.",
+                    LinuxPolicyProbeResult.UnavailableKind.TUNNEL_TRAFFIC_CONFIRMED,
+                )
+                "endpoints" -> LinuxPolicyProbeResult.Unavailable(
+                    "Проверочные HTTPS-серверы недоступны через этот движок.",
+                    LinuxPolicyProbeResult.UnavailableKind.PROBE_ENDPOINTS_UNREACHABLE,
+                )
                 else -> unavailable()
             }
         } finally {

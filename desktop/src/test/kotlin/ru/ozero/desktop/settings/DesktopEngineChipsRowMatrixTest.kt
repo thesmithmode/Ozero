@@ -32,6 +32,21 @@ import ru.ozero.desktop.OzeroDesktopTheme
 @OptIn(ExperimentalTestApi::class)
 class DesktopEngineChipsRowMatrixTest {
     @Test
+    fun `the single WARP chip preserves a saved MASQUE transport`() = runComposeUiTest {
+        val chosen = mutableListOf<String?>()
+        setContent {
+            OzeroDesktopTheme {
+                DesktopEngineChipsRow("MASQUE", listOf("MASQUE", "WARP"), { chosen.add(it) })
+            }
+        }
+        val warp = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP")
+        assertTrue(warp.fetchSemanticsNode().config[SemanticsProperties.Selected])
+        onAllNodesWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}MASQUE").assertCountEquals(0)
+        warp.performClick()
+        assertEquals(listOf<String?>("MASQUE"), chosen)
+    }
+
+    @Test
     fun `reordering reveals the same selected engine without scrolling the page`() = runComposeUiTest {
         val chips = ScrollState(0)
         val page = ScrollState(0)
@@ -231,7 +246,8 @@ class DesktopEngineChipsRowMatrixTest {
 
         assertEquals(expected.map { it?.name }, selected)
         onAllNodesWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}UNKNOWN").assertCountEquals(0)
-        assertEquals(DesktopEngineOption.entries.size + 1, expected.size)
+        assertEquals(DesktopEngineOption.entries.size, expected.size)
+        onAllNodesWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}MASQUE").assertCountEquals(0)
         assertTrue(
             onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP")
                 .fetchSemanticsNode().config[SemanticsProperties.Selected],

@@ -18,7 +18,10 @@ class DesktopRouteConflictPromptTest {
         )
 
         assertNull(desktopRouteConflictPrompt("warp", routeConflict.copy(conflictInterface = null)))
-        assertNull(desktopRouteConflictPrompt("warp", routeConflict.copy(handoverManager = null)))
+        assertEquals(
+            DesktopVpnHandoverManager.MANUAL,
+            desktopRouteConflictPrompt("warp", routeConflict.copy(handoverManager = null))?.handoverManager,
+        )
         assertNull(desktopRouteConflictPrompt("warp", routeConflict.copy(errorCode = "OTHER")))
     }
 
@@ -59,13 +62,13 @@ class DesktopRouteConflictPromptTest {
             conflictOwner = "tailscaled",
         )
 
-        assertNull(desktopRouteConflictPrompt("warp", outcome))
-        assertNull(
-            desktopRouteConflictPrompt(
-                "warp",
-                outcome.copy(handoverManager = "unsupported-manager"),
-            ),
-        )
+        for (value in listOf(outcome, outcome.copy(handoverManager = "unsupported-manager"))) {
+            val prompt = requireNotNull(desktopRouteConflictPrompt("warp", value))
+            assertEquals(DesktopVpnHandoverManager.MANUAL, prompt.handoverManager)
+            assertFalse(prompt.canAutomaticallyHandover)
+            assertTrue(desktopRouteConflictInstructions(prompt).contains("повторите подключение"))
+            assertTrue(desktopRouteConflictTitle(prompt).contains("tailscale0"))
+        }
     }
 
     @Test

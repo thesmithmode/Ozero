@@ -25,8 +25,12 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
     private val source = cachedSource("Source")
     private val other = cachedSource("Other", 1)
     private val requests = CopyOnWriteArrayList<String>()
+    private val insecureRequests = CopyOnWriteArrayList<String>()
 
-    private val requestEntered = CountDownLatch(1)
+    private var requestEntered = CountDownLatch(1)
+
+    @Volatile
+    private var responseBody = ByteArray(0)
 
     @Volatile
     private var releaseResponse: CountDownLatch? = null
@@ -35,10 +39,11 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
     fun installOfflineClient() {
         val link = "vless://00000000-0000-4000-8000-000000000000@fresh.example:443?" +
             "encryption=none&security=tls&sni=fresh.example#Replacement"
-        val body = Base64.getEncoder().encode(link.toByteArray())
-        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+        responseBody = Base64.getEncoder().encode(link.toByteArray())
+        fun transport(insecure: Boolean) = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             requests += request.url.toString()
+            if (insecure) insecureRequests += request.url.toString()
             requestEntered.countDown()
             check(releaseResponse?.await(10, TimeUnit.SECONDS) != false)
             Response.Builder()
@@ -46,16 +51,85 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
                 .protocol(Protocol.HTTP_1_1)
                 .code(if (request.url.encodedPath == "/fail") 503 else 200)
                 .message("Offline")
-                .body(body.toResponseBody())
+                .body(responseBody.toResponseBody())
                 .build()
         }.build()
-        val offline = DesktopSubscriptionClient(transport, transport)
+        val offline = DesktopSubscriptionClient(transport(false), transport(true))
         val field = DesktopAppState::class.java.getDeclaredField("subscriptionClient")
         field.isAccessible = true
         field.set(desktop, offline)
         assertSame(offline, desktop.subscriptionClient)
         desktop.subscriptionGroups = listOf(source, other)
         desktop.subscriptionStore.save(desktop.subscriptionGroups)
+    }
+
+    @Test
+    fun `only current certificate failure consent persists and starts an insecure retry`() {
+        with(desktop) {
+            val failed = source.copy(lastRefreshErrorCode = "tls_certificate")
+            subscriptionGroups = listOf(failed, other)
+            subscriptionStore.save(subscriptionGroups)
+            SwingUtilities.invokeAndWait { allowInsecureTlsRetry(failed) }
+            awaitUi { refreshingSubscriptionId == null }
+            assertEquals(listOf(source.url), requests.toList())
+            assertEquals(listOf(source.url), insecureRequests.toList())
+            val refreshed = subscriptionStore.load().first()
+            assertTrue(refreshed.allowInsecureTls)
+            assertNull(refreshed.lastRefreshErrorCode)
+            assertEquals("Replacement", refreshed.profiles.single().name)
+            assertEquals(other, subscriptionGroups.last())
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `refresh keeps the current manual selection and chain beyond the capped provider order`(batch: Boolean) {
+        fun links(prefix: String) = (1..50).joinToString("\n") { index ->
+            "vless://00000000-0000-4000-8000-000000000000@$prefix$index.example:443?" +
+                "encryption=none&security=tls&sni=$prefix$index.example#$prefix$index"
+        }
+        val oldLinks = links("old")
+        responseBody = Base64.getEncoder().encode(oldLinks.toByteArray())
+        with(desktop) {
+            val initial = subscriptionClient.refresh(source.copy(profiles = emptyList()))
+            val last = initial.profiles.last()
+            val chainMember = initial.profiles[48]
+            subscriptionGroups = listOf(initial, other)
+            subscriptionStore.save(subscriptionGroups)
+            SwingUtilities.invokeAndWait {
+                selectSubscriptionProfile(if (batch) initial.profiles.first() else last)
+                changeSingboxChainMember(chainMember.id, add = true)
+            }
+            responseBody = Base64.getEncoder().encode((links("fresh") + "\n" + oldLinks).toByteArray())
+            requestEntered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            releaseResponse = release
+            try {
+                SwingUtilities.invokeAndWait {
+                    if (batch) {
+                        refreshSubscriptionBatch(listOf(initial), "batch")
+                    } else {
+                        refreshSubscription(initial.id, null)
+                    }
+                }
+                assertTrue(requestEntered.await(5, TimeUnit.SECONDS))
+                if (batch) SwingUtilities.invokeAndWait { selectSubscriptionProfile(last) }
+            } finally {
+                release.countDown()
+            }
+            awaitUi { refreshingSubscriptionId == null }
+            val refreshed = subscriptionGroups.first()
+            assertEquals(50, refreshed.profiles.size)
+            assertTrue(refreshed.serverCount > refreshed.profiles.size)
+            assertTrue(refreshed.profiles.any { it.id == last.id })
+            assertTrue(refreshed.profiles.any { it.id == chainMember.id })
+            assertEquals(48, refreshed.profiles.count { it.name.startsWith("fresh") })
+            assertEquals(last.id, selectedSubscriptionProfileId)
+            assertEquals(last.profileJson, profile?.sourceJson)
+            assertEquals(listOf(chainMember.id), userPreferences.singboxChainProfileIds)
+            assertEquals(subscriptionGroups, subscriptionStore.load())
+            assertNull(subscriptionError)
+        }
     }
 
     @ParameterizedTest

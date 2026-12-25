@@ -1,8 +1,7 @@
 package ru.ozero.desktop.vpn.windows
 
-import java.lang.reflect.InvocationTargetException
-import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.assertDoesNotThrow
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
 /** Exercises the reserved IPv4 prefixes used to admit Telegram underlay destinations. */
@@ -22,7 +21,7 @@ class WindowsEgressGuardIpv4ReservedPrefixMatrixTest {
             "203.0.113.1", // 203.0.113.0/24
         )
         reservedAddresses.forEach { address ->
-            assertFalse(isGlobalUnicast(address), address)
+            assertThrows(IllegalArgumentException::class.java, { underlay(address).validate(7) }, address)
         }
 
         val publicAddressesBesideReservedRanges = listOf(
@@ -41,17 +40,15 @@ class WindowsEgressGuardIpv4ReservedPrefixMatrixTest {
             "203.0.114.0",
         )
         publicAddressesBesideReservedRanges.forEach { address ->
-            assertTrue(isGlobalUnicast(address), address)
+            assertDoesNotThrow({ underlay(address).validate(7) }, address)
         }
     }
 
-    private fun isGlobalUnicast(address: String): Boolean {
-        val method = WindowsEgressGuard::class.java.getDeclaredMethod("isGlobalUnicast", String::class.java)
-            .apply { isAccessible = true }
-        return try {
-            method.invoke(WindowsEgressGuard, address) as Boolean
-        } catch (failure: InvocationTargetException) {
-            throw failure.targetException
-        }
-    }
+    private fun underlay(address: String) = WindowsEgressGuard.UnderlayFlow(
+        interfaceIndex = 12,
+        localAddress = "192.168.10.20",
+        localPort = 51_234,
+        remoteAddress = address,
+        remotePort = 443,
+    )
 }

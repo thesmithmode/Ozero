@@ -77,7 +77,8 @@ internal class MainFptnPolicyHandoffTest : MainOrchestrationFixture() {
         savePolicy("warp")
         verifyFailure(
             "Routing policy references unavailable live targets: warp. " +
-                "Only configured SOCKS engines can be started alongside the selected Bridge target.",
+                "Configure the referenced engine before connecting.",
+            nativeStartExpected = !isLinuxNativePolicyEngine("fptn"),
         )
     }
 
@@ -125,7 +126,11 @@ internal class MainFptnPolicyHandoffTest : MainOrchestrationFixture() {
         policy.save(DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, rules, default))
     }
 
-    private fun verifyFailure(message: String, classifierStarted: Boolean = false) {
+    private fun verifyFailure(
+        message: String,
+        classifierStarted: Boolean = false,
+        nativeStartExpected: Boolean = true,
+    ) {
         saveLocalFptnToken()
         val fixture = DesktopAppTestFixture(home, policy, policyRuntime = runtime, fptnConnection = fptn)
         app(SettingsDestination.Fptn, fixture) {
@@ -135,7 +140,10 @@ internal class MainFptnPolicyHandoffTest : MainOrchestrationFixture() {
             assertFalse(fptn.snapshot().operationPending)
         }
         val started = if (classifierStarted) listOf("prepare", "classifier") else listOf("prepare")
-        assertEquals(started + listOf("routes", "tun"), events.toList())
+        assertEquals(
+            if (nativeStartExpected) started + listOf("routes", "tun") else emptyList(),
+            events.toList(),
+        )
     }
 
     private class BridgeProcess : Process() {

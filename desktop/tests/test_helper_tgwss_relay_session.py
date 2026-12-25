@@ -141,6 +141,7 @@ class HelperTgwssRelaySessionTest(unittest.TestCase):
 def session_for(listener):
     session = object.__new__(helper.TgwssRelaySession)
     session.socket_mark = 17
+    session.scope = None
     session.token_bytes = bytearray(range(32))
     session.token = "session-token"
     session.listener = listener

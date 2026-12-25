@@ -4,12 +4,22 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import ru.ozero.desktop.LinuxTelegramWssPolicyTarget
+import ru.ozero.desktop.orderLinuxTelegramPolicyFactories
+import ru.ozero.desktop.engines.warp.DesktopWarpEgressTarget
+import java.util.concurrent.CompletableFuture
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import ru.ozero.shared.routingui.RoutingGroupAction
+import ru.ozero.shared.routingui.RoutingPresets
 import ru.ozero.desktop.desktopPolicyTestStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
@@ -45,6 +55,160 @@ class DesktopPolicyRuntimeTargetPreparationTest {
             assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
             assertEquals(3, attempts)
             assertEquals(DesktopVpnController.State.STOPPED, runtime.snapshot().state)
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `marked chain is prepared after other targets but remains active`(@TempDir directory: Path) {
+        val events = mutableListOf<String>()
+        val runtime = DesktopPolicyRuntime(
+            policyStore = desktopPolicyTestStore(directory.resolve("routing.json")),
+            runnerFactory = { desktopPolicyRuntimeFakeRunner(directory, events) },
+        )
+        runtime.use {
+            val result = runtime.startTargets(
+                emptyList(), false,
+                listOf("byedpi-singbox", "opera").mapIndexed { index, id ->
+                    PolicyTunTargetFactory(id) {
+                        events += "prepare:$id"
+                        DesktopPolicyRuntimeTestTarget(id, 24001 + index, events)
+                    }
+                },
+                activeEngineId = "byedpi-singbox",
+            ).get(5, TimeUnit.SECONDS)
+            assertEquals(DesktopProxyConnection.StartOutcome.Started, result)
+            assertEquals(listOf("prepare:opera", "prepare:byedpi-singbox"), events.take(2))
+            assertEquals(listOf("byedpi-singbox", "opera"), runtime.snapshot().liveEngineIds)
+            assertEquals(SocksEndpoint("127.0.0.1", 24001), runtime.snapshot().activeProxyEndpoint)
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `grouped Telegram owns WARP once after other native admission and becomes the active route`(
+        @TempDir directory: Path,
+    ) {
+        val events = mutableListOf<String>()
+        val group = "09c7ef09-5515-4d22-91cf-5fce81df09b4"
+        val warp = DesktopWarpEgressTarget(
+            "ozero-warp-lab", 1280, listOf("10.4.0.2/32"), listOf("192.0.2.10"),
+            "11111111-1111-4111-8111-111111111111", ready = true, peerHandshakeConfirmed = true,
+        )
+        val exit = CompletableFuture<Throwable>()
+        val fptn = DesktopPolicyTunBridgeTarget(
+            "fptn", "ozero-fptn", listOf("192.0.2.20"), "22222222-2222-4222-8222-222222222222", false, group,
+        )
+        val runtime = DesktopPolicyRuntime(
+            policyStore = desktopPolicyTestStore(directory.resolve("routing.json")),
+            runnerFactory = { desktopPolicyRuntimeFakeRunner(directory, events) },
+        )
+        runtime.use {
+            val native = PolicyTunTargetFactory("fptn") {
+                events += "prepare:fptn"
+                PolicyTunTargetBridge(fptn, AutoCloseable { events += "close:fptn" }, { false }, null)
+            }
+            val primary = PolicyTunTargetFactory("tgwss") {
+                events += "prepare:tgwss-warp"
+                LinuxTelegramWssPolicyTarget(
+                    24000, warp, false, AutoCloseable { events += "close:tgwss-warp" }, { true }, exit, group,
+                )
+            }
+            val alias = PolicyTunTargetFactory("warp") {
+                events += "alias:warp"
+                PolicyTunTargetBridge.fromWarp("warp", warp, AutoCloseable {}, { true }, exit, group)
+            }
+            assertEquals(listOf(primary, native), orderLinuxTelegramPolicyFactories(primary, null, listOf(native)))
+            val outcome = runtime.startTargets(
+                emptyList(), false, orderLinuxTelegramPolicyFactories(primary, alias, listOf(native)),
+                activeEngineId = "tgwss",
+            ).get(5, TimeUnit.SECONDS)
+            assertEquals(DesktopProxyConnection.StartOutcome.Started, outcome)
+            assertEquals(listOf("prepare:fptn", "prepare:tgwss-warp", "alias:warp"), events.take(3))
+            assertEquals(listOf("tgwss", "fptn", "warp"), runtime.snapshot().liveEngineIds)
+            assertEquals(SocksEndpoint("127.0.0.1", 24000), runtime.snapshot().activeProxyEndpoint)
+            assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
+            assertEquals(1, events.count { it == "close:tgwss-warp" })
+            assertTrue(events.indexOf("device:close") < events.indexOf("close:tgwss-warp"))
+            assertTrue(events.indexOf("close:fptn") < events.indexOf("close:tgwss-warp"))
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["warp", "fptn", "urnetwork", "singbox", "byedpi-singbox"])
+    @EnabledOnOs(OS.LINUX)
+    fun `secondary Telegram retains one WARP owner but the selected engine remains primary`(
+        active: String,
+        @TempDir directory: Path,
+    ) {
+        val events = mutableListOf<String>()
+        val warp = DesktopWarpEgressTarget(
+            "ozero-warp-lab", 1280, listOf("10.4.0.2/32"), listOf("192.0.2.10"),
+            "11111111-1111-4111-8111-111111111111", ready = true, peerHandshakeConfirmed = true,
+        )
+        val group = "09c7ef09-5515-4d22-91cf-5fce81df09b4".takeIf { active in setOf("warp", "fptn", "urnetwork") }
+        val exit = CompletableFuture<Throwable>()
+        val store = desktopPolicyTestStore(directory.resolve("routing.json"))
+        store.saveConfig(RoutingPresets.fullTunnel().copy(finalAction = RoutingGroupAction.engine("tgwss")))
+        val telegram = PolicyTunTargetFactory("tgwss") {
+            events += "prepare:tgwss-warp"
+            LinuxTelegramWssPolicyTarget(
+                24000, warp, false, AutoCloseable { events += "close:tgwss-warp" }, { true }, exit, group,
+            )
+        }
+        val alias = group?.let {
+            PolicyTunTargetFactory("warp") {
+                events += "alias:warp"
+                PolicyTunTargetBridge.fromWarp("warp", warp, AutoCloseable {}, { true }, exit, group)
+            }
+        }
+        val additional = if (active == "warp") {
+            emptyList()
+        } else {
+            listOf(
+                PolicyTunTargetFactory(active) {
+                    events += "prepare:$active"
+                    if (group != null) {
+                        PolicyTunTargetBridge(
+                            DesktopPolicyTunBridgeTarget(
+                                active, "ozero-$active", listOf("192.0.2.20"),
+                                "22222222-2222-4222-8222-222222222222", false, group,
+                            ),
+                            AutoCloseable { events += "close:$active" }, { false }, null,
+                        )
+                    } else {
+                        DesktopPolicyRuntimeTestTarget(active, 24001, events)
+                    }
+                },
+            )
+        }
+        DesktopPolicyRuntime(store, runnerFactory = {
+            desktopPolicyRuntimeFakeRunner(directory, events)
+        }).use { runtime ->
+            val factories = orderLinuxTelegramPolicyFactories(telegram, alias, additional)
+            val result = runtime.startTargets(
+                emptyList(), false, factories, activeEngineId = active,
+            ).get(5, TimeUnit.SECONDS)
+            assertEquals(DesktopProxyConnection.StartOutcome.Started, result)
+            assertEquals(active, runtime.snapshot().engineId)
+            assertEquals(active, runtime.snapshot().liveEngineIds.first())
+            assertEquals(1, runtime.snapshot().liveEngineIds.count { it == "tgwss" })
+            if (group != null) {
+                assertEquals(1, runtime.snapshot().liveEngineIds.count { it == "warp" })
+                assertTrue(events.indexOf("prepare:tgwss-warp") < events.indexOf("alias:warp"))
+                if (active !=
+                    "warp"
+                ) {
+                    assertTrue(events.indexOf("prepare:$active") < events.indexOf("prepare:tgwss-warp"))
+                }
+            } else {
+                assertFalse("warp" in runtime.snapshot().liveEngineIds)
+                assertEquals(SocksEndpoint("127.0.0.1", 24001), runtime.snapshot().activeProxyEndpoint)
+                assertTrue(events.indexOf("prepare:tgwss-warp") < events.indexOf("prepare:$active"))
+            }
+            assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
+            assertEquals(1, events.count { it == "close:tgwss-warp" })
+            assertTrue(events.indexOf("device:close") < events.indexOf("close:tgwss-warp"))
         }
     }
 

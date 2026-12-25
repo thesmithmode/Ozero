@@ -11,6 +11,8 @@ import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal data class DesktopTrafficHistoryRead(val sessions: List<DesktopTrafficSession>, val revision: Long)
+
 internal class DesktopTrafficStatsStore(
     private val file: Path = DesktopPaths.current.trafficHistory(),
     private val now: () -> Long = System::currentTimeMillis,
@@ -21,6 +23,7 @@ internal class DesktopTrafficStatsStore(
 
     private val normalizedFile = file.toAbsolutePath().normalize()
     private var sessions: MutableList<DesktopTrafficSession>? = null
+    private var historyReadRevision = 0L
     private var recoveryChecked = false
     private val interruptedSessionIds = mutableSetOf<String>()
 
@@ -56,6 +59,10 @@ internal class DesktopTrafficStatsStore(
         interruptedSessionIds.clear()
         return current.toList()
     }
+
+    /** Stamp the actual snapshot while it still owns the same monitor as every mutation. */
+    @Synchronized
+    fun loadForPublication(): DesktopTrafficHistoryRead = DesktopTrafficHistoryRead(load(), ++historyReadRevision)
 
     @Synchronized
     fun startSession(engineId: String, startedAt: Long = now()): String {
@@ -172,7 +179,7 @@ internal class DesktopTrafficStatsStore(
 
     private fun ensureLoaded(): MutableList<DesktopTrafficSession> {
         sessions?.let { return it }
-        if (!Files.exists(normalizedFile, LinkOption.NOFOLLOW_LINKS)) {
+        if (Files.notExists(normalizedFile, LinkOption.NOFOLLOW_LINKS)) {
             return mutableListOf<DesktopTrafficSession>().also { sessions = it }
         }
         if (!Files.isRegularFile(normalizedFile, LinkOption.NOFOLLOW_LINKS) ||

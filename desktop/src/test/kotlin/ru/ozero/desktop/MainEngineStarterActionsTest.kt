@@ -4,11 +4,13 @@ import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
+import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
@@ -19,6 +21,7 @@ import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopGfVpnController
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
+import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 import ru.ozero.shared.routingui.RoutingGroupAction
@@ -33,14 +36,15 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
     }
 
     @ParameterizedTest
-    @EnumSource(DesktopEngineOption::class)
+    @EnumSource(value = DesktopEngineOption::class, mode = EnumSource.Mode.EXCLUDE, names = ["OPERA"])
     fun `missing credentials and unsupported engines stop before creating any session`(engine: DesktopEngineOption) {
+        desktop.userPreferences = desktop.userPreferences.copy(languageTag = "ru")
         val expected = when (engine) {
             DesktopEngineOption.URNETWORK -> "Подтвердите условия URnetwork перед Auto-подключением."
             DesktopEngineOption.WARP -> "Импортируйте профиль WARP перед подключением."
             DesktopEngineOption.SINGBOX -> "Импортируйте профиль sing-box в настройках движка."
             DesktopEngineOption.FPTN -> "Импортируйте токен и выберите сервер FPTN перед подключением."
-            DesktopEngineOption.OPERA -> "Закрепите сервер Opera перед подключением."
+            DesktopEngineOption.OPERA -> error("Automatic Opera is configured by default")
             DesktopEngineOption.MASQUE -> "Зарегистрируйте MASQUE-профиль перед подключением."
             DesktopEngineOption.BYEDPI -> "Offline ByeDPI"
             DesktopEngineOption.TGWSS -> DESKTOP_TGWSS_BLOCKER_UI
@@ -51,6 +55,16 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
             }
         }
         assertEquals(expected, failure(engine.name))
+        assertNull(desktop.activeEngineId)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["en", "fr", "ja"])
+    fun `unsupported TGWSS explains its gate in the selected language without starting a session`(language: String) {
+        desktop.userPreferences = desktop.userPreferences.copy(languageTag = language)
+        val expected = DesktopStrings.get("desktop_tg_unavailable", language)
+        assertNotEquals(DESKTOP_TGWSS_BLOCKER_UI, expected)
+        assertEquals(expected, failure(DesktopEngineOption.TGWSS.name))
         assertNull(desktop.activeEngineId)
     }
 
@@ -109,6 +123,11 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
     @EnumSource(DesktopSplitTunnelMode::class)
     fun `missing policy target stops prepared engines before launch`(mode: DesktopSplitTunnelMode) {
         with(desktop) {
+            if (mode == DesktopSplitTunnelMode.BYPASS_LAN &&
+                System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
+            ) {
+                assertTrue(routingEditor.setPrivateDirect(true))
+            }
             assertTrue(routingEditor.setFinal(RoutingGroupAction.engine("warp")))
             userPreferences = userPreferences.copy(splitTunnelMode = mode)
             assertEquals(
@@ -128,7 +147,7 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
             if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
                 assertEquals(
                     "Routing policy references unavailable live targets: warp. " +
-                        "Only configured SOCKS engines can be started alongside the selected Bridge target.",
+                        "Configure the referenced engine before connecting.",
                     failure("BYEDPI"),
                 )
                 byeDpiSettings = DesktopByeDpiSettings(hostsMode = DesktopByeDpiHostsMode.WHITELIST)

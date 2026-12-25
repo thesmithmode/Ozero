@@ -21,6 +21,7 @@ import org.json.JSONObject
 import org.json.JSONTokener
 import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
 import ru.ozero.desktop.settings.DesktopLogStore
+import ru.ozero.desktop.settings.startSelfParentBoundLinuxProcess
 
 // Keep helper response reading independent of callbacks that may stop another lease.
 internal fun observeLinuxHelperExit(
@@ -102,13 +103,17 @@ internal class LinuxHelperBrokerException(
     val conflictInterface: String? = null,
     val conflictOwner: String? = null,
     val handoverManager: String? = null,
+    val residualRule: LinuxResidualRoutingRule? = null,
 ) : IOException(message, cause)
+
+internal data class LinuxResidualRoutingRule(val family: Int, val priority: Long)
 
 internal data class LinuxHelperFailureDetails(
     val errorCode: String,
     val conflictInterface: String?,
     val conflictOwner: String? = null,
     val handoverManager: String? = null,
+    val residualRule: LinuxResidualRoutingRule? = null,
 )
 
 internal fun linuxHelperFailureDetails(failure: Throwable?): LinuxHelperFailureDetails? {
@@ -122,6 +127,7 @@ internal fun linuxHelperFailureDetails(failure: Throwable?): LinuxHelperFailureD
                 helperFailure.conflictInterface,
                 helperFailure.conflictOwner,
                 helperFailure.handoverManager,
+                helperFailure.residualRule,
             )
         }
         current = current.cause
@@ -180,14 +186,18 @@ private const val AUTH_AGENT_DISPLAY_UNAVAILABLE = "AUTH_AGENT_DISPLAY_UNAVAILAB
 private const val AUTH_AGENT_REGISTRATION_FAILED = "AUTH_AGENT_REGISTRATION_FAILED"
 private const val AUTH_AGENT_SECURITY_FAILED = "AUTH_AGENT_SECURITY_FAILED"
 private const val AUTH_AGENT_LAUNCH_FAILED = "AUTH_AGENT_LAUNCH_FAILED"
+private const val AUTH_AGENT_REQUEST_REJECTED = "AUTH_AGENT_REQUEST_REJECTED"
+private const val AUTH_AGENT_NO_PROMPT = "AUTH_AGENT_NO_PROMPT"
+private const val AUTH_AGENT_AUTHENTICATION_FAILED = "AUTH_AGENT_AUTHENTICATION_FAILED"
 
 // Local launcher results only. These must never be accepted in helper response frames.
 internal val linuxLocalAuthorizationErrorCodes = setOf(
     POLKIT_CANCELLED, POLKIT_FAILED, AUTH_AGENT_DISPLAY_UNAVAILABLE, AUTH_AGENT_REGISTRATION_FAILED,
-    AUTH_AGENT_SECURITY_FAILED, AUTH_AGENT_LAUNCH_FAILED,
+    AUTH_AGENT_SECURITY_FAILED, AUTH_AGENT_LAUNCH_FAILED, AUTH_AGENT_REQUEST_REJECTED,
+    AUTH_AGENT_NO_PROMPT, AUTH_AGENT_AUTHENTICATION_FAILED,
 )
 
-internal fun linuxHelperFailureText(code: String, params: JSONObject): String = when (code) {
+private fun localAuthorizationFailureText(code: String): String = when (code) {
     AUTH_AGENT_DISPLAY_UNAVAILABLE ->
         "Не удалось открыть окно авторизации Ozero. Проверьте графический сеанс и установку Ozero."
     AUTH_AGENT_REGISTRATION_FAILED ->
@@ -197,10 +207,24 @@ internal fun linuxHelperFailureText(code: String, params: JSONObject): String = 
         "Не удалось безопасно запустить окно авторизации Ozero. Проверьте установку приложения."
     AUTH_AGENT_LAUNCH_FAILED ->
         "Не удалось запустить системный запрос авторизации Ozero. Проверьте установку pkexec."
+    AUTH_AGENT_REQUEST_REJECTED ->
+        "Ozero не смог подтвердить принадлежность запроса Polkit своему системному помощнику. " +
+            "Проверьте версию приложения и службы Polkit."
+    AUTH_AGENT_NO_PROMPT ->
+        "Polkit не смог открыть запрос пароля администратора. Запустите Ozero из меню " +
+            "в активном графическом сеансе и проверьте журнал Polkit."
+    AUTH_AGENT_AUTHENTICATION_FAILED ->
+        "Polkit не подтвердил авторизацию администратора. Проверьте пароль и выбранную учётную запись, " +
+            "затем повторите подключение."
     POLKIT_CANCELLED -> "Запрос Polkit отменён. Для подключения повторите попытку и подтвердите запрос администратора."
     POLKIT_FAILED ->
         "Не удалось получить разрешение Polkit. Проверьте, установлен ли pkexec и запущен ли агент " +
             "аутентификации Polkit, затем повторите подключение."
+    else -> error("Unsupported local authorization error")
+}
+
+internal fun linuxHelperFailureText(code: String, params: JSONObject): String = when (code) {
+    in linuxLocalAuthorizationErrorCodes -> localAuthorizationFailureText(code)
     "START_CANCELLED" -> "Подключение отменено."
     "ROUTE_CONFLICT" -> routeConflictFailureText(params)
     "RESOLVER_UNAVAILABLE" ->
@@ -209,11 +233,12 @@ internal fun linuxHelperFailureText(code: String, params: JSONObject): String = 
             "Ozero не переключал системный резолвер."
     "RESOLVER_ACCESS_DENIED" ->
         "systemd-resolved отказал в доступе к DNS через D-Bus. Проверьте права службы и журнал."
-    "ROUTING_POLICY_UNVERIFIED" ->
-        "Обнаружено раннее правило маршрутизации без подтверждённого активного VPN. " +
-            "Проверьте правила, оставленные предыдущим VPN, и повторите. Ozero их не менял."
+    "ROUTING_POLICY_UNVERIFIED" -> residualRoutingFailureText(params)
     "TUN_UNAVAILABLE" ->
         "Устройство Linux TUN недоступно или не разрешает чтение и запись. Проверьте поддержку TUN в системе и повторите подключение."
+    "FPTN_TUN_ADDRESS_CONFLICT" ->
+        "Фиксированные адреса FPTN пересекаются с другой локальной сетью. " +
+            "Подключение отменено, существующая сеть не изменена."
     "TOOL_UNSUPPORTED" ->
         "Установленная версия iproute2 не поддерживает нужную сетевую операцию. " +
             "Обновите пакет iproute2 и повторите подключение."
@@ -389,8 +414,9 @@ internal fun linuxHelperInstallHint(failure: Throwable): String? {
             cause.missingDependency?.let { return it.installHint }
             when (val code = cause.errorCode) {
                 POLKIT_CANCELLED, POLKIT_FAILED, AUTH_AGENT_DISPLAY_UNAVAILABLE, AUTH_AGENT_REGISTRATION_FAILED,
-                AUTH_AGENT_SECURITY_FAILED, AUTH_AGENT_LAUNCH_FAILED,
-                "RESOLVER_UNAVAILABLE", "RESOLVER_ACCESS_DENIED" ->
+                AUTH_AGENT_SECURITY_FAILED, AUTH_AGENT_LAUNCH_FAILED, AUTH_AGENT_REQUEST_REJECTED,
+                AUTH_AGENT_NO_PROMPT, AUTH_AGENT_AUTHENTICATION_FAILED,
+                "RESOLVER_UNAVAILABLE", "RESOLVER_ACCESS_DENIED", "FPTN_TUN_ADDRESS_CONFLICT" ->
                     return linuxHelperFailureText(code, JSONObject())
             }
         }
@@ -569,6 +595,7 @@ private fun readLinuxHelperDiagnosticLine(input: InputStream): String? {
 private val HELPER_ERROR_CODES = setOf(
     "START_CANCELLED", "ROUTE_CONFLICT", "PORT_IN_USE", "DEPENDENCY_MISSING", "HELPER_FAILED",
     "RESOLVER_UNAVAILABLE", "RESOLVER_ACCESS_DENIED", "ROUTING_POLICY_UNVERIFIED", "TUN_UNAVAILABLE",
+    "FPTN_TUN_ADDRESS_CONFLICT",
     "TOOL_UNSUPPORTED", "WORKER_START_FAILED", "SYSTEM_DIRECTORY_UNAVAILABLE", "SYSTEM_COMPONENT_UNAVAILABLE",
     "SYSTEM_COMPONENT_UNTRUSTED", "STATE_UNAVAILABLE", "ROUTES_UNAVAILABLE", "ROUTE_TABLE_IN_USE",
     "SESSION_ACTIVE", "STALE_SESSION", "INSTALLATION_INVALID", "WARP_HANDSHAKE_TIMEOUT", "ENGINE_START_FAILED",
@@ -584,7 +611,31 @@ private val HELPER_ENGINE_NAMES = mapOf(
     "tunnel" to "туннель",
 )
 
+private fun residualRoutingRule(params: JSONObject): LinuxResidualRoutingRule? {
+    if (params.keys().asSequence().toSet() != setOf("family", "priority")) return null
+    val family = when (val value = params.opt("family")) {
+        is Int -> value.toLong()
+        is Long -> value
+        else -> return null
+    }
+    val priority = when (val value = params.opt("priority")) {
+        is Int -> value.toLong()
+        is Long -> value
+        else -> return null
+    }
+    if (family !in listOf(4L, 6L) || priority !in 0..0xFFFFFFFFL) return null
+    return LinuxResidualRoutingRule(family.toInt(), priority)
+}
+
+private fun residualRoutingFailureText(params: JSONObject): String {
+    val rule = residualRoutingRule(params)
+    val detail = rule?.let { "IPv${it.family}, приоритет ${it.priority}. " }.orEmpty()
+    return "Обнаружено раннее правило маршрутизации без подтверждённого активного VPN. " +
+        detail + "Проверьте правила, оставленные предыдущим VPN, и повторите. Ozero их не менял."
+}
+
 private fun hasSafeErrorParams(code: String, params: JSONObject): Boolean = when (code) {
+    "ROUTING_POLICY_UNVERIFIED" -> params.length() == 0 || residualRoutingRule(params) != null
     "ROUTE_CONFLICT" -> params.length() == 0 ||
         run {
             val keys = params.keys().asSequence().toSet()
@@ -628,6 +679,7 @@ private val DIAGNOSTIC_BASENAME = Regex("[A-Za-z0-9_.-]{1,160}")
 private val DIAGNOSTIC_REQUEST_ID =
     Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 private val DIAGNOSTIC_MODES = setOf(
+    "startup-guard",
     "routes",
     "warp",
     "hev",
@@ -661,6 +713,7 @@ internal class LinuxHelperSessionBrokerClient(
         var stopped = false
         var startPending = true
         var startRequestSent = false
+        var classifierQuiesceRequested = false
         val cancelledBeforeRequest = CompletableFuture<Unit>()
         var cancellationFailure: LinuxHelperBrokerException? = null
     }
@@ -778,6 +831,67 @@ internal class LinuxHelperSessionBrokerClient(
                 if (!leaseState.stopped && !cleanupFailed) leaseState.exitSignal.completeExceptionally(startFailure)
             }
             throw startFailure
+        }
+    }
+
+    /** Re-arm the same owned classifier lease without releasing its protection on a failed attempt. */
+    fun restartClassifier(leaseId: String, timeoutMillis: Long): LinuxHelperSessionLease {
+        validateLinuxHelperLeaseId(leaseId)
+        require(timeoutMillis > 0)
+        val replacement = synchronized(stateLock) {
+            checkAvailable()
+            val previous = checkNotNull(leases[leaseId])
+            require(
+                previous.mode == "singbox-run" &&
+                    previous.exitSignal.isDone &&
+                    !previous.classifierQuiesceRequested &&
+                    !previous.stopped &&
+                    !previous.startPending &&
+                    previous.stopFuture == null
+            ) {
+                "Only an exited owned Linux classifier can be restarted"
+            }
+            LeaseState(previous.mode).also { leases[leaseId] = it }
+        }
+        try {
+            val metadata = parseReady(request("restart-singbox", leaseId, null, timeoutMillis, replacement))
+            synchronized(stateLock) { replacement.startPending = false }
+            check(!replacement.exitSignal.isDone) { "The recovered classifier exited during startup" }
+            return LinuxHelperSessionLease(leaseId, metadata, replacement.exitSignal) { stop(leaseId, it) }
+        } catch (restartFailure: Throwable) {
+            synchronized(stateLock) { replacement.startPending = false }
+            // Never call Stop to roll back a failed restart. The exact same helper
+            // still owns the classifier slot and protected route/device leases.
+            replacement.exitSignal.completeExceptionally(restartFailure)
+            throw restartFailure
+        }
+    }
+
+    /** Terminally stop the exact owned classifier while retaining its route and device leases. */
+    fun quiesceClassifier(leaseId: String, timeoutMillis: Long) {
+        validateLinuxHelperLeaseId(leaseId)
+        require(timeoutMillis > 0)
+        val owned = synchronized(stateLock) {
+            checkAvailable()
+            val previous = leases[leaseId] ?: error("The owned Linux classifier is unavailable")
+            val ownedClassifier = previous.mode == "singbox-run" && !previous.stopped
+            val settled = !previous.startPending && previous.stopFuture == null
+            require(ownedClassifier && settled) { "Only the owned Linux policy classifier can be quiesced" }
+            // Even a lost response must not permit restarting a dead target's
+            // classifier. Explicit Stop still owns complete cleanup.
+            previous.classifierQuiesceRequested = true
+            previous
+        }
+        val reply = request("quiesce-singbox", leaseId, null, timeoutMillis, owned)
+        val code = reply.opt("exitCode")
+        require(reply.length() == 1 && code is Int && code in -255..255) {
+            "The classifier exit response is invalid"
+        }
+        if (!owned.exitSignal.complete(code) && !owned.exitSignal.isCompletedExceptionally) {
+            // A failed restart may have completed the signal without a real
+            // exit status. The exact retained lease reply establishes that
+            // status now; only a previous confirmed status can contradict it.
+            require(owned.exitSignal.getNow(null) == code) { "The classifier exit identity changed" }
         }
     }
 
@@ -967,7 +1081,7 @@ internal class LinuxHelperSessionBrokerClient(
         timeoutMillis: Long,
         leaseState: LeaseState? = null,
     ): JSONObject {
-        require(operation in setOf("start", "stop", "karing-preflight"))
+        require(operation in setOf("start", "stop", "karing-preflight", "restart-singbox", "quiesce-singbox"))
         require(timeoutMillis > 0)
         ensureReady(leaseState)
         checkAvailable()
@@ -990,7 +1104,8 @@ internal class LinuxHelperSessionBrokerClient(
                             checkAvailable()
                             val cancellationBeforeWrite = synchronized(stateLock) {
                                 leaseState?.cancellationFailure.also { cancellation ->
-                                    if (cancellation == null && operation == "start" && leaseState != null) {
+                                    val startsLease = operation == "start" || operation == "restart-singbox"
+                                    if (cancellation == null && leaseState != null && startsLease) {
                                         leaseState.startRequestSent = true
                                     }
                                 }
@@ -1367,6 +1482,7 @@ internal class LinuxHelperSessionBrokerClient(
                     conflictInterface = params.opt("interface") as? String,
                     conflictOwner = params.opt("owner") as? String,
                     handoverManager = params.opt("handoverManager") as? String,
+                    residualRule = if (code == "ROUTING_POLICY_UNVERIFIED") residualRoutingRule(params) else null,
                 ),
             )
             return
@@ -1535,6 +1651,9 @@ internal class LinuxHelperSessionBrokerClient(
             exitCode == 81 -> AUTH_AGENT_REGISTRATION_FAILED
             exitCode == 82 -> AUTH_AGENT_SECURITY_FAILED
             exitCode == 83 -> AUTH_AGENT_LAUNCH_FAILED
+            exitCode == 84 -> AUTH_AGENT_REQUEST_REJECTED
+            exitCode == 85 -> AUTH_AGENT_NO_PROMPT
+            exitCode == 86 -> AUTH_AGENT_AUTHENTICATION_FAILED
             exitCode == PKEXEC_AUTHORIZATION_DENIED -> POLKIT_CANCELLED
             exitCode == PKEXEC_ERROR -> POLKIT_FAILED
             else -> null
@@ -1578,7 +1697,7 @@ internal class LinuxHelperSessionBrokerClient(
         const val MAX_FRAME_BYTES = 1_048_576
         const val MAX_ERROR_CHARS = 512
         const val MAX_PORT = 65_535
-        val AUTH_AGENT_EXIT_CODES = 80..83
+        val AUTH_AGENT_EXIT_CODES = 80..86
         const val PKEXEC_AUTHORIZATION_DENIED = 126
         const val PKEXEC_ERROR = 127
         const val EXIT_STATUS_WAIT_MILLIS = 250L
@@ -1677,9 +1796,21 @@ internal class LinuxHelperLeaseRecoveryRegistry {
     }
 }
 
+/** A broker session resolves its private log path once, even when both callbacks write concurrently. */
+internal class LinuxHelperBrokerLog(createStore: () -> DesktopLogStore = { DesktopLogStore() }) {
+    private val store by lazy(createStore)
+
+    fun failure(message: String, cause: Throwable) =
+        DesktopConnectionDiagnostics.recordFailure(store, "Linux helper broker", message, cause)
+
+    fun engine(level: DesktopLogStore.Level, component: String, message: String) =
+        store.append(level, component, message)
+}
+
 internal object LinuxHelperSessionBroker {
     private const val PKEXEC = "/usr/bin/pkexec"
     private const val HELPER = "/usr/libexec/ozero/ozero-net-helper"
+    private const val AUTH_AGENT = "/usr/libexec/ozero/ozero-auth-agent"
 
     private val lock = Any()
     private val packageSmokePermit = Semaphore(1, true)
@@ -1693,7 +1824,7 @@ internal object LinuxHelperSessionBroker {
     fun isAvailable(): Boolean = runCatching {
         requireTrustedExecutable(Path.of(PKEXEC))
         requireTrustedExecutable(Path.of(HELPER))
-        requireTrustedExecutable(Path.of("/usr/libexec/ozero/ozero-auth-agent"))
+        requireTrustedExecutable(Path.of(AUTH_AGENT))
         true
     }.getOrDefault(false)
 
@@ -1721,6 +1852,17 @@ internal object LinuxHelperSessionBroker {
             }
             throw failure
         }
+    }
+
+    val restartClassifier: (String, Long) -> LinuxHelperSessionLease = { leaseId, timeoutMillis ->
+        // Recovery belongs to the existing privileged broker, never a fresh helper.
+        val active = checkNotNull(client) { "The owned Linux helper is unavailable" }
+        active.restartClassifier(leaseId, timeoutMillis)
+    }
+
+    val quiesceClassifier: (String, Long) -> Unit = { leaseId, timeoutMillis ->
+        val active = checkNotNull(client) { "The owned Linux helper is unavailable" }
+        active.quiesceClassifier(leaseId, timeoutMillis)
     }
 
     fun markYieldForActiveLeases() {
@@ -1788,25 +1930,20 @@ internal object LinuxHelperSessionBroker {
         startupTimeoutMillis: Long = 15_000,
         defaultRequestTimeoutMillis: Long = 120_000,
         shutdownTimeoutMillis: Long = 60_000,
-        processLauncher: (List<String>) -> Process = { command -> ProcessBuilder(command).start() },
-        diagnosticLogger: (String, Throwable) -> Unit = { message, failure ->
-            DesktopConnectionDiagnostics.recordFailure(
-                DesktopLogStore(),
-                "Linux helper broker",
-                message,
-                failure,
-            )
+        processLauncher: (List<String>) -> Process = { command ->
+            val builder = ProcessBuilder(command)
+            if (command.singleOrNull() == AUTH_AGENT) startSelfParentBoundLinuxProcess(builder) else builder.start()
         },
-        engineLogLogger: (DesktopLogStore.Level, String, String) -> Unit = { level, component, message ->
-            DesktopLogStore().append(level, component, message)
-        },
+        diagnosticLogger: ((String, Throwable) -> Unit)? = null,
+        engineLogLogger: ((DesktopLogStore.Level, String, String) -> Unit)? = null,
     ): LinuxHelperSessionBrokerClient {
+        val defaultLogs = LinuxHelperBrokerLog()
         lateinit var created: LinuxHelperSessionBrokerClient
         created = LinuxHelperSessionBrokerClient(
             launchBroker = {
                 requireTrustedExecutable(pkexecPath)
                 requireTrustedExecutable(helperPath)
-                val agent = Path.of("/usr/libexec/ozero/ozero-auth-agent")
+                val agent = Path.of(AUTH_AGENT)
                 val installedAgent = pkexecPath == Path.of(PKEXEC) && helperPath == Path.of(HELPER)
                 if (installedAgent) {
                     try {
@@ -1832,8 +1969,8 @@ internal object LinuxHelperSessionBroker {
             startupTimeoutMillis = startupTimeoutMillis,
             defaultRequestTimeoutMillis = defaultRequestTimeoutMillis,
             shutdownTimeoutMillis = shutdownTimeoutMillis,
-            diagnosticLogger = diagnosticLogger,
-            engineLogLogger = engineLogLogger,
+            diagnosticLogger = diagnosticLogger ?: defaultLogs::failure,
+            engineLogLogger = engineLogLogger ?: defaultLogs::engine,
             recoverOrphanedLease = { leaseId, timeoutMillis ->
                 discardClient(created)
                 stopOrphanedLease(leaseId, timeoutMillis)

@@ -92,10 +92,59 @@ def normalize_desktop_entry(entry: Path) -> None:
     entry.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
+# The jpackage main launcher has no arguments or field codes: its integration
+# template uses the installed launcher's path verbatim (quoted only for spaces).
+# postinst and abort recovery register the canonical application-tree entry,
+# so validating only the packaged /usr/share copy is insufficient.
+OZERO_DESKTOP_ID = "ozero-Ozero.desktop"
+OZERO_ENTRY_FIELDS = {
+    "Type": "Application",
+    "Exec": "/opt/ozero/bin/Ozero",
+    "Icon": "/opt/ozero/lib/Ozero.png",
+    "StartupWMClass": STARTUP_WM_CLASS,
+}
+
+
+def verify_ozero_desktop_entries(package_root: Path, entry: Path) -> None:
+    registered = package_root / "usr/share/applications" / OZERO_DESKTOP_ID
+    maintainer_source = package_root / "opt/ozero/lib" / OZERO_DESKTOP_ID
+    if entry != registered:
+        raise ValueError("Debian package has an unexpected desktop entry ID")
+
+    names = []
+    for label, path in (("maintainer source", maintainer_source), ("installed copy", registered)):
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"Debian desktop {label} is missing or not a regular file")
+        lines = path.read_text(encoding="utf-8").splitlines()
+        start = lines.index("[Desktop Entry]") + 1
+        end = next(
+            (index for index in range(start, len(lines)) if lines[index].startswith("[") and lines[index].endswith("]")),
+            len(lines),
+        )
+        # Only the main group controls the entry's identity. Preserve legitimate
+        # localized labels, comments, MIME associations, and action-group commands.
+        group = lines[start:end]
+        for key, expected in OZERO_ENTRY_FIELDS.items():
+            values = [line.partition("=")[2] for line in group if line.startswith(key + "=")]
+            allowed = [expected, f'"{expected}"'] if key == "Exec" else [expected]
+            if len(values) != 1 or values[0] not in allowed:
+                raise ValueError(f"Debian desktop {label} must declare the canonical {key} in [Desktop Entry]")
+        name = [line.partition("=")[2] for line in group if line.startswith("Name=")]
+        if len(name) != 1 or not name[0].strip():
+            raise ValueError(f"Debian desktop {label} must declare one Name in [Desktop Entry]")
+        names.append(name[0])
+
+    if names[0] != names[1]:
+        raise ValueError("Debian desktop maintainer source and installed copy have different names")
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         raise SystemExit("Usage: set-linux-startup-wm-class.py <debian-package-root>")
     try:
-        print(set_startup_wm_class(Path(sys.argv[1])))
+        package_root = Path(sys.argv[1])
+        entry = set_startup_wm_class(package_root)
+        verify_ozero_desktop_entries(package_root, entry)
+        print(entry)
     except ValueError as failure:
         raise SystemExit(str(failure)) from None

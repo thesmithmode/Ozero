@@ -9,13 +9,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -161,7 +159,7 @@ class DesktopSettingsScreenBranchMatrixTest {
                         subscriptionActions = SingboxSubscriptionActions(
                             onRefreshSubscription = { events += "refresh:$it" },
                             onRefreshAllSubscriptions = { events += "refresh-all" },
-                            onAllowInsecureTlsRetry = { events += "insecure:$it" },
+                            onAllowInsecureTlsRetry = { events += "insecure:${it.id}" },
                             onDisableInsecureTls = { events += "secure:$it" },
                         ),
                         onImport = { events += "import" },
@@ -171,15 +169,20 @@ class DesktopSettingsScreenBranchMatrixTest {
             }
         }
 
-        onNodeWithText("Обновляются все подписки…").assertExists()
-        onNodeWithText("Обновление подписок…").assertIsNotEnabled()
-        onNodeWithText(
+        singboxText("Обновляются все подписки…").assertExists()
+        singboxText("Обновление подписок…").assertIsNotEnabled()
+        singboxText(
             "Для цепочки сначала выберите основной " +
                 "профиль из подписки.",
         ).assertExists()
-        onAllNodesWithText("Подписка до:", substring = true).assertCountEquals(8)
-        onAllNodesWithText("успешно", substring = true).assertCountEquals(1)
-        onAllNodesWithText("ошибка", substring = true).assertCountEquals(8)
+        groups.forEach { group ->
+            val expiry = singboxGroupText(group.id, "Подписка до:", substring = true)
+            if (group.expiryDate > 0) expiry.assertExists() else expiry.assertDoesNotExist()
+            singboxGroupText(
+                group.id, if (group.lastRefreshErrorCode == null) "успешно" else "ошибка",
+                substring = true
+            ).assertExists()
+        }
         listOf(
             "Не удалось проверить TLS-сертификат подписки.",
             "Истекло время ожидания ответа подписки.",
@@ -189,45 +192,45 @@ class DesktopSettingsScreenBranchMatrixTest {
             "Ответ подписки превышает допустимый размер.",
             "URL подписки некорректен.",
             "Не удалось обновить подписку.",
-        ).forEach { onNodeWithText(it).assertExists() }
+        ).forEach { singboxText(it).assertExists() }
+        singboxText("Разобрать ссылки").assertExists()
         onNodeWithText(
             "Пропущено серверов, не поддерживаемых desktop-версией sing-box:",
             substring = true,
-        )
-            .assertDoesNotExist()
+        ).assertDoesNotExist()
 
         onNodeWithText("Обновить все").assertDoesNotExist()
         busyGroupId = AUTO_SUBSCRIPTIONS_REFRESH_ID
         waitForIdle()
-        onNodeWithText("Выполняется автообновление подписок…").assertExists()
+        singboxText("Выполняется автообновление подписок…").assertExists()
 
         busyGroupId = null
         selectedProfileId = "main-profile"
         waitForIdle()
-        onNodeWithText("Сервер из подписки").assertExists()
-        onNodeWithText("Узел 1").assertExists()
+        singboxText("Сервер из подписки").assertExists()
+        singboxText("Узел 1").assertExists()
         onNodeWithText("Выбор сохранён").assertDoesNotExist()
-        onNodeWithText("Сохранить выбранный профиль").assertIsEnabled()
+        singboxText("Сохранить выбранный профиль").assertIsEnabled()
 
-        onNodeWithText("Экспортировать JSON-профиль").performClick()
-        onNodeWithText("Экспортировать профиль sing-box?").assertIsDisplayed()
-        onNodeWithText("Отмена").performClick()
+        singboxText("Экспортировать JSON-профиль").performClick()
+        singboxText("Экспортировать профиль sing-box?").assertIsDisplayed()
+        singboxText("Отмена").performClick()
         savedProfileId = "main-profile"
         waitForIdle()
-        onNodeWithText("Выбор сохранён").assertExists()
+        singboxText("Выбор сохранён").assertExists()
 
-        onNodeWithText("Повторить без проверки сертификата")
+        singboxText("Повторить без проверки сертификата")
             .performScrollTo()
             .performClick()
-        onNodeWithText("Отключить проверку TLS?").assertIsDisplayed()
-        onNodeWithText("Доверять и повторить").performClick()
+        singboxText("Отключить проверку TLS?").assertIsDisplayed()
+        singboxText("Доверять и повторить").performClick()
         waitForIdle()
         assertTrue("insecure:source-tls_certificate" in events, events.toString())
-        onNodeWithText("Import diagnostic").assertExists()
-        onNodeWithText("Preferences diagnostic").assertExists()
-        onNodeWithText("Global subscription diagnostic").assertExists()
+        singboxText("Import diagnostic").assertExists()
+        singboxText("Preferences diagnostic").assertExists()
+        singboxText("Global subscription diagnostic").assertExists()
 
-        onNode(hasSetTextAction() and hasText("Ссылки серверов"))
+        singboxNode(hasSetTextAction() and hasText("Ссылки серверов"))
             .performScrollTo()
             .performTextReplacement(
                 "vless://00000000-0000-4000-8000-000000000000@edge.example:443?" +
@@ -235,12 +238,12 @@ class DesktopSettingsScreenBranchMatrixTest {
                     "vless://00000000-0000-4000-8000-000000000000@other.example:443?" +
                     "encryption=none&security=tls&sni=other.example&type=splithttp#Unsupported",
             )
-        onNodeWithText("Разобрать ссылки").performScrollTo().performClick()
-        onNodeWithText(
+        singboxText("Разобрать ссылки").performScrollTo().performClick()
+        singboxText(
             "Пропущено серверов, не поддерживаемых desktop-версией " +
                 "sing-box: 1.",
         ).assertExists()
-        onNodeWithText("Imported").assertExists()
+        singboxText("Imported").assertExists()
     }
 
     @Test

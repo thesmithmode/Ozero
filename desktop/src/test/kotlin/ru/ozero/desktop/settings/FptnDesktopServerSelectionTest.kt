@@ -5,6 +5,7 @@ import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -50,6 +51,20 @@ class FptnDesktopServerSelectionTest {
             FptnServerSelectionResolution(null, null),
             FptnDesktopServerSelection.resolve(secondId, emptyList()),
         )
+    }
+
+    @Test
+    fun `automatic candidates preserve token order and explicit pins never fall back`() {
+        val first = server("North", "north.example", 443)
+        val second = server("South", "south.example", 8443)
+        val servers = listOf(first, second, first.copy(name = "Duplicate"))
+        val pin = FptnDesktopServerSelection.serverId(second)
+        assertEquals(listOf(first, second), FptnDesktopServerSelection.candidates(null, servers))
+        assertEquals(listOf(second), FptnDesktopServerSelection.candidates(pin, servers))
+        assertEquals(listOf(first, second), FptnDesktopServerSelection.candidates("stale", servers))
+        assertNull(FptnDesktopServerSelection.pinnedId(null, servers))
+        assertNull(FptnDesktopServerSelection.pinnedId("stale", servers))
+        assertEquals(pin, FptnDesktopServerSelection.pinnedId(pin, servers))
     }
 
     @Test

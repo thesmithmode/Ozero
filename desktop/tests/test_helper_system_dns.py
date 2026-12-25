@@ -82,6 +82,7 @@ class SystemDnsTest(unittest.TestCase):
                 mock.patch.object(helper, "ensure_singbox_tun_interface"), \
                 mock.patch.object(helper, "ensure_tun_interface"), \
                 mock.patch.object(helper, "validate_route_network_state"), \
+                mock.patch.object(helper, "require_early_local_guard"), \
                 mock.patch.object(helper, "run_ip") as ip, \
                 mock.patch.object(helper, "write_state", side_effect=lambda state, **_: writes.append(copy.deepcopy(state))), \
                 mock.patch.object(helper, "remove_state") as remove, \

@@ -107,9 +107,10 @@ class BootLogSensitiveDataSentinelTest {
             src.contains("authenticate: POST \$API_LOGIN_PATH timeout="),
             "FptnEngine.authenticate должен оставлять persistent checkpoint без server, port, sni и bypass",
         )
+        val transport = readSource("engine-fptn/src/main/java/ru/ozero/enginefptn/FptnTunTransport.kt")
         assertNoForbidden(
-            src,
-            "FptnEngine.kt",
+            "$src\n$transport",
+            "FptnEngine.kt + FptnTunTransport.kt",
             listOf(
                 "PersistentLoggers.debug(\n            TAG,\n            \"start: server=",
                 "PersistentLoggers.debug(\n                TAG,\n                \"authenticate: POST /api/v1/login server=",

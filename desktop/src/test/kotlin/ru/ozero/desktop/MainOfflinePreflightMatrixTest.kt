@@ -1,7 +1,9 @@
 package ru.ozero.desktop
 
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.runComposeUiTest
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import org.json.JSONObject
@@ -91,6 +93,9 @@ internal class MainOfflinePreflightMatrixTest : MainOrchestrationFixture() {
         )
         DesktopPreferencesStore().save(preferences)
         val policy = desktopPolicyTestStore()
+        if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+            policy.saveConfig(policy.loadConfig().copy(privateDirect = true))
+        }
         val runtime = DesktopPolicyRuntime(policy) { error("Unusable profile reached the classifier") }
         assertTrue(runtime.stopAndClose())
         app(fixture = DesktopAppTestFixture(home, policy, policyRuntime = runtime)) { fixture ->
@@ -136,6 +141,9 @@ internal class MainOfflinePreflightMatrixTest : MainOrchestrationFixture() {
         )
         val connection = UrnetworkDesktopConnection(host)
         val policy = desktopPolicyTestStore()
+        if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+            policy.saveConfig(policy.loadConfig().copy(privateDirect = true))
+        }
         val runtime = DesktopPolicyRuntime(policy) { error("Closed classifier must never start") }
         assertTrue(runtime.stopAndClose())
         DesktopPreferencesStore().save(
@@ -150,13 +158,7 @@ internal class MainOfflinePreflightMatrixTest : MainOrchestrationFixture() {
             broker.use {
                 val fixture =
                     DesktopAppTestFixture(home, policy, urNetworkConnection = connection, policyRuntime = runtime)
-                app(fixture = fixture) {
-                    click(onNodeWithContentDescription("Подключить VPN"))
-                    awaitState { events.size == 3 && !connection.snapshot().cleanupPending }
-                    assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
-                    assertFalse(runtime.snapshot().operationPending)
-                    assertNull(runtime.currentPolicySession)
-                }
+                checkOfflineUrnetworkHandoff(fixture, connection, runtime, events)
                 val requests = process.requestBytes.toByteArray().toString(Charsets.UTF_8)
                     .lineSequence().filter(String::isNotBlank).map(::JSONObject).toList()
                 assertEquals(listOf("start", "stop"), requests.map { it.getString("operation") })
@@ -165,5 +167,31 @@ internal class MainOfflinePreflightMatrixTest : MainOrchestrationFixture() {
             }
         }
         assertEquals(listOf("open", "close", "cleanup"), events.toList())
+    }
+
+    private fun checkOfflineUrnetworkHandoff(
+        fixture: DesktopAppTestFixture,
+        connection: UrnetworkDesktopConnection,
+        runtime: DesktopPolicyRuntime,
+        events: List<String>,
+    ) {
+        fixture.use {
+            // The contract is rejected classifier ownership, not the host's unrelated
+            // network configuration. Use the fixture's explicitly offline route seam.
+            val state = fixture.contentState()
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                setContent {
+                    state.coroutineScope = rememberCoroutineScope()
+                    state.DesktopAppContent()
+                }
+                settle()
+                click(onNodeWithContentDescription("Подключить VPN"))
+                awaitState { events.size == 3 && !connection.snapshot().cleanupPending }
+                assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
+                assertFalse(runtime.snapshot().operationPending)
+                assertNull(runtime.currentPolicySession)
+            }
+        }
     }
 }

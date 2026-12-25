@@ -1,13 +1,11 @@
 package ru.ozero.desktop.settings
 
-import androidx.compose.ui.graphics.Color
 import java.util.UUID
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import ru.ozero.desktop.DesktopPalette
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 
@@ -55,34 +53,6 @@ class DesktopSettingsValueObjectMatrixTest {
         assertNotEquals(slot, copied.copy(profile = sampleProfileDifferentEndpoint()))
         assertEquals(UUID.fromString(generated.id).toString(), generated.id)
         assertTrue(generated.toString().contains("name=Second"))
-    }
-
-    @Test
-    fun `about link color policy maps all enabled and disabled colors exactly`() {
-        listOf(DesktopPalette.Dark, DesktopPalette.Light).forEach { palette ->
-            val policy = desktopAboutLinkButtonColorPolicy(palette)
-            val container = policy.component1()
-            val content = policy.component2()
-            val disabledContainer = policy.component3()
-            val disabledContent = policy.component4()
-            val disabledBorder = policy.component5()
-            val copied = policy.copy()
-
-            assertEquals(palette.StateConnected, container)
-            assertEquals(palette.Ink, content)
-            assertEquals(palette.Bg1, disabledContainer)
-            assertEquals(palette.Text2, disabledContent)
-            assertEquals(palette.StateOff, disabledBorder)
-            assertEquals(policy, copied)
-            assertEquals(policy.hashCode(), copied.hashCode())
-            assertNotEquals(policy, copied.copy(containerColor = Color.Unspecified))
-            assertNotEquals(policy, copied.copy(contentColor = Color.Unspecified))
-            assertNotEquals(policy, copied.copy(disabledContainerColor = Color.Unspecified))
-            assertNotEquals(policy, copied.copy(disabledContentColor = Color.Unspecified))
-            assertNotEquals(policy, copied.copy(disabledBorderColor = Color.Unspecified))
-            assertNotEquals(Color.Unspecified, copied.containerColor)
-            assertTrue(policy.toString().contains("disabledBorderColor"))
-        }
     }
 
     private fun sampleProfile(): DesktopWarpProfile = when (

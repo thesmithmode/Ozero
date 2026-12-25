@@ -90,7 +90,7 @@ class DesktopLogStore(
     }
 
     private fun tailLines(file: Path, limit: Int): List<String> {
-        if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return emptyList()
+        if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) return emptyList()
         val tail = ArrayDeque<String>(limit)
         Files.newBufferedReader(file, Charsets.UTF_8).useLines { lines ->
             lines.forEach { line ->
@@ -148,6 +148,12 @@ class DesktopLogStore(
         private val TIMESTAMP = DateTimeFormatter.ISO_INSTANT
         private val CONTROL_CHARACTERS = Regex("[\\p{Cc}]")
         private val USERINFO_URI = Regex("(?i)(\\b[a-z][a-z0-9+.-]*://)[^\\s/@]+(?::[^\\s/@]*)?@([^\\s/]+)")
+        private const val EMAIL_LOCAL_CHAR = """[\p{L}\p{N}.!#$%&'*+/=?^_`{|}~-]"""
+
+        // Inspect a candidate local part once, instead of retrying at every character of a long token.
+        private val EMAIL_ADDRESS = Regex(
+            """(?<!$EMAIL_LOCAL_CHAR)$EMAIL_LOCAL_CHAR++@[\p{L}\p{N}-]++(?:\.[\p{L}\p{N}-]++)+""",
+        )
         private val PROXY_URI =
             Regex("(?i)\\b(vless|vmess|trojan|ss|hysteria2?|tuic|naive\\+https?|wireguard|awg)://\\S+")
         private val SENSITIVE_ASSIGNMENT = Regex(
@@ -180,6 +186,7 @@ class DesktopLogStore(
                 .replace(CONTROL_CHARACTERS, " ")
                 .replace(USERINFO_URI, "\$1<redacted>@\$2")
                 .replace(PROXY_URI, "<redacted-uri>")
+                .replace(EMAIL_ADDRESS, "<redacted-email>")
                 .replace(SENSITIVE_ASSIGNMENT, "\$1=<redacted>")
                 .replace(BEARER_TOKEN, "Bearer <redacted>")
                 .replace(JWT, "<redacted-token>")
@@ -203,6 +210,7 @@ class DesktopLogStore(
         internal fun sanitizeNetworkOutput(value: String): String = sanitizeForDisplay(
             value.replace(PROXY_URI, "<redacted-uri>")
                 .replace(EXCEPTION_URI) { uriServerIdentifier(it.value) }
+                .replace(EMAIL_ADDRESS, "<redacted-email>")
                 .replace(ABSOLUTE_PATH) { stableIdentifier("path", it.value) }
                 .replace(SERVER_ADDRESS) { match ->
                     if (CLOCK_TIME.matches(match.value)) match.value else stableIdentifier("srv", match.value)
@@ -219,6 +227,7 @@ class DesktopLogStore(
                 message
                     .replace(PROXY_URI, "<redacted-uri>")
                     .replace(EXCEPTION_URI) { uriServerIdentifier(it.value) }
+                    .replace(EMAIL_ADDRESS, "<redacted-email>")
                     .replace(ABSOLUTE_PATH) { stableIdentifier("path", it.value) }
                     .replace(SERVER_ADDRESS) { stableIdentifier("srv", it.value) },
             )

@@ -1,4 +1,5 @@
 import hashlib
+import io
 import importlib.machinery
 import importlib.util
 from pathlib import Path
@@ -23,6 +24,32 @@ loader.exec_module(stager)
 
 
 class ByeDpiStageDownloadTest(unittest.TestCase):
+    def test_transient_service_failure_retries_but_still_checks_archive_pin(self):
+        url = "https://github.com/hufrea/byedpi/archive.zip"
+        spec = {"archive_name": "archive.zip", "archive_url": url,
+                "archive_size": 1, "archive_sha256": "0" * 64}
+        failure = urllib.error.HTTPError(url, 503, "overloaded", {}, io.BytesIO())
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(stager.urllib.request, "urlopen", side_effect=[failure, io.BytesIO(b"x")]) as opened, \
+                mock.patch.object(stager.time, "sleep") as pause:
+            with self.assertRaisesRegex(RuntimeError, "SHA-256 mismatch"):
+                stager.download_archive("windows-x86_64", spec, Path(directory))
+            self.assertEqual(2, opened.call_count)
+            self.assertTrue(failure.closed)
+            pause.assert_called_once_with(1)
+
+    def test_download_retries_are_bounded_and_forbidden_is_final(self):
+        url = "https://github.com/hufrea/byedpi/archive.zip"
+        for code, attempts in ((502, 3), (503, 3), (504, 3), (403, 1), (404, 1)):
+            failures = [urllib.error.HTTPError(url, code, "failed", {}, io.BytesIO()) for _ in range(attempts)]
+            with self.subTest(code=code), mock.patch.object(stager.time, "sleep") as pause, \
+                    mock.patch.object(stager.urllib.request, "urlopen", side_effect=failures) as opened:
+                with self.assertRaises(urllib.error.HTTPError) as raised:
+                    stager.open_asset(url)
+                self.assertIs(raised.exception, failures[-1])
+                self.assertEqual(attempts, opened.call_count)
+                self.assertEqual(attempts - 1, pause.call_count)
+
     def test_expired_release_redirect_is_retried_with_a_fresh_query(self):
         contents = b"verified pinned ByeDPI archive"
         first_url = "https://github.com/hufrea/byedpi/releases/download/v1/archive.zip?source=ci"

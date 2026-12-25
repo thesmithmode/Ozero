@@ -1,12 +1,15 @@
 import hashlib
+import io
 import json
 from pathlib import Path
 import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
+import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from deb_archive import deb_members
@@ -24,8 +27,38 @@ NATIVE_PAYLOAD = (
     "warp/linux-x86_64/source-manifest.json",
     "byedpi/linux-x86_64/ciadpi",
     "singbox/linux-x86_64/sing-box",
+    "singbox/linux-x86_64/libcronet.so",
     "singbox/linux-x86_64/LICENSE",
 )
+
+
+FPTN_PACKAGE_MEMBERS = (
+    "fptn-desktop-host", "libfptn_desktop_host.so", "FPTN-LICENSE.txt",
+    "licenses/base64-LICENSE", "licenses/boringssl-LICENSE", "licenses/camouflage_tls-LICENSE",
+    "licenses/fptn-LICENSE", "licenses/libtuntap-README.md", "licenses/ntp_client-license.md",
+    "licenses/yaff-2-NOTICES", "licenses/yaff-LICENSE",
+)
+
+
+def stage_fptn_fixture(native, package_root):
+    # This metadata-only package contains matching fixture bytes in both
+    # sources. Authentic native runtime bytes are verified by the build lane.
+    source = native / "fptn/linux-x86_64"
+    entries = {}
+    for name in FPTN_PACKAGE_MEMBERS:
+        content = ("FPTN packaging fixture: " + name + "\n").encode()
+        target = source / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+        entries[name] = hashlib.sha256(content).hexdigest()
+    (source / "SHA256SUMS").write_text("".join(f"{digest}  {name}\n" for name, digest in sorted(entries.items())))
+    (source / "provenance.json").write_text('{"fixture":true}\n')
+    directory = package_root / "opt/ozero/lib/app"
+    directory.mkdir(parents=True)
+    with zipfile.ZipFile(directory / "Ozero Desktop-fixture.jar", "w") as archive:
+        for name in (*FPTN_PACKAGE_MEMBERS, "SHA256SUMS", "provenance.json"):
+            archive.write(source / name, "native/fptn/linux-x86_64/" + name)
+    return source
 
 
 def stage_rulesets(source_desktop, desktop):
@@ -70,6 +103,9 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                 source_desktop = PACKAGING.parents[1]
                 staged_rulesets = stage_rulesets(source_desktop, desktop)
                 shutil.copytree(source_desktop / "linux", desktop / "linux")
+                icon = directory / "app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"
+                icon.parent.mkdir(parents=True)
+                shutil.copy2(source_desktop.parent / "app/src/main/res/mipmap-xxxhdpi/ic_launcher.png", icon)
                 shutil.copy2(
                     source_desktop / "scripts/assemble-linux-net-helper.py",
                     desktop / "scripts/assemble-linux-net-helper.py",
@@ -85,20 +121,34 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                     "Architecture: amd64\n"
                     "Maintainer: Fixture <fixture@example.invalid>\n"
                     "Description: Desktop packaging fixture\n"
-                    f"Depends: {host_depends}\n"
+                    + ("Installed-Size: 1\n" if recommendations else "")
+                    + f"Depends: {host_depends}\n"
                     + recommendations,
                 )
                 for name in ("postinst", "prerm"):
                     script = metadata / name
                     command = "install" if name == "postinst" else "uninstall"
+                    # Match jpackage's actual command dispatch; a script that always calls xdg
+                    # would falsely restore the launcher on abort, masking this regression.
+                    actions = "configure" if name == "postinst" else "remove|upgrade|deconfigure"
                     script.write_text(
-                        "#!/bin/sh\n"
-                        f"xdg-desktop-menu {command} /opt/ozero/lib/ozero-Ozero.desktop\n"
+                        "#!/bin/sh\nset -e\n"
+                        f'case "$1" in\n{actions}) xdg-desktop-menu {command} '
+                        '/opt/ozero/lib/ozero-Ozero.desktop ;;\nesac\n'
                     )
                     script.chmod(0o755)
                 generated_entry = files / "opt/ozero/lib/ozero-Ozero.desktop"
                 generated_entry.parent.mkdir(parents=True)
-                generated_entry.write_text("[Desktop Entry]\nType=Application\nName=Ozero\n")
+                generated_entry.write_text(
+                    "[Desktop Entry]\nType=Application\nName=Ozero\n"
+                    "Exec=/opt/ozero/bin/Ozero\nIcon=/opt/ozero/lib/Ozero.png\n"
+                )
+                shutil.copy2(icon, generated_entry.parent / "Ozero.png")
+                size_sample = generated_entry.parent / "size-sample"
+                size_sample.write_bytes(b"x" * 2049)
+                (generated_entry.parent / "size-link").symlink_to(size_sample.name)
+                os.link(size_sample, generated_entry.parent / "size-hardlink")
+                fptn = stage_fptn_fixture(native, files)
                 package = desktop / "build/compose/binaries/main/deb/ozero-fixture.deb"
                 package.parent.mkdir(parents=True)
                 package_environment = os.environ.copy()
@@ -134,6 +184,36 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                     self.assertNotEqual(0, invalid.returncode)
                     self.assertIn("OZERO_DEB_FAST_COMPRESSION must be 0 or 1", invalid.stderr)
                     self.assertEqual(original_package, package.read_bytes())
+                    # A package with the old generic icon must not pass repacking
+                    # or replace the input archive. Then restore the exact asset.
+                    generated_icon = generated_entry.parent / "Ozero.png"
+                    generated_icon.write_bytes(b"not the Ozero launcher")
+                    subprocess.run(
+                        ["dpkg-deb", "--build", "--root-owner-group", str(files), str(package)], check=True,
+                    )
+                    wrong_package = package.read_bytes()
+                    wrong_icon = subprocess.run(
+                        ["bash", str(scripts / "repack-linux-deb.sh")], env=package_environment,
+                        capture_output=True, text=True,
+                    )
+                    self.assertNotEqual(0, wrong_icon.returncode)
+                    self.assertIn("jpackage did not use the Ozero launcher icon", wrong_icon.stderr)
+                    self.assertEqual(wrong_package, package.read_bytes())
+                    shutil.copy2(icon, generated_icon)
+                    package.write_bytes(original_package)
+                    # A mismatched native byte must fail the full repack
+                    # transaction instead of publishing an inconsistent DEB.
+                    library = fptn / "libfptn_desktop_host.so"
+                    matching = library.read_bytes()
+                    library.write_bytes(matching + b"changed")
+                    mismatch = subprocess.run(
+                        ["bash", str(scripts / "repack-linux-deb.sh")],
+                        env=package_environment, capture_output=True, text=True,
+                    )
+                    self.assertNotEqual(0, mismatch.returncode)
+                    self.assertIn("could not stage the exact immutable FPTN runtime", mismatch.stderr)
+                    self.assertEqual(original_package, package.read_bytes())
+                    library.write_bytes(matching)
                 subprocess.run(
                     ["bash", str(scripts / "repack-linux-deb.sh")],
                     env=package_environment,
@@ -156,7 +236,14 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                 for name in ("manifest.json", "geosite-ru-blocked.srs", "geoip-telegram.srs"):
                     self.assertIn("./usr/lib/ozero/rulesets/" + name, contents)
                 self.assertIn("./usr/libexec/ozero/ozero-auth-agent", contents)
+                self.assertIn("./usr/libexec/ozero/ozero-tray.py", contents)
+                self.assertIn("./opt/ozero/lib/Ozero.png", contents)
                 self.assertIn("./usr/libexec/ozero/ozero-net-helper", contents)
+                for name in (*FPTN_PACKAGE_MEMBERS, "SHA256SUMS", "provenance.json"):
+                    row = next(line for line in contents.splitlines()
+                               if line.endswith(" ./usr/libexec/ozero/fptn/" + name))
+                    mode = "-rwxr-xr-x" if name == "fptn-desktop-host" else "-rw-r--r--"
+                    self.assertEqual(row.split()[:2], [mode, "root/root"])
                 tampered = staged_rulesets / "geosite-telegram.srs"
                 original = tampered.read_bytes()
                 tampered.write_bytes(original + b"x")
@@ -180,6 +267,16 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                 self.assertNotEqual(0, stale_repack.returncode)
                 self.assertIn("generated Linux helper is stale", stale_repack.stderr)
                 self.assertEqual(assembled_package, package.read_bytes())
+                # Read the final Debian data archive, not the build directory. Hardlinks there have no payload.
+                data = subprocess.check_output(["dpkg-deb", "--fsys-tarfile", str(package)])
+                with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+                    estimated_kib = sum(
+                        (m.size + 1023) // 1024 if m.isfile()
+                        else (len(os.fsencode(m.linkname)) + 1023) // 1024 if m.issym()
+                        else 0 if m.islnk() else 1
+                        for m in tar
+                    )
+                self.assertEqual([str(estimated_kib)], self.package_entries(package, "Installed-Size"))
                 depends = self.package_entries(package, "Depends")
                 recommends = self.package_entries(package, "Recommends")
                 with tempfile.TemporaryDirectory() as extracted_directory:
@@ -187,6 +284,9 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                     control_directory = Path(extracted_directory) / "control"
                     subprocess.run(["dpkg-deb", "--control", str(package), str(control_directory)], check=True)
                     self.assertTrue((Path(extracted_directory) / "opt/ozero/lib/ozero-Ozero.desktop").is_file())
+                    for name in (*FPTN_PACKAGE_MEMBERS, "SHA256SUMS", "provenance.json"):
+                        installed = Path(extracted_directory) / "usr/libexec/ozero/fptn" / name
+                        self.assertEqual(installed.read_bytes(), (fptn / name).read_bytes())
                     self.assertTrue(
                         (Path(extracted_directory) / "usr/share/applications/ozero-Ozero.desktop").is_file()
                     )
@@ -241,9 +341,40 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                         operations.read_text(encoding="utf-8").splitlines(),
                     )
 
+                    # dpkg invokes the *installed* postinst on rollback after an interrupted
+                    # upgrade/removal. Test the control scripts that came out of the actual DEB.
+                    for action in ("upgrade", "remove"):
+                        with self.subTest(rollback=action):
+                            operations.write_text("", encoding="utf-8")
+                            fake_xdg.write_text("#!/bin/sh\n[ \"$1\" != uninstall ]\n", encoding="utf-8")
+                            aborted = subprocess.run(["/bin/sh", str(prerm), action], env=environment)
+                            self.assertNotEqual(0, aborted.returncode)
+                            subprocess.run(["/bin/sh", str(postinst), "abort-" + action], check=True, env=environment)
+                            self.assertEqual(["shutdown", "resume"], operations.read_text().splitlines())
+                    # Rollback after prerm successfully removed the launcher must restore it as well.
+                    registered = directory / "menu-entry"
+                    fake_xdg.write_text(
+                        '#!/bin/sh\ncase "$1" in\n'
+                        '  install) : > "$MENU_ENTRY" ;;\n'
+                        '  uninstall) rm -f -- "$MENU_ENTRY" ;;\nesac\n', encoding="utf-8",
+                    )
+                    menu_env = {**environment, "MENU_ENTRY": str(registered)}
+                    for action in ("upgrade", "remove", "deconfigure"):
+                        with self.subTest(menu_rollback=action):
+                            subprocess.run(["/bin/sh", str(postinst), "configure"], check=True, env=menu_env)
+                            self.assertTrue(registered.is_file())
+                            subprocess.run(["/bin/sh", str(prerm), action], check=True, env=menu_env)
+                            self.assertFalse(registered.exists())
+                            subprocess.run(["/bin/sh", str(postinst), "abort-" + action], check=True, env=menu_env)
+                            self.assertTrue(registered.is_file())
+                    operations.write_text("", encoding="utf-8")
+                    subprocess.run(["/bin/sh", str(postinst), "abort-deconfigure"], check=True, env=menu_env)
+                    self.assertEqual(["resume"], operations.read_text().splitlines())
+
                 self.assertEqual(
                     {
                         "libasound2t64 | libasound2", "libc6", "libexpat1", "libfontconfig1", "libfreetype6",
+                        "fonts-wqy-microhei | fonts-noto-cjk", "fonts-lohit-deva | fonts-noto-core",
                         "libgl1", "libpng16-16t64 | libpng16-16", "libx11-6", "libxext6", "libxi6",
                         "libxrender1", "libxtst6", "xdg-utils", "zlib1g",
                         "python3", "iproute2", "pkexec", "util-linux", "nftables",

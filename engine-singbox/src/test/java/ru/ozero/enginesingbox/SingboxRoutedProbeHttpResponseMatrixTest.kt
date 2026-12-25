@@ -70,6 +70,17 @@ class SingboxRoutedProbeHttpResponseMatrixTest {
     }
 
     @Test
+    fun `complete 204 response succeeds before the routed socket closes`() = runTest {
+        SocksResponseServer(
+            "HTTP/1.1 204 No Content\r\nConnection: keep-alive\r\n\r\n",
+            keepOpen = true,
+        ).use { server ->
+            assertIs<RoutedProbeResult.Success>(probe().probe(server.port))
+            assertEquals("GET /generate_204 HTTP/1.1", server.requestLine)
+        }
+    }
+
+    @Test
     fun `Microsoft endpoint accepts expected prefix with a body beyond parser cap`() = runTest {
         val responseBody = "Microsoft Connect Test" + "x".repeat(400)
         val response = "HTTP/1.1 200 OK\r\nContent-Length: ${responseBody.length}\r\n\r\n$responseBody"
@@ -113,7 +124,10 @@ class SingboxRoutedProbeHttpResponseMatrixTest {
         timeoutMs = 1_000,
     )
 
-    private class SocksResponseServer(private val response: String) : AutoCloseable {
+    private class SocksResponseServer(
+        private val response: String,
+        private val keepOpen: Boolean = false,
+    ) : AutoCloseable {
         @Volatile
         var requestLine: String? = null
             private set
@@ -153,6 +167,10 @@ class SingboxRoutedProbeHttpResponseMatrixTest {
             readHeaders(input)
             output.write(response.toByteArray(StandardCharsets.US_ASCII))
             output.flush()
+            if (keepOpen) {
+                socket.soTimeout = 5_000
+                input.read()
+            }
         }
 
         override fun close() {

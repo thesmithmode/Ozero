@@ -11,6 +11,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.spyk
+import io.mockk.verify
 import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -21,7 +22,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -51,6 +54,65 @@ class UrnetworkBridgeRestartTest {
     }
 
     private suspend fun start() = bridge.start("", "", "", "session")
+
+    @Test
+    fun `queued wallet setup cannot open a previous generation after stop and restart`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val previousWallet = WalletViewController()
+        val newWallet = WalletViewController()
+        try {
+            withContext(Dispatchers.Main) {
+                val firstSpace = UrnetworkRuntime.ensure(app)
+                val first = spyk(DeviceLocal(networkSpace = firstSpace).apply { walletController = previousWallet })
+                firstSpace.deviceFactory = { first }
+                assertEquals(UrnetworkSdkBridge.StartResult.Success, start())
+                // Remain on the same Main turn; the wallet job is queued but
+                // has not entered the SDK.
+                verify(exactly = 0) { first.openWalletViewController() }
+                bridge.stop()
+                verify(exactly = 0) { first.openWalletViewController() }
+                assertEquals(1, first.closeCount)
+                val nextSpace = UrnetworkRuntime.ensure(app)
+                val replacement = spyk(DeviceLocal(networkSpace = nextSpace).apply { walletController = newWallet })
+                nextSpace.deviceFactory = { replacement }
+                assertEquals(UrnetworkSdkBridge.StartResult.Success, start())
+            }
+            runCurrent()
+            assertEquals(0, previousWallet.starts)
+            assertNull(previousWallet.unpaidListener)
+            assertEquals(1, newWallet.starts)
+            assertEquals(1, newWallet.statsRequests)
+            bridge.stop()
+            assertNull(newWallet.unpaidListener)
+        } finally {
+            try {
+                bridge.stop()
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+    }
+
+    @Test
+    fun `stop retires pending payout listener before closing its wallet controller`() = session { space ->
+        val entered = CompletableDeferred<Unit>()
+        val wallet = spyk(WalletViewController())
+        var closedAfterListener = false
+        wallet.onFetch = { entered.complete(Unit) }
+        every { wallet.close() } answers {
+            closedAfterListener = wallet.listener == null && wallet.releases == 1
+            callOriginal()
+        }
+        space.deviceFactory = { DeviceLocal(networkSpace = space).apply { walletController = wallet } }
+        assertEquals(UrnetworkSdkBridge.StartResult.Success, bridge.start("synthetic-target", "", "", "session"))
+        withTimeout(5_000) { entered.await() }
+        assertTrue(wallet.listener != null)
+        bridge.stop()
+        assertTrue(closedAfterListener)
+        assertEquals(1, wallet.releases)
+        assertNull(wallet.listener)
+        assertNull(wallet.unpaidListener)
+    }
 
     @Test
     fun `initialization timeout leaves the next start free to acquire the device`() = session {

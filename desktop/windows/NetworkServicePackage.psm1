@@ -2,12 +2,17 @@ function Test-OzeroPackage {
     param(
         [Parameter(Mandatory = $true)][string]$Root,
         [Parameter(Mandatory = $true)][string]$ExpectedManifestSha256,
-        [Parameter(Mandatory = $true)][string]$ExpectedThumbprint
+        [Parameter(Mandatory = $true)][string]$ExpectedThumbprint,
+        [string]$ManifestPath
     )
     if ($ExpectedManifestSha256 -notmatch '^[A-Fa-f0-9]{64}$') { throw 'A release-pinned package manifest SHA-256 is required.' }
     if ($ExpectedThumbprint -notmatch '^[A-Fa-f0-9]{40,64}$') { throw 'A pinned signing certificate thumbprint is required.' }
+    $rootItem = Get-Item -LiteralPath $Root -Force -ErrorAction Stop
+    if (($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw 'Package root cannot be a reparse point.'
+    }
     $resolvedRoot = (Resolve-Path -LiteralPath $Root -ErrorAction Stop).Path
-    $manifestPath = Join-Path $resolvedRoot 'package.sha256'
+    $manifestPath = if ($ManifestPath) { $ManifestPath } else { Join-Path $resolvedRoot 'package.sha256' }
     if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { throw 'The packaged runtime manifest is missing.' }
     $actualManifestHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $manifestPath).Hash
     if ($actualManifestHash -ne $ExpectedManifestSha256.ToUpperInvariant()) { throw 'Package manifest hash does not match release metadata.' }
@@ -44,6 +49,46 @@ function Test-OzeroPackage {
     if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $ExpectedThumbprint.ToUpperInvariant()) {
         throw 'Ozero.exe signature does not match the pinned publisher certificate.'
     }
+}
+
+# Program Files is a machine-wide installation. Query both MSI registry views;
+# inaccessible or ambiguous entries are errors, never proof of standalone ownership.
+function Get-OzeroMsiProductCode {
+    if (-not [Environment]::Is64BitProcess) {
+        throw 'A 64-bit PowerShell process is required to inspect Ozero MSI ownership. Preserve the installation and retry from 64-bit PowerShell.'
+    }
+    $codes = @()
+    $expectedLocation = (Join-Path $env:ProgramFiles 'Ozero').TrimEnd([char]'\', [char]'/')
+    try {
+        foreach ($key in @(
+            'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
+            'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
+        )) {
+            foreach ($entry in Get-ChildItem -LiteralPath $key -ErrorAction Stop) {
+                $product = Get-ItemProperty -LiteralPath $entry.PSPath -ErrorAction Stop
+                $location = [string]$product.InstallLocation
+                $ownsLocation = $location -and [string]::Equals(
+                    $location.TrimEnd([char]'\', [char]'/'), $expectedLocation, [StringComparison]::OrdinalIgnoreCase
+                )
+                if ($product.DisplayName -ne 'Ozero') {
+                    if ($ownsLocation -or ([string]$product.DisplayName -match '^Ozero\s')) {
+                        throw 'An ambiguous Ozero product registration exists; preserve the installation and inspect Windows Apps and Features.'
+                    }
+                    continue
+                }
+                if ($product.WindowsInstaller -ne 1 -or
+                    $entry.PSChildName -notmatch '^\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}$') {
+                    throw 'An ambiguous Ozero product registration exists; preserve the installation and inspect Windows Apps and Features.'
+                }
+                $codes += $entry.PSChildName
+            }
+        }
+    } catch {
+        throw "Could not verify Ozero MSI ownership; preserve the installation and inspect Windows Apps and Features. $($_.Exception.Message)"
+    }
+    if ($codes.Count -gt 1) { throw 'Multiple Ozero MSI registrations exist; preserve them and inspect Windows Apps and Features.' }
+    if ($codes.Count -eq 1) { return $codes[0] }
+    return $null
 }
 
 function Get-OzeroServiceRuntimeSnapshot {
@@ -182,8 +227,81 @@ function Stop-OzeroService {
     Wait-OzeroServiceTransition -Name $Name -ExpectedStatus 'Stopped' -TimeoutSeconds 60 | Out-Null
 }
 
+# Existing runtime and journal trees are never repaired blindly. A principal with
+# write access, or ownership, could replace validated code before LocalSystem uses it.
+function Assert-OzeroSafeItem {
+    param([Parameter(Mandatory = $true)][string]$Path, [switch]$Ancestor)
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "Untrusted reparse point in Ozero service tree: $Path"
+    }
+    try {
+        $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
+        $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+        $trusted = @(
+            'S-1-5-18',
+            'S-1-5-32-544',
+            'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
+        )
+        if ($owner -notin $trusted) { throw "Untrusted owner $owner" }
+        # FILE_WRITE_DATA, FILE_APPEND_DATA, FILE_WRITE_EA, FILE_DELETE_CHILD,
+        # FILE_WRITE_ATTRIBUTES, DELETE, WRITE_DAC, WRITE_OWNER, GENERIC_WRITE/ALL.
+        $writeMask = if ($Ancestor) { [long]0x100D0040 } else { [long]0x500D0156 }
+        foreach ($entry in $acl.Access) {
+            if ($entry.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow) { continue }
+            # An inherit-only ACE grants no rights to this object. Every existing child is
+            # inspected separately; only trusted owners may create new children here.
+            if (($entry.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -ne 0) { continue }
+            $sid = $entry.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
+            $rights = [long][BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$entry.FileSystemRights), 0)
+            if ($sid -notin $trusted -and ($rights -band $writeMask) -ne 0) {
+                throw "Untrusted write access granted to $sid"
+            }
+        }
+    } catch {
+        throw "Ozero service tree is not safely owned and protected: $Path. $($_.Exception.Message)"
+    }
+    return $item
+}
+
+function Assert-OzeroSafeAncestors {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $ancestor = Split-Path -Parent $Path
+    while ($ancestor) {
+        $null = Assert-OzeroSafeItem -Path $ancestor -Ancestor
+        $parent = Split-Path -Parent $ancestor
+        if ($parent -eq $ancestor) { break }
+        $ancestor = $parent
+    }
+}
+
+function Assert-OzeroSafeTree {
+    param([Parameter(Mandatory = $true)][string]$Root)
+    # A writable or redirected ancestor can replace an otherwise protected root.
+    Assert-OzeroSafeAncestors -Path $Root
+    $pending = [Collections.Generic.Stack[string]]::new()
+    $pending.Push($Root)
+    while ($pending.Count -gt 0) {
+        $path = $pending.Pop()
+        $item = Assert-OzeroSafeItem -Path $path
+        # Inspect a directory's ACL before descending into it; never follow a junction.
+        if ($item.PSIsContainer) {
+            foreach ($child in Get-ChildItem -LiteralPath $path -Force -ErrorAction Stop) {
+                $pending.Push($child.FullName)
+            }
+        }
+    }
+}
+
+function Assert-OzeroProtectedParent {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    Assert-OzeroSafeAncestors -Path $Path
+    $null = Assert-OzeroSafeItem -Path $Path
+}
+
 function Set-OzeroInstallAcl {
     param([Parameter(Mandatory = $true)][string]$InstallDirectory)
+    Assert-OzeroSafeTree -Root $InstallDirectory
     # The desktop UI runs in the active console session with a restricted token.
     # INTERACTIVE keeps access read/execute only for users who can launch that UI.
     # Grant the tree before removing the Program Files inherited ACEs from its root.
@@ -195,22 +313,51 @@ function Set-OzeroInstallAcl {
     if ($LASTEXITCODE -ne 0) { throw 'Could not remove inherited permissions from the installed Ozero runtime root.' }
     & icacls.exe $InstallDirectory /setowner '*S-1-5-18' /T /C | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not set the installed Ozero runtime owner.' }
+    Assert-OzeroSafeTree -Root $InstallDirectory
+}
+
+# Create a fresh service directory with its protected ACL in the same OS call.
+# Inheriting ProgramData permissions even briefly can allow another user to
+# create children before the elevated installer has secured the directory.
+function New-OzeroProtectedDirectory {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $security = [Security.AccessControl.DirectorySecurity]::new()
+    $security.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
+    $directory = [IO.DirectoryInfo]::new($Path)
+    $frameworkMethod = $directory.GetType().GetMethod('Create', [type[]]@([Security.AccessControl.DirectorySecurity]))
+    if ($frameworkMethod) {
+        $null = $frameworkMethod.Invoke($directory, @($security))
+    } else {
+        [IO.FileSystemAclExtensions]::Create($directory, $security)
+    }
 }
 
 function Set-OzeroServiceDataAcl {
     param([Parameter(Mandatory = $true)][string]$DataDirectory)
     $dataRoot = Split-Path -Parent $DataDirectory
-    New-Item -ItemType Directory -Force -Path $DataDirectory | Out-Null
     foreach ($directory in @($dataRoot, $DataDirectory)) {
+        if (-not (Test-Path -LiteralPath $directory)) {
+            New-OzeroProtectedDirectory -Path $directory
+        }
+        $dataItem = Get-Item -LiteralPath $directory -Force -ErrorAction Stop
+        if (($dataItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw "Service data directory cannot be a reparse point: $directory"
+        }
+        Assert-OzeroSafeTree -Root $directory
         & icacls.exe $directory /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "Could not secure service data directory: $directory" }
         & icacls.exe $directory /setowner '*S-1-5-18' | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "Could not set service data directory owner: $directory" }
+        Assert-OzeroSafeTree -Root $directory
     }
 }
 
 Export-ModuleMember -Function @(
     'Test-OzeroPackage',
+    'Assert-OzeroSafeTree',
+    'Assert-OzeroSafeAncestors',
+    'Assert-OzeroProtectedParent',
+    'Get-OzeroMsiProductCode',
     'Get-OzeroServiceRuntimeSnapshot',
     'Wait-OzeroServiceTransition',
     'Stop-OzeroService',

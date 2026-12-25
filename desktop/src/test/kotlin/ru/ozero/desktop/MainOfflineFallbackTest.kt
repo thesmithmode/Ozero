@@ -54,7 +54,7 @@ internal class MainOfflineFallbackTest : MainOrchestrationFixture() {
             ),
         ) { fixture ->
             val failure = when {
-                !accepted -> "Не удалось запустить FPTN."
+                !accepted -> "Не удалось подключиться к серверу FPTN."
                 System.getProperty("os.name").startsWith("Linux", true) ->
                     "Linux URnetwork requires the privileged TUN lease helper"
                 else -> "offline URnetwork tunnel"

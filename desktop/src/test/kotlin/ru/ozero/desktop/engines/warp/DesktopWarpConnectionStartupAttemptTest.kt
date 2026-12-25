@@ -205,6 +205,44 @@ class DesktopWarpConnectionStartupAttemptTest {
     }
 
     @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `Telegram relay refuses a Linux egress peer without complete IPv4 routing`() {
+        val parent = LinuxHelperSessionLease(
+            leaseId = "12345678-1234-4234-8234-123456789abc",
+            ready = LinuxHelperReady(ready = "READY"),
+            exitSignal = CompletableFuture(),
+            stopAction = {},
+        )
+        val connection = DesktopWarpConnection(
+            egressStartupOutcomeProvider = { _, _ ->
+                DesktopWarpConnection.StartupOutcome.Started(
+                    session = LinuxWarpSessionProvider.LinuxWarpSession(parent),
+                    interfaceName = "ozero123456789",
+                    upstreamHosts = listOf("198.51.100.1"),
+                )
+            },
+            linuxTelegramConnectorFactory = { _, _ -> error("No relay without IPv4 peer routing") },
+        )
+        val original = profile()
+        val ipv6Profile = original.withConfig(original.config.copy(allowedIps = listOf("::/0")))
+        try {
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connectEgressOnly(ipv6Profile, "IPv6 only").get(2, TimeUnit.SECONDS),
+            )
+            for (full in listOf(false, true)) {
+                val refusal = assertThrows(IllegalStateException::class.java) {
+                    connection.createTelegramWssEngineConfig("{}", fullLinuxFallback = full)
+                }
+                assertEquals("Telegram WSS requires a complete IPv4 WARP peer route.", refusal.message)
+            }
+            assertFalse(connection.fullLinuxFallbackIpv6Available())
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
     fun `startup future remains active after later runtime failure`() {
         val runtimeExit = CompletableFuture<Int>()
         val session = RecordingSession()

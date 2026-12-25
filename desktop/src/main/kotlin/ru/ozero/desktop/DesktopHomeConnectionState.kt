@@ -32,9 +32,8 @@ internal fun desktopHomeAccess(
 internal fun DesktopHomeAccess.powerState(default: DesktopPowerDiscState): DesktopPowerDiscState = when {
     this == DesktopHomeAccess.Failed -> DesktopPowerDiscState.Off
     this == DesktopHomeAccess.Checking -> DesktopPowerDiscState.Connecting
-    default == DesktopPowerDiscState.Connected &&
-        (this == DesktopHomeAccess.Local || this == DesktopHomeAccess.Unconfirmed) ->
-        DesktopPowerDiscState.Neutral
+    this == DesktopHomeAccess.Unconfirmed && default != DesktopPowerDiscState.Off -> DesktopPowerDiscState.Neutral
+    this == DesktopHomeAccess.Local && default == DesktopPowerDiscState.Connected -> DesktopPowerDiscState.Neutral
     else -> default
 }
 

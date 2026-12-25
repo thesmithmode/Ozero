@@ -42,6 +42,41 @@ class HelperStartTgwssUnderlayRoutesTest(unittest.TestCase):
                 helper.start_tgwss_underlay_routes(self.lease_id, 1000, self.parent_id, self.interface_name)
         patches.validate_network.assert_not_called()
 
+    def test_rejects_missing_and_partial_routed_families_before_writing_routes(self):
+        for full, ipv6, families, expected in (
+            (False, False, None, "IPv4"), (True, False, [6], "IPv4"),
+            (True, True, [4], "IPv6"), (True, True, [4, 6], None),
+            (False, False, [4], None), (True, False, [4], None),
+        ):
+            with self.subTest(full=full, ipv6=ipv6, families=families), self.preflight() as patches:
+                parent = {"uuid": self.parent_id, "interfaceName": self.interface_name, "linkIndex": 42}
+                if families is not None:
+                    parent["egressFamilies"] = families
+                patches.parent.return_value = parent
+                if expected is not None:
+                    with self.assertRaisesRegex(helper.HelperError, "full " + expected + " peer route"):
+                        helper.start_tgwss_underlay_routes(self.lease_id, 1000, self.parent_id, self.interface_name,
+                                                          full, ipv6)
+                    patches.validate_network.assert_not_called()
+                    patches.write_state.assert_not_called()
+                    patches.add_route.assert_not_called()
+                else:
+                    state = helper.start_tgwss_underlay_routes(self.lease_id, 1000, self.parent_id, self.interface_name,
+                                                               full, ipv6)
+                    self.assertEqual("active", state["phase"])
+                    self.assertEqual(full, state.get("fullFallback", False))
+                    self.assertEqual(ipv6, state.get("ipv6Enabled", False))
+
+    def test_rejects_replaced_warp_link_before_installing_any_underlay(self):
+        for index in (None, 43):
+            with self.subTest(index=index), self.preflight() as patches:
+                patches.parent.return_value["linkIndex"] = index
+                with self.assertRaisesRegex(helper.HelperError, "parent link identity changed"):
+                    helper.start_tgwss_underlay_routes(self.lease_id, 1000, self.parent_id, self.interface_name)
+                patches.validate_network.assert_not_called()
+                patches.write_state.assert_not_called()
+                patches.add_route.assert_not_called()
+
     def test_requires_process_identity_and_journals_each_route_operation(self):
         with self.preflight(ticks=None) as patches:
             with self.assertRaisesRegex(helper.HelperError, "helper process could not be identified"):
@@ -95,7 +130,8 @@ class HelperStartTgwssUnderlayRoutesTest(unittest.TestCase):
                 )
 
     def preflight(self, ticks=25):
-        parent = {"uuid": self.parent_id, "interfaceName": self.interface_name}
+        parent = {"uuid": self.parent_id, "interfaceName": self.interface_name,
+                  "egressFamilies": [4], "linkIndex": 42}
         stack = _Patches()
         stack.enter_context(mock.patch.object(helper.os.path, "lexists", return_value=False))
         stack.enter_context(mock.patch.object(helper, "state_path", return_value="/run/lease"))

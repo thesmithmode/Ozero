@@ -1,0 +1,253 @@
+param(
+    [Parameter(Mandatory = $true)][string]$StagedPackage,
+    [Parameter(Mandatory = $true)][string]$ScratchParent,
+    [Parameter(Mandatory = $true)][string]$JpackageInstaller
+)
+$ErrorActionPreference = 'Stop'
+$stage = (Resolve-Path -LiteralPath $StagedPackage -ErrorAction Stop).Path
+$root = Join-Path $ScratchParent ('ozero-bootstrap-smoke-' + [Guid]::NewGuid().ToString('N'))
+$updateRoot = Join-Path $ScratchParent ('ozero-bootstrap-update-' + [Guid]::NewGuid().ToString('N'))
+$failureRoot = Join-Path $ScratchParent ('ozero-bootstrap-failure-' + [Guid]::NewGuid().ToString('N'))
+$certificatePath = Join-Path $ScratchParent ('ozero-bootstrap-test-' + [Guid]::NewGuid().ToString('N') + '.cer')
+$installedRoot = Join-Path $env:ProgramFiles 'OzeroServiceApp'
+$msiRoot = Join-Path $env:ProgramFiles 'Ozero'
+$installedSetup = Join-Path $env:ProgramFiles 'OzeroServiceSetup'
+$installedExe = Join-Path $installedSetup 'Ozero-Service-Setup.exe'
+$registration = 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\OzeroServiceSetup'
+function Get-OzeroMsiProducts {
+    $keys = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
+    @(Get-ItemProperty -Path $keys -ErrorAction Stop | Where-Object {
+        $_.DisplayName -eq 'Ozero' -and $_.WindowsInstaller -eq 1 -and
+            $_.PSChildName -match '^\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}$'
+    })
+}
+if ((Test-Path -LiteralPath $installedRoot) -or (Test-Path -LiteralPath $msiRoot) -or
+    (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue) -or @(Get-OzeroMsiProducts).Count) {
+    throw 'Refusing to run bootstrapper smoke over an existing installation or service.'
+}
+if ((Test-Path -LiteralPath $root) -or (Test-Path -LiteralPath $updateRoot) -or (Test-Path -LiteralPath $failureRoot) -or
+    (Test-Path -LiteralPath $certificatePath) -or
+    (Test-Path -LiteralPath $installedSetup) -or (Test-Path -LiteralPath $registration)) {
+    throw 'Bootstrapper smoke or installed setup already exists.'
+}
+New-Item -ItemType Directory -Path $root -ErrorAction Stop | Out-Null
+$null = New-Item -ItemType Directory -Path $updateRoot -ErrorAction Stop
+$null = New-Item -ItemType Directory -Path $failureRoot -ErrorAction Stop
+$thumbprint = $null; $bootstrapper = $null; $primaryFailure = $null; $cleanupFailure = $null; $msiAttempted = $false
+$certificateFileCreated = $false
+$certificateSubject = 'CN=Ozero Bootstrapper CI ' + [Guid]::NewGuid().ToString('N')
+try {
+    Get-ChildItem -LiteralPath $stage -Force | Copy-Item -Destination $root -Recurse -Force
+    Get-ChildItem -LiteralPath $stage -Force | Copy-Item -Destination $updateRoot -Recurse -Force
+    Get-ChildItem -LiteralPath $stage -Force | Copy-Item -Destination $failureRoot -Recurse -Force
+    $certificate = New-SelfSignedCertificate -Subject $certificateSubject `
+        -CertStoreLocation 'Cert:\LocalMachine\My' -Type CodeSigningCert -KeyAlgorithm RSA -KeyLength 2048 `
+        -NotAfter (Get-Date).AddDays(2)
+    $thumbprint = $certificate.Thumbprint
+    Export-Certificate -Cert $certificate -FilePath $certificatePath | Out-Null
+    $certificateFileCreated = $true
+    Import-Certificate -FilePath $certificatePath -CertStoreLocation 'Cert:\LocalMachine\Root' | Out-Null
+    Import-Certificate -FilePath $certificatePath -CertStoreLocation 'Cert:\LocalMachine\TrustedPublisher' | Out-Null
+    & (Join-Path $root 'Build-ServiceBootstrapper.ps1') -PackageRoot $root -PublisherThumbprint $thumbprint
+    $bootstrapper = Join-Path $root 'Ozero-Service-Setup.exe'
+    $signature = Get-AuthenticodeSignature -LiteralPath $bootstrapper
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $thumbprint) {
+        throw 'Bootstrapper is not signed by the CI publisher.'
+    }
+    $script = Join-Path $root 'Invoke-ServiceBootstrap.ps1'
+    $bytes = [IO.File]::ReadAllBytes($script)
+    try {
+        [IO.File]::AppendAllText($script, "`n# tampered`n")
+        $process = Start-Process -FilePath $bootstrapper -ArgumentList '--install' -Wait -PassThru
+        if ($process.ExitCode -eq 0 -or (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue) -or
+            (Test-Path -LiteralPath $installedRoot)) { throw 'Modified bootstrap script was not rejected before installation.' }
+    } finally { [IO.File]::WriteAllBytes($script, $bytes) }
+    $manifest = Join-Path $root 'package/package.sha256'
+    $bytes = [IO.File]::ReadAllBytes($manifest)
+    try {
+        [IO.File]::AppendAllText($manifest, "tampered`n")
+        $process = Start-Process -FilePath $bootstrapper -ArgumentList '--install' -Wait -PassThru
+        if ($process.ExitCode -eq 0 -or (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue) -or
+            (Test-Path -LiteralPath $installedRoot)) { throw 'Modified package manifest was not rejected before installation.' }
+    } finally { [IO.File]::WriteAllBytes($manifest, $bytes) }
+    $uninstaller = Join-Path $root 'uninstall-network-service.ps1'
+    $alternate = Join-Path $root 'alternate-signed-fixture.ps1'
+    $bytes = [IO.File]::ReadAllBytes($uninstaller)
+    try {
+        Set-Content -LiteralPath $alternate -Value 'throw "signed alternate fixture"' -Encoding ascii
+        $alternateSignature = Set-AuthenticodeSignature -FilePath $alternate -Certificate $certificate -HashAlgorithm SHA256
+        if ($alternateSignature.Status -ne 'Valid') { throw 'Could not sign the alternate test fixture.' }
+        [IO.File]::WriteAllBytes($uninstaller, [IO.File]::ReadAllBytes($alternate))
+        $process = Start-Process -FilePath $bootstrapper -ArgumentList '--install' -Wait -PassThru
+        if ($process.ExitCode -eq 0 -or (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue) -or
+            (Test-Path -LiteralPath $installedRoot)) { throw 'A different validly signed sidecar was not rejected.' }
+    } finally {
+        [IO.File]::WriteAllBytes($uninstaller, $bytes)
+        Remove-Item -LiteralPath $alternate -Force -ErrorAction SilentlyContinue
+    }
+    $launcher = Join-Path $root 'package/Ozero.exe'
+    $bytes = [IO.File]::ReadAllBytes($launcher)
+    try {
+        [IO.File]::AppendAllText($launcher, 'tampered')
+        $process = Start-Process -FilePath $bootstrapper -ArgumentList '--install' -Wait -PassThru
+        if ($process.ExitCode -eq 0 -or (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue) -or
+            (Test-Path -LiteralPath $installedRoot)) { throw 'Modified package content was not rejected before installation.' }
+    } finally { [IO.File]::WriteAllBytes($launcher, $bytes) }
+    $fakeProductCode = '{' + [Guid]::NewGuid().ToString().ToUpperInvariant() + '}'
+    $fakeProduct = Join-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' $fakeProductCode
+    if (Test-Path -LiteralPath $fakeProduct) { throw 'MSI ownership fixture unexpectedly exists.' }
+    New-Item -Path $fakeProduct -ErrorAction Stop | Out-Null
+    try {
+        New-ItemProperty -LiteralPath $fakeProduct -Name DisplayName -Value Ozero -PropertyType String | Out-Null
+        New-ItemProperty -LiteralPath $fakeProduct -Name WindowsInstaller -Value 1 -PropertyType DWord | Out-Null
+        $process = Start-Process -FilePath $bootstrapper -ArgumentList '--install' -Wait -PassThru
+        if ($process.ExitCode -eq 0 -or -not (Test-Path -LiteralPath $fakeProduct) -or
+            (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $installedRoot)) {
+            throw 'Bootstrapper did not preserve an existing MSI registration.'
+        }
+    } finally { Remove-Item -LiteralPath $fakeProduct -ErrorAction Stop }
+    $process = Start-Process -FilePath $bootstrapper -ArgumentList '--install' -Wait -PassThru
+    if ($process.ExitCode -ne 0) { throw "Signed bootstrapper installation failed: $($process.ExitCode)." }
+    # This must be the very first operation after successful EXE completion.
+    $service = Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop
+    if ($service.Status -ne 'Running') { throw 'Bootstrapper did not start the network service.' }
+    if (-not (Test-Path -LiteralPath (Join-Path $installedRoot 'Ozero.exe') -PathType Leaf)) {
+        throw 'Bootstrapper did not install the application launcher.'
+    }
+    $entry = Get-ItemProperty -LiteralPath $registration -ErrorAction Stop
+    if ($entry.UninstallString -cne ('"{0}" --uninstall' -f $installedExe) -or
+        -not (Test-Path -LiteralPath $installedExe -PathType Leaf)) {
+        throw 'Installed Apps & Features removal command is missing or incorrect.'
+    }
+    # Sign a test-only release whose updater fails after the setup swap. The
+    # original service and installed uninstaller must both survive rollback.
+    $failureScript = Join-Path $failureRoot 'update-network-service.ps1'
+    $failureSource = [IO.File]::ReadAllText($failureScript)
+    $tokens = $null; $parseErrors = $null
+    $syntax = [Management.Automation.Language.Parser]::ParseInput($failureSource, [ref]$tokens, [ref]$parseErrors)
+    if ($parseErrors.Count -or -not $syntax.ParamBlock) { throw 'Could not prepare the update rollback fixture.' }
+    $failureSource = $failureSource.Insert($syntax.ParamBlock.Extent.EndOffset, "`r`nthrow 'forced update smoke failure'`r`n")
+    [IO.File]::WriteAllText($failureScript, $failureSource, [Text.UTF8Encoding]::new($false))
+    & (Join-Path $failureRoot 'Build-ServiceBootstrapper.ps1') -PackageRoot $failureRoot -PublisherThumbprint $thumbprint
+    $oldExeHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $installedExe).Hash
+    $failedUpdate = Start-Process -FilePath (Join-Path $failureRoot 'Ozero-Service-Setup.exe') -ArgumentList '--update' -Wait -PassThru
+    if ($failedUpdate.ExitCode -eq 0 -or (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop).Status -ne 'Running' -or
+        (Get-FileHash -Algorithm SHA256 -LiteralPath $installedExe).Hash -ne $oldExeHash -or
+        (Test-Path -LiteralPath "$installedSetup.old") -or (Test-Path -LiteralPath "$installedSetup.new")) {
+        throw 'A failed setup update did not restore the installed removal entry and running service.'
+    }
+    & (Join-Path $updateRoot 'Build-ServiceBootstrapper.ps1') -PackageRoot $updateRoot -PublisherThumbprint $thumbprint
+    $updateExe = Join-Path $updateRoot 'Ozero-Service-Setup.exe'
+    $unknownRuntime = Join-Path $installedRoot ('unowned-' + [Guid]::NewGuid().ToString('N') + '.txt')
+    if (Test-Path -LiteralPath $unknownRuntime) { throw 'Runtime preservation fixture already exists.' }
+    New-Item -ItemType File -Path $unknownRuntime -ErrorAction Stop | Out-Null
+    Set-Content -LiteralPath $unknownRuntime -Value 'preserve me' -Encoding ascii -ErrorAction Stop
+    try {
+        $blocked = Start-Process -FilePath $updateExe -ArgumentList '--update' -Wait -PassThru
+        if ($blocked.ExitCode -eq 0 -or -not (Test-Path -LiteralPath $unknownRuntime) -or
+            (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop).Status -ne 'Running' -or
+            (Get-FileHash -Algorithm SHA256 -LiteralPath $installedExe).Hash -ne $oldExeHash) {
+            throw 'Update did not preserve the unknown runtime file and previous setup.'
+        }
+        $blockedRemoval = Start-Process -FilePath $installedExe -ArgumentList '--uninstall' -Wait -PassThru
+        if ($blockedRemoval.ExitCode -eq 0 -or -not (Test-Path -LiteralPath $unknownRuntime) -or
+            (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop).Status -ne 'Running' -or
+            -not (Test-Path -LiteralPath $registration)) {
+            throw 'Uninstall did not preserve the unknown runtime file and running service.'
+        }
+    } finally { Remove-Item -LiteralPath $unknownRuntime -Force -ErrorAction Stop }
+    $update = Start-Process -FilePath $updateExe -ArgumentList '--update' -Wait -PassThru
+    if ($update.ExitCode -ne 0 -or (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop).Status -ne 'Running' -or
+        (Test-Path -LiteralPath "$installedSetup.old") -or
+        (Get-FileHash -Algorithm SHA256 -LiteralPath $updateExe).Hash -ne (Get-FileHash -Algorithm SHA256 -LiteralPath $installedExe).Hash) {
+        throw 'The signed bootstrapper update did not leave the new installed setup and service healthy.'
+    }
+    $unknownSetup = Join-Path $installedSetup ('unowned-' + [Guid]::NewGuid().ToString('N') + '.txt')
+    if (Test-Path -LiteralPath $unknownSetup) { throw 'Setup preservation fixture already exists.' }
+    New-Item -ItemType File -Path $unknownSetup -ErrorAction Stop | Out-Null
+    Set-Content -LiteralPath $unknownSetup -Value 'preserve me' -Encoding ascii -ErrorAction Stop
+    try {
+        $blocked = Start-Process -FilePath $installedExe -ArgumentList '--uninstall' -Wait -PassThru
+        if ($blocked.ExitCode -eq 0 -or -not (Test-Path -LiteralPath $unknownSetup) -or
+            (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop).Status -ne 'Running' -or
+            -not (Test-Path -LiteralPath $registration)) {
+            throw 'Uninstall did not preserve the unknown setup file and running service.'
+        }
+    } finally { Remove-Item -LiteralPath $unknownSetup -Force -ErrorAction Stop }
+    # A later jpackage install must not overwrite the independently owned
+    # standalone runtime, and removing the standalone service must not remove MSI.
+    $standaloneHash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $installedRoot 'Ozero.exe')).Hash
+    $msiAttempted = $true
+    $msi = Start-Process -FilePath $JpackageInstaller -ArgumentList @('/quiet', '/norestart') -Wait -PassThru
+    $products = @(Get-OzeroMsiProducts)
+    if ($msi.ExitCode -ne 0 -or $products.Count -ne 1 -or -not (Test-Path -LiteralPath (Join-Path $msiRoot 'Ozero.exe')) -or
+        (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $installedRoot 'Ozero.exe')).Hash -ne $standaloneHash -or
+        (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop).Status -ne 'Running') {
+        throw 'A later MSI installation changed or collided with the standalone runtime.'
+    }
+    # Remove both original downloads before exercising the registered uninstaller.
+    Remove-Item -LiteralPath $root, $updateRoot, $failureRoot -Recurse -Force -ErrorAction Stop
+    $remove = Start-Process -FilePath $installedExe -ArgumentList '--uninstall' -Wait -PassThru
+    if ($remove.ExitCode -ne 3010) { throw "Installed uninstaller did not request restart: $($remove.ExitCode)." }
+    if ((Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue) -or
+        (Test-Path -LiteralPath $installedRoot) -or (Test-Path -LiteralPath $registration) -or
+        -not (Test-Path -LiteralPath (Join-Path $msiRoot 'Ozero.exe')) -or @(Get-OzeroMsiProducts).Count -ne 1) {
+        throw 'Uninstall left the service, application, or Apps & Features registration behind.'
+    }
+    $pending = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations).PendingFileRenameOperations
+    foreach ($name in @('Ozero-Service-Setup.exe', 'Invoke-ServiceBootstrap.ps1', 'uninstall-network-service.ps1', 'NetworkServicePackage.psm1')) {
+        if (-not @($pending | Where-Object { $_ -like "*$installedSetup\$name" }).Count) {
+            throw "Installed setup file was not scheduled for reboot cleanup: $name"
+        }
+    }
+} catch { $primaryFailure = $_ } finally {
+    try {
+        if ((Test-Path -LiteralPath $installedExe) -and (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue)) {
+            $process = Start-Process -FilePath $installedExe -ArgumentList '--uninstall' -Wait -PassThru
+            if ($process.ExitCode -ne 3010) { throw "Bootstrapper cleanup failed: $($process.ExitCode)." }
+        }
+        if (Test-Path -LiteralPath $installedRoot) { throw 'Installation remains; preserving it for investigation.' }
+    } catch { $cleanupFailure = $_ }
+    if ($msiAttempted) {
+        try {
+            $products = @(Get-OzeroMsiProducts)
+            if ($products.Count -gt 1) { throw 'Multiple MSI registrations found; preserve them.' }
+            if ($products.Count -eq 1) {
+                $system = [Environment]::GetFolderPath([Environment+SpecialFolder]::System)
+                $uninstall = Start-Process -FilePath (Join-Path $system 'msiexec.exe') `
+                    -ArgumentList @('/x', $products[0].PSChildName, '/qn', '/norestart') -Wait -PassThru
+                if ($uninstall.ExitCode -ne 0) { throw "MSI cleanup failed: $($uninstall.ExitCode)." }
+            } elseif (Test-Path -LiteralPath $msiRoot) { throw 'MSI runtime has no identifiable product; preserve it.' }
+        } catch { if (-not $cleanupFailure) { $cleanupFailure = $_ } }
+    }
+    # Find the unique test subject as well as the returned thumbprint, so a
+    # failure between key creation and assignment cannot leave trust behind.
+    $testThumbprints = @($thumbprint)
+    try {
+        $testThumbprints += @(Get-ChildItem -Path Cert:\LocalMachine\My -ErrorAction Stop |
+            Where-Object { $_.Subject -eq $certificateSubject } | ForEach-Object Thumbprint)
+    } catch { if (-not $cleanupFailure) { $cleanupFailure = $_ } }
+    foreach ($testThumbprint in @($testThumbprints | Where-Object { $_ } | Select-Object -Unique)) {
+        # Attempt every store independently even if an earlier removal fails.
+        foreach ($store in @('TrustedPublisher', 'Root', 'My')) {
+            try {
+                $path = "Cert:\LocalMachine\$store\$testThumbprint"
+                if (Test-Path -LiteralPath $path) {
+                    if ($store -eq 'My') { Remove-Item -LiteralPath $path -DeleteKey -Force -ErrorAction Stop }
+                    else { Remove-Item -LiteralPath $path -Force -ErrorAction Stop }
+                }
+                if (Test-Path -LiteralPath $path) { throw "Test certificate remains in $store." }
+            } catch { if (-not $cleanupFailure) { $cleanupFailure = $_ } }
+        }
+    }
+    try {
+        if ($certificateFileCreated) { Remove-Item -LiteralPath $certificatePath -Force -ErrorAction SilentlyContinue }
+        foreach ($path in @($root, $updateRoot, $failureRoot)) {
+            if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction Stop }
+        }
+    } catch { if (-not $cleanupFailure) { $cleanupFailure = $_ } }
+}
+if ($cleanupFailure) { Write-Warning "Bootstrapper smoke cleanup failed: $($cleanupFailure.Exception.Message)" }
+if ($primaryFailure) { throw $primaryFailure }
+if ($cleanupFailure) { throw $cleanupFailure }

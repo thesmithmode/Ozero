@@ -158,7 +158,9 @@ class ByeDpiDesktopEngineAdmissionTest {
 
     @Test
     fun `occupied port launch failure includes a safe actionable port message`() {
-        val engine = engine { _, _, _ -> throw IllegalStateException("The ByeDPI SOCKS port is already in use") }
+        val engine = engine { _, _, _ ->
+            throw ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException("занят", errorCode = "PORT_IN_USE")
+        }
 
         val failure = assertThrows(IllegalStateException::class.java) {
             engine.start(JSONObject().put("socksPort", 0).toString())

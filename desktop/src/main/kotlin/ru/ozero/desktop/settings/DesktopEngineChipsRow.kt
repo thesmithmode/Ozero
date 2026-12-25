@@ -48,16 +48,18 @@ fun DesktopEngineChipsRow(
     scrollState: ScrollState = rememberScrollState(),
 ) {
     val scroll = scrollState
+    val selectedChoice = desktopVisibleEngineId(selectedEngineId)
     val engines = desktopManualEngineChipOrder(engineOrder)
     var viewport by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    val chipCoordinates = remember { mutableStateMapOf<String?, LayoutCoordinates>() }
-    LaunchedEffect(selectedEngineId, engines, scroll) {
-        if (selectedEngineId == null) {
+    // Coordinates from the previous order may still be attached before the next layout pass.
+    val chipCoordinates = remember(engines) { mutableStateMapOf<String?, LayoutCoordinates>() }
+    LaunchedEffect(selectedChoice, engines, scroll) {
+        if (selectedChoice == null) {
             scroll.scrollTo(0)
             return@LaunchedEffect
         }
-        if (engines.none { it.name == selectedEngineId }) return@LaunchedEffect
-        val (visible, chip) = snapshotFlow { viewport to chipCoordinates[selectedEngineId] }
+        if (engines.none { it.name == selectedChoice }) return@LaunchedEffect
+        val (visible, chip) = snapshotFlow { viewport to chipCoordinates[selectedChoice] }
             .first { (visible, chip) -> visible?.isAttached == true && chip?.isAttached == true }
         if (visible == null || chip == null) return@LaunchedEffect
         val left = chip.positionInRoot().x - visible.positionInRoot().x
@@ -82,10 +84,10 @@ fun DesktopEngineChipsRow(
                     val id = engine?.name
                     EngineChip(
                         engine = engine,
-                        selected = selectedEngineId == id,
+                        selected = selectedChoice == id,
                         autoLabel = desktopString("engine_chip_auto"),
                         testTag = "$DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX${id ?: "AUTO"}",
-                        onSelect = { onSelect(it?.name) },
+                        onSelect = { onSelect(desktopEngineForSelection(it?.name, selectedEngineId)) },
                         modifier = Modifier.onGloballyPositioned { chipCoordinates[id] = it },
                     )
                 }

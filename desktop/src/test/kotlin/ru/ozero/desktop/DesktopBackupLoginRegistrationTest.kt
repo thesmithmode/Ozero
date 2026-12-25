@@ -3,6 +3,7 @@ package ru.ozero.desktop
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermission
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -17,14 +18,19 @@ import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.settings.BackupCategory
 import ru.ozero.desktop.settings.DesktopAutoStartManager
 import ru.ozero.desktop.settings.DesktopBackupData
+import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.WindowsRunRegistry
+import ru.ozero.desktop.settings.restoreWindowsBackupRegistration
 
 internal class DesktopBackupLoginRegistrationTest : MainOrchestrationFixture() {
     private class Registry(enabled: Boolean) : WindowsRunRegistry {
-        var command: String? = if (enabled) "old launcher" else null
+        // A positive enabled fixture represents an actual prior managed Ozero registration.
+        var command: String? = if (enabled) "\"C:\\fixture\\old\\Ozero.exe\"" else null
         val enabled: Boolean get() = command != null
         var fail = false
+        var failAfterWrite = false
+        var crashAfterWrite = false
         var changes = 0
 
         override fun put(name: String, command: String) = update(command)
@@ -36,6 +42,11 @@ internal class DesktopBackupLoginRegistrationTest : MainOrchestrationFixture() {
             if (fail) throw IOException("test login registry unavailable")
             command = value
             changes++
+            if (crashAfterWrite) throw AssertionError("simulated process interruption")
+            if (failAfterWrite) {
+                failAfterWrite = false
+                throw IOException("test failure after registry write")
+            }
         }
     }
 
@@ -180,6 +191,53 @@ internal class DesktopBackupLoginRegistrationTest : MainOrchestrationFixture() {
     }
 
     @Test
+    fun `partial registry write rolls back the command and imported preferences`() {
+        val old = "\"C:\\fixture\\old\\Ozero.exe\""
+        val registry = Registry(true).apply { failAfterWrite = true }
+        val login = manager(registry)
+        DesktopAppTestFixture(home).use { fixture ->
+            val state = fixture.contentState()
+            val previous = DesktopUserPreferences(manualEngineId = "FPTN")
+            state.preferencesStore.save(previous)
+            assertThrows(DesktopBackupStoreWriteException::class.java) {
+                state.restoreDesktopBackup(archive(true), core, false, login)
+            }
+            assertEquals(old, registry.command)
+            assertEquals(previous, state.preferencesStore.load())
+            assertEquals(2, registry.changes)
+        }
+    }
+
+    @Test
+    fun `interrupted restore recovers registry and preferences on startup`() {
+        val registry = Registry(false).apply { crashAfterWrite = true }
+        val login = manager(registry)
+        DesktopAppTestFixture(home).use { fixture ->
+            val state = fixture.contentState()
+            val previous = DesktopUserPreferences(manualEngineId = "FPTN")
+            state.preferencesStore.save(previous)
+            assertThrows(AssertionError::class.java) {
+                state.restoreDesktopBackup(archive(true), core, false, login)
+            }
+            assertTrue(registry.enabled)
+            assertTrue(state.preferencesStore.load().autoConnect)
+            val path = DesktopPaths.current.backupRollbackJournal()
+            assertTrue(Files.exists(path))
+            registry.crashAfterWrite = false
+            DesktopBackupRecoveryJournal(path) { key, bytes ->
+                if (key == DesktopBackupStoreKey.LOGIN_WINDOWS) {
+                    login.restoreWindowsBackupRegistration(bytes)
+                } else {
+                    key.restore(bytes)
+                }
+            }.recoverIfPresent()
+            assertFalse(registry.enabled)
+            assertEquals(previous, state.preferencesStore.load())
+            assertFalse(Files.exists(path))
+        }
+    }
+
+    @Test
     fun `partial and onboarding imports never register a login process`() {
         val registry = Registry(false).apply { fail = true }
         val login = manager(registry)
@@ -214,6 +272,27 @@ internal class DesktopBackupLoginRegistrationTest : MainOrchestrationFixture() {
             assertFalse(state.preferencesStore.load().autoConnect)
             assertEquals(1, registry.changes)
             assertNull(state.autoStartError)
+        }
+    }
+
+    @Test
+    fun `restoring disabled autostart preserves a foreign command and the previous preferences`() {
+        val foreign = "old launcher"
+        val registry = Registry(true).apply { command = foreign }
+        val login = manager(registry)
+        DesktopAppTestFixture(home).use { fixture ->
+            val state = fixture.contentState()
+            val previous = DesktopUserPreferences(autoConnect = true, manualEngineId = "FPTN")
+            state.preferencesStore.save(previous)
+            val bytes = state.preferencesStore.snapshot()
+            val failure = assertThrows(DesktopBackupStoreWriteException::class.java) {
+                state.restoreDesktopBackup(archive(false), core, false, login)
+            }
+            assertEquals("The Windows Run entry for Ozero is not managed by this application.", failure.cause?.message)
+            assertArrayEquals(bytes, state.preferencesStore.snapshot())
+            assertEquals(previous, state.preferencesStore.load())
+            assertEquals(foreign, registry.command)
+            assertEquals(0, registry.changes)
         }
     }
 

@@ -116,6 +116,13 @@ class DesktopPreferencesStoreTest {
             operaServerAddress = "vpn.example,198.51.100.8:443",
             fptnServerId = FPTN_SERVER_ID,
             singboxSortByName = true,
+            singboxProbeTimeoutSeconds = 7,
+            urNetworkPerformance = ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopPerformanceSettings(
+                ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopWindow.QUALITY, true, false,
+            ),
+            urNetworkLocation = ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationChoice(
+                "11111111-1111-4111-8111-111111111111", "Germany", "country", "DE",
+            ),
             urNetworkTermsAccepted = true,
         )
 
@@ -129,7 +136,8 @@ class DesktopPreferencesStoreTest {
                 "desktopProxyChainEnabled",
                 "singboxChainProfileIds", "operaRegion", "operaSelection", "operaServerAddress",
                 "fptnSniDomain", "fptnServerId",
-                "singboxSortByName", "urNetworkTermsAccepted", "colorMode",
+                "singboxSortByName", "urNetworkTermsAccepted", "colorMode", "singboxProbeTimeoutSeconds",
+                "urNetworkPerformance", "urNetworkLocation",
             ),
             properties.stringPropertyNames(),
         )
@@ -389,7 +397,7 @@ class DesktopPreferencesStoreTest {
                 "desktopProxyChainEnabled",
                 "singboxChainProfileIds", "operaRegion", "operaSelection", "operaServerAddress",
                 "fptnSniDomain",
-                "singboxSortByName", "urNetworkTermsAccepted", "colorMode",
+                "singboxSortByName", "urNetworkTermsAccepted", "colorMode", "singboxProbeTimeoutSeconds",
             ),
             readProperties(settingsFile).stringPropertyNames(),
         )

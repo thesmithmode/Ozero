@@ -1,5 +1,6 @@
 package ru.ozero.desktop.engines.byedpi
 
+import ru.ozero.desktop.settings.DesktopExecutableWorkspace
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import java.nio.file.Files
@@ -67,6 +68,12 @@ class BundledByeDpiRuntime(
         /** Allows a registry to inspect support before extracting the bundled executable. */
         @JvmStatic
         fun currentAvailability(): ByeDpiDesktopCapabilities = ByeDpiDesktopSupport.currentCapabilities()
+
+        /** Check the exact runtime platform before reserving or extracting a chain. */
+        internal fun preflightAvailability(): ByeDpiDesktopCapabilities {
+            RuntimeWorkspace.requirePlatform()
+            return currentAvailability()
+        }
     }
 
     /** Stops the proxy before deleting the extracted executable and license. */
@@ -146,6 +153,10 @@ class BundledByeDpiRuntime(
                 }
             }
 
+            fun requirePlatform() {
+                currentPlatform()
+            }
+
             private fun currentPlatform(): Platform {
                 val osName = System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT)
                 val linux = osName.contains("linux")
@@ -165,20 +176,8 @@ class BundledByeDpiRuntime(
                 )
             }
 
-            private fun createPrivateDirectory(linux: Boolean): Path {
-                if (!linux) return Files.createTempDirectory(TEMP_DIRECTORY_PREFIX)
-                val directory = Files.createTempDirectory(
-                    TEMP_DIRECTORY_PREFIX,
-                    PosixFilePermissions.asFileAttribute(DIRECTORY_PERMISSIONS),
-                )
-                try {
-                    Files.setPosixFilePermissions(directory, DIRECTORY_PERMISSIONS)
-                    return directory
-                } catch (failure: Throwable) {
-                    runCatching { deleteTree(directory) }.onFailure(failure::addSuppressed)
-                    throw failure
-                }
-            }
+            private fun createPrivateDirectory(linux: Boolean): Path =
+                DesktopExecutableWorkspace.create(TEMP_DIRECTORY_PREFIX, linux)
 
             private fun copyResource(
                 classLoader: ClassLoader,

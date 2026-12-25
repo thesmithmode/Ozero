@@ -2,6 +2,8 @@ package ru.ozero.desktop
 
 import java.util.concurrent.CompletableFuture
 import javax.swing.SwingUtilities
+import ru.ozero.desktop.engines.byedpi.BundledByeDpiRuntime
+import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopArguments
 import ru.ozero.desktop.engines.byedpi.shouldUseByeDpiSingboxChain
 import ru.ozero.desktop.engines.byedpi.startStandaloneByeDpi
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
@@ -10,11 +12,10 @@ import ru.ozero.desktop.engines.singbox.DesktopSingboxChainConfig
 import ru.ozero.desktop.engines.singbox.PolicyTunTarget
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetBridge
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
-import ru.ozero.desktop.engines.tgwss.TelegramWssRuntime
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.warpStartupFailureOutcome
-import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
+import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopGfVpnController
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
@@ -24,39 +25,83 @@ import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.core.nativeStartupFailureOutcome
 import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroupAction
 
 private const val FPTN_SETUP = "Импортируйте токен и выберите сервер FPTN перед подключением."
-private const val OPERA_SETUP = "Закрепите сервер Opera перед подключением."
 private const val MASQUE_SETUP = "Зарегистрируйте MASQUE-профиль перед подключением."
 private const val SINGBOX_SETUP = "Импортируйте профиль sing-box в настройках движка."
 private const val BYEDPI_CONFIG = "Параметры ByeDPI некорректны."
 private const val URNETWORK_TERMS = "Подтвердите условия URnetwork перед Auto-подключением."
 
-/** Standalone ByeDPI has no policy classifier or configurable tunnel DNS. */
-internal fun standaloneByeDpiPolicyFailure(config: RoutingConfig, bypassLan: Boolean): String? = when {
+internal const val LAN_BYPASS_CONFLICT = "Обход локальной сети несовместим с запретом прямого доступа к ней."
+
+private fun invalidLanBypass(config: RoutingConfig, bypassLan: Boolean): Boolean =
+    bypassLan && !config.privateDirect
+
+internal fun invalidLinuxPolicyLanBypass(config: RoutingConfig, bypassLan: Boolean): Boolean =
+    System.getProperty("os.name").startsWith("Linux", ignoreCase = true) && invalidLanBypass(config, bypassLan)
+
+/** The legacy HEV fast path cannot apply custom routing or DNS. */
+internal fun requiresStandaloneByeDpiPolicy(config: RoutingConfig): Boolean =
     config.enabledGroups.isNotEmpty() ||
         config.finalAction != RoutingGroupAction.Auto ||
-        config.dnsProvider != DnsProvider.ENGINE ->
+        config.dnsProvider != DnsProvider.ENGINE
+
+internal fun DesktopAppState.usesLinuxStandaloneByeDpiPolicy(): Boolean =
+    System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
+        byeDpiCapabilities.availableForFullTunnel &&
+        !userPreferences.desktopProxyChainEnabled &&
+        requiresStandaloneByeDpiPolicy(routingEditor.config)
+
+internal fun standaloneByeDpiPolicyFailure(config: RoutingConfig, bypassLan: Boolean): String? = when {
+    requiresStandaloneByeDpiPolicy(config) ->
         "Полный туннель ByeDPI требует DNS движка и изменения правил. " +
             "Чтобы сохранить правила, включите цепочку с профилем sing-box."
-    bypassLan && !config.privateDirect ->
-        "Обход локальной сети несовместим с запретом прямого доступа к ней."
+    invalidLanBypass(config, bypassLan) -> LAN_BYPASS_CONFLICT
     else -> null
+}
+
+internal fun markedByeDpiPolicySetupFailure(config: RoutingConfig, bypassLan: Boolean, args: String): String? {
+    if (invalidLanBypass(config, bypassLan)) return LAN_BYPASS_CONFLICT
+    val options = ByeDpiDesktopArguments.parse(args) ?: return BYEDPI_CONFIG
+    if (config.dnsProvider == DnsProvider.ENGINE && ("-U" in options || "--no-udp" in options)) {
+        return "ByeDPI отключает UDP. Выберите защищённый DNS-over-HTTPS или разрешите UDP в параметрах ByeDPI."
+    }
+    return null
 }
 
 internal fun DesktopAppState.desktopRoutingSetupFailure(engineId: String): String? {
     if (!routingEditor.valid) return "Исправьте ошибки правил маршрутизации перед подключением."
+    if (invalidLinuxPolicyLanBypass(
+            routingEditor.config, userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+        )
+    ) {
+        return LAN_BYPASS_CONFLICT
+    }
     val linux = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
-    val missingChainProfile = userPreferences.desktopProxyChainEnabled && profile == null
+    val primary = desktopPolicyEngineIdForAttempt(engineId) ?: engineId.lowercase()
+    if ("tgwss" in requiredPolicyEngineIds(primary) &&
+        (!linux || !DESKTOP_TGWSS_RELEASE_READY)
+    ) {
+        return DesktopStrings.get("desktop_tg_unavailable", DesktopStrings.resolveTag(userPreferences.languageTag))
+    }
+    val missingChainProfile = userPreferences.desktopProxyChainEnabled && !singboxConfiguredForStart
     if (engineId == DesktopEngineOption.BYEDPI.name && linux && missingChainProfile) {
         return SINGBOX_SETUP
     }
     val chained = linux &&
-        shouldUseByeDpiSingboxChain(profile != null, userPreferences.desktopProxyChainEnabled)
+        shouldUseByeDpiSingboxChain(singboxConfiguredForStart, userPreferences.desktopProxyChainEnabled)
     if (engineId != DesktopEngineOption.BYEDPI.name || chained) return null
+    if (usesLinuxStandaloneByeDpiPolicy()) {
+        return markedByeDpiPolicySetupFailure(
+            routingEditor.config,
+            userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+            byeDpiSettings.args,
+        )
+    }
     return standaloneByeDpiPolicyFailure(
         routingEditor.config,
         userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
@@ -77,7 +122,6 @@ internal fun requiresDesktopSystemVpn(
 
 internal fun DesktopAppState.karingStartupSetupFailure(engineId: String): String? = when (engineId) {
     DesktopEngineOption.FPTN.name -> FPTN_SETUP.takeIf { fptnToken == null || selectedFptnServer == null }
-    DesktopEngineOption.OPERA.name -> OPERA_SETUP.takeIf { userPreferences.operaServerAddress == null }
     DesktopEngineOption.MASQUE.name -> MASQUE_SETUP.takeIf { masqueSettings.profile == null }
     DesktopEngineOption.GFVPN.name -> gfVpnController.validateStart(gfVpnSettings).exceptionOrNull()?.let {
         it.message ?: DesktopGfVpnController.MISSING_NODES_MESSAGE
@@ -102,7 +146,12 @@ internal fun DesktopAppState.karingStartupSetupFailure(engineId: String): String
 }
 
 internal fun DesktopAppState.karingPolicySetupFailure(engineId: String): String? = runCatching {
-    configuredProxyTargetFactories(requiredPolicyEngineIds(engineId), setOf(engineId), userPreferences.ipv6Enabled)
+    val required = requiredPolicyEngineIds(engineId)
+    if ("tgwss" in required) {
+        configuredLinuxTelegramPolicyFactories(required, selectedWarpProfile, userPreferences.ipv6Enabled, false)
+    } else {
+        configuredProxyTargetFactories(required, setOf(engineId), userPreferences.ipv6Enabled)
+    }
 }.exceptionOrNull()?.let { it.message ?: "Не удалось проверить конфигурацию маршрутизации." }
 
 internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() = { engineId, consent, profile ->
@@ -158,6 +207,20 @@ private fun DesktopAppState.startPreparedPolicyTarget(
     cleanupComplete = cleanupComplete,
 )
 
+internal fun DesktopAppState.desktopPolicyEngineIdForAttempt(engineId: String): String? =
+    DesktopEngineSessionVerifier.policyEngineIdForAttempt(
+        attemptedEngineId = engineId,
+        singboxUsesByeDpiChain = engineId == DesktopEngineOption.SINGBOX.name &&
+            userPreferences.desktopProxyChainEnabled,
+        byeDpiUsesSingboxChain = engineId == DesktopEngineOption.BYEDPI.name &&
+            System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
+            shouldUseByeDpiSingboxChain(singboxConfiguredForStart, userPreferences.desktopProxyChainEnabled),
+        standaloneByeDpiPolicySupported = engineId == DesktopEngineOption.BYEDPI.name &&
+            usesLinuxStandaloneByeDpiPolicy(),
+        telegramWssPolicySupported = engineId == DesktopEngineOption.TGWSS.name &&
+            desktopEngineReadiness.isSupported(engineId),
+    )
+
 internal fun DesktopAppState.startIdleDesktopEngineAttempt(
     engineId: String,
     consentHandover: Boolean,
@@ -165,107 +228,110 @@ internal fun DesktopAppState.startIdleDesktopEngineAttempt(
     cancellation: DesktopEngineSwitch.Cancellation?,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val routingFailure = desktopRoutingSetupFailure(engineId)
-    return if (routingFailure != null) {
-        failedBeforeStart(routingFailure)
-    } else {
-        when (engineId) {
-            DesktopEngineOption.URNETWORK.name -> startUrnetworkEngine(consentHandover, cancellation)
-            DesktopEngineOption.WARP.name -> startWarpEngine(consentHandover, warpProfileForAttempt, cancellation)
-            DesktopEngineOption.TGWSS.name -> {
-                val slot = warpProfileForAttempt
-                if (!DesktopEngineReadiness().isSupported(engineId)) {
-                    failedBeforeStart(DESKTOP_TGWSS_BLOCKER_UI)
-                } else if (slot == null) {
-                    failedBeforeStart("Импортируйте профиль WARP перед подключением.")
-                } else {
-                    telegramWssRuntime.start(
-                        slot.profile, slot.name, consentHandover, userPreferences.ipv6Enabled,
-                    ).thenApply { result ->
-                        when (result) {
-                            TelegramWssRuntime.Result.Active -> DesktopEngineStartOutcome.Started
-                            TelegramWssRuntime.Result.Cancelled -> DesktopEngineStartOutcome.Cancelled
-                            TelegramWssRuntime.Result.Rejected -> DesktopEngineStartOutcome.Rejected
-                            is TelegramWssRuntime.Result.Failed -> DesktopEngineStartOutcome.Failed(
-                                result.cleanupComplete, "Не удалось запустить Telegram WSS.",
-                            )
-                        }
-                    }
-                }
-            }
-            DesktopEngineOption.BYEDPI.name -> {
-                if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
-                    userPreferences.desktopProxyChainEnabled
-                ) {
-                    resolveConfiguredSingbox().fold(
-                        onSuccess = { startConfiguredByeDpiChain(it, consentHandover) },
-                        onFailure = { failedBeforeStart(it.message ?: SINGBOX_SETUP) },
-                    )
-                } else {
-                    startStandaloneByeDpi(
-                        capabilities = byeDpiCapabilities,
-                        settings = byeDpiSettings,
-                        bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-                        connectRuntime = { id, config, bypassLan, ipv6Enabled ->
-                            byeDpiRuntime.connect(id, config, bypassLan, ipv6Enabled)
-                        },
-                        startupCleanupComplete = { byeDpiRuntime.startupCleanupComplete },
-                        failure = { byeDpiRuntime.failure },
-                        ipv6Enabled = userPreferences.ipv6Enabled,
-                    )
-                }
-            }
-            DesktopEngineOption.SINGBOX.name -> startConfiguredSingbox(consentHandover)
-            DesktopEngineOption.FPTN.name -> startFptnEngine(consentHandover, cancellation)
-            DesktopEngineOption.OPERA.name -> {
-                userPreferences.operaServerAddress?.let { serverAddress ->
-                    val config = org.json.JSONObject()
-                        .put("region", userPreferences.operaRegion)
-                        .put("selection", userPreferences.operaSelection)
-                        .put("serverAddress", serverAddress)
-                        .toString()
-                    val upstreamHost = serverAddress.substringAfter(',').substringBefore(':')
-                    connectProxyEngine(
-                        DesktopProxyEngineFactory.OPERA_ID,
-                        config,
-                        listOf(upstreamHost),
-                        userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-                        consentHandover,
-                        userPreferences.ipv6Enabled,
-                    )
-                } ?: failedBeforeStart(OPERA_SETUP)
-            }
-            DesktopEngineOption.MASQUE.name -> {
-                val masqueProfile = masqueSettings.profile
-                if (masqueProfile == null) {
-                    failedBeforeStart(MASQUE_SETUP)
-                } else {
-                    val profileJson = masqueProfile.exportJson()
-                    val profileFields = org.json.JSONObject(profileJson)
-                    val upstreamHosts = masqueUpstreamHosts(
-                        profileFields, masqueSettings.transport, userPreferences.ipv6Enabled,
-                    )
-                    val config = masqueSettings.engineConfigJson(userPreferences.ipv6Enabled)
-                    connectProxyEngine(
-                        DesktopProxyEngineFactory.MASQUE_ID,
-                        config,
-                        upstreamHosts,
-                        userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-                        consentHandover,
-                        userPreferences.ipv6Enabled,
-                    )
-                }
-            }
-            DesktopEngineOption.GFVPN.name -> startGfVpnEngine(consentHandover)
-            else -> failedBeforeStart("Для этого движка на ПК ещё не подключён runtime.")
+    if (routingFailure != null) return failedBeforeStart(routingFailure)
+    val policyEngineId = desktopPolicyEngineIdForAttempt(engineId)
+    if (policyEngineId != null && "tgwss" in requiredPolicyEngineIds(policyEngineId)) {
+        return startLinuxTelegramWssPolicy(
+            warpProfileForAttempt ?: selectedWarpProfile,
+            consentHandover,
+            cancellation,
+            activeEngineId = policyEngineId,
+        )
+    }
+    if (isLinuxNativePolicyEngine(engineId) &&
+        requiredPolicyEngineIds(engineId.lowercase()).count { it in LINUX_NATIVE_POLICY_ENGINES } > 1
+    ) {
+        return startLinuxNativePolicy(engineId, consentHandover, warpProfileForAttempt, cancellation)
+    }
+    return startSingleDesktopEngine(engineId, consentHandover, warpProfileForAttempt, cancellation)
+}
+
+private fun DesktopAppState.startSingleDesktopEngine(
+    engineId: String,
+    consentHandover: Boolean,
+    warpProfileForAttempt: DesktopWarpProfileSlot?,
+    cancellation: DesktopEngineSwitch.Cancellation?,
+): CompletableFuture<DesktopEngineStartOutcome> = when (engineId) {
+    DesktopEngineOption.URNETWORK.name -> startUrnetworkEngine(consentHandover, cancellation)
+    DesktopEngineOption.WARP.name -> startWarpEngine(consentHandover, warpProfileForAttempt, cancellation)
+    DesktopEngineOption.TGWSS.name -> {
+        val slot = warpProfileForAttempt ?: selectedWarpProfile
+        if (!DesktopEngineReadiness().isSupported(engineId)) {
+            val language = DesktopStrings.resolveTag(userPreferences.languageTag)
+            failedBeforeStart(DesktopStrings.get("desktop_tg_unavailable", language))
+        } else if (slot == null) {
+            failedBeforeStart("Импортируйте профиль WARP перед подключением.")
+        } else {
+            startLinuxTelegramWssPolicy(slot, consentHandover, cancellation)
         }
     }
+    DesktopEngineOption.BYEDPI.name -> {
+        if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
+            userPreferences.desktopProxyChainEnabled
+        ) {
+            resolveConfiguredSingbox().fold(
+                onSuccess = { startConfiguredByeDpiChain(it, consentHandover) },
+                onFailure = { failedBeforeStart(it.message ?: SINGBOX_SETUP) },
+            )
+        } else if (usesLinuxStandaloneByeDpiPolicy()) {
+            startMarkedByeDpiPolicy(consentHandover)
+        } else {
+            startStandaloneByeDpi(
+                capabilities = byeDpiCapabilities,
+                settings = byeDpiSettings,
+                bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                connectRuntime = { id, config, bypassLan, ipv6Enabled ->
+                    byeDpiRuntime.connect(id, config, bypassLan, ipv6Enabled)
+                },
+                startupCleanupComplete = { byeDpiRuntime.startupCleanupComplete },
+                failure = { byeDpiRuntime.failure },
+                ipv6Enabled = userPreferences.ipv6Enabled,
+            )
+        }
+    }
+    DesktopEngineOption.SINGBOX.name -> startConfiguredSingbox(consentHandover)
+    DesktopEngineOption.FPTN.name -> startFptnEngine(consentHandover, cancellation)
+    DesktopEngineOption.OPERA.name -> {
+        val opera = operaPolicyInput()
+        connectProxyEngine(
+            DesktopProxyEngineFactory.OPERA_ID,
+            opera.configJson,
+            opera.upstreamHosts,
+            userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+            consentHandover,
+            userPreferences.ipv6Enabled,
+        )
+    }
+    DesktopEngineOption.MASQUE.name -> {
+        val masqueProfile = masqueSettings.profile
+        if (masqueProfile == null) {
+            failedBeforeStart(MASQUE_SETUP)
+        } else {
+            val profileJson = masqueProfile.exportJson()
+            val profileFields = org.json.JSONObject(profileJson)
+            val upstreamHosts = masqueUpstreamHosts(
+                profileFields, masqueSettings.transport, userPreferences.ipv6Enabled,
+            )
+            val config = masqueSettings.engineConfigJson(userPreferences.ipv6Enabled)
+            connectProxyEngine(
+                DesktopProxyEngineFactory.MASQUE_ID,
+                config,
+                upstreamHosts,
+                userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                consentHandover,
+                userPreferences.ipv6Enabled,
+            )
+        }
+    }
+    DesktopEngineOption.GFVPN.name -> startGfVpnEngine(consentHandover, cancellation)
+    else -> failedBeforeStart("Для этого движка на ПК ещё не подключён runtime.")
 }
 
 private fun DesktopAppState.startUrnetworkEngine(
     consentHandover: Boolean,
     cancellation: DesktopEngineSwitch.Cancellation?,
 ): CompletableFuture<DesktopEngineStartOutcome> {
-    return CompletableFuture.supplyAsync<CompletableFuture<DesktopEngineStartOutcome>> {
+    return CompletableFuture.supplyAsync<CompletableFuture<DesktopEngineStartOutcome>>({
         val worker = Thread.currentThread()
         if (cancellation?.isCancelled == true) {
             CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
@@ -322,7 +388,7 @@ private fun DesktopAppState.startUrnetworkEngine(
                 cancellation?.clearCancelCallback()
             }
         }
-    }.thenCompose { it }
+    }, DesktopIoExecutors.executor).thenCompose { it }
 }
 
 internal fun UrnetworkDesktopConnection.reportOwnedExitOnEdt(
@@ -363,7 +429,7 @@ private fun DesktopAppState.startWarpEngine(
             slot.name,
             consentHandover = consentHandover,
             ipv6Enabled = userPreferences.ipv6Enabled,
-        ).thenComposeAsync { result ->
+        ).thenComposeAsync({ result ->
             when (result) {
                 DesktopWarpConnection.StartupAttemptResult.Active -> {
                     val target = warpConnection.egressTarget()
@@ -412,7 +478,7 @@ private fun DesktopAppState.startWarpEngine(
                 DesktopWarpConnection.StartupAttemptResult.NotStarted ->
                     CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
             }
-        }
+        }, DesktopIoExecutors.executor)
     }
 }
 
@@ -421,15 +487,15 @@ private fun DesktopAppState.startFptnEngine(
     cancellation: DesktopEngineSwitch.Cancellation?,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val token = fptnToken
-    val server = selectedFptnServer
-    return if (token == null || server == null) {
+    val candidates = fptnServerCandidates
+    return if (token == null || candidates.isEmpty()) {
         failedBeforeStart(FPTN_SETUP)
     } else {
         fptnConnection.connectEgressAsync(
             token,
-            server,
+            candidates,
             fptnSni,
-        ).thenComposeAsync { result ->
+        ).thenComposeAsync({ result ->
             when (result) {
                 FptnDesktopConnection.StartAttemptResult.ACTIVE -> {
                     val target = fptnConnection.activeEgressTarget()
@@ -454,24 +520,39 @@ private fun DesktopAppState.startFptnEngine(
                         )
                     }
                 }
-                FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP ->
+                FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP,
+                FptnDesktopConnection.StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED -> {
+                    val snapshot = fptnConnection.snapshot()
                     CompletableFuture.completedFuture(
-                        DesktopEngineStartOutcome.Failed(true, "Не удалось запустить FPTN."),
-                    )
-                FptnDesktopConnection.StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED ->
-                    CompletableFuture.completedFuture(
-                        DesktopEngineStartOutcome.Failed(
-                            false,
-                            "Не удалось очистить FPTN route lease.",
+                        nativeStartupFailureOutcome(
+                            engine = "FPTN",
+                            cleanupComplete = result == FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP,
+                            safeError = snapshot.errorMessage,
+                            failure = snapshot.diagnosticFailure,
                         ),
                     )
+                }
                 FptnDesktopConnection.StartAttemptResult.CANCELLED ->
                     CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
                 FptnDesktopConnection.StartAttemptResult.NOT_STARTED ->
                     CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
             }
-        }
+        }, DesktopIoExecutors.executor)
     }
+}
+
+private fun DesktopAppState.startMarkedByeDpiPolicy(
+    consentHandover: Boolean,
+): CompletableFuture<DesktopEngineStartOutcome> {
+    val config = runCatching { byeDpiSettings.runtimeConfig() }.getOrElse { return failedBeforeStart(BYEDPI_CONFIG) }
+    val runtime = runCatching { BundledByeDpiRuntime() }.getOrElse {
+        return failedBeforeStart(it.message ?: "Не удалось подготовить ByeDPI runtime.")
+    }
+    // The exact Linux marked process lease, not an arbitrary bypass host, owns this egress.
+    return connectPolicyProxyEngine(
+        runtime, config, emptyList(), userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+        "byedpi", consentHandover, userPreferences.ipv6Enabled,
+    )
 }
 
 private fun DesktopAppState.startConfiguredByeDpiChain(
@@ -486,6 +567,7 @@ private fun DesktopAppState.startConfiguredByeDpiChain(
             requiredPolicyEngineIds("byedpi-singbox"),
             setOf("byedpi-singbox"),
             userPreferences.ipv6Enabled,
+            consentHandover = consentHandover,
         )
     }.getOrElse {
         return failedBeforeStart(it.message ?: "Правила требуют недоступный target.")
@@ -505,6 +587,7 @@ private fun DesktopAppState.startConfiguredByeDpiChain(
 internal fun DesktopAppState.resolveConfiguredSingbox(
     requireChainConfig: Boolean = userPreferences.desktopProxyChainEnabled,
 ): Result<SingboxDesktopProfile> = runCatching {
+    if (singboxAutomaticSelected) return@runCatching singboxAutomaticPlan.getOrThrow().profile
     val selected = checkNotNull(profile) { SINGBOX_SETUP }
     val selectedId = selectedSubscriptionProfileId
     val wrapperIds = if (selectedId == null) {

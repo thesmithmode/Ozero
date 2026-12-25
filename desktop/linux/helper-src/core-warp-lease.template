@@ -1,10 +1,14 @@
 def apply_warp_routes(state, plan, cancel_event=None):
-    for operation in planned_route_operations(plan):
+    for operation in planned_route_operations(plan, early_capture=state.get("earlyLocalCapture", False)):
         if STOP_REQUESTED or (cancel_event is not None and cancel_event.is_set()):
             raise HelperError("WARP route setup was interrupted")
         state["applied"].append(operation)
         write_state(state)
-        add_route_operation(operation, plan, state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
+        if operation["kind"] == "bound_egress":
+            state["boundGuardFingerprint"] = apply_bound_egress(plan, state["uuid"])
+            write_state(state)
+        else:
+            add_route_operation(operation, plan, state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
 
 
 def rollback_warp_routes(state):
@@ -12,7 +16,10 @@ def rollback_warp_routes(state):
     write_state(state)
     while state["applied"]:
         operation = state["applied"][-1]
-        remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
+        if operation["kind"] == "bound_egress":
+            remove_bound_egress(state)
+        else:
+            remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
         state["applied"].pop()
         write_state(state)
 
@@ -44,8 +51,16 @@ def cleanup_warp_state(state):
     terminate_owned_process(state)
     rollback_warp_routes(state)
     if state["dnsApplied"]:
-        revert_warp_dns(state["interfaceName"], state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
+        fingerprint = state.get("dnsGuardFingerprint")
+        if state.get("dnsBackend") == "resolved-guarded":
+            revert_guarded_resolved_dns(state, state["interfaceName"])
+        elif fingerprint is None:
+            revert_warp_dns(state["interfaceName"], state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
+        else:
+            revert_warp_dns(state["interfaceName"], state.get("dnsBackend"), state.get("linkIndex"),
+                            state["uuid"], fingerprint)
         state["dnsApplied"] = False
+        state.pop("dnsGuardFingerprint", None)
         write_state(state)
     remove_awg_socket(state["interfaceName"])
     restore_managed_vpns(state, preserve_on_conflict=preserve_on_conflict)
@@ -186,6 +201,35 @@ def has_warp_peer_handshake(interface_name):
     return False
 
 
+def startup_handshake_peer(profile):
+    # validate_warp_request normalizes absent and explicit zero to this exact value.
+    # Don't change a configured persistent interval. An idle full tunnel also needs a handshake.
+    if "PersistentKeepalive = 0" not in profile.splitlines():
+        return None
+    for line in profile.splitlines():
+        if line.startswith("PublicKey = "):
+            peer = line.removeprefix("PublicKey = ")
+            if valid_wg_key(peer):
+                return peer
+    raise HelperError("The WARP handshake peer is invalid")
+
+
+def set_egress_handshake_interval(interface_name, peer, seconds):
+    # addconf updates this field on the existing peer without replacing it or resetting its handshake.
+    # Keep the public identifier off the process command line and never surface config/tool output.
+    fragment = "[Peer]\nPublicKey = " + peer + "\nPersistentKeepalive = " + str(seconds) + "\n"
+    try:
+        result = subprocess.run(
+            [AWG_PATH, "addconf", interface_name, "/dev/stdin"],
+            input=fragment.encode("ascii"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=IP_TIMEOUT_SECONDS, check=False, close_fds=True, env=SAFE_ENVIRONMENT, shell=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise HelperError("Could not configure the WARP startup keepalive") from None
+    if result.returncode:
+        raise HelperError("Could not configure the WARP startup keepalive")
+
+
 def verify_warp_handshake(interface_name, process, cancel_event=None):
     deadline = time.monotonic() + AWG_HANDSHAKE_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
@@ -206,10 +250,7 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
 
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A WARP lease with this ID already exists")
-    for active_id in lease_files():
-        existing = read_state(active_id)
-        if existing is not None:
-            raise HelperError("Another Ozero tunnel session is already active")
+    validate_native_policy_group_start(uid, "warp", request.get("policyGroupId"))
     interface_name = request["interfaceName"]
     if os.path.lexists("/sys/class/net/" + interface_name):
         raise HelperError("The requested WARP interface already exists")
@@ -225,8 +266,10 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
         "uid": uid,
         "mode": "warp",
         "phase": "starting",
+        **({"policyGroupId": request["policyGroupId"]} if "policyGroupId" in request else {}),
         "interfaceName": interface_name,
         "socketName": interface_name + ".sock",
+        **({"egressFamilies": request["egressFamilies"]} if plan["egressOnly"] else {}),
         "pid": None,
         "startTicks": None,
         "plan": plan,
@@ -279,12 +322,16 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
             state["handoffConnections"] = validate_handoff_connections(state["handoffConnections"])
             write_state(state)
 
-        validate_route_network_state(
+        capture_required = validate_route_network_state(
             interface_name,
             allow_managed_vpn_handover=request.get("consentHandover", False),
             on_handoff=record_handoff,
+            early_capture=True,
         )
 
+        if not plan["egressOnly"] and capture_required is True:
+            state["earlyLocalCapture"] = True
+            write_state(state)
         check_cancelled()
         apply_warp_routes(state, plan, cancel_event)
         check_cancelled()
@@ -295,8 +342,27 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
                 raise HelperError("The tunnel link identity changed")
             state["dnsApplied"] = True
             write_state(state)
-            apply_warp_dns(interface_name, state["dnsServers"], state["dnsBackend"], state["linkIndex"], state["uuid"])
+            try:
+                fingerprint = apply_warp_dns(interface_name, state["dnsServers"], state["dnsBackend"],
+                                             state["linkIndex"], state["uuid"])
+            except ResolvedNonExclusiveRoot:
+                start_guarded_resolved_dns(state, interface_name, state["dnsServers"])
+                fingerprint = None
+            if state["dnsBackend"] == "nftables":
+                if not isinstance(fingerprint, str) or re.fullmatch(r"[0-9a-f]{64}", fingerprint) is None:
+                    raise DnsRedirectError("The WARP DNS redirect fingerprint could not be verified")
+                # Same durable ownership proof as external route leases: retain it
+                # before any further startup work, and refuse later foreign edits.
+                state["dnsGuardFingerprint"] = fingerprint
+                write_state(state)
+        # Neither a bridge before policy creation nor an idle full tunnel can be assumed
+        # to send user traffic. Temporarily trigger the exact configured peer handshake.
+        handshake_peer = startup_handshake_peer(request["profile"])
+        if handshake_peer is not None:
+            set_egress_handshake_interval(interface_name, handshake_peer, 25)
         verify_warp_handshake(interface_name, process, cancel_event)
+        if handshake_peer is not None:
+            set_egress_handshake_interval(interface_name, handshake_peer, 0)
         check_cancelled()
         state["phase"] = "active"
         write_state(state)

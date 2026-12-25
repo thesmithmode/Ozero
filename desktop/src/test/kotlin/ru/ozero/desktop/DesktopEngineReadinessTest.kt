@@ -10,16 +10,18 @@ class DesktopEngineReadinessTest {
         val readiness = DesktopEngineReadiness(byeDpiUnavailableReason = "  ")
         val fallback = "Нет доступного протокола: включите или настройте хотя бы один движок " +
             "в настройках."
-        val opera = "Добавьте адрес сервера Opera Proxy в настройках движка."
+        val masque = "Добавьте профиль WARP 2 (MASQUE) в настройках движка."
         val fptn = "Импортируйте токен FPTN и выберите сервер в настройках движка."
         assertEquals(fallback, readiness.unavailableReason(listOf("WARP", "BYEDPI", "unknown"), " "))
-        assertEquals(opera, readiness.unavailableReason(listOf("BYEDPI", "OPERA", "FPTN"), ""))
-        assertEquals(fptn, readiness.unavailableReason(listOf("FPTN", "OPERA"), ""))
+        assertEquals(masque, readiness.unavailableReason(listOf("BYEDPI", "MASQUE", "FPTN"), ""))
+        assertEquals(fptn, readiness.unavailableReason(listOf("FPTN", "MASQUE"), ""))
         assertEquals(
             "WARP helper missing",
-            readiness.unavailableReason(listOf("WARP", "OPERA"), "WARP helper missing"),
+            readiness.unavailableReason(listOf("WARP", "MASQUE"), "WARP helper missing"),
         )
-        assertEquals(opera, readiness.unavailableReason(listOf("WARP", "OPERA"), ""))
+        assertEquals(masque, readiness.unavailableReason(listOf("WARP", "MASQUE"), ""))
+        assertEquals(null, readiness.unavailableReason(listOf("WARP", "OPERA"), "missing"))
+        assertEquals(true, readiness.isAvailable("OPERA"))
         assertEquals(
             "ByeDPI helper missing",
             readiness.copy(byeDpiUnavailableReason = "ByeDPI helper missing")
@@ -27,7 +29,7 @@ class DesktopEngineReadinessTest {
         )
         assertEquals(
             null,
-            readiness.copy(warpSupported = true).unavailableReason(listOf("OPERA", "WARP"), "missing"),
+            readiness.copy(warpSupported = true).unavailableReason(listOf("MASQUE", "WARP"), "missing"),
         )
         assertEquals(null, readiness.copy(byeDpiSupported = true).unavailableReason(listOf("FPTN", "BYEDPI"), ""))
     }
@@ -36,7 +38,6 @@ class DesktopEngineReadinessTest {
     fun `each configured engine suppresses only its own setup guidance`() {
         val configured = DesktopEngineReadiness(
             singboxConfigured = true,
-            operaConfigured = true,
             masqueConfigured = true,
             fptnConfigured = true,
             gfVpnSupported = true,
@@ -58,7 +59,6 @@ class DesktopEngineReadinessTest {
             warpSupported = true,
             byeDpiSupported = true,
             singboxConfigured = true,
-            operaConfigured = true,
             masqueConfigured = true,
             fptnConfigured = true,
             urNetworkSupported = true,
@@ -103,7 +103,6 @@ class DesktopEngineReadinessTest {
     fun `setup guidance is only shown for supported engines missing configuration`() {
         val expected = mapOf(
             DesktopEngineOption.SINGBOX.name to "Импортируйте или выберите профиль Sing-box в его настройках.",
-            DesktopEngineOption.OPERA.name to "Добавьте адрес сервера Opera Proxy в настройках движка.",
             DesktopEngineOption.MASQUE.name to "Добавьте профиль WARP 2 (MASQUE) в настройках движка.",
             DesktopEngineOption.FPTN.name to "Импортируйте токен FPTN и выберите сервер в настройках движка.",
         )
@@ -151,7 +150,7 @@ class DesktopEngineReadinessTest {
         assertEquals(null, readiness.copy(byeDpiSupported = true).unavailableReason(listOf("BYEDPI"), "x"))
         assertEquals(
             null,
-            readiness.copy(operaConfigured = true).unavailableReason(listOf("BYEDPI", "OPERA"), "x"),
+            readiness.unavailableReason(listOf("BYEDPI", "OPERA"), "x"),
         )
         assertEquals(
             "Импортируйте или выберите профиль Sing-box в его настройках.",
@@ -184,7 +183,7 @@ class DesktopEngineReadinessTest {
         )
         assertEquals(
             null,
-            DesktopEngineReadiness(operaConfigured = true).unavailableReason(listOf("WARP", "OPERA"), "x"),
+            DesktopEngineReadiness().unavailableReason(listOf("WARP", "OPERA"), "x"),
         )
     }
 }

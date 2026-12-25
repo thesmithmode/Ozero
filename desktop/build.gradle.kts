@@ -1,5 +1,7 @@
 import java.math.BigDecimal
 import java.nio.file.Files
+import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.zip.ZipFile
 import org.gradle.testing.jacoco.tasks.JacocoCoverageVerification
 import org.gradle.testing.jacoco.tasks.JacocoReport
@@ -41,10 +43,18 @@ jacoco {
     toolVersion = "0.8.14"
 }
 
+// Only the installed-package acceptance workflow opts into embedding the harness.
+val desktopPackageSmokes = providers.gradleProperty("desktopPackageSmokes")
+    .map(String::toBooleanStrict)
+    .orElse(false)
+    .get()
+val packageChecksSource = if (desktopPackageSmokes) "src/smoke/kotlin" else "src/production/kotlin"
+
 kotlin {
     jvmToolchain(17)
     sourceSets {
         main {
+            kotlin.srcDir(packageChecksSource)
             kotlin.srcDir("../shared-ui/src/main/kotlin")
             kotlin.srcDir("../shared-warp-settings/src/main/kotlin")
             kotlin.srcDir("../singbox-fmt/src/main/java")
@@ -54,6 +64,11 @@ kotlin {
         // The shared sources above ship in the desktop bundle and are counted by its
         // coverage gate, so their existing pure-JVM unit tests run in the desktop suite too.
         test {
+            // Unit tests still exercise the harness when constructing the normal distribution.
+            if (!desktopPackageSmokes) {
+                kotlin.srcDir("src/smoke/kotlin")
+                kotlin.exclude("**/InstalledPackageChecks.kt")
+            }
             kotlin.srcDir("../shared-ui/src/test/kotlin")
             kotlin.srcDir("../shared-warp-settings/src/test/kotlin")
             kotlin.srcDir("../singbox-fmt/src/test/java")
@@ -80,6 +95,10 @@ val syncAndroidStrings = tasks.register<Sync>("syncAndroidStrings") {
         include("preset_groups.json")
         into("ozero-android-assets/singbox")
     }
+    from(layout.projectDirectory.dir("../app/src/main/assets")) {
+        include("proxytest_strategies.list", "proxytest_*.sites")
+        into("ozero-android-assets/byedpi")
+    }
     into(androidStringsOutput)
     val indexRoot = androidStringsOutput.get().asFile.resolve("ozero-android-strings")
     doLast {
@@ -102,11 +121,40 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileKotlin") {
     source(
         files(
             "../common-net/src/main/java/ru/ozero/commonnet/CountryFlag.kt",
+            "../core-backup/src/main/java/ru/ozero/corebackup/BackupCipher.kt",
+            "../core-backup/src/main/java/ru/ozero/corebackup/AppBackupData.kt",
+            "../core-backup/src/main/java/ru/ozero/corebackup/SingboxBackupProvider.kt",
+            "../core-backup/src/main/java/ru/ozero/corebackup/BackupWarpSerializer.kt",
+            "../engine-singbox/src/main/java/ru/ozero/enginesingbox/SingboxRoutedProbe.kt",
+            "../app/src/main/java/ru/ozero/app/ui/strategy/DomainList.kt",
+            "../app/src/main/java/ru/ozero/app/ui/strategy/DomainListPolicy.kt",
+            "../engine-byedpi/src/main/java/ru/ozero/enginebyedpi/strategy/ByeDpiStrategy.kt",
+            "../engine-byedpi/src/main/java/ru/ozero/enginebyedpi/ByeDpiUiArgsBuilder.kt",
+            "../engines-core/src/main/java/ru/ozero/enginescore/settings/ByeDpiUiSettings.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/EngineConfig.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/EngineId.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/WireGuardOutboundConfig.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/settings/HostsMode.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/settings/LegacyEngineMigration.kt",
+        ),
+    )
+}
+
+tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileTestKotlin") {
+    source(
+        files(
+            // Exercise the actual Android exporter against the desktop import boundary.
+            "../core-backup/src/main/java/ru/ozero/corebackup/AppBackupSerializer.kt",
+            "../core-backup/src/main/java/ru/ozero/corebackup/BackupJsonExtensions.kt",
+            "../core-backup/src/main/java/ru/ozero/corebackup/BackupSettingsSerializer.kt",
+            "../core-backup/src/main/java/ru/ozero/corebackup/BackupStrategySerializer.kt",
+            "../engines-core/src/main/java/ru/ozero/enginescore/settings/OperaServerAddress.kt",
+            "../engine-singbox/src/test/java/ru/ozero/enginesingbox/SingboxHttp204RoutedProbeTest.kt",
+            "../engine-singbox/src/test/java/ru/ozero/enginesingbox/SingboxHttp204RoutedProbeBoundaryTest.kt",
+            "../engine-singbox/src/test/java/ru/ozero/enginesingbox/RoutedProbeResultMatrixTest.kt",
+            // The exact Android builder ships in the desktop backup/settings path.
+            "../engine-byedpi/src/test/java/ru/ozero/enginebyedpi/ByeDpiUiArgsBuilderTest.kt",
+            "../engine-byedpi/src/test/java/ru/ozero/enginebyedpi/ByeDpiUiArgsBuilderBoundaryTest.kt",
         ),
     )
 }
@@ -165,12 +213,17 @@ val sharedRoutingUi = project(":shared-routing-ui")
 val desktopCoverageSources = files(
     layout.projectDirectory.dir("../shared-ui/src/main/kotlin"),
     layout.projectDirectory.dir("src/main/kotlin"),
+    layout.projectDirectory.dir(packageChecksSource),
     layout.projectDirectory.dir("src/main/java"),
     layout.projectDirectory.dir("../shared-warp-settings/src/main/kotlin"),
     layout.projectDirectory.dir("../singbox-fmt/src/main/java"),
     layout.projectDirectory.dir("../singbox-config/src/main/java"),
     layout.projectDirectory.dir("../singbox-subscription/src/main/java/ru/ozero/singboxsubscription/parser"),
     layout.projectDirectory.dir("../engines-core/src/main/java"),
+    layout.projectDirectory.dir("../core-backup/src/main/java"),
+    layout.projectDirectory.dir("../app/src/main/java"),
+    layout.projectDirectory.dir("../engine-byedpi/src/main/java"),
+    layout.projectDirectory.dir("../engine-singbox/src/main/java"),
     sharedRoutingUi.layout.projectDirectory.dir("src/commonMain/kotlin"),
     sharedRoutingUi.layout.projectDirectory.dir("src/jvmMain/kotlin"),
 )
@@ -185,6 +238,11 @@ val desktopCoverageData = files(
     sharedRoutingUi.layout.buildDirectory.file("jacoco/jvmTest.exec"),
     // Windows test shards contribute branches that cannot execute on the Linux coverage runner.
     fileTree(layout.buildDirectory.dir("jacoco/windows")) {
+        include("**/*.exec")
+    },
+    // Genuine same-build installed Linux traffic/cleanup workloads, admitted
+    // only after the workflow verifies their exact production class bytes.
+    fileTree(layout.buildDirectory.dir("jacoco/installed-linux")) {
         include("**/*.exec")
     },
 )
@@ -231,7 +289,7 @@ tasks.named<JacocoCoverageVerification>("jacocoTestCoverageVerification") {
 // resource folder. The binaries are never committed; the e2e tests and the .deb use this staged copy.
 data class GfVpnRuntimeDownload(val url: String, val sha256: String, val fileName: String)
 
-val gfVpnRuntimeDownloads = listOf(
+val gfVpnLinuxRuntimeDownloads = listOf(
     GfVpnRuntimeDownload(
         "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip",
         "b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82",
@@ -242,24 +300,44 @@ val gfVpnRuntimeDownloads = listOf(
         "fc25edff9948708cb00a4ff01f3bccde677660aca050133bb1ad46c6860362d2",
         "hysteria-linux-amd64",
     ),
+)
+val gfVpnWindowsRuntimeDownloads = listOf(
     GfVpnRuntimeDownload(
-        "https://raw.githubusercontent.com/apernet/hysteria/app/v2.14.0/LICENSE.md",
-        "b279cfdac4db4b077f0660b5d8156d50a8bc7bd410036dc356499af43c4e84f5",
-        "hysteria-LICENSE.md",
+        "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-windows-64.zip",
+        "1262522266337b824f07beb8e1375786b437683b3890105469088f8e17e0a69d",
+        "Xray-windows-64.zip",
+    ),
+    GfVpnRuntimeDownload(
+        "https://github.com/apernet/hysteria/releases/download/app/v2.14.0/hysteria-windows-amd64.exe",
+        "6ee18e99f826670a249ad20400c536900cb6fb5369237e30768df9032ac92d80",
+        "hysteria-windows-amd64.exe",
     ),
 )
-val gfVpnRuntimeOutput = layout.projectDirectory.dir("src/main/resources/native/gfvpn/linux-x86_64").asFile
+val isWindowsBuild = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+val isLinuxBuild = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
+val gfVpnRuntimeDownloads = if (isWindowsBuild) gfVpnWindowsRuntimeDownloads else gfVpnLinuxRuntimeDownloads
+val gfVpnRuntimeOutput = layout.projectDirectory.dir(
+    "src/main/resources/native/gfvpn/${if (isWindowsBuild) "windows" else "linux"}-x86_64",
+).asFile
 val gfVpnRuntimeCache = layout.buildDirectory.dir("gfvpn-runtime-downloads").get().asFile
 
 val stageGfVpnRuntimes by tasks.registering {
-    description = "Downloads pinned Xray-core and hysteria2 releases for gfVPN v2 and verifies SHA-256."
+    description = "Downloads and verifies pinned Xray-core and hysteria2 releases for gfVPN v2."
     val downloads = gfVpnRuntimeDownloads
     val output = gfVpnRuntimeOutput
     val cache = gfVpnRuntimeCache
+    // https://raw.githubusercontent.com/apernet/hysteria/app/v2.14.0/LICENSE.md
+    val license = layout.projectDirectory.file("third-party/hysteria-LICENSE.md").asFile
+    inputs.file(license)
+    onlyIf { isWindowsBuild || isLinuxBuild }
     inputs.property("gfVpnRuntimeDownloads", downloads.joinToString { it.url + "@" + it.sha256 })
     outputs.dir(output)
-    onlyIf { System.getProperty("os.name").startsWith("Linux", ignoreCase = true) }
     doLast {
+        val licenseBytes = license.readBytes()
+        val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(licenseBytes))
+        check(digest == "b279cfdac4db4b077f0660b5d8156d50a8bc7bd410036dc356499af43c4e84f5") {
+            "Hysteria v2.14.0 license SHA-256 mismatch"
+        }
         cache.mkdirs()
         val verified = downloads.associate { download ->
             val target = cache.resolve(download.fileName)
@@ -267,17 +345,24 @@ val stageGfVpnRuntimes by tasks.registering {
             download.fileName to target
         }
         output.mkdirs()
-        ZipFile(verified.getValue("Xray-linux-64.zip")).use { zip ->
-            mapOf("xray" to "xray", "LICENSE" to "XRAY-LICENSE").forEach { (entryName, outName) ->
+        val xrayArchive = if (isWindowsBuild) "Xray-windows-64.zip" else "Xray-linux-64.zip"
+        val xrayName = if (isWindowsBuild) "xray.exe" else "xray"
+        val xrayLicenseName = if (isWindowsBuild) "XRAY-LICENSE.txt" else "XRAY-LICENSE"
+        ZipFile(verified.getValue(xrayArchive)).use { zip ->
+            mapOf(xrayName to xrayName, "LICENSE" to xrayLicenseName).forEach { (entryName, outName) ->
                 val entry = checkNotNull(zip.getEntry(entryName)) { "Xray archive has no " + entryName }
                 zip.getInputStream(entry).use { input ->
                     output.resolve(outName).outputStream().use { outputStream -> input.copyTo(outputStream) }
                 }
             }
         }
-        verified.getValue("hysteria-linux-amd64").copyTo(output.resolve("hysteria"), overwrite = true)
-        verified.getValue("hysteria-LICENSE.md").copyTo(output.resolve("HYSTERIA-LICENSE.md"), overwrite = true)
-        listOf("xray", "hysteria").forEach { check(output.resolve(it).setExecutable(true, true)) }
+        val hysteriaSource = if (isWindowsBuild) "hysteria-windows-amd64.exe" else "hysteria-linux-amd64"
+        val hysteriaName = if (isWindowsBuild) "hysteria.exe" else "hysteria"
+        verified.getValue(hysteriaSource).copyTo(output.resolve(hysteriaName), overwrite = true)
+        output.resolve("HYSTERIA-LICENSE.md").writeBytes(licenseBytes)
+        if (isLinuxBuild) {
+            listOf(xrayName, hysteriaName).forEach { check(output.resolve(it).setExecutable(true, true)) }
+        }
     }
 }
 
@@ -302,6 +387,10 @@ val desktopRuntimeFiles = when {
         "native/singbox/windows-x86_64/sing-box.exe",
         "native/singbox/windows-x86_64/libcronet.dll",
         "native/singbox/windows-x86_64/LICENSE",
+        "native/gfvpn/windows-x86_64/xray.exe",
+        "native/gfvpn/windows-x86_64/XRAY-LICENSE.txt",
+        "native/gfvpn/windows-x86_64/hysteria.exe",
+        "native/gfvpn/windows-x86_64/HYSTERIA-LICENSE.md",
         "native/byedpi/windows-x86_64/ciadpi.exe",
         "native/byedpi/windows-x86_64/LICENSE",
         "native/opera/windows-x86_64/opera-proxy.exe",
@@ -359,6 +448,7 @@ val desktopRuntimeFiles = when {
 }
 
 val verifyDesktopRuntimeResources by tasks.registering {
+    dependsOn(stageGfVpnRuntimes)
     doLast {
         check(desktopRuntimeFiles.isNotEmpty()) {
             "Desktop VPN packages are supported on Windows x64 and Linux x64 only."
@@ -425,6 +515,7 @@ compose.desktop {
             packageVersion = desktopPackageVersion.get()
             linux {
                 debPackageVersion = desktopDebPackageVersion.get()
+                iconFile.set(project.file("../app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"))
             }
             description = "Ozero VPN desktop client"
             vendor = "Ozero"

@@ -221,6 +221,9 @@
     <string name="domain_list_sites_hint">Сайты (один на строку)</string>
     <string name="domain_list_add_title">Новый список</string>
     <string name="domain_list_save">Сохранить</string>
+    <string name="domain_list_read_failed">Не удалось прочитать списки доменов. Проверьте доступ к хранилищу.</string>
+    <string name="domain_list_write_failed">Не удалось подтвердить сохранение списков доменов. Проверьте списки перед повторной попыткой.</string>
+    <string name="domain_list_invalid_domain">Укажите корректные доменные имена, по одному на строку.</string>
     <string name="domain_list_cancel">Отмена</string>
     <string name="saved_strategies_title">Сохранённые стратегии</string>
     <string name="saved_strategies_empty">Нет сохранённых стратегий</string>
@@ -397,6 +400,7 @@
     <string name="stats_history_clear_confirm">Очистить</string>
     <string name="stats_history_clear_cancel">Отмена</string>
     <string name="stats_history_filter_clear">Сбросить фильтры</string>
+    <string name="stats_history_write_failed">Не удалось изменить историю трафика. Попробуйте ещё раз.</string>
     <string name="engine_chip_auto">Авто</string>
 
     <string name="mode_expert_badge">EXPERT</string>

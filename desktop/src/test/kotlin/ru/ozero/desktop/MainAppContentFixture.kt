@@ -19,14 +19,21 @@ internal abstract class MainAppContentFixture : MainOrchestrationFixture() {
         DesktopAppTestFixture(home).use { fixture ->
             destination?.let(fixture.navigationState::openHomeDestination)
             val state = fixture.contentState().apply(configure)
-            runComposeUiTest {
-                mainClock.autoAdvance = false
-                setContent {
-                    state.coroutineScope = rememberCoroutineScope()
-                    Box(Modifier.size(460.dp, 800.dp)) { state.DesktopAppContent() }
+            val lazyState = if (destination == SettingsDestination.GfVpn) {
+                state.gfVpnSettingsScrollState
+            } else {
+                state.singboxSettingsScrollState
+            }
+            withLazyState(lazyState) {
+                runComposeUiTest {
+                    mainClock.autoAdvance = false
+                    setContent {
+                        state.coroutineScope = rememberCoroutineScope()
+                        Box(Modifier.size(460.dp, 800.dp)) { state.DesktopAppContent() }
+                    }
+                    settle()
+                    scenario(state)
                 }
-                settle()
-                scenario(state)
             }
         }
     }

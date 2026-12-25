@@ -1,9 +1,52 @@
+def owned_tgwss_mark_rule(rule, family, relay_state):
+    # Accept only the exact generated rule. A broader mask, inversion, source,
+    # destination or another lookup could bypass the system VPN and is refused.
+    if (family == 6 and not relay_state.get("ipv6Enabled")) or family not in (4, 6):
+        return False
+    fields = {"priority", "pref", "src", "fwmark", "fwmask", "table", "lookup"}
+    if set(rule) - fields or rule.get("src", "all") != "all":
+        return False
+    if route_rule_priority(rule) != TGWSS_MARK_PRIORITY:
+        return False
+    mark = rule.get("fwmark")
+    inline_mask = None
+    if isinstance(mark, str) and "/" in mark:
+        mark, inline_mask = mark.split("/", 1)
+    mask = rule.get("fwmask", inline_mask if inline_mask is not None else "0xffffffff")
+    if inline_mask is not None and "fwmask" in rule and parse_rule_integer(inline_mask) != parse_rule_integer(mask):
+        return False
+    if "table" in rule and "lookup" in rule and parse_rule_integer(rule["table"]) != parse_rule_integer(rule["lookup"]):
+        return False
+    return (
+        parse_rule_integer(mark) == TGWSS_FWMARK
+        and parse_rule_integer(mask) == 0xffffffff
+        and parse_rule_integer(rule.get("table", rule.get("lookup"))) == TGWSS_ROUTE_TABLE
+        and {"kind": "tgwss_mark_rule", "family": family} in relay_state.get("applied", [])
+    )
+
+
 def validate_route_network_state(
     interface_name,
     allow_managed_vpn_handover=False,
     on_handoff=None,
+    owned_warp_relay=None,
+    owned_classifier_auxiliary=(),
+    before_tunnel=False,
+    early_capture=False,
+    reject_foreign_lookups=False,
+    _handover_consumed=False,
 ):
-    if not os.path.exists("/sys/class/net/" + interface_name):
+    if before_tunnel and (interface_name is not None or allow_managed_vpn_handover or
+                          on_handoff is not None or owned_warp_relay is not None or owned_classifier_auxiliary):
+        raise HelperError("Startup route preflight must not claim an existing tunnel")
+    if owned_classifier_auxiliary and interface_name != POLICY_TUN_INTERFACE:
+        raise HelperError("The classifier auxiliary rules do not belong to this interface")
+    ownership = {}
+    if owned_warp_relay is not None:
+        ownership["owned_warp_relay"] = owned_warp_relay
+    if owned_classifier_auxiliary:
+        ownership["owned_classifier_auxiliary"] = owned_classifier_auxiliary
+    if not before_tunnel and not os.path.exists("/sys/class/net/" + interface_name):
         raise HelperError("The tunnel interface is unavailable")
 
     def report_conflict(table, device, owner):
@@ -19,6 +62,14 @@ def validate_route_network_state(
             f"{device}` and disable that VPN using the app or service that created it; "
             "Ozero left routes unchanged."
         )
+        if allow_managed_vpn_handover and _handover_consumed:
+            raise RouteConflictError(
+                "A second VPN handover requires separate confirmation",
+                safe_message + " A separate confirmation is required; Ozero left this VPN unchanged.",
+                interface_name=device,
+                owner_name=owner_name,
+                handover_manager=handover_manager,
+            )
         if allow_managed_vpn_handover and recognition_status == "dependency_missing":
             raise MissingHelperDependency("nmcli is unavailable")
         if allow_managed_vpn_handover and handover_manager == "network-manager":
@@ -102,6 +153,19 @@ def validate_route_network_state(
             handover_manager=handover_manager,
         )
 
+    def recheck_after_handover():
+        return validate_route_network_state(
+            interface_name, allow_managed_vpn_handover, on_handoff,
+            owned_warp_relay=owned_warp_relay,
+            owned_classifier_auxiliary=owned_classifier_auxiliary,
+            before_tunnel=before_tunnel,
+            early_capture=early_capture,
+            reject_foreign_lookups=reject_foreign_lookups,
+            _handover_consumed=True,
+        )
+
+    needs_early_capture = False
+    low_priority_rule = False
     for family in FAMILIES:
         routes = query_ip_json(
             ["-" + str(family), "route", "show", "table", str(ROUTE_TABLE)],
@@ -109,7 +173,11 @@ def validate_route_network_state(
         )
         if not isinstance(routes, list) or routes:
             raise HelperError("The Ozero route table is already in use")
-        rules = query_ip_json(["-" + str(family), "rule", "show"])
+        rule_query = ["-" + str(family), "rule", "show"]
+        remaining_auxiliary = list(owned_classifier_auxiliary) if family == 6 else []
+        if remaining_auxiliary:
+            rule_query.insert(0, "-N")
+        rules = query_ip_json(rule_query)
         if not isinstance(rules, list):
             raise HelperError("Network rules could not be inspected")
         reserved = {BYPASS_PRIORITY, MARK_PRIORITY, TUNNEL_PRIORITY}
@@ -120,23 +188,45 @@ def validate_route_network_state(
             priority = route_rule_priority(rule)
             if priority is None:
                 raise HelperError("Network rules could not be inspected")
+            # The non-Bridge classifier can already own its exact IPv6 oif
+            # lookup before the policy guard is installed. It cannot route
+            # other interfaces or any unknown rule around the TUN.
+            if rule in remaining_auxiliary:
+                remaining_auxiliary.remove(rule)
+                continue
+            if priority <= EARLY_CONTINUE_PRIORITY and not is_standard_local_rule(rule, priority):
+                low_priority_rule = True
             if priority in reserved:
                 raise HelperError("An Ozero route rule priority is already in use")
             if priority < TUNNEL_PRIORITY and not is_standard_local_rule(rule, priority):
+                if owned_warp_relay is not None and owned_tgwss_mark_rule(rule, family, owned_warp_relay):
+                    continue
                 conflict = describe_conflicting_tunnel(rule, family)
                 if conflict is not None:
                     table, device, owner = conflict
                     if report_conflict(table, device, owner):
-                        return validate_route_network_state(interface_name)
-                if inactive_early_lookup(rule, family) or inert_early_control_flow(rule, priority):
+                        return recheck_after_handover()
+                observed = []
+                if inactive_early_lookup(rule, family, allow_routed=early_capture, observed=observed):
+                    if reject_foreign_lookups:
+                        if unresolved_priority is None:
+                            unresolved_priority = priority
+                    else:
+                        needs_early_capture = needs_early_capture or any(observed)
+                    continue
+                if inert_early_control_flow(rule, priority):
                     continue
                 if unresolved_priority is None:
                     unresolved_priority = priority
+        if remaining_auxiliary:
+            raise HelperError("The classifier auxiliary routing rule changed during policy admission")
         if unresolved_priority is not None:
             raise ResidualRoutingPolicyError(
                 "An earlier routing policy rule can bypass the Ozero tunnel. "
                 f"No active tunnel was identified for IPv{family} priority {unresolved_priority}; "
-                "existing rules were not changed."
+                "existing rules were not changed.",
+                family=family,
+                priority=unresolved_priority,
             )
 
         main_routes = query_ip_json(
@@ -148,20 +238,24 @@ def validate_route_network_state(
         if conflict is not None:
             table, device, owner = conflict
             if report_conflict(table, device, owner):
-                return validate_route_network_state(interface_name)
+                return recheck_after_handover()
 
         if family == 4:
             conflict = describe_fakeip_address_conflict(interface_name)
             if conflict is not None:
                 table, device, owner = conflict
                 if report_conflict(table, device, owner):
-                    return validate_route_network_state(interface_name)
+                    return recheck_after_handover()
+
+    if needs_early_capture and low_priority_rule:
+        raise HelperError("An earlier routing rule conflicts with the local route guard")
 
     dns_device = conflicting_resolved_dns_tunnel(interface_name)
     if dns_device is not None:
         table, device, owner = dns_device
         if report_conflict(table, device, owner):
-            return validate_route_network_state(interface_name)
+            return recheck_after_handover()
+    return needs_early_capture
 
 
 def routing_number(value):
@@ -231,127 +325,6 @@ def singbox_redirect_mark_present():
         ):
             return True
     return False
-
-
-def selected_full_tunnel_devices(uid, exclude_ozero=False):
-    links = query_ip_json(["-d", "link", "show"])
-    if not isinstance(links, list):
-        raise HelperError("The local link state could not be inspected")
-    tunnels = {
-        link["ifname"]
-        for link in links
-        if isinstance(link, dict)
-        and isinstance(link.get("ifname"), str)
-        and re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", link["ifname"])
-        and (not exclude_ozero or link["ifname"] not in {"ozero0", "ozero-fptn", "ozero-urnet", "ozero-sbox"})
-        and "UP" in link.get("flags", [])
-        and isinstance(link.get("linkinfo"), dict)
-        and link["linkinfo"].get("info_kind") in {"tun", "wireguard", "vti", "vti6", "xfrm", "ovpn"}
-    }
-    if not tunnels:
-        return set()
-    candidates = set()
-    for family, destinations, halves in (
-        (4, ("1.1.1.1", "149.112.112.112"), {"0.0.0.0/1", "128.0.0.0/1"}),
-        (6, ("2606:4700:4700::1111", "2620:fe::fe"), {"::/1", "8000::/1"}),
-    ):
-        routes = query_ip_json(["-" + str(family), "route", "show", "table", "all"])
-        if not isinstance(routes, list):
-            raise HelperError("The local route table could not be inspected")
-        prefixes = {}
-        for route in routes:
-            if not isinstance(route, dict):
-                continue
-            device = route.get("dev")
-            destination = route.get("dst")
-            if device in tunnels and isinstance(destination, str):
-                key = (device, str(route.get("table", "main")))
-                prefixes.setdefault(key, set()).add(destination)
-        eligible = {
-            device for (device, _), values in prefixes.items()
-            if values & {"default", "0.0.0.0/0", "::/0"} or halves <= values
-        }
-        if not eligible:
-            continue
-        selected = set()
-        for destination in destinations:
-            lookup = query_ip_json(["-" + str(family), "route", "get", destination, "uid", str(uid)])
-            if not isinstance(lookup, list) or not lookup or any(
-                not isinstance(row, dict) or not isinstance(row.get("dev"), str) for row in lookup
-            ):
-                raise HelperError("The local route table could not be inspected")
-            selected.update(row["dev"] for row in lookup)
-        if len(selected) != 1:
-            raise HelperError("The active tunnel route is ambiguous")
-        candidates.update(eligible & selected)
-        # sing-tun can redirect local traffic in nftables before its marked
-        # policy lookup. An ordinary route get then still selects the uplink.
-        rules = query_ip_json(["-" + str(family), "rule", "show"])
-        marked_tables = redirect_mark_tables(rules)
-        marked_devices = {
-            device for (device, table), values in prefixes.items()
-            if routing_number(table) in marked_tables
-            and (values & {"default", "0.0.0.0/0", "::/0"} or halves <= values)
-        }
-        if not marked_devices:
-            continue
-        marked_selected = set()
-        for destination in destinations:
-            lookup = query_ip_json([
-                "-" + str(family), "route", "get", destination, "mark", "0x2023", "uid", str(uid),
-            ])
-            if not isinstance(lookup, list) or not lookup or any(
-                not isinstance(row, dict) or not isinstance(row.get("dev"), str)
-                or routing_number(row.get("table")) not in marked_tables for row in lookup
-            ):
-                raise HelperError("The marked tunnel route could not be inspected")
-            for row in lookup:
-                table = str(routing_number(row["table"]))
-                values = prefixes.get((row["dev"], table), set())
-                if not (values & {"default", "0.0.0.0/0", "::/0"} or halves <= values):
-                    raise HelperError("The marked tunnel route is ambiguous")
-                marked_selected.add(row["dev"])
-        if len(marked_selected) != 1 or not marked_selected <= marked_devices:
-            raise HelperError("The marked tunnel route is ambiguous")
-        if not singbox_redirect_mark_present():
-            raise HelperError("The marked tunnel redirect could not be verified")
-        candidates.update(marked_selected)
-    if len(candidates) > 1:
-        raise HelperError("The active tunnel owner is ambiguous")
-    return candidates
-
-
-def karing_preflight_route(uid):
-    candidates = selected_full_tunnel_devices(uid, exclude_ozero=True)
-    if len(candidates) != 1:
-        return {}
-    device = next(iter(candidates))
-    owners = list(tunnel_fd_owners(device))
-    if (len(owners) != 1 or owners[0][1] not in {0, uid}
-            or owners[0][2].lower() not in {"karing", "karingservice", "karingservices"}
-            or not karing_executable_verified(owners[0])):
-        return {}
-    return {"interface": device, "owner": "karing"}
-
-
-def karing_executable_verified(owner, proc_root="/proc"):
-    pid, uid, name, start_ticks = owner
-    executable = os.path.join(proc_root, str(pid), "exe")
-    try:
-        target = os.readlink(executable)
-        identity = os.stat(executable)
-        if not (os.path.isabs(target) and os.path.basename(target).lower() == name.lower()
-                and stat.S_ISREG(identity.st_mode) and bool(identity.st_mode & 0o111)
-                and not identity.st_mode & 0o022):
-            return False
-        if identity.st_uid == 65534:
-            if not karing_packaged_executable_matches(executable, target, identity):
-                return False
-        elif identity.st_uid not in {0, uid}:
-            return False
-        return proc_start_ticks(pid, proc_root) == start_ticks
-    except OSError:
-        return False
 
 
 def tunnel_fd_is_device(identity):
@@ -482,10 +455,153 @@ def describe_conflicting_tunnel(rule, family):
         routes = query_ip_json(["-" + str(family), "route", "show", "table", table], allow_missing=True)
     except Exception:
         return None
-    if not isinstance(routes, list):
+    if not isinstance(routes, list) or cgnat_only_routes(routes, family):
         return None
     for route in routes:
         conflict = describe_tunnel_route(table, route)
         if conflict is not None:
             return conflict
     return None
+
+
+def require_retained_guard_family(family, operations, relay, bridge_rules=(), allow_missing_tunnel_routes=False,
+                                  interface_name=POLICY_TUN_INTERFACE):
+    family_arg = "-" + str(family)
+    if allow_missing_tunnel_routes:
+        missing = require_retained_route_table(
+            family, ROUTE_TABLE, operations, "tunnel_route", interface_name,
+            allow_missing_tunnel_routes=True,
+        )
+    else:
+        missing = require_retained_route_table(family, ROUTE_TABLE, operations, "tunnel_route", interface_name)
+    # Numeric lookup tables avoid dependence on arbitrary local rt_tables aliases.
+    rules = query_ip_json(["-N", family_arg, "rule", "show"])
+    if not isinstance(rules, list):
+        raise HelperError("Network rules could not be inspected")
+    bypass = {obj["value"] for obj in operations if obj["kind"] == "bypass_rule" and obj["family"] == family}
+    seen_bypass = set()
+    mark_count, tunnel_count, relay_count = 0, 0, 0
+    relay_required = relay is not None and (family == 4 or relay.get("ipv6Enabled") is True)
+    fields = {"priority", "pref", "src", "table", "lookup"}
+    remaining_bridge_rules = list(bridge_rules)
+    early = [operation for operation in operations
+             if operation["kind"].startswith("early_") and operation["family"] == family]
+    remaining_early = list(early)
+    has_early_capture = any(operation["kind"] == "early_capture" for operation in early)
+    for rule in rules:
+        if not isinstance(rule, dict) or (priority := route_rule_priority(rule)) is None:
+            raise HelperError("Network rules could not be inspected")
+        if rule in remaining_bridge_rules:
+            remaining_bridge_rules.remove(rule)
+            continue
+        matches = [operation for operation in remaining_early if retained_early_local_rule_matches(rule, operation, family)]
+        if matches:
+            remaining_early.remove(matches[0])
+            continue
+        if priority <= EARLY_CONTINUE_PRIORITY and not is_standard_local_rule(rule, priority):
+            raise retained_policy_rule_changed(family, rule, priority)
+        table = rule.get("table", rule.get("lookup"))
+        if "table" in rule and "lookup" in rule and rule["table"] != rule["lookup"]:
+            raise HelperError("The original policy routing rule table changed")
+        main = table == "main" or parse_rule_integer(table) == 254
+        if priority == BYPASS_PRIORITY and not set(rule) - (fields | {"dst", "dstlen"}) and main:
+            try:
+                destination = retained_bypass_destination(rule, family)
+            except ValueError:
+                raise HelperError("The original bypass route guard changed") from None
+            if rule.get("src", "all") == "all" and destination in bypass and destination not in seen_bypass:
+                seen_bypass.add(destination)
+                continue
+        if priority == MARK_PRIORITY and main and not set(rule) - (fields | {"fwmark", "fwmask"}):
+            mark = rule.get("fwmark")
+            inline_mask = None
+            if isinstance(mark, str) and "/" in mark:
+                mark, inline_mask = mark.split("/", 1)
+            mask = rule.get("fwmask", inline_mask if inline_mask is not None else "0xffffffff")
+            if (
+                rule.get("src", "all") == "all" and parse_rule_integer(mark) == FWMARK
+                and parse_rule_integer(mask) == 0xffffffff
+                and (inline_mask is None or parse_rule_integer(inline_mask) == parse_rule_integer(mask))
+            ):
+                mark_count += 1
+                continue
+        if (
+            priority == TUNNEL_PRIORITY and not set(rule) - fields and rule.get("src", "all") == "all"
+            and parse_rule_integer(table) == ROUTE_TABLE
+        ):
+            tunnel_count += 1
+            continue
+        if priority in {BYPASS_PRIORITY, MARK_PRIORITY, TUNNEL_PRIORITY}:
+            raise retained_policy_rule_changed(family, rule, priority)
+        if priority == TGWSS_MARK_PRIORITY and relay_required and owned_tgwss_mark_rule(rule, family, relay):
+            relay_count += 1
+            continue
+        if priority < TUNNEL_PRIORITY and (
+            is_standard_local_rule(rule, priority)
+            or inactive_early_lookup(rule, family, allow_routed=has_early_capture) or inert_early_control_flow(rule, priority)
+        ):
+            continue
+        if priority <= TUNNEL_PRIORITY:
+            raise retained_policy_rule_changed(family, rule, priority)
+    if (remaining_bridge_rules or remaining_early or seen_bypass != bypass or mark_count != 1
+            or tunnel_count != 1 or relay_count != int(relay_required)):
+        raise HelperError("The original policy routing rules are incomplete")
+    return missing
+
+
+def find_tunnel_fd_owner(interface_name, proc_root="/proc"):
+    owners = list(itertools.islice(tunnel_fd_owners(interface_name, proc_root), 2))
+    if len(owners) > 1:
+        raise AmbiguousTunnelOwnerError("The tunnel owner is ambiguous")
+    return (owners[0][1], owners[0][2]) if len(owners) == 1 else None
+
+
+def wireguard_interfaces():
+    try:
+        validate_installed_executable(WG_PATH)
+        result = subprocess.run(
+            [WG_PATH, "show", "interfaces"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+        )
+    except MissingHelperDependency:
+        # WireGuard is integrated in Linux; NetworkManager can configure a
+        # kernel device even when the separate wg userspace binary is absent.
+        return kernel_wireguard_interfaces()
+    except (HelperError, OSError, subprocess.SubprocessError):
+        raise WireGuardObservationError("WireGuard interfaces could not be inspected") from None
+    if result.returncode != 0 or len(result.stdout) > 8192 or len(result.stderr) > 8192:
+        raise WireGuardObservationError("WireGuard interfaces could not be inspected")
+    try:
+        interfaces = result.stdout.decode("ascii", "strict").split()
+    except UnicodeDecodeError:
+        raise WireGuardObservationError("WireGuard returned invalid interface data") from None
+    if any(re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", name) is None for name in interfaces):
+        raise WireGuardObservationError("WireGuard returned invalid interface data")
+    return set(interfaces)
+
+
+def kernel_wireguard_interfaces():
+    try:
+        links = query_ip_json(["-d", "link", "show", "type", "wireguard"])
+    except HelperError as failure:
+        raise WireGuardObservationError("WireGuard interfaces could not be inspected") from failure
+    if not isinstance(links, list):
+        raise WireGuardObservationError("WireGuard returned invalid interface data")
+    names = set()
+    for link in links:
+        if (
+            not isinstance(link, dict) or not isinstance(link.get("ifname"), str)
+            or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", link["ifname"]) is None
+            or not isinstance(link.get("linkinfo"), dict) or link["linkinfo"].get("info_kind") != "wireguard"
+            or link["ifname"] in names
+        ):
+            raise WireGuardObservationError("WireGuard returned invalid interface data")
+        names.add(link["ifname"])
+    return names

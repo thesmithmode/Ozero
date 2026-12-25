@@ -56,13 +56,35 @@ private suspend fun refreshOne(
     )
 }
 
+/** Select in provider order, reserving the existing cap for the current manual choice and its chain. */
+internal fun DesktopSubscriptionGroup.capSubscriptionProfiles(protectedIds: Set<String>): DesktopSubscriptionGroup {
+    val limit = DesktopSubscriptionStore.MAX_PROFILES_PER_GROUP
+    if (profiles.size <= limit) return this
+    val keep = profiles.asSequence().filter { it.id in protectedIds }.take(limit).map { it.id }.toMutableSet()
+    for (profile in profiles) {
+        if (keep.size >= limit) break
+        keep.add(profile.id)
+    }
+    return copy(profiles = profiles.filter { it.id in keep })
+}
+
 internal fun sortDesktopSubscriptionProfiles(
     profiles: List<DesktopSubscriptionProfile>,
     byName: Boolean,
+    probeResults: Map<String, ru.ozero.desktop.engines.singbox.DesktopServerProbeResult> = emptyMap(),
 ): List<DesktopSubscriptionProfile> = if (byName) {
     profiles.sortedWith(compareBy<DesktopSubscriptionProfile> { it.name.lowercase() }.thenBy { it.id })
 } else {
-    profiles
+    profiles.sortedWith(
+        compareBy<DesktopSubscriptionProfile> { profile ->
+            val result = probeResults[profile.id]
+            when {
+                result == null -> 1
+                result.isSuccessful -> 0
+                else -> 2
+            }
+        }.thenBy { probeResults[it.id]?.latencyMs ?: Long.MAX_VALUE }
+    )
 }
 
 internal fun dueDesktopSubscriptions(
@@ -71,7 +93,8 @@ internal fun dueDesktopSubscriptions(
 ): List<DesktopSubscriptionGroup> = groups.sortedBy(DesktopSubscriptionGroup::userOrder).filter { group ->
     val updateInterval = group.autoUpdateDelayMinutes.toLong()
         .coerceIn(MIN_UPDATE_DELAY_MINUTES, MAX_UPDATE_DELAY_MINUTES) * MILLIS_PER_MINUTE
-    group.autoUpdate &&
+    !group.local &&
+        group.autoUpdate &&
         hasElapsed(now, group.lastUpdated, updateInterval) &&
         hasElapsed(now, group.lastAttemptAt, FAILURE_RETRY_DELAY_MINUTES * MILLIS_PER_MINUTE)
 }

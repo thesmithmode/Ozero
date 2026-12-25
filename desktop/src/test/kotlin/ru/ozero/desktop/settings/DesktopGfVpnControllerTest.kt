@@ -7,6 +7,7 @@ import java.nio.file.Path
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -14,6 +15,8 @@ import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.gfvpn.GfVpnBackendSource
 import ru.ozero.desktop.engines.gfvpn.GfVpnCachedLink
 import ru.ozero.desktop.engines.gfvpn.GfVpnLatencyProbe
+import ru.ozero.desktop.engines.gfvpn.GfVpnShareLinks
+import ru.ozero.desktop.engines.gfvpn.GfVpnNodeSelector
 import ru.ozero.desktop.engines.gfvpn.GfVpnSubscriptionSource
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Catalog
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
@@ -81,6 +84,56 @@ class DesktopGfVpnControllerTest {
     )
 
     @Test
+    fun `public list node addresses are restricted even after DNS resolution`() {
+        val url = ru.ozero.desktop.engines.gfvpn.GfVpnPublicSource.URL
+        val link = "trojan://test@node.example:443#Public"
+        val settings = GfVpnV2Settings(
+            subscriptionUrls = listOf(url),
+            cachedLinks = listOf(GfVpnCachedLink(link, "sub:" + url)),
+        )
+        val safe = publicSourceSafeAddresses(
+            settings,
+            mapOf(
+                "node.example" to listOf(
+                    "127.0.0.1", "10.0.0.1", "255.255.255.255", "192.0.2.1", "::1", "fd00::1", "2001:db8::1", "8.8.8.8",
+                ),
+                "manual.example" to listOf("127.0.0.1"),
+            )
+        )
+        assertEquals(listOf("8.8.8.8"), safe.getValue("node.example"))
+        assertEquals(listOf("127.0.0.1"), safe.getValue("manual.example"))
+        val localOnly = publicSourceSafeAddresses(settings, mapOf("node.example" to listOf("127.0.0.1")))
+        assertFalse(localOnly.containsKey("node.example"))
+    }
+
+    @Test
+    fun publicNodesNeverProbeOrAddPrivateAddressesToTheStartPlan() {
+        val url = ru.ozero.desktop.engines.gfvpn.GfVpnPublicSource.URL
+        val entries = listOf("bad.example", "good.example").map { host ->
+            GfVpnCachedLink("trojan://test@$host:443?security=tls#$host", "sub:" + url)
+        }
+        val settings = GfVpnV2Settings(subscriptionUrls = listOf(url), cachedLinks = entries, lastRefreshMs = 1)
+        val probed = mutableListOf<String>()
+        val addresses: (List<String>) -> Map<String, List<String>> = { hosts ->
+            hosts.associateWith { host -> if (host == "bad.example") listOf("127.0.0.1") else listOf("8.8.8.8") }
+        }
+        val controller = DesktopGfVpnController(
+            store = DesktopGfVpnSettingsStore(dir.resolve("gfvpn-public.json")),
+            runtime = { runtime("Linux") },
+            probe = GfVpnLatencyProbe { node ->
+                probed += node.host
+                1
+            },
+            resolveDual = addresses,
+            resolveIpv4 = addresses,
+        )
+        controller.measure(settings)
+        assertEquals(listOf("8.8.8.8"), probed)
+        val plan = controller.prepareStart(settings).getOrThrow()
+        assertEquals(listOf("8.8.8.8"), plan.upstreamHosts)
+    }
+
+    @Test
     fun savesLoadsRefreshesAndPersistsCachedSubscriptionNodes() {
         val controller = controller()
         assertEquals(GfVpnV2Settings(), controller.load().getOrThrow())
@@ -94,6 +147,101 @@ class DesktopGfVpnControllerTest {
         assertEquals(7L, refreshed.lastRefreshMs)
         assertEquals(listOf("🇳🇱 Slow", "🇩🇪 Fast"), controller.nodes(refreshed).map { it.name })
         assertEquals(refreshed, controller.load().getOrThrow())
+    }
+
+    @Test
+    fun individuallyValidLargeSourcesFitTheStoreAndKeepTheExactSelectedServer() {
+        val path = dir.resolve("bounded-gfvpn.json")
+        val urls = (1..3).map { "https://source$it.example/list" }
+        val longPath = "p".repeat(2500)
+        fun link(source: String, index: Int) =
+            "trojan://pw@n$index.$source:443?type=ws&path=/$longPath#Node$index"
+        val selected = GfVpnShareLinks.parse(link("source3.example", 600))
+        val catalogue = GfVpnV2Catalog(
+            GfVpnSubscriptionSource { uri, _ ->
+                (1..600).joinToString("\n") { link(uri.host, it) }.also {
+                    assertTrue(it.toByteArray(Charsets.UTF_8).size <= 2 * 1024 * 1024)
+                }
+            }
+        )
+        val controller = DesktopGfVpnController(
+            store = DesktopGfVpnSettingsStore(path),
+            catalog = catalogue,
+            clock = { 7L },
+        )
+        val requested = GfVpnV2Settings(subscriptionUrls = urls, selection = selected.key)
+        val (result, warnings) = controller.refresh(requested).getOrThrow()
+        assertTrue(warnings.single().contains("Кэш gfVPN ограничен"))
+        assertTrue(Files.size(path) <= 4L * 1024 * 1024)
+        assertTrue(result.cachedLinks.size < 1800)
+        assertEquals(urls.map { "sub:$it" }.toSet(), result.cachedLinks.map { it.source }.toSet())
+        assertEquals(selected.key, GfVpnNodeSelector.filter(controller.nodes(result), selected.key).single().key)
+        assertEquals(result, controller.load().getOrThrow())
+        assertFalse(result.lastRefreshIncomplete)
+    }
+
+    @Test
+    fun oversizedRefreshKeepsAllPreviousNodesFromFailedSourcesBeforeNewEntries() {
+        val path = dir.resolve("retained-gfvpn.json")
+        val urls = (1..3).map { "https://source$it.example/list" }
+        var failed = false
+        val payload = "p".repeat(2500)
+        val catalogue = GfVpnV2Catalog(
+            GfVpnSubscriptionSource { uri, _ ->
+                if (failed && uri.host != "source3.example") throw IOException("synthetic offline")
+                (1..600).joinToString("\n") { "trojan://pw@n$it.${uri.host}:443?type=ws&path=/$payload#Node$it" }
+            }
+        )
+        val controller = DesktopGfVpnController(
+            store = DesktopGfVpnSettingsStore(path), catalog = catalogue, clock = { 7L },
+        )
+        val original = controller.refresh(GfVpnV2Settings(subscriptionUrls = urls.take(2))).getOrThrow().first
+        assertEquals(1200, original.cachedLinks.size)
+        failed = true
+        val (bounded, errors) = controller.refresh(original.copy(subscriptionUrls = urls)).getOrThrow()
+        assertEquals(original.cachedLinks, bounded.cachedLinks.filter { it.source != "sub:${urls[2]}" })
+        assertTrue(bounded.cachedLinks.any { it.source == "sub:${urls[2]}" })
+        assertTrue(bounded.cachedLinks.size < 1800)
+        assertTrue(bounded.lastRefreshIncomplete)
+        assertEquals(3, errors.size)
+        assertEquals(bounded, controller.load().getOrThrow())
+        assertTrue(Files.size(path) <= 4L * 1024 * 1024)
+    }
+
+    @Test
+    fun initialSourceCanStartBeforeCacheAndExposesRefreshWithoutOverwritingStore() {
+        val fetched = mutableListOf<String>()
+        val controller = controller(onFetch = { fetched += it })
+        val settings = GfVpnV2Settings(subscriptionUrls = listOf("https://sub.example/a"))
+        controller.save(settings).getOrThrow()
+        assertTrue(controller.hasStartInput(settings, emptyList()))
+        assertTrue(fetched.isEmpty())
+        assertFalse(controller.hasStartInput(GfVpnV2Settings(subscriptionUrls = listOf("invalid")), emptyList()))
+        val plan = controller.prepareStart(settings).getOrThrow()
+        val refreshed = checkNotNull(plan.initialRefresh)
+        assertEquals(listOf("https://sub.example/a"), fetched)
+        assertEquals(listOf("fast.example"), controller.nodes(refreshed.settings).map { it.host })
+        assertEquals(settings, controller.load().getOrThrow())
+        controller.save(refreshed.settings).getOrThrow()
+        assertNull(controller.prepareStart(refreshed.settings).getOrThrow().initialRefresh)
+        assertEquals(1, fetched.size)
+    }
+
+    @Test
+    fun failedInitialSourcePreservesRetryMetadataWithoutWritingOnTheWorker() {
+        val controller = controller(subscription = null)
+        val settings = GfVpnV2Settings(subscriptionUrls = listOf("https://sub.example/a"))
+        controller.save(settings).getOrThrow()
+        val failure = assertInstanceOf(
+            DesktopGfVpnStartFailure::class.java,
+            controller.prepareStart(settings).exceptionOrNull(),
+        )
+        assertEquals("Не удалось загрузить серверы gfVPN. Проверьте подписку и сеть.", failure.message)
+        assertEquals(7L, failure.initialRefresh.settings.lastRefreshMs)
+        assertTrue(failure.initialRefresh.settings.lastRefreshIncomplete)
+        assertTrue(failure.initialRefresh.settings.cachedLinks.isEmpty())
+        assertEquals(1, failure.initialRefresh.errors.size)
+        assertEquals(settings, controller.load().getOrThrow())
     }
 
     @Test
@@ -253,6 +401,23 @@ class DesktopGfVpnControllerTest {
     }
 
     @Test
+    fun cachedExplicitSelectionStartsWithoutRefreshingAnUnrelatedSource() {
+        val requests = mutableListOf<String>()
+        val controller = controller(onFetch = { requests += it })
+        val loaded = "https://sub.example/loaded"
+        val settings = GfVpnV2Settings(
+            subscriptionUrls = listOf(loaded, "https://sub.example/unrelated"),
+            cachedLinks = listOf(GfVpnCachedLink(fast, GfVpnV2Catalog.SUBSCRIPTION + loaded)),
+        )
+        val selected = settings.copy(selection = controller.nodes(settings).single().key)
+        assertTrue(controller.validateStart(selected).isSuccess)
+        val plan = controller.prepareStart(selected).getOrThrow()
+        assertEquals(listOf("192.0.2.1", "2001:db8::1"), plan.upstreamHosts)
+        assertNull(plan.initialRefresh)
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test
     fun cachedKeyFromRemovedSourceCannotBypassRefresh() {
         val requests = mutableListOf<String>()
         val controller = controller(subscription = slow, onFetch = { requests += it })
@@ -261,15 +426,22 @@ class DesktopGfVpnControllerTest {
             subscriptionUrls = listOf(subscription),
             cachedLinks = listOf(GfVpnCachedLink(fast, "sub:https://sub.example/old")),
         )
-        val selected = settings.copy(selection = controller.nodes(settings).single().key)
+        assertTrue(controller.nodes(settings).isEmpty())
+        val removedKey = controller.nodes(GfVpnV2Settings(manualLinks = fast)).single().key
+        val selected = settings.copy(selection = removedKey)
         assertTrue(controller.prepareStart(selected).isFailure)
         assertEquals(listOf(subscription), requests)
+        requests.clear()
+        val withoutSource = selected.copy(subscriptionUrls = emptyList())
+        assertFalse(controller.hasStartInput(withoutSource, controller.nodes(withoutSource)))
+        assertTrue(controller.prepareStart(withoutSource).isFailure)
+        assertTrue(requests.isEmpty())
     }
 
     @Test
     fun unsupportedPlatformDoesNotReadSources() {
         val requests = mutableListOf<String>()
-        val controller = controller(os = "Windows 11", onFetch = { requests += it })
+        val controller = controller(os = "Mac OS X", onFetch = { requests += it })
         val settings = GfVpnV2Settings(subscriptionUrls = listOf("https://sub.example/new"))
         assertEquals(GfVpnV2Runtime.UNSUPPORTED_MESSAGE, controller.prepareStart(settings).exceptionOrNull()?.message)
         assertTrue(requests.isEmpty(), requests.toString())
@@ -289,10 +461,7 @@ class DesktopGfVpnControllerTest {
         assertEquals(DesktopGfVpnController.MISSING_NODES_MESSAGE, missing.exceptionOrNull()?.message)
 
         val windows = controller(os = "Windows 11")
-        assertFalse(windows.supported)
-        assertEquals(
-            GfVpnV2Runtime.UNSUPPORTED_MESSAGE,
-            windows.prepareStart(GfVpnV2Settings(manualLinks = fast)).exceptionOrNull()?.message,
-        )
+        assertTrue(windows.supported)
+        assertTrue(windows.prepareStart(GfVpnV2Settings(manualLinks = fast)).isSuccess)
     }
 }

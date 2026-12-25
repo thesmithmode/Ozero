@@ -1,10 +1,13 @@
+import errno
 import http.client
 import ipaddress
 import json
 import pathlib
 import re
+import secrets
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 
@@ -45,6 +48,20 @@ def route(address):
 
 def check_dns(index, host):
     ipaddress.IPv4Address(resolver)
+    # Root-owned nft rules are not visible to this unprivileged verifier.
+    # Never hand an unchecked resolver to libc. For a valid static/stub
+    # configuration, prove the tunnel transport independently with bound DNS.
+    lines = pathlib.Path("/etc/resolv.conf").read_text().splitlines()
+    nameservers = [line.split()[1] for line in lines if line.split()[:1] == ["nameserver"] and len(line.split()) >= 2]
+    if not nameservers:
+        finish("unavailable")
+    resolved = {"127.0.0.53", "127.0.0.54"}
+    if not set(nameservers) <= resolved:
+        if set(nameservers) & resolved:
+            finish("unavailable")
+        for server in nameservers:
+            ipaddress.ip_address(server)
+        return False
     link = "Link " + str(index) + " (" + device + "):"
     servers = query("/usr/bin/resolvectl", "dns", device).split()
     if servers != link.split() + [resolver]:
@@ -59,11 +76,66 @@ def check_dns(index, host):
             suffix = name.lstrip("~").lower().rstrip(".")
             if not suffix or host == suffix or host.endswith("." + suffix):
                 finish("unavailable")
-    lines = pathlib.Path("/etc/resolv.conf").read_text().splitlines()
-    nameservers = [line.split()[1] for line in lines if line.split()[:1] == ["nameserver"]]
-    if not nameservers or not set(nameservers) <= {"127.0.0.53", "127.0.0.54", resolver}:
-        finish("unavailable")
     route(resolver)
+    return True
+
+
+def skip_dns_name(packet, offset):
+    for _ in range(128):
+        if offset >= len(packet):
+            raise ValueError("Incomplete DNS name")
+        length = packet[offset]
+        offset += 1
+        if length == 0:
+            return offset
+        if length & 0xc0 == 0xc0:
+            if offset >= len(packet) or ((length & 0x3f) << 8 | packet[offset]) >= len(packet):
+                raise ValueError("Invalid DNS compression pointer")
+            return offset + 1
+        if length > 63 or offset + length > len(packet):
+            raise ValueError("Invalid DNS label")
+        offset += length
+    raise ValueError("DNS name is too long")
+
+
+def parse_scoped_dns_a(packet, transaction, question):
+    if len(packet) < 12:
+        return []
+    response_id, flags, questions, answers, _, _ = struct.unpack_from("!6H", packet)
+    if (response_id != transaction or not flags & 0x8000 or flags & 0x7a0f
+            or questions != 1 or answers > 32 or packet[12:12 + len(question)] != question):
+        return []
+    offset = 12 + len(question)
+    addresses = []
+    for _ in range(answers):
+        offset = skip_dns_name(packet, offset)
+        if offset + 10 > len(packet):
+            return []
+        kind, cls, _, size = struct.unpack_from("!HHIH", packet, offset)
+        offset += 10
+        if offset + size > len(packet):
+            return []
+        if kind == 1 and cls == 1 and size == 4:
+            addresses.append(str(ipaddress.IPv4Address(packet[offset:offset + 4])))
+        offset += size
+    return addresses
+
+
+def scoped_dns_a(host):
+    route(resolver)
+    transaction = secrets.randbits(16)
+    question = b"".join(bytes((len(label),)) + label.encode("ascii") for label in host.split(".")) + b"\0\0\1\0\1"
+    packet = struct.pack("!6H", transaction, 0x0100, 1, 0, 0, 0) + question
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as raw:
+        raw.settimeout(2)
+        raw.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, device.encode() + b"\0")
+        raw.bind((source, 0))
+        raw.connect((resolver, 53))
+        raw.send(packet)
+        response = raw.recv(4097)
+    if len(response) > 4096:
+        return []
+    return parse_scoped_dns_a(response, transaction, question)
 
 
 def trace(payload):
@@ -113,32 +185,53 @@ def probe():
     context = ssl.create_default_context()
     if not context.cert_store_stats()["x509_ca"]:
         finish("unavailable")
+    request_attempts = 0
+    network_failures = 0
     for host in sys.argv[5:]:
         if host not in paths:
             finish("unavailable")
-        check_dns(owner[0], host)
+        system_dns_verified = check_dns(owner[0], host)
         try:
-            results = socket.getaddrinfo(host + ".", 443, socket.AF_INET, socket.SOCK_STREAM)
-        except socket.gaierror:
+            if system_dns_verified:
+                results = socket.getaddrinfo(host + ".", 443, socket.AF_INET, socket.SOCK_STREAM)
+                addresses = [entry[4][0] for entry in results]
+            else:
+                addresses = scoped_dns_a(host)
+        except PermissionError:
+            finish("unavailable")
+        except (OSError, ValueError):
             continue
-        addresses = [entry[4][0] for entry in results]
         network = ipaddress.ip_network(fake_range)
         if not addresses or any(ipaddress.ip_address(ip) not in network for ip in addresses):
             continue
         route(addresses[0])
         if identity() != owner:
             finish("route")
+        request_attempts += 1
         try:
             info = request(host, addresses[0], context)
         except PermissionError:
             finish("unavailable")
-        except (OSError, http.client.HTTPException, ValueError, TypeError, KeyError):
+        except ssl.SSLError:
+            continue
+        except (ConnectionError, TimeoutError):
+            network_failures += 1
+            continue
+        except OSError as failure:
+            if failure.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ECONNRESET, errno.ECONNREFUSED):
+                network_failures += 1
+            continue
+        except (http.client.HTTPException, ValueError, TypeError, KeyError):
             continue
         if info:
             route(addresses[0])
             if identity() != owner:
                 finish("route")
-            finish("ok", **info)
+            if system_dns_verified:
+                finish("ok", **info)
+            finish("egress")  # protected traffic proven; system resolver still unverified
+    if network_failures >= 2 and request_attempts == network_failures:
+        finish("endpoints")
     finish("unavailable")
 
 

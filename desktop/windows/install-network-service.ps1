@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$ExpectedThumbprint,
-    [Parameter(Mandatory = $true)][string]$ExpectedPackageManifestSha256
+    [Parameter(Mandatory = $true)][string]$ExpectedPackageManifestSha256,
+    [switch]$Standalone
 )
 $ErrorActionPreference = 'Stop'
 
@@ -25,24 +26,73 @@ function Assert-Administrator {
 }
 
 Assert-Administrator
+Assert-OzeroProtectedParent -Path $env:ProgramFiles
 $packageRoot = Join-Path $PSScriptRoot 'package'
 Test-OzeroPackage -Root $packageRoot -ExpectedManifestSha256 $ExpectedPackageManifestSha256 -ExpectedThumbprint $ExpectedThumbprint
 
-$installDir = Join-Path $env:ProgramFiles 'Ozero'
+$runtimeName = if ($Standalone) { 'OzeroServiceApp' } else { 'Ozero' }
+$installDir = Join-Path $env:ProgramFiles $runtimeName
 $serviceExe = Join-Path $installDir 'Ozero.exe'
 $dataDir = Join-Path $env:ProgramData 'Ozero\NetworkService'
-if (Test-Path -LiteralPath $installDir) { throw 'Ozero is already installed. Use update-network-service.ps1.' }
+$dataRoot = Split-Path -Parent $dataDir
+Assert-OzeroSafeAncestors -Path $installDir
+Assert-OzeroSafeAncestors -Path $dataRoot
+if (Test-Path -LiteralPath $dataRoot) { Assert-OzeroSafeTree -Root $dataRoot }
+$installDirectoryExisted = Test-Path -LiteralPath $installDir
+if ($installDirectoryExisted) { Assert-OzeroSafeTree -Root $installDir }
 $existing = Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue
-if ($existing) { throw 'The Ozero network service already exists without its installation directory. Preserve it and resolve it before installing.' }
-
+if ($existing) {
+    throw 'The Ozero network service already exists. Preserve it and use the signed updater.'
+}
 $installDirectoryCreated = $false
+$runtimeMarker = Join-Path $dataDir 'installed-runtime-owner.txt'
+$msiMarker = Join-Path $dataDir 'installed-msi-owner.txt'
+$msiMarkerCreated = $false
+$msiProductCode = Get-OzeroMsiProductCode
+if ($Standalone -and $msiProductCode) {
+    throw 'An Ozero MSI registration exists. Preserve it and use its original installer.'
+}
+if (-not $installDirectoryExisted -and $msiProductCode) {
+    throw 'An Ozero MSI registration exists without its runtime. Preserve it and repair the MSI installation.'
+}
+if (Test-Path -LiteralPath $runtimeMarker) {
+    throw 'A service-owned runtime marker already exists. Preserve it and resolve the previous installation before continuing.'
+}
+if (Test-Path -LiteralPath $msiMarker) {
+    throw 'A previous MSI ownership marker exists; preserve it and resolve the previous service installation.'
+}
+if ($installDirectoryExisted) {
+    if (-not (Test-Path -LiteralPath (Join-Path $installDir 'Ozero.exe') -PathType Leaf) -or
+        -not (Test-Path -LiteralPath (Join-Path $installDir 'app') -PathType Container)) {
+        throw 'The existing Ozero installation is incomplete; preserve it and repair it before installing the service.'
+    }
+    Test-OzeroPackage `
+        -Root $installDir `
+        -ManifestPath (Join-Path $packageRoot 'package.sha256') `
+        -ExpectedManifestSha256 $ExpectedPackageManifestSha256 `
+        -ExpectedThumbprint $ExpectedThumbprint
+}
 $serviceCreated = $false
 try {
-    New-Item -ItemType Directory -Path $installDir | Out-Null
-    $installDirectoryCreated = $true
-    Get-ChildItem -LiteralPath $packageRoot -Force | Copy-Item -Destination $installDir -Recurse -Force
+    if (-not $installDirectoryExisted) {
+        New-Item -ItemType Directory -Path $installDir -ErrorAction Stop | Out-Null
+        $installRoot = Get-Item -LiteralPath $installDir -Force -ErrorAction Stop
+        if (($installRoot.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw 'Installation root cannot be a reparse point.'
+        }
+        $installDirectoryCreated = $true
+        Get-ChildItem -LiteralPath $packageRoot -Force | Copy-Item -Destination $installDir -Recurse -Force
+    }
     Set-OzeroInstallAcl -InstallDirectory $installDir
-    Test-OzeroPackage -Root $installDir -ExpectedManifestSha256 $ExpectedPackageManifestSha256 -ExpectedThumbprint $ExpectedThumbprint
+    if ($installDirectoryExisted) {
+        Test-OzeroPackage `
+            -Root $installDir `
+            -ManifestPath (Join-Path $packageRoot 'package.sha256') `
+            -ExpectedManifestSha256 $ExpectedPackageManifestSha256 `
+            -ExpectedThumbprint $ExpectedThumbprint
+    } else {
+        Test-OzeroPackage -Root $installDir -ExpectedManifestSha256 $ExpectedPackageManifestSha256 -ExpectedThumbprint $ExpectedThumbprint
+    }
 
     & sc.exe create OzeroNetworkBroker binPath= "`"$serviceExe`" --windows-network-service" start= auto obj= LocalSystem DisplayName= 'Ozero Network Broker' | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not register the Ozero network service.' }
@@ -54,6 +104,13 @@ try {
     & sc.exe failure OzeroNetworkBroker reset= 86400 actions= restart/5000/restart/5000/restart/30000 | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not configure automatic network-state recovery after a service crash.' }
     Set-OzeroServiceDataAcl -DataDirectory $dataDir
+    if ($installDirectoryCreated) {
+        Set-Content -LiteralPath $runtimeMarker `
+            -Value 'ozero-network-service-installer-v1' -Encoding ascii
+    } elseif ($msiProductCode) {
+        $msiMarkerCreated = $true
+        Set-Content -LiteralPath $msiMarker -Value $msiProductCode -Encoding ascii
+    }
     & sc.exe start OzeroNetworkBroker | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not start Ozero network service.' }
     Wait-OzeroServiceTransition `
@@ -91,7 +148,13 @@ try {
             throw "Installation failed and the newly created service remains registered; package files were preserved at '$installDir'. Original error: $($installFailure.Exception.Message)"
         }
     }
+    if ($msiMarkerCreated -and (Test-Path -LiteralPath $msiMarker)) {
+        Remove-Item -LiteralPath $msiMarker -Force -ErrorAction Stop
+    }
     if ($installDirectoryCreated) {
+        if (Test-Path -LiteralPath $runtimeMarker) {
+            Remove-Item -LiteralPath $runtimeMarker -Force -ErrorAction Stop
+        }
         Remove-Item -LiteralPath $installDir -Recurse -Force
     }
     throw $installFailure

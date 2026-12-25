@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -57,7 +58,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
     @Test
     fun `header back returns settings links to settings then home`() {
         withApp {
-            for (link in listOf("Серверы / Double-hop", "Раздельное туннелирование")) {
+            for (link in listOf("gfVPN", "Цепочка sing-box", "Раздельное туннелирование")) {
                 clickDock("Настройки")
                 clickText(link)
                 onNodeWithContentDescription("Назад").assertIsDisplayed()
@@ -169,7 +170,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
 
                 val destinations = listOf(
                     "Auto-режим", "ByeDPI args", "DNS для TUN", "FPTN", "gfVPN",
-                    "Opera Proxy", "Telegram WSS", "URnetwork", "WARP", "WARP 2 (MASQUE)",
+                    "Opera Proxy", "Telegram WSS", "URnetwork", "WARP",
                     "Sing-box", "Логи",
                     "Статистика трафика", "Экспорт / Импорт", "Язык", "О приложении",
                 )
@@ -314,24 +315,29 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
     }
 
     @Test
-    fun `WARP and MASQUE open independently and browsing never changes selection`() {
+    fun `WARP transports share one menu and changing the saved engine takes an explicit action`() {
         DesktopPreferencesStore().save(DesktopUserPreferences(manualEngineId = DesktopEngineOption.WARP.name))
         withApp {
             clickDock("Настройки")
             onNodeWithTag("desktop-settings-engine-warp").assertIsSelected()
-            clickText("WARP 2 (MASQUE)")
-            onNodeWithText("Зарегистрировать WARP").assertExists()
-            back()
-            onNodeWithTag("desktop-settings-engine-warp").assertIsSelected()
-            onNodeWithTag("desktop-settings-engine-masque").performSemanticsAction(SemanticsActions.OnClick)
-            settle()
-            assertEquals(DesktopEngineOption.MASQUE.name, DesktopPreferencesStore().load().manualEngineId)
+            onNodeWithTag("desktop-settings-engine-masque").assertDoesNotExist()
             clickText("WARP")
             onNodeWithTag("warp_info_button").assertExists()
-            onNodeWithTag("warp_transport").assertDoesNotExist()
-            back()
-            clickText("WARP 2 (MASQUE)")
+            onNodeWithTag("warp_transport_awg").assertIsSelected()
+            onNodeWithTag("warp_transport_masque").performClick()
+            settle()
             onNodeWithText("Зарегистрировать WARP").assertExists()
+            assertEquals(DesktopEngineOption.WARP.name, DesktopPreferencesStore().load().manualEngineId)
+            onNodeWithTag("warp_transport_apply").performClick()
+            settle()
+            assertEquals(DesktopEngineOption.MASQUE.name, DesktopPreferencesStore().load().manualEngineId)
+            back()
+            onNodeWithTag("desktop-settings-engine-warp").assertIsSelected()
+            clickText("WARP")
+            onNodeWithTag("warp_transport_masque").assertIsSelected()
+            onNodeWithTag("warp_transport_awg").performClick()
+            settle()
+            onNodeWithTag("warp_info_button").assertExists()
             back()
             assertEquals(DesktopEngineOption.MASQUE.name, DesktopPreferencesStore().load().manualEngineId)
         }
@@ -339,12 +345,9 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
         withApp {
             clickDock("Настройки")
             clickText("WARP")
-            onNodeWithTag("warp_info_button").assertExists()
-            onNodeWithTag("warp_transport").assertDoesNotExist()
-            back()
-            clickText("WARP 2 (MASQUE)")
+            onNodeWithTag("warp_transport_masque").performClick()
+            settle()
             onNodeWithText("Зарегистрировать WARP").assertExists()
-            // Auto mode is not switched to a manual engine by browsing transports.
             assertEquals(null, DesktopPreferencesStore().load().manualEngineId)
         }
     }
@@ -419,7 +422,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
     fun `root share link import validates selects and persists only the Sing-box profile identity`() {
-        val singboxScroll = ScrollState(0)
+        val singboxScroll = LazyListState()
         withApp(singboxSettingsScrollState = singboxScroll) {
             clickDock("Настройки")
             clickText("Sing-box")
@@ -467,7 +470,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             DesktopEngineOption.SINGBOX.name to "Sing-box",
             DesktopEngineOption.FPTN.name to "FPTN",
             DesktopEngineOption.OPERA.name to "Opera Proxy",
-            DesktopEngineOption.MASQUE.name to "WARP 2 (MASQUE)",
+            DesktopEngineOption.MASQUE.name to "WARP",
         )
 
         // The Servers dock item is a context-sensitive route: it opens the selected engine's

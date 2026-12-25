@@ -29,9 +29,14 @@ go_license_source="$repo_root/desktop/src/main/resources/native/warp/linux-x86_6
 awg_manifest_source="$repo_root/desktop/src/main/resources/native/warp/linux-x86_64/source-manifest.json"
 byedpi_source="$repo_root/desktop/src/main/resources/native/byedpi/linux-x86_64/ciadpi"
 singbox_source="$repo_root/desktop/src/main/resources/native/singbox/linux-x86_64/sing-box"
+singbox_library_source="$repo_root/desktop/src/main/resources/native/singbox/linux-x86_64/libcronet.so"
 singbox_license_source="$repo_root/desktop/src/main/resources/native/singbox/linux-x86_64/LICENSE"
+fptn_stager="$script_dir/stage-linux-fptn-runtime.py"
+fptn_source="$repo_root/desktop/src/main/resources/native/fptn/linux-x86_64"
 policy_source="$repo_root/desktop/linux/org.ozero.vpn.policy"
 auth_source="$repo_root/desktop/linux/ozero-auth-agent.c"
+tray_source="$repo_root/desktop/linux/ozero-tray.py"
+icon_source="$repo_root/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"
 auth_policy="$repo_root/desktop/linux/ozero-auth-policy.h"
 rulesets_list="$repo_root/desktop/rulesets/bundled.txt"
 rulesets_fetcher="$repo_root/desktop/scripts/rulesets/fetch_rulesets.py"
@@ -42,7 +47,7 @@ temporary_root="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 [[ -d "$deb_dir" && ! -L "$deb_dir" ]] || fail "Gradle Debian output directory is missing or is a symlink: $deb_dir"
 for source in "$helper_source" "$helper_assembler" "$hev_source" "$hev_sha256_source" "$awg_go_source" "$awg_tools_source" \
   "$awg_go_license_source" "$awg_tools_license_source" "$go_license_source" \
-  "$awg_manifest_source" "$byedpi_source" "$singbox_source" "$singbox_license_source" "$policy_source" "$auth_source" "$auth_policy"; do
+  "$fptn_stager" "$awg_manifest_source" "$byedpi_source" "$singbox_source" "$singbox_library_source" "$singbox_license_source" "$policy_source" "$auth_source" "$auth_policy" "$tray_source" "$icon_source"; do
   [[ -f "$source" && ! -L "$source" && -s "$source" ]] || fail "required payload file is missing, empty, or a symlink: $source"
 done
 python3 "$helper_assembler" --check || fail "generated Linux helper is stale"
@@ -119,14 +124,24 @@ package_file="${packages[0]}"
 package_root="$scratch/package-root"
 mkdir -p -- "$package_root"
 dpkg-deb --raw-extract "$package_file" "$package_root"
-python3 "$script_dir/set-linux-startup-wm-class.py" "$package_root"
+entry="$(python3 "$script_dir/set-linux-startup-wm-class.py" "$package_root")"
+# Use the same verified branded PNG as Android, not jpackage's generic Kotlin icon.
+for icon_parent in "$package_root/opt" "$package_root/opt/ozero" "$package_root/opt/ozero/lib"; do
+  [[ -d "$icon_parent" && ! -L "$icon_parent" ]] || fail "unsafe application icon directory"
+done
+package_icon="$package_root/opt/ozero/lib/Ozero.png"
+[[ -f "$package_icon" && ! -L "$package_icon" ]] || fail "application icon is missing"
+cmp -s "$icon_source" "$package_icon" || fail "jpackage did not use the Ozero launcher icon"
+grep -Fxq 'Icon=/opt/ozero/lib/Ozero.png' "$entry" || fail "desktop entry does not use the Ozero launcher icon"
 control_file="$package_root/DEBIAN/control"
 [[ -d "$package_root/DEBIAN" && ! -L "$package_root/DEBIAN" ]] || fail "extracted Debian control directory is missing or is a symlink"
 [[ -f "$control_file" && ! -L "$control_file" ]] || fail "extracted Debian control file is missing"
 
+update_control_after_staging() {
 python3 - "$control_file" <<'PY'
 from pathlib import Path
 import re
+import stat
 import sys
 
 control = Path(sys.argv[1])
@@ -193,6 +208,7 @@ time64_alternatives = {
 }
 baseline = (
     "libasound2t64 | libasound2", "libc6", "libexpat1", "libfontconfig1", "libfreetype6",
+    "fonts-wqy-microhei | fonts-noto-cjk", "fonts-lohit-deva | fonts-noto-core",
     "libgl1", "libpng16-16t64 | libpng16-16", "libx11-6", "libxext6", "libxi6",
     "libxrender1", "libxtst6", "libgtk-3-0t64 | libgtk-3-0", "xdg-utils", "zlib1g",
 )
@@ -237,6 +253,22 @@ def format_dependencies(field, items):
     result.append(current)
     return result
 
+# Debian Policy 5.6.20: measure the shipped payload, not the original jpackage tree.
+root = control.parent.parent
+installed_kib = 1  # The data archive includes its root directory.
+seen = set()
+for path in root.rglob("*"):
+    if path.relative_to(root).parts[0] == "DEBIAN":
+        continue
+    info = path.lstat()
+    if stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
+        identity = (info.st_dev, info.st_ino)
+        if identity not in seen:
+            installed_kib += (info.st_size + 1023) // 1024
+            seen.add(identity)
+    else:
+        installed_kib += 1
+
 new_lines = []
 for record in records:
     field = record["name"].lower()
@@ -244,15 +276,17 @@ for record in records:
         new_lines.extend(format_dependencies("Depends", dependencies))
     elif field == "recommends":
         new_lines.extend(format_dependencies("Recommends", recommendations))
-    else:
+    elif field != "installed-size":
         new_lines.extend(record["lines"])
         if field == "package":
             if not depends_fields:
                 new_lines.extend(format_dependencies("Depends", dependencies))
             if not recommends_fields:
                 new_lines.extend(format_dependencies("Recommends", recommendations))
+new_lines.append(f"Installed-Size: {installed_kib}")
 control.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
 PY
+}
 
 python3 - "$package_root/DEBIAN" <<'PY'
 from pathlib import Path
@@ -299,13 +333,21 @@ if not {"postinst", "prerm"}.issubset(patched_scripts):
     )
 
 hooks = {
+    # dpkg unwinds a failed prerm by invoking the old postinst, not just postrm.
+    # resume is idempotent and retains the maintenance lock if cleanup is unsafe.
     "postinst": (
-        'if [ "${1:-}" = "configure" ]; then\n'
-        '  if ! /usr/bin/env -i PATH=/usr/bin:/bin /usr/libexec/ozero/ozero-net-helper resume; then\n'
-        '    printf "%s\\n" "Ozero could not resume VPN sessions after package setup." >&2\n'
-        '    exit 1\n'
-        '  fi\n'
-        'fi\n'
+        'case "${1:-}" in\n'
+        '  configure|abort-upgrade|abort-remove|abort-deconfigure)\n'
+        '    if ! /usr/bin/env -i PATH=/usr/bin:/bin /usr/libexec/ozero/ozero-net-helper resume; then\n'
+        '      printf "%s\\n" "Ozero could not resume VPN sessions after package setup or recovery." >&2\n'
+        '      exit 1\n'
+        '    fi\n'
+        # jpackage's prerm already unregistered the menu; its postinst only registers on configure.
+        '    if [ "$1" != configure ]; then\n'
+        '      XDG_DATA_DIRS=/usr/share xdg-desktop-menu install /opt/ozero/lib/ozero-Ozero.desktop || exit 1\n'
+        '    fi\n'
+        '    ;;\n'
+        'esac\n'
     ),
     "prerm": (
         'if [ "${1:-}" = "remove" ] || [ "${1:-}" = "upgrade" ]; then\n'
@@ -376,6 +418,7 @@ chmod 0755 \
 for destination in \
   "$package_root/usr/libexec/ozero/ozero-net-helper" \
   "$package_root/usr/libexec/ozero/ozero-auth-agent" \
+  "$package_root/usr/libexec/ozero/ozero-tray.py" \
   "$package_root/usr/libexec/ozero/hev-socks5-tunnel" \
   "$package_root/usr/libexec/ozero/hev-runtime.sha256" \
   "$package_root/usr/libexec/ozero/amneziawg-go" \
@@ -386,6 +429,7 @@ for destination in \
   "$package_root/usr/libexec/ozero/warp-source-manifest.json" \
   "$package_root/usr/libexec/ozero/ciadpi" \
   "$package_root/usr/libexec/ozero/sing-box" \
+  "$package_root/usr/libexec/ozero/libcronet.so" \
   "$package_root/usr/libexec/ozero/SING-BOX-LICENSE.txt" \
   "$package_root/usr/share/polkit-1/actions/org.ozero.vpn.policy"; do
   [[ ! -L "$destination" ]] || fail "package contains a symlink at a required payload path: ${destination#"$package_root"}"
@@ -395,6 +439,7 @@ staged_helper="$package_root/usr/libexec/ozero/ozero-net-helper"
 python3 "$helper_assembler" --output "$staged_helper" || fail "failed to generate staged Linux helper"
 [[ -f "$staged_helper" && ! -L "$staged_helper" ]] || fail "staged Linux helper was not generated as a regular file"
 install -m 0755 "$scratch/ozero-auth-agent" "$package_root/usr/libexec/ozero/ozero-auth-agent"
+install -m 0644 "$tray_source" "$package_root/usr/libexec/ozero/ozero-tray.py"
 install -m 0755 "$hev_source" "$package_root/usr/libexec/ozero/hev-socks5-tunnel"
 install -m 0644 "$hev_sha256_source" "$package_root/usr/libexec/ozero/hev-runtime.sha256"
 install -m 0755 "$awg_go_source" "$package_root/usr/libexec/ozero/amneziawg-go"
@@ -405,7 +450,9 @@ install -m 0644 "$go_license_source" "$package_root/usr/libexec/ozero/GO-LICENSE
 install -m 0644 "$awg_manifest_source" "$package_root/usr/libexec/ozero/warp-source-manifest.json"
 install -m 0755 "$byedpi_source" "$package_root/usr/libexec/ozero/ciadpi"
 install -m 0755 "$singbox_source" "$package_root/usr/libexec/ozero/sing-box"
+install -m 0644 "$singbox_library_source" "$package_root/usr/libexec/ozero/libcronet.so"
 install -m 0644 "$singbox_license_source" "$package_root/usr/libexec/ozero/SING-BOX-LICENSE.txt"
+python3 "$fptn_stager" --source "$fptn_source" --package-root "$package_root" || fail "could not stage the exact immutable FPTN runtime"
 install -m 0644 "$policy_source" "$package_root/usr/share/polkit-1/actions/org.ozero.vpn.policy"
 for directory in "$package_root/usr/lib" "$package_root/usr/lib/ozero" "$package_root/usr/lib/ozero/rulesets"; do
   [[ ! -L "$directory" ]] || fail "package contains a symlink in a required path: ${directory#"$package_root"}"
@@ -416,6 +463,7 @@ while read -r ruleset_name _; do
   install -m 0644 "$rulesets_source/$ruleset_name" "$package_root/usr/lib/ozero/rulesets/$ruleset_name"
 done < "$rulesets_list"
 install -m 0644 "$rulesets_source/manifest.json" "$package_root/usr/lib/ozero/rulesets/manifest.json"
+update_control_after_staging
 find "$package_root" -exec touch -h -d "@$SOURCE_DATE_EPOCH" -- {} +
 
 candidate="$scratch/repacked.deb"
@@ -434,6 +482,8 @@ expected = {
     "./usr/share/desktop-directories": ("drwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/ozero-net-helper": ("-rwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/ozero-auth-agent": ("-rwxr-xr-x", "root/root"),
+    "./usr/libexec/ozero/ozero-tray.py": ("-rw-r--r--", "root/root"),
+    "./opt/ozero/lib/Ozero.png": ("-rw-r--r--", "root/root"),
     "./usr/libexec/ozero/hev-socks5-tunnel": ("-rwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/hev-runtime.sha256": ("-rw-r--r--", "root/root"),
     "./usr/libexec/ozero/amneziawg-go": ("-rwxr-xr-x", "root/root"),
@@ -444,7 +494,23 @@ expected = {
     "./usr/libexec/ozero/warp-source-manifest.json": ("-rw-r--r--", "root/root"),
     "./usr/libexec/ozero/ciadpi": ("-rwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/sing-box": ("-rwxr-xr-x", "root/root"),
+    "./usr/libexec/ozero/libcronet.so": ("-rw-r--r--", "root/root"),
     "./usr/libexec/ozero/SING-BOX-LICENSE.txt": ("-rw-r--r--", "root/root"),
+    "./usr/libexec/ozero/fptn": ("drwxr-xr-x", "root/root"),
+    "./usr/libexec/ozero/fptn/licenses": ("drwxr-xr-x", "root/root"),
+    "./usr/libexec/ozero/fptn/fptn-desktop-host": ("-rwxr-xr-x", "root/root"),
+    "./usr/libexec/ozero/fptn/libfptn_desktop_host.so": ("-rw-r--r--", "root/root"),
+    "./usr/libexec/ozero/fptn/SHA256SUMS": ("-rw-r--r--", "root/root"),
+    "./usr/libexec/ozero/fptn/provenance.json": ("-rw-r--r--", "root/root"),
+    "./usr/libexec/ozero/fptn/FPTN-LICENSE.txt": ("-rw-r--r--", "root/root"),
+    "./usr/libexec/ozero/fptn/licenses/base64-LICENSE": ("-rw-r--r--", "root/root"),
+    "./usr/libexec/ozero/fptn/licenses/boringssl-LICENSE": ("-rw-r--r--", "root/root"),
+    "./usr/libexec/ozero/fptn/licenses/camouflage_tls-LICENSE": ("-rw-r--r--", "root/root"),
+    "./usr/libexec/ozero/fptn/licenses/fptn-LICENSE": ("-rw-r--r--", "root/root"),
+    "./usr/libexec/ozero/fptn/licenses/libtuntap-README.md": ("-rw-r--r--", "root/root"),
+    "./usr/libexec/ozero/fptn/licenses/ntp_client-license.md": ("-rw-r--r--", "root/root"),
+    "./usr/libexec/ozero/fptn/licenses/yaff-2-NOTICES": ("-rw-r--r--", "root/root"),
+    "./usr/libexec/ozero/fptn/licenses/yaff-LICENSE": ("-rw-r--r--", "root/root"),
     "./usr/share/polkit-1/actions/org.ozero.vpn.policy": ("-rw-r--r--", "root/root"),
     "./usr/lib/ozero/rulesets": ("drwxr-xr-x", "root/root"),
     "./usr/lib/ozero/rulesets/manifest.json": ("-rw-r--r--", "root/root"),

@@ -84,8 +84,8 @@ class DesktopSettingsWriteRecoveryTest {
                 }
             }
         }
-        val field = onNodeWithText("SNI-домен")
-        val submit = onNodeWithText("Сохранить SNI")
+        val field = onNodeWithTag("fptn_sni_field")
+        val submit = onNodeWithTag("fptn_sni_save")
         field.performScrollTo().performTextReplacement("bad..example")
         submit.performScrollTo().performClick()
         onNodeWithText("Укажите корректный домен SNI.").performScrollTo().assertIsDisplayed()
@@ -93,7 +93,7 @@ class DesktopSettingsWriteRecoveryTest {
 
         field.performScrollTo().performTextReplacement("next.example")
         busy = true
-        onNodeWithText("SNI-домен").assertIsNotEnabled()
+        onNodeWithTag("fptn_sni_field").assertIsNotEnabled()
         submit.assertIsNotEnabled()
         busy = false
         val backup = Files.move(path, directory.resolve("previous"))
@@ -109,8 +109,8 @@ class DesktopSettingsWriteRecoveryTest {
         val saved = DesktopPreferencesStore(path).load()
         assertEquals(initial.copy(fptnSniDomain = "next.example"), saved)
         editor = DesktopFptnSniSettings.restoredEditorState(saved)
-        onNodeWithText("По умолчанию").performScrollTo().performClick()
-        onNodeWithText("По умолчанию").assertIsNotEnabled()
+        onNodeWithTag("fptn_sni_reset").performScrollTo().performClick()
+        onNodeWithTag("fptn_sni_reset").assertIsNotEnabled()
         assertEquals(initial.copy(fptnSniDomain = DEFAULT_FPTN_SNI_DOMAIN), DesktopPreferencesStore(path).load())
     }
 

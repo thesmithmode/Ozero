@@ -180,6 +180,30 @@ class BackupViewModelTest {
     }
 
     @Test
+    fun `incompatible routing blocks selected restore but other categories remain recoverable`() = runTest(dispatcher) {
+        val original = sampleBackupData()
+        val data = original.copy(settings = original.settings.copy(routingConfigJson = "{invalid"))
+        every { AppBackupSerializer.deserializeAuto(any()) } returns data
+        val vm = BackupViewModel(manager, dispatcher)
+        val context = contextWithInput(byteArrayOf(1))
+        val uri = backupUri()
+        vm.beginImport(context, uri)
+        advanceUntilIdle()
+        vm.confirmImport(setOf(BackupCategory.SPLIT_TUNNEL))
+        advanceUntilIdle()
+        assertIs<BackupUiState.Error>(vm.uiState.value)
+        coVerify(exactly = 0) { manager.import(any(), any()) }
+        vm.dismissResult()
+        vm.beginImport(contextWithInput(byteArrayOf(1)), uri)
+        advanceUntilIdle()
+        val selected = setOf(BackupCategory.GENERAL_SETTINGS)
+        vm.confirmImport(selected)
+        advanceUntilIdle()
+        assertIs<BackupUiState.ImportSuccess>(vm.uiState.value)
+        coVerify(exactly = 1) { manager.import(data, selected) }
+    }
+
+    @Test
     fun `beginImport replaces previous pending backup with latest parsed data`() = runTest(dispatcher) {
         val first = sampleBackupData().copy(exportedAt = "2026-06-07T00:00:00Z")
         val second = sampleBackupData().copy(exportedAt = "2026-06-08T00:00:00Z")
@@ -348,6 +372,8 @@ class BackupViewModelTest {
 
         coVerify(exactly = 1) { manager.import(data, any()) }
         vm.cancelImport()
+        assertIs<BackupUiState.Error>(vm.uiState.value)
+        vm.dismissResult()
         assertIs<BackupUiState.Idle>(vm.uiState.value)
     }
 

@@ -1,5 +1,7 @@
 package ru.ozero.desktop.engines.gfvpn
 
+import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.Locale
 
 /** Child-process runtimes gfVPN v2 drives. */
@@ -9,7 +11,10 @@ enum class GfVpnRuntimeKind { XRAY, HYSTERIA, SINGBOX }
  * Proxy protocols gfVPN v2 can run: Xray-core outbounds, the standalone hysteria2 client and
  * WARP/WireGuard keys through the bundled sing-box WireGuard endpoint.
  */
-enum class GfVpnProtocol(val scheme: String, val runtime: GfVpnRuntimeKind) {
+enum class GfVpnProtocol(
+    val scheme: String,
+    val runtime: GfVpnRuntimeKind,
+) {
     VLESS("vless", GfVpnRuntimeKind.XRAY),
     VMESS("vmess", GfVpnRuntimeKind.XRAY),
     TROJAN("trojan", GfVpnRuntimeKind.XRAY),
@@ -66,11 +71,27 @@ data class GfVpnNode(
     /** Country code used by country selection: explicit backend value first, then the node name. */
     val country: String? get() = countryCode ?: GfVpnCountries.fromName(name)
 
-    /** Stable key that identifies a server across subscription refreshes without exposing credentials. */
-    val key: String get() = protocol.scheme + "://" + host.lowercase(Locale.ROOT) + ":" + portSpec + "#" + name
+    /** The pre-WireGuard-identity selection key; retained for already saved selections. */
+    internal val legacyKey: String =
+        protocol.scheme + "://" + host.lowercase(Locale.ROOT) + ":" + portSpec + "#" + name
+
+    /** Stable server identity. WireGuard variants sharing an endpoint and name must remain selectable. */
+    val key: String =
+        if (protocol == GfVpnProtocol.WIREGUARD) {
+            val publicIdentity = publicKey + "\n" + localAddresses.sorted().joinToString("\n")
+            val fingerprint = MessageDigest.getInstance("SHA-256").digest(publicIdentity.toByteArray(Charsets.UTF_8))
+            legacyKey + ":wg:" + HexFormat.of().formatHex(fingerprint)
+        } else {
+            legacyKey
+        }
+
+    internal fun supportsAddressFamily(ipv6Enabled: Boolean): Boolean =
+        ipv6Enabled || protocol != GfVpnProtocol.WIREGUARD || localAddresses.any { ':' !in it }
 
     /** Short label for UI lists. */
     val label: String get() = name.ifBlank { host + ":" + portSpec }
+
+    override fun toString(): String = "GfVpnNode(protocol=$protocol, <redacted>)"
 
     companion object {
         const val MAX_PORT = 65_535
@@ -97,7 +118,11 @@ object GfVpnCountries {
                 )
             }
         }
-        return TOKEN.findAll(name).map { it.groupValues[1] }.firstOrNull { it in KNOWN }?.let(::normalize)
+        return TOKEN
+            .findAll(name)
+            .map { it.groupValues[1] }
+            .firstOrNull { it in KNOWN }
+            ?.let(::normalize)
     }
 
     fun normalize(code: String): String? {

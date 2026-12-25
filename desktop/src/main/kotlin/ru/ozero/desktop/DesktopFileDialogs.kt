@@ -10,8 +10,20 @@ import javax.swing.JPasswordField
 import javax.swing.JLabel
 import javax.swing.JOptionPane
 import javax.swing.JPanel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 
 private val systemFiles = DesktopFileDialogs { it.isVisible = true }
+
+/** Disk reads must not occupy the Swing thread, and cancellation must never become an import error. */
+internal suspend fun <T> readDesktopProfileFile(file: File, read: (File) -> T): Result<T> = try {
+    Result.success(runInterruptible(Dispatchers.IO) { read(file) })
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (failure: Exception) {
+    Result.failure(failure)
+}
 
 internal fun chooseFptnTokenFile(): File? = systemFiles.chooseFptnTokenFile()
 
@@ -87,7 +99,9 @@ internal class DesktopFileDialogs(private val show: (FileDialog) -> Unit) {
             if (save) FileDialog.SAVE else FileDialog.LOAD,
         ).apply {
             file = "ozero-backup.ozbk"
-            filenameFilter = FilenameFilter { _, name -> name.endsWith(".ozbk", ignoreCase = true) }
+            filenameFilter = FilenameFilter { _, name ->
+                name.endsWith(".ozbk", ignoreCase = true) || !save && name.endsWith(".ozb", ignoreCase = true)
+            }
         }
         return select(dialog)
     }

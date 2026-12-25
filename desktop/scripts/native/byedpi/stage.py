@@ -63,11 +63,23 @@ def selected_targets(manifest):
     return arguments.target or list(manifest["targets"])
 
 
+def open_asset(url):
+    """Retry short upstream overloads only, with all pins checked by the caller."""
+    for attempt in range(3):
+        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        try:
+            return urllib.request.urlopen(request, timeout=90)
+        except urllib.error.HTTPError as error:
+            if error.code not in {502, 503, 504} or attempt == 2:
+                raise
+            error.close()
+            time.sleep(2 ** attempt)
+
+
 def download(url, destination, expected_size=None):
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     digest = hashlib.sha256()
     byte_count = 0
-    with urllib.request.urlopen(request, timeout=90) as response:
+    with open_asset(url) as response:
         with destination.open("wb") as output:
             while True:
                 block = response.read(1024 * 1024)
@@ -286,8 +298,7 @@ def stage_linux_source(manifest, specification, output_directory, temporary_dire
 
 def stage_license(manifest, output_directory):
     specification = manifest["license"]
-    request = urllib.request.Request(specification["url"], headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=90) as response:
+    with open_asset(specification["url"]) as response:
         contents = response.read(1024 * 1024)
     blob_header = f"blob {len(contents)}\0".encode("ascii")
     digest = hashlib.sha1(blob_header + contents).hexdigest()

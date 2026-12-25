@@ -1,0 +1,513 @@
+    def _on_exit(self, lease_id, exit_code, lease, monitor_identity=None):
+        if type(exit_code) is not int:
+            exit_code = 1
+        with self._lock:
+            if self._closing or lease.stop_requested or self._leases.get(lease_id) is not lease:
+                return
+        try:
+            should_report_exit = lease.cleanup_after_exit(monitor_identity)
+        except Exception as failure:
+            self._emit_diagnostic("stop", failure)
+            self._log_cleanup_failure()
+            self._cleanup_failed = True
+            should_report_exit = True
+        if not should_report_exit:
+            return
+        self._write_frame({"event": "exit", "leaseId": lease_id, "exitCode": exit_code})
+
+    def _track_worker(self, target, name):
+        thread = threading.Thread(target=target, name=name, daemon=True)
+        with self._lock:
+            if len(self._workers) >= MAX_SESSION_WORKERS:
+                raise SessionCapacityError("The network helper session is at capacity")
+            self._workers.add(thread)
+            try:
+                thread.start()
+            except BaseException as failure:
+                self._workers.discard(thread)
+                if not isinstance(failure, Exception):
+                    raise
+                raise WorkerStartupError("The network helper could not start an operation worker") from None
+        return thread
+
+    def _worker_finished(self, thread):
+        with self._lock:
+            self._workers.discard(thread)
+
+    def _before_start_finalize(self):
+        return None
+
+    def _start_worker(self, request_id, lease_id, payload, pending, restart_lease=None):
+        current_thread = threading.current_thread()
+        lease = restart_lease
+        failed = False
+        start_failure = None
+        try:
+            if restart_lease is not None:
+                restart_lease.restart_after_exit(pending.cancel_event)
+            else:
+                lease = self.start_handler(
+                    lease_id,
+                    self.uid,
+                    self.gid,
+                    payload,
+                    pending.cancel_event,
+                    lambda code: self._on_exit(lease_id, code, lease),
+                )
+            if not isinstance(lease, SessionBrokerLease):
+                lease = None
+                raise HelperError("The network helper returned an invalid session lease")
+        except Exception as failure:
+            start_failure = failure
+            self._emit_diagnostic("start", failure, request_id, payload.get("mode"))
+            failed = True
+
+        self._before_start_finalize()
+        committed = False
+        cancelled = False
+        stop_request_ids = None
+        if not failed and lease is not None:
+            # Reserve the output order before publishing the lease. Stop and exit can
+            # proceed without the state lock while their frames wait behind this one.
+            with self._output_lock:
+                monitor_failure = None
+                with self._lock:
+                    cancelled = pending.cancel_event.is_set() or self._closing or STOP_REQUESTED
+                    if not cancelled:
+                        self._leases[lease_id] = lease
+                        try:
+                            monitor_identity = lease._stop_requested
+                            lease.start_monitor(lambda code: self._on_exit(lease_id, code, lease, monitor_identity))
+                        except Exception as failure:
+                            if restart_lease is None:
+                                self._leases.pop(lease_id, None)
+                            monitor_failure = failure
+                            failed = True
+                        else:
+                            self._pending.pop(lease_id, None)
+                            committed = True
+                            stop_request_ids = []
+                if monitor_failure is not None:
+                    self._emit_diagnostic("start", monitor_failure, request_id, payload.get("mode"))
+                if committed:
+                    try:
+                        self._respond_success(request_id, lease.result)
+                    except Exception as failure:
+                        # Keep the published lease and manifest for shutdown recovery.
+                        self._emit_diagnostic("start", failure, request_id, payload.get("mode"))
+                        self._cleanup_failed = True
+
+        cleanup_failed = False
+        if not committed and restart_lease is not None:
+            if self._retain_failed_classifier_restart(request_id, lease_id, pending, restart_lease, start_failure):
+                self._worker_finished(current_thread)
+                return
+            # A concurrent explicit stop or broker shutdown owns cleanup.
+            cancelled = True
+        if not committed:
+            with self._lock:
+                pending.finalizing = True
+                yield_to_other_vpn = pending.yield_to_other_vpn
+            try:
+                if yield_to_other_vpn:
+                    relinquish_handoff(lease_id, self.uid)
+                self.stop_handler(lease_id, self.uid, lease)
+                self._manifest_stopped(lease_id)
+                lease = None
+            except Exception as failure:
+                self._emit_diagnostic("start", failure, request_id, payload.get("mode"))
+                cleanup_failed = True
+                if lease is None:
+                    lease = SessionBrokerLease({}, lambda: self.stop_handler(lease_id, self.uid, None),
+                                               startup_guard=payload.get("mode") == "startup-guard")
+
+            # Serialize the state transition and its replies with stop/exit frames,
+            # without holding the state lock while the peer reads the pipe.
+            with self._output_lock:
+                with self._lock:
+                    self._pending.pop(lease_id, None)
+                    if lease is not None:
+                        self._leases[lease_id] = lease
+                    elif restart_lease is not None:
+                        self._leases.pop(lease_id, None)
+                    stop_request_ids = list(pending.stop_request_ids)
+                    respond = not self._closing
+                try:
+                    if respond:
+                        if cancelled and not cleanup_failed:
+                            self._respond_failure(request_id, self.START_CANCELLED_MESSAGE)
+                        else:
+                            self._respond_failure(
+                                request_id,
+                                self._safe_failure_message(start_failure) if not cleanup_failed else None,
+                                failure=start_failure if not cleanup_failed else None,
+                            )
+                        for stop_request_id in stop_request_ids:
+                            if cleanup_failed:
+                                self._respond_failure(stop_request_id)
+                            else:
+                                self._respond_success(stop_request_id, {})
+                except Exception as failure:
+                    self._emit_diagnostic("start", failure, request_id, payload.get("mode"))
+                    self._cleanup_failed = True
+        self._worker_finished(current_thread)
+
+    def _retain_failed_classifier_restart(self, request_id, lease_id, pending, lease, failure):
+        try:
+            lease.retain_failed_restart()
+        except Exception as cleanup_failure:
+            self._emit_diagnostic("start", cleanup_failure, request_id, "singbox-run")
+        with self._output_lock:
+            with self._lock:
+                if pending.cancel_event.is_set() or self._closing or STOP_REQUESTED:
+                    return False
+                self._pending.pop(lease_id, None)
+            # Failure to restart the process is not authorization to release its guard.
+            try:
+                self._respond_failure(request_id, self._safe_failure_message(failure), failure)
+            except Exception as output_failure:
+                self._emit_diagnostic("start", output_failure, request_id, "singbox-run")
+                self._cleanup_failed = True
+            return True
+
+    def _stop_worker(self, request_id, lease_id, lease, yield_to_other_vpn=False):
+        current_thread = threading.current_thread()
+        try:
+            if yield_to_other_vpn:
+                relinquish_handoff(lease_id, self.uid)
+            self.stop_handler(lease_id, self.uid, lease)
+            self._manifest_stopped(lease_id)
+            with self._lock:
+                self._leases.pop(lease_id, None)
+                self._stopping.discard(lease_id)
+                request_ids = self._stop_waiters.pop(lease_id, [request_id])
+            if not self._closing:
+                for stop_request_id in request_ids:
+                    self._respond_success(stop_request_id, {})
+        except Exception as failure:
+            self._emit_diagnostic("stop", failure, request_id)
+            with self._lock:
+                self._stopping.discard(lease_id)
+                request_ids = self._stop_waiters.pop(lease_id, [request_id])
+            if not self._closing:
+                try:
+                    for stop_request_id in request_ids:
+                        self._respond_failure(stop_request_id, failure=failure)
+                except Exception as output_failure:
+                    self._emit_diagnostic("stop", output_failure, request_id)
+                    self._cleanup_failed = True
+        finally:
+            self._worker_finished(current_thread)
+
+    def _handle_request(self, value):
+        if not isinstance(value, dict):
+            return False
+        request_id = value.get("requestId")
+        try:
+            request_id = validate_uuid(request_id)
+        except HelperError:
+            return False
+
+        try:
+            if set(value) != {"requestId", "operation", "leaseId", "payload"}:
+                raise HelperError("Request schema is invalid")
+            operation = value["operation"]
+            if operation not in {"start", "stop", "karing-preflight", "restart-singbox", "quiesce-singbox"}:
+                raise HelperError("Request operation is unsupported")
+            lease_id = validate_uuid(value["leaseId"])
+            if operation == "karing-preflight":
+                if value["payload"] is not None:
+                    raise HelperError("Preflight payload is invalid")
+                self._track_worker(
+                    lambda: self._karing_preflight_worker(request_id),
+                    "ozero-helper-karing-preflight",
+                )
+                return True
+            if operation == "stop":
+                yield_to_other_vpn = validate_stop_request(value["payload"])
+                if yield_to_other_vpn:
+                    self._handle_stop(request_id, lease_id, True)
+                else:
+                    self._handle_stop(request_id, lease_id)
+                return True
+            if operation == "quiesce-singbox":
+                if value["payload"] is not None:
+                    raise HelperError("Classifier quiescence does not accept a payload")
+                self._handle_quiesce(request_id, lease_id)
+                return True
+            if operation == "restart-singbox":
+                if value["payload"] is not None:
+                    raise HelperError("Classifier restart cannot replace the original configuration")
+                self._handle_start(request_id, lease_id, {"mode": "singbox-run"}, restart=True)
+                return True
+            if not isinstance(value["payload"], dict):
+                raise HelperError("Start payload must be an object")
+            payload = self.start_validator(value["payload"], self.uid)
+            self._handle_start(request_id, lease_id, payload)
+            return True
+        except Exception as failure:
+            payload = value.get("payload")
+            mode = payload.get("mode") if isinstance(payload, dict) else None
+            self._emit_diagnostic("request", failure, request_id, mode)
+            self._respond_failure(request_id, self._safe_failure_message(failure), failure)
+            return True
+
+    def _karing_preflight_worker(self, request_id):
+        try:
+            self._respond_success(request_id, karing_preflight_route(self.uid))
+        except Exception as failure:
+            self._emit_diagnostic("request", failure, request_id)
+            self._respond_failure(request_id, self._safe_failure_message(failure), failure)
+        finally:
+            self._worker_finished(threading.current_thread())
+
+    def _quiesce_worker(self, request_id, lease_id, lease):
+        failure = None
+        try:
+            try:
+                exit_code = lease.quiesce()
+            except Exception as error:
+                failure = error
+            finally:
+                with self._lock:
+                    self._quiescing.discard(lease_id)
+            if failure is None:
+                self._respond_success(request_id, {"exitCode": exit_code})
+            else:
+                self._emit_diagnostic("quiesce", failure, request_id, "singbox-run")
+                self._respond_failure(request_id, self._safe_failure_message(failure), failure)
+        finally:
+            self._worker_finished(threading.current_thread())
+
+    def _handle_quiesce(self, request_id, lease_id):
+        rejected = False
+        failure = None
+        with self._lock:
+            lease = self._leases.get(lease_id)
+            if (self._closing or lease_id in self._pending or lease_id in self._stopping
+                    or lease_id in self._quiescing or lease is None or not lease.can_quiesce()):
+                rejected = True
+            else:
+                self._quiescing.add(lease_id)
+                try:
+                    self._track_worker(
+                        lambda: self._quiesce_worker(request_id, lease_id, lease),
+                        "ozero-helper-classifier-quiesce",
+                    )
+                except Exception as error:
+                    self._quiescing.discard(lease_id)
+                    failure = error
+        if failure is not None:
+            self._emit_diagnostic("quiesce", failure, request_id, "singbox-run")
+            self._respond_failure(request_id, self._safe_failure_message(failure), failure)
+        elif rejected:
+            self._respond_failure(request_id)
+
+    def _handle_start(self, request_id, lease_id, payload, restart=False):
+        failure = None
+        rejected = False
+        with self._lock:
+            restart_lease = self._leases.get(lease_id) if restart else None
+            guard_id = payload.get("startupGuardId") if payload.get("mode") == "routes" else None
+            guard_lease = self._leases.get(guard_id) if guard_id is not None else None
+            guard_rejected = guard_id is not None and (
+                guard_lease is None or not guard_lease.startup_guard
+                or guard_id in self._stopping or guard_id in self._pending
+            )
+            guard_live = any(lease.startup_guard for lease in self._leases.values())
+            gate_transition = (
+                # A guarded route must not race a claimed-but-not-ready
+                # classifier or a candidate whose Stop is still changing routes.
+                (guard_live and bool(self._pending or self._stopping or self._quiescing)) or
+                any(pending.mode == "startup-guard" for pending in self._pending.values())
+                or any(lease.startup_guard and active_id in self._stopping
+                       for active_id, lease in self._leases.items())
+                or (payload.get("mode") == "startup-guard" and bool(self._leases or self._pending or self._stopping))
+            )
+            if (
+                guard_rejected or gate_transition or
+                self._closing or lease_id in self._pending or lease_id in self._stopping
+                or lease_id in self._quiescing
+                or restart and (restart_lease is None or not restart_lease.can_restart())
+                or not restart and (lease_id in self._leases or len(self._leases) + len(self._pending) >= MAX_SESSION_LEASES)
+            ):
+                rejected = True
+            else:
+                pending = _PendingBrokerStart(request_id, lease_id, payload.get("mode"))
+
+                def begin_rollback():
+                    with self._lock:
+                        pending.finalizing = True
+                        return pending.yield_to_other_vpn
+
+                pending.cancel_event.begin_rollback = begin_rollback
+                self._pending[lease_id] = pending
+                try:
+                    if not restart:
+                        self._manifest_track(lease_id)
+                    thread = self._track_worker(
+                        lambda: self._start_worker(request_id, lease_id, payload, pending, restart_lease),
+                        "ozero-helper-session-start",
+                    )
+                except SessionCapacityError:
+                    self._pending.pop(lease_id, None)
+                    if not restart:
+                        self._manifest_stopped(lease_id)
+                    rejected = True
+                except Exception as error:
+                    self._pending.pop(lease_id, None)
+                    if not restart:
+                        self._manifest_stopped(lease_id)
+                    failure = error
+                else:
+                    pending.thread = thread
+        if failure is not None:
+            self._emit_diagnostic("start", failure, request_id, payload.get("mode"))
+            self._respond_failure(request_id, self._safe_failure_message(failure), failure)
+        elif rejected:
+            self._respond_failure(request_id)
+
+    def _handle_stop(self, request_id, lease_id, yield_to_other_vpn=False):
+        failure = None
+        rejected = False
+        with self._lock:
+            pending = self._pending.get(lease_id)
+            guard = self._leases.get(lease_id)
+            guard_busy = guard is not None and guard.startup_guard and (
+                any(active_id != lease_id for active_id in self._leases)
+                or any(pending_id != lease_id for pending_id in self._pending)
+                or any(stopping_id != lease_id for stopping_id in self._stopping)
+            )
+            if guard_busy:
+                rejected = True
+            elif pending is not None:
+                if (yield_to_other_vpn and pending.finalizing) or len(pending.stop_request_ids) >= MAX_STOP_WAITERS_PER_START:
+                    rejected = True
+                else:
+                    pending.cancel_event.set()
+                    pending.yield_to_other_vpn |= yield_to_other_vpn
+                    pending.stop_request_ids.append(request_id)
+            elif lease_id in self._stopping:
+                waiters = self._stop_waiters.get(lease_id)
+                if yield_to_other_vpn or waiters is None or len(waiters) >= MAX_STOP_WAITERS_PER_START:
+                    rejected = True
+                else:
+                    waiters.append(request_id)
+            else:
+                self._stopping.add(lease_id)
+                self._stop_waiters[lease_id] = [request_id]
+                lease = self._leases.get(lease_id)
+                try:
+                    self._track_worker(
+                        lambda: self._stop_worker(request_id, lease_id, lease, yield_to_other_vpn),
+                        "ozero-helper-session-stop",
+                    )
+                except SessionCapacityError:
+                    self._stopping.discard(lease_id)
+                    self._stop_waiters.pop(lease_id, None)
+                    rejected = True
+                except Exception as error:
+                    self._stopping.discard(lease_id)
+                    self._stop_waiters.pop(lease_id, None)
+                    failure = error
+        if failure is not None:
+            self._emit_diagnostic("stop", failure, request_id)
+            self._respond_failure(request_id, self._safe_failure_message(failure), failure)
+        elif rejected:
+            self._respond_failure(request_id)
+
+    def _read_and_dispatch(self):
+        data = bytearray()
+        while not STOP_REQUESTED:
+            try:
+                readable, _, _ = select.select([self.input_fd], [], [], 0.2)
+            except InterruptedError:
+                continue
+            if not readable:
+                continue
+            try:
+                chunk = os.read(self.input_fd, 4096)
+            except InterruptedError:
+                continue
+            except OSError:
+                return
+            if not chunk:
+                if data:
+                    self._log_cleanup_failure()
+                return
+            data.extend(chunk)
+            while True:
+                newline = data.find(b"\n")
+                if newline < 0:
+                    if len(data) > MAX_PLAN_BYTES:
+                        self._log_cleanup_failure()
+                        return
+                    break
+                line = bytes(data[:newline])
+                del data[:newline + 1]
+                if len(line) > MAX_PLAN_BYTES:
+                    self._log_cleanup_failure()
+                    return
+                try:
+                    value = parse_json_bytes(line, MAX_PLAN_BYTES)
+                except HelperError as failure:
+                    self._emit_diagnostic("request", failure)
+                    self._log_cleanup_failure()
+                    return
+                if not self._handle_request(value):
+                    self._log_cleanup_failure()
+                    return
+
+    def _close_owned_leases(self):
+        with self._lock:
+            self._closing = True
+            for pending in self._pending.values():
+                pending.cancel_event.set()
+            workers = list(self._workers)
+        workers_alive = False
+        for worker in workers:
+            worker.join(timeout=MAX_WORKER_JOIN_SECONDS)
+            if worker.is_alive():
+                workers_alive = True
+                self._cleanup_failed = True
+                self._log_cleanup_failure()
+        if workers_alive:
+            # A worker may still be mutating its lease. Leave the manifest for recovery
+            # instead of running a second cleanup concurrently.
+            return
+        with self._lock:
+            leases = sorted(reversed(list(self._leases.items())),
+                            key=lambda item: item[1].startup_guard)
+        for lease_id, lease in leases:
+            # A failed candidate cleanup may have retained an in-memory
+            # resource not represented by a per-lease file. Preserve the
+            # independent startup guard and manifest for explicit recovery.
+            if lease.startup_guard and self._cleanup_failed:
+                continue
+            try:
+                self.stop_handler(lease_id, self.uid, lease)
+                self._manifest_stopped(lease_id)
+                with self._lock:
+                    self._leases.pop(lease_id, None)
+            except Exception as failure:
+                self._emit_diagnostic("stop", failure)
+                self._log_cleanup_failure()
+                self._cleanup_failed = True
+            if lease.monitor_thread is not None and lease.monitor_thread is not threading.current_thread():
+                lease.monitor_thread.join(timeout=2)
+        if not self._cleanup_failed:
+            try:
+                self._remove_manifest()
+            except Exception as failure:
+                self._emit_diagnostic("stop", failure)
+                self._cleanup_failed = True
+
+    def run(self):
+        if self.persistent_recovery:
+            admit_persistent_broker(self)
+        self._write_frame({"event": "ready", "version": 1, "uid": self.uid})
+        try:
+            self._read_and_dispatch()
+        finally:
+            self._close_owned_leases()
+        return 1 if self._cleanup_failed else 0

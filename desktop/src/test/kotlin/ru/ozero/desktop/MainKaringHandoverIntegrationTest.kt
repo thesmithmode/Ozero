@@ -30,12 +30,14 @@ import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.DesktopRouteConflictPrompt
+import ru.ozero.desktop.vpn.core.DesktopVpnHandoverManager
 import ru.ozero.desktop.vpn.core.KaringHandover
 import ru.ozero.desktop.vpn.core.cancelKaringHandover
 import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
 
 internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
-    private val route = DesktopVpnRouteOwner("tun0", "tun0")
+    private val route = DesktopVpnRouteOwner("tun0", "tun0", 7)
     private val verifiedRoute = route.copy(displayName = "karing")
     private val events = CopyOnWriteArrayList<String>()
 
@@ -57,7 +59,7 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
             DesktopPolicyRuntime(policy) { error("Unexpected policy start") }, policy, DesktopLogStore(),
             DesktopAppNavigationState(), false, ByeDpiDesktopCapabilities(false, false, false, "Offline"),
         ).apply {
-            takeoverRouteSnapshot = { emptySet() }
+            takeoverRouteSnapshot = { setOf(route) }
             coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         }
     }
@@ -71,6 +73,56 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
         byeDpiRuntime.close()
         fptnConnection.stopAndClose()
         urNetworkConnection.stopAndClose()
+    }
+
+    @Test
+    fun `unknown UI route snapshot does not block actual engine admission or authorize handover`() {
+        saveLocalFptnToken()
+        val state = state()
+        state.takeoverRouteSnapshot = { null }
+        state.karingHandover = KaringHandover(
+            linuxPreflight = { error("Unexpected privileged early query") },
+            snapshot = { error("Unexpected Karing observation") },
+            send = { error("Unexpected disconnect") },
+            windows = { false },
+        )
+        try {
+            assertEquals(
+                DesktopEngineStartOutcome.Failed(true, OFFLINE_FPTN_MESSAGE),
+                state.startDesktopEngine("FPTN").get(5, TimeUnit.SECONDS),
+            )
+            assertEquals(listOf("start"), events.toList())
+            assertNull(state.policyRuntime.currentPolicySession)
+        } finally {
+            state.closeState()
+        }
+    }
+
+    @Test
+    fun `manual-only conflict retry reaches authoritative startup without granting handover consent`() {
+        saveLocalFptnToken()
+        val state = state()
+        val prompt = DesktopRouteConflictPrompt(
+            "FPTN", "tun0", null, DesktopVpnHandoverManager.NETWORK_MANAGER, observedRoute = null,
+        )
+        assertFalse(prompt.canAutomaticallyHandover)
+        state.takeoverRouteSnapshot = { setOf(route) }
+        state.karingHandover = KaringHandover(
+            linuxPreflight = { error("Unexpected privileged query") },
+            snapshot = { error("Unexpected Karing observation") },
+            send = { error("Unexpected disconnect") },
+            windows = { false },
+        )
+        try {
+            assertEquals(
+                DesktopEngineStartOutcome.Failed(true, OFFLINE_FPTN_MESSAGE),
+                state.retryDesktopManualHandover(prompt).get(5, TimeUnit.SECONDS),
+            )
+            assertEquals(listOf("start"), events.toList())
+            assertNull(state.policyRuntime.currentPolicySession)
+        } finally {
+            state.closeState()
+        }
     }
 
     @Test
@@ -110,7 +162,7 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
         )
         try {
             val result = state.startDesktopEngine("FPTN").get(5, TimeUnit.SECONDS)
-            assertEquals(DesktopEngineStartOutcome.Failed(true, "Не удалось запустить FPTN."), result)
+            assertEquals(DesktopEngineStartOutcome.Failed(true, OFFLINE_FPTN_MESSAGE), result)
             assertEquals(
                 listOf(
                     "observe:0", "verify", "verify", "observe:1", "disconnect", "observe:2", "observe:3",
@@ -181,7 +233,7 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
             restorePause = {},
         )
         try {
-            val failure = DesktopEngineStartOutcome.Failed(true, "Не удалось запустить FPTN.")
+            val failure = DesktopEngineStartOutcome.Failed(true, OFFLINE_FPTN_MESSAGE)
             assertEquals(failure, state.startDesktopEngine("FPTN").get(5, TimeUnit.SECONDS))
             assertFalse(routeActive.get())
             fun warnings() = runBlocking {
@@ -221,7 +273,7 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
         )
         try {
             assertEquals(
-                DesktopEngineStartOutcome.Failed(true, "Не удалось запустить FPTN."),
+                DesktopEngineStartOutcome.Failed(true, OFFLINE_FPTN_MESSAGE),
                 state.startDesktopEngineAttempt("FPTN", false).get(5, TimeUnit.SECONDS),
             )
             state.fptnToken = null
@@ -244,3 +296,5 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
         assertTrue(requiresDesktopSystemVpn("BYEDPI", "byedpi-singbox", linux = true, byeDpiFullTunnelAvailable = true))
     }
 }
+
+private const val OFFLINE_FPTN_MESSAGE = "Не удалось подключить FPTN. Проверьте настройки и повторите попытку."

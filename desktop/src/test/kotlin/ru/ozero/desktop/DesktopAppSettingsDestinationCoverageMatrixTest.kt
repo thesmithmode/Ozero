@@ -2,7 +2,9 @@ package ru.ozero.desktop
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -44,7 +46,8 @@ class DesktopAppSettingsDestinationCoverageMatrixTest {
                 SettingsDestination.entries.forEach { destination ->
                     runOnIdle { fixture.navigationState.openHomeDestination(destination) }
                     settle()
-                    val titleNodes = onAllNodesWithText(destination.title)
+                    val title = if (destination == SettingsDestination.Masque) "WARP" else destination.title
+                    val titleNodes = onAllNodesWithText(title)
                     val matchCount = titleNodes.fetchSemanticsNodes().size
                     assertTrue(matchCount > 0, "No screen title found for ${destination.name}")
                     assertTrue(
@@ -53,6 +56,9 @@ class DesktopAppSettingsDestinationCoverageMatrixTest {
                         },
                         "No visible screen title found for ${destination.name}",
                     )
+                    if (destination == SettingsDestination.Masque) {
+                        onNodeWithTag("warp_transport_masque").assertIsDisplayed().assertIsSelected()
+                    }
                 }
             }
         }

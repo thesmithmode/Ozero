@@ -88,7 +88,10 @@ class DesktopRoutingScreenActionsTest {
                         availableEngineIds = listOf("warp", "masque"),
                         ruleSets = ruleSets,
                         checker = checker,
-                        runningProcesses = { processes },
+                        runningProcesses = {
+                            check(!javax.swing.SwingUtilities.isEventDispatchThread())
+                            processes
+                        },
                         selectedMode = DesktopSplitTunnelMode.ALL,
                         onModeChange = { modes += it },
                         onExport = { exported += it },
@@ -104,6 +107,24 @@ class DesktopRoutingScreenActionsTest {
 
     private fun ComposeUiTest.inside(tag: String, text: String) =
         onNode(hasText(text) and hasClickAction() and hasAnyAncestor(hasTestTag(tag)))
+
+    @Test
+    fun `one WARP routing choice preserves the exact transport and switches it explicitly`() = runComposeUiTest {
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        show(state)
+        val warp = DesktopRoutingScreenTags.FINAL_ACTION + "engine_warp"
+        val masque = DesktopRoutingScreenTags.FINAL_ACTION + "engine_masque"
+        onNodeWithTag(masque).assertDoesNotExist()
+        onNodeWithTag(warp).performScrollTo().performClick()
+        onNodeWithText("AmneziaWG").assertIsSelected()
+        onNodeWithText("MASQUE").performScrollTo().performClick()
+        onNodeWithTag(warp).assertDoesNotExist()
+        onNodeWithTag(masque).assertIsSelected()
+        assertEquals("masque", store().loadConfig().finalAction.engineId)
+        onNodeWithText("AmneziaWG").performScrollTo().performClick()
+        onNodeWithTag(warp).assertIsSelected()
+        assertEquals("warp", store().loadConfig().finalAction.engineId)
+    }
 
     @Test
     fun `group list toggles, reorders, removes and sets the default route`() = runComposeUiTest {
@@ -161,6 +182,7 @@ class DesktopRoutingScreenActionsTest {
         field("Домены с поддоменами").performScrollTo().performTextInput("t.me")
         field("Порты (443 или 1000:2000)").performScrollTo().performTextInput("443")
         onNodeWithText("Выбрать из запущенных процессов").performScrollTo().performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Поиск процесса").fetchSemanticsNodes().isNotEmpty() }
         waitForIdle()
         field("Поиск процесса").performScrollTo().performTextInput("telegram")
         waitForIdle()
@@ -505,10 +527,13 @@ class DesktopRoutingScreenActionsTest {
     }
 
     @Test
-    fun `windows hides direct choices`() = runComposeUiTest {
+    fun `windows disables the preset and hides direct actions`() = runComposeUiTest {
         val state = DesktopRoutingEditorState(store(), "Windows 11")
         show(state)
-        onNodeWithText("Пресет «Россия»").assertDoesNotExist()
+        val previous = state.config
+        onNodeWithText("Пресет «Россия»").assertIsNotEnabled().performScrollTo().performClick()
+        waitForIdle()
+        assertEquals(previous, state.config)
         onNodeWithTag(DesktopRoutingScreenTags.FINAL_ACTION + "direct").assertDoesNotExist()
         onNodeWithTag(DesktopRoutingScreenTags.PRIVATE_DIRECT).assertIsNotEnabled()
         assertTrue(
@@ -535,7 +560,7 @@ class DesktopRoutingScreenActionsTest {
             listOf(
                 "Sing-box",
                 "Opera",
-                "MASQUE",
+                "WARP (MASQUE)",
                 "WARP",
                 "FPTN",
                 "URnetwork",

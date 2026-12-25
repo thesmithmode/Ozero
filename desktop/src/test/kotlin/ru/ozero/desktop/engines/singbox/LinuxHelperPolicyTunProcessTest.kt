@@ -7,12 +7,14 @@ import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.desktop.vpn.linux.LinuxHelperReady
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
@@ -50,6 +52,24 @@ class LinuxHelperPolicyTunProcessTest {
     }
 
     @Test
+    fun `authorization failure before helper startup never requests a second authorization to stop`() {
+        var starts = 0
+        val process = LinuxHelperPolicyTunProcess(
+            stopLease = { _, _ -> error("No helper lease was created") },
+            startLease = { leaseId, _ ->
+                if (starts++ == 0) throw LinuxHelperBrokerException("Cancelled", helperDidNotRun = true)
+                LinuxHelperSessionLease(leaseId, LinuxHelperReady("READY", pid = 42), CompletableFuture()) {}
+            },
+        )
+        assertTrue(process.start("{}", directory) is PolicyTunProcess.State.Failed)
+        assertEquals(PolicyTunProcess.State.Stopped, process.stop())
+        assertEquals(PolicyTunProcess.State.Stopped, process.state())
+        assertEquals(PolicyTunProcess.State.Running(42), process.start("{}", directory))
+        assertEquals(PolicyTunProcess.State.Stopped, process.stop())
+        assertEquals(2, starts)
+    }
+
+    @Test
     fun `reports helper failures and unexpected exits`() {
         var attempt = 0
         val exit = CompletableFuture<Int>()
@@ -77,6 +97,97 @@ class LinuxHelperPolicyTunProcessTest {
         val anonymous = LinuxHelperPolicyTunProcess { _, _ -> throw IllegalStateException() }
         val anonymousState = anonymous.start("{}", directory)
         assertTrue(anonymousState is PolicyTunProcess.State.Failed && anonymousState.failure.contains("IllegalState"))
+    }
+
+    @Test
+    fun `exited classifier preserves its helper lease until explicit cleanup`() {
+        val starts = mutableListOf<String>()
+        val stops = mutableListOf<String>()
+        val exits = mutableListOf<CompletableFuture<Int>>()
+        val process = LinuxHelperPolicyTunProcess { leaseId, _ ->
+            starts += leaseId
+            val exit = CompletableFuture<Int>().also(exits::add)
+            LinuxHelperSessionLease(leaseId, LinuxHelperReady("READY"), exit) { stops += leaseId }
+        }
+        assertEquals(PolicyTunProcess.State.Running(0), process.start("{}", directory))
+        exits.single().complete(17)
+        assertTrue(process.state() is PolicyTunProcess.State.Failed)
+        assertTrue(process.start("{}", directory) is PolicyTunProcess.State.Failed)
+        assertEquals(1, starts.size)
+        assertSame(exits.single(), process.exitSignal())
+        assertTrue(stops.isEmpty())
+        assertEquals(PolicyTunProcess.State.Stopped, process.stop())
+        assertEquals(starts, stops)
+        assertEquals(PolicyTunProcess.State.Running(0), process.start("{}", directory))
+        assertEquals(2, starts.distinct().size)
+        assertEquals(PolicyTunProcess.State.Stopped, process.stop())
+        assertEquals(starts, stops)
+    }
+
+    @Test
+    fun `retained recovery reuses the original helper lease and a failed attempt never stops it`() {
+        val starts = mutableListOf<String>()
+        val retries = mutableListOf<String>()
+        val stops = mutableListOf<String>()
+        val firstExit = CompletableFuture<Int>()
+        val secondExit = CompletableFuture<Int>()
+        val process = LinuxHelperPolicyTunProcess(
+            restartLease = { id, _ ->
+                retries += id
+                if (retries.size == 1) error("recovery failed")
+                LinuxHelperSessionLease(id, LinuxHelperReady("READY", pid = 8), secondExit) { stops += id }
+            },
+            startLease = { id, _ ->
+                starts += id
+                LinuxHelperSessionLease(id, LinuxHelperReady("READY", pid = 7), firstExit) { stops += id }
+            },
+        )
+        assertEquals(PolicyTunProcess.State.Running(7), process.start("{}", directory))
+        assertEquals(PolicyTunProcess.State.Running(7), process.restartRetained())
+        assertTrue(retries.isEmpty())
+        firstExit.complete(17)
+        assertTrue(process.restartRetained() is PolicyTunProcess.State.Failed)
+        assertTrue(stops.isEmpty())
+        assertEquals(PolicyTunProcess.State.Running(8), process.restartRetained())
+        assertEquals(listOf(starts.single(), starts.single()), retries)
+        assertSame(secondExit, process.exitSignal())
+        assertEquals(PolicyTunProcess.State.Stopped, process.stop())
+        assertEquals(starts, stops)
+    }
+
+    @Test
+    fun `quiescence retains the exact lease on failure and never allows restart`() {
+        val startIds = mutableListOf<String>()
+        val quiesceIds = mutableListOf<String>()
+        val stopped = mutableListOf<String>()
+        val exit = CompletableFuture<Int>()
+        var quiesceFails = true
+        val process = LinuxHelperPolicyTunProcess(
+            restartLease = { _, _ -> error("A target-loss classifier cannot restart") },
+            quiesceLease = { id, _ ->
+                quiesceIds += id
+                if (quiesceFails) error("termination failed")
+                exit.complete(-15)
+            },
+            startLease = { id, _ ->
+                startIds += id
+                LinuxHelperSessionLease(id, LinuxHelperReady("READY", pid = 7), exit) { stopped += id }
+            },
+        )
+        assertTrue(process.quiesceRetained())
+        assertEquals(PolicyTunProcess.State.Running(7), process.start("{}", directory))
+        assertFalse(process.quiesceRetained())
+        assertTrue(process.state() is PolicyTunProcess.State.Failed)
+        assertTrue(stopped.isEmpty())
+        assertTrue(process.restartRetained() is PolicyTunProcess.State.Failed)
+        quiesceFails = false
+        assertTrue(process.quiesceRetained())
+        assertEquals(-15, exit.get(2, TimeUnit.SECONDS))
+        assertTrue(process.restartRetained() is PolicyTunProcess.State.Failed)
+        assertEquals(listOf(startIds.single(), startIds.single()), quiesceIds)
+        assertTrue(stopped.isEmpty())
+        assertEquals(PolicyTunProcess.State.Stopped, process.stop())
+        assertEquals(startIds, stopped)
     }
 
     @Test

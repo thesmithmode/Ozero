@@ -1,9 +1,10 @@
 package ru.ozero.desktop
 
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -30,11 +31,16 @@ internal class MainProfileBackupContentTest : MainAppContentFixture() {
                 for (page in listOf(other, destination)) {
                     runOnIdle { state.settingsDestination = page }
                     settle()
+                    val tab = if (page == SettingsDestination.Warp) "warp_transport_awg" else "warp_transport_masque"
+                    onNodeWithTag(tab).performClick()
+                    settle()
+                    onNodeWithTag(tab).assertIsSelected()
                     if (page == SettingsDestination.Warp) {
                         onNodeWithTag("warp_info_button").assertExists()
                     } else {
                         onNodeWithText("Зарегистрировать WARP").assertExists()
                     }
+                    assertEquals(initial, state.userPreferences.manualEngineId)
                     assertNull(state.profileSaveError)
                 }
             }
@@ -188,7 +194,7 @@ internal class MainProfileBackupContentTest : MainAppContentFixture() {
             settle()
             assertEquals(initial, state.preferencesStore.load())
             assertNull(state.savedDesktopServerId)
-            onNodeWithText("Сохранить выбор").assertIsNotEnabled()
+            onNodeWithTag(ru.ozero.desktop.settings.DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG).assertExists()
         }
     }
 }

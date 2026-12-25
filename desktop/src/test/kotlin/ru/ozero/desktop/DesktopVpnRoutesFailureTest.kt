@@ -40,23 +40,85 @@ class DesktopVpnRoutesFailureTest {
     }
 
     @Test
-    fun `failed or divergent route lookups cannot establish tunnel ownership`() {
+    fun `missing route lookup cannot establish tunnel ownership`() {
         val links = """[{"ifname":"tun9","ifindex":9,"flags":["UP"],"linkinfo":{"info_kind":"tun"}}]"""
         val routes = """[{"dst":"default","dev":"tun9"}]"""
-        for (second in listOf("[]", """[{"dev":"eth0"}]""")) {
-            assertThrows(IllegalArgumentException::class.java) {
-                DesktopVpnRoutes.linux { command ->
-                    when (command) {
-                        listOf("ip", "-j", "-d", "link", "show") -> links
-                        listOf("ip", "-j", "-4", "route", "show", "table", "all") -> routes
-                        listOf("ip", "-j", "-6", "route", "show", "table", "all") -> "[]"
-                        listOf("ip", "-j", "-4", "route", "get", "1.1.1.1") -> """[{"dev":"tun9"}]"""
-                        listOf("ip", "-j", "-4", "route", "get", "149.112.112.112") -> second
-                        else -> error("Unexpected command: $command")
-                    }
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopVpnRoutes.linux { command ->
+                when (command) {
+                    listOf("ip", "-j", "-d", "link", "show") -> links
+                    listOf("ip", "-j", "-4", "route", "show", "table", "all") -> routes
+                    listOf("ip", "-j", "-6", "route", "show", "table", "all") -> "[]"
+                    listOf("ip", "-j", "-4", "route", "get", "1.1.1.1") -> """[{"dev":"tun9"}]"""
+                    listOf("ip", "-j", "-4", "route", "get", "149.112.112.112") -> "[]"
+                    else -> error("Unexpected command: $command")
                 }
             }
         }
+    }
+
+    @Test
+    fun `ipv4 only host skips unavailable ipv6 lookups`() {
+        var ipv6Lookups = 0
+        val owners = DesktopVpnRoutes.linux { command ->
+            when {
+                "link" in command -> """[{"ifname":"tun9","ifindex":9,"flags":["UP"],"linkinfo":{"info_kind":"tun"}}]"""
+                "show" in command && "table" in command && "-4" in command -> """[{"dst":"default","dev":"tun9"}]"""
+                "show" in command && "table" in command && "-6" in command ->
+                    """[{"dst":"::/0","dev":"tun9","table":100}]"""
+                "get" in command && "-6" in command -> {
+                    ipv6Lookups++
+                    throw DesktopVpnRoutes.Ipv6RouteLookupUnavailable()
+                }
+                "get" in command -> """[{"dev":"tun9"}]"""
+                "rule" in command -> "[]"
+                else -> error("Unexpected command: $command")
+            }
+        }
+        assertEquals(setOf(DesktopVpnRouteOwner("tun9", "tun9", 9)), owners)
+        assertEquals(2, ipv6Lookups)
+    }
+
+    @Test
+    fun `mixed tunnel and physical lookups retain selected tunnel owner`() {
+        val owners = DesktopVpnRoutes.linux { command ->
+            when {
+                "link" in command -> """[{"ifname":"tun9","ifindex":9,"flags":["UP"],"linkinfo":{"info_kind":"tun"}}]"""
+                "show" in command && "table" in command && "-4" in command -> """[{"dst":"default","dev":"tun9"}]"""
+                "show" in command && "table" in command -> "[]"
+                "get" in command && "1.1.1.1" in command -> """[{"dev":"tun9"}]"""
+                "get" in command -> """[{"dev":"eth0"}]"""
+                "rule" in command -> "[]"
+                else -> error("Unexpected command: $command")
+            }
+        }
+        assertEquals(setOf(DesktopVpnRouteOwner("tun9", "tun9", 9)), owners)
+    }
+
+    @Test
+    fun `different tunneled route lookups return all selected owners`() {
+        val owners = DesktopVpnRoutes.linux { command ->
+            when {
+                "link" in command ->
+                    """[
+                    {"ifname":"tun9","ifindex":9,"flags":["UP"],"linkinfo":{"info_kind":"tun"}},
+                    {"ifname":"tun10","ifindex":10,"flags":["UP"],"linkinfo":{"info_kind":"wireguard"}}
+                ]"""
+                "show" in command && "table" in command && "-4" in command ->
+                    """[
+                    {"dst":"default","dev":"tun9"}, {"dst":"default","dev":"tun10"}
+                ]"""
+                "show" in command && "table" in command -> "[]"
+                "get" in command && "1.1.1.1" in command -> """[{"dev":"tun9"}]"""
+                "get" in command -> """[{"dev":"tun10"}]"""
+                "rule" in command -> "[]"
+                else -> error("Unexpected command: $command")
+            }
+        }
+        assertEquals(
+            setOf(DesktopVpnRouteOwner("tun9", "tun9", 9), DesktopVpnRouteOwner("tun10", "tun10", 10)),
+            owners,
+        )
     }
 
     @Test

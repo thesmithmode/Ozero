@@ -49,6 +49,29 @@ class DesktopBackupArchiveTest {
     }
 
     @Test
+    fun `archive schema rejects missing and unknown sections and unsupported versions`() {
+        val password = "correct horse battery staple".toCharArray()
+        fun document(): JSONObject = versionSixDocument().apply {
+            remove("appMode")
+            put("version", 11)
+            put("categories", JSONArray().put("MASQUE"))
+            put("localSingboxProfile", JSONObject.NULL)
+            put("masqueTransport", "H2")
+        }
+        val missing = document().apply { remove("localSingboxProfile") }
+        val extra = document().put("futureSection", JSONObject())
+        for (payload in listOf(missing, extra)) {
+            assertThrows(java.io.IOException::class.java) {
+                DesktopBackupArchive.decrypt(legacyArchive(payload.toString(), 11, password), password)
+            }
+        }
+        val future = document().put("version", 16)
+        assertThrows(java.io.IOException::class.java) {
+            DesktopBackupArchive.decrypt(legacyArchive(future.toString(), 16, password), password)
+        }
+    }
+
+    @Test
     fun `numeric strings cannot masquerade as archive versions`() {
         val password = "correct horse battery staple".toCharArray()
         val payload = versionSixDocument().put("version", "6")
@@ -61,7 +84,7 @@ class DesktopBackupArchiveTest {
     fun `transport without a registered profile survives full and selected backup`() {
         val password = "file-test-password".toCharArray()
         for ((mode, categories) in listOf(
-            "H2" to BackupCategory.entries.toSet(),
+            "H2" to BackupCategory.standard,
             "H3" to setOf(BackupCategory.MASQUE),
         )) {
             val data = DesktopBackupData(
@@ -814,7 +837,15 @@ class DesktopBackupArchiveTest {
         val target = directory.resolve("backup.ozbk")
         val password = "correct horse battery staple".toCharArray()
         val data = DesktopBackupData(
-            DesktopUserPreferences(languageTag = "en", singboxSortByName = true),
+            DesktopUserPreferences(
+                languageTag = "en", singboxSortByName = true, singboxProbeTimeoutSeconds = 8,
+                urNetworkPerformance = ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopPerformanceSettings(
+                    ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopWindow.SPEED, true, false,
+                ),
+                urNetworkLocation = ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationChoice(
+                    "11111111-1111-4111-8111-111111111111", "Germany", "country", "DE",
+                ),
+            ),
             listOf(warpSlot()),
         )
 

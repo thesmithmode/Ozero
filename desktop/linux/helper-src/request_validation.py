@@ -87,7 +87,7 @@ def validate_routes_request(value, allow_egress_only=False, *, restoring=False):
     )
     bridge_tables = []
     for raw_table in raw_bridge_tables:
-        if type(raw_table) is not int or raw_table != BRIDGE_TABLE_INDEX_BASE or raw_table in bridge_tables:
+        if type(raw_table) is not int or raw_table != BRIDGE_TABLE_INDEX_BASE + len(bridge_tables):
             raise HelperError("Route plan Bridge tables are invalid")
         bridge_tables.append(raw_table)
     if bridge_tables and (not external_tunnel or interface_name != POLICY_TUN_INTERFACE):
@@ -217,18 +217,22 @@ def validate_routes_request(value, allow_egress_only=False, *, restoring=False):
 
 
 def validate_fptn_tun_request(value):
-    if not isinstance(value, dict) or set(value) != {"version", "mode", "interfaceName"}:
+    fields = {"version", "mode", "interfaceName"}
+    if not isinstance(value, dict) or set(value) not in (fields, fields | {"policyGroupId"}):
         raise HelperError("FPTN TUN request schema is invalid")
     if type(value["version"]) is not int or value["version"] != PLAN_VERSION or value["mode"] != "fptn-tun":
         raise HelperError("FPTN TUN request version or mode is unsupported")
     if value["interfaceName"] != "ozero-fptn":
         raise HelperError("The FPTN TUN interface name is invalid")
-    return {"version": PLAN_VERSION, "mode": "fptn-tun", "interfaceName": "ozero-fptn"}
+    return {
+        "version": PLAN_VERSION, "mode": "fptn-tun", "interfaceName": "ozero-fptn",
+        **({"policyGroupId": validate_uuid(value["policyGroupId"])} if "policyGroupId" in value else {}),
+    }
 
 
 def validate_urnetwork_tun_request(value):
     fields = {"version", "mode", "interfaceName", "addresses", "mtu"}
-    if not isinstance(value, dict) or set(value) != fields:
+    if not isinstance(value, dict) or set(value) not in (fields, fields | {"policyGroupId"}):
         raise HelperError("URnetwork TUN request schema is invalid")
     if type(value["version"]) is not int or value["version"] != PLAN_VERSION or value["mode"] != "urnetwork-tun":
         raise HelperError("URnetwork TUN request version or mode is unsupported")
@@ -250,12 +254,13 @@ def validate_urnetwork_tun_request(value):
         "interfaceName": "ozero-urnet",
         "addresses": canonical,
         "mtu": mtu,
+        **({"policyGroupId": validate_uuid(value["policyGroupId"])} if "policyGroupId" in value else {}),
     }
 
 
 def validate_singbox_tun_request(value):
     fields = {"version", "mode", "interfaceName", "addresses", "mtu"}
-    optional_fields = {"parentLeaseId"}
+    optional_fields = {"parentLeaseId", "parentLeaseIds", "byeDpiLeaseId"}
     if not isinstance(value, dict) or not fields.issubset(value) or not set(value).issubset(fields | optional_fields):
         raise HelperError("sing-box TUN request schema is invalid")
     if type(value["version"]) is not int or value["version"] != PLAN_VERSION or value["mode"] != "singbox-tun":
@@ -276,6 +281,15 @@ def validate_singbox_tun_request(value):
         canonical.append(address)
     if canonical not in (POLICY_TUN_IPV4_ADDRESSES, POLICY_TUN_ADDRESSES):
         raise HelperError("The sing-box TUN addresses are unsupported")
+    if "parentLeaseId" in value and "parentLeaseIds" in value:
+        raise HelperError("The policy TUN parent lease list is ambiguous")
+    parents = None
+    if "parentLeaseIds" in value:
+        parents = [validate_uuid(item) for item in require_list(
+            value["parentLeaseIds"], 1, BRIDGE_TABLE_INDEX_COUNT, "Policy TUN parent leases are invalid",
+        )]
+        if len(set(parents)) != len(parents):
+            raise HelperError("Policy TUN parent leases must be unique")
     parent_lease_id = value.get("parentLeaseId")
     if parent_lease_id is not None:
         parent_lease_id = validate_uuid(parent_lease_id)
@@ -285,5 +299,6 @@ def validate_singbox_tun_request(value):
         "interfaceName": POLICY_TUN_INTERFACE,
         "addresses": canonical,
         "mtu": POLICY_TUN_MTU,
-        "parentLeaseId": parent_lease_id,
+        **({"parentLeaseIds": parents} if parents is not None else {"parentLeaseId": parent_lease_id}),
+        **({"byeDpiLeaseId": validate_uuid(value["byeDpiLeaseId"])} if "byeDpiLeaseId" in value else {}),
     }

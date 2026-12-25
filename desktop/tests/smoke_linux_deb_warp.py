@@ -101,7 +101,7 @@ def create_pair():
     return client, peer
 
 
-def start_peer(stack, peer, helper, private, client_public):
+def start_peer(stack, peer, helper, private, client_public, ipv6_addresses=None):
     process = subprocess.Popen([*netns(peer), helper.AWG_GO_PATH, "-f", PEER],
                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     stack.callback(stop_process, process)
@@ -109,13 +109,20 @@ def start_peer(stack, peer, helper, private, client_public):
     while not Path(helper.AWG_SOCKET_DIRECTORY, PEER + ".sock").exists():
         require(process.poll() is None and time.monotonic() < deadline, "Local AmneziaWG peer did not start")
         time.sleep(0.05)
+    allowed = CLIENT_IP + "/32"
+    if ipv6_addresses is not None:
+        allowed += ", " + ipv6_addresses[0] + "/128"
     config = (f"[Interface]\nPrivateKey = {private}\nListenPort = 2408\n"
-              f"[Peer]\nPublicKey = {client_public}\nAllowedIPs = {CLIENT_IP}/32\n")
+              f"[Peer]\nPublicKey = {client_public}\nAllowedIPs = {allowed}\n")
     command(*netns(peer), helper.AWG_PATH, "setconf", PEER, "/dev/stdin", data=config)
     deb.run_ip(peer, "address", "add", PEER_IP + "/32", "dev", PEER)
     deb.run_ip(peer, "address", "add", SERVICE_IP + "/32", "dev", "lo")
     deb.run_ip(peer, "link", "set", PEER, "mtu", "1280", "up")
     deb.run_ip(peer, "route", "add", CLIENT_IP + "/32", "dev", PEER)
+    if ipv6_addresses is not None:
+        client_v6, peer_v6 = ipv6_addresses
+        deb.run_ip(peer, "-6", "address", "add", peer_v6 + "/128", "dev", PEER, "nodad")
+        deb.run_ip(peer, "-6", "route", "add", client_v6 + "/128", "dev", PEER)
 
 
 def handshake(namespace, awg, interface, expected_key):
@@ -247,6 +254,38 @@ def exercise(uid, helper):
             require(handshake(peer, helper.AWG_PATH, PEER, public) == 0, "Wrong peer key established a session")
             assert_clean(client, lease, helper, baseline, shim, dns_state)
             print("WARP wrong-key timeout and rollback passed", flush=True)
+
+            # Before any correct peer or application traffic exists, verify the full-tunnel
+            # path can prime an idle peer without changing the user's saved zero interval.
+            idle = request(helper, private, peer_public)
+            idle["profile"] = idle["profile"].replace("PersistentKeepalive = 1\n", "PersistentKeepalive = 0\n")
+            idle_lease = str(uuid.uuid4())
+            require_ready(broker.request("start", idle_lease, idle, timeout=100))
+            require(handshake(client, helper.AWG_PATH, CLIENT, peer_public) > 0,
+                    "Idle full-tunnel peer had no handshake")
+            require(handshake(peer, helper.AWG_PATH, PEER, public) > 0, "No full-tunnel peer handshake")
+            keepalive = command(*netns(client), helper.AWG_PATH, "show", CLIENT, "persistent-keepalive").split()
+            require(len(keepalive) == 2 and keepalive[0] == peer_public and keepalive[1] in {"off", "0"},
+                    "Full-tunnel startup changed the saved zero keepalive interval")
+            deb.stop_lease_twice(broker, idle_lease)
+            assert_clean(client, idle_lease, helper, baseline, shim, dns_state)
+            print("OZERO_INSTALLED_WARP_IDLE_FULL_HANDSHAKE_RESTORED_OK", flush=True)
+
+            # Use a new lease and a real peer. With no external client traffic and no explicit
+            # keepalive the bridge must establish a handshake, yet leave the saved interval off.
+            bridge = request(helper, private, peer_public)
+            bridge.update(egressOnly=True, tunnelRoutes=[])
+            bridge["profile"] = bridge["profile"].replace("PersistentKeepalive = 1\n", "")
+            bridge_lease = str(uuid.uuid4())
+            active = broker.request("start", bridge_lease, bridge, timeout=100)
+            require_ready(active)
+            require(handshake(client, helper.AWG_PATH, CLIENT, peer_public) > 0, "Idle egress-only peer had no handshake")
+            keepalive = command(*netns(client), helper.AWG_PATH, "show", CLIENT, "persistent-keepalive").split()
+            require(len(keepalive) == 2 and keepalive[0] == peer_public and keepalive[1] in {"off", "0"},
+                    "WARP startup changed the saved keepalive interval")
+            deb.stop_lease_twice(broker, bridge_lease)
+            assert_clean(client, bridge_lease, helper, baseline, shim, dns_state)
+            print("Idle egress-only WARP handshake, restored keepalive and cleanup passed", flush=True)
             for attempt in range(2):
                 lease = str(uuid.uuid4())
                 offset = len(deb.read_dns_calls(calls))

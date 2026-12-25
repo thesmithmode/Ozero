@@ -8,6 +8,7 @@ class DesktopCliDispatcherMatrixTest {
     fun `every supported smoke command maps to exactly one handler`() {
         val cases = listOf(
             DesktopCliCommand.LINUX_BYE_DPI_UI_SMOKE,
+            DesktopCliCommand.LINUX_FIRST_LAUNCH_SMOKE,
             DesktopCliCommand.LINUX_PACKAGE_SMOKE,
             DesktopCliCommand.LINUX_INSTALLED_VPN_SMOKE,
             DesktopCliCommand.LINUX_INSTALLED_VPN_HANDOVER_SMOKE,

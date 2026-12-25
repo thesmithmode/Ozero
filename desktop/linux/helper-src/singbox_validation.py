@@ -167,7 +167,40 @@ def validate_singbox_dns_rules(rules, fakeip_tag, direct_dns_tag, rule_set_tags)
                 validate_singbox_match_values(field, rule[field])
 
 
-def materialize_singbox_rule_sets(config_json, uid):
+def materialize_policy_direct_dns(config):
+    """Do not let the nft redirect reflect our own fallback direct DNS back into the tunnel.
+
+    Only the exact built-in public resolver is upgraded to its same-provider, authenticated
+    HTTPS endpoint. This upgrade does not exempt any traffic from packet filtering.
+    The trusted Direct mark is added separately, never to protected engine DNS.
+    """
+    servers = config.get("dns", {}).get("servers", [])
+    legacy = {"type": "udp", "tag": "ozero-direct-dns", "server": "77.88.8.8", "server_port": 53}
+    if legacy not in servers or warp_dns_backend() != "nftables":
+        return
+    servers[servers.index(legacy)] = {
+        "type": "https", "tag": legacy["tag"], "server": legacy["server"], "server_port": 443,
+        "path": "/dns-query", "tls": {"enabled": True, "server_name": "common.dot.dns.yandex.net"},
+    }
+
+
+def materialize_policy_direct_mark(config):
+    """Mark only validated direct traffic; never mark a protected engine or Bridge.
+
+    This runs on the helper-owned copy after request validation. The caller
+    cannot supply routing marks: the request validator requires exact fields.
+    """
+    for outbound in config.get("outbounds", []):
+        if isinstance(outbound, dict) and outbound.get("type") == "direct":
+            outbound["routing_mark"] = FWMARK
+    servers = config.get("dns", {}).get("servers", [])
+    if len(servers) == 3:
+        direct_dns = servers[2]
+        if isinstance(direct_dns, dict) and "detour" not in direct_dns and "bind_interface" not in direct_dns:
+            direct_dns["routing_mark"] = FWMARK
+
+
+def materialize_singbox_rule_sets(config_json, uid, fingerprints=None):
     """Copy caller-owned rule-sets into sealed memfds and point the config at /dev/fd/N.
 
     Returns (config_json, descriptors). Only regular files owned by the caller, at most
@@ -175,6 +208,11 @@ def materialize_singbox_rule_sets(config_json, uid):
     stay on their root-owned path.
     """
     config = json.loads(config_json)
+    materialize_policy_direct_dns(config)
+    materialize_policy_direct_mark(config)
+    if fingerprints is not None:
+        # Include the effective DNS configuration, without generated memfd numbers.
+        fingerprints.append(hashlib.sha256(serialize_json(config)).hexdigest())
     rule_sets = config.get("route", {}).get("rule_set", [])
     descriptors = []
     total_bytes = 0
@@ -182,6 +220,13 @@ def materialize_singbox_rule_sets(config_json, uid):
         for rule_set in rule_sets:
             path = rule_set["path"]
             if os.path.dirname(path) == SINGBOX_BUNDLED_RULE_SET_DIRECTORY:
+                if fingerprints is not None:
+                    try:
+                        for directory in ("/usr/lib", "/usr/lib/ozero", SINGBOX_BUNDLED_RULE_SET_DIRECTORY):
+                            validate_root_directory(directory)
+                        fingerprints.append(file_sha256(path))
+                    except HelperError:
+                        raise HelperError("A packaged sing-box rule-set could not be verified") from None
                 continue
             try:
                 source = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
@@ -205,6 +250,9 @@ def materialize_singbox_rule_sets(config_json, uid):
             if len(data) > limit or not data.startswith(b"SRS"):
                 raise HelperError("A cached sing-box rule-set is invalid")
             total_bytes += len(data)
+            if fingerprints is not None:
+                # This is the exact byte buffer copied to the sealed descriptor.
+                fingerprints.append(hashlib.sha256(data).hexdigest())
             descriptor = os.memfd_create("ozero-singbox-rule-set", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
             descriptors.append(descriptor)
             view = memoryview(data)
@@ -238,13 +286,13 @@ def strip_singbox_dns_query_guards(rules, real_dns_tag):
     return rules[2:]
 
 
-def validate_singbox_policy_config(config):
+def validate_singbox_policy_config(config, scoped_ports=None):
     """Accept only the policy TUN shape that Ozero desktop generates.
 
     sing-box runs with CAP_NET_ADMIN, so the config must not be able to touch any
     interface, route table, rule priority, file, or listener outside Ozero's lease:
     one TUN inbound on the helper-owned device without auto_route, loopback SOCKS
-    engines, at most one Bridge on a leased Ozero interface with the reserved table
+    engines, bounded Bridges on leased Ozero interfaces with distinct reserved table
     and rule indexes, and the generated FakeIP/real-DNS/route-rule vocabulary.
     """
     require_exact_keys(config, {"dns", "inbounds", "log", "outbounds", "route"}, "sing-box policy schema is invalid")
@@ -275,7 +323,7 @@ def validate_singbox_policy_config(config):
     if not isinstance(outbounds, list) or not outbounds or len(outbounds) > SINGBOX_MAX_OUTBOUNDS:
         raise HelperError("sing-box policy outbounds are invalid")
     outbound_types = {}
-    bridge_interface = None
+    bridge_interfaces = []
     for outbound in outbounds:
         if not isinstance(outbound, dict):
             raise HelperError("sing-box policy outbound is invalid")
@@ -313,17 +361,18 @@ def validate_singbox_policy_config(config):
                 {"type", "tag", "interface", "iproute2_table_index", "iproute2_rule_index"},
                 "sing-box Bridge outbound is invalid",
             )
-            if bridge_interface is not None:
-                raise HelperError("sing-box policy allows one Bridge outbound")
             bridge_interface = validate_interface_name(outbound["interface"])
+            index = len(bridge_interfaces)
             if (
-                bridge_interface == POLICY_TUN_INTERFACE
+                bridge_interface == POLICY_TUN_INTERFACE or bridge_interface in bridge_interfaces
+                or index >= BRIDGE_TABLE_INDEX_COUNT
                 or type(outbound["iproute2_table_index"]) is not int
-                or outbound["iproute2_table_index"] != BRIDGE_TABLE_INDEX_BASE
+                or outbound["iproute2_table_index"] != BRIDGE_TABLE_INDEX_BASE + index
                 or type(outbound["iproute2_rule_index"]) is not int
-                or outbound["iproute2_rule_index"] != BRIDGE_RULE_INDEX_BASE
+                or outbound["iproute2_rule_index"] != BRIDGE_RULE_INDEX_BASE + index * 2
             ):
                 raise HelperError("sing-box Bridge outbound must use the reserved interface table and rules")
+            bridge_interfaces.append(bridge_interface)
         elif kind in {"direct", "block"}:
             # Dial-side resolution must use the protected route default. Direct DNS
             # is selected only by ordered DNS rules, never by an outbound override.
@@ -373,7 +422,7 @@ def validate_singbox_policy_config(config):
         raise HelperError("sing-box real DNS is invalid")
     if "bind_interface" in real_dns:
         real_dns_provider = validate_singbox_dns_server(real_dns, {"bind_interface"})
-        if bridge_interface is None or real_dns["bind_interface"] != bridge_interface:
+        if real_dns["bind_interface"] not in bridge_interfaces:
             raise HelperError("sing-box real DNS may bind only to the leased Bridge interface")
     else:
         real_dns_provider = validate_singbox_dns_server(real_dns, {"detour"})
@@ -410,7 +459,8 @@ def validate_singbox_policy_config(config):
         raise HelperError("sing-box policy route rules are invalid")
     resolved = False
     seen_route = False
-    for rule in rules:
+    scoped_tag = None
+    for index, rule in enumerate(rules):
         if not isinstance(rule, dict):
             raise HelperError("sing-box policy route rule is invalid")
         action = rule.get("action")
@@ -420,10 +470,19 @@ def validate_singbox_policy_config(config):
             if seen_route:
                 raise HelperError("sing-box policy DNS hijack rule is out of order")
             continue
-        if rule == {"action": "resolve", "server": real_dns_tag}:
-            if resolved or seen_route:
-                raise HelperError("sing-box policy resolve rule is duplicated or out of order")
-            resolved = True
+        if action == "resolve":
+            if not resolved and not seen_route and scoped_tag is None and rule == {
+                "action": "resolve", "server": real_dns_tag
+            }:
+                resolved = True
+                continue
+            following = rules[index + 1] if index + 1 < len(rules) else None
+            tag = following.get("outbound") if isinstance(following, dict) else None
+            if (resolved or not isinstance(tag, str) or outbound_types.get(tag) != "socks"
+                    or scoped_tag not in {None, tag}
+                    or not singbox_matches_scoped_resolve(rule, following, real_dns_tag)):
+                raise HelperError("sing-box policy resolve rule is duplicated, unsupported or out of order")
+            scoped_tag = tag
             continue
         logical = rule.get("type") == "logical"
         allowed = {"action", "outbound", "preferred_by"} | (
@@ -446,7 +505,29 @@ def validate_singbox_policy_config(config):
             validate_singbox_match_values(field, rule[field])
         if "rule_set" in rule:
             validate_singbox_rule_set_references(rule["rule_set"], rule_set_tags)
-    return bridge_interface
+    if scoped_tag is not None:
+        # Every route to the numeric-only SOCKS target must use the exact preceding resolver.
+        # The process-launch boundary subsequently requires the exact live marked ByeDPI port.
+        for index, route_rule in enumerate(rules):
+            if route_rule.get("action") == "route" and route_rule.get("outbound") == scoped_tag:
+                if index == 0 or not singbox_matches_scoped_resolve(rules[index - 1], route_rule, real_dns_tag):
+                    raise HelperError("sing-box numeric SOCKS route requires its scoped protected resolver")
+        if route["final"] == scoped_tag and rules[-1] != {"action": "route", "outbound": scoped_tag}:
+            raise HelperError("sing-box numeric SOCKS default requires its explicit scoped protected resolver")
+        scoped_outbound = next(outbound for outbound in outbounds if outbound["tag"] == scoped_tag)
+        if scoped_outbound["server"] != "127.0.0.1":
+            raise HelperError("sing-box numeric SOCKS route requires the exact marked IPv4 loopback listener")
+        if scoped_ports is not None:
+            scoped_ports.append(scoped_outbound["server_port"])
+    return bridge_interfaces if len(bridge_interfaces) > 1 else next(iter(bridge_interfaces), None)
+
+
+def singbox_matches_scoped_resolve(resolve, route, real_dns_tag):
+    if not isinstance(route, dict) or route.get("action") != "route":
+        return False
+    expected = {key: value for key, value in route.items() if key not in {"outbound", "preferred_by"}}
+    expected.update(action="resolve", server=real_dns_tag)
+    return resolve == expected
 
 
 def singbox_route_needs_ip_resolution(rule):
@@ -472,17 +553,59 @@ def validate_singbox_run_request(value):
     if not isinstance(value["config"], str):
         raise HelperError("sing-box run config is invalid")
     config = parse_json_bytes(value["config"].encode("utf-8"), MAX_SINGBOX_CONFIG_BYTES)
-    bridge_interface = validate_singbox_policy_config(config)
+    scoped_ports = []
+    bridge_interface = validate_singbox_policy_config(config, scoped_ports)
     return {
         "version": PLAN_VERSION,
         "mode": "singbox-run",
         "config": json.dumps(config, separators=(",", ":"), sort_keys=True),
         "bridgeInterface": bridge_interface,
+        **({"numericSocksPort": scoped_ports[0]} if scoped_ports else {}),
     }
 
 
-def validate_singbox_run_leases(uid, bridge_interface):
+def validate_singbox_run_leases(uid, bridge_interface, expected_addresses=None, allow_missing_addresses=False):
     policy_tun_state = find_active_singbox_tun_lease(uid, POLICY_TUN_INTERFACE)
+    if expected_addresses is not None:
+        if policy_tun_state["addresses"] != expected_addresses:
+            raise HelperError("The sing-box classifier addresses do not match the owned policy TUN")
+        if allow_missing_addresses:
+            ensure_singbox_tun_interface(policy_tun_state, policy_tun_state, allow_missing_addresses=True)
+        else:
+            ensure_singbox_tun_interface(policy_tun_state, policy_tun_state)
+    if "parentUuids" in policy_tun_state:
+        parents = policy_parent_ids(policy_tun_state)
+        requested = bridge_interface if isinstance(bridge_interface, list) else [bridge_interface]
+        if len(requested) != len(parents) or len(set(requested)) != len(requested) or None in requested:
+            raise HelperError("The sing-box Bridge interfaces must match the entire egress group")
+        states = [state for lease_id in parents if (state := read_state(lease_id)) is not None]
+        if (
+            len(states) != len(parents)
+            or set(requested) != {state["interfaceName"] for state in states}
+            or any(
+                state["uid"] != uid or state["phase"] != "active" or not native_policy_egress(state)
+                or not state.get("policyGroupId") or state["policyGroupId"] != states[0]["policyGroupId"]
+                for state in states
+            )
+        ):
+            raise HelperError("The sing-box Bridge interfaces must match the entire active egress group")
+        if any(
+            not active_interface(state["interfaceName"]) or not native_parent_identity_current(state)
+            for state in states
+        ):
+            raise HelperError("A grouped Bridge interface is no longer the active leased egress")
+        route_leases = [
+            state for lease_id in lease_files()
+            if (state := read_state(lease_id)) is not None and state["mode"] == "routes"
+            and state["uid"] == uid and state["phase"] == "active"
+            and state.get("tunnelUuid") == policy_tun_state["uuid"]
+        ]
+        expected = list(range(BRIDGE_TABLE_INDEX_BASE, BRIDGE_TABLE_INDEX_BASE + len(requested)))
+        if len(route_leases) != 1 or route_leases[0]["plan"]["bridgeRouteTables"] != expected:
+            raise HelperError("The sing-box Bridge route tables must already be reserved by the policy lease")
+        return policy_tun_state
+    if isinstance(bridge_interface, list):
+        raise HelperError("Multiple sing-box Bridge interfaces require a grouped policy lease")
     if bridge_interface is None:
         return policy_tun_state
     for lease_id in lease_files():
@@ -493,6 +616,7 @@ def validate_singbox_run_leases(uid, bridge_interface):
             and state["mode"] in SINGBOX_BRIDGE_ENGINE_MODES
             and state["phase"] == "active"
             and state.get("interfaceName") == bridge_interface
+            and native_parent_identity_current(state)
         ):
             return policy_tun_state
     raise HelperError("The sing-box Bridge interface is not an active Ozero engine lease of this user")

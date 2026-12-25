@@ -19,6 +19,8 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.desktop.vpn.linux.LinuxHelperDependency
@@ -318,7 +320,7 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
     }
 
     @Test
-    fun `failed exit observation cleans the active runner even if its workspace is gone`() {
+    fun `egress exit observation retains the parent until the policy owner stops it`() {
         val fixture = FakeRunnerFixture(includeEgressTarget = true)
         connection(fixture).use { connection ->
             assertEquals(
@@ -327,11 +329,41 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
             )
             Files.delete(fixture.workspace)
             fixture.process.onExit().completeExceptionally(IOException("private runner details"))
-            awaitState(connection, DesktopVpnController.State.STOPPED)
+            awaitState(connection, DesktopVpnController.State.FAILED)
             val message = requireNotNull(connection.snapshot().errorMessage)
             assertTrue(message.contains("exit status unavailable"))
             assertFalse(message.contains("private runner details"))
             assertNull(connection.activeEgressTarget())
+            assertEquals(0, fixture.routeCloseCount.get())
+            assertEquals(0, fixture.tunCloseCount.get())
+            assertTrue(connection.disconnectAndWait())
+            assertEquals(DesktopVpnController.State.STOPPED, connection.snapshot().state)
+            assertEquals(1, fixture.routeCloseCount.get())
+            assertEquals(1, fixture.tunCloseCount.get())
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `egress interface loss signals policy failure without competing for parent cleanup`() {
+        val fixture = FakeRunnerFixture(includeEgressTarget = true)
+        val connection = FptnDesktopConnection.forTesting(
+            tunInterfaceExists = { fixture.linkPresent },
+            runnerStarter = { _, _, _, _, _ -> fixture.session },
+        )
+        connection.use {
+            assertEquals(
+                FptnDesktopConnection.StartAttemptResult.ACTIVE,
+                connection.connectEgressAsync(token, server, "example.org").get(3, TimeUnit.SECONDS),
+            )
+            val target = requireNotNull(connection.activeEgressTarget())
+            fixture.linkPresent = false
+            awaitState(connection, DesktopVpnController.State.FAILED)
+            runCatching { target.exit.get(2, TimeUnit.SECONDS) }
+            assertTrue(target.exit.isCompletedExceptionally)
+            assertEquals(0, fixture.routeCloseCount.get())
+            assertEquals(0, fixture.tunCloseCount.get())
+            assertTrue(connection.disconnectAndWait())
             assertEquals(1, fixture.routeCloseCount.get())
             assertEquals(1, fixture.tunCloseCount.get())
         }
@@ -361,6 +393,61 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
         }
     }
 
+    @Test
+    fun `Auto retries a clean endpoint failure then owns only the working server`() {
+        val fixture = FakeRunnerFixture(includeEgressTarget = true)
+        val candidates = List(7) { index -> server.copy(name = "Candidate $index", port = 443 + index) }
+        val working = candidates.last()
+        val visited = mutableListOf<FptnDesktopServer>()
+        val connection = FptnDesktopConnection.forTesting(
+            tunInterfaceExists = { true },
+            runnerStarter = { _, selected, _, _, _ ->
+                visited += selected
+                if (selected != working) throw FptnRetryableEndpointFailure("FPTN server could not be reached")
+                fixture.session
+            },
+        )
+        try {
+            val result = connection.connectEgressAsync(token, candidates, "example.org")
+                .get(3, TimeUnit.SECONDS)
+            assertEquals(FptnDesktopConnection.StartAttemptResult.ACTIVE, result)
+            assertEquals(candidates, visited)
+            assertNotNull(connection.activeEgressTarget())
+            assertTrue(connection.disconnectAndWait())
+            assertEquals(1, fixture.routeCloseCount.get())
+            assertEquals(1, fixture.tunCloseCount.get())
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
+    fun `Auto stops retrying when cancelled during a candidate`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val attempts = AtomicInteger()
+        val connection = FptnDesktopConnection.forTesting(
+            runnerStarter = { _, _, _, _, _ ->
+                attempts.incrementAndGet()
+                entered.countDown()
+                check(release.await(3, TimeUnit.SECONDS))
+                throw FptnRetryableEndpointFailure("FPTN server could not be reached")
+            },
+        )
+        try {
+            val result = connection.connectEgressAsync(token, listOf(server, server.copy(port = 8443)), "example.org")
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            assertTrue(connection.cancelConnect())
+            release.countDown()
+            assertEquals(FptnDesktopConnection.StartAttemptResult.CANCELLED, result.get(3, TimeUnit.SECONDS))
+            assertEquals(1, attempts.get())
+            assertEquals(DesktopVpnController.State.STOPPED, connection.snapshot().state)
+        } finally {
+            release.countDown()
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
     private fun connection(fixture: FakeRunnerFixture) = FptnDesktopConnection.forTesting(
         tunInterfaceExists = { true },
         runnerStarter = { _, _, _, _, _ -> fixture.session },
@@ -382,7 +469,7 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
         includeEgressTarget: Boolean = false,
         exitDuringControlWrite: Boolean = false,
     ) {
-        var linkPresent = true
+        @Volatile var linkPresent = true
         val process = FakeProcess()
         val controlBytes = ByteArrayOutputStream()
         val workspace: Path = Files.createTempDirectory("ozero-fptn-lifecycle-test")

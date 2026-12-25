@@ -20,12 +20,32 @@ def read_request():
 
 @@OZERO_HELPER_WARP_VALIDATION@@
 def is_json_route_table_query(arguments):
-    return (
-        len(arguments) == 6
-        and arguments[0] == "-j"
-        and arguments[1] in MISSING_JSON_ROUTE_TABLE_STDERR
-        and arguments[2:5] == ["route", "show", "table"]
-        and re.fullmatch(r"(?:0|[1-9][0-9]{0,9})", arguments[5]) is not None
+    if (
+        len(arguments) < 6
+        or arguments[0] != "-j"
+        or arguments[1] not in MISSING_JSON_ROUTE_TABLE_STDERR
+        or arguments[2:5] != ["route", "show", "table"]
+        or re.fullmatch(r"(?:0|[1-9][0-9]{0,9})", arguments[5]) is None
+    ):
+        return False
+    if len(arguments) == 6:
+        return True
+    # The exact host-return address lookup must also handle a never-created
+    # main/local FIB, without treating any other failed route query as empty.
+    if len(arguments) not in (8, 10) or arguments[5] not in ("254", "255") or arguments[6] != "exact":
+        return False
+    try:
+        destination = ipaddress.ip_network(arguments[7], strict=True)
+    except ValueError:
+        return False
+    if (
+        arguments[1] != "-" + str(destination.version)
+        or destination.prefixlen != destination.max_prefixlen
+        or str(destination) != arguments[7]
+    ):
+        return False
+    return len(arguments) == 8 or (
+        arguments[5] == "254" and arguments[8:] == ["proto", str(BRIDGE_RETURN_GUARD_PROTOCOL)]
     )
 
 
@@ -58,6 +78,14 @@ def run_ip(arguments, allow_missing=False):
         and result.stderr == MISSING_JSON_ROUTE_TABLE_STDERR[arguments[1]]
     ):
         return b"[]"
+    if (
+        len(arguments) == 7 and arguments[:4] == ["-j", "-6", "route", "get"]
+        and arguments[4] in {"2606:4700:4700::1111", "2620:fe::fe"}
+        and arguments[5] == "uid" and re.fullmatch(r"(?:0|[1-9][0-9]{0,9})", arguments[6]) is not None
+        and result.returncode == 2 and result.stdout in MISSING_JSON_ROUTE_TABLE_STDOUT
+        and result.stderr == b"RTNETLINK answers: Network is unreachable\n"
+    ):
+        raise UnreachableIpv6Observation("The IPv6 observation has no route")
     detail = result.stderr.decode("utf-8", "replace")
     if re.fullmatch(r'Object "[A-Za-z0-9_-]{1,32}" is unknown, try "ip help"\.\s*', detail):
         raise UnsupportedHelperToolError("The installed iproute2 does not support a required operation")
@@ -248,7 +276,10 @@ def recover_orphaned_broker_manifests():
         pid = manifest["pid"]
         if proc_start_ticks(pid) == manifest["startTicks"]:
             continue
-        for lease_id in reversed(manifest["leaseIds"]):
+        def guard_last(lease_id):
+            state = read_state(lease_id)
+            return state is not None and state["mode"] == "startup-guard"
+        for lease_id in sorted(reversed(manifest["leaseIds"]), key=guard_last):
             stop_owned_lease(lease_id, manifest["uid"])
         with contextlib.suppress(FileNotFoundError):
             os.unlink(broker_manifest_path(pid))
@@ -383,7 +414,36 @@ def recover_unowned_lease_state():
     return True
 
 
+def admit_persistent_broker(broker):
+    # No new broker can publish a manifest or start leases between the
+    # no-live-owner check and stale lease recovery. The lease lock remains
+    # separately available for recovery's stop operations.
+    with broker_admission_lock():
+        with lease_lock():
+            if package_shutdown_in_progress():
+                raise HelperError("The VPN helper is stopped for package maintenance")
+        recover_orphaned_broker_manifests()
+        try:
+            recover_unowned_lease_state()
+        except HelperError as failure:
+            broker._emit_diagnostic("stop", failure)
+        with lease_lock():
+            if package_shutdown_in_progress():
+                raise HelperError("The VPN helper is stopped for package maintenance")
+            broker._manifest_pid = os.getpid()
+            broker._manifest_start_ticks = proc_start_ticks(broker._manifest_pid)
+            if broker._manifest_start_ticks is None:
+                raise HelperError("The helper session identity is unavailable")
+            with broker._manifest_lock:
+                broker._write_manifest()
+
+
 def shutdown_package_sessions():
+    with broker_admission_lock():
+        shutdown_admitted_package_sessions()
+
+
+def shutdown_admitted_package_sessions():
     ensure_state_directory()
     with lease_lock():
         write_package_shutdown_marker()
@@ -409,6 +469,11 @@ def shutdown_package_sessions():
 
 
 def resume_package_sessions():
+    with broker_admission_lock():
+        resume_admitted_package_sessions()
+
+
+def resume_admitted_package_sessions():
     if not package_shutdown_in_progress():
         return
     for manifest in read_broker_manifests():

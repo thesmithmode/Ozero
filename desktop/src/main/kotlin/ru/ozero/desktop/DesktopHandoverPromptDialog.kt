@@ -42,7 +42,12 @@ internal fun DesktopAppState.HandoverPromptDialog() {
                         if (!canRespond()) return@Button
                         handoverRetryInProgress = true
                         handoverRetryError = null
-                        retryDesktopHandover(prompt).whenComplete { result, failure ->
+                        val retry = if (prompt.canAutomaticallyHandover) {
+                            retryDesktopHandover(prompt)
+                        } else {
+                            retryDesktopManualHandover(prompt)
+                        }
+                        retry.whenComplete { result, failure ->
                             SwingUtilities.invokeLater {
                                 if (handoverPrompt != prompt) return@invokeLater
                                 handoverRetryInProgress = false
@@ -58,7 +63,13 @@ internal fun DesktopAppState.HandoverPromptDialog() {
                         }
                     },
                 ) {
-                    Text(if (handoverRetryInProgress) "Подключение…" else "Отключить и продолжить")
+                    Text(
+                        when {
+                            handoverRetryInProgress -> "Подключение…"
+                            prompt.canAutomaticallyHandover -> "Отключить и продолжить"
+                            else -> "Повторить"
+                        },
+                    )
                 }
             },
             dismissButton = {

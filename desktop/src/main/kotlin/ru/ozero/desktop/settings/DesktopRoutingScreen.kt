@@ -36,8 +36,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
@@ -94,13 +96,16 @@ internal fun routingActionLabel(action: RoutingGroupAction, languageTag: String 
     }
 }
 
+private val warpTransports = mapOf("warp" to "AmneziaWG", "masque" to "MASQUE")
+
 internal fun desktopEngineLabel(id: String): String = when (id) {
     "singbox" -> "Sing-box"
     "opera" -> "Opera"
-    "masque" -> "MASQUE"
+    "masque" -> "WARP (MASQUE)"
     "warp" -> "WARP"
     "fptn" -> "FPTN"
     "urnetwork" -> "URnetwork"
+    "byedpi" -> "ByeDPI"
     "byedpi-singbox" -> "ByeDPI → Sing-box"
     else -> id
 }
@@ -162,7 +167,7 @@ internal fun DesktopRoutingScreen(
         ).padding(16.dp).testTag(DESKTOP_SPLIT_TUNNEL_SCROLL_TAG),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        RoutingScreenHeader(state.error, error, editingError, importError, selectedMode, onModeChange)
+        RoutingScreenHeader(state, error, editingError, importError, selectedMode, onModeChange)
         DefaultRouteCard(state, availableEngineIds)
         SectionCard(desktopString("desktop_route_groups")) {
             val groups = state.config.groups
@@ -238,7 +243,9 @@ internal fun DesktopRoutingScreen(
                 },
             )
         }
-        RoutingCheckAndRuleSets(state.config, checker, ruleSets, zone)
+        RoutingCheckAndRuleSets(
+            state.config, checker, ruleSets, zone, selectedMode == DesktopSplitTunnelMode.BYPASS_LAN,
+        )
         ImportExportCard(
             state = state,
             onExport = onExport,
@@ -260,7 +267,7 @@ internal fun DesktopRoutingScreen(
 
 @Composable
 private fun RoutingScreenHeader(
-    stateError: String?,
+    state: DesktopRoutingEditorState,
     error: String?,
     editingError: String?,
     importError: String?,
@@ -269,12 +276,19 @@ private fun RoutingScreenHeader(
 ) {
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     DesktopSplitTunnelModeSelector(selectedMode, onModeChange)
+    if (state.directAllowed && selectedMode == DesktopSplitTunnelMode.BYPASS_LAN && !state.config.privateDirect) {
+        Text(
+            desktopString("desktop_route_lan_conflict"),
+            color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
     Text(
         desktopString("desktop_route_title"),
         style = MaterialTheme.typography.headlineSmall,
         modifier = Modifier.testTag(DesktopRoutingScreenTags.SCREEN),
     )
-    stateError?.takeUnless { it == editingError || it == importError }
+    state.error?.takeUnless { it == editingError || it == importError }
         ?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 }
 
@@ -311,6 +325,7 @@ private fun DefaultRouteCard(state: DesktopRoutingEditorState, availableEngineId
         RoutingPolicyDefaults(
             config = state.config,
             engines = availableEngineIds,
+            transports = warpTransports,
             directAllowed = state.directAllowed,
             actionLabel = { routingActionLabel(it, languageTag) },
             privateLabel = desktopString("desktop_route_private"),
@@ -323,10 +338,18 @@ private fun DefaultRouteCard(state: DesktopRoutingEditorState, availableEngineId
             privateModifier = Modifier.testTag(DesktopRoutingScreenTags.PRIVATE_DIRECT),
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (state.directAllowed) {
-                TextButton(onClick = { state.applyRussiaPreset() }) { Text(desktopString("desktop_route_russia")) }
-            }
+            TextButton(
+                onClick = { state.applyRussiaPreset() },
+                enabled = state.directAllowed,
+            ) { Text(desktopString("desktop_route_russia")) }
             TextButton(onClick = { state.applyFullTunnelPreset() }) { Text(desktopString("desktop_route_full")) }
+        }
+        if (!state.directAllowed) {
+            Text(
+                desktopString("desktop_route_russia_windows_unavailable"),
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text2,
+            )
         }
     }
 }
@@ -481,6 +504,7 @@ private fun GroupEditor(
     RoutingGroupEditor(
         draft = draft,
         availableEngineIds = availableEngineIds,
+        transports = warpTransports,
         directAllowed = directAllowed,
         onDraftChange = onDraftChange,
         onCancel = onCancel,
@@ -516,6 +540,7 @@ private fun RoutingCheckAndRuleSets(
     checker: DesktopRoutingChecker,
     ruleSets: DesktopRuleSetStore,
     zone: ZoneId,
+    bypassLan: Boolean,
 ) {
     var ruleSetRevision by remember { mutableStateOf(0) }
     RoutingRulePreviewCard(
@@ -528,7 +553,8 @@ private fun RoutingCheckAndRuleSets(
         labels = RoutingRulePreviewLabels(
             title = "Проверить домен или процесс",
             description = "Проверка условий и порядка групп для домена или процесса. " +
-                "Без DNS-запросов и подключения к сайту. Фактический маршрут зависит от движка и соединения.",
+                "Без DNS-запросов и подключения к сайту. Фактический маршрут зависит от движка и соединения." +
+                if (bypassLan) " " + desktopString("desktop_route_lan_hint") else "",
             input = "Домен, имя процесса или путь",
             inputTag = DesktopRoutingScreenTags.CHECK_INPUT,
             resultTag = DesktopRoutingScreenTags.CHECK_RESULT,
@@ -667,16 +693,37 @@ private fun ProcessPicker(
     runningProcesses: () -> List<DesktopRunningProcess>,
     onDraftChange: (DesktopRoutingGroupDraft) -> Unit,
 ) {
+    var open by remember(draft.original.id) { mutableStateOf(false) }
     var processes by remember(draft.original.id) { mutableStateOf<List<DesktopRunningProcess>?>(null) }
+    var failed by remember(draft.original.id) { mutableStateOf(false) }
     var processQuery by remember(draft.original.id) { mutableStateOf("") }
-    TextButton(onClick = { processes = if (processes == null) runningProcesses() else null }) {
-        Text(if (processes == null) "Выбрать из запущенных процессов" else "Скрыть список процессов")
+    LaunchedEffect(draft.original.id, open) {
+        if (open) {
+            try {
+                processes = runInterruptible(Dispatchers.IO) { runningProcesses() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                DesktopApplicationExceptionLogging.recordCaught("Routing", "Read running processes", failure)
+                failed = true
+            }
+        }
+    }
+    TextButton(onClick = {
+        processes = null
+        failed = false
+        open = !open
+    }) {
+        Text(desktopString(if (open) "desktop_process_hide" else "desktop_process_pick"))
+    }
+    if (open && processes == null) {
+        Text(desktopString(if (failed) "desktop_process_load_failed" else "a11y_loading"))
     }
     processes?.let { list ->
         OutlinedTextField(
             value = processQuery,
             onValueChange = { processQuery = it },
-            label = { Text("Поиск процесса") },
+            label = { Text(desktopString("desktop_process_search")) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )

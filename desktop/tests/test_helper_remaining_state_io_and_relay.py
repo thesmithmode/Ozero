@@ -1,3 +1,4 @@
+import socket
 import contextlib
 import importlib.machinery
 import importlib.util
@@ -143,7 +144,7 @@ class HelperBridgeCleanupTest(unittest.TestCase):
         self.assertEqual(4, run_ip.call_count)
 
         with self.assertRaisesRegex(helper.HelperError, "outside its reserved range"):
-            helper.cleanup_bridge_route_table(helper.BRIDGE_TABLE_INDEX_BASE + 1)
+            helper.cleanup_bridge_route_table(helper.BRIDGE_TABLE_INDEX_BASE + helper.BRIDGE_TABLE_INDEX_COUNT)
 
     def test_cleanup_refuses_unsafe_routes_and_surfaces_delete_or_inspection_failures(self):
         unsafe = [{"dst": "default", "dev": "eth0"}]
@@ -172,12 +173,14 @@ class HelperRelayStreamTest(unittest.TestCase):
         client, upstream = mock.Mock(), mock.Mock()
         closing = threading.Event()
         with mock.patch.object(helper.select, "select", side_effect=[
-            ([client], [], []), ([upstream], [], []), ([client], [], []),
+            ([client], [], []), ([client], [], []), ([upstream], [], []), ([upstream], [], []),
         ]), mock.patch.object(client, "recv", side_effect=[b"client bytes", b""]), \
-                mock.patch.object(upstream, "recv", return_value=b"upstream bytes"):
+                mock.patch.object(upstream, "recv", side_effect=[b"upstream bytes", b""]):
             helper.relay_tgwss_socks_stream(client, upstream, closing)
         upstream.sendall.assert_called_once_with(b"client bytes")
         client.sendall.assert_called_once_with(b"upstream bytes")
+        upstream.shutdown.assert_called_once_with(socket.SHUT_WR)
+        client.shutdown.assert_called_once_with(socket.SHUT_WR)
 
         with mock.patch.object(helper.select, "select", return_value=([], [], [client])):
             helper.relay_tgwss_socks_stream(client, upstream, closing)

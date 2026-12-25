@@ -8,6 +8,8 @@ internal data class DesktopProxyTargetAvailability(
     val byeDpiSingbox: Boolean = false,
     val opera: Boolean = false,
     val masque: Boolean = false,
+    val gfVpn: Boolean = false,
+    val byeDpi: Boolean = false,
 )
 
 internal object DesktopPolicyEnginePlan {
@@ -23,9 +25,11 @@ internal object DesktopPolicyEnginePlan {
 
     fun configuredProxyTargetIds(availability: DesktopProxyTargetAvailability): List<String> = buildList {
         if (availability.singbox) add("singbox")
+        if (availability.byeDpi) add("byedpi")
         if (availability.byeDpiSingbox) add("byedpi-singbox")
         if (availability.opera) add("opera")
         if (availability.masque) add("masque")
+        if (availability.gfVpn) add("gfvpn")
     }
 
     fun additionalTargetIds(
@@ -41,11 +45,15 @@ internal object DesktopPolicyEnginePlan {
             "The standalone Sing-box profile and ByeDPI → Sing-box chain share a fixed local SOCKS port " +
                 "and cannot run together."
         }
+        val combined = required + alreadyPrepared
+        require(!("byedpi" in combined && "byedpi-singbox" in combined)) {
+            "Standalone ByeDPI and the ByeDPI → Sing-box chain cannot share a single marked helper lease."
+        }
         val needed = required - alreadyPrepared
         val missing = needed - configured.toSet()
         require(missing.isEmpty()) {
             "Routing policy references unavailable live targets: ${missing.sorted().joinToString()}. " +
-                "Only configured SOCKS engines can be started alongside the selected Bridge target."
+                "Configure the referenced engine before connecting."
         }
         return configured.filter { it in needed }
     }

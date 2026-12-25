@@ -5,12 +5,14 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.hasAnySibling
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextReplacement
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -18,7 +20,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import ru.ozero.desktop.settings.DESKTOP_SUBSCRIPTION_REMOVE_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
@@ -60,44 +61,67 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
         preferences.save(initial)
         app(SettingsDestination.Singbox) {
             blockWrites(DesktopPaths.current.preferences()) {
-                click(onAllNodesWithText("Выбрать")[0])
-                onNodeWithText("Не удалось сохранить выбор профиля в настройках ПК.").assertExists()
+                click(profileAction(group, first, "Выбрать"))
+                singboxText("Не удалось сохранить выбор профиля в настройках ПК.").assertExists()
             }
             assertEquals(initial, preferences.load())
-            click(onAllNodesWithText("Выбрать")[0])
+            click(profileAction(group, first, "Выбрать"))
             assertEquals("sb-${first.id}", preferences.load().selectedServerId)
-            onNodeWithText("Выбран").assertIsNotEnabled()
+            profileAction(group, first, "Выбран").assertIsNotEnabled()
             blockWrites(DesktopPaths.current.preferences()) {
-                click(onAllNodesWithText("Добавить в цепочку")[1])
-                onNodeWithText("Не удалось сохранить цепочку sing-box.").assertExists()
+                click(profileAction(group, second, "Добавить в цепочку"))
+                singboxText("Не удалось сохранить цепочку sing-box.").assertExists()
             }
             assertTrue(preferences.load().singboxChainProfileIds.isEmpty())
-            click(onAllNodesWithText("Добавить в цепочку")[1])
+            click(profileAction(group, second, "Добавить в цепочку"))
             assertEquals(listOf(second.id), preferences.load().singboxChainProfileIds)
-            click("Узел 1")
+            click(profileAction(group, second, "Узел 1"))
             assertTrue(preferences.load().singboxChainProfileIds.isEmpty())
-            click(onAllNodesWithText("Добавить в цепочку")[1])
-            click("Выбрать")
+            click(profileAction(group, second, "Добавить в цепочку"))
+            click(profileAction(group, second, "Выбрать"))
             val promoted = preferences.load()
             assertEquals("singbox", promoted.lastEngineId)
             assertEquals("sb-${second.id}", promoted.selectedServerId)
             assertTrue(promoted.singboxChainProfileIds.isEmpty())
-            click(onAllNodesWithText("Добавить в цепочку")[0])
+            click(profileAction(group, first, "Добавить в цепочку"))
             assertEquals(listOf(first.id), preferences.load().singboxChainProfileIds)
         }
         app(SettingsDestination.Singbox) {
-            onNodeWithText("Узел 1").assertExists()
-            onNodeWithText("Выбран").assertIsNotEnabled()
+            profileAction(group, first, "Узел 1").assertExists()
+            profileAction(group, second, "Выбран").assertIsNotEnabled()
             blockWrites(DesktopPaths.current.subscriptions()) {
-                removeSource(group.id)
-                onNodeWithText("Не удалось удалить подписку.").assertExists()
+                removeSource(group)
+                singboxText("Не удалось удалить подписку.").assertExists()
             }
             assertEquals(listOf(group), store.load())
-            removeSource(group.id)
+            removeSource(group)
             assertTrue(store.load().isEmpty())
             assertNull(preferences.load().selectedServerId)
             assertTrue(preferences.load().singboxChainProfileIds.isEmpty())
             assertEquals("SINGBOX", preferences.load().manualEngineId)
+        }
+    }
+
+    @Test
+    fun `Auto radio commits the mode and restores it without a fake selected profile`() {
+        val group = autoSubscription("first.example", "second.example")
+        DesktopSubscriptionStore().save(listOf(group))
+        val preferences = DesktopPreferencesStore()
+        app(SettingsDestination.Singbox) {
+            val auto = locateSingbox(hasTestTag("singbox_auto_mode_item"))
+            auto.assertIsNotSelected()
+            click(auto)
+            auto.assertIsSelected()
+            assertTrue(preferences.load().singboxAutoSelect)
+            singboxText("Доступные серверы: 2").assertExists()
+            group.profiles.forEach { profileAction(group, it, "Выбрать").assertExists() }
+        }
+        app(SettingsDestination.Singbox) {
+            locateSingbox(hasTestTag("singbox_auto_mode_item")).assertIsSelected()
+            singboxText("Доступные серверы: 2").assertExists()
+            click(profileAction(group, group.profiles.first(), "Выбрать"))
+            locateSingbox(hasTestTag("singbox_auto_mode_item")).assertIsNotSelected()
+            assertFalse(preferences.load().singboxAutoSelect)
         }
     }
 
@@ -107,26 +131,26 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
         val initial = listOf(cachedSource("North"), cachedSource("South", 1))
         store.save(initial)
         app(SettingsDestination.Singbox) {
-            onAllNodesWithText("↑")[0].assertIsNotEnabled()
-            onAllNodesWithText("↓")[1].assertIsNotEnabled()
+            groupAction(initial[0], "↑").assertIsNotEnabled()
+            groupAction(initial[1], "↓").assertIsNotEnabled()
             blockWrites(DesktopPaths.current.subscriptions()) {
-                click(onAllNodesWithText("↓")[0])
-                onNodeWithText("Не удалось изменить порядок подписок.").assertExists()
+                click(groupAction(initial[0], "↓"))
+                singboxText("Не удалось изменить порядок подписок.").assertExists()
             }
             assertEquals(initial, store.load())
-            click(onAllNodesWithText("↓")[0])
+            click(groupAction(initial[0], "↓"))
             assertEquals(listOf(initial[1].copy(userOrder = 0), initial[0].copy(userOrder = 1)), store.load())
-            click(onAllNodesWithText("↑")[1])
+            click(groupAction(initial[0], "↑"))
             assertEquals(initial, store.load())
 
             blockWrites(DesktopPaths.current.subscriptions()) {
-                renameFirst("Blocked")
-                onNodeWithText("Не удалось сохранить подписку. Проверьте название и URL.").assertExists()
+                renameSource(initial.first(), "Blocked")
+                singboxText("Не удалось сохранить подписку. Проверьте название и URL.").assertExists()
             }
             assertEquals(initial, store.load())
-            onNode(hasSetTextAction() and hasText("Blocked")).performTextReplacement("  Renamed  ")
+            locateSingbox(hasSetTextAction() and hasText("Blocked")).performTextReplacement("  Renamed  ")
             settle()
-            click("Сохранить подписку")
+            click(singboxText("Сохранить подписку"))
             assertEquals(listOf(initial.first().copy(name = "Renamed"), initial.last()), store.load())
         }
     }
@@ -150,35 +174,43 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
         val preferences = DesktopPreferencesStore()
         preferences.save(DesktopUserPreferences())
         app(SettingsDestination.Singbox) {
-            val sort = switchFor("Сортировать серверы по имени")
+            scrollLazy("subscriptions")
+            val sort = onNode(hasTestTag("singbox-sort-name"))
             blockWrites(DesktopPaths.current.preferences()) {
                 click(sort)
-                onNodeWithText("Не удалось сохранить порядок серверов sing-box.").assertExists()
+                singboxText("Не удалось сохранить порядок серверов sing-box.").assertExists()
             }
             assertFalse(preferences.load().singboxSortByName)
+            scrollLazy("subscriptions")
             click(sort)
             assertTrue(preferences.load().singboxSortByName)
+            scrollLazy("profile:${group.id}:${group.profiles.last().id}")
             assertTrue(
                 onNodeWithText("Local Alpha").fetchSemanticsNode().positionInRoot.y <
                     onNodeWithText("Local Zulu").fetchSemanticsNode().positionInRoot.y,
             )
-            click(sort)
+            scrollLazy("subscriptions")
+            click(onNode(hasTestTag("singbox-sort-latency")))
             assertFalse(preferences.load().singboxSortByName)
 
+            scrollLazy("subscription:${group.id}")
             val tls = switchFor("Не проверять сертификат TLS").assertIsOn()
             blockWrites(DesktopPaths.current.subscriptions()) {
                 click(tls)
-                onNodeWithText("Не удалось включить проверку TLS.").assertExists()
+                singboxText("Не удалось включить проверку TLS.").assertExists()
             }
             assertTrue(store.load().single().allowInsecureTls)
+            scrollLazy("subscription:${group.id}")
             click(tls)
             assertFalse(store.load().single().allowInsecureTls)
+            scrollLazy("subscription:${group.id}")
             val auto = switchFor("Обновлять автоматически")
             blockWrites(DesktopPaths.current.subscriptions()) {
                 click(auto)
-                onNodeWithText("Не удалось сохранить Auto-обновление подписки.").assertExists()
+                singboxText("Не удалось сохранить Auto-обновление подписки.").assertExists()
             }
             assertFalse(store.load().single().autoUpdate)
+            scrollLazy("subscription:${group.id}")
             click(auto)
             assertTrue(store.load().single().autoUpdate)
             click(auto)
@@ -190,27 +222,27 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
     fun `invalid subscription URL fails local validation before scheduling any refresh`() {
         val store = DesktopSubscriptionStore()
         app(SettingsDestination.Singbox) {
-            onNode(hasSetTextAction() and hasText("Название")).performTextReplacement("Offline")
+            locateSingbox(hasSetTextAction() and hasText("Название")).performTextReplacement("Offline")
             settle()
-            onNode(hasSetTextAction() and hasText("URL подписки")).performTextReplacement("invalid")
+            locateSingbox(hasSetTextAction() and hasText("URL подписки")).performTextReplacement("invalid")
             settle()
-            click("Добавить подписку")
-            onNodeWithText("Введите полный URL подписки, начинающийся с http:// или https://.").assertExists()
-            onNode(hasSetTextAction() and hasText("Offline")).assertExists()
-            onNode(hasSetTextAction() and hasText("invalid")).assertExists()
+            click(singboxText("Добавить подписку"))
+            singboxText("Введите полный URL подписки, начинающийся с http:// или https://.").assertExists()
+            locateSingbox(hasSetTextAction() and hasText("Offline")).assertExists()
+            locateSingbox(hasSetTextAction() and hasText("invalid")).assertExists()
             assertTrue(store.load().isEmpty())
         }
     }
 
-    private fun ComposeUiTest.renameFirst(name: String) {
-        click(onAllNodesWithText("Изменить")[0])
-        onNode(hasSetTextAction() and hasText("North")).performTextReplacement(name)
+    private fun ComposeUiTest.renameSource(group: DesktopSubscriptionGroup, name: String) {
+        click(groupAction(group, "Изменить"))
+        locateSingbox(hasSetTextAction() and hasText(group.name)).performTextReplacement(name)
         settle()
-        click("Сохранить подписку")
+        click(singboxText("Сохранить подписку"))
     }
 
-    private fun ComposeUiTest.removeSource(id: String) {
-        click(onNodeWithTag("$DESKTOP_SUBSCRIPTION_REMOVE_TEST_TAG_PREFIX$id"))
+    private fun ComposeUiTest.removeSource(group: DesktopSubscriptionGroup) {
+        click(groupAction(group, "Удалить"))
         onNodeWithText("Удалить подписку?").assertExists()
         click(onAllNodesWithText("Удалить")[1])
     }

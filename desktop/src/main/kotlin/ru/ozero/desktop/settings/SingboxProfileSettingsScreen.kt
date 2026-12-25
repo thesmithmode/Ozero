@@ -5,18 +5,21 @@ import java.time.Instant
 import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -48,6 +51,7 @@ import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
 import ru.ozero.desktop.desktopSurfaceTextButtonColors
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
+import ru.ozero.desktop.engines.singbox.DesktopServerProbeResult
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
@@ -57,6 +61,17 @@ internal data class SingboxSubscriptionState(
     val refreshingSubscriptionId: String? = null,
     val subscriptionError: String? = null,
     val anotherSessionActive: Boolean = false,
+    val probe: SingboxProbePresentation = SingboxProbePresentation(),
+)
+
+internal data class SingboxProbePresentation(
+    val results: Map<String, DesktopServerProbeResult> = emptyMap(),
+    val pending: Set<String> = emptySet(),
+    val total: Int = 0,
+    val running: Boolean = false,
+    val cleanupPending: Boolean = false,
+    val error: String? = null,
+    val timeoutSeconds: Int = 3,
 )
 
 internal data class SingboxSubscriptionActions(
@@ -66,9 +81,12 @@ internal data class SingboxSubscriptionActions(
     val onRefreshAllSubscriptions: () -> Unit = {},
     val onRemoveSubscription: (String) -> Unit = {},
     val onMoveSubscription: (String, Int) -> Unit = { _, _ -> },
-    val onAllowInsecureTlsRetry: (String) -> Unit = {},
+    val onAllowInsecureTlsRetry: (DesktopSubscriptionGroup) -> Unit = {},
     val onDisableInsecureTls: (String) -> Unit = {},
     val onToggleAutoUpdate: (String, Boolean) -> Unit = { _, _ -> },
+    val onProbe: (String?) -> Unit = {},
+    val onStopProbe: () -> Unit = {},
+    val onProbeTimeout: (Int) -> Unit = {},
 )
 
 internal data class SingboxSubscriptionSelection(
@@ -79,6 +97,10 @@ internal data class SingboxSubscriptionSelection(
     val sortSubscriptionProfilesByName: Boolean = false,
     val onSubscriptionProfileSortChanged: (Boolean) -> Unit = {},
     val onSelectSubscriptionProfile: (DesktopSubscriptionProfile) -> Unit = {},
+    val automaticSelected: Boolean = false,
+    val automaticCandidateCount: Int = 0,
+    val automaticUnavailable: Boolean = false,
+    val onSelectAutomatic: () -> Unit = {},
 )
 
 internal data class SingboxSettingsAccess(
@@ -87,6 +109,7 @@ internal data class SingboxSettingsAccess(
     val storeAvailable: Boolean,
 ) {
     val canImport: Boolean get() = sessionIdle && refreshingId == null
+    val canSelectAutomatic: Boolean get() = sessionIdle && storeAvailable
     val canEditSubscriptions: Boolean get() = canImport && storeAvailable
 
     fun canSelectCached(groupId: String): Boolean =
@@ -116,7 +139,7 @@ internal fun canToggleChainProfile(
 @Composable
 internal fun SingboxProfileSettingsScreen(
     modifier: Modifier = Modifier,
-    scrollState: ScrollState = rememberScrollState(),
+    scrollState: LazyListState = rememberLazyListState(),
     profile: SingboxDesktopProfile?,
     profileId: String?,
     savedProfileId: String?,
@@ -132,82 +155,100 @@ internal fun SingboxProfileSettingsScreen(
 ) {
     val access = SingboxSettingsAccess.from(connectionSnapshot, subscriptionState)
     val canImport = access.canImport
+    val editor = remember { SubscriptionEditor() }
+    val shareEditor = remember { ShareLinkEditor() }
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .verticalScroll(scrollState)
-            .testTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG)
-            .padding(vertical = 8.dp),
+    LazyColumn(
+        modifier = modifier.fillMaxWidth().testTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG),
+        state = scrollState,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            text = "Импортируйте JSON-профиль или добавьте подписку. При сохранении выбора локальный профиль " +
-                "и данные подписок записываются в приватные файлы пользователя.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = OzeroDesktopPalette.Text2,
-        )
-        OutlinedButton(
-            onClick = onImport,
-            enabled = canImport,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = desktopSurfaceOutlinedButtonColors(),
-            border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
-        ) {
-            Text(if (profile == null) "Импортировать JSON-профиль" else "Выбрать другой JSON-профиль")
+        item("profile") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Импортируйте JSON-профиль или добавьте подписку. При сохранении выбора локальный профиль " +
+                        "и данные подписок записываются в приватные файлы пользователя.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = OzeroDesktopPalette.Text2,
+                )
+                OutlinedButton(
+                    onClick = onImport,
+                    enabled = canImport,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = desktopSurfaceOutlinedButtonColors(),
+                    border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
+                ) {
+                    Text(if (profile == null) "Импортировать JSON-профиль" else "Выбрать другой JSON-профиль")
+                }
+
+                DesktopSingboxShareLinkImportSection(
+                    editor = shareEditor,
+                    enabled = canImport,
+                    onSelectProfile = onSelectImportedProfile,
+                )
+
+                importError?.let { ProfileMessageCard(it) }
+                preferencesError?.let { ProfileMessageCard(it) }
+
+                if (profile != null && profileId != null) {
+                    SingboxProfileSummary(
+                        profile = profile,
+                        selectionSaved = savedProfileId == profileId,
+                        subscriptionProfile = subscriptionState.subscriptions.any { group ->
+                            group.profiles.any { it.profileJson == profile.sourceJson }
+                        },
+                        onSaveSelection = onSaveSelection,
+                        canSave = canImport,
+                    )
+                } else if (!selection.automaticSelected) {
+                    val message = if (savedProfileId != null) {
+                        "Ранее выбранный профиль sing-box недоступен. Импортируйте JSON или выберите сервер подписки."
+                    } else {
+                        "Поддерживается sing-box с локальным SOCKS-входом на 127.0.0.1."
+                    }
+                    ProfileMessageCard(message)
+                }
+
+                HorizontalDivider()
+            }
         }
-
-        DesktopSingboxShareLinkImportSection(
-            enabled = canImport,
-            onSelectProfile = onSelectImportedProfile,
-        )
-
-        importError?.let { ProfileMessageCard(it) }
-        preferencesError?.let { ProfileMessageCard(it) }
-
-        if (profile != null && profileId != null) {
-            SingboxProfileSummary(
-                profile = profile,
-                selectionSaved = savedProfileId == profileId,
-                subscriptionProfile = subscriptionState.subscriptions.any { group ->
-                    group.profiles.any { it.profileJson == profile.sourceJson }
-                },
-                onSaveSelection = onSaveSelection,
-                canSave = canImport,
-            )
-        } else if (savedProfileId != null) {
-            ProfileMessageCard(
-                "Ранее выбранный профиль sing-box недоступен. Импортируйте JSON или выберите сервер подписки.",
-            )
-        } else {
-            ProfileMessageCard("Поддерживается sing-box с локальным SOCKS-входом на 127.0.0.1.")
-        }
-
-        HorizontalDivider()
-        DesktopSubscriptionsSection(
+        subscriptionItems(
+            editor = editor,
             state = subscriptionState,
             actions = subscriptionActions,
             selection = selection,
             enabled = access.canEditSubscriptions,
             canSelectCached = access::canSelectCached,
+            canSelectAutomatic = access.canSelectAutomatic,
+            onEditStarted = { scrollState.requestScrollToItem(SUBSCRIPTION_EDITOR_INDEX) },
         )
     }
+    SubscriptionDialogs(editor, subscriptionState.subscriptions, access.canEditSubscriptions, subscriptionActions)
 }
 
+// The profile and subscription information items always precede the editor.
+private const val SUBSCRIPTION_EDITOR_INDEX = 2
 internal const val DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG = "desktop-singbox-settings-scroll"
+internal const val DESKTOP_SUBSCRIPTIONS_HEADER_TEST_TAG = "desktop-subscriptions-header"
+internal const val DESKTOP_SUBSCRIPTION_GROUP_TEST_TAG_PREFIX = "desktop-subscription-group-"
+internal const val DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX = "desktop-subscription-profile-"
 internal const val DESKTOP_SUBSCRIPTION_REMOVE_TEST_TAG_PREFIX = "desktop-subscription-remove-"
+
+private class ShareLinkEditor {
+    var text by mutableStateOf("")
+    var profiles by mutableStateOf(emptyList<DesktopImportedSingboxProfile>())
+    var skippedUnsupportedCount by mutableStateOf(0)
+    var error by mutableStateOf<String?>(null)
+}
 
 @Composable
 private fun DesktopSingboxShareLinkImportSection(
+    editor: ShareLinkEditor,
     enabled: Boolean,
     onSelectProfile: (SingboxDesktopProfile) -> Unit,
-) {
-    var text by remember { mutableStateOf("") }
-    var profiles by remember { mutableStateOf(emptyList<DesktopImportedSingboxProfile>()) }
-    var skippedUnsupportedCount by remember { mutableStateOf(0) }
-    var error by remember { mutableStateOf<String?>(null) }
+) = with(editor) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Или вставьте ссылки серверов", style = MaterialTheme.typography.titleMedium)
         Text(
@@ -293,78 +334,136 @@ private class SubscriptionEditor {
 }
 
 @Composable
-private fun DesktopSubscriptionsSection(
+private fun AutoSelectModeItem(selection: SingboxSubscriptionSelection, enabled: Boolean) {
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .selectable(
+                selected = selection.automaticSelected,
+                enabled = enabled,
+                role = Role.RadioButton,
+                onClick = selection.onSelectAutomatic,
+            )
+            .padding(vertical = 8.dp)
+            .testTag("singbox_auto_mode_item"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selection.automaticSelected, onClick = null, enabled = enabled)
+        Column(modifier = Modifier.weight(1f).padding(start = 4.dp)) {
+            Text(desktopString("singbox_auto_mode_title"), style = MaterialTheme.typography.bodyMedium)
+            Text(
+                desktopString("singbox_auto_mode_desc"),
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text2,
+            )
+            if (selection.automaticSelected) {
+                Text(
+                    if (selection.automaticUnavailable) {
+                        desktopString("desktop_singbox_auto_unavailable")
+                    } else {
+                        desktopString("desktop_singbox_auto_candidates", selection.automaticCandidateCount)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OzeroDesktopPalette.Text2,
+                )
+            }
+        }
+    }
+}
+
+private fun LazyListScope.subscriptionItems(
+    editor: SubscriptionEditor,
     state: SingboxSubscriptionState,
     actions: SingboxSubscriptionActions,
     selection: SingboxSubscriptionSelection,
     enabled: Boolean,
     canSelectCached: (String) -> Boolean,
+    canSelectAutomatic: Boolean,
+    onEditStarted: () -> Unit,
 ) {
-    val editor = remember { SubscriptionEditor() }
     val subscriptions = state.subscriptions
     val busyGroupId = state.refreshingSubscriptionId
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Подписки sing-box", style = MaterialTheme.typography.titleMedium)
-        Text(
-            "Добавляйте источники VLESS, VMess, Trojan, Shadowsocks, sing-box JSON или Clash YAML.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = OzeroDesktopPalette.Text2,
-        )
-        when (busyGroupId) {
-            ALL_SUBSCRIPTIONS_REFRESH_ID -> ProfileMessageCard("Обновляются все подписки…")
-            AUTO_SUBSCRIPTIONS_REFRESH_ID -> ProfileMessageCard("Выполняется автообновление подписок…")
-        }
-        Text(
-            "Профили можно собрать в цепочку: трафик сначала проходит через выбранные узлы, затем через основной.",
-            style = MaterialTheme.typography.bodySmall,
-            color = OzeroDesktopPalette.Text2,
-        )
-        if (selection.selectedSubscriptionProfileId == null) {
+    item("subscription-info") {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Подписки sing-box", style = MaterialTheme.typography.titleMedium)
             Text(
-                "Для цепочки сначала выберите основной профиль из подписки.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.tertiary,
+                "Добавляйте источники VLESS, VMess, Trojan, Shadowsocks, sing-box JSON или Clash YAML.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = OzeroDesktopPalette.Text2,
             )
-        }
-        if (state.subscriptionStoreAvailable) {
-            ChainRecoveryControls(subscriptions, selection, enabled)
-        }
-        SubscriptionEditorFields(editor, enabled, state, actions, selection)
-        SingboxRestoreDefaults(
-            subscriptions = subscriptions,
-            enabled = enabled,
-            onAddSubscription = { name, url -> actions.onAddSubscription(name, url) },
-        )
-        state.subscriptionError?.let { ProfileMessageCard(it) }
-        if (subscriptions.isEmpty()) {
-            ProfileMessageCard("Подписок пока нет. Добавьте URL источника, чтобы загрузить серверы.")
-        }
-        subscriptions.sortedBy(DesktopSubscriptionGroup::userOrder).forEach { group ->
-            HorizontalDivider()
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                SubscriptionDetails(group, enabled, editor, actions)
-                SubscriptionControls(group, editor, enabled, state, actions)
-                val chainProfileIds = selection.chainProfileIds
-                val sorted = sortDesktopSubscriptionProfiles(group.profiles, selection.sortSubscriptionProfilesByName)
-                sorted.forEach { profile ->
-                    SubscriptionProfileRow(
-                        profile = profile,
-                        selectedProfileId = selection.selectedSubscriptionProfileId,
-                        chainOrder = chainProfileIds.indexOf(profile.id),
-                        chainFull = chainProfileIds.size >= MAX_SINGBOX_CHAIN_PROFILES,
-                        canSelect = canSelectCached(group.id),
-                        canEditChain = enabled,
-                        onSelect = { selection.onSelectSubscriptionProfile(profile) },
-                        onToggleChain = { selection.onChainProfileToggle(profile.id, profile.id !in chainProfileIds) },
-                    )
-                }
+            when (busyGroupId) {
+                ALL_SUBSCRIPTIONS_REFRESH_ID -> ProfileMessageCard("Обновляются все подписки…")
+                AUTO_SUBSCRIPTIONS_REFRESH_ID -> ProfileMessageCard("Выполняется автообновление подписок…")
+            }
+            Text(
+                "Профили можно собрать в цепочку: трафик сначала проходит через выбранные узлы, затем через основной.",
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text2,
+            )
+            AutoSelectModeItem(selection, canSelectAutomatic)
+            if (selection.selectedSubscriptionProfileId == null) {
+                Text(
+                    "Для цепочки сначала выберите основной профиль из подписки.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
+            }
+            if (state.subscriptionStoreAvailable) {
+                ChainRecoveryControls(subscriptions, selection, enabled)
             }
         }
     }
-    SubscriptionDialogs(editor, subscriptions, enabled, actions)
+    item("subscriptions") {
+        Column(
+            modifier = Modifier.testTag(DESKTOP_SUBSCRIPTIONS_HEADER_TEST_TAG),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (subscriptions.any { it.profiles.isNotEmpty() } || state.probe.running || state.probe.cleanupPending) {
+                SingboxProbeControls(state.probe, selection, actions, enabled)
+                HorizontalDivider()
+            }
+            SubscriptionEditorFields(editor, enabled, state, actions)
+            SingboxRestoreDefaults(
+                subscriptions = subscriptions,
+                enabled = enabled,
+                onAddSubscription = { name, url -> actions.onAddSubscription(name, url) },
+            )
+            state.subscriptionError?.let { ProfileMessageCard(it) }
+            if (subscriptions.isEmpty()) {
+                ProfileMessageCard("Подписок пока нет. Добавьте URL источника, чтобы загрузить серверы.")
+            }
+        }
+    }
+    subscriptions.sortedBy(DesktopSubscriptionGroup::userOrder).forEach { group ->
+        item("subscription:" + group.id) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                    .testTag(DESKTOP_SUBSCRIPTION_GROUP_TEST_TAG_PREFIX + group.id),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                HorizontalDivider()
+                SubscriptionDetails(group, enabled, editor, actions)
+                SubscriptionControls(group, editor, enabled, state, actions, onEditStarted)
+            }
+        }
+        val chainProfileIds = selection.chainProfileIds
+        val sorted = sortDesktopSubscriptionProfiles(
+            group.profiles, selection.sortSubscriptionProfilesByName, state.probe.results,
+        )
+        items(sorted, key = { "profile:" + group.id + ":" + it.id }) { profile ->
+            SubscriptionProfileRow(
+                profile = profile,
+                tag = DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX + group.id + ":" + profile.id,
+                selectedProfileId = selection.selectedSubscriptionProfileId,
+                probeLabel = singboxProbeLabel(profile.id, state.probe),
+                chainOrder = chainProfileIds.indexOf(profile.id),
+                chainFull = chainProfileIds.size >= MAX_SINGBOX_CHAIN_PROFILES,
+                canSelect = canSelectCached(group.id),
+                canEditChain = enabled,
+                onSelect = { selection.onSelectSubscriptionProfile(profile) },
+                onToggleChain = { selection.onChainProfileToggle(profile.id, profile.id !in chainProfileIds) },
+            )
+        }
+    }
 }
 
 /** Android SingboxAdvancedSettingsScreen «Восстановить по умолчанию»: re-adds deleted preset subscriptions only. */
@@ -413,7 +512,6 @@ private fun SubscriptionEditorFields(
     enabled: Boolean,
     state: SingboxSubscriptionState,
     actions: SingboxSubscriptionActions,
-    selection: SingboxSubscriptionSelection,
 ) {
     val subscriptions = state.subscriptions
     val busyGroupId = state.refreshingSubscriptionId
@@ -432,7 +530,7 @@ private fun SubscriptionEditorFields(
     OutlinedTextField(
         value = editor.url,
         onValueChange = { editor.url = it.take(4096) },
-        enabled = enabled,
+        enabled = enabled && source?.local != true,
         label = { Text("URL подписки") },
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
@@ -451,14 +549,17 @@ private fun SubscriptionEditorFields(
                 editor.editingSource = null
             }
         },
-        enabled = enabled && sourceUnchanged && editor.name.isNotBlank() && editor.url.isNotBlank(),
+        enabled = enabled &&
+            sourceUnchanged &&
+            editor.name.isNotBlank() &&
+            (source?.local == true || editor.url.isNotBlank()),
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
     ) { Text(if (source == null) "Добавить подписку" else "Сохранить подписку") }
     if (!sourceUnchanged) {
         ProfileMessageCard("Подписка изменилась или удалена. Отмените изменение и откройте источник заново.")
     }
-    if (subscriptions.isNotEmpty()) {
+    if (subscriptions.any { !it.local }) {
         OutlinedButton(
             onClick = actions.onRefreshAllSubscriptions,
             enabled = enabled,
@@ -466,19 +567,6 @@ private fun SubscriptionEditorFields(
             shape = RoundedCornerShape(16.dp),
             colors = desktopSurfaceOutlinedButtonColors(),
         ) { Text(if (busyGroupId == ALL_SUBSCRIPTIONS_REFRESH_ID) "Обновление подписок…" else "Обновить все") }
-    }
-    if (subscriptions.any { it.profiles.isNotEmpty() }) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text("Сортировать серверы по имени", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            Switch(
-                checked = selection.sortSubscriptionProfilesByName,
-                onCheckedChange = selection.onSubscriptionProfileSortChanged,
-                enabled = enabled,
-            )
-        }
     }
     if (source != null) {
         TextButton(
@@ -505,12 +593,13 @@ private fun SubscriptionDetails(
         style = MaterialTheme.typography.bodyMedium,
     )
     Text(
-        subscriptionHost(group.url),
+        if (group.local) desktopString("desktop_singbox_local_group") else subscriptionHost(group.url),
         style = MaterialTheme.typography.labelSmall,
         color = OzeroDesktopPalette.Text2,
     )
     Text(
-        "Серверов: ${group.profiles.size}" + subscriptionQuotaLabel(group),
+        "Серверов: ${group.profiles.size}" +
+            (if (group.serverCount > group.profiles.size) " (лимит списка)" else "") + subscriptionQuotaLabel(group),
         style = MaterialTheme.typography.labelSmall,
         color = OzeroDesktopPalette.Text2,
     )
@@ -589,6 +678,7 @@ private fun SubscriptionControls(
     enabled: Boolean,
     state: SingboxSubscriptionState,
     actions: SingboxSubscriptionActions,
+    onEditStarted: () -> Unit,
 ) {
     val subscriptions = state.subscriptions
     val busyGroupId = state.refreshingSubscriptionId
@@ -598,6 +688,7 @@ private fun SubscriptionControls(
                 editor.editingSource = group
                 editor.name = group.name
                 editor.url = group.url
+                onEditStarted()
             },
             enabled = enabled,
             colors = desktopSurfaceTextButtonColors(),
@@ -618,11 +709,38 @@ private fun SubscriptionControls(
             enabled = enabled && group.userOrder < subscriptions.size - 1,
             colors = desktopSurfaceTextButtonColors(),
         ) { Text("↓") }
+        if (!group.local) {
+            TextButton(
+                onClick = { actions.onRefreshSubscription(group.id) },
+                enabled = enabled,
+                colors = desktopSurfaceTextButtonColors(),
+            ) { Text(if (busyGroupId == group.id) "Обновление…" else "Обновить") }
+        }
         TextButton(
-            onClick = { actions.onRefreshSubscription(group.id) },
-            enabled = enabled,
+            onClick = {
+                if (group.profiles.any { it.id in state.probe.pending }) {
+                    actions.onStopProbe()
+                } else {
+                    actions.onProbe(group.id)
+                }
+            },
+            enabled = enabled &&
+                group.profiles.isNotEmpty() ||
+                group.profiles.any { it.id in state.probe.pending },
+            modifier = Modifier.testTag("singbox-probe-group-" + group.id),
             colors = desktopSurfaceTextButtonColors(),
-        ) { Text(if (busyGroupId == group.id) "Обновление…" else "Обновить") }
+        ) {
+            Text(
+                if (group.profiles.any {
+                        it.id in state.probe.pending
+                    }
+                ) {
+                    "Отменить тест"
+                } else {
+                    desktopString("singbox_group_ping")
+                }
+            )
+        }
         TextButton(
             onClick = { editor.pendingRemoveId = group.id },
             enabled = enabled,
@@ -630,16 +748,18 @@ private fun SubscriptionControls(
             colors = desktopSurfaceTextButtonColors(),
         ) { Text("Удалить") }
     }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text("Обновлять автоматически", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Switch(
-            checked = group.autoUpdate,
-            onCheckedChange = { actions.onToggleAutoUpdate(group.id, it) },
-            enabled = enabled,
-        )
+    if (!group.local) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("Обновлять автоматически", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Switch(
+                checked = group.autoUpdate,
+                onCheckedChange = { actions.onToggleAutoUpdate(group.id, it) },
+                enabled = enabled,
+            )
+        }
     }
 }
 
@@ -694,7 +814,7 @@ private fun SubscriptionDialogs(
                 TextButton(
                     enabled = canRetry,
                     onClick = {
-                        actions.onAllowInsecureTlsRetry(source.id)
+                        actions.onAllowInsecureTlsRetry(source)
                         editor.pendingInsecureRetry = null
                     },
                 ) {
@@ -739,7 +859,9 @@ private fun ChainRecoveryControls(
 @Composable
 private fun SubscriptionProfileRow(
     profile: DesktopSubscriptionProfile,
+    tag: String,
     selectedProfileId: String?,
+    probeLabel: String,
     chainOrder: Int,
     chainFull: Boolean,
     canSelect: Boolean,
@@ -748,9 +870,13 @@ private fun SubscriptionProfileRow(
     onToggleChain: () -> Unit,
 ) {
     val selected = selectedProfileId == profile.id
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier = Modifier.fillMaxWidth().testTag(tag + "-row"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Row(
             modifier = Modifier.weight(1f)
+                .testTag(tag)
                 .selectable(
                     selected = selected,
                     enabled = canSelect && !selected,
@@ -764,11 +890,14 @@ private fun SubscriptionProfileRow(
             RadioButton(selected = selected, onClick = null, enabled = canSelect)
             Column {
                 Text(profile.name, style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    if (selected) "Выбран" else "Выбрать",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (selected) "Выбран" else "Выбрать",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(probeLabel, style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
         TextButton(

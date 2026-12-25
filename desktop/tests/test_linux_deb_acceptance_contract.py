@@ -96,6 +96,19 @@ class AcceptanceContractTest(unittest.TestCase):
                          "diagnostic-missing")
         self.assertEqual(acceptance.failure_reason(RuntimeError("secret=private")), "other")
 
+    def test_disconnect_diagnostics_never_publish_raw_cleanup_failure(self):
+        output = "\n".join((
+            "OZERO_INSTALLED_LINUX_VPN_STAGE=dns-tcp-through-tunnel-verified",
+            "OZERO_INSTALLED_LINUX_VPN_STAGE=disconnect-failed",
+            "OZERO_INSTALLED_VPN_CODE DNS_REDIRECT_FAILED",
+            "OZERO_INSTALLED_VPN_STOP_KIND io",
+            "OZERO_INSTALLED_VPN_STOP_KIND io private-path=/tmp/secret",
+        ))
+        self.assertEqual(
+            acceptance.lifecycle_failure_diagnostics(1, output),
+            "exit=nonzero marker=missing stage=disconnect-failed code=DNS_REDIRECT_FAILED stop-kind=io",
+        )
+
     def test_lifecycle_diagnostics_reveal_only_allowlisted_stages(self):
         output = "\n".join((
             "secret=private",

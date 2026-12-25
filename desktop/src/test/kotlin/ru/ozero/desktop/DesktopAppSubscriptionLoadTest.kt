@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -58,7 +59,7 @@ class DesktopAppSubscriptionLoadTest {
             runComposeUiTest {
                 mainClock.autoAdvance = false
                 val settingsScroll = ScrollState(0)
-                val singboxScroll = ScrollState(0)
+                val singboxScroll = LazyListState()
                 setContent {
                     fixture.Content(
                         settingsScrollState = settingsScroll,
@@ -93,9 +94,12 @@ class DesktopAppSubscriptionLoadTest {
         waitForIdle()
     }
 
-    private fun ComposeUiTest.scrollToEnd(scrollState: ScrollState) {
+    private fun ComposeUiTest.scrollToEnd(scrollState: LazyListState) {
         mainClock.advanceTimeBy(100)
-        runOnIdle { scrollState.dispatchRawDelta(scrollState.maxValue.toFloat()) }
-        mainClock.advanceTimeBy(100)
+        repeat(50) {
+            if (!scrollState.canScrollForward) return
+            runOnIdle { scrollState.dispatchRawDelta(600f) }
+            mainClock.advanceTimeBy(16)
+        }
     }
 }

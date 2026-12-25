@@ -39,6 +39,20 @@ class DesktopCiProcessTest(unittest.TestCase):
         self.assertIn("uses: ./.github/workflows/ci.yml", self.job_block("android-ci"))
         self.assertIn("dev", self.branches_for(self.ci_workflow, "push"))
 
+    def test_dot_checks_the_installed_package_and_protected_base_suites_without_a_pr(self):
+        for workflow in (self.desktop_workflow, self.wrapper_workflow):
+            self.assertIn("dot", self.branches_for(workflow, "push"))
+        self.assertNotIn("dot", self.branches_for(self.ci_workflow, "push"))
+        self.assertIn("context.ref === 'refs/heads/dot'", self.ci_workflow)
+        for job in ("android-ci", "repository-native-coverage", "whole-repository-coverage",
+                    "linux-engine-contract-ci", "linux-deb-replay", "linux-deb-acceptance", "desktop-final-gate"):
+            with self.subTest(job=job):
+                self.assertIn("refs/heads/dot", self.job_block(job).split("steps:", 1)[0])
+        gate = self.job_block("desktop-final-gate")
+        for flag in ("ENGINE_CONTRACT_REQUIRED", "DEBIAN_ACCEPTANCE_REQUIRED", "DEBIAN_REPLAY_REQUIRED",
+                     "REPOSITORY_COVERAGE_REQUIRED", "WARP_HTTPS_REQUIRED"):
+            self.assertRegex(gate, rf"(?m)^ +{flag}:.*refs/heads/dot")
+
     def test_desktop_manual_and_reusable_entry_points_remain_available(self):
         self.assertRegex(self.desktop_workflow, r"(?m)^  workflow_dispatch:")
         self.assertRegex(self.desktop_workflow, r"(?m)^  workflow_call:")

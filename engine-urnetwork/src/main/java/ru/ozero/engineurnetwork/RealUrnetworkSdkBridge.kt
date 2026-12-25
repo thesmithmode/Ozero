@@ -17,12 +17,14 @@ import com.bringyour.sdk.SubscriptionBalanceCallback
 import com.bringyour.sdk.WalletViewController
 import com.bringyour.sdk.WindowSizeSettings
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -84,6 +86,9 @@ class RealUrnetworkSdkBridge(
     private val subscriptionBalanceRef =
         AtomicReference<UrnetworkSdkBridge.SubscriptionBalanceSnapshot?>(null)
     private val lifecycleMutex = Mutex()
+
+    // Owned by lifecycleMutex; never let a deferred wallet setup outlive its session.
+    private var walletSetupJob: Job? = null
     private val startJobRef = AtomicReference<Job?>(null)
     private val attachJobRef = AtomicReference<Job?>(null)
 
@@ -105,7 +110,9 @@ class RealUrnetworkSdkBridge(
             }
             startJobRef.set(myJob)
             try {
-                if (ioLoopRef.get() != null) closeSessionUnderLock(releaseRuntime = false)
+                if (ioLoopRef.get() != null || walletSetupJob != null) {
+                    closeSessionUnderLock(releaseRuntime = false)
+                }
                 withTimeoutOrNull(SDK_INIT_TIMEOUT_MS) {
                     withContext(Dispatchers.Main.immediate) {
                         runStartOnMain(byClientJwt, walletAddress)
@@ -221,20 +228,38 @@ class RealUrnetworkSdkBridge(
         contractStatusListener.attach(device)
         running.set(true)
         PersistentLoggers.info(TAG, "node start: ready - awaiting attach(fd)")
-        bridgeScope.launch {
-            withContext(Dispatchers.Main.immediate) {
-                setupWalletControllerAndPipeline(device, walletAddress)
-            }
-        }
+        startWalletSetup(device, walletAddress)
         return UrnetworkSdkBridge.StartResult.Success
     }
 
-    private suspend fun setupWalletControllerAndPipeline(device: DeviceLocal, walletAddress: String) {
+    private fun startWalletSetup(device: DeviceLocal, walletAddress: String) {
         val generation = controllerGeneration.get()
+        // The SDK operations belong on Main. Do not bounce through an IO
+        // worker that could attempt to switch dispatchers after Stop.
+        val job = bridgeScope.launch(Dispatchers.Main, start = CoroutineStart.LAZY) {
+            setupWalletControllerAndPipeline(device, walletAddress, generation)
+        }
+        walletSetupJob = job
+        job.start()
+    }
+
+    private fun ownsWalletSetup(device: DeviceLocal, generation: Long): Boolean =
+        running.get() && controllerGeneration.get() == generation && deviceRef.get() === device
+
+    private suspend fun setupWalletControllerAndPipeline(
+        device: DeviceLocal,
+        walletAddress: String,
+        generation: Long,
+    ) {
+        if (!ownsWalletSetup(device, generation)) return
         val walletVcStarted = runCatching {
-            val walletVc = device.openWalletViewController()
+            val walletVc = device.openWalletViewController() ?: return
+            if (!ownsWalletSetup(device, generation)) {
+                runCatching { walletVc.close() }
+                return
+            }
             walletVcRef.set(walletVc)
-            walletVc?.addUnpaidByteCountListener { ubc ->
+            walletVc.addUnpaidByteCountListener { ubc ->
                 if (generation != controllerGeneration.get() || !running.get()) return@addUnpaidByteCountListener
                 unpaidBytesRef.set(ubc)
                 if (ubc > 0L && sharingTrafficLogged.compareAndSet(false, true)) {
@@ -245,8 +270,8 @@ class RealUrnetworkSdkBridge(
                     )
                 }
             }
-            walletVc?.start()
-            walletVc?.fetchTransferStats()
+            walletVc.start()
+            walletVc.fetchTransferStats()
             PersistentLoggers.debug(TAG, "node start: account controller opened - metrics listener attached")
             walletVc
         }.onFailure {
@@ -295,6 +320,10 @@ class RealUrnetworkSdkBridge(
         controllerGeneration.incrementAndGet()
         try {
             runCatching { bridgeScope.coroutineContext.cancelChildren() }
+            // Join the exact wallet task before closing its SDK controller/device.
+            // Its cancellation finalizer may still own a native listener.
+            walletSetupJob?.cancelAndJoin()
+            walletSetupJob = null
             val jwtRefreshSub = invalidateJwtRefreshListener()
             tunnelStartedRef.set(false)
             connectIssuedRef.set(false)

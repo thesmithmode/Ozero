@@ -83,6 +83,16 @@ object RoutingPresets {
         privateDirect = true,
     )
 
+    /** Android routes by package ID, so the desktop process selectors are not part of its export. */
+    fun russiaForAndroid(): RoutingConfig {
+        val preset = russia()
+        return preset.copy(
+            groups = preset.groups.map { group ->
+                group.copy(sources = group.sources.copy(processNames = emptyList()))
+            },
+        )
+    }
+
     /** Everything through the current engine except private networks (the pre-v3 desktop default). */
     fun fullTunnel(): RoutingConfig = RoutingConfig(finalAction = RoutingGroupAction.Auto, privateDirect = true)
 }

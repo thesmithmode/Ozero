@@ -65,7 +65,9 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
 
     private fun withWarp(
         settings: Boolean = true,
-        probe: DesktopPolicyProbe = DesktopPolicyProbe { LinuxPolicyProbeResult.Unavailable("Проверка недоступна.") },
+        probe: DesktopPolicyProbe = DesktopPolicyProbe {
+            LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.7", null, null, null))
+        },
         scenario: ComposeUiTest.(DesktopAppTestFixture) -> Unit,
     ) {
         val slot = localWarpSlot("Offline")
@@ -99,7 +101,9 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
     fun `explicit connection verifies the WARP bridge and releases it after policy routes`() {
         egressOutcome = { _, consent ->
             events += "request:$consent"
-            check(consent)
+            // No confirmed competing route was observed by the fixture: a normal explicit
+            // connection is not permission to disconnect an arbitrary other VPN.
+            check(!consent)
             started()
         }
         withWarp {
@@ -109,7 +113,7 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
             settle()
             onNodeWithText(title).assertDoesNotExist()
             assertEquals("warp", runtime.currentPolicySession?.engineId)
-            assertEquals(listOf("request:true"), events.filter { it.startsWith("request:") })
+            assertEquals(listOf("request:false"), events.filter { it.startsWith("request:") })
             assertTrue(connection.snapshot().peerHandshakeConfirmed)
             awaitState {
                 onAllNodes(hasText("Отключить") and hasClickAction() and isEnabled()).fetchSemanticsNodes().size == 1
@@ -140,7 +144,7 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
             assertFalse(connection.snapshot().sessionPresent)
             assertNull(runtime.currentPolicySession)
         }
-        assertEquals(listOf("request:true", "cleanup"), events.toList())
+        assertEquals(listOf("request:false", "cleanup"), events.toList())
     }
 
     @Test
@@ -204,6 +208,9 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
     fun `disconnect immediately after verification removes policy routes before the WARP bridge`(fromHome: Boolean) {
         val slot = localWarpSlot("Offline")
         DesktopWarpProfileStore().save(listOf(slot))
+        if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+            policy.saveConfig(policy.loadConfig().copy(privateDirect = true))
+        }
         DesktopAppTestFixture(home, policy, warpConnection = connection, policyRuntime = runtime).use { fixture ->
             fixture.navigationState.openHomeDestination(SettingsDestination.Warp)
             // Render before the next connection monitor tick publishes the policy owner.

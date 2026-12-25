@@ -117,6 +117,11 @@ internal class MainTargetPolicyActionsTest : MainDesktopActionFixture() {
         mode: DesktopSplitTunnelMode,
     ) {
         with(desktop) {
+            if (mode == DesktopSplitTunnelMode.BYPASS_LAN &&
+                System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
+            ) {
+                assertTrue(routingEditor.setPrivateDirect(true))
+            }
             profile = SingboxDesktopProfile.parse(
                 """
                 {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":10818}],
@@ -147,6 +152,11 @@ internal class MainTargetPolicyActionsTest : MainDesktopActionFixture() {
     ) {
         saveLocalMasqueProfile()
         with(desktop) {
+            if (mode == DesktopSplitTunnelMode.BYPASS_LAN &&
+                System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
+            ) {
+                assertTrue(routingEditor.setPrivateDirect(true))
+            }
             assertTrue(routingEditor.setFinal(RoutingGroupAction.engine("warp")))
             userPreferences = userPreferences.copy(
                 operaServerAddress = "node.example,192.0.2.1:443",

@@ -6,15 +6,14 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
+import java.nio.file.Path
 import java.util.Arrays
 import javax.swing.SwingUtilities
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -22,8 +21,10 @@ import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopBackupArchive
+import ru.ozero.desktop.settings.DesktopBackupRollbackException
 import ru.ozero.desktop.settings.BackupCategory
 import ru.ozero.desktop.settings.DesktopBackupData
+import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileSlot
 import ru.ozero.desktop.settings.editDesktopWarpProfile
@@ -73,7 +74,7 @@ private fun DesktopAppState.warpCatalogEditAllowed(
             snapshot.state == DesktopWarpConnection.State.FAILED
         snapshot.operationPending || snapshot.sessionPresent || !idleState
     }
-    val blocked = desktopBackupRestoring || warpRegistrationInProgress || busy
+    val blocked = desktopBackupBusy || desktopBackupRestoring || warpRegistrationInProgress || busy
     if (blocked) warpProfileError = blockedMessage
     return !blocked
 }
@@ -110,13 +111,7 @@ internal fun DesktopAppState.startWarpProfileImport(
     val originalSelection = selectedWarpProfileId
     warpProfileError = null
     warpProfileImportJob = coroutineScope.launch(Dispatchers.Main) {
-        val result = try {
-            Result.success(runInterruptible(Dispatchers.IO) { read(selectedFile) })
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            Result.failure(failure)
-        }
+        val result = readDesktopProfileFile(selectedFile, read)
         if (!warpCatalogEditAllowed(WARP_IMPORT_BUSY)) return@launch
         if (warpProfiles !== originalCatalog || selectedWarpProfileId != originalSelection) return@launch
         result.fold(
@@ -227,7 +222,10 @@ internal fun CoroutineScope.launchWithPassword(password: CharArray, block: suspe
     }
 
 private fun DesktopAppState.launchDesktopBackup(password: CharArray, restoring: Boolean, block: suspend () -> Unit) {
-    if (restoring) ui.backupRestoration.set(true)
+    // This operation owns the exact shutdown guard it acquired, even if the
+    // composition's overrides are replaced before durable IO completes.
+    val restorationGuard = if (restoring) ui.backupRestoration else null
+    restorationGuard?.set(true)
     desktopBackupBusy = true
     desktopBackupRestoring = restoring
     desktopBackupMessage = null
@@ -237,21 +235,28 @@ private fun DesktopAppState.launchDesktopBackup(password: CharArray, restoring: 
                 desktopBackupMessage = "Операция резервного копирования прервана."
             }
             desktopBackupBusy = false
-            desktopBackupRestoring = false
-            if (restoring) ui.backupRestoration.set(false)
+            // Keep all mutation guards engaged until startup recovers the journal, but
+            // release the window shutdown guard so the application can be restarted.
+            desktopBackupRestoring = desktopBackupRecoveryRequired
+            restorationGuard?.set(false)
         }
     }
 }
 
-internal val DesktopAppState.backupImportBlocked: Boolean get() = backupImportBlocked(includeLive = true)
+internal val DesktopAppState.backupImportBlocked: Boolean get() =
+    desktopBackupRecoveryRequired || backupImportBlocked(includeLive = true)
 
-internal val DesktopAppState.settingsChangeBlocked: Boolean get() = backupImportBlocked(includeLive = false)
+internal val DesktopAppState.settingsChangeBlocked: Boolean get() =
+    desktopBackupRecoveryRequired || backupImportBlocked(includeLive = false)
 
 internal fun DesktopAppState.cachedSingboxSelectionBlocked(includeLive: Boolean): Boolean =
-    desktopBackupRestoring || backupImportBlocked(includeLive, includeSubscriptionRefresh = false)
+    desktopBackupRestoring ||
+        subscriptionCatalogCommitting ||
+        backupImportBlocked(includeLive, includeSubscriptionRefresh = false)
 
 private fun DesktopAppState.observedBackupOperationPending(): Boolean =
-    connectionSnapshot.operationPending ||
+    desktopProbeBlocksConnection ||
+        connectionSnapshot.operationPending ||
         connectionSnapshot.disconnecting ||
         proxyConnectionSnapshot.operationPending ||
         proxyConnectionSnapshot.disconnecting ||
@@ -282,6 +287,8 @@ private fun DesktopAppState.backupImportBlocked(
             byeDpiState, liveByeDpi, fptnSnapshot.state, liveFptn.state,
         ),
         operationPending = desktopBackupBusy ||
+            gfVpnBusy ||
+            gfVpnAutoRefreshPending ||
             masqueBusy ||
             liveUrnetworkBlocked ||
             autoConnectPending ||
@@ -325,6 +332,7 @@ private fun DesktopAppState.readCoreBackupSources(): DesktopBackupData {
     }
     return DesktopBackupData(
         preferences = preferences,
+        routingConfig = readBackupSource("правила маршрутизации", routingPolicyStore::backupConfig),
         warpProfiles = readBackupSource("WARP-профили", warpProfileStore::load),
         fptnToken = readBackupSource("токен FPTN", fptnTokenStore::load)?.rawToken,
         subscriptionGroups = groups,
@@ -346,6 +354,11 @@ private fun DesktopAppState.readSelectedBackupSources(categories: Set<BackupCate
     }
     return data.copy(
         categories = categories,
+        gfVpnSettings = if (BackupCategory.GFVPN in categories) {
+            readBackupSource("настройки gfVPN") { gfVpnSettingsStore.savedSettings(strictBackup = true) }
+        } else {
+            null
+        },
         masqueProfileJson = masque?.profile?.exportJson(),
         masqueTransport = (masque?.transport ?: MasqueTransport.AUTO).name,
         byeDpiSettings = if (BackupCategory.BYEDPI in categories) {
@@ -356,8 +369,24 @@ private fun DesktopAppState.readSelectedBackupSources(categories: Set<BackupCate
     )
 }
 
+private fun DesktopAppState.canStartBackupExport(categories: Set<BackupCategory>): Boolean {
+    if (desktopBackupBusy || desktopBackupRecoveryRequired) return false
+    if (BackupCategory.CORE in categories) {
+        if (refreshingSubscriptionId != null || subscriptionCatalogCommitting) {
+            desktopBackupMessage = "Дождитесь завершения обновления подписок перед экспортом настроек."
+            return false
+        }
+        val profileJobs = listOf(warpProfileImportJob, fptnTokenImportJob, singboxProfileImportJob, warpRegistrationJob)
+        if (warpRegistrationInProgress || masqueBusy || profileJobs.any { it?.isActive == true }) {
+            desktopBackupMessage = "Дождитесь завершения изменения профилей перед экспортом настроек."
+            return false
+        }
+    }
+    return true
+}
+
 internal val DesktopAppState.exportDesktopBackup get() = export@{ categories: Set<BackupCategory> ->
-    if (desktopBackupBusy) return@export
+    if (!canStartBackupExport(categories)) return@export
     if (BackupCategory.CORE in categories && !subscriptionStoreAvailable) {
         desktopBackupMessage = "Не удалось прочитать подписки, поэтому резервная копия не создана."
     } else {
@@ -371,7 +400,7 @@ internal val DesktopAppState.exportDesktopBackup get() = export@{ categories: Se
         if (target != null) {
             val password = backupDialogLauncher.requestPassword(confirm = true)
             if (password != null) {
-                if (desktopBackupBusy) {
+                if (!canStartBackupExport(categories)) {
                     Arrays.fill(password, '\u0000')
                     return@export
                 }
@@ -395,12 +424,21 @@ internal val DesktopAppState.exportDesktopBackup get() = export@{ categories: Se
 }
 
 internal val DesktopAppState.importDesktopBackup get() = {
-    importDesktopBackupCategories(BackupCategory.entries.toSet())
+    importDesktopBackupCategories(BackupCategory.standard)
 }
 
 private fun DesktopAppState.canStartBackupImport(): Boolean {
+    if (desktopBackupRecoveryRequired) return false
     if (warpProfileImportJob?.isActive == true) {
         desktopBackupMessage = "Дождитесь завершения импорта WARP перед восстановлением."
+        return false
+    }
+    if (fptnTokenImportJob?.isActive == true) {
+        desktopBackupMessage = "Дождитесь завершения импорта FPTN перед восстановлением."
+        return false
+    }
+    if (singboxProfileImportJob?.isActive == true) {
+        desktopBackupMessage = "Дождитесь завершения импорта sing-box перед восстановлением."
         return false
     }
     if (!backupImportBlocked) return true
@@ -411,27 +449,98 @@ private fun DesktopAppState.canStartBackupImport(): Boolean {
 internal fun DesktopAppState.importDesktopBackupCategories(requested: Set<BackupCategory>) {
     if (requested.isEmpty() || !canStartBackupImport()) return
     val source = backupDialogLauncher.chooseBackupFile(save = false) ?: return
-    val password = backupDialogLauncher.requestPassword(confirm = false) ?: return
+    val androidArchive = AndroidConnectionBackup.isAndroidArchive(source.toPath())
+    val password = if (androidArchive) CharArray(0) else backupDialogLauncher.requestPassword(confirm = false) ?: return
     // The modal dialog can dispatch a new connection or refresh before it closes.
     if (!canStartBackupImport()) {
         password.fill('\u0000')
+        return
+    }
+    val onboardingImport = onboarding
+    launchDesktopBackup(password, restoring = true) {
+        val result = try {
+            runCatching { prepareBackupImport(source.toPath(), androidArchive, password, requested, onboardingImport) }
+        } finally {
+            password.fill('\u0000')
+        }
+        withContext(NonCancellable + Dispatchers.Main) { publishBackupImport(result, requested) }
+    }
+}
+
+private class InvalidAndroidConnectionArchive(cause: Exception) : Exception(cause)
+
+private class ImportedDesktopBackup(
+    val restored: PreparedDesktopRestore,
+    val transfer: AndroidConnectionTransfer?,
+)
+
+private fun DesktopAppState.prepareBackupImport(
+    source: Path,
+    androidArchive: Boolean,
+    password: CharArray,
+    requested: Set<BackupCategory>,
+    onboardingImport: Boolean,
+): ImportedDesktopBackup {
+    val transfer = if (androidArchive) {
+        val existing = if (BackupCategory.CORE in requested) {
+            readCoreBackupSources()
+        } else {
+            DesktopBackupData(userPreferences, emptyList())
+        }
+        val connectionSettings = if (BackupCategory.BYEDPI in requested) {
+            existing.copy(byeDpiSettings = readBackupSource("ByeDPI", byeDpiSettingsStore::load))
+        } else {
+            existing
+        }
+        try {
+            AndroidConnectionBackup.read(source, connectionSettings, requested)
+        } catch (failure: NoPortableAndroidConnectionsException) {
+            throw failure
+        } catch (failure: Exception) {
+            throw InvalidAndroidConnectionArchive(failure)
+        }
     } else {
-        val onboardingImport = onboarding
-        launchDesktopBackup(password, restoring = true) {
-            val result = try {
-                runCatching {
-                    val archive = DesktopBackupArchive.read(source.toPath(), password)
-                    restoreDesktopBackup(archive, requested, onboardingImport)
-                }
-            } finally {
-                password.fill('\u0000')
-            }
-            withContext(NonCancellable + Dispatchers.Main) {
-                result.onSuccess { restored ->
-                    applyDesktopRestore(restored)
-                    desktopBackupMessage = restored.message(requested)
-                }.onFailure { desktopBackupMessage = desktopRestoreError(it) }
-            }
+        null
+    }
+    val archive = transfer?.data ?: DesktopBackupArchive.read(source, password)
+    return ImportedDesktopBackup(restoreDesktopBackup(archive, requested, onboardingImport), transfer)
+}
+
+private fun DesktopAppState.publishBackupImport(result: Result<ImportedDesktopBackup>, requested: Set<BackupCategory>) {
+    result.onSuccess { imported ->
+        applyDesktopRestore(imported.restored)
+        desktopBackupMessage = imported.transfer?.let { androidConnectionTransferMessage(it) }
+            ?: imported.restored.message(requested)
+    }.onFailure { failure ->
+        if (failure is DesktopBackupRollbackException) desktopBackupRecoveryRequired = true
+        val language = DesktopStrings.resolveTag(userPreferences.languageTag)
+        desktopBackupMessage = when (failure) {
+            is InvalidAndroidConnectionArchive ->
+                DesktopStrings.get("desktop_android_backup_invalid", language)
+            is NoPortableAndroidConnectionsException ->
+                DesktopStrings.get("desktop_android_backup_no_connections", language)
+            is UnreadableBackupSource -> DesktopStrings.get("desktop_android_backup_current_unreadable", language)
+            else -> desktopRestoreError(failure)
         }
     }
+}
+
+private fun DesktopAppState.androidConnectionTransferMessage(transfer: AndroidConnectionTransfer): String {
+    val language = DesktopStrings.resolveTag(userPreferences.languageTag)
+    return buildList {
+        add(DesktopStrings.get("desktop_android_backup_restored", language))
+        if (transfer.pausedConnectedOnlyRefresh) {
+            add(DesktopStrings.get("desktop_android_backup_refresh_paused", language))
+        }
+        if (transfer.byeDpiSkipped > 0) {
+            add(DesktopStrings.get("desktop_android_backup_byedpi_skipped", language, transfer.byeDpiSkipped))
+        }
+        if (transfer.omittedProfiles > 0) {
+            add(
+                DesktopStrings.get(
+                    "desktop_android_backup_profiles_omitted", language, transfer.omittedProfiles,
+                ),
+            )
+        }
+    }.joinToString(" ")
 }

@@ -16,11 +16,26 @@ function Reset-Fixture {
         paths = @{}
         manifest = @("$hash  Ozero.exe")
         files = @('Ozero.exe','package.sha256')
+        filesByPath = @{}
         pin = $pin
         signatures = [Collections.Generic.List[string]]::new()
         aclPaths = [Collections.Generic.List[string]]::new()
         moduleStatus = 'Valid'
         modulePin = $pin
+        is64BitProcess = $true
+        registryEntries = @()
+        registryError = $false
+        installedManifestMissing = $false
+        installedSignatureStatus = 'Valid'
+        rootAttributes = 0
+        aclOwner = 'S-1-5-18'
+        aclRules = @()
+        aclFailure = $false
+        aclRulesByPath = @{}
+        safeItems = @{}
+        safeChildren = @{}
+        installRootAttributes = 0
+        stagedRootAttributes = 0
         imports = 0
         serviceQueries = 0
         stopCalls = 0
@@ -39,19 +54,75 @@ function global:Mock-Get-AuthenticodeSignature($LiteralPath) {
     if ((Split-Path $LiteralPath -Leaf) -eq 'NetworkServicePackage.psm1') {
         return @{ Status = $f.moduleStatus; SignerCertificate = @{Thumbprint = $f.modulePin} }
     }
+    if ($LiteralPath -eq (Join-Path (Join-Path $f.ProgramFiles 'Ozero') 'Ozero.exe')) {
+        return @{ Status = $f.installedSignatureStatus; SignerCertificate = @{Thumbprint = $f.pin} }
+    }
     @{ Status = 'Valid'; SignerCertificate = @{Thumbprint = $global:ozFake.pin} }
 }
 function global:Mock-Resolve-Path($LiteralPath) { @{Path = $LiteralPath} }
+function global:Mock-Get-Item($LiteralPath,[switch]$Force) {
+    if ($global:ozFake.safeItems.ContainsKey($LiteralPath)) { return $global:ozFake.safeItems[$LiteralPath] }
+    $attributes = if ((Split-Path $LiteralPath -Leaf) -eq 'Ozero') {
+        $global:ozFake.installRootAttributes
+    } elseif ((Split-Path $LiteralPath -Leaf) -eq 'Ozero.update-staged') {
+        $global:ozFake.stagedRootAttributes
+    } else { $global:ozFake.rootAttributes }
+    @{Attributes = $attributes}
+}
+function global:Mock-Get-Acl($LiteralPath) {
+    if ($global:ozFake.aclFailure) { throw 'ACL unavailable' }
+    $rules = if ($global:ozFake.aclRulesByPath.ContainsKey($LiteralPath)) {
+        $global:ozFake.aclRulesByPath[$LiteralPath]
+    } else { $global:ozFake.aclRules }
+    $acl = [pscustomobject]@{ Access = $rules }
+    $acl | Add-Member ScriptMethod GetOwner { [pscustomobject]@{ Value = $global:ozFake.aclOwner } }
+    return $acl
+}
+function New-TestAclRule([string]$sid, [long]$rights, [string]$kind = 'Allow') {
+    $identity = [pscustomobject]@{ Sid = $sid }
+    $identity | Add-Member ScriptMethod Translate { [pscustomobject]@{ Value = $this.Sid } }
+    return [pscustomobject]@{
+        IdentityReference = $identity
+        FileSystemRights = $rights
+        PropagationFlags = [Security.AccessControl.PropagationFlags]::None
+        AccessControlType = [Security.AccessControl.AccessControlType]::$kind
+    }
+}
+function global:Mock-Set-Content($LiteralPath,$Value,$Encoding) {
+    $leaf = Split-Path $LiteralPath -Leaf
+    $global:ozFake.paths[$leaf] = $true
+    $global:ozFake.log.Add("write $leaf")
+}
 function global:Mock-Test-Path($LiteralPath, $PathType) {
     $leaf = Split-Path $LiteralPath -Leaf
-    if ($leaf -eq 'package.sha256') { return !$global:ozFake.missing }
+    if ($leaf -eq 'package.sha256') {
+        if ($LiteralPath -eq (Join-Path (Join-Path $global:ozFake.ProgramFiles 'Ozero') 'package.sha256')) {
+            return !$global:ozFake.installedManifestMissing
+        }
+        return !$global:ozFake.missing
+    }
     return [bool]$global:ozFake.paths[$leaf]
 }
 function global:Mock-Get-FileHash($Algorithm,$LiteralPath) { @{Hash = 'A' * 64} }
 function global:Mock-Get-ChildItem($LiteralPath,[switch]$File,[switch]$Force,[switch]$Recurse) {
-    foreach ($leaf in $global:ozFake.files) {
+    if ($global:ozFake.safeChildren.ContainsKey($LiteralPath)) { return $global:ozFake.safeChildren[$LiteralPath] }
+    if ($LiteralPath -like 'Registry::*') {
+        if ($global:ozFake.registryError) { throw 'registry access denied' }
+        if ($LiteralPath -like '*WOW6432Node*') { return }
+        return $global:ozFake.registryEntries
+    }
+    $files = if ($global:ozFake.filesByPath.ContainsKey($LiteralPath)) {
+        $global:ozFake.filesByPath[$LiteralPath]
+    } else { $global:ozFake.files }
+    foreach ($leaf in $files) {
         @{FullName = Join-Path $LiteralPath $leaf; Attributes = [int]$global:ozFake.attributes}
     }
+}
+function global:Mock-Get-ItemProperty($LiteralPath) {
+    foreach ($entry in $global:ozFake.registryEntries) {
+        if ($entry.PSPath -eq $LiteralPath) { return $entry }
+    }
+    throw 'registry entry not found'
 }
 function global:Mock-Get-Content($LiteralPath,$Tail,$TotalCount) {
     switch (Split-Path (@($LiteralPath)[0]) -Leaf) {
@@ -62,6 +133,10 @@ function global:Mock-Get-Content($LiteralPath,$Tail,$TotalCount) {
     }
 }
 function global:Mock-New-Item($Path,$ItemType,[switch]$Force) {
+    if ($global:ozFake.mkdirError) { throw 'mkdir failed' }
+    $global:ozFake.paths[(Split-Path $Path -Leaf)] = $true
+}
+function global:Mock-CreateProtectedDirectory($Path) {
     if ($global:ozFake.mkdirError) { throw 'mkdir failed' }
     $global:ozFake.paths[(Split-Path $Path -Leaf)] = $true
 }
@@ -111,6 +186,7 @@ function global:Mock-Get-Service($Name) {
 }
 function global:Mock-Start-Service {
     $global:ozFake.log.Add('restart')
+    if ($global:ozFake.executableAfterRestart) { $global:ozFake.executable = $global:ozFake.executableAfterRestart }
     if ($global:ozFake.startError) { throw 'restart failed' }
     if ($global:ozFake.startMakesRunning) { $global:ozFake.status = 'Running' }
 }

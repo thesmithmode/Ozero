@@ -79,6 +79,7 @@ class UrnetworkDesktopEgressMetadata(
 internal interface UrnetworkDesktopRuntimeSession : AutoCloseable {
     fun isReady(): Boolean
     fun exitSignal(): CompletableFuture<Throwable>
+    fun serviceSnapshot(query: String): UrnetworkDesktopServices? = null
 }
 
 internal class UrnetworkDesktopEgressTarget(
@@ -107,6 +108,12 @@ internal class UrnetworkDesktopEgressTarget(
         get() = synchronized(stateLock) { state }
 
     fun exitSignal(): CompletableFuture<Throwable> = exit
+
+    fun serviceSnapshot(query: String): UrnetworkDesktopServices? {
+        val active = synchronized(stateLock) { session.takeIf { state == State.READY } } ?: return null
+        val result = active.serviceSnapshot(query)
+        return synchronized(stateLock) { result.takeIf { state == State.READY && session === active } }
+    }
 
     fun start(installedClassifierBypassRoutes: Collection<String>) {
         require(installedClassifierBypassRoutes.containsAll(metadata.bypassRoutes)) {

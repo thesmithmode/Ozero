@@ -1,5 +1,7 @@
 package ru.ozero.desktop.engines.warp
 
+import java.util.concurrent.CompletionStage
+
 data class DesktopWarpEgressTarget(
     val interfaceName: String,
     val mtu: Int,
@@ -8,6 +10,7 @@ data class DesktopWarpEgressTarget(
     val parentHelperLeaseId: String?,
     val ready: Boolean,
     val peerHandshakeConfirmed: Boolean,
+    val exitSignal: CompletionStage<Int>? = null,
 ) {
     init {
         require(interfaceName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}")))

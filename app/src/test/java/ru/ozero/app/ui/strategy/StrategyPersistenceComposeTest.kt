@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
@@ -210,6 +211,32 @@ class StrategyPersistenceComposeTest {
         compose.onNodeWithTag("domain_list_delete_" + custom.id).performScrollTo().performClick()
         compose.onNodeWithText("Additional").assertDoesNotExist()
         assertEquals(defaults, domains.load())
+    }
+
+    @Test
+    fun invalidDomainDraftRemainsOpenUntilCorrectionAndValidInputPersists() {
+        render()
+        click("domain_lists_btn")
+        val file = folder.root.resolve("domain_lists.json")
+        val before = file.readBytes()
+        click("domain_list_add_fab")
+        val invalidDraft = "two.example\nnot a host"
+        compose.onNodeWithTag("add_list_name").performTextReplacement("Additional")
+        compose.onNodeWithTag("add_list_sites").performTextReplacement(invalidDraft)
+        click("add_list_confirm")
+        text(R.string.domain_list_invalid_domain).assertIsDisplayed()
+        compose.onNodeWithTag("add_list_name").assertTextContains("Additional")
+        compose.onNodeWithTag("add_list_sites").assertTextContains(invalidDraft)
+        assertNull(model.domainListFailure.value)
+        assertEquals(defaults, model.domainLists.value)
+        assertTrue(before.contentEquals(file.readBytes()))
+
+        compose.onNodeWithTag("add_list_sites").performTextReplacement("two.example\nthree.example")
+        click("add_list_confirm")
+        compose.onNodeWithTag("add_list_name").assertDoesNotExist()
+        compose.onNodeWithText("Additional").assertIsDisplayed()
+        assertEquals(model.domainLists.value, domains.loadForBackup())
+        assertEquals(listOf("two.example", "three.example"), domains.loadForBackup().single { !it.isBuiltIn }.domains)
     }
 
     @Test

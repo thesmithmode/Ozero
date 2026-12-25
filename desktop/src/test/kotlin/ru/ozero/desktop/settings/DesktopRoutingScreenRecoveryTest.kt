@@ -1,0 +1,171 @@
+package ru.ozero.desktop.settings
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.OzeroDesktopTheme
+import ru.ozero.desktop.vpn.routing.DesktopRoutingConfigJson
+import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
+import ru.ozero.desktop.vpn.routing.RuleSetValidator
+import ru.ozero.shared.routingui.RoutingConfig
+import ru.ozero.shared.routingui.RoutingPolicyEditorTags
+import ru.ozero.shared.routingui.RoutingPresets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicInteger
+
+@OptIn(ExperimentalTestApi::class)
+class DesktopRoutingScreenRecoveryTest {
+    @TempDir
+    lateinit var root: Path
+
+    private val policyFile get() = root.resolve("config/routing-policy.json")
+
+    private fun store() = DesktopRoutingPolicyStore(policyFile)
+
+    private fun ComposeUiTest.show(
+        state: DesktopRoutingEditorState,
+        processes: () -> List<DesktopRunningProcess> = { emptyList() },
+    ) {
+        val lists =
+            DesktopRuleSetStore(
+                root.resolve("state/ozero/rulesets"),
+                null,
+                { _, _ -> error("Unexpected list refresh") },
+                { RuleSetValidator {} },
+            )
+        setContent {
+            OzeroDesktopTheme(languageTag = "ru") {
+                Box(Modifier.size(1000.dp, 700.dp)) {
+                    DesktopRoutingScreen(
+                        state = state,
+                        availableEngineIds = listOf("warp"),
+                        ruleSets = lists,
+                        checker = DesktopRoutingChecker { _, _ -> error("Unexpected route check") },
+                        runningProcesses = processes,
+                        selectedMode = DesktopSplitTunnelMode.ALL,
+                        onModeChange = {},
+                        onExport = {},
+                    )
+                }
+            }
+        }
+        waitForIdle()
+    }
+
+    @Test
+    fun `failed process enumeration can be retried and a path match can be saved`() =
+        runComposeUiTest {
+            store().saveConfig(RoutingConfig())
+            val state = DesktopRoutingEditorState(store(), "Linux")
+            val calls = AtomicInteger()
+            show(state) {
+                if (calls.incrementAndGet() == 1) error("Process discovery failed")
+                listOf(DesktopRunningProcess("fixture-browser", "/opt/fixture/special"))
+            }
+            onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performScrollTo().performClick()
+            onNodeWithText("Выбрать из запущенных процессов").performScrollTo().performClick()
+            waitUntil(timeoutMillis = 5_000) {
+                onAllNodesWithText("Не удалось прочитать список. Закройте и откройте его ещё раз.")
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            onNodeWithText("Скрыть список процессов").performScrollTo().performClick()
+            onNodeWithText("Выбрать из запущенных процессов").performScrollTo().performClick()
+            waitUntil(timeoutMillis = 5_000) {
+                onAllNodesWithText("Поиск процесса").fetchSemanticsNodes().isNotEmpty()
+            }
+            onNode(hasSetTextAction() and hasText("Поиск процесса")).performScrollTo().performTextReplacement("special")
+            onNodeWithText("fixture-browser — /opt/fixture/special").performScrollTo().performClick()
+            onNodeWithText("Сохранить").performScrollTo().performClick()
+            waitForIdle()
+            assertEquals(2, calls.get())
+            assertEquals(
+                listOf("fixture-browser"),
+                store()
+                    .loadConfig()
+                    .groups
+                    .single()
+                    .sources.processNames,
+            )
+        }
+
+    @Test
+    fun `failed persistence keeps the group form editable and retry creates exactly one group`() =
+        runComposeUiTest {
+            val initial = RoutingPresets.fullTunnel()
+            store().saveConfig(initial)
+            val state = DesktopRoutingEditorState(store(), "Linux")
+            show(state)
+            onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performScrollTo().performClick()
+            onNode(hasSetTextAction() and hasText("Название")).performScrollTo().performTextReplacement("Retry")
+            runOnIdle {
+                Files.delete(policyFile)
+                Files.createDirectory(policyFile)
+            }
+            onNodeWithText("Сохранить").performScrollTo().performClick()
+            waitForIdle()
+            assertFalse(state.valid)
+            assertEquals(initial, state.config)
+            onNode(hasSetTextAction() and hasText("Название")).assertExists()
+            runOnIdle { Files.delete(policyFile) }
+            onNodeWithText("Сохранить").performScrollTo().performClick()
+            waitForIdle()
+            assertTrue(state.valid)
+            assertEquals(
+                "Retry",
+                store()
+                    .loadConfig()
+                    .groups
+                    .last()
+                    .name,
+            )
+            assertEquals(initial.groups.size + 1, store().loadConfig().groups.size)
+        }
+
+    @Test
+    fun `confirmed import that cannot persist blocks operation until the user retries`() =
+        runComposeUiTest {
+            val original = RoutingPresets.russia()
+            val next = RoutingPresets.fullTunnel()
+            store().saveConfig(original)
+            val state = DesktopRoutingEditorState(store(), "Linux")
+            show(state)
+            onNodeWithTag(RoutingPolicyEditorTags.IMPORT).performScrollTo().performClick()
+            onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON)
+                .performScrollTo()
+                .performTextReplacement(DesktopRoutingConfigJson.toJson(next))
+            onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT).performScrollTo().performClick()
+            runOnIdle {
+                Files.delete(policyFile)
+                Files.createDirectory(policyFile)
+            }
+            onNodeWithText("Заменить").performClick()
+            waitForIdle()
+            assertFalse(state.valid)
+            assertEquals(next, state.config)
+            assertTrue(Files.isDirectory(policyFile))
+            runOnIdle { Files.delete(policyFile) }
+            onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT).performScrollTo().performClick()
+            onNodeWithText("Заменить").performClick()
+            waitForIdle()
+            assertTrue(state.valid)
+            assertEquals(next, store().loadConfig())
+        }
+}

@@ -4,6 +4,7 @@ import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.nio.file.Files
 import java.nio.file.Path
@@ -162,15 +163,10 @@ class ByeDpiRuntimeBoundaryTest {
             override fun isAlive() = !exitSignal.isDone
             override fun terminate(timeoutMillis: Long) = exitSignal.complete(0)
         }
-        ServerSocket(0, 3, InetAddress.getByName("127.0.0.1")).use { server ->
+        ServerSocket().use { server ->
             server.soTimeout = 5_000
-            val engine = ByeDpiDesktopEngine.forTesting(
-                executable,
-                processLauncher = ByeDpiProcessLauncher { _, _, _ -> process },
-                availabilityProvider = { available },
-                portAllocator = { server.localPort },
-            )
-            val responder = CompletableFuture.runAsync {
+            lateinit var responder: CompletableFuture<Void>
+            fun respond() {
                 for (reply in listOf(byteArrayOf(5), byteArrayOf(4, 0), byteArrayOf(5, 0))) {
                     server.accept().use { socket ->
                         socket.soTimeout = 5_000
@@ -179,6 +175,15 @@ class ByeDpiRuntimeBoundaryTest {
                     }
                 }
             }
+            val engine = ByeDpiDesktopEngine.forTesting(
+                executable,
+                processLauncher = ByeDpiProcessLauncher { _, port, _ ->
+                    server.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 3)
+                    responder = CompletableFuture.runAsync(::respond)
+                    process
+                },
+                availabilityProvider = { available },
+            )
             engine.start("""{"socksPort":0}""").use { session ->
                 responder.get(5, TimeUnit.SECONDS)
                 assertEquals(server.localPort, session.port)

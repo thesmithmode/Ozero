@@ -79,8 +79,11 @@ def validate_tgwss_underlay_request(value, uid):
     expected = {"version", "mode", "ownerUid", "socketMark"}
     if mode == "tgwss-warp-egress":
         expected.update({"parentLeaseId", "interfaceName"})
-    if set(value) != expected:
+    full_fields = expected | {"fullFallback", "ipv6Enabled"} if mode == "tgwss-warp-egress" else expected
+    if set(value) not in (expected, full_fields):
         raise HelperError("TGWSS underlay request schema is invalid")
+    if "fullFallback" in value and (value["fullFallback"] is not True or type(value["ipv6Enabled"]) is not bool):
+        raise HelperError("Full WARP fallback requires explicitly selected address families")
     expected_mark = {
         "tgwss-underlay": FWMARK,
         "tgwss-warp-egress": TGWSS_FWMARK,
@@ -104,6 +107,9 @@ def validate_tgwss_underlay_request(value, uid):
     if mode == "tgwss-warp-egress":
         result["parentLeaseId"] = validate_uuid(value["parentLeaseId"])
         result["interfaceName"] = validate_interface_name(value["interfaceName"])
+        if "fullFallback" in value:
+            result["fullFallback"] = True
+            result["ipv6Enabled"] = value["ipv6Enabled"]
     return result
 
 
@@ -142,7 +148,10 @@ def validate_no_file_capabilities(path):
     try:
         capabilities = os.getxattr(path, "security.capability", follow_symlinks=False)
     except OSError as failure:
-        if failure.errno == errno.ENODATA:
+        # Linux capability loading treats an unsupported xattr exactly as
+        # an absent security.capability (commoncap.c, get_vfs_caps_from_disk).
+        # Access failures and I/O errors are not evidence of absence.
+        if failure.errno in (errno.ENODATA, errno.EOPNOTSUPP):
             return
         raise HelperError("A required executable's capabilities could not be checked") from None
     if capabilities:
@@ -184,7 +193,27 @@ def validate_installed_executable(path):
             raise HelperError("A required system component is not trusted")
         resolved = os.path.realpath(path)
         if not resolved.startswith("/usr/"):
-            raise HelperError("A required system component is not trusted")
+            # Older non-usrmerge installations may have /usr/sbin/ip
+            # symlinked directly to /bin/ip or /sbin/ip. Permit only exact
+            # aliases of a known system executable, never arbitrary /bin
+            # descendants or a mutable intermediate symlink.
+            known_paths = {IP_PATH, NFT_PATH, NMCLI_PATH, SYSTEMCTL_PATH, WG_PATH, RESOLVECTL_PATH}
+            basename = os.path.basename(path)
+            if path not in known_paths or resolved not in ("/bin/" + basename, "/sbin/" + basename):
+                raise HelperError("A required system component is not trusted")
+            try:
+                target = os.readlink(path)
+            except OSError:
+                raise HelperError("A required system component is not trusted") from None
+            if target not in (resolved, os.path.relpath(resolved, os.path.dirname(path))):
+                raise HelperError("A required system component is not trusted")
+            validate_root_directory("/")
+            validate_root_directory("/usr")
+            if os.path.dirname(path) == "/usr/sbin":
+                validate_sbin_directory()
+            else:
+                validate_root_directory("/usr/bin")
+            validate_root_directory(os.path.dirname(resolved))
         validate_installed_file(resolved, executable=True)
         validate_no_file_capabilities(resolved)
         return
@@ -226,6 +255,7 @@ def validate_installation(require_hev=False, require_warp=False, require_bydpi=F
         validate_installed_file(SETPRIV_PATH, executable=True)
         validate_no_file_capabilities(SETPRIV_PATH)
         validate_installed_file(SINGBOX_PATH, executable=True)
+        validate_installed_file(SINGBOX_LIBRARY_PATH, executable=False)
         validate_no_file_capabilities(SINGBOX_PATH)
 
 
@@ -240,12 +270,21 @@ def ensure_state_directory():
     validate_root_directory(STATE_DIRECTORY, 0o700)
 
 
-@contextlib.contextmanager
 def lease_lock():
+    return trusted_state_lock(LOCK_PATH)
+
+
+def broker_admission_lock():
+    # Separate from lease_lock: recovery itself must acquire lease_lock to stop leases.
+    return trusted_state_lock(STATE_DIRECTORY + "/broker-admission.lock")
+
+
+@contextlib.contextmanager
+def trusted_state_lock(path):
     ensure_state_directory()
     flags = os.O_CREAT | os.O_RDWR | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
     try:
-        descriptor = os.open(LOCK_PATH, flags, 0o600)
+        descriptor = os.open(path, flags, 0o600)
     except OSError:
         raise HelperError("The route lease lock is unavailable") from None
     try:

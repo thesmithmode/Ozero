@@ -14,6 +14,15 @@ import ru.ozero.desktop.settings.DesktopFptnSniSettings
 import ru.ozero.desktop.settings.DesktopMasqueSettings
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.FptnDesktopServerSelection
+import ru.ozero.desktop.settings.applyWindowsBackupRegistration
+import ru.ozero.desktop.settings.canJournalXdgRegistration
+import ru.ozero.desktop.settings.checkPlatform
+import ru.ozero.desktop.settings.enableVerified
+import ru.ozero.desktop.settings.prepareWindowsBackupRegistration
+import ru.ozero.desktop.settings.restoreWindowsBackupRegistration
+import ru.ozero.desktop.settings.restoreXdgBackupSnapshot
+import ru.ozero.desktop.settings.snapshotXdgRegistration
+import ru.ozero.desktop.settings.syncXdgBackupRegistration
 
 private class NoSelectedBackupCategories : Exception()
 
@@ -29,10 +38,14 @@ internal class PreparedDesktopRestore(
     var loginNotice: String? = null
 
     fun message(requested: Set<BackupCategory>): String {
-        if (requested.size == BackupCategory.entries.size && backup.categories.containsAll(requested)) {
+        val missingGfVpn = BackupCategory.GFVPN in backup.categories && backup.gfVpnSettings == null
+        val fullSelection = requested == BackupCategory.standard || requested.size == BackupCategory.entries.size
+        if (fullSelection && !missingGfVpn && backup.categories.containsAll(requested)) {
             return "Резервная копия восстановлена."
         }
-        val applied = BackupCategory.entries.filter { it in backup.categories }.joinToString { category ->
+        val applied = BackupCategory.entries.filter {
+            it in backup.categories && (it != BackupCategory.GFVPN || !missingGfVpn)
+        }.joinToString { category ->
             when {
                 category != BackupCategory.CORE || backup.containsSubscriptionSection -> category.label
                 backup.containsFptnTokenSection -> "Настройки, WARP, FPTN и sing-box"
@@ -40,11 +53,11 @@ internal class PreparedDesktopRestore(
             }
         }
         val absent = BackupCategory.entries.filter { it in requested && it !in backup.categories }
-        return if (absent.isEmpty()) {
-            "Восстановлено: $applied."
-        } else {
-            "Восстановлено: $applied. Нет в файле: ${absent.joinToString { it.label }}."
-        }
+        return buildList {
+            if (applied.isNotEmpty()) add("Восстановлено: $applied.")
+            if (missingGfVpn) add("В файле нет сохранённых настроек gfVPN; текущие настройки gfVPN не изменены.")
+            if (absent.isNotEmpty()) add("Нет в файле: ${absent.joinToString { it.label }}.")
+        }.joinToString(" ")
     }
 }
 
@@ -59,6 +72,7 @@ internal fun desktopRestoreError(failure: Throwable): String = when (failure) {
 private class RestoredSingbox(val local: SingboxDesktopProfile?, val active: SingboxDesktopProfile?)
 
 private fun DesktopBackupData.singboxSelection(): RestoredSingbox {
+    if (preferences.singboxAutoSelect) return RestoredSingbox(null, null)
     val explicit = localSingboxProfileJson?.let { SingboxDesktopProfile.parse(it) }
     val candidate = explicit ?: singboxProfileJson?.let { SingboxDesktopProfile.parse(it) }
     val selectedLocal = candidate?.takeIf {
@@ -89,7 +103,7 @@ private fun DesktopAppState.restoredPreferences(
     val selected = when (source.lastEngineId) {
         WARP_ENGINE_ID -> backup.warpProfiles.any { it.id == source.warpSlotId() }
         GFVPN_ENGINE_ID -> desktopGfVpnServers.any { it.id == source.selectedServerId }
-        SINGBOX_ENGINE_ID -> selectedSingbox != null
+        SINGBOX_ENGINE_ID -> source.singboxAutoSelect || selectedSingbox != null
         else -> true
     }
     return source.copy(
@@ -98,7 +112,7 @@ private fun DesktopAppState.restoredPreferences(
         selectedServerId = source.selectedServerId.takeIf { selected },
         fptnSniDomain = if (backup.containsFptnTokenSection) source.fptnSniDomain else userPreferences.fptnSniDomain,
         fptnServerId = if (backup.containsFptnTokenSection) {
-            FptnDesktopServerSelection.resolve(source.fptnServerId, token?.servers.orEmpty()).serverId
+            FptnDesktopServerSelection.pinnedId(source.fptnServerId, token?.servers.orEmpty())
         } else {
             userPreferences.fptnServerId
         },
@@ -121,6 +135,8 @@ internal fun DesktopAppState.restoreDesktopBackup(
     val categories = archive.categories.intersect(requested)
     if (categories.isEmpty()) throw NoSelectedBackupCategories()
     val backup = archive.copy(categories = categories).selectedData()
+    // Validate platform-specific rules before, not after, writing any section.
+    backup.routingConfig?.let(routingEditor::checkPlatform)
     val singbox = backup.singboxSelection()
     val token = backup.fptnToken?.let(::restoreToken)
     val masque = DesktopMasqueSettings(
@@ -135,7 +151,7 @@ internal fun DesktopAppState.restoreDesktopBackup(
         masque,
         token,
     )
-    persistDesktopRestore(prepared, onboardingImport, login)
+    routingBackupBoundary.restore { persistDesktopRestore(prepared, onboardingImport, login) }
     return prepared
 }
 
@@ -145,28 +161,40 @@ private fun DesktopAppState.persistDesktopRestore(
     login: DesktopAutoStartManager,
 ) {
     val backup = restored.backup
-    DesktopBackupStoreTransaction.run {
+    DesktopBackupStoreTransaction.runDurable {
+        backup.gfVpnSettings?.let { updated ->
+            replace(DesktopBackupStoreKey.GFVPN, gfVpnSettingsStore::snapshot, gfVpnSettingsStore::restoreSnapshot) {
+                gfVpnSettingsStore.save(updated)
+            }
+        }
         if (BackupCategory.CORE in backup.categories) {
-            replace(warpProfileStore::snapshot, warpProfileStore::restore) {
+            backup.routingConfig?.let { routing ->
+                replace(
+                    DesktopBackupStoreKey.ROUTING, routingPolicyStore::snapshot, routingPolicyStore::restoreSnapshot,
+                ) {
+                    routingPolicyStore.saveConfig(routing)
+                }
+            }
+            replace(DesktopBackupStoreKey.WARP, warpProfileStore::snapshot, warpProfileStore::restore) {
                 warpProfileStore.save(backup.warpProfiles)
             }
             if (backup.containsSubscriptionSection) {
-                replace(subscriptionStore::snapshot, subscriptionStore::restore) {
+                replace(DesktopBackupStoreKey.SUBSCRIPTIONS, subscriptionStore::snapshot, subscriptionStore::restore) {
                     subscriptionStore.save(backup.subscriptionGroups)
                 }
             }
-            replace(singboxProfileStore::snapshot, singboxProfileStore::restore) {
+            replace(DesktopBackupStoreKey.SINGBOX, singboxProfileStore::snapshot, singboxProfileStore::restore) {
                 singboxProfileStore.save(restored.localProfile)
             }
         }
         if (BackupCategory.MASQUE in backup.categories) {
-            replace(masqueProfileStore::snapshot, masqueProfileStore::restore) {
+            replace(DesktopBackupStoreKey.MASQUE, masqueProfileStore::snapshot, masqueProfileStore::restore) {
                 masqueProfileStore.save(restored.masque)
             }
         }
         if (BackupCategory.CORE in backup.categories) {
             if (backup.containsFptnTokenSection) {
-                replace(fptnTokenStore::snapshot, fptnTokenStore::restore) {
+                replace(DesktopBackupStoreKey.FPTN, fptnTokenStore::snapshot, fptnTokenStore::restore) {
                     if (backup.fptnToken == null) {
                         fptnTokenStore.clear()
                     } else {
@@ -174,19 +202,42 @@ private fun DesktopAppState.persistDesktopRestore(
                     }
                 }
             }
-            replace(preferencesStore::snapshot, preferencesStore::restoreSnapshot) {
+            replace(DesktopBackupStoreKey.PREFERENCES, preferencesStore::snapshot, preferencesStore::restoreSnapshot) {
                 preferencesStore.save(restored.preferences, onboardingPending = onboardingImport)
             }
         }
         if (BackupCategory.BYEDPI in backup.categories) {
-            replace(byeDpiSettingsStore::snapshot, byeDpiSettingsStore::restore) {
+            replace(DesktopBackupStoreKey.BYEDPI, byeDpiSettingsStore::snapshot, byeDpiSettingsStore::restore) {
                 byeDpiSettingsStore.save(backup.byeDpiSettings)
             }
         }
         // Finish all archive writes before changing the OS. Native registration is a single registry
         // operation or an atomic XDG file replacement; if it fails, roll the stores back together.
         if (!onboardingImport && BackupCategory.CORE in backup.categories) {
-            restored.loginNotice = login.restoreRegistration(restored.preferences.autoConnect)
+            if (login.isWindows()) {
+                val enabled = restored.preferences.autoConnect
+                val snapshot = login.prepareWindowsBackupRegistration(enabled)
+                if (snapshot != null) {
+                    replace(
+                        DesktopBackupStoreKey.LOGIN_WINDOWS,
+                        { snapshot },
+                        login::restoreWindowsBackupRegistration,
+                    ) {
+                        login.applyWindowsBackupRegistration(snapshot)
+                    }
+                } else if (enabled) {
+                    restored.loginNotice = login.availabilityError()
+                }
+            } else if (login.canJournalXdgRegistration(restored.preferences.autoConnect)) {
+                replace(
+                    DesktopBackupStoreKey.LOGIN_XDG, login::snapshotXdgRegistration, login::restoreXdgBackupSnapshot,
+                ) {
+                    restored.loginNotice = login.restoreRegistration(restored.preferences.autoConnect)
+                    login.syncXdgBackupRegistration()
+                }
+            } else {
+                restored.loginNotice = login.restoreRegistration(restored.preferences.autoConnect)
+            }
         }
     }
 }
@@ -195,7 +246,7 @@ private fun DesktopAutoStartManager.restoreRegistration(enabled: Boolean): Strin
     // A packaged launcher is needed to create a registration, not to remove an existing one.
     if (enabled) {
         availabilityError()?.let { return it }
-        if (!isRegisteredForCurrentLauncher()) enable()
+        if (!isRegisteredForCurrentLauncher()) enableVerified()
     } else if (isEnabled()) {
         disable()
     }
@@ -205,6 +256,7 @@ private fun DesktopAutoStartManager.restoreRegistration(enabled: Boolean): Strin
 private fun DesktopAppState.applyCoreRestore(restored: PreparedDesktopRestore) {
     val backup = restored.backup
     val preferences = restored.preferences
+    backup.routingConfig?.let(routingEditor::displayRestoredConfig)
     warpProfiles = backup.warpProfiles
     warpProfileStoreAvailable = true
     warpProfileError = null
@@ -243,6 +295,12 @@ private fun DesktopAppState.applyCoreRestore(restored: PreparedDesktopRestore) {
 
 internal fun DesktopAppState.applyDesktopRestore(restored: PreparedDesktopRestore) {
     val backup = restored.backup
+    backup.gfVpnSettings?.let { updated ->
+        gfVpnSettings = updated
+        gfVpnLatencies = emptyMap()
+        gfVpnError = null
+        gfVpnMessage = null
+    }
     if (BackupCategory.CORE in backup.categories) applyCoreRestore(restored)
     if (BackupCategory.MASQUE in backup.categories) {
         masqueSettings = restored.masque

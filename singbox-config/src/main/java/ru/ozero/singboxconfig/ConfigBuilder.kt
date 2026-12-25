@@ -61,6 +61,13 @@ object ConfigBuilder {
     private val SUPPORTED_TRANSPORTS = setOf("tcp", "ws", "grpc", "http", "h2", "httpupgrade", "")
     private val SUPPORTED_SECURITY = setOf("", "none", "tls", "reality")
     private val SUPPORTED_VLESS_ENCRYPTION = setOf("", "none")
+    private val SUPPORTED_VMESS_CIPHERS = setOf("", "auto", "none", "zero", "aes-128-gcm", "chacha20-poly1305")
+    private val INVALID_HTTP_PATH_ESCAPE = Regex("%(?![0-9a-fA-F]{2})")
+
+    internal fun supportsNativeVmessCipher(value: String): Boolean = value in SUPPORTED_VMESS_CIPHERS
+
+    /** Pinned native URLSetPath accepts arbitrary valid percent bytes, including non-UTF8 octets. */
+    internal fun supportsNativeHttpPath(value: String): Boolean = !INVALID_HTTP_PATH_ESCAPE.containsMatchIn(value)
     private const val MIN_PORT = 1
     private const val MAX_PORT = 65_535
     private const val MAX_AUTO_OUTBOUNDS = 50
@@ -101,6 +108,15 @@ object ConfigBuilder {
 
     fun canonicalBean(bean: AbstractBean): CanonicalBean = CanonicalBean(bean.canonicalBeanOrThrow())
 
+    /** Admit and copy a wire-format bean once; callers importing a list can skip rejected items. */
+    fun supportedCanonicalBean(bean: AbstractBean): CanonicalBean? =
+        when (val result = BeanCanonicalizer.canonicalizeOrError(bean)) {
+            is CanonicalizationResult.Canonical -> CanonicalBean(result.bean).takeIf {
+                supportDecisionCanonical(it) is BeanSupportDecision.Supported
+            }
+            is CanonicalizationResult.Rejected -> null
+        }
+
     fun buildSingboxConfigFromCanonical(
         bean: CanonicalBean,
         probeSocksPort: Int? = null,
@@ -121,13 +137,7 @@ object ConfigBuilder {
         require(supported.size <= MAX_AUTO_OUTBOUNDS) { "auto-select supports at most $MAX_AUTO_OUTBOUNDS outbounds" }
         require(supported.isNotEmpty()) { "no beans with supported transport types" }
         val proxyOutbounds = supported.mapIndexed { index, bean -> beanOutbound(bean, "proxy-$index") }
-        val tagList = proxyOutbounds.indices.joinToString(",") { jsonString("proxy-$it") }
-        val urltest = buildString {
-            append("""{"type":"urltest","tag":"proxy","outbounds":[$tagList],""")
-            append(""""url":"$AUTO_SELECT_PROBE_URL",""")
-            append(""""interval":"3m","tolerance":50,""")
-            append(""""interrupt_exist_connections":true,"idle_timeout":"30m"}""")
-        }
+        val urltest = autoSelectOutbound(proxyOutbounds.size)
         return buildFullConfig(listOf(urltest) + proxyOutbounds, probeSocksPort, dnsServers, ipv6Enabled)
             .also { json ->
                 require(json.toByteArray(Charsets.UTF_8).size <= MAX_AUTO_CONFIG_BYTES) {
@@ -164,6 +174,12 @@ object ConfigBuilder {
         val error = listOfNotNull(
             BeanSupportError.UNSUPPORTED_SECURITY.takeIf {
                 bean.security.trim().lowercase() !in SUPPORTED_SECURITY
+            },
+            BeanSupportError.UNSUPPORTED_SECURITY.takeIf {
+                bean is VMessBean && !supportsNativeVmessCipher(bean.encryption)
+            },
+            BeanSupportError.UNSUPPORTED_TRANSPORT.takeIf {
+                bean.type in setOf("ws", "http", "h2", "httpupgrade") && !supportsNativeHttpPath(bean.path)
             },
             BeanSupportError.UNSUPPORTED_VLESS_FLOW.takeIf {
                 bean is VLESSBean && normalizeVlessFlow(bean.flow) == null
@@ -244,14 +260,60 @@ object ConfigBuilder {
         val proxyOutbounds = supported.mapIndexed { index, bean ->
             beanOutbound(bean, "proxy-$index", detour = detourTag)
         }
-        val tagList = proxyOutbounds.indices.joinToString(",") { jsonString("proxy-$it") }
-        val urltest = buildString {
+        val urltest = autoSelectOutbound(proxyOutbounds.size)
+        return buildChainFullConfig(socksPort, listOf(urltest) + proxyOutbounds, upstream, dnsServers, ipv6Enabled)
+    }
+
+    // Desktop persists canonical single-proxy configurations instead of Android beans.
+    // Both platforms use the same native URLTest and DNS/route envelope.
+    internal fun buildCachedAutoProxyConfig(
+        candidates: List<String>,
+        wrappers: List<String>,
+        socksPort: Int,
+        ipv6Enabled: Boolean,
+    ): String {
+        require(candidates.size in 1..MAX_AUTO_OUTBOUNDS)
+        return buildChainFullConfig(
+            socksPort,
+            listOf(autoSelectOutbound(candidates.size)) + wrappers + candidates,
+            null,
+            EngineConfig.Singbox.DEFAULT_DNS_SERVERS,
+            ipv6Enabled,
+        ).also { require(it.toByteArray(Charsets.UTF_8).size <= MAX_AUTO_CONFIG_BYTES) }
+    }
+
+    /** Exact UTF-8 budget for the optional cached candidate JSONs, after mandatory wrappers. */
+    internal fun cachedAutoProxyCandidateBudgets(
+        wrappers: List<String>,
+        socksPort: Int,
+        ipv6Enabled: Boolean,
+    ): LongArray {
+        val wrapperBytes = wrappers.sumOf { it.toByteArray(Charsets.UTF_8).size.toLong() + 1 }
+        return LongArray(MAX_AUTO_OUTBOUNDS + 1) { count ->
+            if (count == 0) {
+                0
+            } else {
+                val envelopeBytes = buildChainFullConfig(
+                    socksPort,
+                    listOf(autoSelectOutbound(count)),
+                    null,
+                    EngineConfig.Singbox.DEFAULT_DNS_SERVERS,
+                    ipv6Enabled,
+                ).toByteArray(Charsets.UTF_8).size
+                // The shared builder appends each additional outbound verbatim after a comma.
+                MAX_AUTO_CONFIG_BYTES.toLong() - envelopeBytes - wrapperBytes - count
+            }
+        }
+    }
+
+    private fun autoSelectOutbound(count: Int): String {
+        val tagList = (0 until count).joinToString(",") { jsonString("proxy-$it") }
+        return buildString {
             append("""{"type":"urltest","tag":"proxy","outbounds":[$tagList],""")
             append(""""url":"$AUTO_SELECT_PROBE_URL",""")
             append(""""interval":"3m","tolerance":50,""")
             append(""""interrupt_exist_connections":true,"idle_timeout":"30m"}""")
         }
-        return buildChainFullConfig(socksPort, listOf(urltest) + proxyOutbounds, upstream, dnsServers, ipv6Enabled)
     }
 
     fun buildProbeConfig(
@@ -282,6 +344,27 @@ object ConfigBuilder {
             """{"inbound":["probe-in-$index"],"outbound":"probe-out-$index"}"""
         }
         return buildProbeFullConfig(inbounds, outbounds, routeRules, dnsServers, ipv6Enabled)
+    }
+
+    /** Desktop canonical cached profiles use the same per-inbound route isolation as Android probes. */
+    internal fun buildCachedProbeConfig(
+        candidates: List<String>,
+        ports: List<Int>,
+        ipv6Enabled: Boolean,
+        username: String,
+        password: String,
+    ): String {
+        require(username.matches(Regex("[A-Za-z0-9_-]{1,255}")))
+        require(password.matches(Regex("[A-Za-z0-9_-]{1,255}")))
+        require(candidates.size in 1..MAX_PROBE_OUTBOUNDS && candidates.size == ports.size)
+        require(ports.all { it in MIN_PORT..MAX_PORT } && ports.distinct().size == ports.size)
+        return buildProbeFullConfig(
+            ports.mapIndexed { index, port -> socksInbound(port, "probe-in-$index", username, password) },
+            candidates,
+            ports.indices.map { index -> """{"inbound":["probe-in-$index"],"outbound":"probe-out-$index"}""" },
+            EngineConfig.Singbox.DEFAULT_DNS_SERVERS,
+            ipv6Enabled,
+        ).also { require(it.toByteArray(Charsets.UTF_8).size <= MAX_AUTO_CONFIG_BYTES) }
     }
 
     fun buildWireGuardChainConfig(
@@ -354,27 +437,19 @@ object ConfigBuilder {
     private fun profileChainOutbounds(
         selected: AbstractBean,
         wrappers: List<AbstractBean>,
-    ): List<String> {
-        val canonicalSelected = selected.canonicalBeanOrThrow()
-        val supportedWrappers = wrappers.map(AbstractBean::canonicalBeanOrThrow)
-        require(isSupportedBean(canonicalSelected)) { "Unsupported selected transport" }
-        require(supportedWrappers.all(::isSupportedBean)) { "Unsupported wrapper transport" }
-        val wrapperOutbounds = supportedWrappers.mapIndexed { index, bean ->
-            val detour = if (index == 0) null else "chain-${index - 1}"
-            beanOutbound(bean, "chain-$index", detour)
-        }
-        val selectedDetour = supportedWrappers.lastIndex.takeIf { it >= 0 }?.let { "chain-$it" }
-        val selectedOutbound = beanOutbound(canonicalSelected, "proxy", selectedDetour)
-        return wrapperOutbounds + selectedOutbound
-    }
+    ): List<String> = profileChainOutboundsCanonical(selected.canonicalBeanOrThrow(), wrappers)
 
     private fun profileChainOutboundsCanonical(
         canonicalSelected: AbstractBean,
         wrappers: List<AbstractBean>,
     ): List<String> {
         val supportedWrappers = wrappers.map(AbstractBean::canonicalBeanOrThrow)
-        require(supportDecisionCanonicalValue(canonicalSelected) is BeanSupportDecision.Supported)
-        require(supportedWrappers.all(::isSupportedBean))
+        require(supportDecisionCanonicalValue(canonicalSelected) is BeanSupportDecision.Supported) {
+            "Unsupported selected transport"
+        }
+        require(supportedWrappers.all { supportDecisionCanonicalValue(it) is BeanSupportDecision.Supported }) {
+            "Unsupported wrapper transport"
+        }
         val wrapperOutbounds = supportedWrappers.mapIndexed { index, bean ->
             beanOutbound(bean, "chain-$index", if (index == 0) null else "chain-${index - 1}")
         }
@@ -618,9 +693,18 @@ object ConfigBuilder {
         return sb.toString()
     }
 
-    private fun socksInbound(port: Int, tag: String = "socks-in"): String = buildString {
+    private fun socksInbound(
+        port: Int,
+        tag: String = "socks-in",
+        username: String? = null,
+        password: String? = null,
+    ): String = buildString {
         append("""{"type":"socks","tag":${jsonString(tag)},""")
-        append(""""listen":"127.0.0.1","listen_port":$port}""")
+        append(""""listen":"127.0.0.1","listen_port":$port""")
+        if (username != null && password != null) {
+            append(""","users":[{"username":${jsonString(username)},"password":${jsonString(password)}}]""")
+        }
+        append('}')
     }
 
     private fun socksOutbound(tag: String, host: String, port: Int): String = buildString {

@@ -6,9 +6,7 @@ package ru.ozero.desktop.engines.urnetwork
  */
 data class UrnetworkDesktopPreferences(
     val location: UrnetworkDesktopLocation = UrnetworkDesktopLocation.EMPTY,
-    val window: UrnetworkDesktopWindow = UrnetworkDesktopWindow.AUTO,
-    val fixedIpSize: Boolean = false,
-    val allowDirect: Boolean = true,
+    val performance: UrnetworkDesktopPerformanceSettings? = null,
     val provideControl: UrnetworkDesktopProvideControl = UrnetworkDesktopProvideControl.ALWAYS,
     val provideEnabled: Boolean = true,
     val provideNetwork: UrnetworkDesktopProvideNetwork = UrnetworkDesktopProvideNetwork.WIFI,

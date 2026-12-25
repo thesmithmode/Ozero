@@ -164,6 +164,7 @@
     <string name="stats_history_clear_confirm">Borrar</string>
     <string name="stats_history_clear_cancel">Cancelar</string>
     <string name="stats_history_filter_clear">Borrar filtros</string>
+    <string name="stats_history_write_failed">No se pudo modificar el historial de tráfico. Inténtalo de nuevo.</string>
     <string name="stats_history_traffic">↓ %1$s   ↑ %2$s</string>
     <string name="urnetwork_peer_count_label">Pares: %1$d</string>
     <string name="urnetwork_peer_searching">Pares no disponibles, reintentando conexión %1$d s</string>
@@ -201,6 +202,9 @@
     <string name="domain_list_sites_hint">Sitios (uno por línea)</string>
     <string name="domain_list_add_title">Nueva lista</string>
     <string name="domain_list_save">Guardar</string>
+    <string name="domain_list_read_failed">No se pudieron leer las listas de dominios. Comprueba el acceso al almacenamiento.</string>
+    <string name="domain_list_write_failed">No se pudo confirmar que se guardaron las listas de dominios. Comprueba las listas antes de volver a intentarlo.</string>
+    <string name="domain_list_invalid_domain">Introduce nombres de dominio válidos, uno por línea.</string>
     <string name="domain_list_cancel">Cancelar</string>
     <string name="saved_strategy_save">Guardar</string>
     <string name="saved_strategy_apply">Aplicar</string>

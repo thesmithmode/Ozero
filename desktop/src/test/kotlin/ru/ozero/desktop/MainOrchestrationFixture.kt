@@ -1,9 +1,18 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.InternalComposeApi
+import androidx.compose.runtime.currentComposer
+import androidx.compose.runtime.tooling.CompositionData
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -12,6 +21,11 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
@@ -19,8 +33,13 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.api.parallel.ResourceLock
 import org.junit.jupiter.api.parallel.Resources
+import ru.ozero.desktop.settings.DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG
+import ru.ozero.desktop.settings.DESKTOP_SUBSCRIPTION_GROUP_TEST_TAG_PREFIX
+import ru.ozero.desktop.settings.DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX
+import ru.ozero.desktop.settings.DesktopSubscriptionProfile
+import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 
-@OptIn(ExperimentalTestApi::class)
+@OptIn(ExperimentalTestApi::class, InternalComposeApi::class)
 @ResourceLock(Resources.SYSTEM_PROPERTIES)
 @Timeout(120)
 internal abstract class MainOrchestrationFixture {
@@ -28,6 +47,7 @@ internal abstract class MainOrchestrationFixture {
     lateinit var home: Path
 
     private var originalHome: String? = null
+    private var activeLazyState: LazyListState? = null
 
     @BeforeEach
     fun isolateHome() {
@@ -48,14 +68,41 @@ internal abstract class MainOrchestrationFixture {
         destination: SettingsDestination? = null,
         fixture: DesktopAppTestFixture = DesktopAppTestFixture(home),
         scenario: ComposeUiTest.(DesktopAppTestFixture) -> Unit,
+    ) = app(destination, fixture, afterDisposal = {}, scenario = scenario)
+
+    protected fun app(
+        destination: SettingsDestination? = null,
+        fixture: DesktopAppTestFixture = DesktopAppTestFixture(home),
+        afterDisposal: () -> Unit,
+        scenario: ComposeUiTest.(DesktopAppTestFixture) -> Unit,
     ) {
         fixture.use {
             destination?.let(fixture.navigationState::openHomeDestination)
-            runComposeUiTest {
-                mainClock.autoAdvance = false
-                setContent { fixture.Content() }
-                settle()
-                scenario(fixture)
+            val lazyState = LazyListState()
+            var sessionJob: Job? = null
+            try {
+                withLazyState(lazyState) {
+                    runComposeUiTest {
+                        mainClock.autoAdvance = false
+                        lateinit var data: CompositionData
+                        setContent {
+                            data = currentComposer.compositionData
+                            fixture.Content(singboxSettingsScrollState = lazyState)
+                        }
+                        settle()
+                        sessionJob = runOnIdle { data.rememberedAppState().coroutineScope.coroutineContext.job }
+                        scenario(fixture)
+                    }
+                }
+            } finally {
+                // Request cancellation before releasing any deliberately held fixture work.
+                sessionJob?.cancel()
+                try {
+                    afterDisposal()
+                } finally {
+                    // Blocking operations must finish before this fixture's temporary home is removed.
+                    sessionJob?.let(::retireDesktopAppTestScope)
+                }
             }
         }
     }
@@ -89,6 +136,70 @@ internal abstract class MainOrchestrationFixture {
         settle()
     }
 
+    protected fun withLazyState(state: LazyListState, scenario: () -> Unit) {
+        check(activeLazyState == null)
+        activeLazyState = state
+        try {
+            scenario()
+        } finally {
+            activeLazyState = null
+        }
+    }
+
+    protected fun ComposeUiTest.scrollLazy(key: String, viewport: String = DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG) {
+        onNodeWithTag(viewport).assertExists()
+        val state = checkNotNull(activeLazyState)
+        // Request actual list layout under the paused app clock rather than querying offscreen semantics.
+        runOnIdle { state.requestScrollToItem(0) }
+        mainClock.advanceTimeBy(100)
+        val count = state.layoutInfo.totalItemsCount
+        repeat(count) { index ->
+            runOnIdle { state.requestScrollToItem(index) }
+            mainClock.advanceTimeBy(100)
+            if (state.layoutInfo.visibleItemsInfo.any { it.key == key }) {
+                val item = state.layoutInfo.visibleItemsInfo.first { it.key == key }
+                runOnIdle { state.requestScrollToItem(item.index) }
+                settle()
+                return
+            }
+        }
+        error("Lazy settings item not found: $key")
+    }
+
+    protected fun ComposeUiTest.locateSingbox(matcher: SemanticsMatcher): SemanticsNodeInteraction {
+        val node = onNode(matcher)
+        if (runCatching { node.assertIsDisplayed() }.isSuccess) return node
+        val state = checkNotNull(activeLazyState)
+        runOnIdle { state.requestScrollToItem(0) }
+        mainClock.advanceTimeBy(100)
+        repeat(100) {
+            if (runCatching { node.assertIsDisplayed() }.isSuccess) return node
+            if (!state.canScrollForward) return@repeat
+            runOnIdle { state.dispatchRawDelta(200f) }
+            mainClock.advanceTimeBy(16)
+        }
+        return node.assertIsDisplayed()
+    }
+
+    protected fun ComposeUiTest.singboxText(text: String) = locateSingbox(hasText(text))
+
+    protected fun ComposeUiTest.groupAction(group: DesktopSubscriptionGroup, text: String): SemanticsNodeInteraction {
+        scrollLazy("subscription:${group.id}")
+        val scope = hasAnyAncestor(hasTestTag(DESKTOP_SUBSCRIPTION_GROUP_TEST_TAG_PREFIX + group.id))
+        return locateSingbox(hasText(text) and scope)
+    }
+
+    protected fun ComposeUiTest.profileAction(
+        group: DesktopSubscriptionGroup,
+        profile: DesktopSubscriptionProfile,
+        text: String,
+    ): SemanticsNodeInteraction {
+        scrollLazy("profile:${group.id}:${profile.id}")
+        val tag = "$DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX${group.id}:${profile.id}-row"
+        val scope = hasAnyAncestor(hasTestTag(tag))
+        return locateSingbox(hasText(text) and scope)
+    }
+
     protected fun blockWrites(path: Path, action: () -> Unit) {
         require(path.startsWith(home))
         val original = path.resolveSibling("${path.fileName}.original")
@@ -103,4 +214,9 @@ internal abstract class MainOrchestrationFixture {
             if (Files.exists(original)) Files.move(original, path)
         }
     }
+}
+
+/** Ensure this fixture's cancelled background writes have actually retired before its temporary home is removed. */
+internal fun retireDesktopAppTestScope(job: Job) = runBlocking {
+    withTimeout(10_000) { job.cancelAndJoin() }
 }

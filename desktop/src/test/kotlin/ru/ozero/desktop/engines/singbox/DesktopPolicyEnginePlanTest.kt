@@ -36,18 +36,33 @@ class DesktopPolicyEnginePlanTest {
                 byeDpiSingbox = true,
                 opera = true,
                 masque = true,
+                gfVpn = true,
             ),
         )
 
-        assertEquals(listOf("singbox", "byedpi-singbox", "opera", "masque"), configured)
+        assertEquals(listOf("singbox", "byedpi-singbox", "opera", "masque", "gfvpn"), configured)
         assertEquals(
-            listOf("opera", "masque"),
+            listOf("opera", "masque", "gfvpn"),
             DesktopPolicyEnginePlan.additionalTargetIds(
-                required = linkedSetOf("singbox", "masque", "opera"),
+                required = linkedSetOf("singbox", "gfvpn", "masque", "opera"),
                 alreadyPrepared = setOf("singbox"),
                 configured = configured,
             ),
         )
+    }
+
+    @Test
+    fun `standalone marked ByeDPI can share native and SOCKS targets but not another marked chain`() {
+        val configured = DesktopPolicyEnginePlan.configuredProxyTargetIds(
+            DesktopProxyTargetAvailability(byeDpi = true, singbox = true, byeDpiSingbox = true),
+        ) + "warp"
+        assertEquals(
+            listOf("singbox", "byedpi", "warp"),
+            DesktopPolicyEnginePlan.additionalTargetIds(setOf("singbox", "byedpi", "warp"), emptySet(), configured),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopPolicyEnginePlan.additionalTargetIds(setOf("byedpi"), setOf("byedpi-singbox"), configured)
+        }
     }
 
     @Test
@@ -83,7 +98,7 @@ class DesktopPolicyEnginePlanTest {
         }
         assertEquals(
             "Routing policy references unavailable live targets: unconfigured. " +
-                "Only configured SOCKS engines can be started alongside the selected Bridge target.",
+                "Configure the referenced engine before connecting.",
             missing.message,
         )
 
@@ -130,6 +145,7 @@ class DesktopPolicyEnginePlanTest {
             DesktopProxyTargetAvailability(byeDpiSingbox = true) to listOf("byedpi-singbox"),
             DesktopProxyTargetAvailability(opera = true) to listOf("opera"),
             DesktopProxyTargetAvailability(masque = true) to listOf("masque"),
+            DesktopProxyTargetAvailability(gfVpn = true) to listOf("gfvpn"),
         )
 
         cases.forEach { (availability, expected) ->
@@ -165,7 +181,7 @@ class DesktopPolicyEnginePlanTest {
 
         assertEquals(
             "Routing policy references unavailable live targets: alpha, zeta. " +
-                "Only configured SOCKS engines can be started alongside the selected Bridge target.",
+                "Configure the referenced engine before connecting.",
             failure.message,
         )
     }

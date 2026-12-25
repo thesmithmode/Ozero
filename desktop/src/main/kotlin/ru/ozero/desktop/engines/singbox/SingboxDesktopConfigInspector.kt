@@ -15,6 +15,14 @@ internal fun Number.exactSingboxInt(): Int = try {
     throw IllegalArgumentException("Expected an exact integer in the sing-box configuration.")
 }
 
+/** Go JSON accepts aliases that the JVM parser treats as distinct keys. Do not admit hidden network overrides. */
+internal fun requireCanonicalSingboxFields(owner: JSONObject, vararg fields: String) {
+    val hasAlias = owner.keys().asSequence().any { key ->
+        fields.any { it != key && it.equals(key, ignoreCase = true) }
+    }
+    require(!hasAlias) { "Use canonical sing-box networking field names" }
+}
+
 data class SingboxDesktopConfigInspection(
     val sourceJson: String,
     val socksHost: String,
@@ -36,15 +44,20 @@ object SingboxDesktopConfigInspector {
             throw IllegalArgumentException("Invalid sing-box JSON")
         }
 
+        // The native Go decoder accepts case aliases (for example Experimental). Keep its
+        // networking interpretation identical to the JSON inspector instead of allowing hidden fields.
+        requireCanonicalSingboxFields(root, "inbounds", "outbounds", "endpoints", "experimental", "route", "dns")
         val inboundArray = root.opt("inbounds") as? JSONArray
             ?: throw IllegalArgumentException("sing-box inbounds must be an array")
-        val socksInbounds = (0 until inboundArray.length()).map { index ->
-            inboundArray.opt(index) as? JSONObject
-                ?: throw IllegalArgumentException("sing-box inbound entries must be objects")
-        }.filter { it.opt("type") == "socks" }
-        require(socksInbounds.size == 1) { "Exactly one SOCKS inbound is required" }
-
-        val socksInbound = socksInbounds.single()
+        // Ozero owns the TUN and the single loopback ingress. Starting other listeners from an
+        // imported profile would bypass its routing/lifecycle ownership (including LAN exposure).
+        require(inboundArray.length() == 1) { "A desktop sing-box profile must contain only one SOCKS inbound" }
+        val socksInbound = inboundArray.opt(0) as? JSONObject
+            ?: throw IllegalArgumentException("sing-box inbound entries must be objects")
+        requireCanonicalSingboxFields(
+            socksInbound, "type", "listen", "listen_port", "users", "auth", "username", "password",
+        )
+        require(socksInbound.opt("type") == "socks") { "Exactly one SOCKS inbound is required" }
         require(
             !socksInbound.has("users") &&
                 !socksInbound.has("auth") &&
@@ -53,6 +66,7 @@ object SingboxDesktopConfigInspector {
         ) { "SOCKS authentication is not supported by the desktop tunnel" }
         val socksHost = normalizeLoopbackListen(socksInbound.opt("listen"))
         val socksPort = parsePort(socksInbound.opt("listen_port"))
+        rejectIndependentControlListeners(root)
 
         val outboundArray = root.opt("outbounds") as? JSONArray
             ?: throw IllegalArgumentException("sing-box outbounds must be an array")
@@ -60,6 +74,7 @@ object SingboxDesktopConfigInspector {
         for (index in 0 until outboundArray.length()) {
             val outbound = outboundArray.opt(index) as? JSONObject
                 ?: throw IllegalArgumentException("sing-box outbound entries must be objects")
+            requireCanonicalSingboxFields(outbound, "type", "server", "domain_resolver")
             val type = outbound.opt("type") as? String
                 ?: throw IllegalArgumentException("sing-box outbound type must be a string")
             require(type.isNotBlank()) { "sing-box outbound type must not be empty" }
@@ -74,6 +89,29 @@ object SingboxDesktopConfigInspector {
             socksPort = socksPort,
             upstreamHosts = upstreamHosts.toList(),
         )
+    }
+
+    private fun rejectIndependentControlListeners(root: JSONObject) {
+        val experimental = root.optJSONObject("experimental") ?: return
+        requireCanonicalSingboxFields(experimental, "clash_api", "v2ray_api")
+        val clash = experimental.optJSONObject("clash_api")
+        if (clash != null) {
+            requireCanonicalSingboxFields(clash, "external_controller", "external_ui", "external_ui_download_url")
+        }
+        require(clash == null || clash.optString("external_controller").isBlank()) {
+            "Desktop sing-box profiles must not open a Clash control listener"
+        }
+        require(
+            clash == null ||
+                (clash.optString("external_ui").isBlank() && clash.optString("external_ui_download_url").isBlank())
+        ) {
+            "Desktop sing-box profiles must not serve or download an external control UI"
+        }
+        val v2ray = experimental.optJSONObject("v2ray_api")
+        if (v2ray != null) requireCanonicalSingboxFields(v2ray, "listen")
+        require(v2ray == null || v2ray.optString("listen").isBlank()) {
+            "Desktop sing-box profiles must not open a V2Ray control listener"
+        }
     }
 
     private fun parsePort(value: Any?): Int {
@@ -91,6 +129,7 @@ object SingboxDesktopConfigInspector {
         for (index in 0 until endpoints.length()) {
             val endpoint = endpoints.optJSONObject(index)
                 ?: throw IllegalArgumentException("sing-box endpoint entries must be objects")
+            requireCanonicalSingboxFields(endpoint, "type", "server", "domain_resolver", "peers")
             collectUpstreamHosts(endpoint, hosts)
             if (endpoint.optString("type") == "wireguard") collectWireGuardPeers(endpoint, hosts)
         }
@@ -99,7 +138,9 @@ object SingboxDesktopConfigInspector {
     private fun collectWireGuardPeers(endpoint: JSONObject, hosts: MutableSet<String>) {
         val peers = endpoint.optJSONArray("peers") ?: return
         for (index in 0 until peers.length()) {
-            val address = peers.optJSONObject(index)?.opt("address") as? String ?: continue
+            val peer = peers.optJSONObject(index) ?: continue
+            requireCanonicalSingboxFields(peer, "address")
+            val address = peer.opt("address") as? String ?: continue
             if (address.isNotEmpty()) hosts += normalizeEndpointHost(address)
         }
     }

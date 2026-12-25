@@ -54,8 +54,17 @@ class HelperSystemdAndWireGuardTest(unittest.TestCase):
             self.assertEqual({"wg0", "wg1"}, helper.wireguard_interfaces())
 
         with mock.patch.object(helper, "validate_installed_executable", side_effect=helper.MissingHelperDependency("wg")), \
-                self.assertRaises(helper.MissingHelperDependency):
-            helper.wireguard_interfaces()
+                mock.patch.object(helper, "query_ip_json", return_value=[
+                    {"ifname": "wg0", "linkinfo": {"info_kind": "wireguard"}},
+                ]) as query:
+            self.assertEqual({"wg0"}, helper.wireguard_interfaces())
+            query.assert_called_once_with(["-d", "link", "show", "type", "wireguard"])
+        for invalid in (None, [{}], [{"ifname": "tun0", "linkinfo": {"info_kind": "tun"}}]):
+            with mock.patch.object(helper, "validate_installed_executable",
+                                   side_effect=helper.MissingHelperDependency("wg")), \
+                    mock.patch.object(helper, "query_ip_json", return_value=invalid), \
+                    self.assertRaises(helper.WireGuardObservationError):
+                helper.wireguard_interfaces()
 
         for failure in (helper.HelperError("not trusted"), OSError("failed"), subprocess.TimeoutExpired("wg", 1)):
             with mock.patch.object(helper, "validate_installed_executable"), \

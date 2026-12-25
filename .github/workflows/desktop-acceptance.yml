@@ -50,11 +50,12 @@ jobs:
             export SOURCE_RUN_ID="${BASH_REMATCH[1]}" SOURCE_SHA="${BASH_REMATCH[2]}"
             [[ "$SOURCE_SHA" == "$GITHUB_SHA" ]]
             echo 'cycles=10' >> "$GITHUB_OUTPUT"
-          elif [[ "$EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/PC ]]; then
+          elif [[ "$EVENT_NAME" == push && ( "$GITHUB_REF" == refs/heads/PC || "$GITHUB_REF" == refs/heads/dot ) ]]; then
+            export SOURCE_BRANCH="$GITHUB_REF_NAME"
             export SOURCE_RUN_ID="$CALL_RUN_ID" SOURCE_SHA="$GITHUB_SHA"
             echo 'cycles=2' >> "$GITHUB_OUTPUT"
           else
-            echo 'Only PC pushes or acceptance tags are supported.' >&2
+            echo 'Only PC/dot pushes or acceptance tags are supported.' >&2
             exit 1
           fi
           bash .github/scripts/resolve-desktop-acceptance.sh

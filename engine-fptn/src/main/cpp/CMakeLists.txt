@@ -33,6 +33,7 @@ add_library(
   src/wrappers/wrapper_https_client/wrapper_https_client.h
   src/wrappers/wrapper_https_client/wrapper_https_client.cpp
   src/censorship_strategy.h
+  src/jni_boundary.h
   src/sni_checker.cpp
   src/https_client.cpp
   src/websocket_client.cpp

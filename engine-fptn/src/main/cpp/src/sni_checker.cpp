@@ -4,6 +4,7 @@
 #include <string>
 
 #include "censorship_strategy.h"
+#include "jni_boundary.h"
 #include "fptn-protocol-lib/https/api_client/api_client.h"
 #include "wrappers/utils/utils.h"
 
@@ -69,15 +70,14 @@ class NativeSniChecker {
         return true;
       } else {
         SPDLOG_WARN(
-            "Step 2/2 FAILED: Download failed for SNI: {} - HTTP code: {}, "
-            "error: {}",
-            sni, response.code, response.errmsg);
+            "Step 2/2 FAILED: Download failed for SNI: {} - HTTP code: {}",
+            sni, response.code);
         SPDLOG_INFO("=== SNI check FAILED for: {} (download error) ===", sni);
         return false;
       }
 
-    } catch (const std::exception& e) {
-      SPDLOG_ERROR("=== SNI check EXCEPTION for {}: {} ===", sni, e.what());
+    } catch (...) {
+      SPDLOG_ERROR("SNI check failed in native verification");
       return false;
     }
   }
@@ -99,37 +99,27 @@ Java_ru_ozero_enginefptn_FptnNativeSniChecker_nativeCreate(JNIEnv* env,
     jint port_param,
     jstring md5_fingerprint_param,
     jstring censorship_strategy_param) {
-  fptn::wrapper::init_logger();
-
-  const char* host_str = env->GetStringUTFChars(host_param, nullptr);
-  const char* md5_str = env->GetStringUTFChars(md5_fingerprint_param, nullptr);
-  const char* strategy_str =
-      env->GetStringUTFChars(censorship_strategy_param, nullptr);
-
-  auto* checker = new NativeSniChecker(std::string(host_str), (int)port_param,
-      std::string(md5_str ? md5_str : ""), std::string(strategy_str));
-
-  env->ReleaseStringUTFChars(host_param, host_str);
-  env->ReleaseStringUTFChars(md5_fingerprint_param, md5_str);
-  env->ReleaseStringUTFChars(censorship_strategy_param, strategy_str);
-
-  return reinterpret_cast<jlong>(checker);
+  (void)thiz;
+  return fptn::wrapper::jni::call<jlong>(env, 0, [&] {
+    fptn::wrapper::init_logger();
+    const auto host = fptn::wrapper::jni::read_string(env, host_param);
+    const auto fingerprint = fptn::wrapper::jni::read_string(env, md5_fingerprint_param, true);
+    const auto strategy = fptn::wrapper::jni::read_string(env, censorship_strategy_param);
+    auto* checker = new NativeSniChecker(host, port_param, fingerprint, strategy);
+    return reinterpret_cast<jlong>(checker);
+  });
 }
 
 JNIEXPORT jboolean JNICALL
 Java_ru_ozero_enginefptn_FptnNativeSniChecker_nativeCheckSni(
     JNIEnv* env, jobject thiz, jlong native_handle, jstring sni_param) {
-  auto* checker = reinterpret_cast<NativeSniChecker*>(native_handle);
-  if (!checker) {
-    SPDLOG_ERROR("NativeSniChecker handle is null");
-    return JNI_FALSE;
-  }
-
-  const char* sni_str = env->GetStringUTFChars(sni_param, nullptr);
-  bool result = checker->checkSni(std::string(sni_str));
-  env->ReleaseStringUTFChars(sni_param, sni_str);
-
-  return result ? JNI_TRUE : JNI_FALSE;
+  (void)thiz;
+  return fptn::wrapper::jni::try_check<jboolean>(env, JNI_FALSE, [&] {
+    auto* checker = reinterpret_cast<NativeSniChecker*>(native_handle);
+    if (!checker) return JNI_FALSE;
+    const auto sni = fptn::wrapper::jni::read_string(env, sni_param);
+    return checker->checkSni(sni) ? JNI_TRUE : JNI_FALSE;
+  });
 }
 
 JNIEXPORT void JNICALL

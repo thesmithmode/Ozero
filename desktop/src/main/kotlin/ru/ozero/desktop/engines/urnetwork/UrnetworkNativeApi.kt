@@ -12,6 +12,7 @@ import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermission
 import java.util.EnumSet
 import java.util.Locale
+import ru.ozero.desktop.settings.DesktopExecutableWorkspace
 
 // JNA entry points mirror the pinned C symbols; snake_case names are part of that ABI.
 @Suppress("ktlint:standard:function-naming", "FunctionNaming")
@@ -46,8 +47,26 @@ internal interface UrnetworkNativeApi : Library {
         enableRpc: Byte,
         error: PointerByReference,
     ): Long
+    fun urnet_default_performance_profile(): Pointer?
+    fun urnet_device_get_api(device: Long): Long
+    fun urnet_api_get_transfer_stats(api: Long, callback: TransferStatsCallback, userData: Pointer?)
+    fun urnet_device_get_performance_profile(device: Long): Pointer?
+    fun urnet_device_set_performance_profile(device: Long, profileJson: String)
     fun urnet_device_local_open_connect_view_controller(device: Long): Long
     fun urnet_connect_view_controller_connect_best_available(controller: Long)
+    fun urnet_connect_view_controller_connect(controller: Long, locationJson: String)
+    fun urnet_connect_view_controller_get_selected_location(controller: Long): Pointer?
+    fun urnet_device_local_open_locations_view_controller(device: Long): Long
+    fun urnet_locations_view_controller_filter_locations(controller: Long, query: String)
+    fun urnet_locations_view_controller_get_filtered_location_state(controller: Long): Pointer?
+    fun urnet_locations_view_controller_get_filtered_locations(controller: Long): Pointer?
+    fun urnet_device_local_close_locations_view_controller(device: Long, controller: Long)
+    fun urnet_device_local_open_subscription_balance_view_controller(device: Long): Long
+    fun urnet_subscription_balance_view_controller_start(controller: Long)
+    fun urnet_subscription_balance_view_controller_get_is_loaded(controller: Long): Byte
+    fun urnet_subscription_balance_view_controller_get_last_fetch_error(controller: Long): Pointer?
+    fun urnet_subscription_balance_view_controller_get_subscription_balance_result(controller: Long): Pointer?
+    fun urnet_subscription_balance_view_controller_close(controller: Long)
     fun urnet_connect_view_controller_get_connected(controller: Long): Byte
     fun urnet_connect_view_controller_get_connection_status(controller: Long): Pointer?
     fun urnet_connect_view_controller_disconnect(controller: Long)
@@ -64,6 +83,10 @@ internal interface UrnetworkNativeApi : Library {
     fun urnet_free_memory()
 
     fun interface AuthCallback : Callback {
+        fun invoke(userData: Pointer?, resultJson: String?, error: String?)
+    }
+
+    fun interface TransferStatsCallback : Callback {
         fun invoke(userData: Pointer?, resultJson: String?, error: String?)
     }
 
@@ -96,8 +119,8 @@ internal object UrnetworkNativeLibrary {
         val libraryPath = workspace.resolve(target.fileName)
         try {
             copyResource(target.resource, libraryPath, openResource = openResource)
-            libraryPath.toFile().deleteOnExit()
             workspace.toFile().deleteOnExit()
+            libraryPath.toFile().deleteOnExit()
             val api = bind(libraryPath)
             check(api.urnet_abi_version() == ABI_VERSION) { "URnetwork SDK ABI is incompatible" }
             Files.createDirectories(java.nio.file.Path.of(storagePath))
@@ -167,21 +190,7 @@ internal object UrnetworkNativeLibrary {
         return bytes
     }
 
-    private fun createPrivateDirectory(): java.nio.file.Path {
-        val permissions = EnumSet.of(
-            PosixFilePermission.OWNER_READ,
-            PosixFilePermission.OWNER_WRITE,
-            PosixFilePermission.OWNER_EXECUTE,
-        )
-        return try {
-            Files.createTempDirectory(
-                "ozero-urnetwork-sdk-",
-                java.nio.file.attribute.PosixFilePermissions.asFileAttribute(permissions),
-            )
-        } catch (_: UnsupportedOperationException) {
-            Files.createTempDirectory("ozero-urnetwork-sdk-")
-        }
-    }
+    private fun createPrivateDirectory(): Path = DesktopExecutableWorkspace.create("ozero-urnetwork-sdk-")
 
     private fun setPrivateDirectoryPermissions(directory: java.nio.file.Path) {
         try {

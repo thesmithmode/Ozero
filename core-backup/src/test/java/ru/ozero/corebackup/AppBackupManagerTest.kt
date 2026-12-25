@@ -1139,8 +1139,16 @@ class AppBackupManagerTest {
         var exported: BackupStrategy = BackupStrategy()
         var imported: BackupStrategy? = null
         override suspend fun export(): BackupStrategy = exported
-        override suspend fun import(strategy: BackupStrategy) {
+        override suspend fun importWithCommit(strategy: BackupStrategy, commit: suspend () -> Unit) {
+            val previous = imported
             imported = strategy
+            var committed = false
+            try {
+                commit()
+                committed = true
+            } finally {
+                if (!committed) imported = previous
+            }
         }
     }
 }

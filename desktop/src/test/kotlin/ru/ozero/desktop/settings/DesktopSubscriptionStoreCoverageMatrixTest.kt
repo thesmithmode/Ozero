@@ -200,6 +200,7 @@ class DesktopSubscriptionStoreCoverageMatrixTest {
         val json = "{\"outbounds\":[]}"
         val first = DesktopSubscriptionStore.profileId("primary", json)
 
+        assertEquals("f20116b978d77132e1ce63c3e38aa9f53404a3aeb2e5e6d5f8e6ac2a4d1e4fc2", first)
         assertEquals(64, first.length)
         assertTrue(DesktopSubscriptionStore.HEX_256.matches(first))
         assertEquals(first, DesktopSubscriptionStore.profileId("primary", json))

@@ -50,6 +50,25 @@ class DesktopProxyChainEngineTest {
     }
 
     @Test
+    fun `chain publishes the exact ByeDPI helper lease rather than an unrelated tail`() {
+        val lease = "11111111-1111-4111-8111-111111111111"
+        val events = mutableListOf<String>()
+        val head = object : DesktopProxyEngine {
+            override val id = "byedpi"
+            override fun start(configJson: String) = ProxyEngineSession(
+                "127.0.0.1", 1080, linuxByeDpiLeaseId = lease,
+            ) { events += "head" }
+        }
+        DesktopProxyChainEngine(
+            head, FakeEngine("tail", events), "{}",
+            """{"outbounds":[{"type":"vless","server":"proxy.example"}]}""",
+        ).use { chain ->
+            chain.start("{}").use { session -> assertEquals(lease, session.linuxByeDpiLeaseId) }
+        }
+        assertEquals(listOf("tail", "head"), events)
+    }
+
+    @Test
     fun `cleans a started head when the tail fails`() {
         val stopped = mutableListOf<String>()
         val head = FakeEngine("head", stopped)

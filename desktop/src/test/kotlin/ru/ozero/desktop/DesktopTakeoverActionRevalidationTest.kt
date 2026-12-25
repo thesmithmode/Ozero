@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.masque.MasqueProfile
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime.PolicySession
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
@@ -99,22 +100,32 @@ internal class DesktopTakeoverActionRevalidationTest : MainDesktopActionFixture(
         assertFalse(automatic.consume())
     }
 
+    private fun DesktopAppState.configureMasqueForTakeover() {
+        val profile = MasqueProfile.parse(
+            """{"private_key":"synthetic-private-key","endpoint_pub_key":"synthetic-public-key",""" +
+                """"endpoint_v4":"192.0.2.1","ipv4":"172.16.0.2",""" +
+                """"ipv6":"2001:db8::2","id":"synthetic-account","access_token":"synthetic-access-token"}""",
+        )
+        masqueSettings = masqueSettings.copy(profile = profile)
+    }
+
     @Test
     fun `manual takeover revalidates the selected engine before sending a command`() {
         with(desktop) {
             userPreferences = userPreferences.copy(
-                manualEngineId = "OPERA",
-                operaServerAddress = "node.example,192.0.2.1:443",
+                manualEngineId = "MASQUE",
             )
+            configureMasqueForTakeover()
             val reads = AtomicInteger()
             val commands = AtomicInteger()
+            takeoverRouteSnapshot = { setOf(DesktopVpnRouteOwner("Karing", "Karing", 7)) }
             karingHandover = KaringHandover(
                 linuxPreflight = null,
                 snapshot = {
                     if (reads.incrementAndGet() == 1) {
-                        userPreferences = userPreferences.copy(operaServerAddress = null)
+                        masqueSettings = masqueSettings.copy(profile = null)
                     }
-                    setOf(DesktopVpnRouteOwner("Karing", "Karing"))
+                    setOf(DesktopVpnRouteOwner("Karing", "Karing", 7))
                 },
                 send = {
                     commands.incrementAndGet()
@@ -123,14 +134,14 @@ internal class DesktopTakeoverActionRevalidationTest : MainDesktopActionFixture(
                 windows = { true },
                 windowsOwnerVerified = { true },
             )
-            assertNull(karingStartupSetupFailure("OPERA"))
+            assertNull(karingStartupSetupFailure("MASQUE"))
 
             connectDesktopEngine()
             awaitUi { !autoConnectPending && profileError != null }
 
             assertEquals(1, reads.get())
             assertEquals(0, commands.get())
-            assertTrue(checkNotNull(profileError).contains(checkNotNull(karingStartupSetupFailure("OPERA"))))
+            assertTrue(checkNotNull(profileError).contains(checkNotNull(karingStartupSetupFailure("MASQUE"))))
             assertNull(policyRuntime.currentPolicySession)
             assertFalse(handoverRetryInProgress)
         }
@@ -150,14 +161,14 @@ internal class DesktopTakeoverActionRevalidationTest : MainDesktopActionFixture(
                 windows = { true },
                 windowsOwnerVerified = { true },
             )
-            userPreferences = userPreferences.copy(manualEngineId = "OPERA", operaServerAddress = null)
+            userPreferences = userPreferences.copy(manualEngineId = "SINGBOX")
             connectDesktopEngine()
             assertFalse(autoConnectPending)
-            assertEquals(manualEngineSetupMessage("OPERA"), profileError)
+            assertEquals(manualEngineSetupMessage("SINGBOX"), profileError)
 
             userPreferences = userPreferences.copy(
                 manualEngineId = null,
-                engineAutoPriority = listOf("OPERA", "MASQUE"),
+                engineAutoPriority = listOf("SINGBOX", "MASQUE"),
             )
             autoConnectDesktopEngine()
             awaitUi { !autoConnectPending && profileError != null }
@@ -172,20 +183,21 @@ internal class DesktopTakeoverActionRevalidationTest : MainDesktopActionFixture(
     fun `cancelling manual connection during route inspection never sends a takeover command`() {
         with(desktop) {
             userPreferences = userPreferences.copy(
-                manualEngineId = "OPERA",
-                operaServerAddress = "node.example,192.0.2.1:443",
+                manualEngineId = "MASQUE",
             )
+            configureMasqueForTakeover()
             val inspecting = CountDownLatch(1)
             val release = CountDownLatch(1)
             val commands = AtomicInteger()
+            takeoverRouteSnapshot = { setOf(DesktopVpnRouteOwner("Karing", "Karing", 7)) }
             karingHandover = KaringHandover(
                 linuxPreflight = null,
                 snapshot = {
                     inspecting.countDown()
                     check(release.await(5, TimeUnit.SECONDS))
                     // Keep the real engine unconfigured even if cancellation is ignored.
-                    userPreferences = userPreferences.copy(operaServerAddress = null)
-                    setOf(DesktopVpnRouteOwner("Karing", "Karing"))
+                    masqueSettings = masqueSettings.copy(profile = null)
+                    setOf(DesktopVpnRouteOwner("Karing", "Karing", 7))
                 },
                 send = {
                     commands.incrementAndGet()
@@ -211,15 +223,15 @@ internal class DesktopTakeoverActionRevalidationTest : MainDesktopActionFixture(
     @Test
     fun `automatic connection blocks when the previous session cannot stop`() {
         with(desktop) {
-            userPreferences = userPreferences.copy(manualEngineId = null, engineAutoPriority = listOf("OPERA"))
-            userPreferences = userPreferences.copy(operaServerAddress = "node.example,192.0.2.1:443")
+            userPreferences = userPreferences.copy(manualEngineId = null, engineAutoPriority = listOf("MASQUE"))
+            configureMasqueForTakeover()
             val stops = AtomicInteger()
             switchSessionsByOwner["POLICY"] = DesktopEngineSwitch.Session(
                 readState = { State.VERIFIED },
                 cancelStart = { error("Session has already started") },
                 stop = {
                     stops.incrementAndGet()
-                    userPreferences = userPreferences.copy(operaServerAddress = null)
+                    masqueSettings = masqueSettings.copy(profile = null)
                 },
             )
             autoConnectDesktopEngine()
@@ -236,9 +248,9 @@ internal class DesktopTakeoverActionRevalidationTest : MainDesktopActionFixture(
         with(desktop) {
             userPreferences = userPreferences.copy(
                 manualEngineId = null,
-                engineAutoPriority = listOf("OPERA"),
-                operaServerAddress = "node.example,192.0.2.1:443",
+                engineAutoPriority = listOf("MASQUE"),
             )
+            configureMasqueForTakeover()
             val stopping = CountDownLatch(1)
             val release = CompletableDeferred<Unit>()
             val state = AtomicReference(State.VERIFIED)
@@ -249,7 +261,7 @@ internal class DesktopTakeoverActionRevalidationTest : MainDesktopActionFixture(
                     stopping.countDown()
                     release.await()
                     // Prevent a real start if the cancellation path regresses.
-                    userPreferences = userPreferences.copy(operaServerAddress = null)
+                    masqueSettings = masqueSettings.copy(profile = null)
                     state.set(State.STOPPED)
                 },
             )

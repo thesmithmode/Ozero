@@ -1,26 +1,38 @@
 package ru.ozero.desktop.settings
 
+import java.util.concurrent.CancellationException
+import ru.ozero.desktop.engines.gfvpn.GfVpnAttemptHistory
+import ru.ozero.desktop.engines.gfvpn.GfVpnRefreshResult
 import ru.ozero.desktop.engines.gfvpn.GfVpnIpv4Endpoints
 import ru.ozero.desktop.engines.gfvpn.GfVpnLatencyProbe
 import ru.ozero.desktop.engines.gfvpn.GfVpnNode
-import ru.ozero.desktop.engines.gfvpn.GfVpnNodeSelector
-import ru.ozero.desktop.engines.gfvpn.GfVpnProtocol
+import ru.ozero.desktop.engines.gfvpn.GfVpnPublicSource
 import ru.ozero.desktop.engines.gfvpn.GfVpnShareLinks
+import ru.ozero.desktop.engines.gfvpn.GfVpnNodeSelector
 import ru.ozero.desktop.engines.gfvpn.GfVpnTcpLatencyProbe
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Catalog
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.engines.gfvpn.StagedGfVpnV2Engine
+import ru.ozero.desktop.engines.gfvpn.configuredGfVpnSources
 import ru.ozero.desktop.engines.gfvpn.ipv4Probe
+import ru.ozero.desktop.engines.gfvpn.isPublicSourceAddress
 
 /** Everything the policy runtime needs to start gfVPN v2. */
 class DesktopGfVpnStartPlan(
     createEngine: () -> StagedGfVpnV2Engine,
     val configJson: String,
     val upstreamHosts: List<String>,
+    val initialRefresh: GfVpnRefreshResult? = null,
 ) {
     val engine: StagedGfVpnV2Engine by lazy(createEngine)
 }
+
+/** The attempted refresh remains useful even when no admissible VPN start plan could be built. */
+internal class DesktopGfVpnStartFailure(
+    val initialRefresh: GfVpnRefreshResult,
+    cause: Exception,
+) : IllegalStateException(cause.message ?: DesktopGfVpnController.MISSING_NODES_MESSAGE, cause)
 
 /** Non-UI logic behind the gfVPN settings screen: persistence, refresh, latency and start planning. */
 class DesktopGfVpnController(
@@ -33,6 +45,7 @@ class DesktopGfVpnController(
     private val resolveDual: (List<String>) -> Map<String, List<String>> =
         GfVpnIpv4Endpoints(ipv6Enabled = true)::resolve,
 ) {
+    private val attemptHistory = GfVpnAttemptHistory()
     val supported: Boolean get() = runtime().supported
 
     fun load(): Result<GfVpnV2Settings> = runCatching { store.load() }
@@ -50,24 +63,52 @@ class DesktopGfVpnController(
         persist: Boolean = true,
         ipv6Enabled: Boolean = true,
     ): Result<Pair<GfVpnV2Settings, List<String>>> = runCatching {
-        val result = catalog.refresh(settings, clock(), ipv6Enabled)
+        val result = refreshBounded(settings, ipv6Enabled)
         if (persist) store.save(result.settings)
         result.settings to result.errors
+    }
+
+    private fun refreshBounded(settings: GfVpnV2Settings, ipv6Enabled: Boolean): GfVpnRefreshResult {
+        val result = catalog.refresh(settings, clock(), ipv6Enabled)
+        val selection = settings.selection
+        val selectedLink = if (selection.isBlank() ||
+            selection == GfVpnNodeSelector.AUTO ||
+            selection.startsWith("country:")
+        ) {
+            null
+        } else {
+            GfVpnNodeSelector.filter(catalog.nodes(result.settings), selection).firstOrNull()?.link
+        }
+        val bounded = DesktopGfVpnSettingsStore.boundRefreshedCache(result.settings, selectedLink, result.failedSources)
+        val dropped = result.settings.cachedLinks.size - bounded.cachedLinks.size
+        return if (dropped == 0) {
+            result
+        } else {
+            result.copy(
+                settings = bounded,
+                errors =
+                result.errors + "Кэш gfVPN ограничен размером: пропущено серверов — $dropped.",
+            )
+        }
     }
 
     fun measure(settings: GfVpnV2Settings, ipv6Enabled: Boolean = true): Map<String, Long?> {
         val nodes = catalog.nodes(settings)
         val hosts = nodes.map { it.host }
-        val addresses = if (ipv6Enabled) resolveDual(hosts) else resolveIpv4(hosts)
+        val resolved = if (ipv6Enabled) resolveDual(hosts) else resolveIpv4(hosts)
+        val addresses = publicSourceSafeAddresses(settings, resolved)
         val effectiveProbe = ipv4Probe(addresses, probe)
-        val ranked = GfVpnNodeSelector.rank(nodes, effectiveProbe).toMap()
-        return nodes.associate { node -> node.key to ranked[node] }
+        return GfVpnNodeSelector.measureCompleted(nodes, effectiveProbe).mapKeys { (node, _) -> node.key }
     }
+
+    /** A valid unloaded source is configured, even before its first network refresh. */
+    fun hasStartInput(settings: GfVpnV2Settings, knownNodes: List<GfVpnNode>): Boolean =
+        hasGfVpnStartInput(settings, knownNodes)
 
     /** Checks the same inputs as prepareStart without allocating a runtime workspace. */
     fun validateStart(settings: GfVpnV2Settings): Result<Unit> = runCatching {
         val bundled = supportedRuntime()
-        if (!needsInitialRefresh(settings)) resolveStart(settings, bundled)
+        if (!needsInitialRefresh(settings, catalog.nodes(settings))) resolveStart(settings, bundled)
         Unit
     }
 
@@ -77,44 +118,52 @@ class DesktopGfVpnController(
         ipv6Enabled: Boolean = true,
     ): Result<DesktopGfVpnStartPlan> = runCatching {
         val bundled = supportedRuntime()
-        val effective = if (needsInitialRefresh(settings)) {
-            catalog.refresh(settings, clock(), ipv6Enabled).settings
+        val initialRefresh = if (needsInitialRefresh(settings, catalog.nodes(settings))) {
+            refreshBounded(settings, ipv6Enabled)
         } else {
-            settings
+            null
         }
-        val start = resolveStart(effective, bundled)
-        val selectedHosts = start.nodes.filter { node ->
-            ipv6Enabled ||
-                node.protocol != GfVpnProtocol.WIREGUARD ||
-                node.localAddresses.any { address -> ':' !in address }
-        }.map(GfVpnNode::host)
-        val addresses = if (ipv6Enabled) resolveDual(selectedHosts) else resolveIpv4(selectedHosts)
-        val hosts = addresses.values.flatten().distinct()
-        check(hosts.isNotEmpty()) { "Нет доступных адресов серверов gfVPN." }
-        DesktopGfVpnStartPlan({ bundled.createEngine(addresses, ipv6Enabled) }, start.config, hosts)
-    }
-
-    private fun needsInitialRefresh(settings: GfVpnV2Settings): Boolean {
-        val sources = settings.subscriptionUrls.filter(String::isNotBlank)
-            .map { GfVpnV2Catalog.SUBSCRIPTION + it.trim() }
-            .let { if (settings.backendSpec.isNotBlank()) it + GfVpnV2Catalog.BACKEND else it }
-        // A selected manual link is independent of subscriptions. Group selections and cached
-        // keys still need remote candidates when a configured source has not been loaded.
-        return sources.any { source -> settings.cachedLinks.none { it.source == source } } &&
-            GfVpnShareLinks.parseAll(settings.manualLinks).none { it.key == settings.selection }
+        val effective = initialRefresh?.settings ?: settings
+        try {
+            if (initialRefresh?.errors?.isNotEmpty() == true && catalog.nodes(effective).isEmpty()) {
+                error("Не удалось загрузить серверы gfVPN. Проверьте подписку и сеть.")
+            }
+            val start = resolveStart(effective, bundled)
+            val selectedHosts = start.nodes.filter { it.supportsAddressFamily(ipv6Enabled) }.map(GfVpnNode::host)
+            val resolved = if (ipv6Enabled) resolveDual(selectedHosts) else resolveIpv4(selectedHosts)
+            val addresses = publicSourceSafeAddresses(effective, resolved)
+            val hosts = addresses.values.flatten().distinct()
+            check(hosts.isNotEmpty()) { "Нет доступных адресов серверов gfVPN." }
+            DesktopGfVpnStartPlan(
+                { bundled.createEngine(addresses, ipv6Enabled).also { it.engine.attemptHistory = attemptHistory } },
+                start.config, hosts, initialRefresh,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw interrupted
+        } catch (failure: Exception) {
+            if (initialRefresh == null) throw failure
+            throw DesktopGfVpnStartFailure(initialRefresh, failure)
+        }
     }
 
     private fun supportedRuntime(): GfVpnV2Runtime =
-        runtime().also { check(it.supported) { GfVpnV2Runtime.UNSUPPORTED_MESSAGE } }
+        runtime().also { check(it.supported) { it.unavailableReason() } }
 
     private fun resolveStart(settings: GfVpnV2Settings, bundled: GfVpnV2Runtime): StartConfiguration {
-        val config = checkNotNull(catalog.engineConfig(settings)) { MISSING_NODES_MESSAGE }
-        val selected = GfVpnNodeSelector.filter(catalog.nodes(settings), settings.selection)
+        val nodes = catalog.nodes(settings)
+        check(nodes.isNotEmpty()) { MISSING_NODES_MESSAGE }
+        // Resolve old explicit IDs before removing unavailable transports; never change a manual selection.
+        val selection = GfVpnNodeSelector.canonicalSelection(nodes, settings.selection)
+        val selected = GfVpnNodeSelector.filter(nodes, selection)
         check(selected.isNotEmpty()) { "Нет серверов gfVPN для выбранного режима." }
-        check(selected.map { it.protocol.runtime }.distinct().any(bundled::hasRuntime)) {
-            "Runtime gfVPN для выбранных серверов отсутствует в пакете."
-        }
-        return StartConfiguration(config, selected)
+        val available = nodes.filter { bundled.hasRuntime(it.protocol.runtime) }
+        val admissible = GfVpnNodeSelector.filter(available, selection)
+        check(admissible.isNotEmpty()) { "Runtime gfVPN для выбранных серверов отсутствует в пакете." }
+        val config = checkNotNull(catalog.engineConfig(available, selection)) { MISSING_NODES_MESSAGE }
+        return StartConfiguration(config, admissible)
     }
 
     private data class StartConfiguration(val config: String, val nodes: List<GfVpnNode>)
@@ -122,4 +171,38 @@ class DesktopGfVpnController(
     companion object {
         const val MISSING_NODES_MESSAGE: String = "Добавьте ссылку на сервер или подписку gfVPN перед подключением."
     }
+}
+
+/** The home and engine settings must use exactly the same offline readiness rule. */
+internal fun hasGfVpnStartInput(settings: GfVpnV2Settings, nodes: List<GfVpnNode>): Boolean =
+    nodes.isNotEmpty() || needsInitialRefresh(settings, nodes)
+
+private fun needsInitialRefresh(settings: GfVpnV2Settings, nodes: List<GfVpnNode>): Boolean {
+    val configuredSources = configuredGfVpnSources(settings)
+    if (nodes.isEmpty()) return configuredSources.isNotEmpty()
+    if (configuredSources.none { source -> settings.cachedLinks.none { it.source == source } }) return false
+    // An explicitly selected, currently admitted manual or cached node can start
+    // without waiting for unrelated subscriptions. Auto/group selections still
+    // refresh missing sources to rank the complete set of candidates.
+    val selectedKey = GfVpnNodeSelector.canonicalSelection(nodes, settings.selection)
+    return nodes.none { it.key == selectedKey }
+}
+
+/** Public lists are untrusted: never probe or route to private/loopback addresses they publish. */
+internal fun publicSourceSafeAddresses(
+    settings: GfVpnV2Settings,
+    resolved: Map<String, List<String>>,
+): Map<String, List<String>> {
+    val publicHosts = settings.cachedLinks.asSequence()
+        .filter { it.source == GfVpnPublicSource.CACHE_SOURCE }
+        .mapNotNull { runCatching { GfVpnShareLinks.parse(it.link).host }.getOrNull() }
+        .toSet()
+    return resolved.mapNotNull { (host, addresses) ->
+        val allowed = if (host in publicHosts) {
+            addresses.filter { isPublicSourceAddress(it) }
+        } else {
+            addresses
+        }
+        allowed.takeIf { it.isNotEmpty() }?.let { host to it }
+    }.toMap()
 }

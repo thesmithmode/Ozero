@@ -39,9 +39,9 @@ internal class JnaWindowsRunRegistry : WindowsRunRegistry {
 
 internal class DesktopAutoStartManager(
     private val osName: String = System.getProperty("os.name").orEmpty(),
-    private val launcherProvider: () -> Path? = { defaultPackagedLauncher(osName) },
+    internal val launcherProvider: () -> Path? = { defaultPackagedLauncher(osName) },
     private val configHomeProvider: () -> Path = { defaultXdgConfigHome() },
-    private val windowsRunRegistry: WindowsRunRegistry = JnaWindowsRunRegistry(),
+    internal val windowsRunRegistry: WindowsRunRegistry = JnaWindowsRunRegistry(),
 ) {
     fun availabilityError(): String? = when {
         isWindows() || isLinux() -> if (launcherProvider()?.let(::isExecutable) == true) null else PACKAGED_APP_REQUIRED
@@ -68,7 +68,14 @@ internal class DesktopAutoStartManager(
 
     fun disable() {
         when {
-            isWindows() -> windowsRunRegistry.remove(APP_VALUE_NAME)
+            isWindows() -> {
+                val existing = windowsRunRegistry.get(APP_VALUE_NAME) ?: return
+                val current = launcherProvider()?.toAbsolutePath()?.normalize()?.let(::quoteWindows)
+                if (existing != current && !isGeneratedWindowsCommand(existing)) {
+                    throw IOException("The Windows Run entry for Ozero is not managed by this application.")
+                }
+                windowsRunRegistry.remove(APP_VALUE_NAME)
+            }
             isLinux() -> removeXdgDesktopEntry()
             else -> throw IOException(UNSUPPORTED_PLATFORM)
         }
@@ -120,7 +127,7 @@ internal class DesktopAutoStartManager(
         return values
     }
 
-    private fun isGeneratedWindowsCommand(command: String): Boolean {
+    internal fun isGeneratedWindowsCommand(command: String): Boolean {
         if (command.length < 3 || command.first() != '"' || command.last() != '"') return false
         val path = command.substring(1, command.length - 1)
         if ('"' in path) return false
@@ -176,7 +183,7 @@ internal class DesktopAutoStartManager(
         Files.delete(target)
     }
 
-    private fun isManagedXdgEntry(path: Path): Boolean {
+    internal fun isManagedXdgEntry(path: Path): Boolean {
         if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return false
         return Files.newBufferedReader(path).useLines { lines ->
             var inDesktopEntry = false
@@ -188,13 +195,13 @@ internal class DesktopAutoStartManager(
         }
     }
 
-    private fun xdgDesktopEntryPath(): Path = configHomeProvider().resolve("autostart").resolve(DESKTOP_FILE_NAME)
+    internal fun xdgDesktopEntryPath(): Path = configHomeProvider().resolve("autostart").resolve(DESKTOP_FILE_NAME)
 
-    private fun isWindows(): Boolean = osName.startsWith("Windows", ignoreCase = true)
+    internal fun isWindows(): Boolean = osName.startsWith("Windows", ignoreCase = true)
 
-    private fun isLinux(): Boolean = osName.startsWith("Linux", ignoreCase = true)
+    internal fun isLinux(): Boolean = osName.startsWith("Linux", ignoreCase = true)
 
-    private fun quoteWindows(path: Path): String = "\"${path.toString().replace("\"", "\\\"")}\""
+    internal fun quoteWindows(path: Path): String = "\"${path.toString().replace("\"", "\\\"")}\""
 
     private fun quoteDesktopExec(path: Path): String {
         // The desktop-entry string parser runs before Exec quoting and field-code expansion.
@@ -236,6 +243,8 @@ internal class DesktopAutoStartManager(
         const val MANAGED_MARKER = "X-Ozero-Managed=true"
         const val WINDOWS_LAUNCHER = "Ozero.exe"
         const val LINUX_LAUNCHER = "Ozero"
+        const val REGISTRATION_MISMATCH = "Запуск при входе не зарегистрирован для текущего Ozero. " +
+            "Проверьте системные настройки автозапуска."
         const val PACKAGED_APP_REQUIRED = "Для запуска при входе установите пакет Ozero для Windows или Linux."
         const val UNSUPPORTED_PLATFORM = "Запуск при входе поддерживается только в Windows и Linux."
     }

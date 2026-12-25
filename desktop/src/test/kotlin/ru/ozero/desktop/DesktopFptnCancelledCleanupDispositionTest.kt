@@ -71,7 +71,10 @@ internal class DesktopFptnCancelledCleanupDispositionTest : MainDesktopActionFix
         assertEquals(1, routeCloses.get())
         if (retainRoute) {
             assertEquals(
-                DesktopEngineStartOutcome.Failed(false, "Не удалось очистить FPTN route lease."),
+                DesktopEngineStartOutcome.Failed(
+                    false,
+                    "Не удалось полностью остановить FPTN или очистить маршруты. Повторите отключение.",
+                ),
                 outcome,
             )
             assertEquals(State.FAILED, desktop.fptnConnection.snapshot().state)

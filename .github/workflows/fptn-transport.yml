@@ -2,6 +2,7 @@ name: FPTN transport
 
 on:
   workflow_dispatch:
+  workflow_call:
   push:
     branches:
       - 'fix/fptn-upstream-*'

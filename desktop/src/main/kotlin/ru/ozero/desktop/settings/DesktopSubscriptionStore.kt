@@ -13,6 +13,7 @@ import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONException
@@ -42,7 +43,10 @@ data class DesktopSubscriptionGroup(
     val expiryDate: Long = 0,
     val userOrder: Int = 0,
     val profiles: List<DesktopSubscriptionProfile> = emptyList(),
-)
+) {
+    /** Android local catalogues have no subscription URL and never fetch remotely. */
+    val local: Boolean get() = url.isEmpty()
+}
 
 /** Stores subscription URLs and generated proxy credentials in a private, atomic file. */
 class DesktopSubscriptionStore(
@@ -217,27 +221,29 @@ class DesktopSubscriptionStore(
         } catch (_: IllegalArgumentException) {
             throw IOException("Desktop subscription entry is invalid")
         }
-        validateGroup(group)
         return group
     }
 
     private fun validateGroups(groups: List<DesktopSubscriptionGroup>) {
         require(groups.size <= MAX_GROUPS) { "Too many desktop subscriptions" }
+        // Preserve the specific per-entry diagnostic before aggregate order admission,
+        // while validating each profile only once (not both in decode and here).
+        groups.forEach(::validateGroup)
         require(groups.map(DesktopSubscriptionGroup::id).distinct().size == groups.size) {
             "Subscription IDs must be unique"
         }
         require(groups.map(DesktopSubscriptionGroup::userOrder).sorted() == groups.indices.toList()) {
             "Subscription order must be contiguous"
         }
-        groups.forEach(::validateGroup)
     }
 
     private fun validateGroup(group: DesktopSubscriptionGroup) {
         require(ID.matches(group.id)) { "Subscription ID is invalid" }
         require(group.name.isNotBlank() && group.name.length <= MAX_NAME_LENGTH) { "Subscription name is invalid" }
-        require(group.url.length <= MAX_URL_LENGTH && isSupportedSubscriptionUrl(group.url)) {
+        require(group.local || group.url.length <= MAX_URL_LENGTH && isSupportedSubscriptionUrl(group.url)) {
             "Subscription URL must be a valid HTTP or HTTPS URL"
         }
+        require(!group.local || !group.autoUpdate && !group.allowInsecureTls) { "Local catalogue cannot refresh" }
         require(group.autoUpdateDelayMinutes in MIN_UPDATE_MINUTES..MAX_UPDATE_MINUTES) {
             "Subscription update interval is invalid"
         }
@@ -340,9 +346,9 @@ class DesktopSubscriptionStore(
 
         fun defaultDesktopSubscriptionFile(): Path = DesktopPaths.current.subscriptions()
 
-        fun profileId(groupId: String, profileJson: String): String = MessageDigest.getInstance("SHA-256")
-            .digest("$groupId\n$profileJson".toByteArray(Charsets.UTF_8))
-            .joinToString("") { byte -> "%02x".format(byte) }
+        fun profileId(groupId: String, profileJson: String): String = HexFormat.of().formatHex(
+            MessageDigest.getInstance("SHA-256").digest("$groupId\n$profileJson".toByteArray(Charsets.UTF_8))
+        )
 
         fun newGroupId(): String = UUID.randomUUID().toString().replace("-", "")
     }

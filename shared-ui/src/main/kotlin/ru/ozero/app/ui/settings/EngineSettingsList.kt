@@ -14,7 +14,7 @@ internal fun EngineSettingsList(
     byeDpi: EngineSettingsLink,
     urnetwork: EngineSettingsLink,
     warp: EngineSettingsLink,
-    masque: EngineSettingsLink,
+    masque: EngineSettingsLink?,
     fptn: EngineSettingsLink,
     singbox: EngineSettingsLink,
     telegramWss: EngineSettingsLink,
@@ -24,7 +24,7 @@ internal fun EngineSettingsList(
     EngineLink("settings_byedpi_engine_row", byeDpi)
     EngineLink("settings_urnetwork_row", urnetwork)
     EngineLink("settings_warp_row", warp)
-    EngineLink("settings_masque_row", masque)
+    if (masque != null) EngineLink("settings_masque_row", masque)
     EngineLink("settings_fptn_row", fptn)
     EngineLink("settings_singbox_row", singbox)
     EngineLink("settings_tgwss_row", telegramWss)

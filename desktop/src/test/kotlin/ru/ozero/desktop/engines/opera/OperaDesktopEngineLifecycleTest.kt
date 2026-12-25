@@ -48,6 +48,7 @@ class OperaDesktopEngineLifecycleTest {
             val binary = Files.createFile(directory.resolve("opera-proxy"))
             assertTrue(binary.toFile().setExecutable(true))
             val session = OperaDesktopEngine(binary, workingRoot(), 5_000, runtime).start("{}")
+            assertEquals("93.184.216.34", session.operaSelectedUpstreamHost)
             try {
                 Socket(loopback, session.port).use { socket ->
                     socket.soTimeout = 5_000
@@ -247,6 +248,24 @@ class OperaDesktopEngineLifecycleTest {
     }
 
     @Test
+    fun `automatic selection cannot publish SOCKS without its exact selected endpoint`() {
+        val invalid = listOf(
+            "",
+            "Selected endpoint address: 93.184.216.34:443\n",
+            "MAIN    : 2026/12/24 12:00:00 main.go:1: INFO     Selected endpoint address: 127.0.0.1:443\n",
+            "MAIN    : 2026/12/24 12:00:00 main.go:1: INFO     Selected endpoint address: host.example:443\n",
+        )
+        val binary = Files.createFile(directory.resolve("opera-proxy"))
+        for (line in invalid) {
+            val child = FakeProcess(line)
+            val engine = OperaDesktopEngine(binary, workingRoot(), 500, fakeRuntime(child, socksReady = { true }))
+            assertThrows(IllegalStateException::class.java) { engine.start("{}") }
+            assertFalse(child.isAlive)
+            assertTrue(Files.list(workingRoot()).use { it.findAny().isEmpty })
+        }
+    }
+
+    @Test
     fun `custom server writes discovery csv and alternate bootstrap arguments`() {
         val process = FakeProcess()
         var command: List<String>? = null
@@ -358,15 +377,19 @@ class OperaDesktopEngineLifecycleTest {
 
     private var clockNanos = 0L
 
-    private class FakeProcess : Process() {
+    private class FakeProcess(
+        private val nativeOutput: String =
+            "MAIN    : 2026/12/24 12:00:00 main.go:1044: INFO     Selected endpoint address: 93.184.216.34:443\n",
+    ) : Process() {
         private val exit = CompletableFuture<Process>()
-        private var alive = true
+
+        @Volatile private var alive = true
         private var exitCode = 0
         var destroyCalls = 0
             private set
 
         override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
-        override fun getInputStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+        override fun getInputStream(): InputStream = ByteArrayInputStream(nativeOutput.toByteArray())
         override fun getErrorStream(): InputStream = ByteArrayInputStream(ByteArray(0))
         override fun waitFor(): Int = exitValue()
         override fun exitValue(): Int = if (alive) throw IllegalThreadStateException() else exitCode

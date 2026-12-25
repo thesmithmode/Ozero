@@ -246,7 +246,13 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("desktop/build/test-results/test", package)
         self.assertIn("!cancelled() && steps.linux-jacoco-package.outcome == 'success'", upload)
         self.assertIn("if-no-files-found: error", upload)
-        self.assertIn("needs: [desktop-coverage-scope, desktop-kotlin-tests, windows-tests]", coverage)
+        self.assertIn("needs: [desktop-coverage-scope, desktop-kotlin-tests, windows-tests, linux-deb]", coverage)
+        self.assertIn('INSTALLED_LINUX_RESULT: ${{ needs.linux-deb.result }}', coverage)
+        self.assertIn('if [[ "$INSTALLED_LINUX_RESULT" != success ]]', coverage)
+        self.assertIn("name: desktop-jacoco-installed-linux", coverage)
+        self.assertIn("desktop/tests/installed_linux_coverage.py verify", coverage)
+        self.assertLess(coverage.index("Verify exact installed workload probes and packaged class identity"),
+                        coverage.index("Generate and verify desktop JaCoCo report from completed tests"))
         self.assertIn('WINDOWS_TESTS_RESULT: ${{ needs.windows-tests.result }}', coverage)
         self.assertIn('LINUX_TESTS_RESULT: ${{ needs.desktop-kotlin-tests.result }}', coverage)
         self.assertIn('if [[ "$LINUX_TESTS_RESULT" != success || "$WINDOWS_TESTS_RESULT" != success ]]', coverage)
@@ -804,7 +810,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("jacocoTestReport jacocoTestCoverageVerification -x test -x :shared-routing-ui:jvmTest", kotlin)
 
     def test_installed_deb_vpn_smoke_runs_full_lifecycle_in_isolated_namespace(self):
-        smoke = (REPOSITORY_ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/InstalledLinuxVpnLifecycleSmoke.kt").read_text(
+        smoke = (REPOSITORY_ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/InstalledLinuxVpnLifecycleSmoke.kt").read_text(
             encoding="utf-8",
         )
         step = job_block(".github/workflows/desktop.yml", "linux-deb")
@@ -906,10 +912,10 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("OZERO_INSTALLED_LINUX_IPV6_BLOCK_LAB_OK", ipv6_step)
         self.assertEqual(job.count("desktop/tests/smoke_linux_deb_ipv6_block.py"), 1)
         ipv6_smoke = (REPOSITORY_ROOT / (
-            "desktop/src/main/kotlin/ru/ozero/desktop/InstalledLinuxIpv6BlockSmoke.kt"
+            "desktop/src/smoke/kotlin/ru/ozero/desktop/InstalledLinuxIpv6BlockSmoke.kt"
         )).read_text(encoding="utf-8")
         lifecycle = (REPOSITORY_ROOT / (
-            "desktop/src/main/kotlin/ru/ozero/desktop/InstalledLinuxVpnLifecycleSmoke.kt"
+            "desktop/src/smoke/kotlin/ru/ozero/desktop/InstalledLinuxVpnLifecycleSmoke.kt"
         )).read_text(encoding="utf-8")
         for invariant in (
             "repeat(2)", "ipv6Enabled = false", "check(!ports.udpRequest())",

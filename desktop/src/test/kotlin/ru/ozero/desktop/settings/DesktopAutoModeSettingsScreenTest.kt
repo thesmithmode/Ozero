@@ -192,6 +192,29 @@ class DesktopAutoModeSettingsScreenTest {
     }
 
     @Test
+    fun `Auto groups both WARP transports while preserving the first persisted id`() = runComposeUiTest {
+        val moves = mutableListOf<Pair<String, Int>>()
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(900.dp, 900.dp)) {
+                    DesktopAutoModeSettingsScreen(
+                        priority = listOf("MASQUE", "WARP", "SINGBOX"),
+                        manualEngineId = null,
+                        onMove = { id, delta -> moves += id to delta },
+                        proxyChainEnabled = false,
+                        onProxyChainEnabledChange = {},
+                    )
+                }
+            }
+        }
+        onNodeWithText("1. WARP").assertIsDisplayed()
+        onNodeWithText("2. Sing-box").assertIsDisplayed()
+        onNodeWithText("3. Sing-box").assertDoesNotExist()
+        onAllNodesWithContentDescription("Ниже")[0].performSemanticsAction(SemanticsActions.OnClick)
+        runOnIdle { assertEquals(listOf("MASQUE" to 1), moves) }
+    }
+
+    @Test
     fun `unknown priority ids are omitted while valid row callbacks keep their ids`() = runComposeUiTest {
         val moves = mutableListOf<Pair<String, Int>>()
         setContent {

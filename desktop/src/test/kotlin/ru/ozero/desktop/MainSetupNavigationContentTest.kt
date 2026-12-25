@@ -1,7 +1,6 @@
 package ru.ozero.desktop
 
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isEnabled
@@ -23,6 +22,19 @@ import ru.ozero.desktop.settings.DesktopUserPreferences
 
 @OptIn(ExperimentalTestApi::class)
 internal class MainSetupNavigationContentTest : MainAppContentFixture() {
+    @Test
+    fun `gfVPN settings entry opens the live gfVPN v2 catalogue and returns to settings`() {
+        content(configure = { navigationState.openTab(DesktopTab.Settings) }) { state ->
+            click(onNodeWithTag("settings_gfvpn_row"))
+            assertEquals(SettingsDestination.GfVpn, state.navigationState.settingsDestinationState.value)
+            assertEquals(DesktopTab.Settings, state.navigationState.selectedTabState.value)
+            onNodeWithText(ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupport.USER_NOTICE).assertDoesNotExist()
+            runOnIdle { state.navigationState.back() }
+            assertNull(state.navigationState.settingsDestinationState.value)
+            assertEquals(DesktopTab.Settings, state.navigationState.selectedTabState.value)
+        }
+    }
+
     @Test
     fun `language changes cannot finish onboarding until the settings are durable`() {
         content(configure = { onboarding = true }) { state ->
@@ -118,15 +130,16 @@ internal class MainSetupNavigationContentTest : MainAppContentFixture() {
             assertEquals(slot.id, state.preferredWarpProfileId)
             runOnIdle { state.navigationState.openTab(DesktopTab.Servers) }
             settle()
-            val clear = "Очистить выбор"
+            onNodeWithTag(ru.ozero.desktop.settings.DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG).assertExists()
             blockWrites(DesktopPaths.current.preferences()) {
-                click(clear)
-                onNodeWithText("Не удалось очистить выбор сервера в настройках ПК.").assertExists()
+                runOnIdle { state.clearDesktopServerSelection() }
+                settle()
+                assertEquals("Не удалось очистить выбор сервера в настройках ПК.", state.desktopServerSelectionError)
                 assertEquals("DE7", state.selectedDesktopServerId)
             }
             assertEquals("DE7", state.preferencesStore.load().selectedServerId)
-            click(clear)
-            onNodeWithText(clear).assertIsNotEnabled()
+            runOnIdle { state.clearDesktopServerSelection() }
+            settle()
             assertNull(state.preferencesStore.load().selectedServerId)
             assertNull(state.desktopServerSelectionError)
             assertEquals(slot.id, state.warpProfileStore.load().single().id)

@@ -6,7 +6,8 @@ internal enum class DesktopVpnHandoverManager(val wireValue: String, val display
     NETWORK_MANAGER("network-manager", "NetworkManager"),
     SYSTEMD_OPENVPN("systemd-openvpn", "systemd/OpenVPN"),
     SYSTEMD_WG_QUICK("systemd-wg-quick", "systemd/wg-quick"),
-    KARING("karing", "Karing");
+    KARING("karing", "Karing"),
+    MANUAL("manual", "VPN");
 
     companion object {
         fun fromWireValue(value: String): DesktopVpnHandoverManager? = entries.firstOrNull { it.wireValue == value }
@@ -19,7 +20,14 @@ internal data class DesktopRouteConflictPrompt(
     val ownerName: String?,
     val handoverManager: DesktopVpnHandoverManager,
     val observedRoute: DesktopVpnRouteOwner? = null,
-)
+    val observedRouteCount: Int = 0,
+    val adapterDescription: String? = null,
+) {
+    val canAutomaticallyHandover: Boolean get() =
+        handoverManager != DesktopVpnHandoverManager.MANUAL &&
+            observedRoute?.let { it.interfaceName == interfaceName && it.interfaceIndex != null } == true &&
+            (observedRouteCount <= 1 || handoverManager == DesktopVpnHandoverManager.KARING)
+}
 
 internal fun desktopRouteConflictPrompt(
     engineId: String,
@@ -29,17 +37,27 @@ internal fun desktopRouteConflictPrompt(
     val interfaceName = outcome.conflictInterface ?: return null
     val manager = DesktopVpnHandoverManager.fromWireValue(outcome.handoverManager.orEmpty())
         ?: DesktopVpnHandoverManager.KARING.takeIf { isKaringOwner(outcome.conflictOwner) }
-        ?: return null
-    return DesktopRouteConflictPrompt(engineId, interfaceName, outcome.conflictOwner, manager)
+        ?: DesktopVpnHandoverManager.MANUAL
+    return DesktopRouteConflictPrompt(
+        engineId, interfaceName, outcome.conflictOwner, manager,
+        adapterDescription = outcome.conflictAdapterDescription,
+    )
 }
 
 internal fun desktopRouteConflictTitle(prompt: DesktopRouteConflictPrompt): String = buildString {
     append("Обнаружен активный VPN через интерфейс ")
     append(prompt.interfaceName)
     prompt.ownerName?.let { append(" (владелец: ").append(it).append(')') }
+    prompt.adapterDescription?.let { append(" (драйвер: ").append(it).append(')') }
+    if (prompt.adapterDescription != null && prompt.ownerName == null) append(" (владелец не подтверждён)")
 }
 
 internal fun desktopRouteConflictInstructions(prompt: DesktopRouteConflictPrompt): String {
+    if (!prompt.canAutomaticallyHandover) {
+        val manager = prompt.handoverManager.displayName
+        return "Отключите конфликтующий VPN ($manager) в его приложении и повторите подключение. " +
+            "Ozero не будет отключать неподтверждённый интерфейс."
+    }
     if (prompt.handoverManager == DesktopVpnHandoverManager.KARING) {
         return "Ozero может отправить Karing команду отключения VPN после вашего согласия. Karing останется запущенным."
     }

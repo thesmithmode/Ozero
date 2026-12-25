@@ -385,7 +385,7 @@ class SingboxPolicyTunConfigDnsAdmissionTest {
                 val servers = getJSONObject("dns").getJSONArray("servers")
                 val direct = (0 until servers.length()).map(servers::getJSONObject)
                     .single { it.optString("tag") == SingboxPolicyTunConfig.DIRECT_DNS_TAG }
-                direct.change()
+                change.invoke(direct)
             }
             val failure = assertThrows(IllegalArgumentException::class.java) {
                 SingboxPolicyTunConfig.parse(invalid, target)

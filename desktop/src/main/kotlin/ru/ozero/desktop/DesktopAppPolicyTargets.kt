@@ -1,6 +1,10 @@
 package ru.ozero.desktop
 
 import java.util.concurrent.CompletableFuture
+import javax.swing.SwingUtilities
+import ru.ozero.desktop.engines.gfvpn.GfVpnRefreshResult
+import ru.ozero.desktop.settings.DesktopGfVpnStartPlan
+import ru.ozero.desktop.settings.DesktopGfVpnStartFailure
 import ru.ozero.desktop.engines.byedpi.BundledByeDpiRuntime
 import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
@@ -10,11 +14,28 @@ import ru.ozero.desktop.engines.singbox.PolicyTunTargetFactory
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetProxy
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.singbox.runtimeJson
+import ru.ozero.desktop.engines.singbox.failPolicyTargetStartup
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopProxyChainEngine
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
+
+/** Null address is Android's native auto-selection, not missing configuration. */
+internal fun DesktopAppState.operaPolicyInput(): OperaPolicyInput {
+    val preferences = userPreferences
+    val config = org.json.JSONObject()
+        .put("region", preferences.operaRegion)
+        .put("selection", preferences.operaSelection)
+        .put("serverAddress", preferences.operaServerAddress)
+        .toString()
+    val hosts = preferences.operaServerAddress?.let {
+        listOf(ru.ozero.desktop.engines.opera.OperaServerAddress.parse(it).ipv4)
+    }.orEmpty()
+    // In automatic mode the *running* pinned native process supplies the one
+    // selected numeric upstream before policy routes can be installed.
+    return OperaPolicyInput(config, hosts)
+}
 
 internal fun masqueUpstreamHosts(
     fields: org.json.JSONObject,
@@ -32,17 +53,84 @@ internal fun masqueUpstreamHosts(
     }
 }.distinctBy { ru.ozero.desktop.vpn.routing.RouteInputs.ip(it).literal }
 
+/** A gfVPN child owns only its loopback SOCKS listener; the policy runner owns system routes. */
+internal fun gfVpnPolicyTargetFactory(
+    prepare: () -> DesktopGfVpnStartPlan,
+    publishRefresh: (GfVpnRefreshResult) -> Unit = {},
+): PolicyTunTargetFactory = PolicyTunTargetFactory(GFVPN_ENGINE_ID) {
+    val plan = try {
+        prepare()
+    } catch (failure: DesktopGfVpnStartFailure) {
+        publishRefresh(failure.initialRefresh)
+        throw failure
+    }
+    try {
+        plan.initialRefresh?.let(publishRefresh)
+    } catch (failure: Throwable) {
+        failPolicyTargetStartup(failure, listOfNotNull(plan.engine as? AutoCloseable))
+    }
+    PolicyTunTargetProxy.startOwned(plan.engine, plan.configJson, plan.upstreamHosts, GFVPN_ENGINE_ID)
+}
+
+private fun DesktopAppState.configuredGfVpnFactory(ipv6Enabled: Boolean): PolicyTunTargetFactory {
+    val settings = gfVpnSettings
+    // The preflight verifies configuration without reading a remote source or staging binaries.
+    gfVpnController.validateStart(settings).getOrThrow()
+    return gfVpnPolicyTargetFactory(
+        prepare = { gfVpnController.prepareStart(settings, ipv6Enabled).getOrThrow() },
+        publishRefresh = { refresh ->
+            SwingUtilities.invokeLater { cacheInitialGfVpnRefresh(settings, refresh, ipv6Enabled) }
+        },
+    )
+}
+
+internal fun byeDpiChainPolicyFactory(
+    selected: SingboxDesktopProfile,
+    byeDpiConfig: String,
+    ipv6Enabled: Boolean,
+): PolicyTunTargetFactory = PolicyTunTargetFactory("byedpi-singbox") {
+    require(selected.upstreamHosts.isNotEmpty()) { "A proxy target must declare upstream bypass endpoints." }
+    val tailConfig = selected.runtimeJson(ipv6Enabled)
+    val capability = BundledByeDpiRuntime.preflightAvailability()
+    check(capability.availableForFullTunnel) { capability.reason }
+    var head: BundledByeDpiRuntime? = null
+    var tailRuntime: BundledSingboxRuntime? = null
+    val chain = try {
+        val headRuntime = BundledByeDpiRuntime().also { head = it }
+        val singboxRuntime = BundledSingboxRuntime.extract().also { tailRuntime = it }
+        val tail = singboxRuntime.createEngine(selected)
+        DesktopProxyChainEngine(
+            head = headRuntime,
+            tail = tail,
+            headConfigJson = byeDpiConfig,
+            tailConfigJson = tailConfig,
+            ownedResources = listOf(singboxRuntime),
+        )
+    } catch (failure: Throwable) {
+        failPolicyTargetStartup(failure, listOfNotNull(tailRuntime, head))
+    }
+    // The fully constructed chain now owns both engines and the runtime.
+    // PolicyTunTargetProxy.startOwned transfers any pending rollback instead of
+    // closing a potentially still-owned chain a second time here.
+    PolicyTunTargetProxy.startOwned(chain, "", selected.upstreamHosts, "byedpi-singbox")
+}
+
 internal fun DesktopAppState.configuredProxyTargetFactories(
     requiredEngineIds: Set<String>,
     alreadyPreparedEngineIds: Set<String>,
     ipv6Enabled: Boolean,
+    consentHandover: Boolean = false,
+    warpSlot: ru.ozero.desktop.settings.DesktopWarpProfileSlot? = selectedWarpProfile,
+    nativePolicyGroupId: String? = null,
 ): List<PolicyTunTargetFactory> {
+    val configured = configuredProxyEngineIds(warpSlot)
     val needed = DesktopPolicyEnginePlan.additionalTargetIds(
         required = requiredEngineIds,
         alreadyPrepared = alreadyPreparedEngineIds,
-        configured = configuredProxyEngineIds(),
+        configured = configured,
     ).toSet()
     val factories = buildList {
+        addAll(configuredLinuxNativeFactories(needed, ipv6Enabled, consentHandover, warpSlot, nativePolicyGroupId))
         // Resolve the same subscription wrappers as the primary target before any native runtime
         // is allocated. Never substitute the unwrapped profile for a missing configured hop.
         val selected = if ("singbox" in needed || "byedpi-singbox" in needed) {
@@ -54,70 +142,38 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
             add(
                 PolicyTunTargetFactory("singbox") {
                     val config = selected.runtimeJson(ipv6Enabled)
+                    require(selected.upstreamHosts.isNotEmpty()) {
+                        "A proxy target must declare upstream bypass endpoints."
+                    }
                     val runtime = BundledSingboxRuntime.extract()
-                    val engine = OwnedSingboxProxyEngine(runtime, selected)
-                    PolicyTunTargetProxy.start(engine, config, selected.upstreamHosts, "singbox")
+                    val engine = try {
+                        OwnedSingboxProxyEngine(runtime, selected)
+                    } catch (failure: Throwable) {
+                        failPolicyTargetStartup(failure, listOf(runtime))
+                    }
+                    PolicyTunTargetProxy.startOwned(engine, config, selected.upstreamHosts, "singbox")
+                }
+            )
+        }
+        if ("byedpi" in needed) {
+            val config = byeDpiSettings.runtimeConfig()
+            add(
+                PolicyTunTargetFactory("byedpi") {
+                    PolicyTunTargetProxy.startOwned(BundledByeDpiRuntime(), config, emptyList(), "byedpi")
                 }
             )
         }
         if (selected != null && "byedpi-singbox" in needed && byeDpiCapabilities.availableForFullTunnel) {
-            val byeDpiConfig = byeDpiSettings.runtimeConfig()
-            add(
-                PolicyTunTargetFactory("byedpi-singbox") {
-                    var head: BundledByeDpiRuntime? = null
-                    var tailRuntime: BundledSingboxRuntime? = null
-                    var chain: DesktopProxyChainEngine? = null
-                    try {
-                        val tailConfig = selected.runtimeJson(ipv6Enabled)
-                        val headRuntime = BundledByeDpiRuntime().also { head = it }
-                        check(headRuntime.availability().availableForFullTunnel) {
-                            headRuntime.availability().reason
-                        }
-                        val singboxRuntime = BundledSingboxRuntime.extract().also { tailRuntime = it }
-                        val tail = singboxRuntime.createEngine(selected)
-                        chain = DesktopProxyChainEngine(
-                            head = headRuntime,
-                            tail = tail,
-                            headConfigJson = byeDpiConfig,
-                            tailConfigJson = tailConfig,
-                            ownedResources = listOf(singboxRuntime),
-                        )
-                        head = null
-                        tailRuntime = null
-                        PolicyTunTargetProxy.start(
-                            checkNotNull(chain),
-                            "",
-                            selected.upstreamHosts,
-                            "byedpi-singbox",
-                        )
-                    } catch (failure: Throwable) {
-                        runCatching {
-                            if (chain != null) {
-                                chain?.close()
-                            } else {
-                                head?.close()
-                                tailRuntime?.close()
-                            }
-                        }.onFailure(failure::addSuppressed)
-                        throw failure
-                    }
-                }
-            )
+            add(byeDpiChainPolicyFactory(selected, byeDpiSettings.runtimeConfig(), ipv6Enabled))
         }
-        val operaAddress = userPreferences.operaServerAddress
-        if (operaAddress != null && "opera" in needed) {
-            val config = org.json.JSONObject()
-                .put("region", userPreferences.operaRegion)
-                .put("selection", userPreferences.operaSelection)
-                .put("serverAddress", operaAddress)
-                .toString()
-            val upstream = operaAddress.substringAfter(',').substringBefore(':')
+        if ("opera" in needed) {
+            val opera = operaPolicyInput()
             add(
                 PolicyTunTargetFactory("opera") {
-                    PolicyTunTargetProxy.start(
+                    PolicyTunTargetProxy.startOwned(
                         DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.OPERA_ID),
-                        config,
-                        listOf(upstream),
+                        opera.configJson,
+                        opera.upstreamHosts,
                         "opera",
                     )
                 }
@@ -135,7 +191,7 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
                 .toString()
             add(
                 PolicyTunTargetFactory("masque") {
-                    PolicyTunTargetProxy.start(
+                    PolicyTunTargetProxy.startOwned(
                         DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.MASQUE_ID),
                         config,
                         upstreamHosts,
@@ -144,12 +200,13 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
                 }
             )
         }
+        if (GFVPN_ENGINE_ID in needed) add(configuredGfVpnFactory(ipv6Enabled))
     }
     val available = factories.map(PolicyTunTargetFactory::engineId).toSet()
     val missing = needed - available
     require(missing.isEmpty()) {
         "Routing policy references unavailable live targets: ${missing.sorted().joinToString()}. " +
-            "Only configured SOCKS engines can be started alongside the selected Bridge target."
+            "Configure the referenced engine before connecting."
     }
     return factories
 }
@@ -186,6 +243,7 @@ internal fun DesktopAppState.connectPolicyProxyEngine(
             requiredPolicyEngineIds(routingEngineId),
             setOf(routingEngineId),
             ipv6Enabled,
+            consentHandover = consentHandover,
         )
     } catch (failure: Throwable) {
         val closed = closeUnusedResources(resources)

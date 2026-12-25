@@ -19,7 +19,6 @@ class DesktopSettingsPageBehaviorTest {
     fun `expert settings expose every engine and route destinations through callbacks`() = runComposeUiTest {
         val selectedEngines = mutableStateListOf<String?>()
         val destinations = mutableStateListOf<SettingsDestination>()
-        var serversOpened = 0
         var splitTunnelOpened = 0
         var autoStartChanges = 0
 
@@ -39,7 +38,6 @@ class DesktopSettingsPageBehaviorTest {
                         dnsPresetId = "cf",
                     ),
                     preferencesError = "Настройки прочитаны частично",
-                    onOpenServers = { serversOpened++ },
                     onOpenSplitTunnel = { splitTunnelOpened++ },
                     onNavigate = destinations::add,
                 )
@@ -51,7 +49,8 @@ class DesktopSettingsPageBehaviorTest {
         val modeBounds = onNodeWithText("Авто").performScrollTo().fetchSemanticsNode().boundsInRoot
         onNodeWithText("ByeDPI").performScrollTo().performClick()
         onNodeWithText("Экспорт / Импорт").performScrollTo().performClick()
-        onNodeWithText("Серверы / Double-hop").performScrollTo().performClick()
+        onNodeWithText("Серверы / Double-hop").assertDoesNotExist()
+        onNodeWithText("Цепочка sing-box").performScrollTo().performClick()
         onNodeWithText("Раздельное туннелирование").performScrollTo().performClick()
         onNodeWithText("История сессий").performScrollTo().performClick()
         // Android has no theme section (OzeroTheme is always dark); the language row takes the same full width.
@@ -64,10 +63,14 @@ class DesktopSettingsPageBehaviorTest {
         runOnIdle {
             assertEquals(listOf("BYEDPI"), selectedEngines)
             assertEquals(
-                listOf(SettingsDestination.Backup, SettingsDestination.TrafficStats, SettingsDestination.Language),
+                listOf(
+                    SettingsDestination.Backup,
+                    SettingsDestination.Singbox,
+                    SettingsDestination.TrafficStats,
+                    SettingsDestination.Language,
+                ),
                 destinations,
             )
-            assertEquals(1, serversOpened)
             assertEquals(1, splitTunnelOpened)
             assertEquals(0, autoStartChanges)
         }
@@ -94,7 +97,6 @@ class DesktopSettingsPageBehaviorTest {
                         dnsPresetId = "google",
                     ),
                     preferencesError = null,
-                    onOpenServers = {},
                     onOpenSplitTunnel = {},
                     onNavigate = destinations::add,
                 )

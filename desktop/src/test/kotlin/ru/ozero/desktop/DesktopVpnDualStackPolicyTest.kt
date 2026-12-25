@@ -1,7 +1,6 @@
 package ru.ozero.desktop
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
 class DesktopVpnDualStackPolicyTest {
@@ -36,7 +35,10 @@ class DesktopVpnDualStackPolicyTest {
     }
 
     @Test
-    fun differentUnmarkedTunnelOwnersAreAmbiguous() {
-        assertThrows(IllegalArgumentException::class.java) { snapshot("tun1") }
+    fun differentUnmarkedTunnelOwnersAreBothReported() {
+        assertEquals(
+            setOf(DesktopVpnRouteOwner("tun0", "tun0"), DesktopVpnRouteOwner("tun1", "tun1")),
+            snapshot("tun1"),
+        )
     }
 }

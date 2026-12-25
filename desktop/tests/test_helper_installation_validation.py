@@ -85,6 +85,55 @@ class HelperInstallationValidationTest(unittest.TestCase):
                 self.assertRaisesRegex(helper.HelperError, "component is unavailable"):
             helper.validate_installed_executable("/usr/bin/ip")
 
+    def test_non_usrmerge_known_alias_validates_exact_trusted_directories(self):
+        symlink = file_info(stat.S_IFLNK | 0o777)
+        for target, raw in (("/bin/ip", "../../bin/ip"), ("/sbin/ip", "/sbin/ip")):
+            with self.subTest(target=target), \
+                    mock.patch.object(helper.os, "lstat", return_value=symlink), \
+                    mock.patch.object(helper.os.path, "realpath", return_value=target), \
+                    mock.patch.object(helper.os, "readlink", return_value=raw), \
+                    mock.patch.object(helper, "validate_root_directory") as roots, \
+                    mock.patch.object(helper, "validate_sbin_directory") as sbin, \
+                    mock.patch.object(helper, "validate_installed_file") as trusted_file, \
+                    mock.patch.object(helper, "validate_no_file_capabilities") as capabilities:
+                helper.validate_installed_executable(helper.IP_PATH)
+                roots.assert_has_calls([mock.call("/"), mock.call("/usr"), mock.call(str(Path(target).parent))])
+                sbin.assert_called_once_with()
+                trusted_file.assert_called_once_with(target, executable=True)
+                capabilities.assert_called_once_with(target)
+
+    def test_non_usrmerge_alias_rejects_arbitrary_or_indirect_targets(self):
+        symlink = file_info(stat.S_IFLNK | 0o777)
+        for path, target, raw in (
+            (helper.IP_PATH, "/bin/sh", "/bin/sh"),
+            (helper.IP_PATH, "/bin/private/ip", "/bin/private/ip"),
+            (helper.IP_PATH, "/bin/ip", "/tmp/mutable-alias"),
+            (helper.IP_PATH, "/bin/ip", "/tmp/mutable/../../bin/ip"),
+            ("/usr/libexec/tool", "/bin/tool", "/bin/tool"),
+        ):
+            with self.subTest(path=path, target=target, raw=raw), \
+                    mock.patch.object(helper.os, "lstat", return_value=symlink), \
+                    mock.patch.object(helper.os.path, "realpath", return_value=target), \
+                    mock.patch.object(helper.os, "readlink", return_value=raw), \
+                    mock.patch.object(helper, "validate_installed_file") as trusted_file, \
+                    self.assertRaisesRegex(helper.HelperError, "not trusted"):
+                helper.validate_installed_executable(path)
+            trusted_file.assert_not_called()
+
+    def test_non_usrmerge_alias_rejects_untrusted_target_directory(self):
+        symlink = file_info(stat.S_IFLNK | 0o777)
+        with mock.patch.object(helper.os, "lstat", return_value=symlink), \
+                mock.patch.object(helper.os.path, "realpath", return_value="/bin/ip"), \
+                mock.patch.object(helper.os, "readlink", return_value="/bin/ip"), \
+                mock.patch.object(helper, "validate_sbin_directory"), \
+                mock.patch.object(helper, "validate_root_directory", side_effect=[
+                    None, None, helper.HelperError("A required system directory is not trusted"),
+                ]), \
+                mock.patch.object(helper, "validate_installed_file") as trusted_file, \
+                self.assertRaisesRegex(helper.HelperError, "not trusted"):
+            helper.validate_installed_executable(helper.IP_PATH)
+        trusted_file.assert_not_called()
+
     def test_installation_checks_all_required_files_and_runtime_capabilities(self):
         with mock.patch.object(helper.os.path, "realpath", return_value=helper.HELPER_PATH), \
                 mock.patch.object(helper.os.path, "islink", return_value=False), \

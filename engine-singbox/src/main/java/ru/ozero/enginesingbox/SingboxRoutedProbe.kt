@@ -2,7 +2,6 @@ package ru.ozero.enginesingbox
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import ru.ozero.enginescore.PersistentLoggers
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
@@ -68,6 +67,9 @@ class RoutedProbeCancellation {
 
     fun isCancelled(): Boolean = cancelled.get()
 
+    // This source is compiled into Android and Desktop under different module names.
+    // Preserve one JVM method/call identity without exposing the Kotlin internal API.
+    @JvmName("withSocket")
     internal fun <S : Socket, T> withSocket(socket: S, block: (S) -> T): T {
         if (cancelled.get()) {
             socket.close()
@@ -141,6 +143,10 @@ class SingboxHttp204RoutedProbe(
     private val nanoTime: () -> Long = System::nanoTime,
     private val sslSocketFactory: SSLSocketFactory = SSLSocketFactory.getDefault() as SSLSocketFactory,
     private val hostnameVerifier: HostnameVerifier = HttpsURLConnection.getDefaultHostnameVerifier(),
+    private val diagnostic: (String, Boolean) -> Unit = { _, _ -> },
+    private val routedSocket: (String, Int) -> Socket = { host, port ->
+        Socket(Proxy(Proxy.Type.SOCKS, InetSocketAddress(host, port)))
+    },
 ) : SingboxRoutedProbe {
 
     override suspend fun probeLatencyMs(socksPort: Int): Long = when (val result = probe(socksPort)) {
@@ -166,14 +172,11 @@ class SingboxHttp204RoutedProbe(
         if (cancellation.isCancelled()) return RoutedProbeResult.Failure(RoutedProbeResult.Reason.IO)
         if (maxProbeUrls <= 0) return RoutedProbeResult.Failure(RoutedProbeResult.Reason.UNEXPECTED_RESPONSE)
         if (socksPort <= 0) {
-            PersistentLoggers.warn(TAG, "routed probe failed: invalid socksPort=$socksPort")
+            diagnostic("routed probe failed: invalid socksPort=$socksPort", true)
             return RoutedProbeResult.Failure(RoutedProbeResult.Reason.SOCKS_NOT_READY)
         }
         if (!isSocksPortReady(socksPort, deadlineNanos, cancellation)) {
-            PersistentLoggers.debug(
-                TAG,
-                "routed probe failed: socks not ready socksPort=$socksPort timeoutMs=$timeoutMs",
-            )
+            diagnostic("routed probe failed: socks not ready socksPort=$socksPort timeoutMs=$timeoutMs", false)
             return RoutedProbeResult.Failure(RoutedProbeResult.Reason.SOCKS_NOT_READY)
         }
         val urls = listOf(probeUrl) + fallbackProbeUrls
@@ -190,10 +193,7 @@ class SingboxHttp204RoutedProbe(
             failures += result.failure
         }
         val representative = representativeProbeFailure(failures.map(ClassifiedFailure::sample))
-        PersistentLoggers.debug(
-            TAG,
-            "routed probe failed: socksPort=$socksPort timeoutMs=$timeoutMs ${representative.safeDetail}",
-        )
+        diagnostic("routed probe failed: socksPort=$socksPort timeoutMs=$timeoutMs ${representative.safeDetail}", false)
         return representative
     }
 
@@ -251,8 +251,7 @@ class SingboxHttp204RoutedProbe(
         expectation: ResponseExpectation,
         cancellation: RoutedProbeCancellation,
     ): Boolean {
-        val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress(socksHost, socksPort))
-        return cancellation.withSocket(Socket(proxy)) { socket ->
+        return cancellation.withSocket(routedSocket(socksHost, socksPort)) { socket ->
             val destinationPort = url.port.takeIf { it > 0 } ?: HTTP_PORT
             socket.connect(InetSocketAddress.createUnresolved(url.host, destinationPort), remainingTimeoutMs)
             socket.soTimeout = remainingTimeoutMs
@@ -269,8 +268,7 @@ class SingboxHttp204RoutedProbe(
         expectation: ResponseExpectation,
         cancellation: RoutedProbeCancellation,
     ): Boolean {
-        val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress(socksHost, socksPort))
-        return cancellation.withSocket(Socket(proxy)) { tcpSocket ->
+        return cancellation.withSocket(routedSocket(socksHost, socksPort)) { tcpSocket ->
             val destinationPort = url.port.takeIf { it > 0 } ?: HTTPS_PORT
             tcpSocket.connect(InetSocketAddress.createUnresolved(url.host, destinationPort), remainingTimeoutMs)
             tcpSocket.soTimeout = remainingTimeoutMs
@@ -311,7 +309,10 @@ class SingboxHttp204RoutedProbe(
         repeat(MAX_HTTP_HEADER_LINES) {
             val line = input.readAsciiLine(MAX_HTTP_LINE_BYTES) ?: return null
             if (line.isEmpty()) {
-                return RawHttpResponse(statusCode, input.readBody(MAX_HTTP_BODY_BYTES))
+                // HTTP 204 has no message body. A proxy may keep the transport
+                // open even after the complete response; EOF is not a requirement.
+                val body = if (statusCode == HTTP_NO_CONTENT) "" else input.readBody(MAX_HTTP_BODY_BYTES)
+                return RawHttpResponse(statusCode, body)
             }
         }
         return null
@@ -438,7 +439,6 @@ class SingboxHttp204RoutedProbe(
     private data class ProbeAttempt(val latencyMs: Long, val failure: ClassifiedFailure)
 
     companion object {
-        private const val TAG = "SingboxRoutedProbe"
         const val PROBE_URL = "https://www.gstatic.com/generate_204"
         val FALLBACK_PROBE_URLS = listOf(
             "https://cp.cloudflare.com/generate_204",

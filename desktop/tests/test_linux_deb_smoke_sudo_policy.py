@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / ".github/scripts/linux-deb-distro-smoke.sh"
-KOTLIN = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopLinuxPackageSmoke.kt"
+KOTLIN = ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/DesktopLinuxPackageSmoke.kt"
 
 
 def policy_for(uid):

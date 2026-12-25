@@ -6,7 +6,10 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
+import ru.ozero.desktop.vpn.linux.LinuxHelperDependency
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 
 class DesktopConnectionDiagnosticsFailureTest {
@@ -39,6 +42,49 @@ class DesktopConnectionDiagnosticsFailureTest {
 
         assertTrue(DesktopConnectionDiagnostics.sanitizeFailure(polkit, "fallback").contains("Polkit отменён"))
         assertEquals("Подключение отменено.", DesktopConnectionDiagnostics.sanitizeFailure(cancelled, "fallback"))
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["NETWORK_MANAGER", "DNS_RESOLVER", "NFTABLES", "IPROUTE2"])
+    fun `wrapped typed dependency failures retain the exact local package hint without raw output`(kind: String) {
+        val dependency = LinuxHelperDependency.valueOf(kind)
+        val failure = RouteConfigurationException(
+            "synthetic wrapper output",
+            LinuxHelperBrokerException(
+                "synthetic private endpoint and output",
+                missingDependency = dependency,
+                errorCode = "DEPENDENCY_MISSING",
+            ),
+        )
+        assertEquals(dependency.installHint, DesktopConnectionDiagnostics.sanitizeFailure(failure, "fallback"))
+    }
+
+    @Test
+    fun `dependency hint is not borrowed from a nested or mismatched typed error`() {
+        val inner = LinuxHelperBrokerException(
+            "untrusted raw message",
+            missingDependency = LinuxHelperDependency.NFTABLES,
+            errorCode = "DEPENDENCY_MISSING",
+        )
+        val missing = LinuxHelperBrokerException("nft is unavailable", cause = inner, errorCode = "DEPENDENCY_MISSING")
+        val mismatched = LinuxHelperBrokerException(
+            "nft is unavailable",
+            cause = inner,
+            missingDependency = LinuxHelperDependency.NFTABLES,
+            errorCode = "TOOL_UNSUPPORTED",
+        )
+        assertEquals(
+            "Не найдена системная зависимость для настройки VPN. Проверьте журнал.",
+            DesktopConnectionDiagnostics.sanitizeFailure(missing, "fallback"),
+        )
+        assertFalse(
+            DesktopConnectionDiagnostics.sanitizeFailure(mismatched, "fallback").contains("apt install nftables"),
+        )
+        val wrapper = LinuxHelperBrokerException("wrapper", cause = inner)
+        assertEquals(
+            LinuxHelperDependency.NFTABLES.installHint,
+            DesktopConnectionDiagnostics.sanitizeFailure(wrapper, "fallback"),
+        )
     }
 
     @Test

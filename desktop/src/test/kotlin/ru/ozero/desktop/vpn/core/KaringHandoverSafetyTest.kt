@@ -19,7 +19,7 @@ class KaringHandoverSafetyTest {
     private val other = DesktopVpnRouteOwner("tun1", "Other VPN")
 
     @Test
-    fun `unknown Linux routes and failed verification prevent startup`() = runBlocking {
+    fun `unknown local routes defer to startup while failed privileged verification still prevents it`() = runBlocking {
         for (unavailable in listOf(false, true)) {
             var verified = false
             val handover = KaringHandover(
@@ -31,9 +31,17 @@ class KaringHandoverSafetyTest {
                 send = { error("Unexpected command") },
                 windows = { false },
             )
-            val result = handover.start(true, true) { error("Unexpected startup") }
-            assertEquals("ROUTING_POLICY_UNVERIFIED", (result as DesktopEngineStartOutcome.Failed).errorCode)
-            assertTrue(result.cleanupComplete)
+            val authoritative = DesktopEngineStartOutcome.Failed(true, "Authoritative helper refusal")
+            val result = handover.start(true, true) {
+                check(unavailable) { "Unexpected startup after failed privileged verification" }
+                authoritative
+            }
+            if (unavailable) {
+                assertEquals(authoritative, result)
+            } else {
+                assertEquals("ROUTING_POLICY_UNVERIFIED", (result as DesktopEngineStartOutcome.Failed).errorCode)
+                assertTrue(result.cleanupComplete)
+            }
             assertEquals(!unavailable, verified)
         }
     }

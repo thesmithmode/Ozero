@@ -44,16 +44,19 @@ import ru.ozero.desktop.engines.tgwss.TelegramWssRuntime
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.settings.checkSavedRegistrationAtLaunch
+import ru.ozero.desktop.settings.recoverPendingXdgDisable
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopRuleSetAutoUpdate
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
+import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
-import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
 
 fun main(args: Array<String>) {
     recordWindowsHealthcheckStage("main-entered")
@@ -89,24 +92,41 @@ fun main(args: Array<String>) {
                     JOptionPane.WARNING_MESSAGE,
                 )
             },
-            launch = ::runDesktopApplication,
+            launch = {
+                if (recoverInterruptedDesktopRestore()) runDesktopApplication()
+            },
         )
     } finally {
         instanceLock.close()
     }
 }
 
+private fun recoverInterruptedDesktopRestore(): Boolean {
+    return try {
+        DesktopBackupRecoveryJournal().recoverIfPresent()
+        true
+    } catch (failure: Exception) {
+        DesktopApplicationExceptionLogging.recordCaught("Backup", "Recover interrupted backup restore", failure)
+        JOptionPane.showMessageDialog(
+            null,
+            "Не удалось завершить откат прерванного импорта настроек. " +
+                "Ozero не запускает VPN с частично восстановленными данными. Проверьте доступ к каталогу настроек.",
+            "Ozero",
+            JOptionPane.ERROR_MESSAGE,
+        )
+        false
+    }
+}
+
 internal class DesktopCommandRunner(
     private val stage: (String) -> Unit = ::recordWindowsHealthcheckStage,
-    private val byeDpi: () -> Unit = { runByeDpiPackageUiSmoke() },
-    private val linuxPackage: () -> Unit = {
-        DesktopLinuxFirstLaunchSmoke.run()
-        DesktopLinuxPackageSmoke.run(installedPackageSmoke = true)
-    },
-    private val linuxVpn: () -> Unit = { InstalledLinuxVpnLifecycleSmoke.run() },
-    private val linuxHandover: () -> Unit = { InstalledLinuxVpnHandoverSmoke.run() },
-    private val linuxGfVpn: () -> Boolean = { InstalledLinuxGfVpnSmoke.run() },
-    private val windowsPackage: ((String) -> Unit) -> Unit = { DesktopWindowsPackageSmoke.run(it) },
+    private val byeDpi: () -> Unit = { desktopPackageChecks().byeDpi() },
+    private val linuxFirstLaunch: () -> Unit = { desktopPackageChecks().linuxFirstLaunch() },
+    private val linuxPackage: () -> Unit = { desktopPackageChecks().linuxPackage() },
+    private val linuxVpn: () -> Unit = { desktopPackageChecks().linuxVpn() },
+    private val linuxHandover: () -> Unit = { desktopPackageChecks().linuxHandover() },
+    private val linuxGfVpn: () -> Boolean = { desktopPackageChecks().linuxGfVpn() },
+    private val windowsPackage: ((String) -> Unit) -> Unit = { desktopPackageChecks().windowsPackage(it) },
     private val service: () -> Unit = { ru.ozero.desktop.vpn.windows.service.WindowsNetworkServiceHost.run() },
     private val health: (java.util.UUID, (String) -> Unit) -> Unit = { id, report ->
         ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient.shared.healthCheck(id, report)
@@ -116,6 +136,7 @@ internal class DesktopCommandRunner(
     fun run(command: DesktopCliCommand) {
         when (command) {
             DesktopCliCommand.LINUX_BYE_DPI_UI_SMOKE -> byeDpi()
+            DesktopCliCommand.LINUX_FIRST_LAUNCH_SMOKE -> linuxFirstLaunch()
             DesktopCliCommand.LINUX_PACKAGE_SMOKE -> {
                 linuxPackage()
                 System.out.flush()
@@ -216,6 +237,7 @@ internal class DesktopCommandRunner(
 
 internal enum class DesktopCliCommand(val argument: String) {
     LINUX_BYE_DPI_UI_SMOKE("--linux-bye-dpi-ui-smoke"),
+    LINUX_FIRST_LAUNCH_SMOKE("--linux-first-launch-smoke"),
     LINUX_PACKAGE_SMOKE("--linux-package-smoke"),
     LINUX_INSTALLED_VPN_SMOKE("--linux-installed-vpn-smoke"),
     LINUX_INSTALLED_GFVPN_SMOKE("--linux-installed-gfvpn-smoke"),
@@ -260,14 +282,17 @@ internal fun runDesktopApplication(
     val proxyConnection = remember { DesktopProxyConnection() }
     val routingPolicyStore = remember { DesktopRoutingPolicyStore() }
     val policyRuntime = remember(routingPolicyStore) { DesktopPolicyRuntime(routingPolicyStore) }
-    val ruleSetUpdates = remember { DesktopRuleSetStore(DesktopPaths.current.ruleSets()) }
-    DesktopRuleSetAutoUpdate(ruleSetUpdates, routingPolicyStore) {
-        runCatching { routingPolicyStore.loadConfig() }.getOrNull()
-    }
     val byeDpiRuntime = remember { LinuxDesktopVpnRuntime() }
     val fptnConnection = remember { FptnDesktopConnection() }
     val urNetworkConnection = remember {
-        UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(DesktopPaths.current.urNetwork(), "desktop-1"))
+        UrnetworkDesktopConnection(
+            UrnetworkDesktopHostAdapter(
+                DesktopPaths.current.urNetwork(),
+                "desktop-1",
+                performanceSettings = { DesktopPreferencesStore().load().urNetworkPerformance },
+                selectedLocation = { DesktopPreferencesStore().load().urNetworkLocation },
+            ),
+        )
     }
     val trafficStatsStore = remember { DesktopTrafficStatsStore() }
     val autoConnectCoordinator = remember { DesktopAutoConnectCoordinator() }
@@ -289,7 +314,13 @@ internal fun runDesktopApplication(
     }
     val windowIcon = remember { BitmapPainter(desktopLauncherIcon().toComposeImageBitmap()) }
 
-    val uiOverrides = remember(initialOnboarding) { DesktopAppUiOverrides(initialOnboarding = initialOnboarding) }
+    val uiOverrides = remember(initialOnboarding) {
+        DesktopAppUiOverrides(
+            initialOnboarding = initialOnboarding,
+            autoUpdateRuleSets = true,
+            seedBundledSubscriptions = true,
+        )
+    }
 
     val shutdown = remember {
         DesktopShutdownController(
@@ -303,6 +334,10 @@ internal fun runDesktopApplication(
                 DesktopShutdownSequence(
                     stopPolicy = { policyRuntime.stopAndClose() },
                     stopEngines = listOf(
+                        DesktopProxyEngineFactory::stopMasqueRegistrationAndClose,
+                        DesktopProxyEngineFactory::stopOperaCatalogAndClose,
+                        uiOverrides.singboxServerProbe::stopAndClose,
+                        uiOverrides.byeDpiStrategyScan::stopAndClose,
                         connection::stopAndClose,
                         {
                             if (telegramWssRuntime.stopAndClose()) warpConnection.stopAndClose() else false
@@ -417,9 +452,9 @@ internal fun OzeroDesktopApp(
 ) {
     val ui = LocalDesktopAppUiOverrides.current
     val settingsScrollState = ui.settingsScrollState ?: rememberScrollState()
-    val singboxSettingsScrollState = ui.singboxSettingsScrollState ?: rememberScrollState()
+    val singboxSettingsScrollState = ui.singboxSettingsScrollState ?: rememberLazyListState()
     val fptnSettingsScrollState = ui.fptnSettingsScrollState ?: rememberScrollState()
-    val gfVpnSettingsScrollState = rememberScrollState()
+    val gfVpnSettingsScrollState = rememberLazyListState()
     val warpSettingsScrollState = ui.warpSettingsScrollState ?: rememberScrollState()
     val masqueSettingsScrollState = ui.masqueSettingsScrollState ?: rememberScrollState()
     val splitTunnelScrollState = ui.splitTunnelScrollState ?: rememberScrollState()
@@ -475,12 +510,30 @@ internal fun OzeroDesktopApp(
         ?: rememberDesktopWarpRuntimeSupport(retryGeneration = state.warpProbeGeneration)
     state.policyProbe = policyProbe
     // Keep navigation and scroll positions, but cancel work owned by the previous runtime.
-    key(state) { state.DesktopSession() }
+    key(state) {
+        WindowsNetworkServiceHelpHost(
+            support = state.warpRuntimeSupport,
+            languageTag = ru.ozero.desktop.settings.DesktopStrings.resolveTag(state.userPreferences.languageTag),
+            onRetry = { state.warpProbeGeneration++ },
+            autoNotify = ui.warpRuntimeSupport == null && LocalDesktopWarpProbe.current.isSystemProbe,
+        ) { state.DesktopSession() }
+    }
 }
 
 @Composable
 private fun DesktopAppState.DesktopSession() {
     coroutineScope = rememberCoroutineScope { coroutineExceptionHandler }
+    // A pending rollback is never a usable workspace. Stop background mutators and
+    // retain only the recovery notice and normal window shutdown.
+    if (desktopBackupRecoveryRequired) {
+        DesktopAppContent()
+        return
+    }
+    if (ui.autoUpdateRuleSets && !desktopBackupRestoring) {
+        DesktopRuleSetAutoUpdate(ruleSetStore, routingPolicyStore) {
+            runCatching { routingBackupBoundary.committedConfig() }.getOrNull()
+        }
+    }
     MonitorDesktopConnections()
 
     LaunchedEffect(engineUnavailableReason) {
@@ -541,9 +594,7 @@ private fun DesktopAppState.MonitorDesktopConnections() {
                 }
             }
             tick.transition.profileError?.let { profileError = it }
-            tick.traffic.liveTraffic?.let { liveTraffic = it }
-            tick.traffic.sessions?.let { desktopTrafficSessions = it }
-            if (tick.traffic.errorChanged) desktopTrafficStatsError = tick.traffic.error
+            publishTrafficHistoryUpdate(tick.traffic)
             connectionSnapshot = tick.snapshots.singbox
             warpConnectionSnapshot = tick.snapshots.warp
             proxyConnectionSnapshot = tick.snapshots.proxy
@@ -565,15 +616,23 @@ private fun DesktopAppState.MonitorDesktopBackgroundTasks() {
     }
     LaunchedEffect(Unit) {
         if (autoConnectAtLaunch) {
+            autoStartError = runCatching {
+                autoStartManager.checkSavedRegistrationAtLaunch()
+            }.getOrElse {
+                it.message ?: "Не удалось включить запуск Ozero при входе."
+            }
+        } else if (!preferenceGenerationBlocked && !userPreferences.autoConnect) {
             runCatching {
-                if (!autoStartManager.isEnabled()) autoStartManager.enable()
+                autoStartManager.recoverPendingXdgDisable(preferencesStore)
+            }.onSuccess { warning ->
+                if (warning != null) autoStartError = warning
             }.onFailure {
-                autoStartError = it.message ?: "Не удалось включить запуск Ozero при входе."
+                autoStartError = it.message ?: "Не удалось завершить отключение автозапуска Ozero."
             }
         }
     }
     LaunchedEffect(subscriptionGroups, userPreferences.lastEngineId, userPreferences.selectedServerId) {
-        if (profile == null && userPreferences.lastEngineId == SINGBOX_ENGINE_ID) {
+        if (profile == null && !singboxAutomaticSelected && userPreferences.lastEngineId == SINGBOX_ENGINE_ID) {
             val selectedId = selectedSubscriptionProfileId
             val saved = selectedId?.let { id ->
                 subscriptionGroups.asSequence().flatMap { it.profiles.asSequence() }.firstOrNull { it.id == id }
@@ -590,9 +649,14 @@ private fun DesktopAppState.MonitorDesktopBackgroundTasks() {
         }
     }
     val currentRefreshDueSubscriptions = rememberUpdatedState(refreshDueSubscriptions)
-    LaunchedEffect(subscriptionStore) {
+    LaunchedEffect(subscriptionStore, onboarding, ui.seedBundledSubscriptions) {
+        var seeded = !ui.seedBundledSubscriptions
         while (isActive) {
-            currentRefreshDueSubscriptions.value()
+            if (!onboarding) {
+                if (!seeded) seeded = seedBundledSingboxSubscriptions()
+                currentRefreshDueSubscriptions.value()
+            }
+            refreshDueGfVpn()
             delay(SUBSCRIPTION_AUTO_UPDATE_TICK_MS)
         }
     }

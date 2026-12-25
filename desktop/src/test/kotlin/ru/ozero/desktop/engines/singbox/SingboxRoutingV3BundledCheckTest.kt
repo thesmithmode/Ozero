@@ -109,7 +109,7 @@ class SingboxRoutingV3BundledCheckTest {
                     )
                     SingboxPolicyTunConfig.parse(json, target)
                     assertCheck(executable, directory, json)
-                    assertHelperAccepts(directory, json)
+                    assertHelperAccepts(executable, directory, json)
                 }
             }
         }
@@ -135,13 +135,13 @@ class SingboxRoutingV3BundledCheckTest {
     }
 
     /** The root helper must accept exactly what the desktop generates, including its cached rule-sets. */
-    private fun assertHelperAccepts(directory: Path, json: String) {
+    private fun assertHelperAccepts(executable: Path, directory: Path, json: String) {
         val helper = Path.of("linux/ozero-net-helper").toAbsolutePath()
         assumeTrue(Files.isRegularFile(helper))
         val config = Files.createTempFile(directory, "helper-v3-", ".json")
         Files.writeString(config, json)
         val program = """
-            import importlib.machinery, importlib.util, json, os, sys
+            import importlib.machinery, importlib.util, os, subprocess, sys
             loader = importlib.machinery.SourceFileLoader("helper", sys.argv[1])
             spec = importlib.util.spec_from_loader(loader.name, loader)
             helper = importlib.util.module_from_spec(spec)
@@ -149,11 +149,18 @@ class SingboxRoutingV3BundledCheckTest {
             text = open(sys.argv[2], encoding="utf-8").read()
             request = helper.validate_singbox_run_request({"version": helper.PLAN_VERSION, "mode": "singbox-run", "config": text})
             rewritten, fds = helper.materialize_singbox_rule_sets(request["config"], os.getuid())
-            for fd in fds:
-                os.close(fd)
-            print("ok")
+            try:
+                with open(sys.argv[2], "w", encoding="utf-8") as out:
+                    out.write(rewritten)
+                subprocess.run([sys.argv[3], "check", "-c", sys.argv[2]], check=True, pass_fds=fds, timeout=20)
+            finally:
+                for fd in fds:
+                    os.close(fd)
         """.trimIndent()
-        val process = ProcessBuilder("python3", "-c", program, helper.toString(), config.toString())
+        val command = listOf("python3", "-c", program, helper.toString(), config.toString(), executable.toString())
+        val process = ProcessBuilder(command)
+            .directory(directory.toFile())
+            .apply { environment()["LD_LIBRARY_PATH"] = directory.toString() }
             .redirectErrorStream(true)
             .start()
         val output = process.inputStream.bufferedReader().readText()

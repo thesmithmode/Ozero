@@ -1,15 +1,20 @@
 package ru.ozero.desktop
 
 import androidx.compose.foundation.layout.size
+import java.io.File
+import java.nio.charset.CharacterCodingException
 import java.util.concurrent.CompletableFuture
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.fptn.FptnDesktopServer
 import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
 import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
+import ru.ozero.desktop.engines.gfvpn.GfVpnRefreshResult
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
+import ru.ozero.desktop.engines.gfvpn.configuredGfVpnSources
 import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.singbox.DesktopPolicyEnginePlan
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime.PolicySession
@@ -22,12 +27,15 @@ import ru.ozero.desktop.settings.DesktopFptnSniSettings
 import ru.ozero.desktop.settings.DesktopMasqueSettings
 import ru.ozero.desktop.settings.FptnDesktopServerSelection
 import ru.ozero.desktop.settings.canSelectFptnServer
+import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.routing.RoutingConfigInspector
 
 private fun DesktopAppState.fptnSettingsChangeBlocked(): Boolean =
-    desktopBackupRestoring ||
+    desktopBackupBusy ||
+        preferenceGenerationBlocked ||
+        proxyConnectionSnapshot.sharedPolicyOwns("fptn") ||
         listOf(fptnSnapshot, fptnConnection.snapshot()).any {
             !canSelectFptnServer(it.state, it.operationPending)
         }
@@ -67,43 +75,78 @@ internal fun DesktopAppState.saveFptnTokenText(raw: String): Boolean {
     return fptnImportError == null
 }
 
-internal val DesktopAppState.importFptnToken: () -> Unit get() = import@{
-    if (!fptnTokenChangeAllowed()) return@import
-    val file = ui.chooseFptnTokenFile()
-    if (file != null) {
-        if (!fptnTokenChangeAllowed()) return@import
+internal val DesktopAppState.importFptnToken: () -> Unit get() = { startFptnTokenImport() }
+
+private fun readFptnTokenFile(file: File): String {
+    require(file.length() <= MAX_FPTN_TOKEN_BYTES) { "Файл токена слишком большой." }
+    require(file.isFile) { "Выберите обычный файл токена FPTN." }
+    return file.inputStream().use { input ->
+        val bytes = input.readNBytes((MAX_FPTN_TOKEN_BYTES + 1).toInt())
+        require(bytes.size <= MAX_FPTN_TOKEN_BYTES) { "Файл токена слишком большой." }
         try {
-            require(file.length() <= MAX_FPTN_TOKEN_BYTES) { "Файл токена слишком большой." }
-            val raw = file.inputStream().use { input ->
-                val bytes = input.readNBytes((MAX_FPTN_TOKEN_BYTES + 1).toInt())
-                require(bytes.size <= MAX_FPTN_TOKEN_BYTES) { "Файл токена слишком большой." }
-                String(bytes, Charsets.UTF_8)
-            }
-            saveFptnTokenText(raw)
-        } catch (failure: Exception) {
-            fptnImportError = failure.message ?: "Не удалось импортировать токен FPTN."
+            bytes.decodeToString(throwOnInvalidSequence = true)
+        } catch (failure: CharacterCodingException) {
+            throw IllegalArgumentException("Файл токена FPTN должен использовать UTF-8.", failure)
         }
     }
 }
+
+internal fun DesktopAppState.startFptnTokenImport(read: (File) -> String = ::readFptnTokenFile) {
+    if (fptnTokenImportJob?.isActive == true || !fptnTokenChangeAllowed()) return
+    val file = ui.chooseFptnTokenFile() ?: return
+    if (fptnTokenImportJob?.isActive == true || !fptnTokenChangeAllowed()) return
+    val originalToken = fptnToken
+    val originalServer = selectedFptnServer
+    val originalServerId = userPreferences.fptnServerId
+    fptnImportError = null
+    fptnTokenImportJob = coroutineScope.launch(Dispatchers.Main) {
+        val result = readDesktopProfileFile(file, read)
+        if (fptnToken !== originalToken ||
+            selectedFptnServer != originalServer ||
+            userPreferences.fptnServerId != originalServerId
+        ) {
+            return@launch
+        }
+        if (fptnImportError != null || !fptnTokenChangeAllowed()) return@launch
+        result.fold(
+            onSuccess = { saveFptnTokenText(it) },
+            onFailure = { fptnImportError = it.message ?: "Не удалось импортировать токен FPTN." },
+        )
+    }
+}
+
+internal val DesktopAppState.fptnServerCandidates: List<FptnDesktopServer>
+    get() = if (selectedFptnServer == null) {
+        emptyList()
+    } else {
+        FptnDesktopServerSelection.candidates(userPreferences.fptnServerId, fptnToken?.servers.orEmpty())
+    }
 
 internal val DesktopAppState.selectFptnServer: (FptnDesktopServer) -> Unit get() = { server ->
-    if (fptnToken?.servers?.contains(server) == true) {
-        if (fptnSettingsChangeBlocked()) {
-            fptnServerPreferenceError = "Дождитесь завершения операции и отключите FPTN перед сменой сервера."
-        } else {
-            val updated = userPreferences.copy(fptnServerId = FptnDesktopServerSelection.serverId(server))
-            runCatching { preferencesStore.save(updated) }
-                .onSuccess {
-                    userPreferences = updated
-                    selectedFptnServer = server
-                    fptnServerPreferenceError = null
-                }
-                .onFailure { fptnServerPreferenceError = "Не удалось сохранить сервер FPTN." }
-        }
-    }
+    if (fptnToken?.servers?.contains(server) == true) saveFptnServerSelection(server)
 }
 
-internal val DesktopAppState.updateFptnSni: (String) -> Unit get() = { candidate ->
+internal fun DesktopAppState.selectAutomaticFptnServer() {
+    if (!fptnToken?.servers.isNullOrEmpty()) saveFptnServerSelection(null)
+}
+
+private fun DesktopAppState.saveFptnServerSelection(server: FptnDesktopServer?) {
+    if (fptnSettingsChangeBlocked()) {
+        fptnServerPreferenceError = "Дождитесь завершения операции и отключите FPTN перед сменой сервера."
+        return
+    }
+    val updated = userPreferences.copy(fptnServerId = server?.let(FptnDesktopServerSelection::serverId))
+    runCatching { preferencesStore.save(updated) }
+        .onSuccess {
+            userPreferences = updated
+            selectedFptnServer = server ?: fptnToken?.servers?.firstOrNull()
+            fptnServerPreferenceError = null
+        }
+        .onFailure { fptnServerPreferenceError = "Не удалось сохранить сервер FPTN." }
+}
+
+internal val DesktopAppState.updateFptnSni: (String) -> Unit get() = save@{ candidate ->
+    if (desktopBackupBusy || preferenceGenerationBlocked) return@save
     val result = DesktopFptnSniSettings.save(preferencesStore, userPreferences, candidate)
     result.preferences?.let { updated ->
         userPreferences = updated
@@ -128,6 +171,8 @@ internal val DesktopAppState.disconnectFptn: () -> Unit get() = {
     val disconnect = policyRuntime.disconnectIfOwnedBy("fptn")
     if (disconnect != null) {
         refreshFptnAfterDisconnect(disconnect)
+    } else if (policyRuntime.snapshot().sharedPolicyOwns("fptn")) {
+        fptnConnectionError = SHARED_POLICY_ENGINE_MESSAGE
     } else {
         fptnConnection.disconnect()
         fptnSnapshot = fptnConnection.snapshot()
@@ -157,17 +202,26 @@ internal fun DesktopAppState.disconnectPolicyForTakeover(session: PolicySession,
 
 internal val DesktopAppState.disconnectByeDpi: () -> Unit get() = {
     cancelDesktopIpMetadataLookup()
-    val disconnect = policyRuntime.disconnectIfOwnedBy("byedpi-singbox")
+    val policy = policyRuntime.snapshot()
+    val owner = policy.engineId
+    val disconnect = owner?.takeIf(DesktopEngineSessionVerifier::isPolicyByeDpiEngine)
+        ?.let(policyRuntime::disconnectIfOwnedBy)
     if (disconnect != null) {
         disconnect.whenComplete { stopped, failure ->
             SwingUtilities.invokeLater {
                 val snapshot = policyRuntime.snapshot()
-                byeDpiState = if (snapshot.engineId == "byedpi-singbox") snapshot.state else byeDpiRuntime.state
+                byeDpiState = if (DesktopEngineSessionVerifier.isPolicyByeDpiEngine(snapshot.engineId)) {
+                    snapshot.state
+                } else {
+                    byeDpiRuntime.state
+                }
                 if (stopped != true || failure != null) {
                     byeDpiFailure = "Не удалось остановить ByeDPI. Повторите отключение."
                 }
             }
         }
+    } else if (policy.sharedPolicyOwns("byedpi") || policy.sharedPolicyOwns("byedpi-singbox")) {
+        byeDpiFailure = SHARED_POLICY_ENGINE_MESSAGE
     } else if (!byeDpiOperationPending) {
         byeDpiOperationPending = true
         coroutineScope.launch {
@@ -205,7 +259,7 @@ internal val DesktopAppState.registerMasqueProfile: () -> Unit get() = {
 }
 
 internal val DesktopAppState.clearMasqueProfile: () -> Unit get() = clear@{
-    if (desktopBackupRestoring) return@clear
+    if (desktopBackupBusy || preferenceGenerationBlocked) return@clear
     if (proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED &&
         !proxyConnectionSnapshot.operationPending &&
         !masqueBusy
@@ -227,7 +281,7 @@ internal val DesktopAppState.clearMasqueProfile: () -> Unit get() = clear@{
 }
 
 internal val DesktopAppState.saveMasqueTransport: (MasqueTransport) -> Unit get() = { transport ->
-    if (!masqueBusy && !desktopBackupRestoring) {
+    if (!masqueBusy && !desktopBackupBusy && !preferenceGenerationBlocked) {
         runCatching { masqueProfileStore.updateTransport(transport) }
             .onSuccess { updated ->
                 masqueSettings = updated
@@ -237,7 +291,8 @@ internal val DesktopAppState.saveMasqueTransport: (MasqueTransport) -> Unit get(
     }
 }
 
-internal val DesktopAppState.setMasqueAutoEnabled: (Boolean) -> Unit get() = { enabled ->
+internal val DesktopAppState.setMasqueAutoEnabled: (Boolean) -> Unit get() = save@{ enabled ->
+    if (desktopBackupBusy || preferenceGenerationBlocked) return@save
     val priority = if (enabled) {
         (userPreferences.engineAutoPriority + DesktopEngineOption.MASQUE.name).distinct()
     } else {
@@ -256,18 +311,45 @@ internal val DesktopAppState.setMasqueAutoEnabled: (Boolean) -> Unit get() = { e
 
 internal val DesktopAppState.gfVpnNodes get() = gfVpnController.nodes(gfVpnSettings)
 
-internal val DesktopAppState.saveGfVpnSettings: (GfVpnV2Settings) -> Unit get() = { updated ->
+internal val DesktopAppState.saveGfVpnSettings: (GfVpnV2Settings) -> Unit get() = save@{ updated ->
+    if (desktopBackupRestoring) return@save
     gfVpnController.save(updated)
         .onSuccess {
             gfVpnSettings = it
             gfVpnLatencies = emptyMap()
             gfVpnError = null
+            gfVpnAutoRefreshError = null
             gfVpnMessage = "Настройки gfVPN сохранены."
         }
         .onFailure { gfVpnError = "Не удалось сохранить настройки gfVPN." }
 }
 
-internal val DesktopAppState.refreshGfVpn: () -> Unit get() = {
+private fun DesktopAppState.gfVpnInputsUnchanged(original: GfVpnV2Settings, ipv6Enabled: Boolean): Boolean =
+    !desktopBackupRestoring && gfVpnSettings == original && userPreferences.ipv6Enabled == ipv6Enabled
+
+/** Publish initial-start cache only when the user has not replaced the settings. */
+internal fun DesktopAppState.cacheInitialGfVpnRefresh(
+    original: GfVpnV2Settings,
+    refresh: GfVpnRefreshResult,
+    ipv6Enabled: Boolean,
+): Boolean {
+    return when {
+        !gfVpnInputsUnchanged(original, ipv6Enabled) -> false
+        gfVpnController.save(refresh.settings).isFailure -> {
+            gfVpnError = "Не удалось сохранить загруженные серверы gfVPN."
+            false
+        }
+        else -> {
+            gfVpnSettings = refresh.settings
+            gfVpnLatencies = emptyMap()
+            gfVpnError = refresh.errors.takeIf { it.isNotEmpty() }?.joinToString(separator = "; ")
+            true
+        }
+    }
+}
+
+internal val DesktopAppState.refreshGfVpn: () -> Unit get() = refresh@{
+    if (desktopBackupRestoring || gfVpnBusy || gfVpnAutoRefreshPending) return@refresh
     val current = gfVpnSettings
     gfVpnBusy = true
     gfVpnError = null
@@ -279,12 +361,13 @@ internal val DesktopAppState.refreshGfVpn: () -> Unit get() = {
         SwingUtilities.invokeLater {
             gfVpnBusy = false
             val refreshed = result?.getOrNull()
-            if (gfVpnSettings != current) {
-                gfVpnMessage = null
+            if (!gfVpnInputsUnchanged(current, ipv6Enabled)) {
+                if (gfVpnMessage == "Обновление подписок…") gfVpnMessage = null
             } else if (refreshed != null && gfVpnController.save(refreshed.first).isSuccess) {
                 gfVpnSettings = refreshed.first
                 gfVpnLatencies = emptyMap()
                 gfVpnMessage = "Подписки обновлены: серверов — " + gfVpnController.nodes(refreshed.first).size + "."
+                gfVpnAutoRefreshError = null
                 gfVpnError = refreshed.second.takeIf { it.isNotEmpty() }?.joinToString(separator = "; ")
             } else {
                 gfVpnMessage = null
@@ -294,7 +377,50 @@ internal val DesktopAppState.refreshGfVpn: () -> Unit get() = {
     }
 }
 
-internal val DesktopAppState.measureGfVpn: () -> Unit get() = {
+private const val GFVPN_REFRESH_INTERVAL_MS = 6L * 60 * 60 * 1_000
+private const val GFVPN_REFRESH_RETRY_MS = 15L * 60 * 1_000
+
+private fun gfVpnRefreshInterval(settings: GfVpnV2Settings): Long =
+    if (settings.lastRefreshIncomplete) GFVPN_REFRESH_RETRY_MS else GFVPN_REFRESH_INTERVAL_MS
+
+/** Reuse the desktop subscription cadence; never make the first request on the user's behalf. */
+internal fun gfVpnAutomaticRefreshDue(settings: GfVpnV2Settings, now: Long, lastAttempt: Long): Boolean =
+    settings.lastRefreshMs > 0L &&
+        configuredGfVpnSources(settings).isNotEmpty() &&
+        (now < settings.lastRefreshMs || now - settings.lastRefreshMs >= gfVpnRefreshInterval(settings)) &&
+        (lastAttempt <= 0L || now < lastAttempt || now - lastAttempt >= GFVPN_REFRESH_RETRY_MS)
+
+/** Background updates do not occupy the user interaction/connection state. The app owns their cancellation. */
+internal fun DesktopAppState.refreshDueGfVpn(now: Long = System.currentTimeMillis()) {
+    val current = gfVpnSettings
+    val blocked = onboarding || desktopBackupRestoring || gfVpnBusy || gfVpnAutoRefreshPending
+    if (blocked || gfVpnOperationPending) return
+    if (!gfVpnController.supported || !gfVpnAutomaticRefreshDue(current, now, gfVpnLastAutoRefreshAttemptMs)) return
+    val ipv6Enabled = userPreferences.ipv6Enabled
+    gfVpnLastAutoRefreshAttemptMs = now
+    gfVpnAutoRefreshPending = true
+    coroutineScope.launch {
+        try {
+            val refresh = runInterruptible(Dispatchers.IO) {
+                gfVpnController.refresh(current, persist = false, ipv6Enabled = ipv6Enabled)
+            }.getOrNull()
+            if (gfVpnInputsUnchanged(current, ipv6Enabled)) {
+                if (refresh != null && gfVpnController.save(refresh.first).isSuccess) {
+                    gfVpnSettings = refresh.first
+                    gfVpnLatencies = emptyMap()
+                    gfVpnAutoRefreshError = refresh.second.takeIf { it.isNotEmpty() }?.joinToString("; ")
+                } else {
+                    gfVpnAutoRefreshError = "Не удалось автоматически обновить подписки gfVPN."
+                }
+            }
+        } finally {
+            gfVpnAutoRefreshPending = false
+        }
+    }
+}
+
+internal val DesktopAppState.measureGfVpn: () -> Unit get() = measure@{
+    if (desktopBackupRestoring || gfVpnBusy) return@measure
     val current = gfVpnSettings
     gfVpnBusy = true
     gfVpnMessage = "Проверка задержки…"
@@ -302,8 +428,8 @@ internal val DesktopAppState.measureGfVpn: () -> Unit get() = {
     CompletableFuture.supplyAsync { gfVpnController.measure(current, ipv6Enabled) }.whenComplete { result, _ ->
         SwingUtilities.invokeLater {
             gfVpnBusy = false
-            gfVpnLatencies = result.orEmpty()
-            gfVpnMessage = null
+            if (gfVpnInputsUnchanged(current, ipv6Enabled)) gfVpnLatencies = result.orEmpty()
+            if (gfVpnMessage == "Проверка задержки…") gfVpnMessage = null
         }
     }
 }
@@ -312,7 +438,8 @@ internal val DesktopAppState.selectGfVpnNode: (String) -> Unit get() = { selecti
     saveGfVpnSettings(gfVpnSettings.copy(selection = selection))
 }
 
-internal val DesktopAppState.setGfVpnAutoEnabled: (Boolean) -> Unit get() = { enabled ->
+internal val DesktopAppState.setGfVpnAutoEnabled: (Boolean) -> Unit get() = save@{ enabled ->
+    if (desktopBackupBusy || preferenceGenerationBlocked) return@save
     val priority = if (enabled) {
         (userPreferences.engineAutoPriority + DesktopEngineOption.GFVPN.name).distinct()
     } else {
@@ -331,7 +458,22 @@ internal val DesktopAppState.setGfVpnAutoEnabled: (Boolean) -> Unit get() = { en
 
 internal val DesktopAppState.gfVpnSessionActive get() = proxyConnectionSnapshot.engineId == GFVPN_ENGINE_ID
 
-internal val DesktopAppState.gfVpnConnectionState get() = if (gfVpnSessionActive) {
+internal const val SHARED_POLICY_ENGINE_MESSAGE =
+    "Движок используется текущим VPN-подключением. Управляйте им с главного экрана."
+
+/** A secondary egress belongs to the primary policy session, even during failed cleanup. */
+internal fun DesktopProxyConnection.Snapshot.sharedPolicyOwns(id: String): Boolean {
+    val owner = engineId ?: return false
+    if (owner == id) return false
+    return id in reservedEngineIds ||
+        id in liveEngineIds ||
+        (id == "warp" && owner == "tgwss")
+}
+
+internal val DesktopAppState.gfVpnSharedPolicyOwned: Boolean
+    get() = proxyConnectionSnapshot.sharedPolicyOwns(GFVPN_ENGINE_ID)
+
+internal val DesktopAppState.gfVpnConnectionState get() = if (gfVpnSessionActive || gfVpnSharedPolicyOwned) {
     when {
         proxyConnectionSnapshot.disconnecting -> DesktopVpnController.State.STOPPING
         proxyConnectionSnapshot.operationPending &&
@@ -343,7 +485,7 @@ internal val DesktopAppState.gfVpnConnectionState get() = if (gfVpnSessionActive
     DesktopVpnController.State.STOPPED
 }
 
-internal val DesktopAppState.gfVpnOperationPending get() = gfVpnSessionActive &&
+internal val DesktopAppState.gfVpnOperationPending get() = (gfVpnSessionActive || gfVpnSharedPolicyOwned) &&
     proxyConnectionSnapshot.operationPending
 
 internal val DesktopAppState.awaitingWarp get() = userPreferences.awaitingWarpSupport(warpRuntimeSupport)
@@ -357,13 +499,12 @@ internal val DesktopAppState.desktopEngineReadiness get() = DesktopEngineReadine
             "Полный туннель ByeDPI недоступен на этой платформе. Используйте Linux x86_64 с установленным пакетом Ozero."
         else -> "ByeDPI поддерживается на Linux и Windows x86_64. Для полного туннеля используйте Linux x86_64."
     },
-    singboxConfigured = profile != null,
-    operaConfigured = userPreferences.operaServerAddress != null,
+    singboxConfigured = singboxConfiguredForStart,
     masqueConfigured = masqueSettings.profile != null,
     fptnConfigured = fptnToken != null && selectedFptnServer != null,
     urNetworkSupported = UrnetworkDesktopHostAdapter.isSupportedPlatform(),
     gfVpnSupported = gfVpnController.supported,
-    gfVpnConfigured = gfVpnNodes.isNotEmpty(),
+    gfVpnConfigured = gfVpnController.hasStartInput(gfVpnSettings, gfVpnNodes),
 )
 
 internal val DesktopAppState.desktopEngineAvailable: (String) -> Boolean get() = desktopEngineReadiness::isAvailable
@@ -385,12 +526,26 @@ internal fun DesktopAppState.requiredPolicyEngineIds(activeEngineId: String): Se
     return RoutingConfigInspector.requiredEngineIds(routingEditor.config, activeEngineId)
 }
 
-internal fun DesktopAppState.configuredProxyEngineIds(): List<String> =
+internal fun DesktopAppState.configuredProxyEngineIds(
+    warpSlot: ru.ozero.desktop.settings.DesktopWarpProfileSlot? = selectedWarpProfile,
+): List<String> =
     DesktopPolicyEnginePlan.configuredProxyTargetIds(
         DesktopProxyTargetAvailability(
-            singbox = profile != null,
-            byeDpiSingbox = profile != null && byeDpiCapabilities.availableForFullTunnel,
-            opera = userPreferences.operaServerAddress != null,
+            singbox = singboxConfiguredForStart,
+            byeDpiSingbox = singboxConfiguredForStart && byeDpiCapabilities.availableForFullTunnel,
+            byeDpi = byeDpiCapabilities.availableForFullTunnel &&
+                System.getProperty("os.name").startsWith("Linux", ignoreCase = true),
+            opera = true,
             masque = masqueSettings.profile != null,
+            gfVpn = gfVpnController.supported && gfVpnController.hasStartInput(gfVpnSettings, gfVpnNodes),
         ),
-    )
+    ) + linuxConfiguredNativeTargetIds(warpSlot) +
+        (if (linuxTelegramTargetConfigured(warpSlot)) listOf("tgwss") else emptyList())
+
+private fun DesktopAppState.linuxTelegramTargetConfigured(
+    warpSlot: ru.ozero.desktop.settings.DesktopWarpProfileSlot?,
+): Boolean =
+    warpSlot != null &&
+        DESKTOP_TGWSS_RELEASE_READY &&
+        System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
+        warpRuntimeSupport.canConnect

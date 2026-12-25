@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -47,8 +48,14 @@ class BackupAndLogsScreenInteractionMatrixTest {
     fun backupScreenStateMatrixControlsAvailableActionsAndImportSelection() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val uiState = MutableStateFlow<BackupUiState>(BackupUiState.Idle)
+        val preview = MutableStateFlow<BackupPreview?>(null)
+        val receipt = MutableStateFlow<BackupReceipt?>(null)
+        val durableBlocked = MutableStateFlow(false)
         val viewModel = mockk<BackupViewModel>(relaxed = true)
         every { viewModel.uiState } returns uiState
+        every { viewModel.preview } returns preview
+        every { viewModel.receipt } returns receipt
+        every { viewModel.durableBlocked } returns durableBlocked
         var importOnly by mutableStateOf(false)
         var showTopBar by mutableStateOf(true)
         var showWarning by mutableStateOf(true)
@@ -84,14 +91,17 @@ class BackupAndLogsScreenInteractionMatrixTest {
 
         composeRule.runOnIdle {
             uiState.value = BackupUiState.InProgress
+            durableBlocked.value = true
         }
         composeRule.waitForIdle()
         composeRule.onAllNodesWithText(context.getString(R.string.backup_export_button)).assertCountEquals(0)
         composeRule.onAllNodesWithText(context.getString(R.string.backup_import_button)).assertCountEquals(0)
 
         val available = setOf(BackupCategory.GENERAL_SETTINGS)
+        val previewId = 42L
         composeRule.runOnIdle {
             uiState.value = BackupUiState.PendingImport(available)
+            preview.value = BackupPreview(previewId, available)
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(
@@ -100,8 +110,13 @@ class BackupAndLogsScreenInteractionMatrixTest {
         composeRule.onNodeWithTag(
             BackupTestTags.CATEGORY_CHECKBOX_PREFIX + BackupCategory.WARP.name,
         ).assertIsNotEnabled()
-        composeRule.onNodeWithTag(BackupTestTags.CATEGORY_CONFIRM).performClick()
-        verify(exactly = 1) { viewModel.confirmImport(available) }
+        val confirm = composeRule.onNodeWithTag(BackupTestTags.CATEGORY_CONFIRM)
+        confirm.assertIsNotEnabled()
+        verify(exactly = 0) { viewModel.confirmPreview(any(), any()) }
+        composeRule.runOnIdle { durableBlocked.value = false }
+        confirm.assertIsEnabled().performClick()
+        verify(exactly = 1) { viewModel.confirmPreview(previewId, available) }
+        verify(exactly = 0) { viewModel.confirmImport(any()) }
     }
 
     @Test

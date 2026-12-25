@@ -1,18 +1,31 @@
 package ru.ozero.desktop
 
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import javax.swing.SwingUtilities
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import ru.ozero.desktop.engines.gfvpn.GfVpnCachedLink
+import ru.ozero.desktop.engines.gfvpn.GfVpnRefreshResult
+import ru.ozero.desktop.engines.gfvpn.GfVpnV2Catalog
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.settings.DesktopGfVpnStartFailure
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
+import ru.ozero.shared.routingui.RoutingGroupAction
 
 internal class MainEngineSettingsActionsTest : MainDesktopActionFixture() {
     @Test
@@ -35,6 +48,52 @@ internal class MainEngineSettingsActionsTest : MainDesktopActionFixture() {
                 assertEquals(selected, gfVpnSettings)
             }
             assertEquals(selected, gfVpnController.load().getOrThrow())
+        }
+    }
+
+    @Test
+    fun `valid gfVPN subscription is configured before the first refresh without network requests`() {
+        with(desktop) {
+            gfVpnSettings = GfVpnV2Settings(subscriptionUrls = listOf("https://fixture.example.invalid/sub"))
+            assertTrue(gfVpnNodes.isEmpty())
+            assertTrue(desktopEngineReadiness.gfVpnConfigured)
+            assertEquals(desktopEngineReadiness.gfVpnSupported, desktopEngineAvailable("GFVPN"))
+
+            gfVpnSettings = GfVpnV2Settings(subscriptionUrls = listOf("not-a-url"))
+            assertFalse(desktopEngineReadiness.gfVpnConfigured)
+            gfVpnSettings = GfVpnV2Settings(backendSpec = "https://fixture.example.invalid/backend")
+            assertTrue(desktopEngineReadiness.gfVpnConfigured)
+            gfVpnSettings = GfVpnV2Settings(backendSpec = "http://fixture.example.invalid/backend")
+            assertFalse(desktopEngineReadiness.gfVpnConfigured)
+        }
+    }
+
+    @Test
+    fun `initial start refresh preserves cache for next start and never replaces newer settings`() {
+        with(desktop) {
+            val original = GfVpnV2Settings(subscriptionUrls = listOf("https://fixture.example.invalid/sub"))
+            val fresh = original.copy(
+                cachedLinks = listOf(
+                    GfVpnCachedLink(
+                        "trojan://fixture@node.example:443#Fixture",
+                        GfVpnV2Catalog.SUBSCRIPTION + original.subscriptionUrls.single()
+                    ),
+                ),
+                lastRefreshMs = 10L,
+            )
+            val result = GfVpnRefreshResult(fresh, emptyList())
+            gfVpnSettings = original
+            val ipv6 = userPreferences.ipv6Enabled
+            assertTrue(cacheInitialGfVpnRefresh(original, result, ipv6))
+            assertEquals(fresh, gfVpnController.load().getOrThrow())
+            assertEquals(fresh, gfVpnSettings)
+            assertEquals("node.example", gfVpnNodes.single().host)
+
+            val newer = fresh.copy(manualLinks = "trojan://fixture@new.example:443#New")
+            saveGfVpnSettings(newer)
+            assertFalse(cacheInitialGfVpnRefresh(original, result, ipv6))
+            assertEquals(newer, gfVpnSettings)
+            assertEquals(newer, gfVpnController.load().getOrThrow())
         }
     }
 
@@ -71,6 +130,257 @@ internal class MainEngineSettingsActionsTest : MainDesktopActionFixture() {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["catalog", "address family"])
+    fun `stale gfVPN refresh and latency results never replace a newer decision`(change: String) {
+        with(desktop) {
+            val original = GfVpnV2Settings(subscriptionUrls = listOf("invalid"))
+            saveGfVpnSettings(original)
+            SwingUtilities.invokeAndWait {
+                refreshGfVpn()
+                if (change == "catalog") {
+                    saveGfVpnSettings(original.copy(subscriptionUrls = emptyList()))
+                } else {
+                    userPreferences = userPreferences.copy(ipv6Enabled = !userPreferences.ipv6Enabled)
+                }
+                gfVpnMessage = "newer refresh state"
+            }
+            awaitUi { !gfVpnBusy }
+            assertEquals("newer refresh state", gfVpnMessage)
+            assertNull(gfVpnError)
+            assertEquals(gfVpnSettings, gfVpnController.load().getOrThrow())
+            assertEquals(0L, gfVpnSettings.lastRefreshMs)
+
+            SwingUtilities.invokeAndWait {
+                measureGfVpn()
+                if (change == "catalog") {
+                    saveGfVpnSettings(original)
+                } else {
+                    userPreferences = userPreferences.copy(ipv6Enabled = !userPreferences.ipv6Enabled)
+                }
+                gfVpnLatencies = mapOf("newer" to 7L)
+                gfVpnMessage = "newer measurement state"
+            }
+            awaitUi { !gfVpnBusy }
+            assertEquals(mapOf("newer" to 7L), gfVpnLatencies)
+            assertEquals("newer measurement state", gfVpnMessage)
+        }
+    }
+
+    @Test
+    fun `automatic gfVPN refresh waits for a prior user request and retries at bounded intervals`() {
+        val now = 30_000_000L
+        val interval = 6L * 60 * 60 * 1_000
+        val source = GfVpnV2Settings(subscriptionUrls = listOf("https://fixture.example.invalid/sub"))
+        assertFalse(gfVpnAutomaticRefreshDue(source, now, 0))
+        assertFalse(gfVpnAutomaticRefreshDue(source.copy(lastRefreshMs = now - interval + 1), now, 0))
+        val due = source.copy(lastRefreshMs = now - interval)
+        assertTrue(gfVpnAutomaticRefreshDue(due, now, 0))
+        assertFalse(gfVpnAutomaticRefreshDue(due, now, now - 60_000))
+        assertTrue(gfVpnAutomaticRefreshDue(due, now, now - 15 * 60_000))
+        assertFalse(gfVpnAutomaticRefreshDue(due.copy(subscriptionUrls = listOf("invalid")), now, 0))
+        assertTrue(gfVpnAutomaticRefreshDue(due.copy(lastRefreshMs = now + 1), now, 0))
+        val retry = 15L * 60 * 1_000
+        val incomplete = source.copy(lastRefreshMs = now - retry, lastRefreshIncomplete = true)
+        assertFalse(gfVpnAutomaticRefreshDue(incomplete, now - 1, 0))
+        assertTrue(gfVpnAutomaticRefreshDue(incomplete, now, 0))
+        assertFalse(gfVpnAutomaticRefreshDue(incomplete, now, now - 1))
+        assertFalse(gfVpnAutomaticRefreshDue(incomplete.copy(lastRefreshIncomplete = false), now, 0))
+    }
+
+    @Test
+    fun `a failed background subscription keeps cached nodes and retries after fifteen minutes even after reload`() {
+        val requests = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/sub") { exchange ->
+                try {
+                    if (requests.incrementAndGet() == 1) {
+                        exchange.sendResponseHeaders(503, -1)
+                    } else {
+                        val body = "trojan://fixture@new.example.invalid:443#New".toByteArray()
+                        exchange.sendResponseHeaders(200, body.size.toLong())
+                        exchange.responseBody.use { it.write(body) }
+                    }
+                } finally {
+                    exchange.close()
+                }
+            }
+            start()
+        }
+        try {
+            with(desktop) {
+                if (!gfVpnController.supported) return
+                val now = System.currentTimeMillis()
+                val url = "http://127.0.0.1:${server.address.port}/sub"
+                val original = GfVpnV2Settings(
+                    subscriptionUrls = listOf(url),
+                    cachedLinks = listOf(
+                        GfVpnCachedLink(
+                            "trojan://fixture@old.example.invalid:443#Old",
+                            GfVpnV2Catalog.SUBSCRIPTION + url,
+                        ),
+                    ),
+                    lastRefreshMs = now - 6L * 60 * 60 * 1_000,
+                )
+                SwingUtilities.invokeAndWait {
+                    onboarding = false
+                    saveGfVpnSettings(original)
+                    refreshDueGfVpn(now)
+                }
+                awaitUi { !gfVpnAutoRefreshPending }
+                assertEquals(1, requests.get())
+                assertEquals("old.example.invalid", gfVpnNodes.single().host)
+                assertNotNull(gfVpnAutoRefreshError)
+                assertTrue(gfVpnSettings.lastRefreshIncomplete)
+                val retryAt = gfVpnSettings.lastRefreshMs + 15L * 60 * 1_000
+                SwingUtilities.invokeAndWait {
+                    gfVpnSettings = gfVpnController.load().getOrThrow()
+                    gfVpnLastAutoRefreshAttemptMs = 0L
+                    refreshDueGfVpn(retryAt - 1)
+                    assertFalse(gfVpnAutoRefreshPending)
+                    refreshDueGfVpn(retryAt)
+                }
+                awaitUi { !gfVpnAutoRefreshPending }
+                assertEquals(2, requests.get())
+                assertEquals("new.example.invalid", gfVpnNodes.single().host)
+                assertNull(gfVpnAutoRefreshError)
+                assertFalse(gfVpnSettings.lastRefreshIncomplete)
+                assertEquals(gfVpnSettings, gfVpnController.load().getOrThrow())
+            }
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `failed first source load is saved for background retry even when the primary or secondary VPN cannot start`(
+        primary: Boolean,
+    ) {
+        val requests = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/sub") { exchange ->
+                requests.incrementAndGet()
+                try {
+                    exchange.sendResponseHeaders(503, -1)
+                } finally {
+                    exchange.close()
+                }
+            }
+            start()
+        }
+        try {
+            with(desktop) {
+                val original = GfVpnV2Settings(
+                    subscriptionUrls = listOf("http://127.0.0.1:${server.address.port}/sub"),
+                )
+                if (!gfVpnController.supported) {
+                    assertTrue(gfVpnController.prepareStart(original).isFailure)
+                    assertEquals(0, requests.get())
+                    return
+                }
+                SwingUtilities.invokeAndWait {
+                    onboarding = false
+                    saveGfVpnSettings(original)
+                }
+                if (primary) {
+                    val outcome = startGfVpnEngine(false).get(10, TimeUnit.SECONDS)
+                    assertTrue(outcome is DesktopEngineStartOutcome.Failed)
+                } else {
+                    val target = configuredProxyTargetFactories(
+                        setOf(GFVPN_ENGINE_ID), emptySet(), userPreferences.ipv6Enabled,
+                    ).single()
+                    assertThrows(DesktopGfVpnStartFailure::class.java) { target.create() }
+                }
+                awaitUi { gfVpnSettings.lastRefreshIncomplete }
+                assertEquals(1, requests.get())
+                assertTrue(gfVpnNodes.isEmpty())
+                assertNull(policyRuntime.currentPolicySession)
+                assertEquals(gfVpnSettings, gfVpnController.load().getOrThrow())
+                val retryAt = gfVpnSettings.lastRefreshMs + 15L * 60 * 1_000
+                assertFalse(gfVpnAutomaticRefreshDue(gfVpnSettings, retryAt - 1, 0))
+                assertTrue(gfVpnAutomaticRefreshDue(gfVpnSettings, retryAt, 0))
+            }
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `background refresh is single flight and never restores removed sources`(replaceSource: Boolean) {
+        val requests = AtomicInteger()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/sub") { exchange ->
+                requests.incrementAndGet()
+                entered.countDown()
+                try {
+                    check(release.await(5, TimeUnit.SECONDS))
+                    val body = "trojan://fixture@new.example.invalid:443#New".toByteArray()
+                    exchange.sendResponseHeaders(200, body.size.toLong())
+                    exchange.responseBody.use { it.write(body) }
+                } finally {
+                    exchange.close()
+                }
+            }
+            start()
+        }
+        try {
+            with(desktop) {
+                val now = System.currentTimeMillis()
+                val url = "http://127.0.0.1:${server.address.port}/sub"
+                val original = GfVpnV2Settings(
+                    subscriptionUrls = listOf(url),
+                    cachedLinks = listOf(
+                        GfVpnCachedLink(
+                            "trojan://fixture@old.example.invalid:443#Old",
+                            GfVpnV2Catalog.SUBSCRIPTION + url,
+                        ),
+                    ),
+                    lastRefreshMs = now - 6L * 60 * 60 * 1_000,
+                )
+                SwingUtilities.invokeAndWait {
+                    onboarding = false
+                    saveGfVpnSettings(original)
+                    refreshDueGfVpn(now)
+                }
+                if (!gfVpnController.supported) {
+                    assertFalse(gfVpnAutoRefreshPending)
+                    assertEquals(0, requests.get())
+                    assertEquals(original, gfVpnSettings)
+                    return
+                }
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                SwingUtilities.invokeAndWait {
+                    assertTrue(gfVpnAutoRefreshPending)
+                    assertFalse(gfVpnBusy)
+                    assertTrue(desktopEngineReadiness.gfVpnConfigured)
+                    assertEquals("old.example.invalid", gfVpnNodes.single().host)
+                    refreshDueGfVpn(now)
+                    refreshGfVpn()
+                    if (replaceSource) saveGfVpnSettings(GfVpnV2Settings())
+                }
+                release.countDown()
+                awaitUi { !gfVpnAutoRefreshPending }
+                assertEquals(1, requests.get())
+                assertEquals(gfVpnSettings, gfVpnController.load().getOrThrow())
+                if (replaceSource) {
+                    assertEquals(GfVpnV2Settings(), gfVpnSettings)
+                    assertTrue(gfVpnNodes.isEmpty())
+                } else {
+                    assertEquals("new.example.invalid", gfVpnNodes.single().host)
+                    assertTrue(gfVpnSettings.lastRefreshMs >= now)
+                }
+                assertNull(gfVpnAutoRefreshError)
+            }
+        } finally {
+            release.countDown()
+            server.stop(0)
+        }
+    }
+
     @Test
     fun `gfVPN priority changes are idempotent and preserve the last valid order on failure`() {
         with(desktop) {
@@ -89,6 +399,38 @@ internal class MainEngineSettingsActionsTest : MainDesktopActionFixture() {
             userPreferences = userPreferences.copy(engineAutoPriority = listOf("GFVPN"))
             setGfVpnAutoEnabled(false)
             assertEquals(DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY, preferencesStore.load().engineAutoPriority)
+        }
+    }
+
+    @Test
+    fun `secondary gfVPN reports the shared policy without taking primary ownership`() {
+        with(desktop) {
+            val idle = proxyConnectionSnapshot.copy(engineId = "singbox")
+            proxyConnectionSnapshot = idle.copy(
+                state = State.VERIFIED,
+                liveEngineIds = listOf("singbox", GFVPN_ENGINE_ID),
+            )
+            assertTrue(gfVpnSharedPolicyOwned)
+            assertFalse(gfVpnSessionActive)
+            assertEquals(State.VERIFIED, gfVpnConnectionState)
+            proxyConnectionSnapshot = idle.copy(state = State.VERIFIED, liveEngineIds = listOf("singbox"))
+            assertFalse(gfVpnSharedPolicyOwned)
+            assertEquals(State.STOPPED, gfVpnConnectionState)
+            assertTrue(routingEditor.setFinal(RoutingGroupAction.engine(GFVPN_ENGINE_ID)))
+            proxyConnectionSnapshot = idle.copy(
+                state = State.STARTING, operationPending = true, reservedEngineIds = listOf("singbox", GFVPN_ENGINE_ID),
+            )
+            assertTrue(gfVpnSharedPolicyOwned)
+            assertTrue(gfVpnOperationPending)
+            assertEquals(State.STARTING, gfVpnConnectionState)
+            assertTrue(routingEditor.setFinal(RoutingGroupAction.Auto))
+            proxyConnectionSnapshot = idle.copy(
+                state = State.FAILED, reservedEngineIds = listOf("singbox", GFVPN_ENGINE_ID),
+            )
+            assertTrue(gfVpnSharedPolicyOwned)
+            assertEquals(State.FAILED, gfVpnConnectionState)
+            proxyConnectionSnapshot = idle
+            assertFalse(gfVpnSharedPolicyOwned)
         }
     }
 

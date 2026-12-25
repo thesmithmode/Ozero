@@ -2,16 +2,108 @@ package ru.ozero.desktop
 
 import java.io.File
 import java.io.RandomAccessFile
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import javax.swing.SwingUtilities
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 internal class MainEngineImportFailuresTest : MainDesktopActionFixture() {
+    @ParameterizedTest
+    @ValueSource(strings = ["selection", "paste", "busy", "cancel"])
+    fun `slow FPTN file cannot stall Swing or overwrite later input`(change: String) {
+        saveLocalFptnToken()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        with(desktop) {
+            val before = checkNotNull(fptnTokenStore.load())
+            var picks = 0
+            ui = DesktopAppUiOverrides(chooseFptnTokenFile = {
+                picks++
+                home.resolve("alternative.txt").toFile()
+            })
+            try {
+                SwingUtilities.invokeAndWait {
+                    startFptnTokenImport {
+                        assertFalse(SwingUtilities.isEventDispatchThread())
+                        entered.countDown()
+                        try {
+                            check(release.await(10, TimeUnit.SECONDS))
+                            "unrecognized:from-slow-file"
+                        } finally {
+                            finished.countDown()
+                        }
+                    }
+                }
+                assertTrue(entered.await(10, TimeUnit.SECONDS))
+                SwingUtilities.invokeAndWait {
+                    importFptnToken()
+                    assertEquals(1, picks)
+                    importDesktopBackup()
+                    assertEquals("Дождитесь завершения импорта FPTN перед восстановлением.", desktopBackupMessage)
+                    when (change) {
+                        "selection" -> selectedFptnServer = null
+                        "paste" -> assertFalse(saveFptnTokenText("fptn:!"))
+                        "busy" -> desktopBackupRestoring = true
+                        else -> Unit
+                    }
+                }
+                if (change == "cancel") {
+                    runBlocking { withTimeout(10_000) { checkNotNull(fptnTokenImportJob).cancelAndJoin() } }
+                    assertEquals(0L, finished.count)
+                }
+            } finally {
+                release.countDown()
+            }
+            runBlocking { withTimeout(10_000) { checkNotNull(fptnTokenImportJob).join() } }
+            val expectedError = when (change) {
+                "paste" -> "Не удалось прочитать токен FPTN."
+                "busy" -> "Дождитесь завершения операции и отключите FPTN перед заменой токена."
+                else -> null
+            }
+            assertEquals(expectedError, fptnImportError)
+            assertEquals(if (change == "selection") null else before.token.servers.single(), selectedFptnServer)
+            assertTrue(before.rawToken == fptnTokenStore.load()?.rawToken)
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["directory", "bad-encoding"])
+    fun `unsupported FPTN file never replaces the working selection`(kind: String) {
+        saveLocalFptnToken()
+        val picked = if (kind == "directory") {
+            home.toFile()
+        } else {
+            home.resolve("invalid-token.txt").toFile().apply { writeBytes(byteArrayOf(0xC3.toByte(), 0x28)) }
+        }
+        val expected = if (kind == "directory") {
+            "Выберите обычный файл токена FPTN."
+        } else {
+            "Файл токена FPTN должен использовать UTF-8."
+        }
+        with(desktop) {
+            val original = checkNotNull(fptnTokenStore.load())
+            ui = DesktopAppUiOverrides(chooseFptnTokenFile = { picked })
+            importFptnToken()
+            awaitUi { fptnTokenImportJob?.isCompleted == true }
+            assertEquals(expected, fptnImportError)
+            assertEquals(original.rawToken, fptnTokenStore.load()?.rawToken)
+            assertEquals(original.token.servers.single(), selectedFptnServer)
+        }
+    }
+
     @Test
     fun `FPTN rechecks the number of bytes read if the selected file grows`() {
         val tokenFile = home.resolve("growing-token.txt").toFile()
@@ -22,6 +114,7 @@ internal class MainEngineImportFailuresTest : MainDesktopActionFixture() {
         with(desktop) {
             ui = DesktopAppUiOverrides(chooseFptnTokenFile = { staleSize })
             importFptnToken()
+            awaitUi { fptnTokenImportJob?.isCompleted == true }
             assertEquals("Файл токена слишком большой.", fptnImportError)
             assertNull(fptnTokenStore.load())
             assertFalse(desktopEngineReadiness.fptnConfigured)
@@ -38,6 +131,7 @@ internal class MainEngineImportFailuresTest : MainDesktopActionFixture() {
             val before = checkNotNull(selectedFptnServer)
             ui = DesktopAppUiOverrides(chooseFptnTokenFile = { denied })
             importFptnToken()
+            awaitUi { fptnTokenImportJob?.isCompleted == true }
             assertEquals("Не удалось импортировать токен FPTN.", fptnImportError)
             assertEquals(before, selectedFptnServer)
             assertEquals(before, fptnTokenStore.load()?.token?.servers?.single())

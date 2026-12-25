@@ -31,6 +31,8 @@ internal fun ByeDpiDesktopSettingsScreen(
     onSaveSettings: (DesktopByeDpiSettings) -> Unit,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
+    sharedPolicy: Boolean = false,
+    onOpenStrategy: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier
@@ -41,6 +43,14 @@ internal fun ByeDpiDesktopSettingsScreen(
     ) {
         if (!available) InfoCard(unavailableReason)
         failure?.takeIf(String::isNotBlank)?.let { InfoCard(it) }
+        if (onOpenStrategy != null) {
+            OutlinedButton(
+                onClick = onOpenStrategy,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(ru.ozero.desktop.settings.desktopString("strategy_test_open"))
+            }
+        }
         DesktopByeDpiSettingsEditor(
             settings = settings,
             error = settingsError,
@@ -65,7 +75,9 @@ internal fun ByeDpiDesktopSettingsScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (state == DesktopVpnController.State.STOPPED) {
+        if (sharedPolicy) {
+            InfoCard(SHARED_POLICY_ENGINE_MESSAGE)
+        } else if (state == DesktopVpnController.State.STOPPED) {
             Button(
                 onClick = onConnect,
                 enabled = available && !operationPending,

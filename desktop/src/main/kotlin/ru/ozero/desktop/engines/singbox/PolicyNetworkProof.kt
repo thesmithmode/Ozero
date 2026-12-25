@@ -87,3 +87,67 @@ internal class PolicyNetworkProof {
         const val SECOND_RETRY = 5_000_000_000L
     }
 }
+
+/** Three attempts per failure episode, rearmed only by continuously observed verified traffic. */
+internal class PolicyClassifierRecoveryBudget {
+    var inFlight = false
+        private set
+    private var attempts = 0
+    private var lastAttempt: PolicyTime? = null
+    private var healthySince: Long? = null
+    private var lastHealthyObservation: Long? = null
+
+    fun observeHealthy(nowNanos: Long, healthy: Boolean) {
+        if (!healthy || inFlight) {
+            invalidateHealth()
+            return
+        }
+        val previous = lastHealthyObservation
+        if (previous == null || nowNanos - previous !in 0..MAX_OBSERVATION_GAP) {
+            healthySince = nowNanos
+        }
+        lastHealthyObservation = nowNanos
+        val since = checkNotNull(healthySince)
+        // Monotonic ticks, not a wall-clock jump or merely a READY process,
+        // establish a genuinely separate, stable recovery episode.
+        if (attempts > 0 && nowNanos - since >= STABLE_ACTIVE) {
+            attempts = 0
+            lastAttempt = null
+        }
+    }
+
+    fun invalidateHealth() {
+        healthySince = null
+        lastHealthyObservation = null
+    }
+
+    fun claim(now: PolicyTime): Boolean {
+        invalidateHealth()
+        if (inFlight || attempts >= MAX_ATTEMPTS) return false
+        val delay = if (attempts == 1) FIRST_DELAY else SECOND_DELAY
+        if (lastAttempt?.let { now.elapsedSince(it) < delay } == true) return false
+        attempts++
+        inFlight = true
+        return true
+    }
+
+    fun finish(now: PolicyTime) {
+        inFlight = false
+        lastAttempt = now
+    }
+
+    fun reset() {
+        attempts = 0
+        inFlight = false
+        lastAttempt = null
+        invalidateHealth()
+    }
+
+    private companion object {
+        const val MAX_ATTEMPTS = 3
+        const val FIRST_DELAY = 2_000_000_000L
+        const val SECOND_DELAY = 5_000_000_000L
+        const val STABLE_ACTIVE = 60_000_000_000L
+        const val MAX_OBSERVATION_GAP = 15_000_000_000L
+    }
+}

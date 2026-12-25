@@ -603,6 +603,7 @@ def copy_overlay(source: Path) -> None:
         "fptn_host_api.cpp",
         "fptn_host_api.h",
         "fptn_host_runner.cpp",
+        "ozero_linux_owned_tun_device.h",
     ):
         shutil.copy2(OVERLAY / name, host_dir / name)
 

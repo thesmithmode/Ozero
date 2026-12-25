@@ -46,6 +46,44 @@ class SingboxTunLeaseTest(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(self.helper.HelperError):
                 self.helper.validate_singbox_tun_request(invalid)
 
+    def test_only_the_explicit_same_user_live_marked_proxy_can_join_policy_tun(self):
+        proxy_id = "11111111-1111-4111-8111-111111111111"
+        other_id = "22222222-2222-4222-8222-222222222222"
+        tun_id = "33333333-3333-4333-8333-333333333333"
+        proxy = {"uuid": proxy_id, "uid": 1000, "mode": "byedpi", "phase": "active",
+                 "pid": 123, "startTicks": 456, "listenPort": 1080}
+        states = {proxy_id: proxy}
+        request = dict(self.request(), byeDpiLeaseId=proxy_id)
+        self.assertEqual(self.helper.validate_singbox_tun_request(request), request)
+        with mock.patch.object(self.helper, "lease_files", side_effect=lambda: list(states)), \
+             mock.patch.object(self.helper, "read_state", side_effect=states.get), \
+             mock.patch.object(self.helper, "bydpi_listener_state", return_value="owned") as listener:
+            with self.assertRaises(self.helper.HelperError):
+                self.helper.validate_singbox_parent_lease(None, 1000)
+            self.assertIsNone(self.helper.validate_singbox_parent_lease(None, 1000, proxy_id))
+            listener.assert_called_once_with(123, 456, 1080)
+            for wrong_uid, wrong_id in [(1001, proxy_id), (1000, other_id)]:
+                with self.assertRaises(self.helper.HelperError):
+                    self.helper.validate_singbox_parent_lease(None, wrong_uid, wrong_id)
+            listener.return_value = "occupied"
+            with self.assertRaises(self.helper.HelperError):
+                self.helper.validate_singbox_parent_lease(None, 1000, proxy_id)
+            listener.return_value = "owned"
+            states[other_id] = dict(proxy, uuid=other_id)
+            with self.assertRaises(self.helper.HelperError):
+                self.helper.validate_singbox_parent_lease(None, 1000, proxy_id)
+            del states[other_id]
+            states[other_id] = {"uuid": other_id, "uid": 1000, "mode": "fptn-tun", "phase": "active",
+                                "policyGroupId": tun_id}
+            self.assertEqual([other_id], self.helper.validate_singbox_parent_group([other_id], 1000, proxy_id))
+
+        state = dict(self.request(), version=self.helper.STATE_VERSION, uuid=tun_id, uid=1000,
+                     phase="active", parentUuid=None, byeDpiUuid=proxy_id)
+        del state["parentLeaseId"]
+        self.assertEqual(self.helper.validate_singbox_tun_state(state, tun_id), state)
+        with self.assertRaises(self.helper.HelperError):
+            self.helper.validate_singbox_tun_state(dict(state, byeDpiUuid=tun_id), tun_id)
+
     def test_ipv4_only_request_is_valid_when_ipv6_is_disabled(self):
         request = self.request()
         request["addresses"] = [self.helper.POLICY_TUN_IPV4_ADDRESSES[0]]

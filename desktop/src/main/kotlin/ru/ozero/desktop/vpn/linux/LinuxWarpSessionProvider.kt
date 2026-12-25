@@ -95,6 +95,7 @@ internal class LinuxWarpSessionProvider(
             .put("consentHandover", plan.consentHandover)
             .put("dnsServers", jsonArray(dnsServers))
             .put("profile", configIni)
+            .also { request -> plan.policyGroupId?.let { request.put("policyGroupId", it) } }
 
     private fun jsonArray(values: List<String>): org.json.JSONArray =
         org.json.JSONArray().also { array -> values.forEach(array::put) }

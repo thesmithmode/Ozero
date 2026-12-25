@@ -45,11 +45,15 @@ fun RoutingActionSelector(
     label: (RoutingGroupAction) -> String,
     enabled: Boolean = true,
     modifierFor: (RoutingGroupAction) -> Modifier = { Modifier },
+    transports: Map<String, String> = emptyMap(),
     onSelect: (RoutingGroupAction) -> Unit,
 ) {
+    val variants = transports.filterKeys { it in engines }
+    val visibleTransport = selected.engineId?.takeIf { it in variants } ?: variants.keys.firstOrNull()
+    val visibleEngines = engines.filter { it !in variants || it == visibleTransport }
     val choices = buildList {
         add(RoutingGroupAction.Auto)
-        engines.distinct().forEach { add(RoutingGroupAction.engine(it)) }
+        visibleEngines.distinct().forEach { add(RoutingGroupAction.engine(it)) }
         if (selected.kind == RoutingGroupActionKind.ENGINE && selected !in this) add(selected)
         if (directAllowed || selected.kind == RoutingGroupActionKind.DIRECT) add(RoutingGroupAction.Direct)
         add(RoutingGroupAction.Block)
@@ -65,6 +69,18 @@ fun RoutingActionSelector(
                 label = { Text(label(action)) },
                 modifier = modifierFor(action),
             )
+        }
+    }
+    if (variants.size > 1 && selected.engineId in variants) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            variants.forEach { (id, name) ->
+                FilterChip(
+                    selected = selected.engineId == id,
+                    onClick = { onSelect(RoutingGroupAction.engine(id)) },
+                    enabled = enabled,
+                    label = { Text(name) },
+                )
+            }
         }
     }
     if (selected.kind == RoutingGroupActionKind.AUTO) {
@@ -169,6 +185,7 @@ fun RoutingGroupEditor(
     nameLabel: String = "Название группы",
     actionLabel: String = "Действие",
     actionText: (RoutingGroupAction) -> String = ::defaultRoutingActionLabel,
+    transports: Map<String, String> = emptyMap(),
     platformFields: @Composable () -> Unit = {},
 ) {
     var catalogQuery by remember(draft.original.id) { mutableStateOf("") }
@@ -204,6 +221,7 @@ fun RoutingGroupEditor(
                 availableEngineIds,
                 directAllowed,
                 actionText,
+                transports = transports,
             ) { onDraftChange(draft.copy(actionKind = it.kind, engineId = it.engineId)) }
             RoutingGroupDnsSelector(draft, directAllowed) { onDraftChange(draft.copy(dnsMode = it)) }
             Text("GeoIP / GeoSite и списки правил")

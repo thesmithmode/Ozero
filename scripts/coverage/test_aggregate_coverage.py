@@ -1,3 +1,4 @@
+import ast
 import fnmatch
 import hashlib
 import gzip
@@ -95,6 +96,17 @@ class AggregateTest(unittest.TestCase):
             (coverage.PYTHON_MODULES[0], 3): [(2, 2)],
             (coverage.POLICY_PROBE, 1): [(1, 2)],
         })
+
+    def test_bridge_probe_source_is_counted_at_its_exact_generated_lines(self):
+        source = "desktop/linux/helper-src/core-bridge-probe-lookups.template"
+        self.assertIn(source, coverage.PYTHON_TARGETS)
+        repo = Path.cwd()
+        marker = b"def bridge_probe_descriptors("
+        source_lines = (repo / source).read_bytes().splitlines()
+        generated_lines = (repo / coverage.HELPER).read_bytes().splitlines()
+        source_line = next(i for i, line in enumerate(source_lines, 1) if line.startswith(marker))
+        generated_line = next(i for i, line in enumerate(generated_lines, 1) if line.startswith(marker))
+        self.assertEqual((source, source_line), coverage.helper_mapping(repo)[generated_line])
 
     def test_missing_standalone_probe_fails_closed(self):
         self.make_reports()
@@ -370,6 +382,11 @@ class AggregateTest(unittest.TestCase):
                     coverage.add_native_reports(group, reports, defaultdict(list), defaultdict(list))
                 for name in coverage.FPTN_INLINE_HEADERS:
                     reports.append(self.gcov(name, str(next(root.rglob(name))), [0, 1]))
+            else:
+                with self.assertRaisesRegex(ValueError, "ozero_linux_owned_tun_device.h"):
+                    coverage.add_native_reports(group, reports, defaultdict(list), defaultdict(list))
+                for name in coverage.FPTN_DESKTOP_INLINE_HEADERS:
+                    reports.append(self.gcov(name, str(next(root.rglob(name))), [0, 1]))
             coverage.add_native_reports(group, reports, self.lines, self.branches)
             self.gcov(sources[0].stem, str(sources[0]), [])
             with self.assertRaisesRegex(ValueError, "missing gcov branch"):
@@ -418,6 +435,18 @@ class AggregateTest(unittest.TestCase):
         duplicate.write_text("package actual.pkg\nfun other() = false")
         coverage.production_sources(self.root, missing)
         self.assertIn("Ambiguous JaCoCo source actual/pkg/New.kt", missing[-1])
+
+    def test_installed_desktop_harness_still_requires_line_evidence(self):
+        harness = self.root / "desktop/src/smoke/kotlin/InstalledChecks.kt"
+        harness.parent.mkdir(parents=True)
+        harness.write_text("package pkg\nfun checkInstalled() = true")
+        report = self.root / "report.xml"
+        report.write_text("<report/>")
+        missing = []
+        sources = coverage.production_sources(self.root, missing)
+        self.assertEqual(sources["pkg/InstalledChecks.kt"], harness)
+        coverage.verify_production_sources(sources, report, missing)
+        self.assertIn(f"JaCoCo missing executable production source: {harness}", missing)
 
     def test_jacoco_recovers_unexecuted_implementation_once_and_filters_bridge(self):
         cli = Path(os.environ.get("JACOCO_CLI", "/tmp/jacococli.jar"))
@@ -478,6 +507,7 @@ class AggregateTest(unittest.TestCase):
             missing = []
             coverage.stage_production_classes(self.root, {"pkg/Foo"}, {"pkg/Foo": ids}, output, missing)
             self.assertIn("incompatible", missing[0])
+            self.assertIn("pkg/Foo", missing[0])
 
     def test_shared_ui_platforms_keep_distinct_bytecode_and_reject_unknown_ids(self):
         ids = {}
@@ -824,6 +854,195 @@ class AggregateTest(unittest.TestCase):
         coverage.verify_execution_inventory(self.root, missing)
         for target in ("app/build/jacoco", "shared-routing-ui", "old.exec"):
             self.assertTrue(any(target in issue for issue in missing), missing)
+
+    def test_genuine_installed_workloads_are_required_not_unplanned_or_optional(self):
+        scenarios = {
+            "fptn", "ipv6-block", "policy-gfvpn", "policy-groups",
+            "policy-ordinary", "tgwss-grouped", "tgwss-secondary",
+        }
+        installed = {
+            f"desktop/build/jacoco/installed-linux/{name}.exec" for name in scenarios
+        }
+        for artifact, paths in coverage.execution_inventory().items():
+            if artifact == "coverage-desktop":
+                paths = paths | installed
+            for path in paths:
+                target = self.root / artifact / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b"fixture")
+        missing = []
+        coverage.verify_execution_inventory(self.root, missing)
+        self.assertFalse(missing)
+        directory = self.root / "coverage-desktop/desktop/build/jacoco/installed-linux"
+        (directory / "fptn.exec").unlink()
+        (directory / "ipv6-block.exec").write_bytes(b"")
+        (directory / "unplanned.exec").write_bytes(b"fixture")
+        missing = []
+        coverage.verify_execution_inventory(self.root, missing)
+        self.assertEqual(
+            {
+                "JaCoCo missing or empty execution data: coverage-desktop/desktop/build/jacoco/installed-linux/fptn.exec",
+                "JaCoCo missing or empty execution data: coverage-desktop/desktop/build/jacoco/installed-linux/ipv6-block.exec",
+                "JaCoCo unexpected execution data: coverage-desktop/desktop/build/jacoco/installed-linux/unplanned.exec",
+            },
+            set(missing),
+        )
+
+    def test_installed_inventory_matches_the_verified_producer_scenarios(self):
+        tree = ast.parse(Path("desktop/tests/installed_linux_coverage.py").read_text())
+        mapping, = [
+            node.value for node in tree.body
+            if isinstance(node, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id == "SCENARIOS" for target in node.targets
+            )
+        ]
+        self.assertIsInstance(mapping, ast.Dict)
+        self.assertEqual(set(coverage.INSTALLED_LINUX_SCENARIOS), {ast.literal_eval(key) for key in mapping.keys})
+
+    def test_installed_verification_receipt_requires_same_run_complete_exact_execution_bytes(self):
+        directory = self.root / "coverage-desktop" / coverage.INSTALLED_EXEC_DIR
+        directory.mkdir(parents=True)
+        origin = ("429", "a" * 40)
+        recorded = {"run_id": origin[0], "workflow_sha": origin[1], "checkout_sha": origin[1],
+                    "package_sha256": "c" * 64}
+        data = {name: ("fixture-" + name).encode() for name in coverage.INSTALLED_LINUX_SCENARIOS}
+        completed = {name: hashlib.sha256(contents).hexdigest() for name, contents in data.items()}
+
+        def restore():
+            (directory / "origin.json").write_text(json.dumps(recorded))
+            (directory / "completed.json").write_text(json.dumps(completed))
+            for name, contents in data.items():
+                (directory / (name + ".exec")).write_bytes(contents)
+
+        restore()
+        missing = []
+        coverage.verify_installed_execution_receipt(self.root, origin, missing)
+        self.assertFalse(missing)
+        for variant in ("foreign-run", "foreign-checkout", "diagnostic-only", "missing-scenario",
+                        "unplanned-scenario", "tampered-exec", "empty-exec", "invalid-digest"):
+            with self.subTest(variant=variant):
+                restore()
+                if variant == "foreign-run":
+                    (directory / "origin.json").write_text(json.dumps({**recorded, "run_id": "430"}))
+                elif variant == "foreign-checkout":
+                    (directory / "origin.json").write_text(json.dumps({**recorded, "checkout_sha": "b" * 40}))
+                elif variant == "diagnostic-only":
+                    (directory / "completed.json").unlink()
+                elif variant == "missing-scenario":
+                    (directory / "completed.json").write_text(json.dumps({
+                        key: digest for key, digest in completed.items() if key != "fptn"
+                    }))
+                elif variant == "unplanned-scenario":
+                    (directory / "completed.json").write_text(json.dumps({**completed, "other": "0" * 64}))
+                elif variant == "tampered-exec":
+                    (directory / "fptn.exec").write_bytes(b"changed")
+                elif variant == "empty-exec":
+                    (directory / "fptn.exec").write_bytes(b"")
+                else:
+                    (directory / "completed.json").write_text(json.dumps({**completed, "fptn": False}))
+                missing = []
+                coverage.verify_installed_execution_receipt(self.root, origin, missing)
+                self.assertEqual(len(missing), 1)
+                self.assertIn("JaCoCo installed Linux:", missing[0])
+        restore()
+        missing = []
+        coverage.verify_installed_execution_receipt(self.root, None, missing)
+        self.assertIn("JaCoCo installed Linux: no verified repository coverage origin", missing)
+
+    def test_same_run_desktop_serializer_test_fixture_is_not_android_production_hit(self):
+        fixture = "ru/ozero/corebackup/AppBackupSerializer"
+        desktop_name = "ru/ozero/desktop/Example"
+        desktop = self.root / "coverage-desktop"
+        test_class = desktop / "desktop/build/classes/kotlin/test" / (fixture + ".class")
+        test_class.parent.mkdir(parents=True)
+        test_class.write_bytes(b"synthetic serializer test variant")
+        fixture_id = coverage.jacoco_id(test_class)
+        linux = desktop / "desktop/build/jacoco"
+        linux.mkdir(parents=True)
+        origin = "429 " + "a" * 40
+        (desktop / "coverage-origin.txt").write_text(origin)
+        (linux / "linux-origin.txt").write_text(origin)
+        (linux / "linux-completed.txt").write_text("linux")
+        measured = {fixture, desktop_name}
+        raw = defaultdict(set)
+        execution = linux / "test.exec"
+        missing = []
+        with patch.object(coverage, "exec_class_ids", return_value={
+            fixture: {fixture_id},
+            desktop_name: {"desktop-production-id"},
+        }):
+            hits = coverage.production_hits(
+                Path("unused"), [("desktop/build/jacoco/test.exec", execution, {desktop_name})],
+                missing, root=self.root, raw=raw, measured=measured,
+            )
+        self.assertFalse(missing)
+        self.assertEqual(hits, {desktop_name: {"desktop-production-id"}})
+        self.assertEqual(raw[fixture], {fixture_id})
+
+    def test_desktop_serializer_fixture_exclusion_requires_exact_unit_test_provenance(self):
+        fixture = "ru/ozero/corebackup/BackupSettingsSerializer"
+        desktop_name = "ru/ozero/desktop/Example"
+        desktop = self.root / "coverage-desktop"
+        test_class = desktop / "desktop/build/classes/kotlin/test" / (fixture + ".class")
+        test_class.parent.mkdir(parents=True)
+        test_class.write_bytes(b"synthetic serializer test variant")
+        fixture_id = coverage.jacoco_id(test_class)
+        linux = desktop / "desktop/build/jacoco"
+        linux.mkdir(parents=True)
+        origin = "429 " + "a" * 40
+        (desktop / "coverage-origin.txt").write_text(origin)
+        (linux / "linux-origin.txt").write_text(origin)
+        (linux / "linux-completed.txt").write_text("linux")
+        measured = {fixture, desktop_name}
+        unit = "desktop/build/jacoco/test.exec"
+
+        def hit(label, identity=fixture_id, names=None):
+            missing = []
+            with patch.object(coverage, "exec_class_ids", return_value={
+                fixture: {identity},
+                desktop_name: {"desktop-production-id"},
+            }):
+                hits = coverage.production_hits(
+                    Path("unused"), [(label, linux / "test.exec", names or {desktop_name})],
+                    missing, root=self.root, measured=measured,
+                )
+            self.assertFalse(missing)
+            return hits.get(fixture)
+
+        # Only the known, exact fixture ID in a desktop unit-test execution is excluded.
+        self.assertIsNone(hit(unit))
+        self.assertIsNone(hit(f"desktop/build/jacoco/windows/{next(iter(coverage.WINDOWS_SHARDS))}/test.exec"))
+        for label in ("Android", "GFVPN", "desktop/build/jacoco/installed-linux/fptn.exec",
+                      "shared-routing-ui/build/jacoco/jvmTest.exec", "desktop/build/jacoco/windows/unknown/test.exec"):
+            self.assertEqual(hit(label), {fixture_id})
+        self.assertEqual(hit(unit, "different-id"), {"different-id"})
+        self.assertEqual(hit(unit, names=measured), {fixture_id})
+
+        # A same-named compiled production class or unverified fixture never authorizes exclusion.
+        main = desktop / "desktop/build/classes/kotlin/main" / (fixture + ".class")
+        main.parent.mkdir(parents=True)
+        main.write_bytes(b"desktop production class")
+        self.assertEqual(hit(unit), {fixture_id})
+        main.unlink()
+        (linux / "linux-origin.txt").write_text("430 " + "a" * 40)
+        self.assertEqual(hit(unit), {fixture_id})
+        (linux / "linux-origin.txt").write_text(origin)
+        (linux / "linux-completed.txt").unlink()
+        self.assertEqual(hit(unit), {fixture_id})
+        (linux / "linux-completed.txt").write_text("linux")
+        test_class.unlink()
+        self.assertEqual(hit(unit), {fixture_id})
+
+    def test_linux_package_carries_only_the_known_serializer_fixture_evidence(self):
+        workflow = Path(".github/workflows/desktop.yml").read_text()
+        cells = re.findall(r"for serializer in (.+); do", workflow)
+        self.assertEqual(len(cells), 1)
+        self.assertEqual(
+            set(cells[0].split()),
+            {name.rsplit("/", 1)[1] for name in coverage.DESKTOP_SERIALIZER_TEST_FIXTURES},
+        )
+        self.assertIn('path="desktop/build/classes/kotlin/test/ru/ozero/corebackup/$serializer.class"', workflow)
+        self.assertNotIn("desktop/build/classes/kotlin/test;", workflow)
 
     def test_method_on_already_covered_line_cannot_disappear_or_change_signature(self):
         source, merged = self.root / "source.xml", self.root / "merged.xml"

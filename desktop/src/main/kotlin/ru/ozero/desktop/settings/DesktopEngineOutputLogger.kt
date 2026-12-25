@@ -10,23 +10,39 @@ internal class DesktopEngineOutputLogger(
         DesktopLogStore().append(level, name, message)
     },
 ) {
-    fun drain(input: InputStream, onLine: (String) -> Unit = {}): Thread = Thread({
-        runCatching {
-            input.bufferedReader(Charsets.UTF_8).use { reader -> capture(reader, onLine) }
+    fun drain(input: InputStream, onLine: (String) -> Unit = {}): Thread =
+        launchReader(input, onLine, {}, protocolOnly = false)
+
+    /** Consume complete protocol lines, but never persist raw native output or truncated frames. */
+    fun drainProtocol(input: InputStream, onFinished: () -> Unit, onLine: (String) -> Unit): Thread =
+        launchReader(input, onLine, onFinished, protocolOnly = true)
+
+    private fun launchReader(
+        input: InputStream,
+        onLine: (String) -> Unit,
+        onFinished: () -> Unit,
+        protocolOnly: Boolean,
+    ): Thread = Thread({
+        try {
+            runCatching {
+                input.bufferedReader(Charsets.UTF_8).use { reader -> capture(reader, onLine, protocolOnly) }
+            }
+        } finally {
+            runCatching(onFinished)
         }
     }, "ozero-$component-output").apply {
         isDaemon = true
         start()
     }
 
-    private fun capture(reader: BufferedReader, onLine: (String) -> Unit) {
+    private fun capture(reader: BufferedReader, onLine: (String) -> Unit, protocolOnly: Boolean) {
         val rateLimit = EngineOutputRateLimit()
         while (true) {
             val line = readBoundedLine(reader) ?: return
             val message = line.text.trim()
             if (message.isEmpty()) continue
-            runCatching { onLine(message) }
-            if (rateLimit.tryAcquire()) recordLine(message, line.truncated)
+            if (!protocolOnly || !line.truncated) runCatching { onLine(message) }
+            if (!protocolOnly && rateLimit.tryAcquire()) recordLine(message, line.truncated)
         }
     }
 

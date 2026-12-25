@@ -100,6 +100,27 @@ class DesktopMasqueAdapterRegistrationTest {
         assertTrue(Files.list(privateRoot()).use { it.findAny().isEmpty })
     }
 
+    @Test
+    fun `registration timeout retains stubborn exact child and original failure until close retry`() {
+        var workspace: Path? = null
+        val process = FakeProcess(forceAfter = 100)
+        val adapter = adapter { _, launched, _ ->
+            workspace = launched
+            Files.writeString(launched.resolve("config.json"), PROFILE_JSON)
+            process
+        }
+        val failure = assertThrows(MasqueException::class.java) { adapter.register(acceptedTerms = true) }
+        assertTrue(failure.message.orEmpty().contains("timed out"))
+        assertTrue(failure.suppressed.any { it.message.orEmpty().contains("did not stop") })
+        assertTrue(adapter.hasPendingRegistrationCleanup)
+        assertTrue(process.isAlive)
+        assertTrue(Files.exists(requireNotNull(workspace)))
+        process.finish()
+        adapter.close()
+        assertFalse(adapter.hasPendingRegistrationCleanup)
+        assertFalse(Files.exists(requireNotNull(workspace)))
+    }
+
     private fun adapter(launch: (List<String>, Path, Path) -> Process): DesktopMasqueAdapter {
         val binary = Files.createTempFile(directory, "usque-", ".bin")
         if (Files.getFileStore(binary).supportsFileAttributeView("posix")) {

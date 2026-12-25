@@ -7,8 +7,10 @@ and suppressed; its network commands operate inside the server namespace.
 
 import hashlib
 import http.client
+import ipaddress
 import json
 import os
+import pwd
 from pathlib import Path
 import secrets
 import select
@@ -19,13 +21,14 @@ import sys
 import tempfile
 import time
 
-
 SERVER_IP = "10.77.0.1"
 TARGET_IP = "198.18.0.1"
 PORT = 4430
 HTTP_PORT = 18080
 TUN = "ozero-fptn"
 SNI = "example.test"
+TUN_ADDRESSES = {("10.0.0.1", 32), ("fd00::1", 126)}
+TUN_MTU = 1420
 QUIET = subprocess.DEVNULL
 
 
@@ -171,9 +174,58 @@ def isolated_server(args):
     os.execv(executable, [executable, *server_args])
 
 
-def run_session(namespace, runner, username, password, fingerprint, expected, processes):
+def tun_state(namespace):
+    result = ip(namespace, "-j", "address", "show", "dev", TUN, check=False)
+    if result.returncode != 0:
+        return None
+    rows = json.loads(result.stdout)
+    if len(rows) != 1 or rows[0]["ifname"] != TUN or rows[0]["ifindex"] <= 0:
+        raise RuntimeError("Invalid isolated FPTN TUN identity")
+    return rows[0]
+
+
+def require_configured_tun(namespace, index, mtu=TUN_MTU):
+    state = tun_state(namespace)
+    if state is None or state["ifindex"] != index or state["mtu"] != mtu or "UP" not in state["flags"]:
+        raise RuntimeError("The original preconfigured FPTN TUN changed")
+    addresses = {(str(ipaddress.ip_address(row["local"])), row["prefixlen"])
+                 for row in state["addr_info"] if row["scope"] == "global"}
+    if addresses != TUN_ADDRESSES:
+        raise RuntimeError("The original FPTN TUN addresses changed")
+
+
+def retire_owned_tun(namespace, index):
+    state = tun_state(namespace)
+    if state is not None:
+        if state["ifindex"] != index:
+            raise RuntimeError("Refusing to retire a replaced FPTN TUN")
+        # Deleting the exact persistent device also retires its own test routes.
+        ip(namespace, "tuntap", "del", "dev", TUN, "mode", "tun")
     assert_detached(namespace)
-    process = spawn(inside(namespace, runner), control=True)
+
+
+def prepare_owned_tun(namespace, user, mtu=TUN_MTU):
+    assert_detached(namespace)
+    ip(namespace, "tuntap", "add", "dev", TUN, "mode", "tun",
+       "user", str(user.pw_uid), "group", str(user.pw_gid))
+    index = tun_state(namespace)["ifindex"]
+    try:
+        ip(namespace, "link", "set", "dev", TUN, "mtu", str(mtu))
+        ip(namespace, "address", "add", "10.0.0.1/32", "dev", TUN)
+        ip(namespace, "-6", "address", "add", "fd00::1/126", "dev", TUN, "nodad")
+        ip(namespace, "link", "set", "dev", TUN, "up")
+        require_configured_tun(namespace, index, mtu)
+    except BaseException:
+        retire_owned_tun(namespace, index)
+        raise
+    return index
+
+
+def start_unprivileged_runner(namespace, runner, user, username, password, fingerprint, processes):
+    # The runner cannot use capabilities or create/configure a replacement
+    # interface; it receives only the exact existing TUN's kernel UID ownership.
+    process = spawn(inside(namespace, "setpriv", "--reuid", str(user.pw_uid), "--regid", str(user.pw_gid),
+                           "--clear-groups", "--no-new-privs", "--", runner), control=True)
     processes.append(process)
     request = {
         "version": 1,
@@ -184,34 +236,100 @@ def run_session(namespace, runner, username, password, fingerprint, expected, pr
         "username": username,
         "password": password,
         "interfaceName": TUN,
+        "mtu": TUN_MTU,
     }
     process.stdin.write(json.dumps(request).encode() + b"\n")
     process.stdin.flush()
-    ready = event(process)
-    if ready.get("event") != "READY" or ready.get("interfaceName") != TUN:
-        raise RuntimeError(f"FPTN handshake failed (code {ready.get('code')})")
-    if ready.get("version") != 1:
-        raise RuntimeError("Unexpected FPTN route plan version")
-    ip(namespace, "route", "add", TARGET_IP + "/32", "dev", TUN)
-    route = json.loads(ip(namespace, "-j", "route", "get", TARGET_IP).stdout)
-    if len(route) != 1 or route[0].get("dev") != TUN:
-        raise RuntimeError("Test traffic is not routed through the FPTN tunnel")
-    before_rx, before_tx = link_stats(namespace)
-    run_probe(namespace, expected)
-    after_rx, after_tx = link_stats(namespace)
-    if after_rx <= before_rx or after_tx <= before_tx:
-        raise RuntimeError("FPTN tunnel did not carry traffic in both directions")
-    process.stdin.write(b"\n")
-    process.stdin.flush()
-    process.stdin.close()
-    if event(process, 45).get("event") != "STOPPED" or process.wait(timeout=15) != 0:
-        raise RuntimeError("FPTN runner did not stop cleanly")
-    assert_detached(namespace)
+    return process
+
+
+def require_unprivileged_attachment(process, runner, namespace, user):
+    pid = process.pid
+    status = dict(row.split(":", 1) for row in Path(f"/proc/{pid}/status").read_text().splitlines()
+                  if ":" in row)
+    if (list(map(int, status["Uid"].split())) != [user.pw_uid] * 4
+            or int(status["CapEff"].strip(), 16) != 0 or int(status["CapPrm"].strip(), 16) != 0
+            or status["NoNewPrivs"].strip() != "1"
+            or Path(os.readlink(f"/proc/{pid}/exe")).resolve() != Path(runner).resolve()
+            or os.stat(f"/proc/{pid}/ns/net").st_ino != os.stat(f"/run/netns/{namespace}").st_ino):
+        raise RuntimeError("The real FPTN runner was not the expected unprivileged peer process")
+    descriptors = []
+    for path in Path(f"/proc/{pid}/fd").iterdir():
+        try:
+            if os.readlink(path) == "/dev/net/tun":
+                descriptors.append(path.name)
+        except FileNotFoundError:
+            continue
+    if len(descriptors) != 1:
+        raise RuntimeError("The FPTN runner did not retain one actual TUN descriptor")
+    fields = Path(f"/proc/{pid}/fdinfo/{descriptors[0]}").read_text().splitlines()
+    if not any(line.startswith("iff:") and line.split(":", 1)[1].strip() == TUN for line in fields):
+        raise RuntimeError("The FPTN runner did not attach its precreated named TUN")
+
+
+def run_session(namespace, runner, user, username, password, fingerprint, expected, processes):
+    index = prepare_owned_tun(namespace, user)
+    process = None
+    try:
+        process = start_unprivileged_runner(namespace, runner, user, username, password, fingerprint, processes)
+        ready = event(process)
+        if ready.get("event") != "READY" or ready.get("interfaceName") != TUN:
+            raise RuntimeError(f"FPTN handshake failed (code {ready.get('code')})")
+        if ready.get("version") != 1:
+            raise RuntimeError("Unexpected FPTN route plan version")
+        require_unprivileged_attachment(process, runner, namespace, user)
+        require_configured_tun(namespace, index)
+        ip(namespace, "route", "add", TARGET_IP + "/32", "dev", TUN)
+        route = json.loads(ip(namespace, "-j", "route", "get", TARGET_IP).stdout)
+        if len(route) != 1 or route[0].get("dev") != TUN:
+            raise RuntimeError("Test traffic is not routed through the FPTN tunnel")
+        before_rx, before_tx = link_stats(namespace)
+        run_probe(namespace, expected)
+        after_rx, after_tx = link_stats(namespace)
+        if after_rx <= before_rx or after_tx <= before_tx:
+            raise RuntimeError("FPTN tunnel did not carry traffic in both directions")
+        process.stdin.write(b"\n")
+        process.stdin.flush()
+        process.stdin.close()
+        if event(process, 45).get("event") != "STOPPED" or process.wait(timeout=15) != 0:
+            raise RuntimeError("FPTN runner did not stop cleanly")
+        # Only the root owner retires a persistent TUN; the unprivileged native
+        # process must have closed its descriptor without altering its state.
+        require_configured_tun(namespace, index)
+        print("OZERO_FPTN_NATIVE_PRECREATED_UNPRIVILEGED_TRAFFIC_OK", flush=True)
+    finally:
+        if process is not None:
+            reap(process)
+        retire_owned_tun(namespace, index)
+
+
+def verify_refused_tun(namespace, runner, user, username, password, fingerprint, processes, wrong_mtu=False):
+    index = prepare_owned_tun(namespace, user, TUN_MTU + 10) if wrong_mtu else None
+    process = None
+    try:
+        process = start_unprivileged_runner(namespace, runner, user, username, password, fingerprint, processes)
+        rejection = event(process)
+        if (rejection.get("event") != "ERROR" or rejection.get("code") != 5
+                or process.wait(timeout=15) == 0):
+            raise RuntimeError("FPTN runner accepted a missing or misconfigured owned TUN")
+        if index is None:
+            assert_detached(namespace)
+        else:
+            # No privileged configure call may repair a deliberately bad MTU.
+            require_configured_tun(namespace, index, TUN_MTU + 10)
+    finally:
+        if process is not None:
+            reap(process)
+        if index is not None:
+            retire_owned_tun(namespace, index)
 
 
 def main(runner, server, passwd):
-    if os.geteuid() != 0:
-        raise RuntimeError("The isolated FPTN peer requires root on the CI runner")
+    from scoped_startup_smoke import run_scoped_startup
+
+    if os.geteuid() != 0 or int(os.environ.get("SUDO_UID", "0")) <= 0:
+        raise RuntimeError("The isolated FPTN peer requires root and the real unprivileged CI caller")
+    user = pwd.getpwuid(int(os.environ["SUDO_UID"]))
     runner, server, passwd = (str(Path(p).resolve(strict=True)) for p in (runner, server, passwd))
     suffix = secrets.token_hex(4)
     server_ns, client_ns = "fptn-s-" + suffix, "fptn-c-" + suffix
@@ -276,8 +394,13 @@ def main(runner, server, passwd):
                                str(HTTP_PORT), "--bind", TARGET_IP, "--directory", webroot))
             processes.append(web)
             wait_listener(server_ns, web, HTTP_PORT)
+            for wrong_mtu in (False, True):
+                verify_refused_tun(client_ns, runner, user, username, password, fingerprint, processes, wrong_mtu)
+            print("OZERO_FPTN_NATIVE_MISSING_AND_WRONG_TUN_REFUSED_OK", flush=True)
             for _ in range(2):
-                run_session(client_ns, runner, username, password, fingerprint, expected, processes)
+                run_session(client_ns, runner, user, username, password, fingerprint, expected, processes)
+            run_scoped_startup(sys.modules[__name__], client_ns, server_ns, runner, user,
+                               username, password, fingerprint, expected)
             if server_process.poll() is not None:
                 raise RuntimeError("FPTN peer exited during reconnect")
             server_process.terminate()

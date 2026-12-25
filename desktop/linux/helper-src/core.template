@@ -39,13 +39,17 @@ AWG_GO_PATH = "/usr/libexec/ozero/amneziawg-go"
 AWG_PATH = "/usr/libexec/ozero/awg"
 AWG_MANIFEST_PATH = "/usr/libexec/ozero/warp-source-manifest.json"
 RESOLVECTL_PATH = "/usr/bin/resolvectl"
+BUSCTL_PATH = "/usr/bin/busctl"
 NFT_PATH = "/usr/sbin/nft"
 NFT_DNS_TABLE = "ozero_dns"
+NFT_BOUND_TABLE = "ozero_bound_ipv4"
 SYSTEMD_RESOLVED_RUNTIME_FILES = ("/run/systemd/resolve/stub-resolv.conf", "/run/systemd/resolve/resolv.conf")
 RESOLV_CONF = "/etc/resolv.conf"
 NSSWITCH_CONF = "/etc/nsswitch.conf"
 BYEDPI_PATH = "/usr/libexec/ozero/ciadpi"
 SINGBOX_PATH = "/usr/libexec/ozero/sing-box"
+SINGBOX_LIBRARY_DIRECTORY = "/usr/libexec/ozero"
+SINGBOX_LIBRARY_PATH = SINGBOX_LIBRARY_DIRECTORY + "/libcronet.so"
 STATE_DIRECTORY = "/run/ozero-vpn"
 PACKAGE_SHUTDOWN_MARKER_PATH = STATE_DIRECTORY + "/package-shutdown"
 HEV_CONFIG_DIRECTORY = "/run/ozero-vpn-config"
@@ -88,14 +92,36 @@ TGWSS_SOCKS_IPS = frozenset({
 })
 ROUTE_TABLE = 20280
 TGWSS_ROUTE_TABLE = 20281
+# The pinned sing-tun auto_route=false IPv6 inbound still creates an oif lookup.
+CLASSIFIER_IPV6_ROUTE_TABLE = 20282
+CLASSIFIER_IPV6_ROUTE_METRIC = 1024
 ROUTE_GUARD_METRIC = 32767
+# Fixed early local-output rules precede ordinary foreign policy routing.
+# Priorities below this range must be empty except for the kernel local rule.
+EARLY_BYPASS_PRIORITY = 100
+EARLY_MARK_PRIORITY = 101
+EARLY_CAPTURE_PRIORITY = 102
+EARLY_REJECT_PRIORITY = 103
+EARLY_CONTINUE_PRIORITY = 104
 BYPASS_PRIORITY = 10000
 MARK_PRIORITY = 10001
 TUNNEL_PRIORITY = 19000
 TGWSS_MARK_PRIORITY = 9999
 BRIDGE_TABLE_INDEX_BASE = 20300
-BRIDGE_TABLE_INDEX_COUNT = 1
+BRIDGE_TABLE_INDEX_COUNT = 3
 BRIDGE_RULE_INDEX_BASE = 18000
+# On Linux the pinned Bridge probes IPv6 with RTM_GETROUTE 2000:: oif parent.
+# These private lookup slots service exactly that query; they are not egress routes.
+BRIDGE_PROBE_TABLE_BASE = 20310
+# New probe rules precede early local capture; old journals retain 17990.
+BRIDGE_PROBE_EARLY_RULE_BASE = 90
+BRIDGE_PROBE_RULE_BASE = 17990
+BRIDGE_PROBE_PROTOCOL = 243
+BRIDGE_PROBE_DESTINATION = "2000::/128"
+BRIDGE_PROBE_METRIC = 1024
+# Separate protocol identity for our guarded Bridge return-address routes in main.
+BRIDGE_RETURN_GUARD_PROTOCOL = 242
+MAX_BRIDGE_HOST_LINKS = 256
 MIN_MTU = 576
 MAX_MTU = 9000
 MAX_PLAN_BYTES = 262144
@@ -119,6 +145,7 @@ SINGBOX_LOG_LEVEL = re.compile(r"^(WARN|WARNING|ERROR)(?:\[[^]]{1,32}\])?\s+")
 ENGINE_LOG_LEVEL = re.compile(r"^(WARN|WARNING|ERROR|FATAL|PANIC)\b")
 HELPER_DIAGNOSTIC_OUTPUT_LOCK = threading.Lock()
 DIAGNOSTIC_REQUEST_MODES = {
+    "startup-guard",
     "routes",
     "warp",
     "hev",
@@ -207,6 +234,18 @@ class MissingHelperDependency(HelperError):
     pass
 
 
+class UnreachableIpv6Observation(HelperError):
+    """A known numeric IPv6 route-get probe has no route."""
+
+
+class AmbiguousTunnelObservationError(HelperError):
+    """More than one possible route owner; not authority to disconnect."""
+
+
+class AmbiguousTunnelOwnerError(HelperError):
+    """More than one process holds a tunnel descriptor."""
+
+
 class TunUnavailableError(HelperError):
     pass
 
@@ -223,6 +262,10 @@ class ResolverInspectionError(HelperError):
     pass
 
 
+class ResolvedNonExclusiveRoot(ResolverInspectionError):
+    pass
+
+
 class ResolverActivationTimeout(ResolverInspectionError):
     pass
 
@@ -236,7 +279,10 @@ class DnsRedirectError(HelperError):
 
 
 class ResidualRoutingPolicyError(HelperError):
-    pass
+    def __init__(self, message, family=None, priority=None):
+        super().__init__(message)
+        self.family = family
+        self.priority = priority
 
 
 class WireGuardObservationError(HelperError):
@@ -269,17 +315,23 @@ class SessionCapacityError(HelperError):
 @@OZERO_HELPER_CORE_REQUEST_AND_BROKER_MANIFESTS@@
 @@OZERO_HELPER_LEASE_STATE@@
 @@OZERO_HELPER_CORE_ROUTE_LEASES@@
+@@OZERO_HELPER_CORE_ROUTE_CONFLICT_INSPECTION@@
 @@OZERO_HELPER_CORE_VPN_HANDOVER@@
 @@OZERO_HELPER_CORE_ROUTE_PLAN@@
+@@OZERO_HELPER_CORE_ROUTE_OBSERVATION_AND_STATE@@
+@@OZERO_HELPER_CORE_BRIDGE_PROBE_LOOKUPS@@
 @@OZERO_HELPER_CORE_BRIDGE_ROUTE_OPERATIONS@@
 @@OZERO_HELPER_CORE_TUN_ROUTES_AND_DNS@@
+@@OZERO_HELPER_CORE_DNS_GUARD@@
 @@OZERO_HELPER_CORE_WARP_LEASE@@
 @@OZERO_HELPER_CORE_PROCESS_LAUNCH@@
 @@OZERO_HELPER_CORE_LEASE_SUPERVISION@@
 @@OZERO_HELPER_CORE_TGWSS_RELAY@@
 @@OZERO_HELPER_SINGBOX_VALIDATION@@
 @@OZERO_HELPER_CORE_SESSION_BROKER@@
+@@OZERO_HELPER_CORE_SESSION_BROKER_LIFECYCLE@@
 @@OZERO_HELPER_CORE_SESSION_START@@
+@@OZERO_HELPER_CORE_SESSION_START_LEASES@@
 def main(arguments):
     global STOP_REQUESTED
     try:

@@ -7,16 +7,22 @@ import java.security.MessageDigest
 import java.net.NetworkInterface
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import org.json.JSONObject
 import ru.ozero.desktop.engines.urnetwork.WindowsUrnetworkInterfaceConfigurator
 import ru.ozero.desktop.vpn.core.TunnelOptions
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.DesktopProxyChainEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
+import ru.ozero.desktop.vpn.routing.isMarkedStandaloneByeDpi
 import ru.ozero.desktop.vpn.routing.LinuxRouteConfigurator
+import ru.ozero.desktop.vpn.routing.LinuxStartupGuardLease
+import ru.ozero.desktop.vpn.routing.RoutingHostname
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.routing.RouteInputs
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
@@ -42,12 +48,16 @@ internal class SingboxPolicyTunRunner(
     private val pollIntervalMillis: Long = 50,
     private val runtimeOwner: AutoCloseable? = null,
 ) : AutoCloseable {
-    private val lock = Any()
+    private val lock = ReentrantLock()
     private var deviceLease: AutoCloseable? = null
     private var routeLease: AutoCloseable? = null
-    private var targets: List<PolicyTunTarget> = emptyList()
+
+    @Volatile private var targets: List<PolicyTunTarget> = emptyList()
     private var closed = false
     private var observedSession = 0L
+    private val targetQuiescence = RetainedTargetQuiescence(lock, process)
+
+    @Volatile private var classifierFailure = false
 
     @Volatile private var currentState: State = State.Stopped
 
@@ -55,6 +65,37 @@ internal class SingboxPolicyTunRunner(
         private set
 
     fun state(): State = currentState
+
+    val retainedTargetIds: List<String> get() = targets.map(PolicyTunTarget::engineId)
+
+    val canRecoverClassifier: Boolean get() = classifierFailure &&
+        currentState is State.Failed &&
+        process.supportsRetainedRestart
+
+    /** Recover only the classifier, preserving every active engine target and route lease. */
+    fun recoverClassifier(): State = lock.withLock {
+        val resourcesHeld = deviceLease != null && routeLease != null
+        val targetsHealthy = targets.none(PolicyTunTarget::isExited)
+        val eligible = canRecoverClassifier && !closed && resourcesHeld
+        if (!eligible || !targetsHealthy) {
+            classifierFailure = false
+            return@withLock currentState
+        }
+        val replacement = process.restartRetained()
+        val ready = replacement is PolicyTunProcess.State.Running && awaitInterface(RoutePlan.SINGBOX_LINUX_INTERFACE)
+        if (ready && process.state() is PolicyTunProcess.State.Running && targets.none(PolicyTunTarget::isExited)) {
+            classifierFailure = false
+            currentState = State.Active
+            observeExit()
+        } else {
+            // A process that may still be alive cannot be replaced a second time.
+            classifierFailure = replacement is PolicyTunProcess.State.Failed && targets.none(PolicyTunTarget::isExited)
+            val cause = (replacement as? PolicyTunProcess.State.Failed)?.cause
+                ?: IllegalStateException("The classifier could not recover.")
+            failedState("Classifier recovery failed; protected routes remain leased.", cause)
+        }
+        currentState
+    }
 
     private fun hasOwnedResources(): Boolean = deviceLease != null || routeLease != null || targets.isNotEmpty()
 
@@ -90,11 +131,11 @@ internal class SingboxPolicyTunRunner(
         bypassLan: Boolean = false,
         consentHandover: Boolean = false,
         ipv6Enabled: Boolean = true,
-    ): State = synchronized(lock) {
+    ): State = lock.withLock {
         check(!closed) { "The sing-box policy TUN runner is closed." }
         when (val state = currentState) {
-            State.Starting, State.Active, State.Stopping -> return@synchronized state
-            is State.Failed -> if (hasOwnedResources()) return@synchronized state
+            State.Starting, State.Active, State.Stopping -> return@withLock state
+            is State.Failed -> if (hasOwnedResources()) return@withLock state
             State.Stopped -> Unit
         }
         require(targets.isNotEmpty()) { "At least one live desktop engine target is required." }
@@ -109,6 +150,7 @@ internal class SingboxPolicyTunRunner(
         ipv6Enabled: Boolean,
     ): State {
         effectiveIpv6Enabled = null
+        classifierFailure = false
         this.targets = targets.toList()
         val config = try {
             val active = targets.first()
@@ -211,42 +253,45 @@ internal class SingboxPolicyTunRunner(
     }
 
     /** On process failure, leave routes/guard active. Explicit stop removes process → routes → device. */
-    fun stop(): State = synchronized(lock) {
+    fun stop(): State = lock.withLock {
         currentState = State.Stopping
         val stopped = try {
             process.stop()
         } catch (failure: Exception) {
-            return@synchronized failedState("sing-box did not stop; route protection remains active.", failure)
+            return@withLock failedState("sing-box did not stop; route protection remains active.", failure)
         }
         if (stopped !is PolicyTunProcess.State.Stopped) {
             val failure = IllegalStateException(
                 (stopped as? PolicyTunProcess.State.Failed)?.failure ?: "sing-box did not stop.",
             )
-            return@synchronized failedState("sing-box did not stop; route protection remains active.", failure)
+            return@withLock failedState("sing-box did not stop; route protection remains active.", failure)
         }
+        // Only a confirmed classifier stop makes its previous exit observers
+        // stale. A failed Stop may still need target-loss quiescence.
+        observedSession++
         try {
             routeLease?.close()
             routeLease = null
         } catch (failure: Exception) {
-            return@synchronized failedState("Protected routes could not be released; retry cleanup.", failure)
+            return@withLock failedState("Protected routes could not be released; retry cleanup.", failure)
         }
         try {
             deviceLease?.close()
             deviceLease = null
         } catch (failure: Exception) {
-            return@synchronized failedState("The TUN device lease could not be released; retry cleanup.", failure)
+            return@withLock failedState("The TUN device lease could not be released; retry cleanup.", failure)
         }
         try {
             closeTargetsInReverse()
         } catch (failure: Exception) {
-            return@synchronized failedState("One or more engine targets could not be stopped; retry cleanup.", failure)
+            return@withLock failedState("One or more engine targets could not be stopped; retry cleanup.", failure)
         }
         effectiveIpv6Enabled = null
         currentState = State.Stopped
         currentState
     }
 
-    override fun close() = synchronized(lock) {
+    override fun close() = lock.withLock {
         if (stop() == State.Stopped) {
             closed = true
             try {
@@ -275,7 +320,9 @@ internal class SingboxPolicyTunRunner(
     private fun observeExit() {
         val session = ++observedSession
         process.exitSignal()?.whenComplete { _, _ ->
-            markRuntimeFailed(session, "sing-box exited unexpectedly; protected routes remain leased.")
+            markRuntimeFailed(
+                session, "sing-box exited unexpectedly; protected routes remain leased.", classifier = true,
+            )
         }
         targets.forEach { target ->
             target.exitSignal()?.whenComplete { _, _ ->
@@ -287,9 +334,42 @@ internal class SingboxPolicyTunRunner(
         }
     }
 
-    private fun markRuntimeFailed(session: Long, reason: String) = synchronized(lock) {
-        if (session == observedSession && !closed && currentState == State.Active) {
-            currentState = State.Failed(reason)
+    private fun markRuntimeFailed(session: Long, reason: String, classifier: Boolean = false) {
+        val report = report@{
+            if (session != observedSession || closed) return@report
+            if (currentState == State.Active) {
+                classifierFailure = classifier
+                currentState = State.Failed(reason)
+            } else if (!classifier) {
+                // A retained native target loss cannot be repaired by restarting the classifier.
+                classifierFailure = false
+            }
+            if (!classifier) {
+                targetQuiescence.schedule(
+                    session,
+                    isCurrent = {
+                        val guardHeld = routeLease != null && currentState is State.Failed
+                        session == observedSession && !closed && guardHeld
+                    },
+                    onFailure = {
+                        failedState(
+                            "Target lost; classifier quiescence failed. Retry Stop; route leases remain held.",
+                            it,
+                        )
+                    },
+                )
+            }
+        }
+        if (lock.tryLock()) {
+            try {
+                report()
+            } finally {
+                lock.unlock()
+            }
+        } else {
+            // A helper reader may also deliver the READY response the runner is
+            // waiting for. Never block that reader on this lifecycle lock.
+            CompletableFuture.runAsync { lock.withLock(report) }
         }
     }
 
@@ -379,18 +459,37 @@ internal class SingboxPolicyTunRunner(
     }
 
     companion object {
-        fun extractBundled(): SingboxPolicyTunRunner = extractBundled(
-            runtimeExtractor = BundledSingboxRuntime::extract,
-            operatingSystem = System.getProperty("os.name").orEmpty(),
-            copyWintun = { path -> copyWintunRuntime(path) },
-            processFactory = { linux, runtime ->
-                if (linux) {
-                    LinuxHelperPolicyTunProcess()
-                } else {
-                    BundledPolicyTunProcess(DesktopSingboxProcess(runtime.executable))
-                }
-            },
-        )
+        fun extractBundled(): SingboxPolicyTunRunner = extractWithStartupGuard(null)
+
+        internal fun extractGuardedBundled(guard: LinuxStartupGuardLease): SingboxPolicyTunRunner =
+            extractWithStartupGuard(guard)
+
+        private fun extractWithStartupGuard(startupGuard: LinuxStartupGuardLease?): SingboxPolicyTunRunner =
+            extractBundled(
+                runtimeExtractor = BundledSingboxRuntime::extract,
+                operatingSystem = System.getProperty("os.name").orEmpty(),
+                copyWintun = { path -> copyWintunRuntime(path) },
+                processFactory = { linux, runtime ->
+                    if (linux) {
+                        LinuxHelperPolicyTunProcess()
+                    } else {
+                        BundledPolicyTunProcess(DesktopSingboxProcess(runtime.executable))
+                    }
+                },
+                startupGuard = startupGuard,
+            )
+
+        internal fun resolveStartupGuardedUpstreams(hosts: List<String>, ipv6Enabled: Boolean): List<String> {
+            require(hosts.all(RoutingHostname::isNumericCandidate)) {
+                "Startup protection requires separately scoped DNS for upstream hostnames."
+            }
+            // Never instantiate or call the ordinary external DoH resolver while
+            // the loopback-only startup packet gate is active.
+            val numericOnly = UpstreamBypassResolver(lookup = {
+                throw RouteConfigurationException("Unscoped startup DNS lookup was refused")
+            })
+            return numericOnly.resolve(hosts, ipv6Enabled)
+        }
 
         internal fun policyRoutePlan(
             config: SingboxPolicyTunConfig,
@@ -453,7 +552,16 @@ internal class SingboxPolicyTunRunner(
             operatingSystem: String,
             copyWintun: (Path) -> Unit,
             processFactory: (linux: Boolean, runtime: BundledSingboxRuntime) -> PolicyTunProcess,
+        ): SingboxPolicyTunRunner = extractBundled(runtimeExtractor, operatingSystem, copyWintun, processFactory, null)
+
+        private fun extractBundled(
+            runtimeExtractor: () -> BundledSingboxRuntime,
+            operatingSystem: String,
+            copyWintun: (Path) -> Unit,
+            processFactory: (linux: Boolean, runtime: BundledSingboxRuntime) -> PolicyTunProcess,
+            startupGuard: LinuxStartupGuardLease?,
         ): SingboxPolicyTunRunner {
+            require(startupGuard == null || operatingSystem.startsWith("Linux", ignoreCase = true))
             val runtime = runtimeExtractor()
             try {
                 val os = operatingSystem
@@ -466,6 +574,8 @@ internal class SingboxPolicyTunRunner(
                             config.addresses,
                             config.mtu,
                             config.parentHelperLeaseId,
+                            config.groupedParentHelperLeaseIds,
+                            config.linuxByeDpiLeaseId,
                         )
                     }
                 } else {
@@ -481,10 +591,7 @@ internal class SingboxPolicyTunRunner(
                     }
                 }
                 val routeFactory = PolicyTunRouteLeaseFactory { config, consentHandover ->
-                    val hosts = UpstreamBypassResolver().resolve(config.upstreamHosts, config.upstreamIpv6Enabled)
-                    val plan = policyRoutePlan(config, hosts, linux, consentHandover)
-                    val lease = (if (linux) LinuxRouteConfigurator() else WindowsRouteConfigurator()).activate(plan)
-                    ResolvedPolicyTunRouteLease(lease, hosts)
+                    activatePolicyRoute(config, consentHandover, linux, startupGuard)
                 }
                 return SingboxPolicyTunRunner(
                     process = processFactory(linux, runtime),
@@ -497,6 +604,28 @@ internal class SingboxPolicyTunRunner(
                 runCatching { runtime.close() }.onFailure { addSuppressedFailure(failure, it) }
                 throw failure
             }
+        }
+
+        private fun activatePolicyRoute(
+            config: SingboxPolicyTunConfig,
+            consentHandover: Boolean,
+            linux: Boolean,
+            startupGuard: LinuxStartupGuardLease?,
+        ): ResolvedPolicyTunRouteLease {
+            val hosts = when {
+                linux &&
+                    config.upstreamHosts.isEmpty() &&
+                    isMarkedStandaloneByeDpi("byedpi", config.linuxByeDpiLeaseId) -> emptyList()
+                startupGuard != null -> resolveStartupGuardedUpstreams(config.upstreamHosts, config.upstreamIpv6Enabled)
+                else -> UpstreamBypassResolver().resolve(config.upstreamHosts, config.upstreamIpv6Enabled)
+            }
+            val plan = policyRoutePlan(config, hosts, linux, consentHandover)
+            val lease = when {
+                startupGuard != null -> LinuxRouteConfigurator().activateGuarded(plan, startupGuard)
+                linux -> LinuxRouteConfigurator().activate(plan)
+                else -> WindowsRouteConfigurator().activate(plan)
+            }
+            return ResolvedPolicyTunRouteLease(lease, hosts)
         }
 
         internal fun openWindowsDevice(
@@ -588,6 +717,56 @@ internal class RetryableWindowsDeviceLease(
     }
 }
 
+/** The target-loss operation is scoped to one protected runner generation, never the broker reader. */
+private class RetainedTargetQuiescence(
+    private val lock: ReentrantLock,
+    private val process: PolicyTunProcess,
+) {
+    private var requestedSession: Long? = null
+
+    // Called with the runner lock held. The worker reacquires it before any I/O.
+    fun schedule(session: Long, isCurrent: () -> Boolean, onFailure: (Throwable) -> Unit) {
+        if (!process.supportsRetainedQuiesce || requestedSession == session || !isCurrent()) return
+        requestedSession = session
+        // Never wait for the helper's reply on the reader delivering a target
+        // exit, and don't make explicit Stop compete with a replacement owner.
+        runCatching {
+            Thread(
+                { retryQuiescence(isCurrent, onFailure) }, "ozero-policy-target-loss",
+            ).apply { isDaemon = true }.start()
+        }.onFailure {
+            // If thread creation itself failed, use an existing executor
+            // worker rather than abandoning the protected session.
+            runCatching { CompletableFuture.runAsync { retryQuiescence(isCurrent, onFailure) } }
+                .onFailure(onFailure)
+        }
+    }
+
+    private fun retryQuiescence(isCurrent: () -> Boolean, onFailure: (Throwable) -> Unit) {
+        var failure: Throwable = IllegalStateException("Retained classifier quiescence could not be confirmed.")
+        for (backoff in longArrayOf(0, 150, 600)) {
+            // A successful explicit Stop invalidates this worker during its
+            // backoff; never hold the runner lock while waiting to retry.
+            try {
+                if (backoff > 0) Thread.sleep(backoff)
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                failure = interrupted
+                break
+            }
+            failure = lock.withLock {
+                if (!isCurrent()) return
+                val result = runCatching { process.quiesceRetained() }
+                if (result.getOrDefault(false)) return
+                result.exceptionOrNull()
+                    ?: (process.state() as? PolicyTunProcess.State.Failed)?.cause
+                    ?: failure
+            }
+        }
+        lock.withLock { if (isCurrent()) onFailure(failure) }
+    }
+}
+
 internal interface PolicyTunProcess {
     fun start(configJson: String, privateDataDirectory: Path): State
     fun start(
@@ -598,6 +777,10 @@ internal interface PolicyTunProcess {
     ): State = start(configJson, privateDataDirectory)
     fun state(): State
     fun exitSignal(): CompletionStage<Int>?
+    val supportsRetainedRestart: Boolean get() = false
+    fun restartRetained(): State = State.Failed("Classifier recovery is unavailable on this platform.")
+    val supportsRetainedQuiesce: Boolean get() = false
+    fun quiesceRetained(): Boolean = false
     fun stop(): State
 
     sealed interface State {
@@ -706,6 +889,7 @@ internal interface PolicyTunTarget : DesktopPolicyTunOutboundTarget, AutoCloseab
 
 internal data class PolicyTunTargetFactory(
     val engineId: String,
+    val cleanupAfterFailedStart: AutoCloseable? = null,
     val create: () -> PolicyTunTarget,
 )
 
@@ -717,13 +901,15 @@ internal class PolicyTunTargetProxy private constructor(
     private val session: ProxyEngineSession,
     private val engineOwner: AutoCloseable?,
     private val routingTarget: ru.ozero.desktop.vpn.routing.DesktopRoutingProxyTarget,
+    private val markedByeDpiSupportsIpv6: Boolean,
 ) : PolicyTunTarget {
     private var closed = false
 
     override val isBridge: Boolean = false
-    override val supportsIpv6: Boolean = engineId.lowercase() in IPV6_PROXY_ENGINES
+    override val supportsIpv6: Boolean = engineId.lowercase() in IPV6_PROXY_ENGINES || markedByeDpiSupportsIpv6
     override val interfaceName: String? = null
     override val parentHelperLeaseId: String? = null
+    override val linuxByeDpiLeaseId: String? get() = session.linuxByeDpiLeaseId
     override val startsAfterProtectedRoutes: Boolean = false
     override fun startAfterProtectedRoutes(bypassRoutes: Collection<String>) = Unit
     override fun outboundJson(): JSONObject = JSONObject(routingTarget.singboxOutboundJson()).put("tag", "engine")
@@ -763,6 +949,8 @@ internal class PolicyTunTargetProxy private constructor(
         internal fun supportsEngine(engine: DesktopProxyEngine): Boolean =
             engine.id in ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory.supportedEngineIds() ||
                 engine.id == "singbox" ||
+                engine.id == "byedpi" &&
+                System.getProperty("os.name").startsWith("Linux", ignoreCase = true) ||
                 engine is ru.ozero.desktop.engines.gfvpn.StagedGfVpnV2Engine ||
                 engine is DesktopProxyChainEngine
 
@@ -771,42 +959,97 @@ internal class PolicyTunTargetProxy private constructor(
             configJson: String,
             upstreamHosts: List<String>,
             routingEngineId: String = engine.id,
-        ): PolicyTunTargetProxy {
-            require(
-                supportsEngine(engine),
-            ) {
+        ): PolicyTunTargetProxy = startWithOwnership(engine, configJson, upstreamHosts, routingEngineId, false)
+
+        /** Factories transfer their newly allocated owner even if input admission fails. */
+        fun startOwned(
+            engine: DesktopProxyEngine,
+            configJson: String,
+            upstreamHosts: List<String>,
+            routingEngineId: String = engine.id,
+        ): PolicyTunTargetProxy = startWithOwnership(engine, configJson, upstreamHosts, routingEngineId, true)
+
+        private fun validateAdmission(
+            engine: DesktopProxyEngine,
+            routingEngineId: String,
+            upstreamHosts: List<String>,
+            configJson: String,
+        ) {
+            require(supportsEngine(engine)) {
                 "Only a desktop SOCKS proxy engine can be used as policy TUN egress."
             }
             require(ru.ozero.desktop.vpn.routing.DesktopRoutingPolicyJson.isRoutingIdentifier(routingEngineId)) {
                 "Desktop routing engine identifier is invalid."
             }
-            require(upstreamHosts.isNotEmpty()) { "A proxy target must declare upstream bypass endpoints." }
+            require((engine.id == "byedpi") == (routingEngineId == "byedpi")) {
+                "Standalone ByeDPI cannot masquerade as another policy target."
+            }
+            val automaticOpera = engine.id == ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory.OPERA_ID &&
+                routingEngineId == "opera" &&
+                ru.ozero.desktop.engines.opera.OperaDesktopConfig.parse(configJson).serverAddress == null
+            val standaloneByeDpi = engine.id == "byedpi" && routingEngineId == "byedpi"
+            require(upstreamHosts.isNotEmpty() || standaloneByeDpi || automaticOpera) {
+                "A proxy target must declare upstream bypass endpoints."
+            }
+        }
+
+        private fun resolvedOperaUpstreamHosts(session: ProxyEngineSession, declared: List<String>): List<String> {
+            val selected = session.operaSelectedUpstreamHost ?: return declared.also {
+                require(it.isNotEmpty()) { "Automatic Opera did not report its selected endpoint" }
+            }
+            require(
+                ru.ozero.desktop.engines.opera.OperaServerAddress
+                    .parse("selected.example,$selected:1").ipv4 == selected &&
+                    ru.ozero.desktop.vpn.core.DesktopInternetVerifier.isGlobalAddress(selected)
+            ) { "Invalid selected Opera upstream address" }
+            return listOf(selected)
+        }
+
+        private fun startWithOwnership(
+            engine: DesktopProxyEngine,
+            configJson: String,
+            upstreamHosts: List<String>,
+            routingEngineId: String,
+            ownsBeforeAdmission: Boolean,
+        ): PolicyTunTargetProxy {
             val owner = engine as? AutoCloseable
+            try {
+                validateAdmission(engine, routingEngineId, upstreamHosts, configJson)
+            } catch (failure: Throwable) {
+                if (ownsBeforeAdmission) failPolicyTargetStartup(failure, listOfNotNull(owner))
+                throw failure
+            }
             val session = try {
                 engine.start(configJson)
             } catch (failure: Throwable) {
-                runCatching { owner?.close() }.onFailure { addSuppressedFailure(failure, it) }
-                throw failure
+                failPolicyTargetStartup(failure, listOfNotNull(owner))
             }
-            val routingTarget = try {
+            val (routingTarget, protectedHosts) = try {
+                val selectedHosts = when {
+                    engine is ru.ozero.desktop.engines.gfvpn.StagedGfVpnV2Engine ->
+                        engine.engine.policyUpstreamHosts(upstreamHosts)
+                    engine.id == ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory.OPERA_ID ->
+                        resolvedOperaUpstreamHosts(session, upstreamHosts)
+                    else -> upstreamHosts
+                }
                 ru.ozero.desktop.vpn.routing.DesktopRoutingProxyTarget.fromRunningSession(
                     session = session,
                     engineId = routingEngineId,
-                    upstreamHosts = upstreamHosts,
-                )
+                    upstreamHosts = selectedHosts,
+                ) to selectedHosts
             } catch (failure: Throwable) {
-                runCatching { session.close() }.onFailure { addSuppressedFailure(failure, it) }
-                runCatching { owner?.close() }.onFailure { addSuppressedFailure(failure, it) }
-                throw failure
+                failPolicyTargetStartup(failure, listOfNotNull(session, owner))
             }
             return PolicyTunTargetProxy(
                 engineId = routingEngineId,
                 host = session.host,
                 port = session.port,
-                upstreamHosts = upstreamHosts.distinct(),
+                upstreamHosts = protectedHosts.distinct(),
                 session = session,
                 engineOwner = owner,
                 routingTarget = routingTarget,
+                markedByeDpiSupportsIpv6 = isMarkedStandaloneByeDpi(routingEngineId, session.linuxByeDpiLeaseId) &&
+                    supportsByeDpiPolicyIpv6(configJson),
             )
         }
     }
@@ -828,6 +1071,7 @@ internal class PolicyTunTargetBridge(
     override val host: String? = null
     override val port: Int? = null
     override val parentHelperLeaseId: String? get() = outboundTarget.parentHelperLeaseId
+    override val policyGroupId: String? get() = outboundTarget.policyGroupId
     override val startsAfterProtectedRoutes: Boolean get() = startAfterRoutes != null
     override fun outboundJson(): JSONObject = outboundTarget.outboundJson()
     override fun startAfterProtectedRoutes(bypassRoutes: Collection<String>) {
@@ -842,6 +1086,13 @@ internal class PolicyTunTargetBridge(
             engineId: String,
             target: ru.ozero.desktop.engines.fptn.DesktopFptnEgressTarget,
             owner: AutoCloseable,
+        ) = fromFptn(engineId, target, owner, null)
+
+        fun fromFptn(
+            engineId: String,
+            target: ru.ozero.desktop.engines.fptn.DesktopFptnEgressTarget,
+            owner: AutoCloseable,
+            policyGroupId: String?,
         ) = PolicyTunTargetBridge(
             DesktopPolicyTunBridgeTarget(
                 engineId,
@@ -849,6 +1100,7 @@ internal class PolicyTunTargetBridge(
                 target.upstreamHosts,
                 target.parentHelperLeaseId,
                 supportsIpv6 = target.addresses.any { it.substringBefore('/').contains(':') },
+                policyGroupId = policyGroupId,
             ),
             owner,
             exited = { target.exit.isDone || !target.isReady() },
@@ -860,7 +1112,8 @@ internal class PolicyTunTargetBridge(
             target: ru.ozero.desktop.engines.warp.DesktopWarpEgressTarget,
             owner: AutoCloseable,
             isAlive: () -> Boolean,
-            exitSignal: CompletionStage<*>? = null,
+            exitSignal: CompletionStage<*>? = target.exitSignal,
+            policyGroupId: String? = null,
         ) = PolicyTunTargetBridge(
             DesktopPolicyTunBridgeTarget(
                 engineId,
@@ -868,9 +1121,10 @@ internal class PolicyTunTargetBridge(
                 target.upstreamHosts,
                 target.parentHelperLeaseId,
                 supportsIpv6 = target.addresses.any { it.substringBefore('/').contains(':') },
+                policyGroupId = policyGroupId,
             ),
             owner,
-            exited = { !target.ready || !isAlive() },
+            exited = { exitSignal?.toCompletableFuture()?.isDone == true || !target.ready || !isAlive() },
             exit = exitSignal,
         )
 
@@ -878,6 +1132,13 @@ internal class PolicyTunTargetBridge(
             engineId: String,
             target: ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopEgressTarget,
             owner: AutoCloseable,
+        ) = fromUrnetwork(engineId, target, owner, null)
+
+        fun fromUrnetwork(
+            engineId: String,
+            target: ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopEgressTarget,
+            owner: AutoCloseable,
+            policyGroupId: String?,
         ) = PolicyTunTargetBridge(
             DesktopPolicyTunBridgeTarget(
                 engineId,
@@ -885,6 +1146,7 @@ internal class PolicyTunTargetBridge(
                 target.metadata.controlPlaneEndpoints.map { it.address }.distinct(),
                 target.metadata.parentHelperLeaseId,
                 supportsIpv6 = target.metadata.addresses.any { it.substringBefore('/').contains(':') },
+                policyGroupId = policyGroupId,
             ),
             owner,
             exited = {
@@ -898,3 +1160,10 @@ internal class PolicyTunTargetBridge(
         )
     }
 }
+
+/** The user may explicitly disable IPv6 in the native arguments. */
+private fun supportsByeDpiPolicyIpv6(config: String): Boolean = runCatching {
+    val args = JSONObject(config).optString("args", ru.ozero.desktop.settings.DesktopByeDpiSettings.DEFAULT_ARGS)
+    val options = checkNotNull(ru.ozero.desktop.engines.byedpi.ByeDpiDesktopArguments.parse(args))
+    "-X" !in options && "--no-ipv6" !in options
+}.getOrDefault(false)

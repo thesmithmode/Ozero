@@ -25,6 +25,7 @@ fun RoutingPolicyDefaults(
     enabled: Boolean = true,
     actionModifier: (RoutingGroupAction) -> Modifier = { Modifier },
     privateModifier: Modifier = Modifier,
+    transports: Map<String, String> = emptyMap(),
 ) {
     RoutingActionSelector(
         selected = config.finalAction,
@@ -33,6 +34,7 @@ fun RoutingPolicyDefaults(
         label = actionLabel,
         enabled = enabled,
         modifierFor = actionModifier,
+        transports = transports,
         onSelect = onFinalAction,
     )
     RoutingDnsProviderSelector(config.dnsProvider, onDnsProvider, enabled)

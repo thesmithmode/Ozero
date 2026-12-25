@@ -8,6 +8,8 @@ import traceback
 import unittest
 from unittest import mock
 
+from test_singbox_run_mode import run_request, socks_config
+
 
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
 loader = importlib.machinery.SourceFileLoader("ozero_net_helper_remaining_broker_paths", str(HELPER_PATH))
@@ -16,6 +18,7 @@ helper = importlib.util.module_from_spec(spec)
 loader.exec_module(helper)
 LEASE_ID = "01234567-89ab-cdef-0123-456789abcdef"
 REQUEST_ID = "12345678-1234-4234-8234-123456789abc"
+POLICY_ID = "87654321-4321-4321-8321-cba987654321"
 
 
 class HelperDiagnosticFrameTest(unittest.TestCase):
@@ -122,12 +125,13 @@ class HelperSingboxRunCleanupTest(unittest.TestCase):
             validate_installation=mock.DEFAULT,
             lease_lock=mock.DEFAULT,
             validate_singbox_run_leases=mock.DEFAULT,
+            write_state=mock.DEFAULT,
             start_singbox_process=mock.DEFAULT,
             wait_for_singbox_process_privileges=mock.DEFAULT,
             monitor_managed_process=mock.DEFAULT,
         )
         patches = stack.start()
-        patches["validate_singbox_run_leases"].return_value = {"uuid": LEASE_ID}
+        patches["validate_singbox_run_leases"].return_value = {"uuid": POLICY_ID}
         patches["start_singbox_process"].return_value = process, 12
         patches["wait_for_singbox_process_privileges"].return_value = True
         patches["monitor_managed_process"].return_value = None
@@ -135,7 +139,7 @@ class HelperSingboxRunCleanupTest(unittest.TestCase):
         return patches
 
     def request(self):
-        return {"bridgeInterface": "ozero-policy", "config": "{}"}
+        return helper.validate_singbox_run_request(run_request(socks_config()))
 
     def test_cleanup_stops_process_and_removes_policy_state(self):
         process = mock.Mock(pid=42)
@@ -146,7 +150,7 @@ class HelperSingboxRunCleanupTest(unittest.TestCase):
             lease = helper.start_singbox_run_lease(LEASE_ID, 1000, 1000, self.request(), None)
             lease.stop()
         terminate.assert_called_once_with(process)
-        cleanup.assert_called_once_with(LEASE_ID, 1000)
+        cleanup.assert_called_once_with(POLICY_ID, 1000, LEASE_ID)
         patches["validate_installation"].assert_called_once_with(require_singbox=True)
 
     def test_cleanup_preserves_both_process_and_tun_failures(self):

@@ -1,7 +1,9 @@
+import contextlib
 import importlib.machinery
 import importlib.util
 import io
 import os
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -49,6 +51,69 @@ class UnownedLeaseRecoveryTest(unittest.TestCase):
             self.assertFalse(helper.recover_unowned_lease_state())
         recover.assert_not_called()
 
+    def test_admission_serializes_no_live_owner_recovery_with_manifest_publication(self):
+        admission = threading.Lock()
+        recovering = threading.Event()
+        release = threading.Event()
+        manifests = []
+        leases = [LEASE]
+        recovered = []
+        published = threading.Event()
+        adopted_id = "22222222-2222-4222-8222-222222222222"
+        brokers = [helper.SessionBroker(1000 + i, 1000 + i, 0, io.StringIO()) for i in range(2)]
+
+        def recover():
+            recovering.set()
+            if not release.wait(3):
+                raise AssertionError("Test recovery was not released")
+            recovered.extend(leases)
+            leases.clear()
+
+        def publish(index):
+            manifests.append({"pid": 10 + index, "startTicks": 77, "uid": 1000 + index, "leaseIds": []})
+            if index == 0:
+                leases.append(adopted_id)
+            else:
+                published.set()
+
+        errors = []
+        def admit(index):
+            try:
+                helper.admit_persistent_broker(brokers[index])
+            except BaseException as failure:
+                errors.append(failure)
+
+        with (
+            mock.patch.object(helper, "broker_admission_lock", side_effect=lambda: admission),
+            mock.patch.object(helper, "lease_lock", side_effect=contextlib.nullcontext),
+            mock.patch.object(helper, "package_shutdown_in_progress", return_value=False),
+            mock.patch.object(helper, "recover_orphaned_broker_manifests"),
+            mock.patch.object(helper, "read_broker_manifests", side_effect=lambda: list(manifests)),
+            mock.patch.object(helper, "proc_start_ticks", return_value=77),
+            mock.patch.object(helper, "lease_files", side_effect=lambda: list(leases)),
+            mock.patch.object(helper, "recover_remaining_lease_state", side_effect=recover),
+            mock.patch.object(brokers[0], "_write_manifest", side_effect=lambda: publish(0)),
+            mock.patch.object(brokers[1], "_write_manifest", side_effect=lambda: publish(1)),
+        ):
+            first = threading.Thread(target=admit, args=(0,))
+            second = threading.Thread(target=admit, args=(1,))
+            first.start()
+            try:
+                self.assertTrue(recovering.wait(3))
+                second.start()
+                self.assertFalse(published.wait(0.1))
+            finally:
+                release.set()
+                first.join(3)
+                if second.ident is not None:
+                    second.join(3)
+        self.assertFalse(first.is_alive())
+        self.assertFalse(second.is_alive())
+        self.assertEqual([], errors)
+        self.assertTrue(published.is_set())
+        self.assertEqual([LEASE], recovered)
+        self.assertEqual([adopted_id], leases)
+
     def test_broker_start_runs_recovery_and_survives_a_failed_cleanup(self):
         for failure in (None, helper.HelperError("A VPN network lease could not be fully removed")):
             with self.subTest(failure=failure):
@@ -62,6 +127,7 @@ class UnownedLeaseRecoveryTest(unittest.TestCase):
                 with (
                     mock.patch.object(helper, "recover_orphaned_broker_manifests") as orphaned,
                     mock.patch.object(helper, "recover_unowned_lease_state", side_effect=failure) as unowned,
+                    mock.patch.object(helper, "broker_admission_lock", side_effect=contextlib.nullcontext),
                     mock.patch.object(helper, "lease_lock", return_value=lock),
                     mock.patch.object(helper, "package_shutdown_in_progress", return_value=False),
                     mock.patch.object(helper, "proc_start_ticks", return_value=99),

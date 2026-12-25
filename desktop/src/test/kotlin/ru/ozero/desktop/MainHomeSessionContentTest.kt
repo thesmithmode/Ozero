@@ -70,17 +70,33 @@ internal class MainHomeSessionContentTest : MainAppContentFixture() {
     @Test
     fun `an unconfigured engine remains selectable after failure and opens its parameters`() {
         content(configure = {
-            userPreferences = userPreferences.copy(manualEngineId = "SINGBOX", operaServerAddress = null)
+            userPreferences = userPreferences.copy(manualEngineId = "SINGBOX")
             connectionSnapshot = connectionSnapshot.copy(state = State.FAILED, errorMessage = "route busy")
             homeFailureCleanupComplete = true
             profileError = "route busy"
         }) { state ->
-            click(onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}OPERA"))
-            assertEquals("OPERA", state.userPreferences.manualEngineId)
+            assertNull(state.fptnToken)
+            assertNull(state.selectedFptnServer)
+            click(onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}FPTN"))
+            assertEquals("FPTN", state.userPreferences.manualEngineId)
             assertNull(state.profileError)
             onNodeWithText("Отключено").assertExists()
             click("Параметры")
-            assertEquals(SettingsDestination.Opera, state.settingsDestination)
+            assertEquals(SettingsDestination.Fptn, state.settingsDestination)
+        }
+    }
+
+    @Test
+    fun `the WARP chip keeps a saved MASQUE transport on the home screen`() {
+        content(configure = {
+            userPreferences = userPreferences.copy(manualEngineId = "MASQUE")
+            preferencesStore.save(userPreferences)
+        }) { state ->
+            onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}MASQUE").assertDoesNotExist()
+            click(onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP"))
+            assertEquals("MASQUE", state.userPreferences.manualEngineId)
+            assertEquals("MASQUE", state.preferencesStore.load().manualEngineId)
+            assertNull(state.homeSwitchSelection)
         }
     }
 
@@ -223,19 +239,21 @@ internal class MainHomeSessionContentTest : MainAppContentFixture() {
     @Test
     fun `an unconfigured engine is saved before opening its parameters while idle`() {
         content(configure = {
-            userPreferences = userPreferences.copy(manualEngineId = "SINGBOX", operaServerAddress = null)
+            userPreferences = userPreferences.copy(manualEngineId = "SINGBOX")
             preferencesStore.save(userPreferences)
         }) { state ->
-            click(onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}OPERA"))
-            assertEquals("OPERA", state.preferencesStore.load().manualEngineId)
+            assertNull(state.fptnToken)
+            assertNull(state.selectedFptnServer)
+            click(onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}FPTN"))
+            assertEquals("FPTN", state.preferencesStore.load().manualEngineId)
             assertEquals(false, state.autoConnectPending)
             assertNull(state.homeSwitchSelection)
             onNodeWithText("Отключено").assertExists()
             click("Параметры")
-            assertEquals(SettingsDestination.Opera, state.settingsDestination)
+            assertEquals(SettingsDestination.Fptn, state.settingsDestination)
             click(onNodeWithContentDescription("Назад"))
             assertEquals(DesktopTab.Home, state.selectedTab)
-            assertEquals("OPERA", state.userPreferences.manualEngineId)
+            assertEquals("FPTN", state.userPreferences.manualEngineId)
         }
     }
 
@@ -244,25 +262,27 @@ internal class MainHomeSessionContentTest : MainAppContentFixture() {
     fun `selecting an unconfigured engine preserves the active session`(sessionState: State) {
         content(configure = {
             warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true)
-            userPreferences = userPreferences.copy(manualEngineId = "WARP", operaServerAddress = null)
+            userPreferences = userPreferences.copy(manualEngineId = "WARP")
             preferencesStore.save(userPreferences)
             proxyConnectionSnapshot = proxyConnectionSnapshot.copy(engineId = "warp", state = sessionState)
         }) { state ->
-            val opera = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}OPERA")
+            assertNull(state.fptnToken)
+            assertNull(state.selectedFptnServer)
+            val fptn = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}FPTN")
             blockWrites(DesktopPaths.current.preferences()) {
-                click(opera)
+                click(fptn)
                 assertEquals("WARP", state.userPreferences.manualEngineId)
                 assertEquals("Не удалось сохранить выбранный движок в настройках ПК.", state.profileSaveError)
             }
-            click(opera)
-            assertEquals("OPERA", state.userPreferences.manualEngineId)
-            assertEquals("OPERA", state.preferencesStore.load().manualEngineId)
+            click(fptn)
+            assertEquals("FPTN", state.userPreferences.manualEngineId)
+            assertEquals("FPTN", state.preferencesStore.load().manualEngineId)
             assertEquals(sessionState, state.proxyConnectionSnapshot.state)
             assertNull(state.homeSwitchSelection)
             assertEquals(false, state.autoConnectPending)
             onNodeWithText("Переключить движок").assertDoesNotExist()
             click("Параметры")
-            assertEquals(SettingsDestination.Opera, state.settingsDestination)
+            assertEquals(SettingsDestination.Fptn, state.settingsDestination)
             assertEquals(sessionState, state.proxyConnectionSnapshot.state)
         }
     }

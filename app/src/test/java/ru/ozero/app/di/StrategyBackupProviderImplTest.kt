@@ -4,6 +4,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import ru.ozero.app.ui.strategy.DomainList
 import ru.ozero.app.ui.strategy.DomainListStore
+import ru.ozero.app.ui.strategy.PreparedStrategyBackupWrite
 import ru.ozero.app.ui.strategy.SavedStrategy
 import ru.ozero.app.ui.strategy.SavedStrategyStore
 import ru.ozero.app.ui.strategy.StrategyTestSettings
@@ -65,6 +66,14 @@ private class FakeStrategyTestSettingsStore : StrategyTestSettingsStore {
 
     override fun save(settings: StrategyTestSettings) {
         saved = settings
+    }
+
+    override fun prepareBackupWrite(
+        transform: (StrategyTestSettings) -> StrategyTestSettings,
+    ): PreparedStrategyBackupWrite {
+        val before = saved
+        val after = transform(before)
+        return PreparedStrategyBackupWrite({ saved = after }, { saved = before })
     }
 }
 

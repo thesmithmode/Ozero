@@ -42,7 +42,7 @@ internal fun DesktopBackupScreen(
     onExport: (Set<BackupCategory>) -> Unit,
     onImport: (Set<BackupCategory>) -> Unit,
 ) {
-    var selected by remember { mutableStateOf(BackupCategory.entries.toSet()) }
+    var selected by remember { mutableStateOf(BackupCategory.standard) }
     var chooseCategories by remember { mutableStateOf(false) }
     var confirmImport by remember { mutableStateOf(false) }
     Column(
@@ -64,15 +64,15 @@ internal fun DesktopBackupScreen(
             modifier = Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Резервная копия настроек ПК", style = MaterialTheme.typography.titleMedium)
+            Text(desktopString("desktop_backup_title"), style = MaterialTheme.typography.titleMedium)
             Text(
-                "Файл содержит учётные данные и защищён паролем. Восстановить пароль нельзя: храните его отдельно.",
+                desktopString("desktop_backup_password_warning"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Button(onClick = { onExport(selected) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    if (busy) "Обработка резервной копии…" else desktopString("backup_export_button"),
+                    if (busy) desktopString("desktop_backup_processing") else desktopString("backup_export_button"),
                     modifier = Modifier.fillMaxWidth(),
                     textAlign = TextAlign.Center,
                 )
@@ -89,11 +89,10 @@ internal fun DesktopBackupScreen(
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth().testTag("backup-categories"),
             ) {
-                Text("Что включить в экспорт (${selected.size} из ${BackupCategory.entries.size})")
+                Text(desktopString("desktop_backup_categories_count", selected.size, BackupCategory.entries.size))
             }
             Text(
-                "Журналы и история сеансов не сохраняются. " +
-                    "Импорт заменяет только выбранные категории, которые есть в файле.",
+                desktopString("desktop_backup_scope"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -103,23 +102,23 @@ internal fun DesktopBackupScreen(
         var draft by remember { mutableStateOf(selected) }
         AlertDialog(
             onDismissRequest = { chooseCategories = false },
-            title = { Text("Что включить в экспорт") },
+            title = { Text(desktopString("desktop_backup_categories_title")) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(
-                        "Полная копия: настройки приложения, профили WARP, sing-box и MASQUE, " +
-                            "токен FPTN, настройки ByeDPI и группы подписок с URL и профилями.",
+                        desktopString("desktop_backup_full_scope"),
                         style = MaterialTheme.typography.bodySmall,
                     )
                     BackupCategoryRows("backup", draft) { draft = it }
-                    Text("В этот файл попадут только отмеченные категории. Выбор для импорта задаётся отдельно.")
+                    Text(desktopString("desktop_backup_selected_only"))
+                    Text(desktopString("desktop_backup_gfvpn_warning"))
                 }
             },
             confirmButton = {
                 TextButton(enabled = draft.isNotEmpty(), onClick = {
                     selected = draft
                     chooseCategories = false
-                }) { Text("Применить") }
+                }) { Text(desktopString("strategy_test_apply")) }
             },
             dismissButton = {
                 TextButton(onClick = { chooseCategories = false }) { Text(desktopString("backup_cancel")) }
@@ -127,15 +126,16 @@ internal fun DesktopBackupScreen(
         )
     }
     if (confirmImport) {
-        var restore by remember { mutableStateOf(BackupCategory.entries.toSet()) }
+        var restore by remember { mutableStateOf(BackupCategory.standard) }
         AlertDialog(
             onDismissRequest = { confirmImport = false },
-            title = { Text("Заменить текущие настройки?") },
+            title = { Text(desktopString("desktop_backup_replace_title")) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text("Что восстановить из файла? Всё неотмеченное останется без изменений.")
+                    Text(desktopString("desktop_backup_restore_scope"))
+                    Text(desktopString("desktop_android_backup_import_note"))
                     if (BackupCategory.CORE in restore) {
-                        Text("Основные настройки включают запуск Ozero при входе в систему.")
+                        Text(desktopString("desktop_backup_autostart"))
                     }
                     BackupCategoryRows("restore", restore) { restore = it }
                 }
@@ -144,7 +144,7 @@ internal fun DesktopBackupScreen(
                 TextButton(enabled = !busy && restore.isNotEmpty(), onClick = {
                     confirmImport = false
                     onImport(restore)
-                }) { Text("Продолжить импорт") }
+                }) { Text(desktopString("desktop_backup_continue_import")) }
             },
             dismissButton = {
                 TextButton(onClick = { confirmImport = false }) { Text(desktopString("backup_cancel")) }
@@ -169,7 +169,7 @@ private fun BackupCategoryRows(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Checkbox(checked, onCheckedChange = null)
-            Text(category.label, Modifier.padding(start = 12.dp))
+            Text(desktopString("desktop_backup_category_" + category.name.lowercase()), Modifier.padding(start = 12.dp))
         }
     }
 }

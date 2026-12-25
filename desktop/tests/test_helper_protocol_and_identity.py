@@ -263,13 +263,17 @@ class HelperIdentityAndFilesystemValidationTest(unittest.TestCase):
                 helper.validate_sbin_directory()
 
     def test_file_capability_validation_distinguishes_absence_from_failure(self):
-        with mock.patch.object(helper.os, "getxattr", side_effect=OSError(helper.errno.ENODATA, "none")):
-            helper.validate_no_file_capabilities("/usr/bin/ip")
+        for absent in (helper.errno.ENODATA, helper.errno.EOPNOTSUPP, helper.errno.ENOTSUP):
+            with self.subTest(absent=absent), \
+                    mock.patch.object(helper.os, "getxattr", side_effect=OSError(absent, "none")):
+                helper.validate_no_file_capabilities("/usr/bin/ip")
         with mock.patch.object(helper.os, "getxattr", return_value=b""):
             helper.validate_no_file_capabilities("/usr/bin/ip")
         cases = (
             (b"capability", "unexpected file capabilities"),
             (OSError(helper.errno.EACCES, "denied"), "could not be checked"),
+            (OSError(helper.errno.EPERM, "denied"), "could not be checked"),
+            (OSError(helper.errno.EIO, "read failed"), "could not be checked"),
         )
         for result, message in cases:
             with self.subTest(message=message), \

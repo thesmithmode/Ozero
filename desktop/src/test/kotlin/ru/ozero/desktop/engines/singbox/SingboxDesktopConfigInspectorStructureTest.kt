@@ -56,6 +56,66 @@ class SingboxDesktopConfigInspectorStructureTest {
     }
 
     @Test
+    fun `desktop profiles cannot create a second ingress or a control listener`() {
+        val outbounds = validOutbounds()
+        for (extra in listOf(
+            JSONObject().put("type", "http").put("listen", "0.0.0.0").put("listen_port", 8080),
+            JSONObject().put("type", "mixed").put("listen", "127.0.0.1").put("listen_port", 1081),
+            JSONObject().put("type", "tun").put("auto_route", true),
+        )) {
+            assertThrows(IllegalArgumentException::class.java) {
+                SingboxDesktopProfile.parse(validConfig(JSONArray().put(socks()).put(extra), outbounds))
+            }
+        }
+        val controls = listOf(
+            JSONObject().put("clash_api", JSONObject().put("external_controller", "0.0.0.0:9090")),
+            JSONObject().put("clash_api", JSONObject().put("external_controller", "127.0.0.1:9090")),
+            JSONObject().put("clash_api", JSONObject().put("external_ui", "external-ui")),
+            JSONObject().put("clash_api", JSONObject().put("external_ui_download_url", "https://example.invalid/ui")),
+            JSONObject().put("v2ray_api", JSONObject().put("listen", "127.0.0.1:8080")),
+        )
+        for (control in controls) {
+            val source = JSONObject(validConfig()).put("experimental", control).toString()
+            assertThrows(IllegalArgumentException::class.java) { SingboxDesktopProfile.parse(source) }
+        }
+        val safe = JSONObject(validConfig()).put(
+            "experimental",
+            JSONObject()
+                .put("clash_api", JSONObject().put("external_controller", "").put("default_mode", "rule"))
+                .put("v2ray_api", JSONObject().put("listen", ""))
+                .put("cache_file", JSONObject().put("enabled", true)),
+        ).toString()
+        assertEquals(safe, SingboxDesktopProfile.parse(safe).sourceJson)
+    }
+
+    @Test
+    fun `native case aliases cannot hide an independent ingress or control service`() {
+        val external = JSONObject().put("external_controller", "0.0.0.0:9090")
+        val cases = listOf(
+            JSONObject(validConfig()).put("Experimental", JSONObject().put("clash_api", external)),
+            JSONObject(validConfig()).put("experimental", JSONObject().put("CLASH_API", external)),
+            JSONObject(validConfig()).put(
+                "experimental",
+                JSONObject().put("clash_api", JSONObject().put("EXTERNAL_CONTROLLER", "127.0.0.1:9090")),
+            ),
+            JSONObject(validConfig()).put(
+                "experimental",
+                JSONObject().put("v2ray_api", JSONObject().put("LISTEN", "127.0.0.1:8080")),
+            ),
+            JSONObject(validConfig()).put("Inbounds", JSONArray().put(socks().put("listen", "0.0.0.0"))),
+            JSONObject(validConfig(inbounds = JSONArray().put(socks().put("LISTEN", "0.0.0.0")))),
+            JSONObject(validConfig()).put("Outbounds", validOutbounds()),
+            JSONObject(validConfig()).put(
+                "outbounds",
+                validOutbounds().put(JSONObject().put("type", "socks").put("SERVER", "other.example")),
+            ),
+        )
+        for (config in cases) {
+            assertThrows(IllegalArgumentException::class.java) { SingboxDesktopProfile.parse(config.toString()) }
+        }
+    }
+
+    @Test
     fun `outbound types and server values are validated before use`() {
         val invalidOutbounds = listOf(
             JSONArray().put(JSONObject()),

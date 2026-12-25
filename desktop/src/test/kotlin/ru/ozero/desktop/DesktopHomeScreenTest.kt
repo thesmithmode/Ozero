@@ -535,7 +535,7 @@ class DesktopHomeScreenTest {
                 )
             }
 
-            for (id in listOf("OPERA", "MASQUE", "FPTN", "SINGBOX")) {
+            for (id in listOf("OPERA", "URNETWORK", "FPTN", "SINGBOX")) {
                 onNodeWithTag("$DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX$id")
                     .performScrollTo()
                     .assertIsEnabled()
@@ -545,7 +545,7 @@ class DesktopHomeScreenTest {
             assertEquals(
                 listOf(
                     "select:OPERA",
-                    "select:MASQUE",
+                    "select:URNETWORK",
                     "select:FPTN",
                     "select:SINGBOX",
                 ),

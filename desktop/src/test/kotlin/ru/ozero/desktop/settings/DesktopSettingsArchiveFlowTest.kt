@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Density
@@ -187,9 +188,15 @@ class DesktopSettingsArchiveFlowTest {
                     }
                 }
             }
-            fun action(text: String) = onNode(hasClickAction() and hasText(text))
+            fun action(text: String): androidx.compose.ui.test.SemanticsNodeInteraction {
+                val matcher = hasClickAction() and hasText(text)
+                onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToNode(matcher)
+                return onNode(matcher)
+            }
             fun editField(label: String, value: String) {
-                onNode(hasText(label) and hasSetTextAction()).performScrollTo().performTextReplacement(value)
+                val matcher = hasText(label) and hasSetTextAction()
+                onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToNode(matcher)
+                onNode(matcher).performTextReplacement(value)
             }
             action("Изменить").performScrollTo().performClick()
             editField("Название", "Отменённое изменение")

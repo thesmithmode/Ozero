@@ -1,7 +1,6 @@
 package ru.ozero.desktop
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
 class DesktopVpnDualFamilyOwnershipTest {
@@ -44,16 +43,15 @@ class DesktopVpnDualFamilyOwnershipTest {
     }
 
     @Test
-    fun `both address families must agree on the effective tunnel`() {
+    fun `both address families report each selected tunnel owner`() {
         assertEquals(setOf(DesktopVpnRouteOwner("tun0", "tun0")), snapshot("tun0"))
-        assertThrows(IllegalArgumentException::class.java) { snapshot("wg0") }
+        assertEquals(setOf(DesktopVpnRouteOwner("tun0", "tun0"), DesktopVpnRouteOwner("wg0", "wg0")), snapshot("wg0"))
     }
 
     @Test
-    fun `marked probes must agree even when both tables belong to tunnels`() {
+    fun `marked probes report every selected tunnel with a matching table`() {
         assertEquals(setOf(DesktopVpnRouteOwner("tun0", "tun0")), snapshot("tun0", marked = true))
-        assertThrows(IllegalArgumentException::class.java) {
-            snapshot("tun0", marked = true) { address -> if (address == "1.1.1.1") "tun0" else "wg0" }
-        }
+        val actual = snapshot("tun0", marked = true) { address -> if (address == "1.1.1.1") "tun0" else "wg0" }
+        assertEquals(setOf(DesktopVpnRouteOwner("tun0", "tun0"), DesktopVpnRouteOwner("wg0", "wg0")), actual)
     }
 }

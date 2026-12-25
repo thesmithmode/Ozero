@@ -26,10 +26,17 @@ class SingboxPolicyIpv4DnsTest {
                 ipv6Enabled = true,
             ),
         )
-        // Imported profiles require a SOCKS inbound. The policy builder normally emits a TUN.
-        generated.getJSONArray("inbounds").put(
-            JSONObject().put("type", "socks").put("listen", "127.0.0.1").put("listen_port", 1080),
-        )
+        // A policy TUN belongs to Ozero's outer runtime, not to an imported local proxy.
+        // Preserve the builder's DNS/route rules while adapting this fixture to the single ingress.
+        val inbounds = generated.getJSONArray("inbounds")
+        val socks = JSONObject().put("type", "socks").put("listen", "127.0.0.1").put("listen_port", 1080).apply {
+            (inbounds.getJSONObject(0).opt("tag") as? String)?.let { put("tag", it) }
+        }
+        val duplicateIngress = JSONObject(generated.toString()).apply {
+            getJSONArray("inbounds").put(socks)
+        }
+        assertThrows(IllegalArgumentException::class.java) { SingboxDesktopProfile.parse(duplicateIngress.toString()) }
+        generated.put("inbounds", JSONArray().put(socks))
         val source = generated.toString()
         val profile = SingboxDesktopProfile.parse(source)
         val runtime = JSONObject(profile.runtimeJson(false))

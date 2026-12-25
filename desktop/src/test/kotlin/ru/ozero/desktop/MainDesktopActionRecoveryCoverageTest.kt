@@ -200,7 +200,6 @@ internal class MainDesktopActionRecoveryCoverageTest : MainDesktopActionFixture(
             for ((engine, message) in listOf(
                 "UNKNOWN" to "Для этого движка на ПК ещё не подключён runtime.",
                 "SINGBOX" to "Импортируйте профиль sing-box в настройках движка.",
-                "OPERA" to "Закрепите сервер Opera перед подключением.",
                 "MASQUE" to "Зарегистрируйте MASQUE-профиль перед подключением.",
             )) {
                 val result = startIdleDesktopEngineAttempt(engine, false, null, null).get(5, TimeUnit.SECONDS)

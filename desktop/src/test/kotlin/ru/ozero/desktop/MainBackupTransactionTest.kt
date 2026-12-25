@@ -2,6 +2,8 @@ package ru.ozero.desktop
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithTag
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
@@ -187,6 +189,29 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
     }
 
     @Test
+    fun `interrupted restore replaces the entire interactive workspace with recovery notice`() {
+        val target = home.resolve("restore.ozbk")
+        val original = DesktopUserPreferences(manualEngineId = "FPTN")
+        DesktopPreferencesStore().save(original)
+        DesktopBackupArchive.write(
+            target, DesktopBackupData(DesktopUserPreferences(manualEngineId = "WARP"), emptyList()),
+            PASSWORD.toCharArray(),
+        )
+        app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = Dialogs(target))) {
+            DesktopBackupRecoveryJournal().record(
+                listOf(DesktopBackupRecoveryJournal.Snapshot(DesktopBackupStoreKey.PREFERENCES, null)),
+            )
+            confirmBackupImport()
+            awaitMessage("Требуется восстановление настроек")
+            onNodeWithTag("backup_recovery_required").assertIsDisplayed()
+            assertTrue(onAllNodesWithText("Импортировать настройки").fetchSemanticsNodes().isEmpty())
+            assertTrue(onAllNodesWithText("Экспортировать настройки").fetchSemanticsNodes().isEmpty())
+            assertEquals(original, DesktopPreferencesStore().load())
+            assertTrue(Files.isRegularFile(DesktopPaths.current.backupRollbackJournal()))
+        }
+    }
+
+    @Test
     fun `partial restore rolls back selected stores and preserves unrelated data`() {
         val masque = saveLocalMasqueProfile()
         saveLocalFptnToken()
@@ -297,10 +322,7 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
             assertEquals(MasqueTransport.H2, restored.transport)
             assertEquals(masque.exportJson(), restored.profile?.exportJson())
             assertEquals(saved.rawToken, tokens.load()?.rawToken)
-            assertEquals(
-                FptnDesktopServerSelection.serverId(saved.token.servers.single()),
-                DesktopPreferencesStore().load().fptnServerId,
-            )
+            assertNull(DesktopPreferencesStore().load().fptnServerId)
         }
         assertEquals(listOf("save", "confirm", "open", "unlock"), dialogs.operations)
         assertTrue(dialogs.passwords.all { password -> password.all { it == '\u0000' } })

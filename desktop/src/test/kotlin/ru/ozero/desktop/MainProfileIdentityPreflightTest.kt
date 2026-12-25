@@ -66,15 +66,13 @@ internal class MainProfileIdentityPreflightTest : MainDesktopActionFixture() {
     @Test
     fun `handover preflight rejects missing secondary targets and accepts configured targets without starting`() {
         with(desktop) {
-            assertTrue(routingEditor.setFinal(RoutingGroupAction.engine("opera")))
-            val missing = checkNotNull(karingPolicySetupFailure("singbox"))
-            assertTrue(missing.contains("unavailable live targets: opera"))
-            userPreferences = userPreferences.copy(operaServerAddress = "node.example,192.0.2.1:443")
-            assertNull(karingPolicySetupFailure("singbox"))
-            assertNull(policyRuntime.currentPolicySession)
             assertTrue(routingEditor.setFinal(RoutingGroupAction.engine("warp")))
             assertTrue(checkNotNull(karingPolicySetupFailure("singbox")).contains("unavailable live targets: warp"))
             assertNull(karingPolicySetupFailure("warp"))
+            assertTrue(routingEditor.setFinal(RoutingGroupAction.engine("opera")))
+            assertNull(karingPolicySetupFailure("singbox")) // Native auto-discovery needs no pinned server.
+            userPreferences = userPreferences.copy(operaServerAddress = "node.example,192.0.2.1:443")
+            assertNull(karingPolicySetupFailure("singbox"))
             assertNull(policyRuntime.currentPolicySession)
         }
     }

@@ -13,6 +13,7 @@ import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import ru.ozero.desktop.settings.DesktopAutoStartManager
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
@@ -43,13 +44,13 @@ internal class MainLinuxAutoStartEffectsTest : MainOrchestrationFixture() {
                 val state = runOnIdle { data.rememberedAppState() }
                 assertTrue(state.autoConnectAtLaunch)
                 assertEquals(managed, state.autoStartManager.isEnabled())
-                if (managed) {
-                    assertNull(state.autoStartError)
-                } else {
-                    val error = state.autoStartManager.availabilityError()
-                        ?: "An unmanaged XDG autostart entry already exists for Ozero."
-                    assertEquals(error, state.autoStartError)
-                }
+                val error = state.autoStartManager.availabilityError()
+                    ?: if (managed) {
+                        DesktopAutoStartManager.REGISTRATION_MISMATCH
+                    } else {
+                        "An unmanaged XDG autostart entry already exists for Ozero."
+                    }
+                assertEquals(error, state.autoStartError)
                 assertNull(state.activeEngineId)
             }
         }

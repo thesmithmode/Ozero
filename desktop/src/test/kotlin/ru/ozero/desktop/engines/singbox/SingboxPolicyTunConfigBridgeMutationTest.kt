@@ -81,7 +81,7 @@ class SingboxPolicyTunConfigBridgeMutationTest {
         SingboxPolicyTunConfig.parse(source, proxy, targets)
         for (mutate in mutations) {
             val config = JSONObject(source)
-            config.mutate()
+            mutate.invoke(config)
             assertThrows(IllegalArgumentException::class.java) {
                 SingboxPolicyTunConfig.parse(config.toString(), proxy, targets)
             }

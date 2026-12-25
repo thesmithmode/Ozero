@@ -100,8 +100,10 @@ class StrategyTestViewModel @Inject constructor(
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
-    private val _domainLists = MutableStateFlow<List<DomainList>>(emptyList())
-    val domainLists: StateFlow<List<DomainList>> = _domainLists.asStateFlow()
+    private val domainListOwner = DomainListStateOwner(domainListManager)
+    private val _domainLists = domainListOwner.lists
+    val domainLists: StateFlow<List<DomainList>> = _domainLists
+    val domainListFailure: StateFlow<DomainListFailureReceipt?> = domainListOwner.failure
 
     private val _runSummary = MutableStateFlow("")
     val runSummary: StateFlow<String> = _runSummary.asStateFlow()
@@ -143,9 +145,7 @@ class StrategyTestViewModel @Inject constructor(
             _strategies.value = commands.map { cmd ->
                 byCmd[cmd] ?: StrategyResult(command = cmd)
             }.sortedForUi()
-            _domainLists.value = withContext(ioDispatcher) {
-                runCatching { domainListManager.load() }.getOrDefault(emptyList())
-            }
+            domainListOwner.load(ioDispatcher)
             _settings.value = withContext(ioDispatcher) {
                 runCatching { settingsStore.load() }.getOrDefault(StrategyTestSettings())
             }
@@ -159,27 +159,26 @@ class StrategyTestViewModel @Inject constructor(
     }
 
     fun onToggleDomainList(id: String) {
-        val updated = domainListManager.toggle(_domainLists.value, id)
-        _domainLists.value = updated
-        viewModelScope.launch(ioDispatcher) { runCatching { domainListManager.save(updated) } }
+        domainListOwner.edit(viewModelScope, ioDispatcher) { domainListManager.toggle(it, id) }
     }
 
     fun onAddDomainList(name: String, domains: List<String>) {
-        val updated = domainListManager.addCustom(_domainLists.value, name, domains)
-        _domainLists.value = updated
-        viewModelScope.launch(ioDispatcher) { runCatching { domainListManager.save(updated) } }
+        val admittedDomains = domains.toList()
+        domainListOwner.edit(viewModelScope, ioDispatcher) {
+            domainListManager.addCustom(it, name, admittedDomains)
+        }
     }
 
     fun onDeleteDomainList(id: String) {
-        val updated = domainListManager.delete(_domainLists.value, id)
-        _domainLists.value = updated
-        viewModelScope.launch(ioDispatcher) { runCatching { domainListManager.save(updated) } }
+        domainListOwner.edit(viewModelScope, ioDispatcher) { domainListManager.delete(it, id) }
     }
 
     fun onResetDomainLists() {
-        val updated = domainListManager.resetToDefaults(_domainLists.value)
-        _domainLists.value = updated
-        viewModelScope.launch(ioDispatcher) { runCatching { domainListManager.save(updated) } }
+        domainListOwner.edit(viewModelScope, ioDispatcher, domainListManager::resetToDefaults)
+    }
+
+    fun onDomainListErrorDismiss(id: Long) {
+        domainListOwner.dismissFailure(id)
     }
 
     fun onSettingsChange(newSettings: StrategyTestSettings) {
@@ -188,15 +187,6 @@ class StrategyTestViewModel @Inject constructor(
             runCatching { settingsStore.save(newSettings) }
         }
     }
-
-    private fun List<StrategyResult>.sortedForUi(): List<StrategyResult> =
-        sortedWith(
-            compareByDescending<StrategyResult> { it.isCompleted }
-                .thenByDescending { it.successPercentage }
-                .thenByDescending { it.successCount }
-                .thenBy { if (it.avgDurationMs > 0) it.avgDurationMs else Long.MAX_VALUE }
-                .thenBy { it.command },
-        )
 
     fun onErrorDismiss() {
         _errorMessage.value = null
@@ -546,3 +536,12 @@ class StrategyTestViewModel @Inject constructor(
         const val SOCKS_PORT: Int = 1080
     }
 }
+
+private fun List<StrategyResult>.sortedForUi(): List<StrategyResult> =
+    sortedWith(
+        compareByDescending<StrategyResult> { it.isCompleted }
+            .thenByDescending { it.successPercentage }
+            .thenByDescending { it.successCount }
+            .thenBy { if (it.avgDurationMs > 0) it.avgDurationMs else Long.MAX_VALUE }
+            .thenBy { it.command },
+    )

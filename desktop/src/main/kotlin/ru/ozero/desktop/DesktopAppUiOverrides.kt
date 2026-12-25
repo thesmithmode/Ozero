@@ -13,7 +13,7 @@ import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 internal data class DesktopAppUiOverrides(
     val settingsScrollState: ScrollState? = null,
     val homeScrollState: ScrollState? = null,
-    val singboxSettingsScrollState: ScrollState? = null,
+    val singboxSettingsScrollState: LazyListState? = null,
     val fptnSettingsScrollState: ScrollState? = null,
     val warpSettingsScrollState: ScrollState? = null,
     val masqueSettingsScrollState: ScrollState? = null,
@@ -23,9 +23,16 @@ internal data class DesktopAppUiOverrides(
     val navigationState: DesktopAppNavigationState? = null,
     val backupDialogLauncher: DesktopBackupDialogLauncher = SystemDesktopBackupDialogLauncher,
     val backupRestoration: AtomicBoolean = AtomicBoolean(false),
+    // The installed application opts into network refresh; isolated UI hosts do not.
+    val autoUpdateRuleSets: Boolean = false,
+    val seedBundledSubscriptions: Boolean = false,
     val chooseSingboxProfileFile: () -> File? = ::chooseSingboxProfileFile,
     val chooseWarpProfileFile: () -> File? = ::chooseWarpProfileFile,
     val initialOnboarding: Boolean = false,
+    val singboxServerProbe: ru.ozero.desktop.engines.singbox.DesktopSingboxServerProbe =
+        ru.ozero.desktop.engines.singbox.DesktopSingboxServerProbe(),
+    val byeDpiStrategyScan: ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyScan =
+        ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyScan(),
     val warpRuntimeSupport: DesktopWarpRuntimeSupport? = null,
     val chooseFptnTokenFile: () -> File? = ::chooseFptnTokenFile,
     val chooseLogExportFile: () -> File? = ::chooseDesktopLogExportFile,
