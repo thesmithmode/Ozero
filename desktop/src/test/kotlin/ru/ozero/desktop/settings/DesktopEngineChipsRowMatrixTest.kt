@@ -43,7 +43,7 @@ class DesktopEngineChipsRowMatrixTest {
         assertTrue(warp.fetchSemanticsNode().config[SemanticsProperties.Selected])
         onAllNodesWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}MASQUE").assertCountEquals(0)
         warp.performClick()
-        assertEquals(listOf("MASQUE"), chosen)
+        assertEquals(listOf<String?>("MASQUE"), chosen)
     }
 
     @Test

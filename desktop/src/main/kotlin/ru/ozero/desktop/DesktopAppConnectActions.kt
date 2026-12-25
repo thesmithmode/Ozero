@@ -347,7 +347,7 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                             (started as? DesktopEngineStartOutcome.Failed)?.cleanupComplete == true
                         return@connect started
                     }
-                    if (cancellation.isCancelled) {
+                    if (!cancellation.beginVerification()) {
                         handoverCleanupComplete = disconnectDesktopStartupOwner(
                             policyRuntime, policyRuntime.currentPolicySession, engineId,
                             expectedPolicyEngineId, engineSwitch, switchSessionsByOwner,
