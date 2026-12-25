@@ -398,9 +398,6 @@ private fun LazyListScope.gfVpnPublicItems(
     onSelectPack: (GfVpnCyberportalPack) -> Unit,
     onPending: (GfVpnV2Settings) -> Unit,
 ) {
-    val existingSources = settings.subscriptionUrls.filter(String::isNotBlank)
-    val publicSourceOnly = settings.backendSpec.isBlank() &&
-        (existingSources.isEmpty() || existingSources == listOf(GfVpnPublicSource.URL))
     item("sources") { Text(desktopString("desktop_gfvpn_sources"), style = MaterialTheme.typography.titleMedium) }
     item("public-source") {
         GfVpnCyberportalCard(
@@ -415,13 +412,20 @@ private fun LazyListScope.gfVpnPublicItems(
     item("public-subscription") {
         GfVpnPublicSubscriptionCard(
             russian = russian,
-            enabled = enabled && publicSourceOnly && callbacks.onRefresh != null,
-            publicSourceOnly = publicSourceOnly,
+            enabled = enabled && callbacks.onRefresh != null,
+            settings = settings,
             onLoad = {
-                if (existingSources == listOf(GfVpnPublicSource.URL)) {
+                if (GfVpnPublicSource.URL in settings.subscriptionUrls) {
                     callbacks.onRefresh?.invoke()
                 } else {
-                    val next = settings.withPublicSource()
+                    // Only retained sources may contribute cached nodes before the first refresh.
+                    val retained = settings.withEditedSources(
+                        settings.manualLinks,
+                        settings.subscriptionUrls,
+                        settings.backendSpec,
+                        settings.backendApiKey,
+                    )
+                    val next = retained.copy(subscriptionUrls = settings.subscriptionUrls + GfVpnPublicSource.URL)
                     onPending(next)
                     callbacks.onSave(next)
                 }
@@ -429,13 +433,6 @@ private fun LazyListScope.gfVpnPublicItems(
         )
     }
 }
-
-private fun GfVpnV2Settings.withPublicSource(): GfVpnV2Settings = withEditedSources(
-    manualLinks = manualLinks,
-    subscriptionUrls = listOf(GfVpnPublicSource.URL),
-    backendSpec = backendSpec,
-    backendApiKey = backendApiKey,
-)
 
 private fun GfVpnV2Settings.hasSameSourceInputs(other: GfVpnV2Settings): Boolean =
     manualLinks == other.manualLinks &&
@@ -447,9 +444,13 @@ private fun GfVpnV2Settings.hasSameSourceInputs(other: GfVpnV2Settings): Boolean
 private fun GfVpnPublicSubscriptionCard(
     russian: Boolean,
     enabled: Boolean,
-    publicSourceOnly: Boolean,
+    settings: GfVpnV2Settings,
     onLoad: () -> Unit,
 ) {
+    val refreshesOtherSources = settings.backendSpec.isNotBlank() ||
+        settings.subscriptionUrls.any { it.isNotBlank() && it != GfVpnPublicSource.URL }
+    // A change to saved inputs or editing availability invalidates the open confirmation.
+    var confirming by remember(settings, enabled) { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             if (russian) {
@@ -463,20 +464,57 @@ private fun GfVpnPublicSubscriptionCard(
             },
             style = MaterialTheme.typography.bodySmall,
         )
-        OutlinedButton(enabled = enabled, modifier = Modifier.testTag("gfvpn-load-public-source"), onClick = onLoad) {
+        OutlinedButton(
+            enabled = enabled,
+            modifier = Modifier.testTag("gfvpn-load-public-source"),
+            onClick = {
+                if (refreshesOtherSources) {
+                    confirming = true
+                } else {
+                    onLoad()
+                }
+            },
+        ) {
             Text(if (russian) "Загрузить список Pawdroid" else "Load Pawdroid list")
         }
-        if (!publicSourceOnly) {
-            Text(
-                if (russian) {
-                    "Загрузка в один клик доступна при отсутствии других подписок и backend."
-                } else {
-                    "One-click loading is available when no other subscriptions or backend are configured."
-                },
-                style = MaterialTheme.typography.bodySmall,
-            )
+    }
+    if (confirming) {
+        GfVpnPublicRefreshDialog(russian, onDismiss = { confirming = false }) {
+            confirming = false
+            onLoad()
         }
     }
+}
+
+@Composable
+private fun GfVpnPublicRefreshDialog(russian: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (russian) "Обновить все источники gfVPN?" else "Refresh all gfVPN sources?") },
+        text = {
+            Text(
+                if (russian) {
+                    "Pawdroid будет сохранён в подписках. Обновятся все подписки и данные с настроенного " +
+                        "сервера get_config. GitHub и другие источники увидят ваш IP. Список будет обновляться " +
+                        "периодически. Выбранные узлы могут видеть ваш трафик."
+                } else {
+                    "Pawdroid will be saved as a subscription. All subscriptions and the configured get_config " +
+                        "server will be refreshed. GitHub and the other sources will see your IP. The list will " +
+                        "refresh periodically. Selected nodes may see your traffic."
+                },
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm, modifier = Modifier.testTag("gfvpn-public-refresh-confirm")) {
+                Text(if (russian) "Обновить все" else "Refresh all")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.testTag("gfvpn-public-refresh-cancel")) {
+                Text(if (russian) "Отмена" else "Cancel")
+            }
+        },
+    )
 }
 
 @Composable

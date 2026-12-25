@@ -39,6 +39,7 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.gfvpn.GfVpnCachedLink
 import ru.ozero.desktop.engines.gfvpn.GfVpnCyberportalPack
+import ru.ozero.desktop.engines.gfvpn.GfVpnPublicSource
 import ru.ozero.desktop.engines.gfvpn.GfVpnShareLinks
 import ru.ozero.desktop.engines.gfvpn.GfVpnTcpLatencyProbe
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
@@ -114,7 +115,7 @@ class DesktopGfVpnSettingsScreenTest {
         assertTrue(refreshes.isEmpty())
         gfVpnNodeTag("gfvpn-load-public-source").assertIsEnabled().performClick()
         waitForIdle()
-        assertEquals(listOf(ru.ozero.desktop.engines.gfvpn.GfVpnPublicSource.URL), settings.subscriptionUrls)
+        assertEquals(listOf(GfVpnPublicSource.URL), settings.subscriptionUrls)
         assertEquals(listOf(settings), refreshes)
         assertEquals("", settings.backendSpec)
     }
@@ -136,15 +137,55 @@ class DesktopGfVpnSettingsScreenTest {
     }
 
     @Test
-    fun publicSubscriptionCannotRefreshOtherConfiguredSources() = runComposeUiTest {
-        val current = GfVpnV2Settings(
-            subscriptionUrls = listOf("https://private.example/sub"),
+    fun publicSubscriptionRequiresConsentForEveryMixedRefreshAndPreservesSavedSources() = runComposeUiTest {
+        val pack = "https://warp-gen.cyb-portal.org/CP-002"
+        val initial = GfVpnV2Settings(
+            manualLinks = links.first(),
+            subscriptionUrls = listOf("https://private.example/sub", pack),
             backendSpec = "https://backend.example",
+            backendApiKey = "fixture-key",
+            selection = nodes.last().key,
+            cachedLinks = listOf(GfVpnCachedLink(links[1], "sub:$pack"), GfVpnCachedLink(links.last(), "backend")),
+            lastRefreshMs = 123L,
+            lastRefreshIncomplete = true,
         )
-        var refreshes = 0
-        setContent { Screen(current, emptyList(), onRefresh = { refreshes++ }) }
+        val stale = GfVpnCachedLink(links.first(), GfVpnPublicSource.CACHE_SOURCE)
+        var settings by mutableStateOf(initial.copy(cachedLinks = initial.cachedLinks + stale))
+        val saves = mutableListOf<GfVpnV2Settings>()
+        val refreshes = mutableListOf<GfVpnV2Settings>()
+        setContent {
+            Screen(
+                settings, nodes,
+                onSave = { saves += it },
+                onRefresh = { refreshes += settings },
+            )
+        }
+        gfVpnNodeTag("gfvpn-load-public-source").assertIsEnabled().performClick()
+        onNodeWithText("Обновятся все подписки", substring = true).assertIsDisplayed()
+        onNodeWithText("GitHub и другие источники увидят ваш IP", substring = true).assertIsDisplayed()
+        onNodeWithTag("gfvpn-public-refresh-cancel").performClick()
+        waitForIdle()
+        assertTrue(saves.isEmpty())
+        assertTrue(refreshes.isEmpty())
+
+        gfVpnNodeTag("gfvpn-load-public-source").performClick()
+        onNodeWithTag("gfvpn-public-refresh-confirm").performClick()
+        waitForIdle()
+        val expected = initial.copy(subscriptionUrls = initial.subscriptionUrls + GfVpnPublicSource.URL)
+        assertEquals(listOf(expected), saves)
+        assertTrue(refreshes.isEmpty())
         gfVpnNodeTag("gfvpn-load-public-source").assertIsNotEnabled()
-        assertEquals(0, refreshes)
+        settings = saves.single()
+        waitForIdle()
+        assertEquals(listOf(expected), refreshes)
+
+        gfVpnNodeTag("gfvpn-load-public-source").performClick()
+        onNodeWithTag("gfvpn-public-refresh-confirm").assertIsDisplayed()
+        assertEquals(listOf(expected), refreshes)
+        onNodeWithTag("gfvpn-public-refresh-confirm").performClick()
+        waitForIdle()
+        assertEquals(listOf(expected), saves)
+        assertEquals(listOf(expected, expected), refreshes)
     }
 
     @Test
@@ -430,6 +471,7 @@ class DesktopGfVpnSettingsScreenTest {
         gfVpnText("Обновить подписки").assertIsEnabled().performClick()
 
         setText("Ключ доступа к get_config (необязательно)", " demo-key ")
+        gfVpnNodeTag("gfvpn-load-public-source").assertIsNotEnabled()
         gfVpnText("Подключить gfVPN").assertIsNotEnabled()
         gfVpnText("Обновить подписки").assertIsNotEnabled()
         gfVpnText("Сохранить").performClick()
