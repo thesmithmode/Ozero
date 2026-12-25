@@ -93,9 +93,8 @@ internal class MainOfflinePreflightMatrixTest : MainOrchestrationFixture() {
         )
         DesktopPreferencesStore().save(preferences)
         val policy = desktopPolicyTestStore()
-        if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
-            policy.saveConfig(policy.loadConfig().copy(privateDirect = true))
-        }
+        // Reach chain validation with a valid LAN bypass policy on both Windows and Linux.
+        policy.saveConfig(policy.loadConfig().copy(privateDirect = true))
         val runtime = DesktopPolicyRuntime(policy) { error("Unusable profile reached the classifier") }
         assertTrue(runtime.stopAndClose())
         app(fixture = DesktopAppTestFixture(home, policy, policyRuntime = runtime)) { fixture ->
