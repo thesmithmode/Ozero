@@ -36,6 +36,7 @@ import ru.ozero.app.ui.settings.engines.GfVpnCountryCard
 import ru.ozero.app.ui.settings.engines.GfVpnCountryDropdown
 import ru.ozero.app.ui.settings.engines.gfVpnCountryItems
 import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
+import ru.ozero.desktop.engines.gfvpn.GfVpnCountries
 import ru.ozero.desktop.engines.gfvpn.GfVpnCyberportalPack
 import ru.ozero.desktop.engines.gfvpn.GfVpnNode
 import ru.ozero.desktop.engines.gfvpn.GfVpnNodeSelector
@@ -848,7 +849,7 @@ private fun LazyListScope.gfVpnServerItems(
         }
     }
     // A malformed or missing country cannot become a country selection; its node stays directly selectable.
-    val groups = nodes.groupBy { node -> node.country?.takeIf { it.matches(Regex("[A-Z]{2}")) } }
+    val groups = nodes.groupBy { node -> node.country?.takeIf { GfVpnCountries.normalize(it) == it } }
     val countries = gfVpnCountryItems(
         groups.filterKeys { it != null }.map { (country, members) ->
             requireNotNull(country) to members.map { it.key to desktopGfVpnNodeLabel(it, latencies, languageTag) }
