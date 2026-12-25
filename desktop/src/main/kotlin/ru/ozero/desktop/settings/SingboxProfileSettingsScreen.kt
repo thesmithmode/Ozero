@@ -172,7 +172,10 @@ internal fun SingboxProfileSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item("auto-selection") {
-            AutoSelectModeItem(selection, access.canSelectAutomatic)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                AutoSelectModeItem(selection, access.canSelectAutomatic)
+                subscriptionState.subscriptionError?.let { ProfileMessageCard(it) }
+            }
         }
         item("chain") {
             if (subscriptionState.subscriptions.any { it.profiles.isNotEmpty() } ||
@@ -439,7 +442,6 @@ private fun LazyListScope.subscriptionItems(
                 enabled = enabled,
                 onAddSubscription = { name, url -> actions.onAddSubscription(name, url) },
             )
-            state.subscriptionError?.let { ProfileMessageCard(it) }
             if (subscriptions.isEmpty()) {
                 ProfileMessageCard("Подписок пока нет. Добавьте URL источника, чтобы загрузить серверы.")
             }
