@@ -288,6 +288,31 @@ class ByeDpiDesktopEngineLifecycleTest {
     }
 
     @Test
+    fun `stop request precedes termination and only a spontaneous exit is logged as unexpected`() =
+        withExecutable { executable ->
+            val events = mutableListOf<String>()
+            val stopped = FakeManagedProcess(listOf(true), beforeTerminate = { events += "terminate" })
+            val exited = FakeManagedProcess(listOf(true))
+            val processes = ArrayDeque(listOf(stopped, exited))
+            val engine = ByeDpiDesktopEngine.forTesting(
+                executable = executable,
+                processLauncher = ByeDpiProcessLauncher { _, _, _ -> processes.removeFirst() },
+                availabilityProvider = ::readyCapabilities,
+                readinessProbe = { true },
+                record = { level, message -> events += "$level $message" },
+            )
+            engine.start("{\"socksPort\":0}").close()
+            assertEquals(listOf("INFO process stop requested", "terminate", "INFO process stop completed"), events)
+            events.clear()
+            engine.start("{\"socksPort\":0}")
+            exited.exitUnexpectedly(17)
+            assertEquals(listOf("ERROR process exit unexpected code=17"), events)
+            engine.stop()
+            assertEquals("INFO process cleanup requested", events[1])
+            assertEquals("INFO process stop completed", events.last())
+        }
+
+    @Test
     fun `unexpected process exit retains helper lease for explicit stop`() = withExecutable { executable ->
         val process = FakeManagedProcess(terminateResults = listOf(true))
         val engine = engine(executable, ByeDpiProcessLauncher { _, _, _ -> process })

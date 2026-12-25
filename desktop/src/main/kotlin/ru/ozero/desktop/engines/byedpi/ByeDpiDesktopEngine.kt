@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
+import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import java.io.IOException
@@ -37,6 +38,9 @@ class ByeDpiDesktopEngine private constructor(
     private val portAllocatorOverride: (() -> Int)?,
     private val isPortTakenOverride: ((Int) -> Boolean)?,
     private val readinessProbeOverride: ((Int) -> Boolean)?,
+    private val record: (DesktopLogStore.Level, String) -> Unit = { level, message ->
+        DesktopLogStore().append(level, "ByeDPI", message)
+    },
 ) : DesktopProxyEngine, AutoCloseable {
     constructor(
         executable: Path,
@@ -71,6 +75,7 @@ class ByeDpiDesktopEngine private constructor(
             portAllocator: (() -> Int)? = null,
             isPortTaken: ((Int) -> Boolean)? = null,
             readinessProbe: ((Int) -> Boolean)? = null,
+            record: (DesktopLogStore.Level, String) -> Unit = { _, _ -> },
         ) = ByeDpiDesktopEngine(
             executable,
             startupTimeoutMillis,
@@ -80,6 +85,7 @@ class ByeDpiDesktopEngine private constructor(
             portAllocator,
             isPortTaken,
             readinessProbe,
+            record,
         )
     }
 
@@ -341,25 +347,30 @@ class ByeDpiDesktopEngine private constructor(
 
     private fun reserveEphemeralPort(): Int = DesktopLoopbackPorts.allocate()
 
+    private fun lifecycle(message: String, level: DesktopLogStore.Level = DesktopLogStore.Level.INFO) {
+        runCatching { record(level, message) }
+    }
+
+    @Synchronized
+    private fun acceptExit(process: ByeDpiManagedProcess, exitSignal: CompletableFuture<Int>, exitCode: Int?): Boolean {
+        if (activeProcess !== process || activeExitSignal !== exitSignal || currentState == State.Stopping) return false
+        if (currentState is State.Running) {
+            val code = exitCode?.toString() ?: "unknown"
+            lifecycle("process exit unexpected code=$code", DesktopLogStore.Level.ERROR)
+        }
+        currentState = State.Failed(
+            exitCode?.let { "ByeDPI process exited (exit $it)" } ?: "ByeDPI process exit could not be observed",
+        )
+        return true
+    }
+
     private fun watchExit(process: ByeDpiManagedProcess, exitSignal: CompletableFuture<Int>) {
         process.observeExit { exitCode, failure ->
-            val shouldSignal = synchronized(this) {
-                if (activeProcess !== process || activeExitSignal !== exitSignal) {
-                    false
-                } else {
-                    currentState = State.Failed(
-                        exitCode?.let { "ByeDPI process exited (exit $it)" }
-                            ?: "ByeDPI process exit could not be observed"
-                    )
-                    true
-                }
-            }
-            if (shouldSignal) {
-                if (failure == null) {
-                    exitSignal.complete(exitCode)
-                } else {
-                    exitSignal.completeExceptionally(failure)
-                }
+            if (!acceptExit(process, exitSignal, exitCode)) return@observeExit
+            if (failure == null) {
+                exitSignal.complete(exitCode)
+            } else {
+                exitSignal.completeExceptionally(failure)
             }
         }
     }
@@ -390,7 +401,10 @@ class ByeDpiDesktopEngine private constructor(
 
     private fun stopProcess(expected: ByeDpiProcessOwner) {
         val wasActive = activeProcess === expected
-        if (wasActive) currentState = State.Stopping
+        if (wasActive) {
+            lifecycle(if (currentState is State.Running) "process stop requested" else "process cleanup requested")
+            currentState = State.Stopping
+        }
         val stopped = try {
             terminate(expected)
         } catch (failure: Exception) {
@@ -406,6 +420,7 @@ class ByeDpiDesktopEngine private constructor(
             activeExitSignal?.cancel(false)
             activeExitSignal = null
             currentState = State.Stopped
+            lifecycle("process stop completed")
         }
     }
 
