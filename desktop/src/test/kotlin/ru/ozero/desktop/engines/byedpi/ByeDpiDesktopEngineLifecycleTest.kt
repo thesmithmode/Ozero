@@ -434,6 +434,100 @@ class ByeDpiDesktopEngineLifecycleTest {
     }
 
     @Test
+    fun `automatic port retries when the exited child confirms the occupied listener`() = withExecutable { executable ->
+        val first = FakeManagedProcess(terminateResults = listOf(true), bindCollision = true)
+        first.exitUnexpectedly(1)
+        val second = FakeManagedProcess(terminateResults = listOf(true))
+        val allocated = ArrayDeque(listOf(24_110, 24_111))
+        val children = ArrayDeque(listOf(first, second))
+        var firstPortChecks = 0
+        val engine = ByeDpiDesktopEngine.forTesting(
+            executable = executable,
+            processLauncher = ByeDpiProcessLauncher { _, _, _ -> children.removeFirst() },
+            availabilityProvider = { readyCapabilities() },
+            portAllocator = { allocated.removeFirst() },
+            isPortTaken = { port -> port == 24_110 && ++firstPortChecks > 1 },
+            readinessProbe = { true },
+        )
+        engine.start("{\"socksPort\":0}").use { session -> assertEquals(24_111, session.port) }
+        assertEquals(1, first.terminateCalls)
+        assertEquals(1, second.terminateCalls)
+        assertEquals(0, allocated.size)
+    }
+
+    @Test
+    fun `child bind error without a currently occupied port does not retry`() = withExecutable { executable ->
+        val first = FakeManagedProcess(terminateResults = listOf(true), bindCollision = true)
+        first.exitUnexpectedly(1)
+        var starts = 0
+        var allocations = 0
+        val engine = ByeDpiDesktopEngine.forTesting(
+            executable = executable,
+            processLauncher = ByeDpiProcessLauncher { _, _, _ ->
+                starts++
+                first
+            },
+            availabilityProvider = { readyCapabilities() },
+            portAllocator = {
+                allocations++
+                24_112
+            },
+            isPortTaken = { false },
+            readinessProbe = { error("Exited child cannot be ready") },
+        )
+        assertThrows(IllegalStateException::class.java) { engine.start("{\"socksPort\":0}") }
+        assertEquals(1, starts)
+        assertEquals(1, allocations)
+        assertEquals(1, first.terminateCalls)
+    }
+
+    @Test
+    fun `fixed user port is never replaced after a confirmed child bind collision`() = withExecutable { executable ->
+        val first = FakeManagedProcess(terminateResults = listOf(true), bindCollision = true)
+        first.exitUnexpectedly(1)
+        var starts = 0
+        var checks = 0
+        val engine = ByeDpiDesktopEngine.forTesting(
+            executable = executable,
+            processLauncher = ByeDpiProcessLauncher { _, _, _ ->
+                starts++
+                first
+            },
+            availabilityProvider = { readyCapabilities() },
+            portAllocator = { error("Fixed ports must never allocate a replacement") },
+            isPortTaken = { ++checks > 1 },
+            readinessProbe = { error("Exited child cannot be ready") },
+        )
+        assertThrows(IllegalStateException::class.java) { engine.start("{\"socksPort\":24114}") }
+        assertEquals(1, starts)
+        assertEquals(2, checks)
+        assertEquals(1, first.terminateCalls)
+    }
+
+    @Test
+    fun `unresolved child cleanup never retries a reported bind failure`() = withExecutable { executable ->
+        val first = FakeManagedProcess(terminateResults = listOf(false, true), bindCollision = true)
+        first.exitUnexpectedly(1)
+        var starts = 0
+        val engine = ByeDpiDesktopEngine.forTesting(
+            executable = executable,
+            processLauncher = ByeDpiProcessLauncher { _, _, _ ->
+                starts++
+                first
+            },
+            availabilityProvider = { readyCapabilities() },
+            portAllocator = { 24_113 },
+            isPortTaken = { false },
+            readinessProbe = { error("Exited child cannot be ready") },
+        )
+        assertThrows(IllegalStateException::class.java) { engine.start("{\"socksPort\":0}") }
+        assertEquals(1, starts)
+        assertEquals(1, first.terminateCalls)
+        engine.stop()
+        assertEquals(2, first.terminateCalls)
+    }
+
+    @Test
     fun `automatic port selection does not retry a failure when port is free`() = withExecutable { executable ->
         var launches = 0
         var allocated = 0
@@ -535,6 +629,7 @@ class ByeDpiDesktopEngineLifecycleTest {
         private val firstTerminateFailure: Throwable? = null,
         private val asyncObservation: Boolean = false,
         private val beforeTerminate: (CompletableFuture<Int>) -> Unit = {},
+        private val bindCollision: Boolean = false,
     ) : ByeDpiManagedProcess {
         override val pid: Long = 42
         override val exitSignal = CompletableFuture<Int>()
@@ -555,6 +650,8 @@ class ByeDpiDesktopEngineLifecycleTest {
         override fun drainOutputWithoutLogging() {
             drainFailure?.let { throw it }
         }
+
+        override fun reportedLocalBindCollision(): Boolean = bindCollision
 
         fun exitUnexpectedly(exitCode: Int) {
             alive = false

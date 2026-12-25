@@ -190,12 +190,16 @@ class ByeDpiDesktopEngine private constructor(
             Thread.currentThread().interrupt()
             throw IllegalStateException("Interrupted while waiting for ByeDPI readiness", interrupted)
         } catch (error: Exception) {
+            val exitedBeforeCleanup = !launched.isAlive()
             cleanupFailedStart(launched, exitSignal, error)
+            if (confirmedBindCollision(launched, port, exitedBeforeCleanup)) throw ByeDpiPortRace(port, error)
             throw IllegalStateException("ByeDPI did not become ready", error)
         }
 
-        check(activeProcess === launched && launched.isAlive()) {
+        if (activeProcess !== launched || !launched.isAlive()) {
+            val exitedBeforeCleanup = !launched.isAlive()
             cleanupFailedStart(launched, exitSignal)
+            if (confirmedBindCollision(launched, port, exitedBeforeCleanup)) throw ByeDpiPortRace(port)
             throw IllegalStateException("ByeDPI exited during startup")
         }
         currentState = State.Running(launched.pid, port)
@@ -203,6 +207,10 @@ class ByeDpiDesktopEngine private constructor(
             synchronized(this) { stopProcess(launched) }
         }
     }
+
+    private fun confirmedBindCollision(process: ByeDpiManagedProcess, port: Int, exited: Boolean): Boolean =
+        exited && activeProcess == null && process.reportedLocalBindCollision() &&
+            !Thread.currentThread().isInterrupted && isPortTaken(port)
 
     @Synchronized
     fun stop(): State {

@@ -21,6 +21,8 @@ internal interface ByeDpiManagedProcess : ByeDpiProcessOwner {
     }
     fun isAlive(): Boolean
     fun drainOutputWithoutLogging()
+    /** True only for a recognized startup bind failure, never raw process output. */
+    fun reportedLocalBindCollision(): Boolean = false
     override fun terminate(timeoutMillis: Long): Boolean
 }
 
@@ -60,8 +62,22 @@ internal class JvmManagedByeDpiProcess(private val process: Process) : ByeDpiMan
 
     override fun isAlive(): Boolean = process.isAlive
 
+    @Volatile private var localBindCollision = false
+    private var outputReader: Thread? = null
+
     override fun drainOutputWithoutLogging() {
-        DesktopEngineOutputLogger("ByeDPI").drain(process.inputStream)
+        outputReader = DesktopEngineOutputLogger("ByeDPI").drainProtocol(process.inputStream, onFinished = {}) { line ->
+            if (isByeDpiLocalBindCollision(line)) localBindCollision = true
+        }
+    }
+
+    override fun reportedLocalBindCollision(): Boolean {
+        try {
+            outputReader?.join(OUTPUT_DRAIN_TIMEOUT_MILLIS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+        return localBindCollision
     }
 
     override fun terminate(timeoutMillis: Long): Boolean {
@@ -77,4 +93,17 @@ internal class JvmManagedByeDpiProcess(private val process: Process) : ByeDpiMan
             return !process.isAlive
         }
     }
+
+    private companion object {
+        const val OUTPUT_DRAIN_TIMEOUT_MILLIS = 200L
+    }
 }
+
+/**
+ * The pinned upstream listen_socket calls uniperror("bind"): error.h prints GetLastError on Windows
+ * and perror on Unix. The diagnostic omits the port; the caller also checks that its port is occupied.
+ * https://github.com/hufrea/byedpi/blob/7efde1b1296eaaa187b70e951894dde17527489c/proxy.c#L965
+ */
+internal fun isByeDpiLocalBindCollision(line: String): Boolean =
+    line.equals("bind: 10048", ignoreCase = true) ||
+        line.equals("bind: Address already in use", ignoreCase = true)

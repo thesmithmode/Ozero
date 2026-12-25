@@ -1,0 +1,66 @@
+package ru.ozero.desktop.engines.byedpi
+
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.nio.file.Files
+import java.nio.file.Path
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
+import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.vpn.core.DesktopLoopbackPorts
+
+/** Exercises the actual pinned Windows executable, not a simulated stderr transcript. */
+@EnabledOnOs(OS.WINDOWS)
+class ByeDpiWindowsBindRetryTest {
+    @TempDir
+    lateinit var temp: Path
+
+    @Test
+    @Timeout(20)
+    fun `occupied listener after preflight causes a fresh process and working SOCKS session`() {
+        val executable = temp.resolve("ciadpi.exe")
+        val resource = checkNotNull(
+            javaClass.classLoader.getResourceAsStream("native/byedpi/windows-x86_64/ciadpi.exe"),
+        )
+        resource.use { Files.copy(it, executable) }
+        ServerSocket().use { occupied ->
+            occupied.reuseAddress = false
+            occupied.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 1)
+            val firstPort = occupied.localPort
+            var allocations = 0
+            var firstChecks = 0
+            var starts = 0
+            val launcher = JvmByeDpiProcessLauncher()
+            val engine = ByeDpiDesktopEngine.forTesting(
+                executable = executable,
+                startupTimeoutMillis = 5_000,
+                shutdownTimeoutMillis = 1_500,
+                processLauncher = ByeDpiProcessLauncher { binary, port, arguments ->
+                    starts++
+                    launcher.start(binary, port, arguments)
+                },
+                availabilityProvider = { ByeDpiDesktopCapabilities(true, true, true, "ready") },
+                portAllocator = { if (allocations++ == 0) firstPort else DesktopLoopbackPorts.allocate() },
+                isPortTaken = { port ->
+                    if (port == firstPort && firstChecks++ == 0) false else DesktopLoopbackPorts.isTaken(port)
+                },
+            )
+            try {
+                engine.start("{\"socksPort\":0}").use { session ->
+                    assertEquals(2, starts)
+                    assertEquals(2, allocations)
+                    assertNotEquals(firstPort, session.port)
+                    assertTrue(occupied.isBound && !occupied.isClosed)
+                }
+            } finally {
+                engine.close()
+            }
+        }
+    }
+}
