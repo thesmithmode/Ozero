@@ -168,6 +168,9 @@ fun interface RuleSetValidator : AutoCloseable {
     @Throws(IOException::class)
     fun validate(path: Path)
 
+    @Throws(IOException::class)
+    fun validateWithTimeout(path: Path, timeoutMillis: Long) = validate(path)
+
     override fun close() {}
 }
 
@@ -206,6 +209,7 @@ class DesktopRuleSetStore(
         DesktopRuleSetStore::class.java.getResourceAsStream(resource)
     },
     private val startupPrepareBudgetMillis: Long = STARTUP_PREPARE_BUDGET_MS,
+    private val monotonicNanos: () -> Long = System::nanoTime,
     private val clock: () -> Instant = Instant::now,
 ) : RoutingRuleSetFiles {
     init {
@@ -241,11 +245,11 @@ class DesktopRuleSetStore(
 
     /** Ensure every enabled list has a validated file before policy startup can acquire routes. */
     override fun prepare(config: RoutingConfig) {
-        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(startupPrepareBudgetMillis)
+        val deadlineNanos = monotonicNanos() + TimeUnit.MILLISECONDS.toNanos(startupPrepareBudgetMillis)
         if (missingCatalogRuleSets(config).isEmpty() && missingRemote(config).isEmpty()) return
         val lockWaitMillis = minOf(
             STARTUP_CACHE_LOCK_WAIT_MS,
-            TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime()).coerceAtLeast(1),
+            TimeUnit.NANOSECONDS.toMillis(deadlineNanos - monotonicNanos()).coerceAtLeast(1),
         )
         val acquired = try {
             REMOTE_CACHE_LOCK.tryLock(lockWaitMillis, TimeUnit.MILLISECONDS)
@@ -322,7 +326,7 @@ class DesktopRuleSetStore(
                     failed[fileName] = "Rule-set preparation was cancelled."
                 } else {
                     val remainingMillis = deadlineNanos?.let {
-                        TimeUnit.NANOSECONDS.toMillis(it - System.nanoTime())
+                        TimeUnit.NANOSECONDS.toMillis(it - monotonicNanos())
                     } ?: MAX_RULE_SET_REQUEST_MILLIS
                     if (remainingMillis <= 0) {
                         failed[fileName] = "Rule-set preparation deadline expired."
@@ -330,6 +334,7 @@ class DesktopRuleSetStore(
                         updateFile(
                             fileName, url, files, validator, updated, failed,
                             remainingMillis.coerceAtMost(MAX_RULE_SET_REQUEST_MILLIS),
+                            deadlineNanos,
                         )
                     }
                 }
@@ -350,6 +355,7 @@ class DesktopRuleSetStore(
         updated: MutableList<String>,
         failed: MutableMap<String, String>,
         timeoutMillis: Long,
+        deadlineNanos: Long?,
     ) {
         try {
             val bytes = fetcher.fetchWithTimeout(url, MAX_BYTES, timeoutMillis)
@@ -373,7 +379,19 @@ class DesktopRuleSetStore(
                 if (fileName.startsWith("remote-")) {
                     checkRemoteCacheCapacity(bytes.size)
                 }
-                writeAtomically(target, bytes, validator::validate)
+                writeAtomically(target, bytes) { staged ->
+                    val validationBudget = deadlineNanos?.let {
+                        TimeUnit.NANOSECONDS.toMillis(it - monotonicNanos())
+                    } ?: MAX_RULE_SET_VALIDATION_MILLIS
+                    if (validationBudget <= 0) throw IOException("Rule-set preparation deadline expired.")
+                    validator.validateWithTimeout(
+                        staged,
+                        validationBudget.coerceAtMost(MAX_RULE_SET_VALIDATION_MILLIS),
+                    )
+                    if (deadlineNanos != null && monotonicNanos() >= deadlineNanos) {
+                        throw IOException("Rule-set preparation deadline expired.")
+                    }
+                }
             }
             files.put(
                 fileName,
@@ -547,6 +565,7 @@ class DesktopRuleSetStore(
         const val REMOTE_CACHE_FULL_MESSAGE = "Кэш удалённых списков заполнен; обновление отложено."
         private const val MAX_STARTUP_RULESET_DOWNLOADS = 8
         private const val STARTUP_PREPARE_BUDGET_MS = 90_000L
+        private const val MAX_RULE_SET_VALIDATION_MILLIS = 30_000L
         val UPDATE_INTERVAL: Duration = Duration.ofHours(24)
         const val LINUX_BUNDLED_DIRECTORY = "/usr/lib/ozero/rulesets"
         private const val STATE_FILE = "state.json"

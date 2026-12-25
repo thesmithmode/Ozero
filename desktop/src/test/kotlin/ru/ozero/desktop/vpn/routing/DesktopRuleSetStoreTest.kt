@@ -771,25 +771,37 @@ class DesktopRuleSetStoreTest {
                 RoutingGroupSources(remoteRuleSets = listOf(first, second))),
         ))
         val requested = mutableListOf<String>()
+        val validationBudgets = mutableListOf<Long>()
+        var elapsedNanos = 0L
         val fetcher = object : RuleSetFetcher {
             override fun fetch(url: String, maxBytes: Int): ByteArray = error("timeout overload expected")
 
             override fun fetchWithTimeout(url: String, maxBytes: Int, timeoutMillis: Long): ByteArray {
                 requested += url
-                Thread.sleep(20)
+                elapsedNanos += if (url == first.url) 1_000_000L else 5_000_000L
                 return "SRSvalidated".toByteArray()
             }
         }
         val store = DesktopRuleSetStore(
             root.resolve("ozero/rulesets"), bundledDirectory = null,
             fetcher = fetcher,
-            validatorFactory = { RuleSetValidator {} },
+            validatorFactory = {
+                object : RuleSetValidator {
+                    override fun validate(path: Path) = Unit
+
+                    override fun validateWithTimeout(path: Path, timeoutMillis: Long) {
+                        validationBudgets += timeoutMillis
+                    }
+                }
+            },
             startupPrepareBudgetMillis = 5,
+            monotonicNanos = { elapsedNanos },
         )
 
         assertThrows(IOException::class.java) { store.prepare(config) }
 
-        assertEquals(listOf(first.url), requested)
+        assertEquals(listOf(first.url, second.url), requested)
+        assertEquals(listOf(4L), validationBudgets)
         assertTrue(store.remotePath(first) != null)
         assertNull(store.remotePath(second))
     }
