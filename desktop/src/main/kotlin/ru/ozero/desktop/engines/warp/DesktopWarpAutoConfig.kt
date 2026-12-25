@@ -265,10 +265,9 @@ internal class DesktopWarpAutoConfig(
         validateCloudflarePeer(parsed.config)
         validateFullTunnelRoutes(parsed.config)
         validateRuntimeSettings(parsed.config)
-        if (preset == DesktopWarpGeneratorPreset.AMNEZIA_ADVANCED &&
-            (!AMNEZIA_FIELD.containsMatchIn(interfaceSection(rawIni)) ||
-                parsed.config.awgParams.payloadHexI1 == null)
-        ) {
+        val missingAdvancedFields = !AMNEZIA_FIELD.containsMatchIn(interfaceSection(rawIni)) ||
+            parsed.config.awgParams.payloadHexI1 == null
+        if (preset == DesktopWarpGeneratorPreset.AMNEZIA_ADVANCED && missingAdvancedFields) {
             throw IOException("Cyberportal returned vanilla WireGuard for an AmneziaWG request")
         }
         Result.success(RegisteredDesktopWarpConfig(profile = parsed, rawIni = rawIni))
@@ -351,9 +350,9 @@ internal class DesktopWarpAutoConfig(
             awg.payloadHexI4,
             awg.payloadHexI5,
         ).filterNotNull()
-        if (sizes.any { it !in AwgParams.SIZE_RANGE } ||
-            hexPayloads.any { it.length % 2 != 0 || it.length !in 2..4096 || !it.matches(HEX_PAYLOAD) }
-        ) {
+        val invalidSizes = sizes.any { it !in AwgParams.SIZE_RANGE }
+        val invalidPayload = hexPayloads.any { it.length % 2 != 0 || it.length !in 2..4096 || !it.matches(HEX_PAYLOAD) }
+        if (invalidSizes || invalidPayload) {
             throw IOException("WARP mirror returned unsupported AmneziaWG parameters")
         }
     }

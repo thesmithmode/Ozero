@@ -59,11 +59,13 @@ internal fun standaloneWarpTakeoverOwner(
     snapshot: DesktopWarpConnection.Snapshot,
     generation: Long?,
     baseline: DesktopTakeoverBaseline?,
-): String? = "warp".takeIf {
-    baseline?.owner == "warp" && baseline.session == null && generation != null &&
-        baseline.warpGeneration == generation && snapshot.sessionPresent && !snapshot.operationPending &&
-        (snapshot.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED ||
-            snapshot.state == DesktopWarpConnection.State.VERIFIED)
+): String? {
+    if (baseline?.owner != "warp" || baseline.session != null || generation == null) return null
+    if (baseline.warpGeneration != generation || !snapshot.sessionPresent || snapshot.operationPending) return null
+    return "warp".takeIf {
+        snapshot.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED ||
+            snapshot.state == DesktopWarpConnection.State.VERIFIED
+    }
 }
 
 internal fun isCurrentTakeoverGeneration(
@@ -174,9 +176,9 @@ private fun DesktopAppState.isCurrentTakeoverOwner(
 ): Boolean {
     if (owner == "warp" && System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
         val currentGeneration = warpConnection.activeNetworkGuardGeneration()
-        return warpGeneration != null && policyRuntime.currentPolicySession == null &&
-            standaloneWarpTakeoverOwner(warpConnection.snapshot(), currentGeneration, baseline) == owner &&
-            warpConnection.activeNetworkGuardGeneration() == warpGeneration
+        if (warpGeneration == null || policyRuntime.currentPolicySession != null) return false
+        if (standaloneWarpTakeoverOwner(warpConnection.snapshot(), currentGeneration, baseline) != owner) return false
+        return warpConnection.activeNetworkGuardGeneration() == warpGeneration
     }
     val verified = verifiedConnectionOwner()
     return isCurrentTakeoverOwner(
