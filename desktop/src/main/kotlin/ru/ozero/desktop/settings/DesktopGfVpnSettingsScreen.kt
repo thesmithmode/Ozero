@@ -151,7 +151,7 @@ fun DesktopGfVpnSettingsScreen(
     val russian = LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)
     LaunchedEffect(settings, pendingPublicSource, error) {
         val expected = pendingPublicSource ?: return@LaunchedEffect
-        if (settings == expected) {
+        if (settings.hasSameSourceInputs(expected)) {
             pendingPublicSource = null
             callbacks.onRefresh?.invoke()
         } else if (error != null) {
@@ -201,7 +201,7 @@ fun DesktopGfVpnSettingsScreen(
                 val next = settings.copy(
                     subscriptionUrls = (settings.subscriptionUrls + pack.url).distinct(),
                 )
-                onPending(next)
+                pendingPublicSource = next
                 callbacks.onSave(next)
             },
             onPending = { pendingPublicSource = it },
@@ -329,6 +329,10 @@ private fun GfVpnV2Settings.withPublicSource(): GfVpnV2Settings = withEditedSour
     backendSpec = backendSpec,
     backendApiKey = backendApiKey,
 )
+
+private fun GfVpnV2Settings.hasSameSourceInputs(other: GfVpnV2Settings): Boolean =
+    manualLinks == other.manualLinks && subscriptionUrls == other.subscriptionUrls &&
+        backendSpec == other.backendSpec && backendApiKey == other.backendApiKey
 
 @Composable
 private fun GfVpnPublicSubscriptionCard(
