@@ -199,6 +199,23 @@ class DesktopWarpAutoConfigTest {
     }
 
     @Test
+    fun `validated Cyberportal profile survives generation budget expiring during acknowledgement`() = runTest {
+        val profileBody = """{"success":true,"content":{"importText":"$validConf"}}"""
+        val transport = FakeTransport(
+            replyResponses = listOf(Result.success(DesktopWarpHttpReply(200, body = profileBody))),
+            ackDelayMs = 30_000L,
+            postDelayMs = 74_999L,
+        )
+
+        val result = DesktopWarpAutoConfig(transport = transport).generateFromCyberportal(
+            DesktopWarpGeneratorPreset.DEFAULT,
+        )
+
+        assertTrue(result.isSuccess)
+        assertEquals(1, transport.getCalls.size)
+    }
+
+    @Test
     fun `registration rejects unexpected Cloudflare peer key`() = runTest {
         val altered = validConf.replace(
             DesktopWarpAutoConfig.CLOUDFLARE_WARP_PEER_PUBKEY,
@@ -434,6 +451,7 @@ class DesktopWarpAutoConfigTest {
         private val replyResponses: List<Result<DesktopWarpHttpReply>> = emptyList(),
         private val ackResponses: List<Result<DesktopWarpHttpReply>> = emptyList(),
         private val ackDelayMs: Long = 0L,
+        private val postDelayMs: Long = 0L,
     ) : DesktopWarpRegistrationTransport {
         data class Call(val url: String, val body: String, val userAgent: String, val readTimeoutMs: Int)
         val calls = mutableListOf<Call>()
@@ -454,6 +472,7 @@ class DesktopWarpAutoConfigTest {
             readTimeoutMs: Int,
         ): Result<DesktopWarpHttpReply> {
             calls += Call(url, body, userAgent, readTimeoutMs)
+            if (postDelayMs > 0L) delay(postDelayMs)
             return replyResponses.getOrNull(replyIndex++)
                 ?: (result ?: responses.getOrNull(responseIndex++) ?: Result.failure(IOException("no fake response")))
                     .map { DesktopWarpHttpReply(200, body = it) }

@@ -35,6 +35,17 @@ def counters(**changes):
     }} for name, packets in values.items()]}
 
 
+def peer_command(*arguments):
+    command = list(arguments)
+    if "/proc/net/snmp" in command:
+        return "Tcp: InSegs OutSegs RetransSegs InErrs OutRsts InCsumErrors\nTcp: 101 202 3 4 5 6"
+    if "/proc/net/netstat" in command:
+        return "TcpExt: PAWSActive PAWSEstab ListenOverflows ListenDrops TCPReqQFullDrop\nTcpExt: 7 8 9 10 11"
+    if any(argument.endswith("/sysctl") for argument in command):
+        return "1\n0\n1\n0\n1\n"
+    return json.dumps(counters())
+
+
 class FptnMarkerEvidenceTest(unittest.TestCase):
     def setUp(self):
         output = redirect_stdout(io.StringIO())
@@ -76,6 +87,32 @@ class FptnMarkerEvidenceTest(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(RuntimeError):
                 lab.verify_marker_ingress_counters(counters(**changes))
 
+    def test_peer_proc_counters_normalize_only_whitelisted_aggregates(self):
+        result = lab.parse_proc_net_counters(
+            "Tcp: InSegs OutSegs RetransSegs InErrs OutRsts InCsumErrors\nTcp: 101 202 3 4 5 6",
+            "TcpExt: PAWSActive PAWSEstab ListenOverflows ListenDrops TCPReqQFullDrop\n"
+            "TcpExt: 7 8 9 10 11",
+            "1\n0\n1\n0\n1\n",
+        )
+        self.assertEqual(result["tcp_in_segments"], 101)
+        self.assertEqual(result["tcp_retrans_segments"], 3)
+        self.assertEqual(result["tcp_in_checksum_errors"], 6)
+        self.assertEqual(result["tcp_listen_overflows"], 9)
+        self.assertEqual(result["tcp_req_queue_full_drops"], 11)
+        self.assertEqual(result["rp_filter_all"], 1)
+        self.assertEqual(result["rp_filter_fptn0"], 1)
+        self.assertIsNone(result["tcp_req_queue_full_cookies"])
+        self.assertNotIn("InSegs", result)
+
+    def test_peer_proc_counter_parser_rejects_malformed_values_and_filters(self):
+        for snmp, netstat, filters in (
+            ("Tcp: InErrs\nTcp: private", "TcpExt: ListenDrops\nTcpExt: 0", "0 0 0 0 0"),
+            ("Tcp: InErrs\nTcp: 1", "TcpExt: ListenDrops\nTcpExt: 0", "0 0 0 0"),
+            ("Tcp: InErrs InErrs\nTcp: 0 1", "TcpExt: ListenDrops\nTcpExt: 0", "0 0 0 0 0"),
+        ):
+            with self.subTest(snmp=snmp, filters=filters), self.assertRaises(ValueError):
+                lab.parse_proc_net_counters(snmp, netstat, filters)
+
     def test_foreign_duplicate_or_missing_counter_cannot_pass(self):
         for variant in ("foreign", "duplicate", "missing"):
             record = counters()
@@ -94,7 +131,12 @@ class FptnMarkerEvidenceTest(unittest.TestCase):
         child.communicate.return_value = ("\n".join(partial) + "\n", None)
         counts = counters(tunnel_http=3, tunnel_dns=1, tunnel_syn=5, peer_synack=2, peer_rst=1)
         output = io.StringIO()
-        with patch.object(lab.lab, "stop_process"), patch.object(lab.lab, "command", return_value=json.dumps(counts)), redirect_stdout(output):
+        def response(*command):
+            if "/usr/sbin/nft" in command:
+                return json.dumps(counts)
+            return peer_command(*command)
+
+        with patch.object(lab.lab, "stop_process"), patch.object(lab.lab, "command", side_effect=response), redirect_stdout(output):
             lab.failed_peer_evidence("synthetic-peer", child)
         child.communicate.assert_called_once_with(timeout=5)
         self.assertIn("OZERO_FPTN_FAILURE_PEER_MARKER_TRANSCRIPT=" + ",".join(partial), output.getvalue())
@@ -103,19 +145,20 @@ class FptnMarkerEvidenceTest(unittest.TestCase):
         self.assertIn('"tunnel_syn": 5', output.getvalue())
         self.assertIn('"peer_synack": 2', output.getvalue())
         self.assertIn('"peer_rst": 1', output.getvalue())
+        self.assertIn('"tcp_in_checksum_errors": 6', output.getvalue())
+        self.assertIn('"rp_filter_fptn0": 1', output.getvalue())
 
-    def test_failure_diagnostics_never_emit_unvalidated_child_output_or_foreign_counters(self):
+    def test_failure_diagnostics_never_emit_unvalidated_output_or_command_errors(self):
         for payload in ("sensitive-invalid-output", "x" * 8193, "\n".join([PHYSICAL] * 65)):
             with self.subTest(payload_length=len(payload)):
                 child = Mock()
                 child.communicate.return_value = (payload, None)
-                foreign = counters()
-                foreign["nftables"][0]["counter"]["table"] = "other"
                 output = io.StringIO()
-                with patch.object(lab.lab, "stop_process"), patch.object(lab.lab, "command", return_value=json.dumps(foreign)), redirect_stdout(output):
+                with patch.object(lab.lab, "stop_process"), patch.object(lab.lab, "command", side_effect=RuntimeError("private details")), redirect_stdout(output):
                     lab.failed_peer_evidence("synthetic-peer", child)
                 self.assertEqual(output.getvalue().splitlines(), [
                     "OZERO_FPTN_FAILURE_PEER_MARKER_TRANSCRIPT=UNAVAILABLE",
+                    "OZERO_FPTN_FAILURE_PEER_TCP_DIAGNOSTICS=UNAVAILABLE",
                     "OZERO_FPTN_FAILURE_PEER_INGRESS_COUNTS=UNAVAILABLE",
                 ])
 

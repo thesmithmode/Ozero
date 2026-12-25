@@ -38,6 +38,64 @@ INGRESS_COUNTERS = (
     "physical_http", "tunnel_http", "tunnel_dns", "unexpected_http", "unexpected_dns",
     "tunnel_syn", "tunnel_ack", "peer_synack", "peer_rst",
 )
+PEER_TCP_FIELDS = {
+    "Tcp": {
+        "InSegs": "tcp_in_segments",
+        "OutSegs": "tcp_out_segments",
+        "RetransSegs": "tcp_retrans_segments",
+        "InErrs": "tcp_in_errors",
+        "OutRsts": "tcp_out_resets",
+        "InCsumErrors": "tcp_in_checksum_errors",
+    },
+    "TcpExt": {
+        "TCPTimeouts": "tcp_timeouts",
+        "TCPSynRetrans": "tcp_syn_retransmits",
+        "PAWSActive": "tcp_paws_active",
+        "PAWSEstab": "tcp_paws_established",
+        "ListenOverflows": "tcp_listen_overflows",
+        "ListenDrops": "tcp_listen_drops",
+        "TCPReqQFullDoCookies": "tcp_req_queue_full_cookies",
+        "TCPReqQFullDrop": "tcp_req_queue_full_drops",
+        "TCPRcvQDrop": "tcp_receive_queue_drops",
+        "TCPBacklogDrop": "tcp_backlog_drops",
+    },
+}
+PEER_RP_FILTERS = ("all", "default", "lo", "lab1", "fptn0")
+
+
+def parse_proc_net_counters(snmp, netstat, rp_filter):
+    """Normalize selected kernel counters; reject malformed/duplicate records."""
+    result = {name: None for fields in PEER_TCP_FIELDS.values() for name in fields.values()}
+    for source, expected_prefix in ((snmp, "Tcp"), (netstat, "TcpExt")):
+        lines = source.splitlines()
+        index = 0
+        while index < len(lines):
+            header = lines[index]
+            prefix, separator, names = header.partition(":")
+            if not separator or prefix != expected_prefix:
+                index += 1
+                continue
+            if index + 1 >= len(lines):
+                raise ValueError("incomplete proc counter record")
+            value_prefix, value_separator, values = lines[index + 1].partition(":")
+            fields = PEER_TCP_FIELDS[prefix]
+            if value_prefix != prefix or not value_separator:
+                raise ValueError("mismatched proc counter record")
+            name_list, value_list = names.split(), values.split()
+            if len(name_list) != len(value_list) or len(set(name_list)) != len(name_list):
+                raise ValueError("invalid proc counter columns")
+            for field, output_name in fields.items():
+                if field in name_list:
+                    value = value_list[name_list.index(field)]
+                    if not value.isdecimal():
+                        raise ValueError("invalid proc counter value")
+                    result[output_name] = int(value)
+            index += 2
+    filter_values = rp_filter.split()
+    if len(filter_values) != len(PEER_RP_FILTERS) or any(value not in {"0", "1", "2"} for value in filter_values):
+        raise ValueError("invalid rp_filter record")
+    result.update({"rp_filter_" + key: int(value) for key, value in zip(PEER_RP_FILTERS, filter_values)})
+    return result
 
 
 def is_server_session_address(address):
@@ -169,12 +227,25 @@ def failed_peer_evidence(namespace, markers):
     except Exception:
         print("OZERO_FPTN_FAILURE_PEER_MARKER_TRANSCRIPT=UNAVAILABLE", flush=True)
     try:
+        counters = peer_tcp_diagnostics(namespace)
+        print("OZERO_FPTN_FAILURE_PEER_TCP_DIAGNOSTICS=" + json.dumps(counters, sort_keys=True), flush=True)
+    except Exception:
+        print("OZERO_FPTN_FAILURE_PEER_TCP_DIAGNOSTICS=UNAVAILABLE", flush=True)
+    try:
         snapshot = json.loads(lab.command(*native.inside(
             namespace, "/usr/sbin/nft", "-j", "list", "table", "inet", INGRESS_TABLE)))
         counters = parse_marker_ingress_counters(snapshot)
         print("OZERO_FPTN_FAILURE_PEER_INGRESS_COUNTS=" + json.dumps(counters, sort_keys=True), flush=True)
     except Exception:
         print("OZERO_FPTN_FAILURE_PEER_INGRESS_COUNTS=UNAVAILABLE", flush=True)
+
+
+def peer_tcp_diagnostics(namespace):
+    snmp = lab.command(*native.inside(namespace, "/bin/cat", "/proc/net/snmp"))
+    netstat = lab.command(*native.inside(namespace, "/bin/cat", "/proc/net/netstat"))
+    keys = ["net.ipv4.conf." + name + ".rp_filter" for name in PEER_RP_FILTERS]
+    rp_filter = lab.command(*native.inside(namespace, "/usr/sbin/sysctl", "-n", *keys))
+    return parse_proc_net_counters(snmp, netstat, rp_filter)
 
 
 def verify_cycle_stages(observed):
@@ -423,6 +494,12 @@ def run_installed(client, peer, launcher, user, runtime_environment):
                           flush=True)
                 except Exception:
                     print(f"OZERO_FPTN_CYCLE_{proofs}_PEER_BASELINE=UNAVAILABLE", flush=True)
+                try:
+                    tcp_values = peer_tcp_diagnostics(peer)
+                    print(f"OZERO_FPTN_CYCLE_{proofs}_PEER_TCP_BASELINE=" +
+                          json.dumps(tcp_values, sort_keys=True), flush=True)
+                except Exception:
+                    print(f"OZERO_FPTN_CYCLE_{proofs}_PEER_TCP_BASELINE=UNAVAILABLE", flush=True)
                 verify_unprivileged_native_tun(client, user, launcher, proofs)
             if line == "OZERO_INSTALLED_FPTN_KILL_READY":
                 require(not killed, "Duplicate FPTN native loss stage")

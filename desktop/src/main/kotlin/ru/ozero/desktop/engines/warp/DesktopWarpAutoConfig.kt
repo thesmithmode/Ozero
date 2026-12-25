@@ -42,6 +42,11 @@ internal data class DesktopWarpHttpReply(
     override fun toString(): String = "DesktopWarpHttpReply(status=$status, <redacted>)"
 }
 
+private data class CyberportalDelivery(
+    val registered: RegisteredDesktopWarpConfig,
+    val ackUrl: String?,
+)
+
 /** User-visible generation presets admitted by the public Cyberportal form. */
 internal enum class DesktopWarpGeneratorPreset(
     val amneziaMode: String,
@@ -109,7 +114,7 @@ internal class DesktopWarpAutoConfig(
     ): Result<RegisteredDesktopWarpConfig> {
         val cooldown = remainingCooldownMs()
         if (cooldown > 0L) return Result.failure(IOException("WARP registration cooldown is active"))
-        val result = try {
+        val delivery = try {
             withTimeoutOrNull(CYBERPORTAL_TOTAL_BUDGET_MS) {
                 generateCyberportalWithinBudget(preset)
             } ?: Result.failure(IOException("Cyberportal generation exceeded its time budget"))
@@ -118,12 +123,15 @@ internal class DesktopWarpAutoConfig(
         } catch (failure: Exception) {
             Result.failure(failure)
         }
-        return result.onSuccess { lastSuccessMs.set(nowMs()) }
+        val ready = delivery.getOrElse { return Result.failure(it) }
+        if (ready.ackUrl != null) acknowledgeCyberportalDelivery(ready.ackUrl)
+        lastSuccessMs.set(nowMs())
+        return Result.success(ready.registered)
     }
 
     private suspend fun generateCyberportalWithinBudget(
         preset: DesktopWarpGeneratorPreset,
-    ): Result<RegisteredDesktopWarpConfig> {
+    ): Result<CyberportalDelivery> {
         repeat(CYBERPORTAL_MAX_ATTEMPTS) { attempt ->
             val reply = transport.postJsonReply(
                 CYBERPORTAL_API_URL,
@@ -155,14 +163,27 @@ internal class DesktopWarpAutoConfig(
             } else {
                 "?ack=1&deliveryId=" + java.net.URLEncoder.encode(deliveryId, Charsets.UTF_8)
             }
-            // The published form treats acknowledgement as best-effort. Do not discard a
-            // validated profile if its one-shot acknowledgement request fails or times out.
-            withTimeoutOrNull(CYBERPORTAL_ACK_TIMEOUT_MS) {
-                transport.getReply(ackUrl, USER_AGENT)
-            }
-            return Result.success(parsed)
+            return Result.success(CyberportalDelivery(parsed, ackUrl))
         }
         return Result.failure(IOException("Cyberportal generation queue is unavailable"))
+    }
+
+    private suspend fun acknowledgeCyberportalDelivery(ackUrl: String) {
+        try {
+            withTimeoutOrNull(CYBERPORTAL_ACK_TIMEOUT_MS) {
+                try {
+                    transport.getReply(ackUrl, USER_AGENT)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // ACK is best-effort after a validated one-shot configuration is in hand.
+        }
     }
 
     private fun cyberportalRequestBody(preset: DesktopWarpGeneratorPreset): String = JSONObject()
