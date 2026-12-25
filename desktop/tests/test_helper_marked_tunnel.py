@@ -54,13 +54,14 @@ class MarkedTunnelTest(unittest.TestCase):
             mock.patch.object(helper, "tunnel_fd_owners",
                               return_value=owners if owners is not None else [(123, 0, "karingService", 42)]),
             mock.patch.object(helper, "karing_executable_verified", return_value=True),
+            mock.patch.object(helper.socket, "if_nametoindex", return_value=7),
         ):
             result = (helper.selected_full_tunnel_devices(1000) if authoritative
                       else helper.karing_preflight_route(1000))
             return result, run_nft.call_count
 
     def test_sing_tun_redirect_and_owner_are_both_required(self):
-        self.assertEqual(({"interface": "tun0", "owner": "karing"}, 1), self.observe())
+        self.assertEqual(({"interface": "tun0", "interfaceIndex": 7, "owner": "karing"}, 1), self.observe())
         for owners in ([], [(123, 1001, "karingService", 42)], [(123, 0, "other", 42)],
                        [(123, 0, "karingService", 42), (124, 0, "other", 43)]):
             with self.subTest(owners=owners):

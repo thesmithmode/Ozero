@@ -588,7 +588,12 @@ internal class KaringHandover(
                 val localRoutes = inspectKaringLocalRoutes(snapshot)
                 val selected = selectExpectedRoute(localRoutes, expectedRoute)
                 if (localRoutes != null) onObserved(localRoutes, selected)
-                LinuxPreflightResult(route = selected?.let { linuxPreflight.invoke() })
+                val verified = selected?.let { linuxPreflight.invoke() }
+                LinuxPreflightResult(
+                    route = verified?.takeIf {
+                        it.interfaceName == selected?.interfaceName && it.interfaceIndex == selected?.interfaceIndex
+                    },
+                )
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -694,8 +699,12 @@ internal class KaringHandover(
         ) {
             return failure
         }
-        if (!windows() && linuxPreflight != null && !route.interfaceName.equals(verified?.interfaceName, true)) {
-            return failure
+        if (!windows() && linuxPreflight != null) {
+            if (!route.interfaceName.equals(verified?.interfaceName, true) ||
+                route.interfaceIndex != verified?.interfaceIndex
+            ) {
+                return failure
+            }
         }
         return null
     }
@@ -918,10 +927,12 @@ internal class KaringHandover(
 
 internal fun parseKaringPreflight(result: JSONObject): DesktopVpnRouteOwner? {
     if (result.length() == 0) return null
-    require(result.length() == 2 && result.getString("owner") == "karing")
+    require(result.length() == 3 && result.getString("owner") == "karing")
     val name = result.getString("interface")
     require(Regex("[A-Za-z0-9_.-]{1,15}").matches(name))
-    return DesktopVpnRouteOwner(name, "karing")
+    val index = result.get("interfaceIndex")
+    require(index is Int && index > 0)
+    return DesktopVpnRouteOwner(name, "karing", index)
 }
 
 internal val defaultKaringHandover = KaringHandover(

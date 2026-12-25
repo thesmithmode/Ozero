@@ -19,6 +19,42 @@ class KaringHandoverRevalidationFailureTest {
 
     @ParameterizedTest
     @ValueSource(ints = [1, 2])
+    fun `changed privileged ifindex never disconnects the observed owner`(changedAt: Int) = runBlocking {
+        val observed = route.copy(interfaceIndex = 7)
+        val conflict = DesktopEngineStartOutcome.Failed(true, "conflict", "ROUTE_CONFLICT", "tun0", "karing")
+        var checks = 0
+        val handover = KaringHandover(
+            linuxPreflight = {
+                checks++
+                observed.copy(interfaceIndex = if (checks >= changedAt) 8 else 7)
+            },
+            snapshot = { setOf(observed) },
+            send = { error("An interface with changed identity must not be disconnected") },
+            windows = { false },
+        )
+        val result = handover.start(true, true, expectedRoute = observed) { conflict }
+        assertEquals("ROUTE_CONFLICT", (result as DesktopEngineStartOutcome.Failed).errorCode)
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+    }
+
+    @Test
+    fun `older helper without interface identity cannot authorize Karing handover`() = runBlocking {
+        val observed = route.copy(interfaceIndex = 7)
+        val handover = KaringHandover(
+            linuxPreflight = {
+                parseKaringPreflight(JSONObject().put("interface", "tun0").put("owner", "karing"))
+            },
+            snapshot = { setOf(observed) },
+            send = { error("An older helper must not authorize a disconnect") },
+            windows = { false },
+        )
+        val result = handover.start(true, true, expectedRoute = observed) { error("Unexpected start") }
+        assertEquals("ROUTING_POLICY_UNVERIFIED", (result as DesktopEngineStartOutcome.Failed).errorCode)
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = [1, 2])
     fun `preflight errors do not dispatch or expose helper details`(failureCheck: Int) = runBlocking {
         val codes = linuxLocalAuthorizationErrorCodes.toList() + listOf("ROUTES_UNAVAILABLE", null)
         for (code in codes) {
