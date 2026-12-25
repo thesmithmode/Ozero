@@ -306,46 +306,46 @@ internal class UrnetworkDesktopHostAdapter(
             }
         }
 
-        private fun retryWindowsStartupCleanup(failure: WintunStartupCleanupException, directory: Path): Throwable {
-            val cleanup = RetryableUrnetworkStartupCleanup(
-                listOf(failure.pendingCleanup, AutoCloseable { deleteTree(directory) }),
-            )
-            return try {
-                cleanup.close()
-                failure.cause ?: failure
-            } catch (cleanupFailure: Throwable) {
-                failure.addSuppressed(cleanupFailure)
-                UrnetworkStartupCleanupException(failure, cleanup)
-            }
-        }
-
-        private fun copyResource(resource: String, destination: Path) {
-            val input = UrnetworkDesktopHostAdapter::class.java.getResourceAsStream(resource)
-                ?: throw IOException("A required Wintun runtime is missing from the desktop package")
-            input.use { Files.copy(it, destination) }
-        }
-
-        private fun createPrivateDirectory(): Path {
-            val permissions = EnumSet.of(
-                PosixFilePermission.OWNER_READ,
-                PosixFilePermission.OWNER_WRITE,
-                PosixFilePermission.OWNER_EXECUTE,
-            )
-            return try {
-                Files.createTempDirectory("ozero-urnetwork-tun-", PosixFilePermissions.asFileAttribute(permissions))
-            } catch (_: UnsupportedOperationException) {
-                Files.createTempDirectory("ozero-urnetwork-tun-")
-            }
-        }
-
-        private fun deleteTree(root: Path) {
-            if (!Files.exists(root)) return
-            Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
-        }
-
         private const val WINDOWS_ACCESS_DENIED = 5
         private const val WINDOWS_INTERFACE_NAME = "OzeroUrnet"
     }
+}
+
+private fun retryWindowsStartupCleanup(failure: WintunStartupCleanupException, directory: Path): Throwable {
+    val cleanup = RetryableUrnetworkStartupCleanup(
+        listOf(failure.pendingCleanup, AutoCloseable { deleteTree(directory) }),
+    )
+    return try {
+        cleanup.close()
+        failure.cause ?: failure
+    } catch (cleanupFailure: Throwable) {
+        failure.addSuppressed(cleanupFailure)
+        UrnetworkStartupCleanupException(failure, cleanup)
+    }
+}
+
+private fun copyResource(resource: String, destination: Path) {
+    val input = UrnetworkDesktopHostAdapter::class.java.getResourceAsStream(resource)
+        ?: throw IOException("A required Wintun runtime is missing from the desktop package")
+    input.use { Files.copy(it, destination) }
+}
+
+private fun createPrivateDirectory(): Path {
+    val permissions = EnumSet.of(
+        PosixFilePermission.OWNER_READ,
+        PosixFilePermission.OWNER_WRITE,
+        PosixFilePermission.OWNER_EXECUTE,
+    )
+    return try {
+        Files.createTempDirectory("ozero-urnetwork-tun-", PosixFilePermissions.asFileAttribute(permissions))
+    } catch (_: UnsupportedOperationException) {
+        Files.createTempDirectory("ozero-urnetwork-tun-")
+    }
+}
+
+private fun deleteTree(root: Path) {
+    if (!Files.exists(root)) return
+    Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
 }
 
 private class CompositeRouteLease(

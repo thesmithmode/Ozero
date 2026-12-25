@@ -64,30 +64,18 @@ internal class UrnetworkDesktopAuthBootstrapper(
             } finally {
                 nativeApi.urnet_release(api)
             }
-            val instanceId = UrnetworkNativeLibrary.takeString(nativeApi, nativeApi.urnet_new_id())
-                ?.takeIf(String::isNotBlank)
-                ?: throw IllegalStateException("URnetwork could not allocate a device instance ID")
-            val networkSpaceJson = JSONObject()
-                .put("key", NETWORK_SPACE_KEY)
-                .put("values", NETWORK_SPACE_VALUES)
-                .toString()
-            val validated = UrnetworkDesktopSessionConfig.validate(
-                JSONObject()
-                    .put("clientJwt", clientJwt)
-                    .put("networkSpaceJson", networkSpaceJson)
-                    .put("instanceId", instanceId)
-                    .put("appVersion", appVersion)
-                    .toString(),
-            )
-            val config = (validated as? UrnetworkDesktopSessionConfig.Validation.Ready)?.config
-                ?: throw IllegalStateException("URnetwork bootstrap returned invalid runtime fields")
+            val config = validatedSessionConfig(clientJwt)
             return BootstrapResult(manager, space, config)
         } catch (failure: Throwable) {
             val resources = mutableListOf<AutoCloseable>()
             if (activeSpaceSet) {
-                resources += AutoCloseable { nativeApi.urnet_network_space_manager_set_active_network_space(manager, 0L) }
+                resources += AutoCloseable {
+                    nativeApi.urnet_network_space_manager_set_active_network_space(manager, 0L)
+                }
             }
-            if (space != 0L) resources += NativeStartupHandle(nativeApi, space, nativeApi::urnet_network_space_close)
+            if (space != 0L) {
+                resources += NativeStartupHandle(nativeApi, space, nativeApi::urnet_network_space_close)
+            }
             resources += NativeStartupHandle(nativeApi, manager, nativeApi::urnet_network_space_manager_close)
             resources += AutoCloseable { nativeApi.urnet_free_memory() }
             val cleanup = SequentialStartupCleanup(resources)
@@ -99,6 +87,26 @@ internal class UrnetworkDesktopAuthBootstrapper(
             }
             throw failure
         }
+    }
+
+    private fun validatedSessionConfig(clientJwt: String): UrnetworkDesktopSessionConfig {
+        val instanceId = UrnetworkNativeLibrary.takeString(nativeApi, nativeApi.urnet_new_id())
+            ?.takeIf(String::isNotBlank)
+            ?: throw IllegalStateException("URnetwork could not allocate a device instance ID")
+        val networkSpaceJson = JSONObject()
+            .put("key", NETWORK_SPACE_KEY)
+            .put("values", NETWORK_SPACE_VALUES)
+            .toString()
+        val validated = UrnetworkDesktopSessionConfig.validate(
+            JSONObject()
+                .put("clientJwt", clientJwt)
+                .put("networkSpaceJson", networkSpaceJson)
+                .put("instanceId", instanceId)
+                .put("appVersion", appVersion)
+                .toString(),
+        )
+        return (validated as? UrnetworkDesktopSessionConfig.Validation.Ready)?.config
+            ?: throw IllegalStateException("URnetwork bootstrap returned invalid runtime fields")
     }
 
     private fun requestWalletChallenge(api: Long, address: String): String {
@@ -223,6 +231,10 @@ internal class UrnetworkDesktopAuthBootstrapper(
         }
         val response = UrnetworkNativeLibrary.takeString(nativeApi, responsePointer)
             ?: throw IllegalStateException("URnetwork client authentication returned no response")
+        return parseClientCredential(response)
+    }
+
+    private fun parseClientCredential(response: String): String {
         val payload = parseAuthResponse(response, UrnetworkAuthAction.CLIENT)
         payload.optJSONObject("error")?.let {
             throw IllegalStateException(authMessage(UrnetworkAuthAction.CLIENT, UrnetworkAuthCategory.REJECTED))
