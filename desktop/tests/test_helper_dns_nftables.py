@@ -341,6 +341,7 @@ class NftDnsRedirectLifecycleTest(unittest.TestCase):
     def test_legacy_or_replaced_link_never_reverts_foreign_dns(self):
         with (
             mock.patch.object(helper.socket, "if_nametoindex", return_value=99),
+            mock.patch.object(helper, "query_ip_json", return_value=[{"ifindex": 99}]),
             mock.patch.object(helper, "legacy_nft_table_exists", return_value=False),
             mock.patch.object(helper, "run_resolvectl") as resolved,
             mock.patch.object(helper, "remove_nft_dns_redirect") as nft,
@@ -352,6 +353,23 @@ class NftDnsRedirectLifecycleTest(unittest.TestCase):
             nft.assert_not_called()
             helper.revert_warp_dns("ozero0", "nftables", 42, self.owner)
             nft.assert_called_once_with(self.owner)
+
+    def test_resolved_cleanup_requires_proof_the_original_link_is_gone(self):
+        with mock.patch.object(helper.socket, "if_nametoindex", side_effect=OSError("unavailable")), \
+                mock.patch.object(helper, "query_ip_json") as links, \
+                mock.patch.object(helper, "run_resolvectl") as resolved:
+            for snapshot in ([{"ifindex": 42, "ifname": "renamed0"}], None, [{}], [{"ifindex": True}]):
+                with self.subTest(snapshot=snapshot):
+                    links.return_value = snapshot
+                    with self.assertRaises(helper.HelperError):
+                        helper.revert_warp_dns("ozero0", "resolved", 42, self.owner)
+            links.side_effect = helper.HelperError("inspection failed")
+            with self.assertRaises(helper.HelperError):
+                helper.revert_warp_dns("ozero0", "resolved", 42, self.owner)
+            links.side_effect = None
+            links.return_value = [{"ifindex": 99, "ifname": "ozero0"}]
+            helper.revert_warp_dns("ozero0", "resolved", 42, self.owner)
+            resolved.assert_not_called()
 
     def test_run_nft_maps_process_failures(self):
         with mock.patch.object(helper.subprocess, "run", side_effect=FileNotFoundError()):
