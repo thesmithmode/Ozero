@@ -291,12 +291,18 @@ private fun RoutingScreenHeader(
 ) {
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     DesktopSplitTunnelModeSelector(selectedMode, onModeChange)
-    if (state.directAllowed && selectedMode == DesktopSplitTunnelMode.BYPASS_LAN && !state.config.privateDirect) {
+    if (selectedMode == DesktopSplitTunnelMode.BYPASS_LAN && !state.config.privateDirect) {
         Text(
             desktopString("desktop_route_lan_conflict"),
             color = MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.bodySmall,
         )
+        if (!state.directAllowed) {
+            TextButton(
+                onClick = { state.setPrivateDirect(true) },
+                enabled = !state.saving,
+            ) { Text(desktopString("desktop_route_allow_lan")) }
+        }
     }
     Text(
         desktopString("desktop_route_title"),

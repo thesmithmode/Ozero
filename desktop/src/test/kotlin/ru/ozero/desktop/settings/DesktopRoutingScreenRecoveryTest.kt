@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -22,6 +23,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.vpn.routing.DesktopRoutingConfigJson
+import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
+import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
+import ru.ozero.desktop.vpn.routing.DesktopRoutingRule
 import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
 import ru.ozero.desktop.vpn.routing.RuleSetValidator
 import ru.ozero.shared.routingui.RoutingConfig
@@ -42,6 +46,7 @@ class DesktopRoutingScreenRecoveryTest {
 
     private fun ComposeUiTest.show(
         state: DesktopRoutingEditorState,
+        mode: DesktopSplitTunnelMode = DesktopSplitTunnelMode.ALL,
         processes: () -> List<DesktopRunningProcess> = { emptyList() },
     ) {
         val lists =
@@ -60,7 +65,7 @@ class DesktopRoutingScreenRecoveryTest {
                         ruleSets = lists,
                         checker = DesktopRoutingChecker { _, _ -> error("Unexpected route check") },
                         runningProcesses = processes,
-                        selectedMode = DesktopSplitTunnelMode.ALL,
+                        selectedMode = mode,
                         onModeChange = {},
                         onExport = {},
                     )
@@ -69,6 +74,47 @@ class DesktopRoutingScreenRecoveryTest {
         }
         waitForIdle()
     }
+
+    @Test
+    fun `Windows resolves a migrated LAN conflict without enabling Direct or losing rules`() =
+        runComposeUiTest {
+            val rule = DesktopRoutingRule(
+                id = "blocked",
+                priority = 1,
+                enabled = true,
+                domains = listOf("blocked.example"),
+                action = DesktopRoutingAction.BLOCK,
+            )
+            val policy = DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, listOf(rule), "singbox")
+            store().save(policy)
+            val state = DesktopRoutingEditorState(store(), "Windows 11")
+            val migrated = DesktopRoutingConfigJson.fromLegacy(policy)
+            assertFalse(migrated.privateDirect)
+            show(state, DesktopSplitTunnelMode.BYPASS_LAN)
+            val warning = "Обход локальной сети несовместим с запретом прямого доступа к ней."
+            val allow = "Разрешить обход локальной сети"
+            onNodeWithText(warning).assertExists()
+            assertEquals(policy, store().load())
+            onNodeWithTag(DesktopRoutingScreenTags.PRIVATE_DIRECT).assertIsNotEnabled()
+            runOnIdle {
+                Files.move(policyFile, root.resolve("original.json"))
+                Files.createDirectory(policyFile)
+            }
+            onNodeWithText(allow).performScrollTo().performClick()
+            waitForIdle()
+            assertFalse(state.valid)
+            assertEquals(migrated, state.config)
+            onNodeWithText(warning).assertExists()
+            runOnIdle { Files.delete(policyFile) }
+            onNodeWithText(allow).performScrollTo().performClick()
+            waitForIdle()
+            assertTrue(state.valid)
+            assertEquals(migrated.copy(privateDirect = true), store().loadConfig())
+            onNodeWithText(warning).assertDoesNotExist()
+            onNodeWithText(allow).assertDoesNotExist()
+            onNodeWithTag(DesktopRoutingScreenTags.FINAL_ACTION + "direct").assertDoesNotExist()
+            onNodeWithTag(DesktopRoutingScreenTags.PRIVATE_DIRECT).assertIsNotEnabled()
+        }
 
     @Test
     fun `failed process enumeration can be retried and a path match can be saved`() =

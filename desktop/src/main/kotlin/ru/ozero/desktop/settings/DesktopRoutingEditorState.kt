@@ -86,7 +86,10 @@ internal class DesktopRoutingEditorState(
 
     fun setFinal(action: RoutingGroupAction): Boolean = commit { config.copy(finalAction = action) }
 
-    fun setPrivateDirect(enabled: Boolean): Boolean = commit { config.copy(privateDirect = enabled) }
+    // The Windows recovery button must remain visible for retry if persistence fails.
+    fun setPrivateDirect(enabled: Boolean): Boolean = commit(keepDraftOnFailure = directAllowed) {
+        config.copy(privateDirect = enabled)
+    }
 
     fun setDnsProvider(provider: DnsProvider): Boolean = commit { config.copy(dnsProvider = provider) }
 
