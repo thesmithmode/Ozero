@@ -869,6 +869,7 @@ internal interface PolicyTunTarget : DesktopPolicyTunOutboundTarget, AutoCloseab
     fun exitSignal(): CompletionStage<*>?
     fun isExited(): Boolean
     fun revisionReader(): (() -> String?)? = null
+    fun realityFailureReader(): (() -> Boolean)? = null
 }
 
 internal data class PolicyTunTargetFactory(
@@ -903,6 +904,8 @@ internal class PolicyTunTargetProxy private constructor(
     override fun isExited(): Boolean = !session.isAlive()
 
     override fun revisionReader(): (() -> String?)? = session.readRevision
+
+    override fun realityFailureReader(): (() -> Boolean)? = session.realityVerificationFailed
 
     @Synchronized
     override fun close() {

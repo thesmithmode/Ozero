@@ -12,6 +12,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime.PolicySession
+import ru.ozero.desktop.engines.singbox.REALITY_VERIFICATION_FAILURE
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopInternetVerifier
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
@@ -51,6 +52,14 @@ private suspend fun DesktopPolicyRuntime.probeSession(
     task.await()
 }
 
+private fun PolicySession?.rejectedRealityWithoutTraffic(result: LinuxPolicyProbeResult?): Boolean {
+    if (result == null || result is LinuxPolicyProbeResult.Verified) return false
+    if (result is LinuxPolicyProbeResult.Unavailable &&
+        result.kind == LinuxPolicyProbeResult.UnavailableKind.TUNNEL_TRAFFIC_CONFIRMED
+    ) return false
+    return this?.proof?.realityVerificationFailed?.invoke() == true
+}
+
 /** A policy ID identifies the engine, but only the captured session identifies this particular start. */
 internal suspend fun finalizeDesktopPolicyStart(
     runtime: DesktopPolicyRuntime,
@@ -84,6 +93,13 @@ internal suspend fun finalizeDesktopPolicyStart(
         null
     }
     if (runtime.currentPolicySession !== session) return DesktopEngineStartOutcome.Cancelled
+    if (session.rejectedRealityWithoutTraffic(result)) {
+        return DesktopEngineStartOutcome.Failed(
+            disconnect(session),
+            REALITY_VERIFICATION_FAILURE,
+            errorCode = "EGRESS_UNREACHABLE",
+        )
+    }
     val failureMessage = when (result) {
         is LinuxPolicyProbeResult.Failed -> result.message
         is LinuxPolicyProbeResult.Unavailable -> result.message.takeIf {

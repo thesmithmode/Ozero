@@ -7,6 +7,9 @@ internal fun policyRevisionProof(targets: List<PolicyTunTarget>, engineId: Strin
     return PolicyRevisionProof(
         revisions.map { it.second },
         revisions.all { it.first.equals(engineId, ignoreCase = true) },
+        targets.firstOrNull()?.takeIf {
+            it.engineId.equals("singbox", ignoreCase = true) && it.engineId.equals(engineId, ignoreCase = true)
+        }?.realityFailureReader(),
     )
 }
 
@@ -14,6 +17,7 @@ internal fun policyRevisionProof(targets: List<PolicyTunTarget>, engineId: Strin
 internal class PolicyRevisionProof(
     private val readers: List<() -> String?>,
     val coversAll: Boolean,
+    val realityVerificationFailed: (() -> Boolean)? = null,
 ) {
     private var captured: List<String?>? = null
     private val recheckTimes = ArrayDeque<Long>()
