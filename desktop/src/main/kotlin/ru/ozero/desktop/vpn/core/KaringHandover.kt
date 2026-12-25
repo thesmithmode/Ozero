@@ -519,7 +519,8 @@ internal class KaringHandover(
             start()
         }
         val failure = initial as? DesktopEngineStartOutcome.Failed ?: return initial
-        val unverifiedLinuxOwner = !windows() && linuxPreflight != null && preflightOwner == null
+        // A startup conflict can report a process name even when the helper could not prove ownership.
+        val unverifiedLinuxOwner = !windows() && linuxPreflight != null && preflight == null
         if (!canAutomaticallyHandoverKaring(failure, consent, systemVpn) || unverifiedLinuxOwner) return initial
         if (!onWaiting() || isCancelled()) return DesktopEngineStartOutcome.Cancelled
         val validationFailure = validateBeforeHandover()

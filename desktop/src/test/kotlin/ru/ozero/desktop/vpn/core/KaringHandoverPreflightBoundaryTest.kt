@@ -45,6 +45,26 @@ class KaringHandoverPreflightBoundaryTest {
     }
 
     @Test
+    fun `a later engine conflict cannot authorize a previously unverified Linux owner`() = runBlocking {
+        var checks = 0
+        var starts = 0
+        val handover = KaringHandover(
+            linuxPreflight = { if (++checks == 1) null else route },
+            snapshot = { setOf(route) },
+            send = { error("Unverified owner must not be disconnected") },
+            windows = { false },
+        )
+        val result = handover.start(true, true, expectedRoute = route) {
+            starts++
+            conflict
+        }
+        assertEquals(conflict, result)
+        assertEquals(1, starts)
+        assertEquals(1, checks)
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+    }
+
+    @Test
     fun `preflight cancellation propagates without dispatching commands`() {
         val handover = KaringHandover(
             linuxPreflight = { throw CancellationException("cancelled") },
