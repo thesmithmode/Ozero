@@ -52,16 +52,18 @@ internal fun SingboxSelectionComparisonFixture(automatic: Boolean, onAutomatic: 
                 ) {
                     TextButton(onClick = {}) { Text("Test", style = MaterialTheme.typography.labelSmall) }
                 }
-                if (expanded) SingboxProfileSelectionRow(
-                    selected = !automatic,
-                    enabled = true,
-                    title = "edge.example",
-                    subtitle = "Server · VLESS",
-                    modifier = Modifier.testTag("comparison_profile").selectable(
-                        selected = !automatic, role = Role.RadioButton, onClick = { onAutomatic(false) },
-                    ),
-                    status = { Text("37 ms", style = MaterialTheme.typography.labelSmall) },
-                )
+                if (expanded) {
+                    SingboxProfileSelectionRow(
+                        selected = !automatic,
+                        enabled = true,
+                        title = "edge.example",
+                        subtitle = "Server · VLESS",
+                        modifier = Modifier.testTag("comparison_profile").selectable(
+                            selected = !automatic, role = Role.RadioButton, onClick = { onAutomatic(false) },
+                        ),
+                        status = { Text("37 ms", style = MaterialTheme.typography.labelSmall) },
+                    )
+                }
                 SingboxSortChoice(
                     label = "Sort by name",
                     selected = sortByName,
