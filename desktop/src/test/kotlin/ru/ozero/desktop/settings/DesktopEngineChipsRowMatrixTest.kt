@@ -11,6 +11,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
@@ -20,6 +22,8 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
@@ -128,6 +132,23 @@ class DesktopEngineChipsRowMatrixTest {
             val expected = if (selectedId == "UNKNOWN_SELECTED") emptyList() else listOf(selectedId ?: "AUTO")
             assertEquals(expected, selectedTags)
         }
+    }
+
+    @Test
+    fun `keyboard can focus and select a chip with the shared scrollbar`() = runComposeUiTest {
+        val chosen = mutableListOf<String?>()
+        setContent {
+            OzeroDesktopTheme {
+                DesktopEngineChipsRow(null, listOf("WARP"), { chosen.add(it) }, showScrollbar = false)
+            }
+        }
+        val warp = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP")
+        warp.performSemanticsAction(SemanticsActions.RequestFocus)
+        warp.performKeyInput {
+            keyDown(Key.Enter)
+            keyUp(Key.Enter)
+        }
+        assertEquals(listOf("WARP"), chosen)
     }
 
     @Test

@@ -22,6 +22,7 @@ import kotlin.test.assertEquals
 import ru.ozero.app.ui.components.EngineChip
 import ru.ozero.app.ui.components.POWER_DISC_TEST_TAG
 import ru.ozero.app.ui.components.PowerDiscState
+import ru.ozero.app.ui.components.RegularHomeLayout
 import ru.ozero.app.ui.components.SharedPowerDisc
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.enginescore.EngineId
@@ -82,6 +83,37 @@ internal class SharedHomeControlsChecks(
                 ),
                 clicks,
             )
+        }
+    }
+
+    fun regularHomeSpacing(withGapContent: Boolean) {
+        render {
+            Box(Modifier.size(360.dp, 720.dp).testTag("regular_home_frame")) {
+                RegularHomeLayout(
+                    status = { Box(Modifier.size(100.dp, 24.dp)) },
+                    power = { Box(Modifier.size(160.dp)) },
+                    controls = {
+                        Box(Modifier.size(100.dp, 20.dp).testTag("regular_first_control"))
+                        Box(Modifier.size(100.dp, 20.dp).testTag("regular_last_control"))
+                    },
+                    dock = { Box(Modifier.size(200.dp, 60.dp).testTag("regular_dock")) },
+                    controlsDockGap = {
+                        if (withGapContent) Box(Modifier.size(80.dp, 4.dp).testTag("regular_gap_content"))
+                    },
+                )
+            }
+        }
+        val first = ui.onNodeWithTag("regular_first_control").getUnclippedBoundsInRoot()
+        val last = ui.onNodeWithTag("regular_last_control").getUnclippedBoundsInRoot()
+        val dock = ui.onNodeWithTag("regular_dock").getUnclippedBoundsInRoot()
+        val frame = ui.onNodeWithTag("regular_home_frame").getUnclippedBoundsInRoot()
+        assertEquals(8.dp, last.top - first.bottom)
+        assertEquals(8.dp, dock.top - last.bottom)
+        assertEquals(16.dp, frame.bottom - dock.bottom)
+        if (withGapContent) {
+            val gap = ui.onNodeWithTag("regular_gap_content").getUnclippedBoundsInRoot()
+            assertEquals(2.dp, gap.top - last.bottom)
+            assertEquals(2.dp, dock.top - gap.bottom)
         }
     }
 

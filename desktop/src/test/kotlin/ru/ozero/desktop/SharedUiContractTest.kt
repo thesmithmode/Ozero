@@ -31,6 +31,16 @@ class SharedUiContractTest {
     }
 
     @Test
+    fun regularHomeSpacingWithoutGapContent() = runComposeUiTest {
+        SharedHomeControlsChecks(this) { setContent(it) }.regularHomeSpacing(false)
+    }
+
+    @Test
+    fun regularHomeSpacingWithGapContent() = runComposeUiTest {
+        SharedHomeControlsChecks(this) { setContent(it) }.regularHomeSpacing(true)
+    }
+
+    @Test
     fun settingsRows() = verify { settingsRows() }
 
     @Test

@@ -18,16 +18,20 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG
+import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
+import ru.ozero.desktop.settings.DESKTOP_ENGINE_SCROLLBAR_TEST_TAG
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 @OptIn(ExperimentalTestApi::class)
@@ -63,6 +67,24 @@ class DesktopHomeScreenStateMatrixTest {
         onNodeWithText("Отключено").assertIsDisplayed()
         onNodeWithTag("bottom_dock").assertIsDisplayed()
         saveComparisonScreenshot(viewport, "home-idle-360x$height.png")
+        val scrollbar = onNodeWithTag(DESKTOP_ENGINE_SCROLLBAR_TEST_TAG).performScrollTo().assertIsDisplayed()
+        val row = onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG).getUnclippedBoundsInRoot()
+        val thumb = scrollbar.getUnclippedBoundsInRoot()
+        val dock = onNodeWithTag("bottom_dock").getUnclippedBoundsInRoot()
+        assertTrue(row.bottom <= thumb.top)
+        assertTrue(thumb.bottom <= dock.top)
+        if (height == 720) {
+            assertEquals(8.dp, dock.top - row.bottom)
+            assertEquals(4.dp, thumb.bottom - thumb.top)
+        }
+        scrollbar.performMouseInput {
+            moveTo(centerLeft.copy(x = 2f))
+            press()
+            moveTo(centerRight)
+            release()
+        }
+        onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}GFVPN").assertIsDisplayed()
+        onNodeWithTag("bottom_dock").assertIsDisplayed()
     }
 
     @Test

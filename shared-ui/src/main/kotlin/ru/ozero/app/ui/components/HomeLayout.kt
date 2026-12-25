@@ -2,6 +2,7 @@ package ru.ozero.app.ui.components
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
@@ -48,6 +49,7 @@ fun RegularHomeLayout(
     power: @Composable () -> Unit,
     controls: @Composable ColumnScope.() -> Unit,
     dock: @Composable () -> Unit,
+    controlsDockGap: @Composable () -> Unit = {},
 ) {
     Column(
         modifier = Modifier.fillMaxSize(),
@@ -60,11 +62,18 @@ fun RegularHomeLayout(
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            controls()
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                content = controls,
+            )
+            Box(Modifier.fillMaxWidth().height(8.dp), contentAlignment = Alignment.Center) {
+                controlsDockGap()
+            }
             dock()
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }

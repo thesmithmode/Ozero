@@ -59,6 +59,7 @@ import ru.ozero.desktop.engines.singbox.displayAddress
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.desktopCanSelectEngine
 import ru.ozero.desktop.settings.DesktopEngineChipsRow
+import ru.ozero.desktop.settings.DesktopEngineScrollbar
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.settings.DesktopLiveTrafficCard
@@ -106,6 +107,7 @@ internal fun HomePage(
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val compact = isCompactHomeLayout(maxWidth, maxHeight, LocalDensity.current.fontScale)
         val inset = OzeroDesktopTokens.MainHorizontalPadding
+        val engineScroll = rememberScrollState()
         val status: @Composable () -> Unit = {
             Column(Modifier.padding(horizontal = inset), horizontalAlignment = Alignment.CenterHorizontally) {
                 HomeDesktopConnectionStatus(
@@ -142,6 +144,8 @@ internal fun HomePage(
                 engineAutoPriority = engineAutoPriority,
                 onManualEngineSelect = onManualEngineSelect,
                 gfVpnSupported = model.controls.gfVpnSupported,
+                compact = compact,
+                engineScroll = engineScroll,
                 onUnavailableEngine = actions.onOpenManualEngineSettings,
             ) {
                 HomeStatusCards(model.session, compact, actions.onRefreshIp)
@@ -168,6 +172,7 @@ internal fun HomePage(
                     power = power,
                     controls = { controls() },
                     dock = { dock(false) },
+                    controlsDockGap = { DesktopEngineScrollbar(engineScroll, thin = true) },
                 )
             }
         }
@@ -550,6 +555,8 @@ private fun HomeConnectionControls(
     onManualEngineSelect: (String?) -> Boolean,
     onUnavailableEngine: (String) -> Unit,
     gfVpnSupported: Boolean,
+    compact: Boolean,
+    engineScroll: ScrollState,
     statusCards: @Composable () -> Unit,
 ) {
     Column(
@@ -569,6 +576,8 @@ private fun HomeConnectionControls(
                 }
             },
             modifier = Modifier.fillMaxWidth(),
+            scrollState = engineScroll,
+            showScrollbar = compact,
         )
     }
 }

@@ -47,6 +47,7 @@ fun DesktopEngineChipsRow(
     onSelect: (String?) -> Unit,
     modifier: Modifier = Modifier,
     scrollState: ScrollState = rememberScrollState(),
+    showScrollbar: Boolean = true,
 ) {
     val scroll = scrollState
     val selectedChoice = desktopVisibleEngineId(selectedEngineId)
@@ -94,16 +95,24 @@ fun DesktopEngineChipsRow(
                 }
             }
         }
-        Spacer(Modifier.height(2.dp))
-        HorizontalScrollbar(
-            adapter = rememberScrollbarAdapter(scroll),
-            modifier = Modifier.fillMaxWidth().testTag(DESKTOP_ENGINE_SCROLLBAR_TEST_TAG),
-            style = LocalScrollbarStyle.current.copy(
-                unhoverColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
-                hoverColor = MaterialTheme.colorScheme.primary,
-            ),
-        )
+        if (showScrollbar) {
+            Spacer(Modifier.height(2.dp))
+            DesktopEngineScrollbar(scroll)
+        }
     }
+}
+
+@Composable
+internal fun DesktopEngineScrollbar(scroll: ScrollState, modifier: Modifier = Modifier, thin: Boolean = false) {
+    HorizontalScrollbar(
+        adapter = rememberScrollbarAdapter(scroll),
+        modifier = modifier.fillMaxWidth().testTag(DESKTOP_ENGINE_SCROLLBAR_TEST_TAG),
+        style = LocalScrollbarStyle.current.copy(
+            thickness = if (thin) 4.dp else LocalScrollbarStyle.current.thickness,
+            unhoverColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+            hoverColor = MaterialTheme.colorScheme.primary,
+        ),
+    )
 }
 
 /** Let a vertical wheel reach offscreen chips, releasing it to the page at either end. */
