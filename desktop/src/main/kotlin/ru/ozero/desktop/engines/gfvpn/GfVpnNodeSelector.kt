@@ -2,7 +2,7 @@ package ru.ozero.desktop.engines.gfvpn
 
 import java.io.IOException
 import java.net.InetSocketAddress
-import java.net.Socket
+import java.nio.channels.SocketChannel
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorCompletionService
@@ -25,7 +25,9 @@ class GfVpnTcpLatencyProbe(private val timeoutMs: Int = DEFAULT_TIMEOUT_MS) : Gf
         if (node.protocol.runtime != GfVpnRuntimeKind.XRAY) return UDP_UNMEASURED
         val started = System.nanoTime()
         return try {
-            Socket().use { it.connect(InetSocketAddress(node.host, node.port), timeoutMs) }
+            // Socket.connect on a platform thread is interruptible when backed by a channel.
+            // A cancelled ranking round must release the direct socket before the TUN takes over.
+            SocketChannel.open().use { it.socket().connect(InetSocketAddress(node.host, node.port), timeoutMs) }
             TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
         } catch (_: IOException) {
             null
@@ -148,8 +150,8 @@ object GfVpnNodeSelector {
             Thread.currentThread().interrupt()
             throw IllegalStateException("Проверка серверов gfVPN прервана", failure)
         } finally {
-            futures.forEach { it.cancel(true) }
             pool.shutdownNow()
+            futures.forEach { it.cancel(true) }
         }
     }
 

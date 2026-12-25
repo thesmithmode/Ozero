@@ -3,11 +3,39 @@ package ru.ozero.desktop.engines.gfvpn
 import java.net.InetAddress
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.core.SocksCredentials
 
 class GfVpnIpv4EndpointsTest {
+    @Test
+    fun `cancelled ranking neither probes another address nor publishes a late result`() {
+        val node = GfVpnNode(GfVpnProtocol.TROJAN, "node", "node.example", 443, "fixture")
+        val addresses = mapOf(node.host to listOf("192.0.2.1", "192.0.2.2"))
+        for (lateResult in listOf(null, 10L)) {
+            val attempted = mutableListOf<String>()
+            val published = mutableListOf<String>()
+            val probe = ipv4Probe(
+                addresses,
+                GfVpnLatencyProbe {
+                    attempted += it.host
+                    Thread.currentThread().interrupt()
+                    lateResult
+                },
+            ) { _, address -> published += address }
+            try {
+                assertNull(probe.latencyMs(node))
+                assertTrue(Thread.currentThread().isInterrupted)
+            } finally {
+                Thread.interrupted()
+            }
+            assertEquals(listOf("192.0.2.1"), attempted)
+            assertTrue(published.isEmpty())
+        }
+    }
+
     @Test
     fun `resolution retains only IPv4 and skips unavailable endpoints`() {
         val ipv4 = InetAddress.getByAddress(byteArrayOf(192.toByte(), 0, 2, 1))

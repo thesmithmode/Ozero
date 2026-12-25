@@ -89,6 +89,9 @@ internal fun ipv4Probe(
     onReachableAddress: (GfVpnNode, String) -> Unit = { _, _ -> },
 ): GfVpnLatencyProbe = GfVpnLatencyProbe { node ->
     addresses[node.host].orEmpty().firstNotNullOfOrNull { address ->
-        probe.latencyMs(node.withIpv4Address(address))?.also { onReachableAddress(node, address) }
+        if (Thread.currentThread().isInterrupted) return@GfVpnLatencyProbe null
+        val latency = probe.latencyMs(node.withIpv4Address(address))
+        if (Thread.currentThread().isInterrupted) return@GfVpnLatencyProbe null
+        latency?.also { onReachableAddress(node, address) }
     }
 }

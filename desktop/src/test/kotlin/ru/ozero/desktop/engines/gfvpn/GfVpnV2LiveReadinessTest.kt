@@ -26,6 +26,27 @@ import ru.ozero.desktop.vpn.core.SocksCredentials
 @EnabledOnOs(OS.LINUX)
 class GfVpnV2LiveReadinessTest {
     @Test
+    fun `interrupt closes a stalled loopback handshake before its read timeout`() {
+        val credentials = SocksCredentials("user", "fixture")
+        val result = CompletableFuture<Boolean>()
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 5_000
+            val worker = thread(isDaemon = true) {
+                val ready = GfVpnV2Engine.probeAuthenticatedSocks(server.localPort, credentials, 30_000)
+                result.complete(!ready && Thread.currentThread().isInterrupted)
+            }
+            server.accept().use { peer ->
+                peer.soTimeout = 5_000
+                val input = peer.getInputStream()
+                assertEquals(3, input.readNBytes(3).size)
+                worker.interrupt()
+                assertTrue(result.get(5, TimeUnit.SECONDS))
+                assertEquals(-1, input.read())
+            }
+        }
+    }
+
+    @Test
     fun `a runtime lost during the HTTPS probe is discarded before trying the next address`(@TempDir temp: Path) {
         val processes = mutableListOf<ProbeProcess>()
         var probes = 0

@@ -2,7 +2,7 @@ package ru.ozero.desktop.engines.gfvpn
 
 import java.io.IOException
 import java.net.InetSocketAddress
-import java.net.Socket
+import java.nio.channels.SocketChannel
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -466,7 +466,10 @@ class GfVpnV2Engine(
         internal fun probeAuthenticatedSocks(
             port: Int, credentials: SocksCredentials, timeoutMs: Int = PROBE_TIMEOUT_MS,
         ): Boolean = try {
-            Socket().use { socket ->
+            // Direct loopback only, as in Android GfVpnSocksProbe. A channel also lets
+            // cancellation close a pending SOCKS handshake on a platform thread.
+            SocketChannel.open().use { channel ->
+                val socket = channel.socket()
                 socket.soTimeout = timeoutMs
                 socket.connect(InetSocketAddress(GfVpnRuntimeConfigs.LOOPBACK, port), timeoutMs)
                 val output = socket.getOutputStream()
