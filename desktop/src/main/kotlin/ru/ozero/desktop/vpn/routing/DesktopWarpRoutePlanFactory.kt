@@ -22,6 +22,11 @@ object DesktopWarpRoutePlanFactory {
         interfaceName: String = "ozero" + UUID.randomUUID().toString().replace("-", "").take(9),
     ): DesktopWarpRoutePlan {
         require(!egressOnly || !bypassLan) { "WARP egress targets cannot own LAN routing policy" }
+        if (!linux && !egressOnly) {
+            require(WindowsRouteSafety.supportsStandaloneWarp(config, ipv6Enabled, bypassLan)) {
+                "Windows WARP requires a tunnel address and complete AllowedIPs for each routed IP family."
+            }
+        }
         val (peerHost, peerPort) = parseEndpoint(config.peerEndpoint)
         val bypassRoutes = resolvePeer(peerHost, ipv6Enabled)
         require(bypassRoutes.isNotEmpty()) { "The WARP peer endpoint did not resolve." }
@@ -52,6 +57,9 @@ object DesktopWarpRoutePlanFactory {
         }
         val routes = if (egressOnly) {
             emptyList()
+        } else if (bypassLan && !linux) {
+            // Complete peer coverage was checked before substituting the public-unicast routes.
+            DesktopLanRoutePolicy.tunnelRoutes(configuredRoutes.any { ':' in it })
         } else if (bypassLan) {
             val ipv4Full = configuredRoutes.containsAll(listOf("0.0.0.0/1", "128.0.0.0/1"))
             val ipv6Full = configuredRoutes.containsAll(listOf("::/1", "8000::/1"))

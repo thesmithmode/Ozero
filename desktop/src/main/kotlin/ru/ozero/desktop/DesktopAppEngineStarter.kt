@@ -73,7 +73,10 @@ internal fun markedByeDpiPolicySetupFailure(config: RoutingConfig, bypassLan: Bo
     return null
 }
 
-internal fun DesktopAppState.desktopRoutingSetupFailure(engineId: String): String? {
+internal fun DesktopAppState.desktopRoutingSetupFailure(
+    engineId: String,
+    warpSlot: DesktopWarpProfileSlot? = selectedWarpProfile,
+): String? {
     if (!routingEditor.valid) return "Исправьте ошибки правил маршрутизации перед подключением."
     if (invalidWindowsLanBypass() ||
         invalidLinuxPolicyLanBypass(
@@ -109,7 +112,7 @@ internal fun DesktopAppState.desktopRoutingSetupFailure(engineId: String): Strin
             userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
         )
     }
-    return byeDpiFailure ?: windowsWarpRoutingFailure(engineId)
+    return byeDpiFailure ?: windowsWarpRoutingFailure(engineId, warpSlot)
 }
 
 internal fun requiresDesktopSystemVpn(
@@ -127,6 +130,7 @@ internal fun requiresDesktopSystemVpn(
         )
 
 internal fun DesktopAppState.karingStartupSetupFailure(engineId: String): String? = when (engineId) {
+    DesktopEngineOption.WARP.name -> windowsWarpRoutingFailure(engineId, selectedWarpProfile)
     DesktopEngineOption.FPTN.name -> FPTN_SETUP.takeIf { fptnToken == null || selectedFptnServer == null }
     DesktopEngineOption.MASQUE.name -> MASQUE_SETUP.takeIf { masqueSettings.profile == null }
     DesktopEngineOption.GFVPN.name -> gfVpnController.validateStart(gfVpnSettings).exceptionOrNull()?.let {
@@ -248,7 +252,7 @@ internal fun DesktopAppState.startIdleDesktopEngineAttempt(
             }
         }
     }
-    val routingFailure = handoverFailure ?: desktopRoutingSetupFailure(engineId)
+    val routingFailure = handoverFailure ?: desktopRoutingSetupFailure(engineId, warpProfileForAttempt)
     if (routingFailure != null) return failedBeforeStart(routingFailure)
     val policyEngineId = desktopPolicyEngineIdForAttempt(engineId)
     if (policyEngineId != null && "tgwss" in requiredPolicyEngineIds(policyEngineId)) {

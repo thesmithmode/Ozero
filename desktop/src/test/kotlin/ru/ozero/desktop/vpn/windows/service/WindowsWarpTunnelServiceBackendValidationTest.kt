@@ -70,6 +70,43 @@ class WindowsWarpTunnelServiceBackendValidationTest {
         assertEquals(null, plan.fwmark)
     }
 
+    @Test
+    fun `standalone service rejects incomplete routes and mismatched address families before install`() {
+        val backend = WindowsWarpTunnelServiceBackend()
+        val dual = profile.replace("10.64.0.2/32", "10.64.0.2/32, fd00::2/128")
+        val invalid = listOf(
+            profile.replace("0.0.0.0/0", "10.123.0.0/16"),
+            profile.replace("0.0.0.0/0", "0.0.0.0/1"),
+            profile.replace("0.0.0.0/0", "::/0"),
+            profile.replace("10.64.0.2/32", "fd00::2/128"),
+            profile.replace("10.64.0.2/32", "0.0.0.0/32"),
+            profile.replace("0.0.0.0/0", "0.0.0.0/0, ::/0"),
+            dual.replace("0.0.0.0/0", "10.0.0.0/8, ::/0"),
+            dual.replace("0.0.0.0/0", "0.0.0.0/0, ::/1"),
+        )
+        for (ini in invalid) {
+            for (bypass in listOf(false, true)) {
+                val failure = assertThrows(IllegalArgumentException::class.java) {
+                    backend.validateAndBuildPlan(ini, "ozero123456789", bypass, egressOnly = false)
+                }
+                assertTrue(failure.message.orEmpty().contains("AllowedIPs"))
+            }
+        }
+    }
+
+    @Test
+    fun `complete split routes are accepted for dual stack and converted only for LAN bypass`() {
+        val backend = WindowsWarpTunnelServiceBackend()
+        val routes = listOf("0.0.0.0/2", "64.0.0.0/2", "128.0.0.0/1", "::/1", "8000::/1")
+        val dual = profile.replace("10.64.0.2/32", "10.64.0.2/32, fd00::2/128")
+            .replace("0.0.0.0/0", routes.joinToString(", "))
+        val full = backend.validateAndBuildPlan(dual, "ozero123456789", false, false)
+        assertEquals(routes, full.tunnelRoutes)
+        val bypass = backend.validateAndBuildPlan(dual, "ozero123456789", true, false)
+        assertTrue("2000::/3" in bypass.tunnelRoutes)
+        assertTrue("0.0.0.0/2" !in bypass.tunnelRoutes)
+    }
+
     private companion object {
         val profile = """
             [Interface]

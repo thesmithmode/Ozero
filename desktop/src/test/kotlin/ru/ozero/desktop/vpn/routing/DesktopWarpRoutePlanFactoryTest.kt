@@ -202,6 +202,27 @@ class DesktopWarpRoutePlanFactoryTest {
         }
     }
 
+    @Test
+    fun `Windows validates only routed families after the IPv6 preference is applied`() {
+        val mixed = parseProfile().copy(
+            interfaceAddressV6 = "fd00::2/128",
+            allowedIps = listOf("0.0.0.0/0", "2001:db8::/32"),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopWarpRoutePlanFactory.create(mixed, linux = false)
+        }
+        val v4 = DesktopWarpRoutePlanFactory.create(mixed, linux = false, ipv6Enabled = false)
+        assertEquals(listOf("0.0.0.0/0"), v4.config.allowedIps)
+        assertTrue(WindowsRouteSafety.isFullIPv4Tunnel(v4.routePlan))
+        val v6 = mixed.copy(interfaceAddressV4 = "", allowedIps = listOf("::/0"))
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopWarpRoutePlanFactory.create(v6, linux = false, ipv6Enabled = false)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopWarpRoutePlanFactory.create(v6, linux = false, bypassLan = true)
+        }
+    }
+
     private fun parseProfile() = when (
         val parsed = DesktopWarpProfile.parse(
             """
