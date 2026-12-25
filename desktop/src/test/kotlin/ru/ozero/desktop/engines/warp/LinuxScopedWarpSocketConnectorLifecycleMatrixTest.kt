@@ -13,13 +13,13 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
-class LinuxWarpTelegramSocketConnectorLifecycleMatrixTest {
+class LinuxScopedWarpSocketConnectorLifecycleMatrixTest {
     @Test
     fun `all allowlisted Telegram addresses connect through their exact target and close only socket lease`() {
         val calls = mutableListOf<InetSocketAddress>()
         val created = mutableListOf<Socket>()
         var sessionCloseCalls = 0
-        val connector = LinuxWarpTelegramSocketConnector(
+        val connector = LinuxScopedWarpSocketConnector(
             connectSocket = { target, _ ->
                 calls += target
                 Socket().also(created::add)
@@ -46,7 +46,7 @@ class LinuxWarpTelegramSocketConnectorLifecycleMatrixTest {
     @Test
     fun `rejects unresolved IPv6 neighboring and non WSS targets without connecting`() {
         var connects = 0
-        val connector = LinuxWarpTelegramSocketConnector(
+        val connector = LinuxScopedWarpSocketConnector(
             connectSocket = { _, _ ->
                 connects++
                 Socket()
@@ -73,7 +73,7 @@ class LinuxWarpTelegramSocketConnectorLifecycleMatrixTest {
         val release = CountDownLatch(1)
         val socket = Socket()
         var sessionCloseCalls = 0
-        val connector = LinuxWarpTelegramSocketConnector(
+        val connector = LinuxScopedWarpSocketConnector(
             connectSocket = { _, _ ->
                 entered.countDown()
                 check(release.await(2, TimeUnit.SECONDS))
@@ -106,7 +106,7 @@ class LinuxWarpTelegramSocketConnectorLifecycleMatrixTest {
     fun `failed close permanently rejects new sockets and close retries until session cleanup succeeds`() {
         var closeCalls = 0
         var connects = 0
-        val connector = LinuxWarpTelegramSocketConnector(
+        val connector = LinuxScopedWarpSocketConnector(
             connectSocket = { _, _ ->
                 connects++
                 Socket()

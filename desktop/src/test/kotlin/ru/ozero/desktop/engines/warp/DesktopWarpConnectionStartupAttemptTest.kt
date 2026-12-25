@@ -168,7 +168,7 @@ class DesktopWarpConnectionStartupAttemptTest {
                     upstreamHosts = listOf("198.51.100.1"),
                 )
             },
-            linuxTelegramConnectorFactory = { leaseId, interfaceName ->
+            linuxScopedConnectorFactory = { leaseId, interfaceName ->
                 assertEquals(parentLeaseId, leaseId)
                 assertEquals("ozero-warp0", interfaceName)
                 object : WarpTargetSocketConnector {
@@ -221,7 +221,7 @@ class DesktopWarpConnectionStartupAttemptTest {
                     upstreamHosts = listOf("198.51.100.1"),
                 )
             },
-            linuxTelegramConnectorFactory = { _, _ -> error("No relay without IPv4 peer routing") },
+            linuxScopedConnectorFactory = { _, _ -> error("No relay without IPv4 peer routing") },
         )
         val original = profile()
         val ipv6Profile = original.withConfig(original.config.copy(allowedIps = listOf("::/0")))
@@ -234,7 +234,7 @@ class DesktopWarpConnectionStartupAttemptTest {
                 val refusal = assertThrows(IllegalStateException::class.java) {
                     connection.createRoutedSocksConfig("{}", fullLinuxFallback = full)
                 }
-                assertEquals("Telegram WSS requires a complete IPv4 WARP peer route.", refusal.message)
+                assertEquals("WARP SOCKS requires a complete IPv4 WARP peer route.", refusal.message)
             }
             assertFalse(connection.fullLinuxFallbackIpv6Available())
         } finally {
@@ -308,7 +308,7 @@ class DesktopWarpConnectionStartupAttemptTest {
                 Socket("127.0.0.1", activePort).use { }
             }
         }
-        // Windows Telegram WSS needs a published egress target, not just a route lease.
+        // Windows WARP SOCKS needs a published egress target, not just a route lease.
         // The existing egress-only provider can publish one; the SOCKS server still binds loopback.
         val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
         val connection = if (windows) {
@@ -357,7 +357,7 @@ class DesktopWarpConnectionStartupAttemptTest {
 
     @Test
     @EnabledOnOs(OS.WINDOWS)
-    fun `Windows Telegram WSS refuses without a verified WARP adapter`() {
+    fun `Windows WARP SOCKS refuses without a verified WARP adapter`() {
         val connection = DesktopWarpConnection(
             startupOutcomeProvider = { _, _ ->
                 DesktopWarpConnection.StartupOutcome.Started(
@@ -379,7 +379,7 @@ class DesktopWarpConnectionStartupAttemptTest {
             val refusal = assertThrows(IllegalStateException::class.java) {
                 connection.createRoutedSocksConfig("{}")
             }
-            assertEquals("A verified WARP adapter is required for Telegram WSS on Windows.", refusal.message)
+            assertEquals("A verified WARP adapter is required for WARP SOCKS on Windows.", refusal.message)
         } finally {
             assertTrue(connection.stopAndClose())
         }

@@ -84,7 +84,7 @@ class HelperHevConfigFailureTest(unittest.TestCase):
 
 class HelperTgwssSocksConnectionTest(unittest.TestCase):
     def authenticated_request(self):
-        return [b"\x05\x01", b"\x02", b"\x01\x0b", b"ozero-tgwss", b"\x06", b"secret",
+        return [b"\x05\x01", b"\x02", b"\x01\x0b", b"ozero-relay", b"\x06", b"secret",
                 b"\x05\x01\x00\x01", bytes((149, 154, 167, 220)), b"\x01\xbb"]
 
     def run_connection(self, chunks, upstream=None, closing=False, open_failure=None):

@@ -35,7 +35,7 @@ internal fun requireWindowsWarpTelegramRouteSelection(
     }
 }
 
-internal class WindowsWarpTelegramSocketConnector(
+internal class WindowsScopedWarpSocketConnector(
     private val interfaceName: String,
     private val findAdapter: (String) -> Adapter? = { name ->
         NetworkInterface.getByName(name)?.let { Adapter(it.name, it.index, it.inetAddresses.asSequence()) }

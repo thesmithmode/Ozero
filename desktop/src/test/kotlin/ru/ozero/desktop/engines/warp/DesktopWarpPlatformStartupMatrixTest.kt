@@ -169,7 +169,7 @@ class DesktopWarpPlatformStartupMatrixTest {
                     onExit = notification,
                 )
             },
-            linuxTelegramConnectorFactory = { _, _ -> error("dead helper must not allocate a relay") },
+            linuxScopedConnectorFactory = { _, _ -> error("dead helper must not allocate a relay") },
         )
         connection.use {
             assertEquals(
@@ -181,7 +181,7 @@ class DesktopWarpPlatformStartupMatrixTest {
             val rejected = assertThrows(IllegalStateException::class.java) {
                 connection.createRoutedSocksConfig("{}")
             }
-            assertEquals("An active WARP route lease is required for Telegram WSS.", rejected.message)
+            assertEquals("An active WARP route lease is required for WARP SOCKS.", rejected.message)
             it.closeEgressSession()
             val stopped = it.observedState.value
             notification.complete(1)
@@ -209,7 +209,7 @@ class DesktopWarpPlatformStartupMatrixTest {
                         session.also { started += StartedLinuxRequest(configIni, routePlan, dnsServers) }
                 }
             },
-            linuxTelegramConnectorFactory = { leaseId, interfaceName ->
+            linuxScopedConnectorFactory = { leaseId, interfaceName ->
                 assertEquals("12345678-1234-4234-8234-123456789abc", leaseId, row.name)
                 assertTrue(interfaceName.startsWith("ozero"), row.name)
                 object : WarpTargetSocketConnector {

@@ -23,18 +23,18 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
-class LinuxTelegramUnderlayRelayTest {
+class LinuxWarpRelayTest {
     @Test
     fun `full fallback request is explicit and cannot be applied to physical underlay`() {
         val parent = "11111111-1111-4111-8111-111111111111"
-        val request = LinuxTelegramUnderlayRelay.buildStartRequest(
+        val request = LinuxWarpRelay.buildStartRequest(
             1000, "warp-full-egress", 439, parent, "ozero-warp-lab", fullFallbackIpv6 = false,
         )
         assertTrue(request.getBoolean("fullFallback"))
         assertFalse(request.getBoolean("ipv6Enabled"))
         assertEquals(parent, request.getString("parentLeaseId"))
         assertThrows(IllegalArgumentException::class.java) {
-            LinuxTelegramUnderlayRelay.buildStartRequest(
+            LinuxWarpRelay.buildStartRequest(
                 1000, "tgwss-underlay", 438, null, null, fullFallbackIpv6 = true,
             )
         }
@@ -42,14 +42,14 @@ class LinuxTelegramUnderlayRelayTest {
 
     @Test
     fun `default socket connect allows the bounded handshake budget instead of one millisecond`() {
-        assertEquals(5_000, LinuxTelegramUnderlayRelay.underlayConnectTimeoutMillis(0))
-        assertEquals(250, LinuxTelegramUnderlayRelay.underlayConnectTimeoutMillis(250))
-        assertEquals(5_000, LinuxTelegramUnderlayRelay.underlayConnectTimeoutMillis(10_000))
+        assertEquals(5_000, LinuxWarpRelay.underlayConnectTimeoutMillis(0))
+        assertEquals(250, LinuxWarpRelay.underlayConnectTimeoutMillis(250))
+        assertEquals(5_000, LinuxWarpRelay.underlayConnectTimeoutMillis(10_000))
     }
 
     @Test
     fun `WARP egress request carries exact owner mark parent and interface fields`() {
-        val request = LinuxTelegramUnderlayRelay.buildStartRequest(
+        val request = LinuxWarpRelay.buildStartRequest(
             ownerUid = 1000,
             mode = "warp-full-egress",
             socketMark = 439,
@@ -70,7 +70,7 @@ class LinuxTelegramUnderlayRelayTest {
     @Test
     fun `WARP egress request rejects mismatched mark and malformed parent lease`() {
         assertThrows(IllegalArgumentException::class.java) {
-            LinuxTelegramUnderlayRelay.buildStartRequest(
+            LinuxWarpRelay.buildStartRequest(
                 1000,
                 "warp-full-egress",
                 438,
@@ -80,7 +80,7 @@ class LinuxTelegramUnderlayRelayTest {
             )
         }
         assertThrows(IllegalArgumentException::class.java) {
-            LinuxTelegramUnderlayRelay.buildStartRequest(
+            LinuxWarpRelay.buildStartRequest(
                 1000,
                 "warp-full-egress",
                 439,
@@ -102,7 +102,7 @@ class LinuxTelegramUnderlayRelayTest {
             stopCalls++
             if (stopCalls == 1) throw LinuxHelperBrokerException("route cleanup failed")
         }
-        val session = LinuxTelegramUnderlayRelay.Session(lease, 12345, ByteArray(32))
+        val session = LinuxWarpRelay.Session(lease, 12345, ByteArray(32))
 
         assertThrows(IOException::class.java) { session.close() }
         session.close()
@@ -116,7 +116,7 @@ class LinuxTelegramUnderlayRelayTest {
         val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(token)
         val line = "READY 43210 $encoded".toByteArray(StandardCharsets.US_ASCII)
 
-        val parsed = LinuxTelegramUnderlayRelay.parseReady(line)
+        val parsed = LinuxWarpRelay.parseReady(line)
 
         assertEquals(43210, parsed.first)
         assertArrayEquals(token, parsed.second)
@@ -128,18 +128,18 @@ class LinuxTelegramUnderlayRelayTest {
     @Test
     fun `readiness parser rejects invalid ports and credentials`() {
         assertThrows(IOException::class.java) {
-            LinuxTelegramUnderlayRelay.parseReady("READY 0 ${"A".repeat(43)}".toByteArray(StandardCharsets.US_ASCII))
+            LinuxWarpRelay.parseReady("READY 0 ${"A".repeat(43)}".toByteArray(StandardCharsets.US_ASCII))
         }
         assertThrows(IOException::class.java) {
-            LinuxTelegramUnderlayRelay.parseReady(
+            LinuxWarpRelay.parseReady(
                 "READY 65536 ${"A".repeat(43)}".toByteArray(StandardCharsets.US_ASCII),
             )
         }
         assertThrows(IOException::class.java) {
-            LinuxTelegramUnderlayRelay.parseReady("READY 43210 short".toByteArray(StandardCharsets.US_ASCII))
+            LinuxWarpRelay.parseReady("READY 43210 short".toByteArray(StandardCharsets.US_ASCII))
         }
         assertThrows(IOException::class.java) {
-            LinuxTelegramUnderlayRelay.parseReady(
+            LinuxWarpRelay.parseReady(
                 "READY 43210 ${"!".repeat(43)}".toByteArray(StandardCharsets.US_ASCII),
             )
         }
@@ -161,8 +161,8 @@ class LinuxTelegramUnderlayRelayTest {
 
         assertArrayEquals(byteArrayOf(5, 1, 2), handshake.greeting)
         assertEquals(1, handshake.authentication[0].toInt())
-        assertEquals("ozero-tgwss".length, handshake.authentication[1].toInt() and 0xff)
-        assertArrayEquals("ozero-tgwss".toByteArray(), handshake.authentication.copyOfRange(2, 13))
+        assertEquals("ozero-relay".length, handshake.authentication[1].toInt() and 0xff)
+        assertArrayEquals("ozero-relay".toByteArray(), handshake.authentication.copyOfRange(2, 13))
         assertEquals(token.toList(), handshake.authentication.copyOfRange(14, 46).toList())
         assertArrayEquals(
             byteArrayOf(5, 1, 0, 1, 149.toByte(), 154.toByte(), 175.toByte(), 50, 1, 0xBB.toByte()),
@@ -182,7 +182,7 @@ class LinuxTelegramUnderlayRelayTest {
                     timeoutMillis = 100,
                 )
             }
-            assertEquals("Linux TGWSS helper returned an invalid SOCKS address", failure.message)
+            assertEquals("Linux WARP helper returned an invalid SOCKS address", failure.message)
         }
 
         assertArrayEquals(byteArrayOf(5, 1, 2), serverFailure.greeting)
@@ -200,7 +200,7 @@ class LinuxTelegramUnderlayRelayTest {
                 )
             }
 
-            assertEquals("Linux TGWSS helper closed during SOCKS negotiation", failure.message)
+            assertEquals("Linux WARP helper closed during SOCKS negotiation", failure.message)
         }
     }
 
@@ -322,7 +322,7 @@ class LinuxTelegramUnderlayRelayTest {
         reply: ByteArray,
         expectConnectFailure: Boolean = false,
         fullFallbackIpv6: Boolean? = null,
-        connect: (LinuxTelegramUnderlayRelay.Session) -> Unit,
+        connect: (LinuxWarpRelay.Session) -> Unit,
     ): SocksHandshake {
         val token = ByteArray(32) { (it + 1).toByte() }
         val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
@@ -368,7 +368,7 @@ class LinuxTelegramUnderlayRelayTest {
             }
         }
         try {
-            val session = LinuxTelegramUnderlayRelay.Session(
+            val session = LinuxWarpRelay.Session(
                 lease = LinuxHelperSessionLease(
                     leaseId = "12345678-1234-4234-8234-123456789abc",
                     ready = LinuxHelperReady(ready = "READY", port = server.localPort, token = token),
@@ -389,7 +389,7 @@ class LinuxTelegramUnderlayRelayTest {
     private fun newSession(
         port: Int,
         fullFallbackIpv6: Boolean? = null,
-    ): LinuxTelegramUnderlayRelay.Session = LinuxTelegramUnderlayRelay.Session(
+    ): LinuxWarpRelay.Session = LinuxWarpRelay.Session(
         lease = LinuxHelperSessionLease(
             leaseId = "12345678-1234-4234-8234-123456789abc",
             ready = LinuxHelperReady(ready = "READY", port = port, token = ByteArray(32)),

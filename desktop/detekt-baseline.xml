@@ -48,8 +48,8 @@
     <ID>ComplexCondition:LinuxHelperSessionBroker.kt$event != "diagnostic" || (version !is Int &amp;&amp; version !is Long) || version.toLong() != 1L</ID>
     <ID>ComplexCondition:LinuxHelperSessionBroker.kt$rawFile.length &gt; MAX_DIAGNOSTIC_FILE_LENGTH || rawFunction.length !in 1..MAX_DIAGNOSTIC_FUNCTION_LENGTH || !DIAGNOSTIC_FUNCTION.matches(rawFunction) || (rawLine !is Int &amp;&amp; rawLine !is Long) || rawLine.toDouble() != rawLine.toLong().toDouble() || rawLine.toLong() !in 0..MAX_DIAGNOSTIC_LINE_NUMBER</ID>
     <ID>ComplexCondition:LinuxHevPrivilegedProvider.kt$LinuxHevPrivilegedProvider$value.length &gt; 45 || '%' in value || ':' !in value || !value.all { it in "0123456789abcdefABCDEF:." }</ID>
-    <ID>ComplexCondition:LinuxTelegramUnderlayRelay.kt$LinuxTelegramUnderlayRelay.Companion$encoded.any { value -&gt; value !in 'A'.code.toByte()..'Z'.code.toByte() &amp;&amp; value !in 'a'.code.toByte()..'z'.code.toByte() &amp;&amp; value !in '0'.code.toByte()..'9'.code.toByte() &amp;&amp; value != '-'.code.toByte() &amp;&amp; value != '_'.code.toByte() }</ID>
-    <ID>ComplexCondition:LinuxTelegramUnderlayRelay.kt$LinuxTelegramUnderlayRelay.Companion$line.size &gt; MAX_READY_LINE_LENGTH || line.size &lt; 6 + 1 + 1 + 43 || line[0] != 'R'.code.toByte() || line[1] != 'E'.code.toByte() || line[2] != 'A'.code.toByte() || line[3] != 'D'.code.toByte() || line[4] != 'Y'.code.toByte() || line[5] != ' '.code.toByte()</ID>
+    <ID>ComplexCondition:LinuxWarpRelay.kt$LinuxWarpRelay.Companion$encoded.any { value -&gt; value !in 'A'.code.toByte()..'Z'.code.toByte() &amp;&amp; value !in 'a'.code.toByte()..'z'.code.toByte() &amp;&amp; value !in '0'.code.toByte()..'9'.code.toByte() &amp;&amp; value != '-'.code.toByte() &amp;&amp; value != '_'.code.toByte() }</ID>
+    <ID>ComplexCondition:LinuxWarpRelay.kt$LinuxWarpRelay.Companion$line.size &gt; MAX_READY_LINE_LENGTH || line.size &lt; 6 + 1 + 1 + 43 || line[0] != 'R'.code.toByte() || line[1] != 'E'.code.toByte() || line[2] != 'A'.code.toByte() || line[3] != 'D'.code.toByte() || line[4] != 'Y'.code.toByte() || line[5] != ' '.code.toByte()</ID>
     <ID>ComplexCondition:Main.kt$nextFptnSnapshot.state != fptnSnapshot.state || nextFptnSnapshot.operationPending != fptnSnapshot.operationPending || nextFptnSnapshot.errorMessage != fptnSnapshot.errorMessage || nextFptnSnapshot.diagnosticFailure !== fptnSnapshot.diagnosticFailure</ID>
     <ID>ComplexCondition:SingboxPolicyTunRunner.kt$SingboxPolicyTunRunner$currentState is State.Starting || currentState is State.Active || (currentState is State.Failed &amp;&amp; (deviceLease != null || routeLease != null || this.targets.isNotEmpty()))</ID>
     <ID>ComplexCondition:WarpRoutedSocksServer.kt$WarpRoutedSocksServer$!closed.get() &amp;&amp; isRouteActive() &amp;&amp; !client.isClosed &amp;&amp; !controlClosed.get()</ID>
@@ -112,9 +112,9 @@
     <ID>InstanceOfCheckForException:LinuxHevPrivilegedProvider.kt$LinuxHevPrivilegedProvider$failure is InterruptedException</ID>
     <ID>InstanceOfCheckForException:LinuxRouteConfigurator.kt$failure is IllegalArgumentException</ID>
     <ID>InstanceOfCheckForException:LinuxRouteConfigurator.kt$failure is RouteConfigurationException</ID>
-    <ID>InstanceOfCheckForException:LinuxTelegramUnderlayRelay.kt$LinuxTelegramUnderlayRelay$failure is IOException</ID>
-    <ID>InstanceOfCheckForException:LinuxTelegramUnderlayRelay.kt$LinuxTelegramUnderlayRelay$failure is InterruptedException</ID>
-    <ID>InstanceOfCheckForException:LinuxTelegramUnderlayRelay.kt$LinuxTelegramUnderlayRelay.Session$failure is IOException</ID>
+    <ID>InstanceOfCheckForException:LinuxWarpRelay.kt$LinuxWarpRelay$failure is IOException</ID>
+    <ID>InstanceOfCheckForException:LinuxWarpRelay.kt$LinuxWarpRelay$failure is InterruptedException</ID>
+    <ID>InstanceOfCheckForException:LinuxWarpRelay.kt$LinuxWarpRelay.Session$failure is IOException</ID>
     <ID>InstanceOfCheckForException:LinuxWarpSessionProvider.kt$LinuxWarpSessionProvider$failure is IOException</ID>
     <ID>InstanceOfCheckForException:LinuxWarpSessionProvider.kt$LinuxWarpSessionProvider$failure is InterruptedException</ID>
     <ID>InstanceOfCheckForException:WarpSocksSocketFactory.kt$WarpSocksSocketFactory.AuthenticatedWarpSocksSocket$failure is IOException</ID>
@@ -133,7 +133,7 @@
     <ID>InstanceOfCheckForException:WindowsPowerShellProcess.kt$WindowsPowerShellProcess$failure is InterruptedException</ID>
     <ID>InstanceOfCheckForException:WindowsRouteConfigurator.kt$WindowsRouteConfigurator$failure is IllegalArgumentException</ID>
     <ID>InstanceOfCheckForException:WindowsRouteConfigurator.kt$WindowsRouteConfigurator$failure is RouteConfigurationException</ID>
-    <ID>InstanceOfCheckForException:WindowsWarpTelegramSocketConnector.kt$WindowsWarpTelegramSocketConnector$failure is IOException</ID>
+    <ID>InstanceOfCheckForException:WindowsScopedWarpSocketConnector.kt$WindowsScopedWarpSocketConnector$failure is IOException</ID>
     <ID>LargeClass:DesktopBackupArchive.kt$DesktopBackupArchive</ID>
     <ID>LargeClass:DesktopLinuxPackageSmoke.kt$DesktopLinuxPackageSmoke</ID>
     <ID>LargeClass:DesktopWarpConnection.kt$DesktopWarpConnection : AutoCloseable</ID>
@@ -242,9 +242,9 @@
     <ID>ThrowsCount:LinuxHelperSessionBroker.kt$LinuxHelperSessionBrokerClient$private fun parseReady(result: JSONObject): LinuxHelperReady</ID>
     <ID>ThrowsCount:LinuxHelperSessionBroker.kt$LinuxHelperSessionBrokerClient$private fun request( operation: String, leaseId: String, payload: JSONObject?, timeoutMillis: Long, leaseState: LeaseState? = null, ): JSONObject</ID>
     <ID>ThrowsCount:LinuxRouteConfigurator.kt$internal fun activateLinuxRouteLease(start: () -&gt; Unit, stop: () -&gt; Unit): AutoCloseable</ID>
-    <ID>ThrowsCount:LinuxTelegramUnderlayRelay.kt$LinuxTelegramUnderlayRelay$private fun startSession( mode: String, socketMark: Int, parentLeaseId: String?, interfaceName: String?, ): Session</ID>
-    <ID>ThrowsCount:LinuxTelegramUnderlayRelay.kt$LinuxTelegramUnderlayRelay.Companion$internal fun parseReady(line: ByteArray): Pair&lt;Int, ByteArray&gt;</ID>
-    <ID>ThrowsCount:LinuxTelegramUnderlayRelay.kt$LinuxTelegramUnderlayRelay.Session$private fun connectTelegram(destination: InetSocketAddress, timeoutMillis: Int): Socket</ID>
+    <ID>ThrowsCount:LinuxWarpRelay.kt$LinuxWarpRelay$private fun startSession( mode: String, socketMark: Int, parentLeaseId: String?, interfaceName: String?, ): Session</ID>
+    <ID>ThrowsCount:LinuxWarpRelay.kt$LinuxWarpRelay.Companion$internal fun parseReady(line: ByteArray): Pair&lt;Int, ByteArray&gt;</ID>
+    <ID>ThrowsCount:LinuxWarpRelay.kt$LinuxWarpRelay.Session$private fun connectScopedTarget(destination: InetSocketAddress, timeoutMillis: Int): Socket</ID>
     <ID>ThrowsCount:LinuxWarpSessionProvider.kt$LinuxWarpSessionProvider$fun start(configIni: String, routePlan: RoutePlan, dnsServers: List&lt;String&gt;): LinuxWarpSession</ID>
     <ID>ThrowsCount:Main.kt$@Composable internal fun OzeroDesktopApp( connection: SingboxDesktopConnection, warpConnection: DesktopWarpConnection, byeDpiRuntime: LinuxDesktopVpnRuntime, fptnConnection: FptnDesktopConnection, desktopTrafficStatsStore: DesktopTrafficStatsStore, autoConnectCoordinator: DesktopAutoConnectCoordinator, urNetworkConnection: UrnetworkDesktopConnection, policyRuntime: DesktopPolicyRuntime, routingPolicyStore: DesktopRoutingPolicyStore, desktopLogStore: DesktopLogStore, settingsScrollState: ScrollState = rememberScrollState(), )</ID>
     <ID>ThrowsCount:SingboxDesktopConfigInspector.kt$SingboxDesktopConfigInspector$fun inspect(sourceJson: String): SingboxDesktopConfigInspection</ID>

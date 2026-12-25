@@ -11,11 +11,11 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.warp.UnderlayHandshakeFixture
 import ru.ozero.desktop.engines.warp.UnderlayHandshakeFixture.Phase
 
-class LinuxTelegramSessionHandshakeTest {
+class LinuxWarpSessionHandshakeTest {
     private fun exchange(
         phase: Phase,
         reply: ByteArray,
-        use: (LinuxTelegramUnderlayRelay.Session, InetAddress) -> Unit,
+        use: (LinuxWarpRelay.Session, InetAddress) -> Unit,
     ) {
         UnderlayHandshakeFixture().use { helper ->
             val stops = AtomicInteger()
@@ -25,7 +25,7 @@ class LinuxTelegramSessionHandshakeTest {
                 ready = LinuxHelperReady(ready = "READY", port = helper.port, token = token),
                 exitSignal = CompletableFuture(),
             ) { stops.incrementAndGet() }
-            val session = LinuxTelegramUnderlayRelay.Session(lease, helper.port, token)
+            val session = LinuxWarpRelay.Session(lease, helper.port, token)
             token.fill(0)
             session.use {
                 helper.exchange(phase, reply) { use(session, helper.endpoint) }

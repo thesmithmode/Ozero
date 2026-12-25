@@ -138,7 +138,7 @@ def relay_tgwss_socks_connection(client, token, socket_mark, closing, connection
                 valid_token = valid_token or secrets.compare_digest(
                     password, base64.urlsafe_b64encode(token).rstrip(b"="),
                 )
-            authenticated = auth_version == 1 and username == b"ozero-tgwss" and valid_token
+            authenticated = auth_version == 1 and username == b"ozero-relay" and valid_token
         finally:
             password[:] = b"\x00" * len(password)
         client.sendall(b"\x01\x00" if authenticated else b"\x01\x01")

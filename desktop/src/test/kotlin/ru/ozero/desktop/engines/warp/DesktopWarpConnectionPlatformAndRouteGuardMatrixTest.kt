@@ -46,13 +46,13 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
     }
 
     @Test
-    fun `Telegram WSS rejects stopped and active sessions without a routed WARP lease`() {
+    fun `WARP SOCKS rejects stopped and active sessions without a routed WARP lease`() {
         val stopped = DesktopWarpConnection()
         try {
             val stoppedFailure = assertThrows(IllegalStateException::class.java) {
                 stopped.createRoutedSocksConfig("{}")
             }
-            assertEquals("An active WARP route lease is required for Telegram WSS.", stoppedFailure.message)
+            assertEquals("An active WARP route lease is required for WARP SOCKS.", stoppedFailure.message)
         } finally {
             assertTrue(stopped.stopAndClose())
         }
@@ -178,7 +178,7 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
             val failure = assertThrows(IllegalStateException::class.java) {
                 connection.createRoutedSocksConfig("{}")
             }
-            assertEquals("A live Linux WARP session is required for Telegram egress routing.", failure.message)
+            assertEquals("A live Linux WARP session is required for scoped egress routing.", failure.message)
             assertTrue(connection.snapshot().sessionPresent)
         } finally {
             assertTrue(connection.stopAndClose())

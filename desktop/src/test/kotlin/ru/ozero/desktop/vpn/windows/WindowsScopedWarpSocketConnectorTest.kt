@@ -13,10 +13,10 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.warp.LegacyWarpRoutes
 import ru.ozero.desktop.vpn.routing.UpstreamRoute
 
-class WindowsWarpTelegramSocketConnectorTest {
+class WindowsScopedWarpSocketConnectorTest {
     @Test
     fun `unresolved and IPv6 destinations fail before adapter selection`() {
-        val connector = WindowsWarpTelegramSocketConnector("missing-warp-interface")
+        val connector = WindowsScopedWarpSocketConnector("missing-warp-interface")
         val unresolved = InetSocketAddress.createUnresolved("example.invalid", 443)
         val missing = assertThrows(IOException::class.java) { connector.connect(unresolved, 1000) }
         assertEquals("WARP Telegram target must be resolved", missing.message)
@@ -28,19 +28,19 @@ class WindowsWarpTelegramSocketConnectorTest {
     @Test
     fun `an allowed target cannot use a missing or loopback adapter`() {
         val target = InetSocketAddress(InetAddress.getByName("149.154.175.50"), 443)
-        val missing = WindowsWarpTelegramSocketConnector("missing-warp-interface")
+        val missing = WindowsScopedWarpSocketConnector("missing-warp-interface")
         val unavailable = assertThrows(IOException::class.java) { missing.connect(target, 1000) }
         assertEquals("The planned WARP adapter is unavailable", unavailable.message)
 
         val loopback = checkNotNull(NetworkInterface.getByInetAddress(InetAddress.getLoopbackAddress()))
-        val connector = WindowsWarpTelegramSocketConnector(loopback.name)
+        val connector = WindowsScopedWarpSocketConnector(loopback.name)
         val invalid = assertThrows(IOException::class.java) { connector.connect(target, 1000) }
         assertEquals("The planned WARP adapter has no usable IPv4 address", invalid.message)
     }
 
     @Test
     fun `production connector rejects destinations outside scoped IPv4 TCP 443 allowlist`() {
-        val connector = WindowsWarpTelegramSocketConnector("missing-warp-interface")
+        val connector = WindowsScopedWarpSocketConnector("missing-warp-interface")
         val telegramIpv4 = LegacyWarpRoutes.underlayAddresses()
             .first { !it.contains(':') }
         val rejectedTargets = listOf(
@@ -68,7 +68,7 @@ class WindowsWarpTelegramSocketConnectorTest {
             }
         }
 
-        WindowsWarpTelegramSocketConnector("ozero-warp")
+        WindowsScopedWarpSocketConnector("ozero-warp")
             .bindExclusiveSocket(socket, InetSocketAddress("192.0.2.2", 0))
 
         assertEquals(listOf("reuse:false", "bind"), actions)

@@ -517,7 +517,7 @@ class TgwssUnderlayTest(unittest.TestCase):
 
     def test_socks_relay_requires_the_ephemeral_credential(self):
         token = b"A" * 32
-        username = b"ozero-tgwss"
+        username = b"ozero-relay"
         host = socket.inet_aton("149.154.175.50")
         request = (
             b"\x05\x01\x02"

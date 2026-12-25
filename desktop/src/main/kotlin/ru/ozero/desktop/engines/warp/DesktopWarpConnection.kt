@@ -4,7 +4,7 @@ import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
 import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
 import ru.ozero.desktop.vpn.linux.linuxHelperInstallHint
-import ru.ozero.desktop.vpn.linux.LinuxTelegramRelayStartupFailure
+import ru.ozero.desktop.vpn.linux.LinuxWarpRelayStartupFailure
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionStarting
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
@@ -14,7 +14,7 @@ import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.routing.LinuxRouteHandoverIdentity
 import ru.ozero.desktop.vpn.routing.WindowsRouteSafety
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
-import ru.ozero.desktop.vpn.windows.WindowsWarpTelegramSocketConnector
+import ru.ozero.desktop.vpn.windows.WindowsScopedWarpSocketConnector
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.Executors
@@ -32,7 +32,7 @@ class DesktopWarpConnection internal constructor(
     private val startupOutcomeDecorator: ((DesktopWarpProfile, Boolean, StartupOutcome) -> StartupOutcome)? = null,
     private val egressStartupOutcomeProvider: ((DesktopWarpProfile, Boolean) -> StartupOutcome)? = null,
     private val windowsStartupStageReporter: (String) -> Unit = {},
-    private val linuxTelegramConnectorFactory: ((String, String) -> WarpTargetSocketConnector)? = null,
+    private val linuxScopedConnectorFactory: ((String, String) -> WarpTargetSocketConnector)? = null,
     private val linuxWarpSessionProviderFactory: () -> LinuxWarpSessionStarting =
         ::LinuxWarpSessionProvider,
     private val windowsWarpSessionStarter:
@@ -268,7 +268,7 @@ class DesktopWarpConnection internal constructor(
         baseJson: String,
         fullLinuxFallback: Boolean = false,
     ): String = synchronized(lock) {
-        check(isRoutedSocksLeaseActive()) { "An active WARP route lease is required for Telegram WSS." }
+        check(isRoutedSocksLeaseActive()) { "An active WARP route lease is required for WARP SOCKS." }
         check(pendingRoutedSocksStartup == null) { "Stop must finish the previous WARP relay cleanup first." }
         val existingServer = routedSocksServer
         if (existingServer?.isClosed() == false) {
@@ -288,7 +288,7 @@ class DesktopWarpConnection internal constructor(
         val server = routedSocksServer ?: run {
             val targetConnector = try {
                 createRoutedSocksConnector(fullLinuxFallback)
-            } catch (failure: LinuxTelegramRelayStartupFailure) {
+            } catch (failure: LinuxWarpRelayStartupFailure) {
                 pendingRoutedSocksStartup = failure.pendingCleanup
                 throw failure
             }
@@ -296,7 +296,7 @@ class DesktopWarpConnection internal constructor(
                 WarpRoutedSocksServer(
                     ::isRoutedSocksLeaseActive,
                     warpTargetSocketConnector = targetConnector,
-                    // The old narrow Telegram connector remains IPv4-only. Egress
+                    // The legacy scoped connector remains IPv4-only. Egress
                     // family capability is advertised only to the explicit full relay.
                     ipv4Only = routedSocksIpv4Only || (activeEgressTarget != null && !fullLinuxFallback),
                 )
@@ -319,25 +319,25 @@ class DesktopWarpConnection internal constructor(
     private fun createRoutedSocksConnector(fullLinuxFallback: Boolean): WarpTargetSocketConnector? = when {
         System.getProperty("os.name").startsWith("Windows", ignoreCase = true) -> {
             val target = activeEgressTarget
-                ?: error("A verified WARP adapter is required for Telegram WSS on Windows.")
-            WindowsWarpTelegramSocketConnector(target.interfaceName)
+                ?: error("A verified WARP adapter is required for WARP SOCKS on Windows.")
+            WindowsScopedWarpSocketConnector(target.interfaceName)
         }
         System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
             activeEgressTarget != null -> {
             val target = activeEgressTarget
-                ?: error("A verified Linux WARP adapter is required for Telegram egress routing.")
+                ?: error("A verified Linux WARP adapter is required for scoped egress routing.")
             check(session is LinuxWarpSessionProvider.LinuxWarpSession) {
-                "A live Linux WARP session is required for Telegram egress routing."
+                "A live Linux WARP session is required for scoped egress routing."
             }
             check(target.addresses.any { ':' !in it }) {
-                "Telegram WSS requires a complete IPv4 WARP peer route."
+                "WARP SOCKS requires a complete IPv4 WARP peer route."
             }
             val parentLeaseId = target.parentHelperLeaseId
                 ?: error("The Linux WARP route lease is unavailable for Telegram egress.")
             if (fullLinuxFallback) {
                 LinuxWarpFullSocksConnector(parentLeaseId, target.interfaceName, !routedSocksIpv4Only)
             } else {
-                checkNotNull(linuxTelegramConnectorFactory) { "A scoped WARP connector is unavailable." }
+                checkNotNull(linuxScopedConnectorFactory) { "A scoped WARP connector is unavailable." }
                     .invoke(parentLeaseId, target.interfaceName)
             }
         }

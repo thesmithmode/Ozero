@@ -3,10 +3,10 @@ package ru.ozero.desktop.engines.warp
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
-import ru.ozero.desktop.vpn.linux.LinuxTelegramUnderlayRelay
+import ru.ozero.desktop.vpn.linux.LinuxWarpRelay
 
 /** Validates a scoped socket against its existing Linux WARP route lease. */
-internal class LinuxWarpTelegramSocketConnector internal constructor(
+internal class LinuxScopedWarpSocketConnector internal constructor(
     private val connectSocket: (InetSocketAddress, Int) -> Socket,
     private val closeSession: () -> Unit,
 ) : WarpTargetSocketConnector {
@@ -14,7 +14,7 @@ internal class LinuxWarpTelegramSocketConnector internal constructor(
     private var closed = false
     private var sessionClosed = false
 
-    constructor(session: LinuxTelegramUnderlayRelay.Session) : this(
+    constructor(session: LinuxWarpRelay.Session) : this(
         session::connectWarpTarget,
         session::close,
     )

@@ -27,14 +27,14 @@ private fun InputStream.readExact(size: Int): ByteArray {
     var offset = 0
     while (offset < size) {
         val count = read(result, offset, size - offset)
-        if (count < 0) throw IOException("Linux TGWSS helper closed during SOCKS negotiation")
+        if (count < 0) throw IOException("Linux WARP helper closed during SOCKS negotiation")
         offset += count
     }
     return result
 }
 
 /** A failed relay startup whose exact broker lease still needs cleanup. */
-internal class LinuxTelegramRelayStartupFailure(
+internal class LinuxWarpRelayStartupFailure(
     failure: IOException,
     val pendingCleanup: AutoCloseable,
 ) : IOException(failure.message, failure) {
@@ -43,7 +43,7 @@ internal class LinuxTelegramRelayStartupFailure(
     }
 }
 
-class LinuxTelegramUnderlayRelay internal constructor(
+class LinuxWarpRelay internal constructor(
     private val ownerUid: () -> Long,
     private val stopLease: (String, Long) -> Unit,
     private val startLease: (String, JSONObject, Long, (String) -> Unit) -> LinuxHelperSessionLease,
@@ -67,7 +67,7 @@ class LinuxTelegramUnderlayRelay internal constructor(
         fullFallbackIpv6: Boolean? = null,
     ): Session {
         require(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
-            "TGWSS underlay relay is available on Linux only"
+            "WARP relay is available on Linux only"
         }
         val leaseId = UUID.randomUUID().toString()
         var lease: LinuxHelperSessionLease? = null
@@ -82,7 +82,7 @@ class LinuxTelegramUnderlayRelay internal constructor(
                 fullFallbackIpv6 = fullFallbackIpv6,
             )
             lease = startLease(leaseId, request, READY_TIMEOUT_SECONDS * 1_000) { pendingId ->
-                check(pendingId == leaseId) { "Unexpected TGWSS cleanup lease identity" }
+                check(pendingId == leaseId) { "Unexpected WARP cleanup lease identity" }
                 cleanupPending = true
             }
             val (port, token) = validatedRelayReadiness(lease)
@@ -98,13 +98,13 @@ class LinuxTelegramUnderlayRelay internal constructor(
             val reported = when (failure) {
                 is InterruptedException -> {
                     Thread.currentThread().interrupt()
-                    IOException("Interrupted while starting the Linux TGWSS underlay relay", failure)
+                    IOException("Interrupted while starting the Linux WARP relay", failure)
                 }
                 is IOException -> failure
-                else -> IOException("Could not start the Linux TGWSS underlay relay", failure)
+                else -> IOException("Could not start the Linux WARP relay", failure)
             }
             if (cleanupPending) {
-                throw LinuxTelegramRelayStartupFailure(
+                throw LinuxWarpRelayStartupFailure(
                     reported,
                     AutoCloseable {
                         retryStartupCleanup(leaseId)
@@ -120,13 +120,13 @@ class LinuxTelegramUnderlayRelay internal constructor(
             stopLease(leaseId, CANCEL_TIMEOUT_MILLIS)
         } catch (failure: LinuxHelperBrokerException) {
             if (failure.cause is InterruptedException) Thread.currentThread().interrupt()
-            throw IOException("Could not stop the pending Linux TGWSS relay", failure)
+            throw IOException("Could not stop the pending Linux WARP relay", failure)
         }
     }
 
     private fun validatedRelayReadiness(lease: LinuxHelperSessionLease): Pair<Int, ByteArray> {
         if (lease.ready.ready != READY_LINE) {
-            throw IOException("Linux TGWSS helper returned an invalid readiness status")
+            throw IOException("Linux WARP helper returned an invalid readiness status")
         }
         val port = lease.ready.port
         val token = lease.ready.token
@@ -134,9 +134,9 @@ class LinuxTelegramUnderlayRelay internal constructor(
         if (!validEndpoint || token?.size != TOKEN_SIZE || lease.exitSignal.isDone) {
             throw IOException(
                 when {
-                    port == null -> "Linux TGWSS helper returned no listening port"
-                    token == null -> "Linux TGWSS helper returned no session token"
-                    else -> "Linux TGWSS helper returned invalid readiness metadata"
+                    port == null -> "Linux WARP helper returned no listening port"
+                    token == null -> "Linux WARP helper returned no session token"
+                    else -> "Linux WARP helper returned invalid readiness metadata"
                 }
             )
         }
@@ -161,28 +161,28 @@ class LinuxTelegramUnderlayRelay internal constructor(
         }
 
         fun socketFactory(): SocketFactory = WarpUnderlaySocketFactory { target, timeout ->
-            connectTelegram(target, timeout)
+            connectScopedTarget(target, timeout)
         }
 
         internal fun connectWarpTarget(target: InetSocketAddress, timeoutMillis: Int): Socket {
             if (!isScopedWarpTarget(target)) {
                 throw IOException("WARP socket connector only permits allowlisted IPv4 TCP/443")
             }
-            return connectTelegram(target, timeoutMillis, warpEgress = true)
+            return connectScopedTarget(target, timeoutMillis, warpEgress = true)
         }
 
-        private fun connectTelegram(
+        private fun connectScopedTarget(
             destination: InetSocketAddress,
             timeoutMillis: Int,
             warpEgress: Boolean = false,
         ): Socket {
             val address = destination.address
-                ?: throw IOException("TGWSS underlay requires an already resolved destination")
+                ?: throw IOException("WARP relay requires an already resolved destination")
             require(
                 LegacyWarpRoutes.allows(address.hostAddress, destination.port) ||
                     (warpEgress && isScopedWarpDnsTarget(destination)),
             ) {
-                "TGWSS underlay destination is not an allowed Telegram endpoint"
+                "WARP relay destination is not an allowed scoped endpoint"
             }
             return connectRelayTarget(destination, timeoutMillis)
         }
@@ -238,7 +238,7 @@ class LinuxTelegramUnderlayRelay internal constructor(
 
         private fun connectRelayTarget(destination: InetSocketAddress, timeoutMillis: Int): Socket {
             val address = checkNotNull(destination.address)
-            check(!closeRequested) { "Linux TGWSS underlay relay is closed" }
+            check(!closeRequested) { "Linux WARP relay is closed" }
             val socket = Socket()
             try {
                 socket.connect(InetSocketAddress("127.0.0.1", port), underlayConnectTimeoutMillis(timeoutMillis))
@@ -252,7 +252,7 @@ class LinuxTelegramUnderlayRelay internal constructor(
             } catch (failure: Throwable) {
                 runCatching { socket.close() }
                 if (failure is IOException) throw failure
-                throw IOException("Could not establish a Linux TGWSS underlay connection", failure)
+                throw IOException("Could not establish a Linux WARP relay connection", failure)
             }
         }
 
@@ -260,7 +260,7 @@ class LinuxTelegramUnderlayRelay internal constructor(
             output.write(byteArrayOf(5, 1, 2))
             output.flush()
             if (!input.readExact(2).contentEquals(byteArrayOf(5, 2))) {
-                throw IOException("Linux TGWSS helper rejected SOCKS authentication")
+                throw IOException("Linux WARP helper rejected SOCKS authentication")
             }
             val username = SOCKS_USERNAME.toByteArray(StandardCharsets.US_ASCII)
             output.write(byteArrayOf(1, username.size.toByte()))
@@ -269,7 +269,7 @@ class LinuxTelegramUnderlayRelay internal constructor(
             output.write(secret)
             output.flush()
             if (!input.readExact(2).contentEquals(byteArrayOf(1, 0))) {
-                throw IOException("Linux TGWSS helper rejected its session credential")
+                throw IOException("Linux WARP helper rejected its session credential")
             }
         }
 
@@ -283,13 +283,13 @@ class LinuxTelegramUnderlayRelay internal constructor(
             output.flush()
             val header = input.readExact(4)
             if (header[0].toInt() != 5 || header[1].toInt() != 0) {
-                throw IOException("Linux TGWSS helper could not connect through the underlay")
+                throw IOException("Linux WARP helper could not connect through the underlay")
             }
             val addressLength = when (header[3].toInt()) {
                 1 -> 4
                 4 -> 16
                 3 -> input.readExact(1)[0].toInt() and 0xff
-                else -> throw IOException("Linux TGWSS helper returned an invalid SOCKS address")
+                else -> throw IOException("Linux WARP helper returned an invalid SOCKS address")
             }
             input.readExact(addressLength + 2)
         }
@@ -303,7 +303,7 @@ class LinuxTelegramUnderlayRelay internal constructor(
                 stopped = true
             } catch (failure: LinuxHelperBrokerException) {
                 if (failure.cause is InterruptedException) Thread.currentThread().interrupt()
-                throw IOException("Could not stop the Linux TGWSS underlay relay", failure)
+                throw IOException("Could not stop the Linux WARP relay", failure)
             } finally {
                 secret.fill(0)
             }
@@ -316,7 +316,7 @@ class LinuxTelegramUnderlayRelay internal constructor(
         private const val WARP_EGRESS_SOCKET_MARK = 439
         private const val TOKEN_SIZE = LinuxHelperRelayToken.SIZE
         private const val CONNECT_TIMEOUT_MILLIS = 5_000
-        private const val SOCKS_USERNAME = "ozero-tgwss"
+        private const val SOCKS_USERNAME = "ozero-relay"
         private const val READY_TIMEOUT_SECONDS = 15L
         private const val CANCEL_TIMEOUT_MILLIS = 120_000L
         private const val MAX_READY_LINE_LENGTH = 100
@@ -357,7 +357,7 @@ class LinuxTelegramUnderlayRelay internal constructor(
                 if (line.size !in minimum..MAX_READY_LINE_LENGTH ||
                     READY_PREFIX.indices.any { line[it] != READY_PREFIX[it] }
                 ) {
-                    throw IOException("Linux TGWSS helper returned an invalid readiness response")
+                    throw IOException("Linux WARP helper returned an invalid readiness response")
                 }
                 var separator = READY_PREFIX.size
                 while (separator < line.size && line[separator] != ' '.code.toByte()) separator++
@@ -365,18 +365,18 @@ class LinuxTelegramUnderlayRelay internal constructor(
                     separator + 1 + LinuxHelperRelayToken.ENCODED_SIZE != line.size ||
                     line[READY_PREFIX.size] !in '1'.code.toByte()..'9'.code.toByte()
                 ) {
-                    throw IOException("Linux TGWSS helper returned invalid readiness metadata")
+                    throw IOException("Linux WARP helper returned invalid readiness metadata")
                 }
                 var port = 0
                 for (index in READY_PREFIX.size until separator) {
                     val digit = line[index] - '0'.code.toByte()
-                    if (digit !in 0..9) throw IOException("Linux TGWSS helper returned an invalid port")
+                    if (digit !in 0..9) throw IOException("Linux WARP helper returned an invalid port")
                     port = port * 10 + digit
                 }
-                if (port !in 1..65535) throw IOException("Linux TGWSS helper returned an invalid port")
+                if (port !in 1..65535) throw IOException("Linux WARP helper returned an invalid port")
 
                 val token = LinuxHelperRelayToken.decodeAndClear(line.copyOfRange(separator + 1, line.size))
-                    ?: throw IOException("Linux TGWSS helper returned an invalid authentication token")
+                    ?: throw IOException("Linux WARP helper returned an invalid authentication token")
                 return port to token
             } finally {
                 line.fill(0)

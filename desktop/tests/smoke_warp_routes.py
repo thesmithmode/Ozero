@@ -128,7 +128,7 @@ def inside_namespace():
             raise RuntimeError(f"ip command {arguments!r} failed: {failure}") from failure
 
     try:
-        with tempfile.TemporaryDirectory(prefix="ozero-tgwss-route-") as state_directory:
+        with tempfile.TemporaryDirectory(prefix="ozero-relay-route-") as state_directory:
             os.chmod(state_directory, 0o700)
             helper.STATE_DIRECTORY = state_directory
             helper.run_ip = diagnostic_run_ip
@@ -202,7 +202,7 @@ def main():
     if len(sys.argv) == 2 and sys.argv[1] == "--inside":
         inside_namespace()
         return
-    namespace = "ozero-tgwss-" + uuid.uuid4().hex[:12]
+    namespace = "ozero-relay-" + uuid.uuid4().hex[:12]
     try:
         subprocess.run([IP_PATH, "netns", "add", namespace], check=True)
         result = subprocess.run(

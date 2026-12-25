@@ -100,7 +100,7 @@ def authenticate(session, token):
         connection.sendall(b"\x05\x01\x02")
         if read_exact(connection, 2) != b"\x05\x02":
             raise RuntimeError("WARP relay did not request authentication")
-        username = b"ozero-tgwss"
+        username = b"ozero-relay"
         connection.sendall(b"\x01" + bytes((len(username),)) + username + bytes((len(token),)) + token)
         if read_exact(connection, 2) != b"\x01\x00":
             raise RuntimeError("WARP relay refused its own credential")
@@ -171,7 +171,7 @@ def inside():
     state = None
     try:
         for item in INTERFACES:
-            name = "ozero-tgwss-peer-" + item[-1] + "-" + uuid.uuid4().hex[:6]
+            name = "ozero-relay-peer-" + item[-1] + "-" + uuid.uuid4().hex[:6]
             names.append(name)
             peers.append(create_peer(name, item))
         for family, destination in DESTINATIONS:
@@ -283,7 +283,7 @@ def main():
         return
     if os.geteuid() != 0:
         raise SystemExit("The full WARP traffic smoke requires an isolated root CI runner")
-    namespace = "ozero-tgwss-full-" + uuid.uuid4().hex[:8]
+    namespace = "ozero-relay-full-" + uuid.uuid4().hex[:8]
     run(["netns", "add", namespace])
     try:
         subprocess.run(["ip", "netns", "exec", namespace, sys.executable, str(Path(__file__).resolve()), "--inside"],

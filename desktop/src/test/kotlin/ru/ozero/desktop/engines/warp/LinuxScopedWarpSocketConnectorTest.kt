@@ -10,13 +10,13 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
-class LinuxWarpTelegramSocketConnectorTest {
+class LinuxScopedWarpSocketConnectorTest {
     @Test
     fun `connect permits only allowlisted Telegram IPv4 WSS endpoints and connector owns route lease`() {
         val target = InetSocketAddress(InetAddress.getByName("149.154.175.50"), 443)
         val socket = Socket()
         val calls = mutableListOf<String>()
-        val connector = LinuxWarpTelegramSocketConnector(
+        val connector = LinuxScopedWarpSocketConnector(
             connectSocket = { requested, timeout ->
                 assertEquals(target, requested)
                 assertEquals(2_000, timeout)
@@ -40,7 +40,7 @@ class LinuxWarpTelegramSocketConnectorTest {
     @Test
     fun `connect rejects non Telegram and non WSS targets before opening a socket`() {
         val calls = mutableListOf<String>()
-        val connector = LinuxWarpTelegramSocketConnector(
+        val connector = LinuxScopedWarpSocketConnector(
             connectSocket = { _, _ ->
                 calls += "connect"
                 Socket()
@@ -64,7 +64,7 @@ class LinuxWarpTelegramSocketConnectorTest {
     fun `pinned DNS uses the scoped WARP connector`() {
         val target = InetSocketAddress(InetAddress.getByName("1.1.1.1"), 443)
         val socket = Socket()
-        val connector = LinuxWarpTelegramSocketConnector(
+        val connector = LinuxScopedWarpSocketConnector(
             connectSocket = { requested, timeout ->
                 assertEquals(target, requested)
                 assertEquals(1_000, timeout)
@@ -81,7 +81,7 @@ class LinuxWarpTelegramSocketConnectorTest {
     @Test
     fun `failed route lease close is retryable`() {
         var closeCalls = 0
-        val connector = LinuxWarpTelegramSocketConnector(
+        val connector = LinuxScopedWarpSocketConnector(
             connectSocket = { _, _ -> Socket() },
             closeSession = {
                 closeCalls++

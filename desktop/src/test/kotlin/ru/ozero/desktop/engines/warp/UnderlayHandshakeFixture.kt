@@ -45,7 +45,7 @@ internal class UnderlayHandshakeFixture : AutoCloseable {
         if (phase == Phase.GREETING) return
         output.write(byteArrayOf(5, 2))
         assertEquals(1, input.readUnsignedByte())
-        assertEquals("ozero-tgwss", String(input.readNBytes(input.readUnsignedByte()), Charsets.US_ASCII))
+        assertEquals("ozero-relay", String(input.readNBytes(input.readUnsignedByte()), Charsets.US_ASCII))
         assertArrayEquals(token, input.readNBytes(input.readUnsignedByte()))
         if (phase == Phase.CREDENTIAL) return
         output.write(byteArrayOf(1, 0))

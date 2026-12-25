@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.linux.LinuxHelperReady
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
-import ru.ozero.desktop.vpn.linux.LinuxTelegramRelayStartupFailure
+import ru.ozero.desktop.vpn.linux.LinuxWarpRelayStartupFailure
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
 
 class DesktopWarpConnectorRetryTest {
@@ -34,7 +34,7 @@ class DesktopWarpConnectorRetryTest {
                     listOf("198.51.100.1"),
                 )
             },
-            linuxTelegramConnectorFactory = { id, name ->
+            linuxScopedConnectorFactory = { id, name ->
                 assertEquals(parentId, id)
                 assertEquals("ozero-warp0", name)
                 if (++allocations == 1) throw IOException("connector unavailable")
@@ -87,10 +87,10 @@ class DesktopWarpConnectorRetryTest {
                     LinuxWarpSessionProvider.LinuxWarpSession(lease), "ozero-warp0", listOf("198.51.100.1"),
                 )
             },
-            linuxTelegramConnectorFactory = { id, _ ->
+            linuxScopedConnectorFactory = { id, _ ->
                 assertEquals(parentId, id)
                 allocations++
-                throw LinuxTelegramRelayStartupFailure(
+                throw LinuxWarpRelayStartupFailure(
                     IOException("Relay did not become ready"),
                     AutoCloseable {
                         events += "relay"
@@ -105,7 +105,7 @@ class DesktopWarpConnectorRetryTest {
                 DesktopWarpConnection.StartupAttemptResult.Active,
                 connection.connectEgressOnly(profile(), "Egress").get(3, TimeUnit.SECONDS),
             )
-            assertThrows(LinuxTelegramRelayStartupFailure::class.java) {
+            assertThrows(LinuxWarpRelayStartupFailure::class.java) {
                 connection.createRoutedSocksConfig("{}")
             }
             assertThrows(IllegalStateException::class.java) { connection.createRoutedSocksConfig("{}") }
@@ -136,7 +136,7 @@ class DesktopWarpConnectorRetryTest {
                     LinuxWarpSessionProvider.LinuxWarpSession(lease), "ozero-warp0", listOf("198.51.100.1"),
                 )
             },
-            linuxTelegramConnectorFactory = { id, _ ->
+            linuxScopedConnectorFactory = { id, _ ->
                 assertEquals(parentId, id)
                 allocations++
                 object : WarpTargetSocketConnector {

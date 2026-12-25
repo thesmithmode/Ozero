@@ -11,7 +11,7 @@ ACTION_ID = "org.ozero.vpn.session"
 LAUNCHERS = (
     "engines/byedpi/LinuxByeDpiProcessLauncher.kt",
     "vpn/linux/LinuxHevPrivilegedProvider.kt",
-    "vpn/linux/LinuxTelegramUnderlayRelay.kt",
+    "vpn/linux/LinuxWarpRelay.kt",
     "vpn/linux/LinuxWarpSessionProvider.kt",
     "vpn/routing/LinuxRouteConfigurator.kt",
 )

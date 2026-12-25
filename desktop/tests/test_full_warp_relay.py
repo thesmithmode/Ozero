@@ -173,7 +173,7 @@ class FullWarpRelayTest(unittest.TestCase):
                 control.sendall(b"\x05\x01\x02")
                 self.assertEqual(b"\x05\x02", helper.read_socks_exact(control, 2))
                 token = bytes(session.token_bytes)
-                control.sendall(b"\x01\x0bozero-tgwss" + bytes((len(token),)) + token)
+                control.sendall(b"\x01\x0bozero-relay" + bytes((len(token),)) + token)
                 self.assertEqual(b"\x01\x00", helper.read_socks_exact(control, 2))
                 control.sendall(b"\x05\x03\x00\x01\x7f\x00\x00\x01" + client.getsockname()[1].to_bytes(2, "big"))
                 answer = helper.read_socks_exact(control, 10)

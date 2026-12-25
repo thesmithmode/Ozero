@@ -15,7 +15,7 @@ import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
 
-class LinuxTelegramUnderlayLifecycleTest {
+class LinuxWarpRelayLifecycleTest {
     private val parent = "12345678-1234-4234-8234-123456789abc"
 
     @Test
@@ -33,13 +33,13 @@ class LinuxTelegramUnderlayLifecycleTest {
 
         for (frame in invalid) {
             val bytes = frame.toByteArray()
-            assertThrows(IOException::class.java) { LinuxTelegramUnderlayRelay.parseReady(bytes) }
+            assertThrows(IOException::class.java) { LinuxWarpRelay.parseReady(bytes) }
             assertArrayEquals(ByteArray(bytes.size), bytes)
         }
         val urlToken = "-_".repeat(21) + "A"
         for (port in listOf(1, 65535)) {
             val bytes = "READY $port $urlToken".toByteArray()
-            val (parsedPort, decoded) = LinuxTelegramUnderlayRelay.parseReady(bytes)
+            val (parsedPort, decoded) = LinuxWarpRelay.parseReady(bytes)
             assertEquals(port, parsedPort)
             assertArrayEquals(java.util.Base64.getUrlDecoder().decode(urlToken), decoded)
             assertArrayEquals(ByteArray(bytes.size), bytes)
@@ -49,7 +49,7 @@ class LinuxTelegramUnderlayLifecycleTest {
     @Test
     fun `underlay is retired and warp requires a bounded adapter name and valid parent`() {
         fun underlay(mark: Int, id: String?, name: String?) =
-            LinuxTelegramUnderlayRelay.buildStartRequest(1000, "tgwss-underlay", mark, id, name)
+            LinuxWarpRelay.buildStartRequest(1000, "tgwss-underlay", mark, id, name)
 
         assertThrows(IllegalArgumentException::class.java) { underlay(438, null, null) }
         assertThrows(IllegalArgumentException::class.java) { underlay(439, null, null) }
@@ -57,12 +57,12 @@ class LinuxTelegramUnderlayLifecycleTest {
         assertThrows(IllegalArgumentException::class.java) { underlay(438, null, "ozero") }
         for ((uid, mode) in listOf(0L to "tgwss-underlay", 1000L to "other")) {
             assertThrows(IllegalArgumentException::class.java) {
-                LinuxTelegramUnderlayRelay.buildStartRequest(uid, mode, 438, null, null)
+                LinuxWarpRelay.buildStartRequest(uid, mode, 438, null, null)
             }
         }
         for ((id, name) in listOf(null to "ozero", parent to null, parent to "a/b", parent to "x".repeat(16))) {
             assertThrows(IllegalArgumentException::class.java) {
-                LinuxTelegramUnderlayRelay.buildStartRequest(1000, "warp-full-egress", 439, id, name, false)
+                LinuxWarpRelay.buildStartRequest(1000, "warp-full-egress", 439, id, name, false)
             }
         }
     }
@@ -74,7 +74,7 @@ class LinuxTelegramUnderlayLifecycleTest {
             timeouts += timeout
             if (timeouts.size == 1) throw LinuxHelperBrokerException("interrupted", InterruptedException())
         }
-        val session = LinuxTelegramUnderlayRelay.Session(lease, 12345, ByteArray(32))
+        val session = LinuxWarpRelay.Session(lease, 12345, ByteArray(32))
         try {
             val failure = assertThrows(IOException::class.java) { session.close() }
             assertTrue(failure.cause?.cause is InterruptedException)
@@ -96,7 +96,7 @@ class LinuxTelegramUnderlayLifecycleTest {
         }
         for ((port, size) in listOf(0 to 32, 65536 to 32, 1 to 31, 65535 to 33)) {
             assertThrows(IllegalArgumentException::class.java) {
-                LinuxTelegramUnderlayRelay.Session(lease, port, ByteArray(size))
+                LinuxWarpRelay.Session(lease, port, ByteArray(size))
             }
         }
     }
@@ -113,7 +113,7 @@ class LinuxTelegramUnderlayLifecycleTest {
         for ((metadata, reason) in cases) {
             withBroker(metadata) {
                 val failure = assertThrows(IOException::class.java) {
-                    LinuxTelegramUnderlayRelay().startWarpFullEgress(parent, "ozero-warp", false)
+                    LinuxWarpRelay().startWarpFullEgress(parent, "ozero-warp", false)
                 }
                 assertTrue(failure.message.orEmpty().contains(reason), failure.message)
             }
@@ -126,7 +126,7 @@ class LinuxTelegramUnderlayLifecycleTest {
         assumeTrue(currentLinuxUid() > 0)
         val metadata = JSONObject().put("ready", "READY").put("port", 12345).put("token", "A".repeat(43))
         val frames = withBroker(metadata) {
-            val relay = LinuxTelegramUnderlayRelay()
+            val relay = LinuxWarpRelay()
             relay.startWarpFullEgress(parent, "ozero-warp", false).use { session ->
                 assertEquals(12345, session.port)
                 assertFalse(relay.cancelPendingStart())

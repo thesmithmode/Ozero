@@ -324,7 +324,7 @@ class DesktopWarpConnectionRuntimeMatrixTest {
                     onExit = exit,
                 )
             },
-            linuxTelegramConnectorFactory = { _, _ -> connector },
+            linuxScopedConnectorFactory = { _, _ -> connector },
         )
         connection.use {
             assertEquals(
@@ -410,7 +410,7 @@ class DesktopWarpConnectionRuntimeMatrixTest {
                     onExit = exit,
                 )
             },
-            linuxTelegramConnectorFactory = { _, _ -> connector },
+            linuxScopedConnectorFactory = { _, _ -> connector },
         )
         connection.use {
             assertEquals(

@@ -3,16 +3,16 @@ package ru.ozero.desktop.engines.warp
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
-import ru.ozero.desktop.vpn.linux.LinuxTelegramRelayStartupFailure
-import ru.ozero.desktop.vpn.linux.LinuxTelegramUnderlayRelay
+import ru.ozero.desktop.vpn.linux.LinuxWarpRelayStartupFailure
+import ru.ozero.desktop.vpn.linux.LinuxWarpRelay
 import ru.ozero.desktop.vpn.routing.DnsOverHttpsUpstreamResolver
 
 internal class LinuxWarpFullSocksConnector(
-    private val session: LinuxTelegramUnderlayRelay.Session,
+    private val session: LinuxWarpRelay.Session,
     ipv6Enabled: Boolean,
 ) : WarpTargetSocketConnector {
     constructor(parentLeaseId: String, interfaceName: String, ipv6Enabled: Boolean) : this(
-        LinuxTelegramUnderlayRelay().startWarpFullEgress(parentLeaseId, interfaceName, ipv6Enabled),
+        LinuxWarpRelay().startWarpFullEgress(parentLeaseId, interfaceName, ipv6Enabled),
         ipv6Enabled,
     )
 
@@ -26,7 +26,7 @@ internal class LinuxWarpFullSocksConnector(
         val cleanupFailure = runCatching(session::close).exceptionOrNull()
         if (cleanupFailure != null) {
             if (cleanupFailure !== failure) failure.addSuppressed(cleanupFailure)
-            throw LinuxTelegramRelayStartupFailure(IOException("Could not initialize WARP relay DNS", failure), session)
+            throw LinuxWarpRelayStartupFailure(IOException("Could not initialize WARP relay DNS", failure), session)
         }
         throw failure
     }
