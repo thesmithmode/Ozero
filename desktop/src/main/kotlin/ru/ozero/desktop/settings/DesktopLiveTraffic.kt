@@ -45,7 +45,8 @@ class DesktopSpeedHistory(private val maxSamples: Int = MAX_SAMPLES) {
 
     /** Keep the baseline unchanged between chart updates so the rate covers the whole interval. */
     internal fun recordLive(nowMs: Long, rxBytes: Long, txBytes: Long): DesktopLiveTraffic {
-        if (hasPrevious && (nowMs < lastTs || rxBytes < lastRx || txBytes < lastTx)) reset()
+        val rolledBack = nowMs < lastTs || rxBytes < lastRx || txBytes < lastTx
+        if (hasPrevious && rolledBack) reset()
         if (hasPrevious && nowMs - lastTs < SPEED_SAMPLE_INTERVAL_MS) return current
         return record(nowMs, rxBytes, txBytes)
     }

@@ -13,9 +13,10 @@ object LegacyEngineMigration {
         if (isRemoved(manual)) return true
         if (priority == null || EngineId.entries.any { it.name == manual }) return false
         val names = priority.split(",").map(String::trim)
-        return names.any(::isRemoved) && EngineId.entries.none { engine ->
-            engine.name in names && (engine != EngineId.OPERA || operaEnabled)
-        }
+        return names.any(::isRemoved) &&
+            EngineId.entries.none { engine ->
+                engine.name in names && (engine != EngineId.OPERA || operaEnabled)
+            }
     }
 
     fun cleanPriority(priority: String): String? {

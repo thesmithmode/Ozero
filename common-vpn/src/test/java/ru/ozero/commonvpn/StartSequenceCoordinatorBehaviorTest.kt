@@ -1618,8 +1618,7 @@ class StartSequenceCoordinatorBehaviorTest {
         override fun stats(): Flow<EngineStats> = emptyFlow()
         override suspend fun awaitReady(): EnginePlugin.ReadyResult = readyResult
         override fun buildManualConfig(settings: SettingsModel?): EngineConfig? = engineConfig()
-        override fun buildProxyConfig(settings: SettingsModel?): EngineConfig? =
-            engineConfig()
+        override fun buildProxyConfig(settings: SettingsModel?): EngineConfig? = engineConfig()
         override fun preflight(): EnginePreflight? = preflightResult?.let { result ->
             EnginePreflight { _ -> result }
         }
