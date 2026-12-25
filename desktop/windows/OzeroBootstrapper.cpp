@@ -287,8 +287,8 @@ void scheduleInstalledRemoval(const std::wstring& source) {
         path = next;
     }
     const wchar_t* names[] = {L"Ozero-Service-Setup.exe", L"Invoke-ServiceBootstrap.ps1",
-        L"uninstall-network-service.ps1", L"NetworkServicePackage.psm1"};
-    bool found[4] = {};
+        L"uninstall-network-service.ps1", L"NetworkServicePackage.psm1", L"registration-state.txt"};
+    bool found[5] = {};
     WIN32_FIND_DATAW entry = {};
     HANDLE search = FindFirstFileW((source + L"\\*").c_str(), &entry);
     require(search != INVALID_HANDLE_VALUE, "Cannot inspect installed setup files");
@@ -296,14 +296,14 @@ void scheduleInstalledRemoval(const std::wstring& source) {
     do {
         if (!wcscmp(entry.cFileName, L".") || !wcscmp(entry.cFileName, L"..")) continue;
         int match = -1;
-        for (int i = 0; i < 4; ++i) if (_wcsicmp(entry.cFileName, names[i]) == 0) match = i;
+        for (int i = 0; i < 5; ++i) if (_wcsicmp(entry.cFileName, names[i]) == 0) match = i;
         if (match < 0 || found[match] || (entry.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) {
             valid = false; break;
         }
         found[match] = true;
     } while (FindNextFileW(search, &entry));
     DWORD error = GetLastError(); FindClose(search);
-    require(valid && error == ERROR_NO_MORE_FILES && found[0] && found[1] && found[2] && found[3],
+    require(valid && error == ERROR_NO_MORE_FILES && found[0] && found[1] && found[2] && found[3] && found[4],
         "Installed setup contains missing, unknown, or redirected files; preserve it for inspection");
     for (const auto name : names) {
         require(MoveFileExW((source + L"\\" + name).c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT),

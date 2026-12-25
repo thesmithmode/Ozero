@@ -86,7 +86,7 @@ $backupRoot = Join-Path $env:ProgramFiles 'OzeroServiceSetup.old'
 $registryParent = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
 $registryPath = Join-Path $registryParent 'OzeroServiceSetup'
 $installedNames = @('Ozero-Service-Setup.exe', 'Invoke-ServiceBootstrap.ps1',
-    'uninstall-network-service.ps1', 'NetworkServicePackage.psm1')
+    'uninstall-network-service.ps1', 'NetworkServicePackage.psm1', 'registration-state.txt')
 $uninstallCommand = '"{0}" --uninstall' -f (Join-Path $setupRoot 'Ozero-Service-Setup.exe')
 
 function Get-RegistryKeyRelativePath([string]$Path) {
@@ -209,6 +209,15 @@ function Remove-Registration([int]$ExpectedPending) {
     Assert-Registration $ExpectedPending
     Remove-Item -LiteralPath $registryPath -ErrorAction Stop
 }
+# This state lives in the protected setup tree, never in an untrusted registry
+# key. An unavailable Apps & Features registration cannot control the service.
+function Get-RegistrationState([string]$Root) {
+    $state = [IO.File]::ReadAllText((Join-Path $Root 'registration-state.txt'))
+    if ($state -cnotin @('registered:0', 'registered:1', 'unregistered:0', 'unregistered:1')) {
+        throw 'Installed setup registration state is invalid; preserve it.'
+    }
+    return $state
+}
 function Assert-InstalledFiles([string]$Root, [switch]$ExpectedRelease) {
     Assert-OzeroSafeTree -Root $Root
     $items = @(Get-ChildItem -LiteralPath $Root -Force -ErrorAction Stop)
@@ -216,6 +225,10 @@ function Assert-InstalledFiles([string]$Root, [switch]$ExpectedRelease) {
     foreach ($item in $items) {
         if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Name -notin $installedNames) {
             throw 'Installed setup contains unknown or redirected files; preserve it.'
+        }
+        if ($item.Name -eq 'registration-state.txt') {
+            $null = Get-RegistrationState $Root
+            continue
         }
         Assert-Publisher $item.FullName
         if ($ExpectedRelease) {
@@ -254,7 +267,7 @@ function Remove-OwnedSetup([string]$Root, [switch]$AllowPartial) {
     foreach ($item in $items) { Remove-Item -LiteralPath $item.FullName -Force -ErrorAction Stop }
     Remove-Item -LiteralPath $Root -Force -ErrorAction Stop
 }
-function New-StagedSetup([string]$Payload) {
+function New-StagedSetup([string]$Payload, [string]$RegistrationState) {
     if ((Test-Path -LiteralPath $stagedRoot) -or (Test-Path -LiteralPath $backupRoot)) {
         throw 'A previous setup staging or backup directory exists; preserve it and inspect the previous operation.'
     }
@@ -273,6 +286,8 @@ function New-StagedSetup([string]$Payload) {
         foreach ($name in @('uninstall-network-service.ps1', 'NetworkServicePackage.psm1')) {
             Copy-ReleaseFile -From (Join-Path $Payload $name) -To (Join-Path $stagedRoot $name) -Limit 1MB
         }
+        if ($RegistrationState -cnotin @('registered:0', 'unregistered:0')) { throw 'Invalid initial registration state.' }
+        [IO.File]::WriteAllText((Join-Path $stagedRoot 'registration-state.txt'), $RegistrationState, [Text.Encoding]::ASCII)
         Assert-InstalledFiles -Root $stagedRoot -ExpectedRelease
     } catch {
         if ($secured -and (Test-Path -LiteralPath $stagedRoot)) {
@@ -313,7 +328,7 @@ if ((Get-FileHash -Algorithm SHA256 -LiteralPath $exePath).Hash -ne $ExpectedBoo
 Set-BootstrapStage 'publisher-validated'
 $installedSource = [string]::Equals($sourcePath, $setupRoot.TrimEnd([char]'\', [char]'/'), [StringComparison]::OrdinalIgnoreCase)
 if ($Action -in @('uninstall', 'unregister') -and -not $installedSource) {
-    throw 'Remove Ozero using its installed Apps & Features entry; the download folder is not a trusted uninstall location.'
+    throw 'Remove Ozero using the installed setup executable; the download folder is not a trusted uninstall location.'
 }
 if ($Action -in @('install', 'update') -and $installedSource) {
     throw 'Use the new signed download to install or update; do not replace the running installed bootstrapper.'
@@ -353,23 +368,31 @@ if ($Action -in @('install', 'update')) {
 Set-BootstrapStage 'payload-verified'
 switch ($Action) {
     'install' {
-        Assert-RegistryAncestors
         if ((Test-Path -LiteralPath $setupRoot) -or (Test-Path -LiteralPath $registryPath)) {
             throw 'An installed or pending Ozero service setup already exists; preserve it and inspect or restart Windows.'
         }
         if ((Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $runtimeRoot)) {
             throw 'An Ozero service or standalone runtime already exists; preserve it and inspect the existing installation.'
         }
+        $registrationState = 'registered:0'
+        try { Assert-RegistryAncestors } catch {
+            if (-not $_.Exception.Message.StartsWith('Registry ACL rejected:', [StringComparison]::Ordinal)) { throw }
+            $registrationState = 'unregistered:0'
+            Write-Warning ('Apps & Features registration is unavailable because its registry path is not protected. ' +
+                'To remove the service, run the installed Ozero-Service-Setup.exe with --uninstall as administrator.')
+        }
         Set-BootstrapStage 'install-prepared'
-        New-StagedSetup -Payload $payload
+        New-StagedSetup -Payload $payload -RegistrationState $registrationState
         $moved = $false; $registered = $false
         try {
             # Directory.Move fails if the destination appears concurrently;
             # Move-Item could instead nest this tree inside that directory.
             [IO.Directory]::Move($stagedRoot, $setupRoot)
             $moved = $true
-            New-Registration
-            $registered = $true
+            if ($registrationState -eq 'registered:0') {
+                New-Registration
+                $registered = $true
+            }
             Set-BootstrapStage 'service-install-started'
             & (Join-Path $payload 'install-network-service.ps1') `
                 -ExpectedThumbprint $ExpectedThumbprint -ExpectedPackageManifestSha256 $ExpectedPackageManifestSha256 -Standalone
@@ -378,7 +401,7 @@ switch ($Action) {
             $failure = $_
             # If the underlying installer preserved a service or runtime after
             # a failed rollback, retain its removal path and registration too.
-            if (((Test-Path -LiteralPath $registryPath) -and -not $registered) -or
+            if (($registrationState -eq 'registered:0' -and (Test-Path -LiteralPath $registryPath) -and -not $registered) -or
                 (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue) -or
                 (Test-Path -LiteralPath $runtimeRoot)) {
                 throw "Installation failed; setup and registration were preserved for recovery. $($failure.Exception.Message)"
@@ -391,15 +414,17 @@ switch ($Action) {
     }
     'update' {
         Set-BootstrapStage 'update-started'
-        Assert-Registration 0
         Assert-InstalledFiles $setupRoot
+        $registrationState = Get-RegistrationState $setupRoot
+        if ($registrationState -eq 'registered:0') { Assert-Registration 0 }
+        elseif ($registrationState -ne 'unregistered:0') { throw 'Removal is pending; preserve the installation.' }
         # Record and verify the old runtime before moving the uninstall setup.
         # It is also the evidence that the underlying updater actually restored
         # the old version if it reports a failure.
         Assert-OzeroSafeTree -Root $runtimeRoot
         $oldManifestHash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $runtimeRoot 'package.sha256')).Hash
         Test-OzeroPackage -Root $runtimeRoot -ExpectedManifestSha256 $oldManifestHash -ExpectedThumbprint $ExpectedThumbprint
-        New-StagedSetup -Payload $payload
+        New-StagedSetup -Payload $payload -RegistrationState $registrationState
         $oldMoved = $false; $newMoved = $false
         try {
             [IO.Directory]::Move($setupRoot, $backupRoot)
@@ -445,9 +470,9 @@ switch ($Action) {
         foreach ($path in @($stagedRoot, $backupRoot, ($runtimeRoot + '.update-staged'), ($runtimeRoot + '.update-backup'))) {
             if (Test-Path -LiteralPath $path) { throw "A previous update left recovery data; preserve it before uninstalling: $path" }
         }
-        $pending = (Get-ItemProperty -LiteralPath $registryPath -Name 'OzeroPendingRemoval' -ErrorAction Stop).OzeroPendingRemoval
-        if ($pending -eq 1) {
-            Assert-Registration 1
+        $registrationState = Get-RegistrationState $setupRoot
+        if ($registrationState -in @('registered:1', 'unregistered:1')) {
+            if ($registrationState -eq 'registered:1') { Assert-Registration 1 }
             if ((Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue) -or
                 (Test-Path -LiteralPath $runtimeRoot)) {
                 throw 'Removal was interrupted while the service or runtime remains; preserve it for administrator repair.'
@@ -456,17 +481,23 @@ switch ($Action) {
             # service uninstall again once its durable pending marker is set.
             return
         }
-        Assert-Registration 0
+        if ($registrationState -eq 'registered:0') { Assert-Registration 0 }
         & (Join-Path $payload 'uninstall-network-service.ps1') -ExpectedThumbprint $ExpectedThumbprint -Standalone
         # MoveFileEx is performed by the native EXE after this process exits.
         # A pending marker prevents another update if any scheduling fails.
-        Set-ItemProperty -LiteralPath $registryPath -Name 'OzeroPendingRemoval' -Value 1 -ErrorAction Stop
-        Assert-Registration 1
+        if ($registrationState -eq 'registered:0') {
+            Set-ItemProperty -LiteralPath $registryPath -Name 'OzeroPendingRemoval' -Value 1 -ErrorAction Stop
+            Assert-Registration 1
+        }
+        [IO.File]::WriteAllText((Join-Path $setupRoot 'registration-state.txt'),
+            ($registrationState.Replace(':0', ':1')), [Text.Encoding]::ASCII)
         Set-BootstrapStage 'uninstall-complete'
     }
     'unregister' {
         Assert-InstalledFiles -Root $setupRoot -ExpectedRelease
-        Remove-Registration 1
+        $registrationState = Get-RegistrationState $setupRoot
+        if ($registrationState -eq 'registered:1') { Remove-Registration 1 }
+        elseif ($registrationState -ne 'unregistered:1') { throw 'Removal is not pending; preserve the installation.' }
         Set-BootstrapStage 'unregister-complete'
     }
 }
