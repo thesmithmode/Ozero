@@ -1,11 +1,13 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
@@ -126,7 +128,8 @@ class DesktopHomeScreenStateMatrixTest {
         var active by mutableStateOf(true)
         setContent {
             OzeroDesktopTheme {
-                Box(Modifier.size(340.dp, 640.dp)) {
+                // Fix the compositing surface so the disc is compared over identical opaque pixels.
+                Box(Modifier.size(340.dp, 640.dp).background(Color(0xFF10141F))) {
                     HomePage(
                         model = startupModel(active, attempt),
                         actions = actions(onCancel = attempt::requestCancellation),
