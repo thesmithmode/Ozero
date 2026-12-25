@@ -491,7 +491,9 @@ internal class MainAndroidConnectionTransferTest : MainDesktopActionFixture() {
                 override fun chooseBackupFile(save: Boolean) = input.toFile()
                 override fun requestPassword(confirm: Boolean): CharArray? = error("Unexpected password request")
 
-                override fun confirmImportWarning(title: String, message: String): Boolean = true
+                override fun confirmImportWarning(
+                    title: String, message: String, continueLabel: String, cancelLabel: String,
+                ): Boolean = true
             }
             writePolicy(policy)
             SwingUtilities.invokeAndWait { importDesktopBackupCategories(setOf(BackupCategory.CORE)) }
@@ -564,10 +566,17 @@ internal class MainAndroidConnectionTransferTest : MainDesktopActionFixture() {
                 override fun chooseBackupFile(save: Boolean) = input.toFile()
                 override fun requestPassword(confirm: Boolean): CharArray? = error("Unexpected password request")
 
-                override fun confirmImportWarning(title: String, message: String): Boolean {
+                override fun confirmImportWarning(
+                    title: String,
+                    message: String,
+                    continueLabel: String,
+                    cancelLabel: String,
+                ): Boolean {
                     assertEquals(initialDesktopPolicy, routingPolicyStore.loadConfig())
                     val language = DesktopStrings.resolveTag(userPreferences.languageTag)
                     assertEquals(DesktopStrings.get("desktop_android_backup_import_warning_title", language), title)
+                    assertEquals(DesktopStrings.get("desktop_android_backup_import_continue", language), continueLabel)
+                    assertEquals(DesktopStrings.get("desktop_android_backup_import_cancel", language), cancelLabel)
                     assertEquals(
                         DesktopStrings.get("desktop_android_backup_routing_groups_warning", language, 1),
                         message,
@@ -634,7 +643,9 @@ internal class MainAndroidConnectionTransferTest : MainDesktopActionFixture() {
             backupDialogLauncher = object : DesktopBackupDialogLauncher {
                 override fun chooseBackupFile(save: Boolean) = input.toFile()
                 override fun requestPassword(confirm: Boolean): CharArray? = error("Unexpected password request")
-                override fun confirmImportWarning(title: String, message: String): Boolean = false
+                override fun confirmImportWarning(
+                    title: String, message: String, continueLabel: String, cancelLabel: String,
+                ): Boolean = false
             }
             SwingUtilities.invokeAndWait { importDesktopBackupCategories(setOf(BackupCategory.CORE)) }
             awaitUi { !desktopBackupBusy && desktopBackupMessage != null }

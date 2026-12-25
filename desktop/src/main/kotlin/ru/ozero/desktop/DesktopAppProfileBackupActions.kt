@@ -531,6 +531,8 @@ private suspend fun DesktopAppState.prepareBackupImport(
                 DesktopStrings.get(
                     "desktop_android_backup_routing_groups_warning", importLanguage, affectedGroups,
                 ),
+                DesktopStrings.get("desktop_android_backup_import_continue", importLanguage),
+                DesktopStrings.get("desktop_android_backup_import_cancel", importLanguage),
             )
         }
         if (!accepted) throw BackupImportConfirmationDeclined()
