@@ -173,7 +173,8 @@ class BundledSingboxLinuxLifecycleTest {
         http: MockWebServer,
         dns: LoopbackDnsResponder,
     ) {
-        assertThrows(IllegalStateException::class.java) { engine.start("{broken") }
+        assertThrows(IllegalArgumentException::class.java) { engine.start("{broken") }
+        assertTrue(children.isEmpty())
         assertEmpty(clientDirectory)
         val first = engine.start(config)
         verifyTraffic(socksPort, http, dns, "original")

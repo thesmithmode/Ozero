@@ -34,6 +34,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -164,6 +165,10 @@ internal fun SingboxProfileSettingsScreen(
     val editor = remember { SubscriptionEditor() }
     val shareEditor = remember { ShareLinkEditor() }
     val expandedSubscriptions = remember { mutableStateMapOf<String, Boolean>() }
+
+    LaunchedEffect(subscriptionState.subscriptionError) {
+        if (subscriptionState.subscriptionError != null) scrollState.requestScrollToItem(0)
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxWidth().testTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG),

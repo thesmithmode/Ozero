@@ -2,6 +2,7 @@ package ru.ozero.desktop
 
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -164,7 +165,7 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
         app(SettingsDestination.Singbox) {
             blockWrites(DesktopPaths.current.subscriptions()) {
                 click(groupAction(cached, "Обновить"))
-                awaitMessage("Не удалось безопасно сохранить обновлённую подписку.")
+                awaitEditorMessage("Не удалось безопасно сохранить обновлённую подписку.")
             }
             assertEquals(saved, store.load())
             assertEquals(before, preferences.load())
@@ -245,9 +246,9 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
         assertEquals(group, store.load().single())
         assertEquals(before, preferences.load())
     }
+
     private fun ComposeUiTest.awaitEditorMessage(text: String) {
-        scrollLazy("subscriptions")
         awaitMessage(text)
-        singboxText(text).assertExists()
+        onNodeWithText(text).assertIsDisplayed()
     }
 }
