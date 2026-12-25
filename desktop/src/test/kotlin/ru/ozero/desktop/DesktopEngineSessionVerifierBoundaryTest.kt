@@ -110,6 +110,7 @@ class DesktopEngineSessionVerifierBoundaryTest {
     fun `verification dispatches only callbacks owned by each attempted engine`() {
         val cases = listOf(
             Triple("WARP", "warp", listOf("policy", "warp")),
+            Triple("WARP", null, listOf("warp")),
             Triple("FPTN", "fptn", listOf("policy", "fptn")),
             Triple("URNETWORK", "urnetwork", listOf("policy", "urnetwork")),
             Triple("SINGBOX", "singbox", listOf("policy")),
@@ -157,6 +158,7 @@ class DesktopEngineSessionVerifierBoundaryTest {
     fun `failed per-engine verification returns false after matching owner`() {
         val cases = listOf(
             Triple("WARP", "warp", listOf("policy", "warp")),
+            Triple("WARP", null, listOf("warp")),
             Triple("URNETWORK", "urnetwork", listOf("policy", "urnetwork")),
             Triple("BYEDPI", null, listOf("byedpi")),
         )
@@ -191,6 +193,31 @@ class DesktopEngineSessionVerifierBoundaryTest {
 
             assertFalse(verified, "Expected $engineId verification callback to reject")
             assertEquals(expectedCalls, calls)
+        }
+    }
+
+    @Test
+    fun `standalone Windows WARP never verifies or disconnects a replacement policy session`() = runBlocking {
+        val verifier = DesktopEngineSessionVerifier
+        assertTrue(verifier.ownsCurrentSession("WARP", null, null))
+        assertFalse(verifier.disconnectIfCurrentOwner("WARP", null, null) { false })
+
+        val unexpected: () -> Boolean = { error("Standalone WARP must leave the replacement session alone") }
+        for (owner in listOf("masque", "warp")) {
+            assertFalse(verifier.ownsCurrentSession("WARP", owner, null))
+            assertFalse(
+                verifier.markVerified(
+                    attemptedEngineId = "WARP",
+                    activePolicyEngineId = owner,
+                    expectedPolicyEngineId = null,
+                    markPolicyRuntime = unexpected,
+                    markWarp = unexpected,
+                    markFptn = unexpected,
+                    markByeDpi = unexpected,
+                    markUrNetwork = unexpected,
+                ),
+            )
+            assertTrue(verifier.disconnectIfCurrentOwner("WARP", owner, null) { unexpected() })
         }
     }
 
