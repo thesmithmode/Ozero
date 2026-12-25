@@ -505,11 +505,7 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
         val failedOutcome = result as? DesktopEngineStartOutcome.Failed
         if (failedOutcome != null) {
             desktopObservedHandoverPrompt(engineId, failedOutcome, initialRoute.get())?.let {
-                val helperAlreadyHadSingleOwnerConsent = consentHandover && initialRoute.get()?.size == 1
-                queueDesktopHandoverPrompt(
-                    cancellation,
-                    if (helperAlreadyHadSingleOwnerConsent) it.copy(observedRoute = null) else it,
-                )
+                queueDesktopHandoverPrompt(cancellation, it)
             }
         }
     }
@@ -542,7 +538,7 @@ internal fun DesktopAppState.retryDesktopManualHandover(
     startRegisteredDesktopAttempt(prompt.engineId, false, null, false) { }
 
 internal val DesktopAppState.startDesktopEngine: (String) -> CompletableFuture<DesktopEngineStartOutcome> get() = {
-    startDesktopEngineAttempt(it, true)
+    startDesktopEngineAttempt(it, false)
 }
 
 private tailrec fun isStartCancellation(failure: Throwable?): Boolean = when (failure) {
@@ -666,12 +662,6 @@ internal val DesktopAppState.connectDesktopEngine: () -> Unit get() = desktopCon
 
 internal val DesktopAppState.autoConnectDesktopEngine: () -> Unit get() = desktopConnectAction(userInitiated = false)
 
-internal class DesktopHandoverConsent(available: Boolean) {
-    private val available = AtomicBoolean(available)
-
-    fun consume(): Boolean = available.getAndSet(false)
-}
-
 private fun DesktopAppState.desktopConnectAction(
     userInitiated: Boolean,
 ): () -> Unit = connectDesktopEngine@{
@@ -694,7 +684,6 @@ private fun DesktopAppState.desktopConnectAction(
     }
     if (!confirmManualEngineTerms(manualEngineId, userInitiated)) return@connectDesktopEngine
     val priority = manualEngineId?.let(::listOf) ?: userPreferences.engineAutoPriority
-    val handoverConsent = DesktopHandoverConsent(userInitiated)
     val owner = AtomicReference<DesktopEngineSwitch.Cancellation?>()
     autoConnectPending = true
     profileError = null
@@ -713,7 +702,9 @@ private fun DesktopAppState.desktopConnectAction(
         ),
         start = { engineId ->
             owner.set(null)
-            startRegisteredDesktopAttempt(engineId, handoverConsent.consume(), null, manualEngineId == null, owner::set)
+            // The Connect click starts preflight only. Handover consent is granted
+            // by the identity-checked conflict dialog's explicit retry action.
+            startRegisteredDesktopAttempt(engineId, false, null, manualEngineId == null, owner::set)
         },
         cancelEngine = { engineId ->
             owner.get()?.takeIf { it.engineId == engineId }?.let { token ->

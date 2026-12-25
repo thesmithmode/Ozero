@@ -57,7 +57,7 @@ internal class DesktopConnectHandoverRollbackTest : MainDesktopActionFixture() {
     fun `failed egress restores Karing only after complete cleanup`(leasePending: Boolean) {
         pendingCleanup = leasePending
         configureHandover()
-        val result = desktop.startDesktopEngine("WARP").get(5, TimeUnit.SECONDS)
+        val result = desktop.startDesktopEngineAttempt("WARP", true).get(5, TimeUnit.SECONDS)
         assertTrue(result is DesktopEngineStartOutcome.Failed)
         assertEquals(!leasePending, (result as DesktopEngineStartOutcome.Failed).cleanupComplete)
         assertEquals(!leasePending, routeActive.get())
@@ -72,7 +72,7 @@ internal class DesktopConnectHandoverRollbackTest : MainDesktopActionFixture() {
     @Test
     fun `cancellation after disconnect restores Karing without starting egress`() {
         configureHandover { check(cancelKaringHandover("WARP")) }
-        assertEquals(DesktopEngineStartOutcome.Cancelled, desktop.startDesktopEngine("WARP").get(5, TimeUnit.SECONDS))
+        assertEquals(DesktopEngineStartOutcome.Cancelled, desktop.startDesktopEngineAttempt("WARP", true).get(5, TimeUnit.SECONDS))
         assertEquals(listOf("disconnect", "connect"), events.toList())
         assertTrue(routeActive.get())
         assertNull(desktop.policyRuntime.currentPolicySession)
@@ -90,9 +90,19 @@ internal class DesktopConnectHandoverRollbackTest : MainDesktopActionFixture() {
             pause = {},
             restorePause = {},
         )
-        val result = desktop.startDesktopEngine("WARP").get(5, TimeUnit.SECONDS)
+        val result = desktop.startDesktopEngineAttempt("WARP", true).get(5, TimeUnit.SECONDS)
         assertTrue(result is DesktopEngineStartOutcome.Failed && result.cleanupComplete)
         assertTrue(events.isEmpty())
         assertNull(desktop.policyRuntime.currentPolicySession)
+    }
+
+    @Test
+    fun `first Connect attempt does not disconnect Karing before consent`() {
+        pendingCleanup = false
+        configureHandover()
+        val result = desktop.startDesktopEngine("WARP").get(5, TimeUnit.SECONDS)
+        assertTrue(result is DesktopEngineStartOutcome.Failed)
+        assertEquals(listOf("start"), events.toList())
+        assertTrue(routeActive.get())
     }
 }

@@ -2,6 +2,7 @@ import errno
 import http.client
 import ipaddress
 import json
+import os
 import pathlib
 import re
 import secrets
@@ -18,6 +19,17 @@ paths = {
     "www.cloudflare.com": "/cdn-cgi/trace",
     "api.ipify.org": "/?format=json",
 }
+IP_CANDIDATES = ("/usr/sbin/ip", "/sbin/ip", "/bin/ip", "/usr/bin/ip")
+
+
+def find_ip_executable():
+    for candidate in IP_CANDIDATES:
+        if pathlib.Path(candidate).is_file() and os.access(candidate, os.X_OK):
+            return candidate
+    return IP_CANDIDATES[0]
+
+
+IP_PATH = find_ip_executable()
 
 
 def finish(status, **fields):
@@ -41,7 +53,7 @@ def identity():
 
 
 def route(address):
-    rows = json.loads(query("/usr/sbin/ip", "-j", "-4", "route", "get", address))
+    rows = json.loads(query(IP_PATH, "-j", "-4", "route", "get", address))
     if len(rows) != 1 or rows[0].get("dev") != device or rows[0].get("prefsrc") != source:
         finish("route")
 

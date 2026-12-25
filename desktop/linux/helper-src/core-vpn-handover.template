@@ -408,16 +408,34 @@ def nm_openvpn_parent(pid):
     return int(value[0]) if value and len(value) == 1 and value[0].isdecimal() else None
 
 
-def nm_openvpn_owner_matches(device, active_path):
+def nm_networkmanager_vpn_owner_matches(device, active_path, backend):
+    identities = {
+        "openvpn": (
+            "openvpn", "nm-openvpn", "nm-openvpn-service",
+            "org.freedesktop.NetworkManager.openvpn.Connection_",
+        ),
+        "openconnect": (
+            "openconnect", "nm-openconnect", "nm-openconnect-service",
+            "org.freedesktop.NetworkManager.openconnect.Connection_",
+        ),
+        "vpnc": (
+            "vpnc", None, "nm-vpnc-service",
+            "org.freedesktop.NetworkManager.vpnc.Connection_",
+        ),
+    }
+    identity = identities.get(backend)
     match = re.fullmatch(r"/org/freedesktop/NetworkManager/ActiveConnection/([0-9]+)", active_path)
-    if match is None or not os.path.exists("/sys/class/net/" + device + "/tun_flags"):
+    if identity is None or match is None or not os.path.exists("/sys/class/net/" + device + "/tun_flags"):
         return False
+    owner_process, owner_user, plugin_process, bus_prefix = identity
     owners = list(itertools.islice(tunnel_fd_owners(device), 2))
-    if len(owners) != 1 or owners[0][2] != "openvpn":
+    if len(owners) != 1 or owners[0][2] != owner_process:
         return False
     if owners[0][1] != 0:
+        if owner_user is None:
+            return False
         try:
-            if owners[0][1] != pwd.getpwnam("nm-openvpn").pw_uid:
+            if owners[0][1] != pwd.getpwnam(owner_user).pw_uid:
                 return False
         except (KeyError, OSError):
             return False
@@ -433,7 +451,7 @@ def nm_openvpn_owner_matches(device, active_path):
     if any(systemd_control_group(process) != group for process in (pid, plugin, daemon)):
         return False
     try:
-        for process, name in ((plugin, "nm-openvpn-service"), (daemon, "NetworkManager")):
+        for process, name in ((pid, owner_process), (plugin, plugin_process), (daemon, "NetworkManager")):
             path = "/proc/" + str(process) + "/exe"
             executable = os.readlink(path)
             info = os.stat(path)
@@ -443,14 +461,26 @@ def nm_openvpn_owner_matches(device, active_path):
         with open("/proc/" + str(plugin) + "/cmdline", "rb") as source:
             command = source.read(4097)
         args = command.split(b"\0")
-        expected = ("org.freedesktop.NetworkManager.openvpn.Connection_" + match[1]).encode("ascii")
+        expected = (bus_prefix + match[1]).encode("ascii")
         if (len(command) > 4096 or len(args) != 4 or args[2:] != [expected, b""]
-                or args[1] != b"--bus-name" or os.path.basename(args[0]) != b"nm-openvpn-service"):
+                or args[1] != b"--bus-name" or os.path.basename(args[0]) != plugin_process.encode("ascii")):
             return False
     except (OSError, UnicodeError):
         return False
     return (nm_openvpn_parent(pid) == plugin and nm_openvpn_parent(plugin) == daemon
             and [proc_start_ticks(process) for process in (pid, plugin, daemon)] == starts)
+
+
+def nm_openvpn_owner_matches(device, active_path):
+    return nm_networkmanager_vpn_owner_matches(device, active_path, "openvpn")
+
+
+def nm_openconnect_owner_matches(device, active_path):
+    return nm_networkmanager_vpn_owner_matches(device, active_path, "openconnect")
+
+
+def nm_vpnc_owner_matches(device, active_path):
+    return nm_networkmanager_vpn_owner_matches(device, active_path, "vpnc")
 
 
 def network_manager_active_path(connection_uuid):

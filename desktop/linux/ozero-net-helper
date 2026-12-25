@@ -26,8 +26,18 @@ import time
 import traceback
 import uuid
 
+
+def first_existing_system_executable(candidates):
+    for candidate in candidates:
+        if os.path.lexists(candidate):
+            return candidate
+    return candidates[0]
+
+
 HELPER_PATH = "/usr/libexec/ozero/ozero-net-helper"
-IP_PATH = "/usr/sbin/ip"
+IP_CANDIDATES = ("/usr/sbin/ip", "/sbin/ip", "/bin/ip", "/usr/bin/ip")
+NFT_CANDIDATES = ("/usr/sbin/nft", "/sbin/nft", "/bin/nft", "/usr/bin/nft")
+IP_PATH = first_existing_system_executable(IP_CANDIDATES)
 NMCLI_PATH = "/usr/bin/nmcli"
 SYSTEMCTL_PATH = "/usr/bin/systemctl"
 WG_PATH = "/usr/bin/wg"
@@ -40,7 +50,7 @@ AWG_PATH = "/usr/libexec/ozero/awg"
 AWG_MANIFEST_PATH = "/usr/libexec/ozero/warp-source-manifest.json"
 RESOLVECTL_PATH = "/usr/bin/resolvectl"
 BUSCTL_PATH = "/usr/bin/busctl"
-NFT_PATH = "/usr/sbin/nft"
+NFT_PATH = first_existing_system_executable(NFT_CANDIDATES)
 NFT_DNS_TABLE = "ozero_dns"
 NFT_BOUND_TABLE = "ozero_bound_ipv4"
 SYSTEMD_RESOLVED_RUNTIME_FILES = ("/run/systemd/resolve/stub-resolv.conf", "/run/systemd/resolve/resolv.conf")
@@ -523,6 +533,19 @@ def validate_installed_executable(path):
         raise HelperError("A required system component is unavailable") from None
     except OSError:
         raise HelperError("A required system component is unavailable") from None
+    parent = os.path.dirname(path)
+    if parent in ("/sbin", "/bin"):
+        try:
+            parent_info = os.lstat(parent)
+        except OSError:
+            raise HelperError("A required system component is unavailable") from None
+        if stat.S_ISLNK(parent_info.st_mode):
+            expected = "/usr/sbin" if parent == "/sbin" else "/usr/bin"
+            if parent_info.st_uid != 0 or os.path.realpath(parent) != expected:
+                raise HelperError("A required system component is not trusted")
+            validate_root_directory(expected)
+        else:
+            validate_root_directory(parent)
     if stat.S_ISLNK(info.st_mode):
         # Linux ignores symlink permission bits (always 0777); trust comes from the owner and the target.
         if info.st_uid != 0:
@@ -533,7 +556,9 @@ def validate_installed_executable(path):
             # symlinked directly to /bin/ip or /sbin/ip. Permit only exact
             # aliases of a known system executable, never arbitrary /bin
             # descendants or a mutable intermediate symlink.
-            known_paths = {IP_PATH, NFT_PATH, NMCLI_PATH, SYSTEMCTL_PATH, WG_PATH, RESOLVECTL_PATH}
+            known_paths = set(IP_CANDIDATES + NFT_CANDIDATES) | {
+                IP_PATH, NFT_PATH, NMCLI_PATH, SYSTEMCTL_PATH, WG_PATH, RESOLVECTL_PATH,
+            }
             basename = os.path.basename(path)
             if path not in known_paths or resolved not in ("/bin/" + basename, "/sbin/" + basename):
                 raise HelperError("A required system component is not trusted")
@@ -562,10 +587,11 @@ def validate_installation(require_hev=False, require_warp=False, require_bydpi=F
         raise HelperError("The installed helper path is invalid")
     for path in ("/usr", "/usr/bin", "/usr/libexec", "/usr/libexec/ozero"):
         validate_root_directory(path)
-    if os.path.islink("/usr/sbin"):
-        validate_sbin_directory()
-    else:
-        validate_root_directory("/usr/sbin")
+    if os.path.lexists("/usr/sbin"):
+        if os.path.islink("/usr/sbin"):
+            validate_sbin_directory()
+        else:
+            validate_root_directory("/usr/sbin")
     validate_installed_file(HELPER_PATH, executable=True)
     validate_installed_executable(IP_PATH)
     if require_hev:
@@ -3498,7 +3524,11 @@ def network_manager_vpn_by_address(device, active, target_uuid=None):
     if device is None and not network_manager_openvpn_tunnel(candidate):
         return None
     active_path = network_manager_active_path(row[0])
-    if active_path is None or not nm_openvpn_owner_matches(candidate, active_path):
+    if active_path is None or not (
+        nm_openvpn_owner_matches(candidate, active_path)
+        or nm_openconnect_owner_matches(candidate, active_path)
+        or nm_vpnc_owner_matches(candidate, active_path)
+    ):
         return None
     return row[0], row[1], candidate
 
@@ -3534,6 +3564,46 @@ def cgnat_only_routes(routes, family):
     return True
 
 
+def tailscale_fwmark_rule(rule):
+    # Tailscale applies this mark only to its own sockets. The unmarked 5270
+    # lookup of table 52 is validated separately as a real route.
+    allowed = {
+        "priority", "pref", "src", "fwmark", "fwmask", "table", "lookup", "action", "type", "protocol",
+    }
+    priority = route_rule_priority(rule)
+    if (priority not in {5210, 5230, 5250} or set(rule) - allowed
+            or rule.get("src", "all") != "all" or "fwmark" not in rule
+            or ("table" in rule and "lookup" in rule)):
+        return False
+    mark = rule["fwmark"]
+    inline_mask = None
+    if isinstance(mark, str) and "/" in mark:
+        mark, inline_mask = mark.split("/", 1)
+    mask_value = rule.get("fwmask", inline_mask)
+    if inline_mask is not None and "fwmask" in rule:
+        if routing_number(inline_mask) != routing_number(rule["fwmask"]):
+            return False
+    if routing_number(mark) != 0x80000 or routing_number(mask_value) != 0xFF0000:
+        return False
+    target = rule.get("table", rule.get("lookup"))
+    if "action" in rule and "type" in rule and rule["action"] != rule["type"]:
+        return False
+    action = rule.get("type", rule.get("action"))
+    protocol = rule.get("protocol")
+    if protocol is not None and not (
+        (type(protocol) is int and 0 <= protocol <= 255)
+        or (isinstance(protocol, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", protocol))
+    ):
+        return False
+    if priority == 5250:
+        return target is None and action == "unreachable"
+    if action is not None:
+        return False
+    normalized = str(target).casefold() if target is not None else ""
+    expected = {5210: {"main", "254"}, 5230: {"default", "253"}}
+    return normalized in expected.get(priority, set())
+
+
 def inactive_early_lookup(rule, family, allow_routed=False, observed=None):
     def accepted(routed):
         if observed is not None:
@@ -3549,6 +3619,8 @@ def inactive_early_lookup(rule, family, allow_routed=False, observed=None):
         "not", "suppress_prefixlen", "suppress_ifgroup", "iif_detached", "oif_detached",
     }
     table = rule.get("table", rule.get("lookup"))
+    if tailscale_fwmark_rule(rule):
+        return True
     if set(rule) - selector_keys or ("table" in rule and "lookup" in rule):
         return False
     if table in ("main", "254", 254) and type(rule.get("suppress_prefixlen")) is int:
@@ -3563,7 +3635,8 @@ def inactive_early_lookup(rule, family, allow_routed=False, observed=None):
         safe_networks = (
             (ipaddress.ip_network("10.0.0.0/8"), ipaddress.ip_network("172.16.0.0/12"),
              ipaddress.ip_network("192.168.0.0/16"), ipaddress.ip_network("169.254.0.0/16"),
-             ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("224.0.0.0/4")) if family == 4 else
+             ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("224.0.0.0/4"),
+             ipaddress.ip_network("100.64.0.0/10")) if family == 4 else
             (ipaddress.ip_network("fc00::/7"), ipaddress.ip_network("fe80::/10"),
              ipaddress.ip_network("::1/128"), ipaddress.ip_network("ff00::/8"))
         )
@@ -3589,12 +3662,16 @@ def inactive_early_lookup(rule, family, allow_routed=False, observed=None):
                 return False
             routed = True
             if (not isinstance(route.get("dev"), str) or not route["dev"]
-                    or "via" in route or "nexthops" in route or "multipath" in route
+                    or "nexthops" in route or "multipath" in route
                     or "nhid" in route or "encap" in route):
                 return False
-            if "gateway" in route:
+            if "gateway" in route and "via" in route:
+                return False
+            has_gateway = "gateway" in route or "via" in route
+            gateway = route.get("gateway", route.get("via"))
+            if has_gateway:
                 try:
-                    if ipaddress.ip_address(route["gateway"]).version != family:
+                    if ipaddress.ip_address(gateway).version != family:
                         return False
                 except (TypeError, ValueError):
                     return False
@@ -3606,22 +3683,28 @@ def inactive_early_lookup(rule, family, allow_routed=False, observed=None):
             except HelperError:
                 return False
         return accepted(routed)
-    if type(table) is not int and not (isinstance(table, str) and re.fullmatch(r"[0-9]{1,10}", table)):
-        return False
-    table = int(table)
-    if (
-        not 0 < table < 0xFFFFFFFF
-        or table in {253, 254, 255, ROUTE_TABLE}
-        or BRIDGE_TABLE_INDEX_BASE <= table < BRIDGE_TABLE_INDEX_BASE + BRIDGE_TABLE_INDEX_COUNT
-    ):
-        return False
+    if table == "tailscale":
+        # Resolve the distro alias by inspecting its routes instead of
+        # trusting that its name still maps to table 52.
+        table_argument = "tailscale"
+    else:
+        if type(table) is not int and not (isinstance(table, str) and re.fullmatch(r"[0-9]{1,10}", table)):
+            return False
+        table = int(table)
+        if (
+            not 0 < table < 0xFFFFFFFF
+            or table in {253, 254, 255, ROUTE_TABLE}
+            or BRIDGE_TABLE_INDEX_BASE <= table < BRIDGE_TABLE_INDEX_BASE + BRIDGE_TABLE_INDEX_COUNT
+        ):
+            return False
+        table_argument = str(table)
     try:
         routes = query_ip_json(
-            ["-" + str(family), "route", "show", "table", str(table)], allow_missing=True
+            ["-" + str(family), "route", "show", "table", table_argument], allow_missing=True
         )
         if routes == []:
             return accepted(False)
-        if allow_routed and cgnat_only_routes(routes, family):
+        if allow_routed and tailscale_only_routes(routes, family):
             return accepted(True)
         return False
     except HelperError:
@@ -3630,7 +3713,58 @@ def inactive_early_lookup(rule, family, allow_routed=False, observed=None):
         return False
 
 
+def tailscale_only_routes(routes, family):
+    if family not in (4, 6) or not isinstance(routes, list) or not routes:
+        return False
+    allowed = (ipaddress.ip_network("100.64.0.0/10"),) if family == 4 else (
+        ipaddress.ip_network("fd7a:115c:a1e0::/48"),
+    )
+    for route in routes:
+        if (not isinstance(route, dict) or route.get("type", "unicast") != "unicast"
+                or not isinstance(route.get("dst"), str)):
+            return False
+        try:
+            network = ipaddress.ip_network(route["dst"], strict=False)
+        except ValueError:
+            return False
+        if network.version != family or not any(network.subnet_of(prefix) for prefix in allowed):
+            return False
+    return True
+
+
+def tailscale_mesh_lookup(rule, family):
+    priority = route_rule_priority(rule)
+    if priority not in {5200, 5270}:
+        return False
+    allowed = {"priority", "pref", "src", "not", "fwmark", "fwmask", "table", "lookup", "protocol"}
+    if (set(rule) - allowed or rule.get("src", "all") != "all"
+            or ("table" in rule and "lookup" in rule)
+            or ("not" in rule and rule["not"] not in (None, True))):
+        return False
+    if priority == 5200 and ("not" not in rule or "fwmark" not in rule):
+        return False
+    if priority == 5270 and any(key in rule for key in ("not", "fwmark", "fwmask")):
+        return False
+    table = rule.get("table", rule.get("lookup"))
+    if not (table == "tailscale" or routing_number(table) == 52):
+        return False
+    if "protocol" in rule:
+        protocol = rule["protocol"]
+        if not ((type(protocol) is int and 0 <= protocol <= 255)
+                or (isinstance(protocol, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", protocol))):
+            return False
+    try:
+        routes = query_ip_json(
+            ["-" + str(family), "route", "show", "table", str(table)], allow_missing=True
+        )
+    except HelperError:
+        return False
+    return isinstance(routes, list) and (routes == [] or tailscale_only_routes(routes, family))
+
+
 def inert_early_control_flow(rule, priority):
+    if tailscale_fwmark_rule(rule):
+        return True
     action = rule.get("action")
     if action == "nop" or (action is None and "nop" in rule and rule["nop"] is None):
         return not set(rule) - {"priority", "pref", "src", "action", "protocol", "nop"}
@@ -4051,16 +4185,34 @@ def nm_openvpn_parent(pid):
     return int(value[0]) if value and len(value) == 1 and value[0].isdecimal() else None
 
 
-def nm_openvpn_owner_matches(device, active_path):
+def nm_networkmanager_vpn_owner_matches(device, active_path, backend):
+    identities = {
+        "openvpn": (
+            "openvpn", "nm-openvpn", "nm-openvpn-service",
+            "org.freedesktop.NetworkManager.openvpn.Connection_",
+        ),
+        "openconnect": (
+            "openconnect", "nm-openconnect", "nm-openconnect-service",
+            "org.freedesktop.NetworkManager.openconnect.Connection_",
+        ),
+        "vpnc": (
+            "vpnc", None, "nm-vpnc-service",
+            "org.freedesktop.NetworkManager.vpnc.Connection_",
+        ),
+    }
+    identity = identities.get(backend)
     match = re.fullmatch(r"/org/freedesktop/NetworkManager/ActiveConnection/([0-9]+)", active_path)
-    if match is None or not os.path.exists("/sys/class/net/" + device + "/tun_flags"):
+    if identity is None or match is None or not os.path.exists("/sys/class/net/" + device + "/tun_flags"):
         return False
+    owner_process, owner_user, plugin_process, bus_prefix = identity
     owners = list(itertools.islice(tunnel_fd_owners(device), 2))
-    if len(owners) != 1 or owners[0][2] != "openvpn":
+    if len(owners) != 1 or owners[0][2] != owner_process:
         return False
     if owners[0][1] != 0:
+        if owner_user is None:
+            return False
         try:
-            if owners[0][1] != pwd.getpwnam("nm-openvpn").pw_uid:
+            if owners[0][1] != pwd.getpwnam(owner_user).pw_uid:
                 return False
         except (KeyError, OSError):
             return False
@@ -4076,7 +4228,7 @@ def nm_openvpn_owner_matches(device, active_path):
     if any(systemd_control_group(process) != group for process in (pid, plugin, daemon)):
         return False
     try:
-        for process, name in ((plugin, "nm-openvpn-service"), (daemon, "NetworkManager")):
+        for process, name in ((pid, owner_process), (plugin, plugin_process), (daemon, "NetworkManager")):
             path = "/proc/" + str(process) + "/exe"
             executable = os.readlink(path)
             info = os.stat(path)
@@ -4086,14 +4238,26 @@ def nm_openvpn_owner_matches(device, active_path):
         with open("/proc/" + str(plugin) + "/cmdline", "rb") as source:
             command = source.read(4097)
         args = command.split(b"\0")
-        expected = ("org.freedesktop.NetworkManager.openvpn.Connection_" + match[1]).encode("ascii")
+        expected = (bus_prefix + match[1]).encode("ascii")
         if (len(command) > 4096 or len(args) != 4 or args[2:] != [expected, b""]
-                or args[1] != b"--bus-name" or os.path.basename(args[0]) != b"nm-openvpn-service"):
+                or args[1] != b"--bus-name" or os.path.basename(args[0]) != plugin_process.encode("ascii")):
             return False
     except (OSError, UnicodeError):
         return False
     return (nm_openvpn_parent(pid) == plugin and nm_openvpn_parent(plugin) == daemon
             and [proc_start_ticks(process) for process in (pid, plugin, daemon)] == starts)
+
+
+def nm_openvpn_owner_matches(device, active_path):
+    return nm_networkmanager_vpn_owner_matches(device, active_path, "openvpn")
+
+
+def nm_openconnect_owner_matches(device, active_path):
+    return nm_networkmanager_vpn_owner_matches(device, active_path, "openconnect")
+
+
+def nm_vpnc_owner_matches(device, active_path):
+    return nm_networkmanager_vpn_owner_matches(device, active_path, "vpnc")
 
 
 def network_manager_active_path(connection_uuid):
@@ -4634,6 +4798,15 @@ def validate_route_network_state(
                     table, device, owner = conflict
                     if report_conflict(table, device, owner):
                         return recheck_after_handover()
+                if tailscale_fwmark_rule(rule):
+                    # Tailscale's scoped mark is never assigned to Ozero
+                    # sockets. This exception also applies to LAN-bypass
+                    # admission, where other foreign lookups remain rejected.
+                    continue
+                if tailscale_mesh_lookup(rule, family):
+                    # The only unmarked Tailscale routes admitted here are
+                    # CGNAT and its ULA mesh prefix, after inspecting the table.
+                    continue
                 observed = []
                 if inactive_early_lookup(rule, family, allow_routed=early_capture, observed=observed):
                     if reject_foreign_lookups:
@@ -4883,7 +5056,7 @@ def describe_conflicting_tunnel(rule, family):
         routes = query_ip_json(["-" + str(family), "route", "show", "table", table], allow_missing=True)
     except Exception:
         return None
-    if not isinstance(routes, list) or cgnat_only_routes(routes, family):
+    if not isinstance(routes, list) or tailscale_only_routes(routes, family):
         return None
     for route in routes:
         conflict = describe_tunnel_route(table, route)

@@ -26,8 +26,18 @@ import time
 import traceback
 import uuid
 
+
+def first_existing_system_executable(candidates):
+    for candidate in candidates:
+        if os.path.lexists(candidate):
+            return candidate
+    return candidates[0]
+
+
 HELPER_PATH = "/usr/libexec/ozero/ozero-net-helper"
-IP_PATH = "/usr/sbin/ip"
+IP_CANDIDATES = ("/usr/sbin/ip", "/sbin/ip", "/bin/ip", "/usr/bin/ip")
+NFT_CANDIDATES = ("/usr/sbin/nft", "/sbin/nft", "/bin/nft", "/usr/bin/nft")
+IP_PATH = first_existing_system_executable(IP_CANDIDATES)
 NMCLI_PATH = "/usr/bin/nmcli"
 SYSTEMCTL_PATH = "/usr/bin/systemctl"
 WG_PATH = "/usr/bin/wg"
@@ -40,7 +50,7 @@ AWG_PATH = "/usr/libexec/ozero/awg"
 AWG_MANIFEST_PATH = "/usr/libexec/ozero/warp-source-manifest.json"
 RESOLVECTL_PATH = "/usr/bin/resolvectl"
 BUSCTL_PATH = "/usr/bin/busctl"
-NFT_PATH = "/usr/sbin/nft"
+NFT_PATH = first_existing_system_executable(NFT_CANDIDATES)
 NFT_DNS_TABLE = "ozero_dns"
 NFT_BOUND_TABLE = "ozero_bound_ipv4"
 SYSTEMD_RESOLVED_RUNTIME_FILES = ("/run/systemd/resolve/stub-resolv.conf", "/run/systemd/resolve/resolv.conf")

@@ -661,12 +661,19 @@ class SplitTunnelRouteTest(unittest.TestCase):
         self.assertIn("tailscale0", raised.exception.safe_message)
 
     def test_tailscale_cgnat_only_table_does_not_block_default_route_preflight(self):
-        rule = {"priority": 5230, "fwmark": "0x80000/0xff0000", "table": 52}
+        rules = [
+            {"priority": 5200, "not": None, "fwmark": "0x80000/0xff0000", "table": 52},
+            {"priority": 5210, "fwmark": "0x80000/0xff0000", "table": "main", "protocol": "boot"},
+            {"priority": 5230, "fwmark": "0x80000/0xff0000", "table": "default"},
+            {"priority": 5250, "fwmark": "0x80000/0xff0000", "action": "unreachable"},
+            {"priority": 5270, "table": 52},
+        ]
         def query(arguments, **_kwargs):
-            if "rule" in arguments and "-4" in arguments:
-                return [rule]
+            if "rule" in arguments:
+                return rules
             if "table" in arguments and arguments[-1] == "52":
-                return [{"dst": "100.64.0.0/10", "dev": "tailscale0"}]
+                return ([{"dst": "100.64.0.0/10", "dev": "tailscale0"}] if "-4" in arguments else
+                        [{"dst": "fd7a:115c:a1e0::/48", "dev": "tailscale0"}])
             if "link" in arguments:
                 return [{"ifname": "tailscale0", "linkinfo": {"info_kind": "tun"}}]
             return []
@@ -674,9 +681,9 @@ class SplitTunnelRouteTest(unittest.TestCase):
                 mock.patch.object(helper, "query_ip_json", side_effect=query), \
                 mock.patch.object(helper, "describe_fakeip_address_conflict", return_value=None), \
                 mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None):
-            with self.assertRaises(helper.ResidualRoutingPolicyError):
-                helper.validate_route_network_state("ozero-sbox")
-            helper.validate_route_network_state("ozero-sbox", early_capture=True)
+            self.assertFalse(helper.validate_route_network_state("ozero-sbox"))
+            self.assertFalse(helper.validate_route_network_state("ozero-sbox", early_capture=True))
+            self.assertFalse(helper.validate_route_network_state("ozero-sbox", reject_foreign_lookups=True))
 
     def test_fakeip_address_on_foreign_tunnel_is_reported_as_conflict(self):
         with (

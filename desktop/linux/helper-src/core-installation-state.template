@@ -187,6 +187,19 @@ def validate_installed_executable(path):
         raise HelperError("A required system component is unavailable") from None
     except OSError:
         raise HelperError("A required system component is unavailable") from None
+    parent = os.path.dirname(path)
+    if parent in ("/sbin", "/bin"):
+        try:
+            parent_info = os.lstat(parent)
+        except OSError:
+            raise HelperError("A required system component is unavailable") from None
+        if stat.S_ISLNK(parent_info.st_mode):
+            expected = "/usr/sbin" if parent == "/sbin" else "/usr/bin"
+            if parent_info.st_uid != 0 or os.path.realpath(parent) != expected:
+                raise HelperError("A required system component is not trusted")
+            validate_root_directory(expected)
+        else:
+            validate_root_directory(parent)
     if stat.S_ISLNK(info.st_mode):
         # Linux ignores symlink permission bits (always 0777); trust comes from the owner and the target.
         if info.st_uid != 0:
@@ -197,7 +210,9 @@ def validate_installed_executable(path):
             # symlinked directly to /bin/ip or /sbin/ip. Permit only exact
             # aliases of a known system executable, never arbitrary /bin
             # descendants or a mutable intermediate symlink.
-            known_paths = {IP_PATH, NFT_PATH, NMCLI_PATH, SYSTEMCTL_PATH, WG_PATH, RESOLVECTL_PATH}
+            known_paths = set(IP_CANDIDATES + NFT_CANDIDATES) | {
+                IP_PATH, NFT_PATH, NMCLI_PATH, SYSTEMCTL_PATH, WG_PATH, RESOLVECTL_PATH,
+            }
             basename = os.path.basename(path)
             if path not in known_paths or resolved not in ("/bin/" + basename, "/sbin/" + basename):
                 raise HelperError("A required system component is not trusted")
@@ -226,10 +241,11 @@ def validate_installation(require_hev=False, require_warp=False, require_bydpi=F
         raise HelperError("The installed helper path is invalid")
     for path in ("/usr", "/usr/bin", "/usr/libexec", "/usr/libexec/ozero"):
         validate_root_directory(path)
-    if os.path.islink("/usr/sbin"):
-        validate_sbin_directory()
-    else:
-        validate_root_directory("/usr/sbin")
+    if os.path.lexists("/usr/sbin"):
+        if os.path.islink("/usr/sbin"):
+            validate_sbin_directory()
+        else:
+            validate_root_directory("/usr/sbin")
     validate_installed_file(HELPER_PATH, executable=True)
     validate_installed_executable(IP_PATH)
     if require_hev:

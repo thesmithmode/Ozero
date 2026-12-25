@@ -1,6 +1,7 @@
 import errno
 import io
 import json
+import os
 import pathlib
 import runpy
 import socket
@@ -38,6 +39,10 @@ class LinuxPolicyProbeTest(unittest.TestCase):
         self.routes = {DNS: TUN, FAKE: TUN}
         self.prefsrc = SOURCE
         self.hosts = HOSTS
+        self.ip_path = next((
+            candidate for candidate in ("/usr/sbin/ip", "/sbin/ip", "/bin/ip", "/usr/bin/ip")
+            if pathlib.Path(candidate).is_file() and os.access(candidate, os.X_OK)
+        ), "/usr/sbin/ip")
         self.index = self.mock("socket.if_nametoindex", return_value=15)
         self.lookup = self.mock("socket.getaddrinfo", return_value=[(2, 1, 6, "", (FAKE, 443))])
         self.socket = self.mock("socket.socket")
@@ -65,7 +70,7 @@ class LinuxPolicyProbeTest(unittest.TestCase):
             return self.domains
         if command == ("/usr/bin/resolvectl", "dns", TUN):
             return self.dns
-        self.assertEqual(command[:-1], ("/usr/sbin/ip", "-j", "-4", "route", "get"))
+        self.assertEqual(command[:-1], (self.ip_path, "-j", "-4", "route", "get"))
         return json.dumps([{"dev": self.routes[command[-1]], "prefsrc": self.prefsrc}])
 
     def probe(self, status):
@@ -94,6 +99,13 @@ class LinuxPolicyProbeTest(unittest.TestCase):
         ])
         self.context.wrap_socket.assert_called_once_with(self.raw, server_hostname=HOSTS[0])
         self.assertIn(b"GET /json/ HTTP/1.1\r\nHost: ipapi.co\r\n", self.stream.sendall.call_args.args[0])
+
+    def test_ip_lookup_uses_a_fixed_non_usrmerge_candidate_when_usr_sbin_is_missing(self):
+        self.ip_path = "/bin/ip"
+        with patch("pathlib.Path.is_file", side_effect=lambda path: str(path) == "/bin/ip"), \
+                patch("os.access", return_value=True):
+            self.assertEqual(self.probe("ok")["ip"], "8.8.8.8")
+        self.assertTrue(any(call.args[0][0] == "/bin/ip" for call in self.commands.call_args_list))
 
     def test_redirect_is_not_followed_and_second_service_is_pinned(self):
         self.stream.makefile.side_effect = [

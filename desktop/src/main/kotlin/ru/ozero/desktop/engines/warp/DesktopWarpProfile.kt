@@ -205,7 +205,8 @@ object DesktopWarpSupport {
         }
         if (!hasDnsBackend(
                 resolvedExecutable = isExecutable(Path.of("/usr/bin/resolvectl")),
-                nftablesExecutable = isExecutable(Path.of("/usr/sbin/nft")),
+                nftablesExecutable = listOf("/usr/sbin/nft", "/sbin/nft", "/bin/nft", "/usr/bin/nft")
+                    .any { isExecutable(Path.of(it)) },
             )
         ) {
             add(DesktopUiText.warpLinuxDnsPrerequisite)

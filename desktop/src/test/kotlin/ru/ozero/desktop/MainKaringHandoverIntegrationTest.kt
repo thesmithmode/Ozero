@@ -99,6 +99,33 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
     }
 
     @Test
+    fun `manual Connect uses the live action without automatic handover consent`() {
+        saveLocalFptnToken()
+        val state = state()
+        val dispatches = AtomicInteger()
+        state.userPreferences = state.userPreferences.copy(manualEngineId = "FPTN")
+        state.takeoverRouteSnapshot = { setOf(route) }
+        state.karingHandover = KaringHandover(
+            linuxPreflight = { error("Connect must not inspect Karing for a disconnect") },
+            snapshot = { error("Connect must not inspect Karing for a disconnect") },
+            send = {
+                dispatches.incrementAndGet()
+                true
+            },
+            windows = { false },
+        )
+        try {
+            state.connectDesktopEngine()
+            awaitUi { !state.autoConnectPending }
+            assertEquals(listOf("start"), events.toList())
+            assertEquals(0, dispatches.get())
+            assertNull(state.policyRuntime.currentPolicySession)
+        } finally {
+            state.closeState()
+        }
+    }
+
+    @Test
     fun `manual-only conflict retry reaches authoritative startup without granting handover consent`() {
         saveLocalFptnToken()
         val state = state()
@@ -161,7 +188,7 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
             restorePause = {},
         )
         try {
-            val result = state.startDesktopEngine("FPTN").get(5, TimeUnit.SECONDS)
+            val result = state.startDesktopEngineAttempt("FPTN", true).get(5, TimeUnit.SECONDS)
             assertEquals(DesktopEngineStartOutcome.Failed(true, OFFLINE_FPTN_MESSAGE), result)
             assertEquals(
                 listOf(
@@ -201,7 +228,7 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
             restorePause = {},
         )
         try {
-            assertEquals(DesktopEngineStartOutcome.Cancelled, state.startDesktopEngine("FPTN").get(5, TimeUnit.SECONDS))
+            assertEquals(DesktopEngineStartOutcome.Cancelled, state.startDesktopEngineAttempt("FPTN", true).get(5, TimeUnit.SECONDS))
             assertEquals(listOf("disconnect", "connect"), events.toList())
             assertNull(state.policyRuntime.currentPolicySession)
             assertFalse(cancelKaringHandover("FPTN"))
@@ -234,7 +261,7 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
         )
         try {
             val failure = DesktopEngineStartOutcome.Failed(true, OFFLINE_FPTN_MESSAGE)
-            assertEquals(failure, state.startDesktopEngine("FPTN").get(5, TimeUnit.SECONDS))
+            assertEquals(failure, state.startDesktopEngineAttempt("FPTN", true).get(5, TimeUnit.SECONDS))
             assertFalse(routeActive.get())
             fun warnings() = runBlocking {
                 state.diagnosticOperations.withLock {
@@ -245,7 +272,7 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
 
             // The user reconnects Karing before retrying the requested tunnel.
             routeActive.set(true)
-            assertEquals(failure, state.startDesktopEngine("FPTN").get(5, TimeUnit.SECONDS))
+            assertEquals(failure, state.startDesktopEngineAttempt("FPTN", true).get(5, TimeUnit.SECONDS))
             assertTrue(routeActive.get())
             assertEquals(2, restoreAttempts.get())
             assertEquals(1, warnings())

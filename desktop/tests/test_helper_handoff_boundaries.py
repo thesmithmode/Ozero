@@ -134,6 +134,66 @@ class RouteInspectionTest(unittest.TestCase):
                     mock.patch.object(helper, "query_ip_json", return_value=[dict(routes[0], gateway=gateway)]):
                 self.assertFalse(helper.inactive_early_lookup(rule, 4, allow_routed=True))
 
+    def test_lan_and_cgnat_gateway_routes_are_admitted_only_on_verified_non_tunnels(self):
+        rule = {"table": "main", "suppress_prefixlen": 0}
+        routes = [
+            {"dst": "192.168.2.0/24", "dev": "eth0", "via": "192.168.1.1"},
+            {"dst": "100.64.0.0/10", "dev": "eth0", "gateway": "192.168.1.1"},
+        ]
+        with mock.patch.object(helper, "query_ip_json", return_value=routes), \
+                mock.patch.object(helper, "describe_tunnel_device", return_value=None):
+            self.assertTrue(helper.inactive_early_lookup(rule, 4, allow_routed=True))
+        with mock.patch.object(helper, "query_ip_json", return_value=routes), \
+                mock.patch.object(helper, "describe_tunnel_device", return_value=("main", "eth0", "owner")):
+            self.assertFalse(helper.inactive_early_lookup(rule, 4, allow_routed=True))
+
+    def test_tailscale_socket_mark_rules_are_exact_and_do_not_request_early_capture(self):
+        rules = (
+            {"priority": 5210, "src": "all", "fwmark": "0x80000/0xff0000", "table": "main", "protocol": "boot"},
+            {"priority": 5230, "src": "all", "fwmark": 524288, "fwmask": 16711680, "table": "default"},
+            {"priority": 5250, "src": "all", "fwmark": "524288", "fwmask": "16711680", "action": "unreachable"},
+        )
+        with mock.patch.object(helper, "query_ip_json") as query:
+            for rule in rules:
+                self.assertTrue(helper.tailscale_fwmark_rule(rule))
+                self.assertTrue(helper.inactive_early_lookup(rule, 4, allow_routed=True))
+                self.assertTrue(helper.inert_early_control_flow(rule, rule["priority"]))
+            query.assert_not_called()
+        for invalid in (
+            dict(rules[0], fwmark="0x80000/0xff0000_"),
+            dict(rules[0], fwmark="0x80000+", fwmask=16711680),
+            dict(rules[0], fwmask=16777215),
+            dict(rules[0], uidrange="1000-1000"),
+            dict(rules[0], table="52"),
+            dict(rules[2], action="blackhole"),
+            dict(rules[2], action="blackhole", type="unreachable"),
+        ):
+            with self.subTest(invalid=invalid):
+                self.assertFalse(helper.tailscale_fwmark_rule(invalid))
+
+    def test_tailscale_table_accepts_only_mesh_prefixes_in_each_family(self):
+        self.assertTrue(helper.tailscale_only_routes([{"dst": "100.64.0.0/10", "dev": "tailscale0"}], 4))
+        self.assertTrue(helper.tailscale_only_routes([{"dst": "fd7a:115c:a1e0::/48", "dev": "tailscale0"}], 6))
+        for family, destination in ((4, "0.0.0.0/0"), (4, "192.168.1.0/24"), (6, "::/0"),
+                                   (6, "fd00::/8")):
+            with self.subTest(family=family, destination=destination):
+                self.assertFalse(helper.tailscale_only_routes([{"dst": destination}], family))
+
+    def test_unmarked_tailscale_table_is_verified_for_both_families_and_aliases(self):
+        rule = {"priority": 5270, "src": "all", "table": "52"}
+        for family, routes in (
+            (4, [{"dst": "100.64.0.0/10", "dev": "tailscale0"}]),
+            (6, [{"dst": "fd7a:115c:a1e0::/48", "dev": "tailscale0"}]),
+        ):
+            with self.subTest(family=family), mock.patch.object(helper, "query_ip_json", return_value=routes) as query:
+                self.assertTrue(helper.inactive_early_lookup(rule, family, allow_routed=True))
+                self.assertEqual(["-" + str(family), "route", "show", "table", "52"], query.call_args.args[0])
+        with mock.patch.object(helper, "query_ip_json", return_value=[{"dst": "0.0.0.0/0", "dev": "tailscale0"}]) as query:
+            self.assertFalse(helper.inactive_early_lookup(
+                {"priority": 5270, "src": "all", "table": "tailscale"}, 4, allow_routed=True,
+            ))
+            self.assertEqual(["-4", "route", "show", "table", "tailscale"], query.call_args.args[0])
+
     def test_suppress_zero_fails_closed_on_malformed_or_unsafe_routes(self):
         rule = {"table": "main", "suppress_prefixlen": 0}
         for routes in (

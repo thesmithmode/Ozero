@@ -206,6 +206,15 @@ def validate_route_network_state(
                     table, device, owner = conflict
                     if report_conflict(table, device, owner):
                         return recheck_after_handover()
+                if tailscale_fwmark_rule(rule):
+                    # Tailscale's scoped mark is never assigned to Ozero
+                    # sockets. This exception also applies to LAN-bypass
+                    # admission, where other foreign lookups remain rejected.
+                    continue
+                if tailscale_mesh_lookup(rule, family):
+                    # The only unmarked Tailscale routes admitted here are
+                    # CGNAT and its ULA mesh prefix, after inspecting the table.
+                    continue
                 observed = []
                 if inactive_early_lookup(rule, family, allow_routed=early_capture, observed=observed):
                     if reject_foreign_lookups:
@@ -455,7 +464,7 @@ def describe_conflicting_tunnel(rule, family):
         routes = query_ip_json(["-" + str(family), "route", "show", "table", table], allow_missing=True)
     except Exception:
         return None
-    if not isinstance(routes, list) or cgnat_only_routes(routes, family):
+    if not isinstance(routes, list) or tailscale_only_routes(routes, family):
         return None
     for route in routes:
         conflict = describe_tunnel_route(table, route)
