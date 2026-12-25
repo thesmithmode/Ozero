@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.warp.DesktopWarpAutoConfig
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpRegistrationTransport
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopPaths
@@ -79,10 +80,16 @@ internal class MainIsolatedRegistrationTest : MainOrchestrationFixture() {
     @Test
     fun firstConnectCancellationAndRegistrationFailureDoNotStartAnEgressSession() {
         val starts = AtomicInteger()
-        val connection = DesktopWarpConnection(egressStartupOutcomeProvider = { _, _ ->
-            starts.incrementAndGet()
-            DesktopWarpConnection.StartupOutcome.Failed(IOException("offline"))
-        })
+        val connection = DesktopWarpConnection(
+            startupOutcomeProvider = { _, _ ->
+                starts.incrementAndGet()
+                DesktopWarpConnection.StartupOutcome.Failed(IOException("offline"))
+            },
+            egressStartupOutcomeProvider = { _, _ ->
+                starts.incrementAndGet()
+                DesktopWarpConnection.StartupOutcome.Failed(IOException("offline"))
+            },
+        )
         preferences.save(DesktopUserPreferences(manualEngineId = "WARP", engineAutoPriority = listOf("WARP")))
         val pending = AtomicInteger()
         var cancel = true
@@ -118,14 +125,27 @@ internal class MainIsolatedRegistrationTest : MainOrchestrationFixture() {
         val starts = AtomicInteger()
         val requests = AtomicInteger()
         val consents = java.util.concurrent.CopyOnWriteArrayList<Boolean>()
-        val connection = DesktopWarpConnection(egressStartupOutcomeProvider = { profile, consent ->
-            consents += consent
+        val standaloneStarts = AtomicInteger()
+        val egressStarts = AtomicInteger()
+        fun failStart(profile: DesktopWarpProfile): DesktopWarpConnection.StartupOutcome {
             val slot = store.load().single()
             check(slot.profile.runtimeConfig() == profile.runtimeConfig())
             check(preferences.load().selectedServerId == "warp-profile-${slot.id}")
             starts.incrementAndGet()
-            DesktopWarpConnection.StartupOutcome.Failed(IOException("offline"))
-        })
+            return DesktopWarpConnection.StartupOutcome.Failed(IOException("offline"))
+        }
+        val connection = DesktopWarpConnection(
+            startupOutcomeProvider = { profile, _ ->
+                standaloneStarts.incrementAndGet()
+                failStart(profile)
+            },
+            standaloneConsentObserver = { consent -> consents += consent },
+            egressStartupOutcomeProvider = { profile, consent ->
+                egressStarts.incrementAndGet()
+                consents += consent
+                failStart(profile)
+            },
+        )
         preferences.save(DesktopUserPreferences(manualEngineId = "WARP", engineAutoPriority = listOf("WARP")))
         registration({
             requests.incrementAndGet()
@@ -141,6 +161,9 @@ internal class MainIsolatedRegistrationTest : MainOrchestrationFixture() {
             // Neither attempt observed an exact active foreign route. Reusing a
             // saved registration must not automatically authorize VPN handover.
             assertEquals(listOf(false, false), consents.toList())
+            val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+            assertEquals(if (windows) 2 else 0, standaloneStarts.get())
+            assertEquals(if (windows) 0 else 2, egressStarts.get())
             assertEquals(first, requests.get())
             assertEquals(1, store.load().size)
         }

@@ -38,6 +38,7 @@ class DesktopWarpConnection internal constructor(
         ::LinuxWarpSessionProvider,
     private val windowsWarpSessionStarter:
     ((String, Boolean, Boolean, (String) -> Unit) -> WindowsNetworkBrokerClient.WindowsWarpBrokerSession)? = null,
+    private val standaloneConsentObserver: ((Boolean) -> Unit)? = null,
     private val trafficSampler: DesktopWarpTrafficSampler = DesktopWarpTrafficSampler(),
     private val trafficExecutor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { task ->
         Thread(task, "ozero-desktop-warp-stats").apply { isDaemon = true }
@@ -480,6 +481,7 @@ class DesktopWarpConnection internal constructor(
                 handoverIdentity = handoverIdentity,
             )
     } else {
+        standaloneConsentObserver?.invoke(consentHandover)
         val outcome = startupOutcomeProvider?.invoke(profile, bypassLan)
             ?: startPlatformSession(
                 profile,

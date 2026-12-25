@@ -32,6 +32,8 @@ import ru.ozero.desktop.vpn.core.KaringHandover
 
 internal class MainWarpRegistrationActionsTest : MainDesktopActionFixture() {
     private val starts = AtomicInteger()
+    private val standaloneStarts = AtomicInteger()
+    private val egressStarts = AtomicInteger()
 
     @Test
     fun `cancellation after the catalog write publishes the profile without changing the selection`() {
@@ -89,10 +91,18 @@ internal class MainWarpRegistrationActionsTest : MainDesktopActionFixture() {
         }
     }
 
-    override fun createWarpConnection() = DesktopWarpConnection(egressStartupOutcomeProvider = { _, _ ->
-        starts.incrementAndGet()
-        DesktopWarpConnection.StartupOutcome.Failed(IOException("Offline"))
-    })
+    override fun createWarpConnection() = DesktopWarpConnection(
+        startupOutcomeProvider = { _, _ ->
+            standaloneStarts.incrementAndGet()
+            starts.incrementAndGet()
+            DesktopWarpConnection.StartupOutcome.Failed(IOException("Offline"))
+        },
+        egressStartupOutcomeProvider = { _, _ ->
+            egressStarts.incrementAndGet()
+            starts.incrementAndGet()
+            DesktopWarpConnection.StartupOutcome.Failed(IOException("Offline"))
+        },
+    )
 
     private fun configure(response: suspend () -> Result<String>) {
         with(desktop) {
@@ -110,6 +120,12 @@ internal class MainWarpRegistrationActionsTest : MainDesktopActionFixture() {
                 singboxChainProfileIds = listOf("missing-wrapper"),
             )
         }
+    }
+
+    private fun assertStartupPath(expected: Int) {
+        val standalone = desktop.isWindowsStandaloneWarpAttempt("WARP")
+        assertEquals(if (standalone) expected else 0, standaloneStarts.get())
+        assertEquals(if (standalone) 0 else expected, egressStarts.get())
     }
 
     private fun assertReleased() {
@@ -155,6 +171,7 @@ internal class MainWarpRegistrationActionsTest : MainDesktopActionFixture() {
             assertEquals(2, snapshots.get())
             assertEquals(0, dispatches.get())
             assertEquals(1, starts.get())
+            assertStartupPath(1)
         }
     }
 
@@ -319,6 +336,7 @@ internal class MainWarpRegistrationActionsTest : MainDesktopActionFixture() {
                 assertTrue(third is DesktopEngineStartOutcome.Failed)
                 assertTrue((third as DesktopEngineStartOutcome.Failed).cleanupComplete)
                 assertEquals(2, starts.get())
+                assertStartupPath(2)
                 assertEquals(registrationRequests, requests.get())
                 assertEquals(1, warpProfiles.size)
             } finally {
