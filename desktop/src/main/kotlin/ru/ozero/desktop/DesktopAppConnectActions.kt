@@ -22,6 +22,7 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import ru.ozero.desktop.engines.tgwss.TelegramWssRuntime
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.resolveDesktopWarpProfile
@@ -180,6 +181,9 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                     expectedPolicyEngineId,
                     System.getProperty("os.name").startsWith("Linux", ignoreCase = true),
                     byeDpiCapabilities.availableForFullTunnel,
+                    windowsStandaloneWarp = engineId == DesktopEngineOption.WARP.name &&
+                        System.getProperty("os.name").startsWith("Windows", ignoreCase = true) &&
+                        isWindowsStandaloneWarpConfig(routingEditor.config),
                 )
                 var registrationRequired = false
                 var routesBeforeRegistration: Set<DesktopVpnRouteOwner>? = null
@@ -380,6 +384,9 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                         val session = if (expectedPolicyEngineId != null) policyRuntime.currentPolicySession else null
                         val owner = session?.let { "policy:${it.engineId}" }
                             ?: "byedpi".takeIf { engineId == DesktopEngineOption.BYEDPI.name }
+                            ?: "warp".takeIf {
+                                engineId == DesktopEngineOption.WARP.name && expectedPolicyEngineId == null
+                            }
                         if (owner != null) {
                             takeoverBaseline.value = DesktopTakeoverBaseline(owner, session, takeoverRoutes)
                         }
@@ -392,16 +399,22 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                         probe = policyProbe,
                         retryEndpointFailures = retryEndpointFailures,
                         advance = { session, result ->
-                            DesktopEngineSessionVerifier.markVerified(
-                                attemptedEngineId = engineId,
-                                activePolicyEngineId = policyRuntime.snapshot().engineId,
-                                expectedPolicyEngineId = expectedPolicyEngineId,
-                                markPolicyRuntime = { policyRuntime.markVerified(session, result) },
-                                markWarp = warpConnection::markVerified,
-                                markFptn = fptnConnection::markVerified,
-                                markByeDpi = byeDpiRuntime::markVerified,
-                                markUrNetwork = urNetworkConnection::markVerified,
-                            )
+                            if (engineId == DesktopEngineOption.WARP.name && expectedPolicyEngineId == null) {
+                                val snapshot = warpConnection.snapshot()
+                                snapshot.sessionPresent && !snapshot.operationPending &&
+                                    snapshot.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED
+                            } else {
+                                DesktopEngineSessionVerifier.markVerified(
+                                    attemptedEngineId = engineId,
+                                    activePolicyEngineId = policyRuntime.snapshot().engineId,
+                                    expectedPolicyEngineId = expectedPolicyEngineId,
+                                    markPolicyRuntime = { policyRuntime.markVerified(session, result) },
+                                    markWarp = warpConnection::markVerified,
+                                    markFptn = fptnConnection::markVerified,
+                                    markByeDpi = byeDpiRuntime::markVerified,
+                                    markUrNetwork = urNetworkConnection::markVerified,
+                                )
+                            }
                         },
                         disconnect = { session ->
                             disconnectDesktopStartupOwner(
@@ -426,7 +439,11 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                                     when (result) {
                                         is LinuxPolicyProbeResult.Verified -> "Доступ в интернет проверен."
                                         is LinuxPolicyProbeResult.Unavailable -> result.message
-                                        else -> "Локальный режим ByeDPI без внешнего VPN."
+                                        else -> if (engineId == DesktopEngineOption.WARP.name) {
+                                            "WARP подключён; доступ в интернет пока не проверен."
+                                        } else {
+                                            "Локальный режим ByeDPI без внешнего VPN."
+                                        }
                                     },
                                 )
                                 return@active
@@ -725,6 +742,9 @@ private fun DesktopAppState.desktopConnectAction(
         priority = priority,
         eligible = { candidate ->
             desktopEngineAvailable(candidate) &&
+                !(candidate == DesktopEngineOption.WARP.name &&
+                    System.getProperty("os.name").startsWith("Windows", ignoreCase = true) &&
+                    !isWindowsStandaloneWarpConfig(routingEditor.config)) &&
                 (candidate != DesktopEngineOption.URNETWORK.name || userPreferences.urNetworkTermsAccepted)
         },
         allowFallback = manualEngineId == null,

@@ -36,6 +36,9 @@ private const val MASQUE_SETUP = "Зарегистрируйте MASQUE-проф
 private const val SINGBOX_SETUP = "Импортируйте профиль sing-box в настройках движка."
 private const val BYEDPI_CONFIG = "Параметры ByeDPI некорректны."
 private const val URNETWORK_TERMS = "Подтвердите условия URnetwork перед Auto-подключением."
+private const val WINDOWS_POLICY_WARP_UNSUPPORTED =
+    "Windows не поддерживает WARP внутри пользовательских правил маршрутизации. Уберите WARP из правил " +
+        "или выберите отдельный полный туннель WARP."
 
 internal const val LAN_BYPASS_CONFLICT = "Обход локальной сети несовместим с запретом прямого доступа к ней."
 
@@ -76,6 +79,18 @@ internal fun markedByeDpiPolicySetupFailure(config: RoutingConfig, bypassLan: Bo
 
 internal fun DesktopAppState.desktopRoutingSetupFailure(engineId: String): String? {
     if (!routingEditor.valid) return "Исправьте ошибки правил маршрутизации перед подключением."
+    if (isWindowsHost() && "warp" in requiredPolicyEngineIds(engineId.lowercase()) &&
+        !isWindowsStandaloneWarpAttempt(engineId)
+    ) {
+        return WINDOWS_POLICY_WARP_UNSUPPORTED
+    }
+    if (isWindowsHost() && invalidLanBypass(
+            routingEditor.config,
+            userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+        )
+    ) {
+        return LAN_BYPASS_CONFLICT
+    }
     if (invalidLinuxPolicyLanBypass(
             routingEditor.config, userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
         )
@@ -114,7 +129,9 @@ internal fun requiresDesktopSystemVpn(
     expectedPolicyEngineId: String?,
     linux: Boolean,
     byeDpiFullTunnelAvailable: Boolean,
+    windowsStandaloneWarp: Boolean = false,
 ): Boolean = expectedPolicyEngineId != null ||
+    windowsStandaloneWarp ||
     (
         engineId == DesktopEngineOption.BYEDPI.name &&
             linux &&
@@ -222,7 +239,16 @@ internal fun DesktopAppState.desktopPolicyEngineIdForAttempt(engineId: String): 
             usesLinuxStandaloneByeDpiPolicy(),
         telegramWssPolicySupported = engineId == DesktopEngineOption.TGWSS.name &&
             desktopEngineReadiness.isSupported(engineId),
-    )
+    ).takeUnless { isWindowsStandaloneWarpAttempt(engineId) }
+
+private fun isWindowsHost(): Boolean = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+
+internal fun isWindowsStandaloneWarpConfig(config: RoutingConfig): Boolean =
+    config.enabledGroups.isEmpty() && config.finalAction == RoutingGroupAction.Auto &&
+        config.dnsProvider == DnsProvider.ENGINE
+
+private fun DesktopAppState.isWindowsStandaloneWarpAttempt(engineId: String): Boolean =
+    isWindowsHost() && engineId == DesktopEngineOption.WARP.name && isWindowsStandaloneWarpConfig(routingEditor.config)
 
 internal fun DesktopAppState.startIdleDesktopEngineAttempt(
     engineId: String,
@@ -441,6 +467,31 @@ private fun DesktopAppState.startWarpEngine(
     val slot = warpProfileForAttempt
     return if (slot == null) {
         failedBeforeStart("Импортируйте профиль WARP перед подключением.")
+    } else if (isWindowsStandaloneWarpAttempt(DesktopEngineOption.WARP.name)) {
+        warpConnection.connect(
+            slot.profile,
+            slot.name,
+            bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN &&
+                routingEditor.config.privateDirect,
+            ipv6Enabled = userPreferences.ipv6Enabled,
+            consentHandover = consentHandover,
+        ).thenApplyAsync({ result ->
+            when (result) {
+                DesktopWarpConnection.StartupAttemptResult.Active -> DesktopEngineStartOutcome.Started
+                DesktopWarpConnection.StartupAttemptResult.Cancelled -> DesktopEngineStartOutcome.Cancelled
+                DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete -> warpStartupFailureOutcome(
+                    cleanupComplete = true,
+                    safeError = warpConnection.snapshot().errorMessage,
+                    failure = warpConnection.snapshot().diagnosticFailure,
+                )
+                DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending -> warpStartupFailureOutcome(
+                    cleanupComplete = false,
+                    safeError = warpConnection.snapshot().errorMessage,
+                    failure = warpConnection.snapshot().diagnosticFailure,
+                )
+                DesktopWarpConnection.StartupAttemptResult.NotStarted -> DesktopEngineStartOutcome.Rejected
+            }
+        }, DesktopIoExecutors.executor)
     } else {
         warpConnection.connectEgressOnly(
             slot.profile,

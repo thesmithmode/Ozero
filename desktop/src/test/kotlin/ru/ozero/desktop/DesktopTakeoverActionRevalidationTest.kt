@@ -134,11 +134,12 @@ internal class DesktopTakeoverActionRevalidationTest : MainDesktopActionFixture(
                 observedRoute = DesktopVpnRouteOwner("Karing", "Karing", 7),
             )
 
-            retryDesktopHandover(prompt).get(5, TimeUnit.SECONDS)
+            val result = retryDesktopHandover(prompt).get(5, TimeUnit.SECONDS)
 
             assertEquals(1, reads.get())
             assertEquals(0, commands.get())
-            assertTrue(checkNotNull(profileError).contains("Karing"))
+            val failure = result as DesktopEngineStartOutcome.Failed
+            assertTrue(failure.message.contains("MASQUE-профиль"))
             assertNull(policyRuntime.currentPolicySession)
             assertFalse(handoverRetryInProgress)
         }

@@ -17,6 +17,9 @@ import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 import ru.ozero.desktop.vpn.routing.RouteConfigurator
 import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.shared.routingui.DnsProvider
+import ru.ozero.shared.routingui.RoutingConfig
+import ru.ozero.shared.routingui.RoutingGroupAction
 
 internal class MainEngineStarterOwnershipTest : MainOrchestrationFixture() {
     @Test
@@ -221,5 +224,22 @@ internal class MainEngineStarterOwnershipTest : MainOrchestrationFixture() {
                 assertFalse(requiresDesktopSystemVpn("WARP", null, linux, available))
             }
         }
+    }
+
+    @Test
+    fun `Windows standalone WARP accepts only the default full tunnel policy`() {
+        assertTrue(isWindowsStandaloneWarpConfig(RoutingConfig()))
+        assertFalse(isWindowsStandaloneWarpConfig(RoutingConfig(finalAction = RoutingGroupAction.Direct)))
+        assertFalse(isWindowsStandaloneWarpConfig(RoutingConfig(finalAction = RoutingGroupAction.Block)))
+        assertFalse(isWindowsStandaloneWarpConfig(RoutingConfig(dnsProvider = DnsProvider.CLOUDFLARE)))
+        assertTrue(
+            requiresDesktopSystemVpn(
+                "WARP",
+                null,
+                linux = false,
+                byeDpiFullTunnelAvailable = false,
+                windowsStandaloneWarp = true,
+            ),
+        )
     }
 }

@@ -214,8 +214,12 @@ class DesktopWarpConnection internal constructor(
         profileName: String,
         bypassLan: Boolean = false,
         ipv6Enabled: Boolean = true,
+        consentHandover: Boolean = false,
     ): CompletableFuture<StartupAttemptResult> =
-        connectInternal(profile, profileName, bypassLan, egressOnly = false, ipv6Enabled = ipv6Enabled)
+        connectInternal(
+            profile, profileName, bypassLan, egressOnly = false,
+            consentHandover = consentHandover, ipv6Enabled = ipv6Enabled,
+        )
 
     internal fun connectEgressOnly(
         profile: DesktopWarpProfile,
@@ -477,7 +481,12 @@ class DesktopWarpConnection internal constructor(
             )
     } else {
         val outcome = startupOutcomeProvider?.invoke(profile, bypassLan)
-            ?: startPlatformSession(profile, bypassLan, ipv6Enabled = ipv6Enabled)
+            ?: startPlatformSession(
+                profile,
+                bypassLan,
+                consentHandover = consentHandover,
+                ipv6Enabled = ipv6Enabled,
+            )
         startupOutcomeDecorator?.invoke(profile, bypassLan, outcome) ?: outcome
     }
 
