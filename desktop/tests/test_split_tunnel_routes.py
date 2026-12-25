@@ -381,7 +381,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
                 helper,
                 "query_ip_json",
                 side_effect=[[], karing_rules, [{"dst": "default", "dev": "karing0"}],
-                             [{"ifname": "karing0", "linkinfo": {"info_kind": "tun"}}], [{"ifindex": 7}]],
+                             [{"ifname": "karing0", "linkinfo": {"info_kind": "tun"}}]],
             ),
             mock.patch.object(helper, "find_tunnel_fd_owner", return_value=(1000, "karing")),
             mock.patch.object(helper, "run_ip") as run_ip,
@@ -499,7 +499,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
                 helper,
                 "query_ip_json",
                 side_effect=[[], karing_rules, [{"dst": "default", "dev": "karing0"}],
-                             [{"ifname": "karing0", "linkinfo": {"info_kind": "tun"}}]],
+                             [{"ifname": "karing0", "linkinfo": {"info_kind": "tun"}}], [{"ifindex": 7}]],
             ),
             mock.patch.object(helper, "find_tunnel_fd_owner", return_value=(1000, "karing")),
             mock.patch.object(
