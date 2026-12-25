@@ -155,6 +155,9 @@ class GfVpnV2EngineVmessWebSocketEndToEndTest {
         return "vmess://" + Base64.getEncoder().encodeToString(vmess.toString().toByteArray(StandardCharsets.UTF_8))
     }
 
+    // Xray resolves relative certificate paths against its executable directory, not the config directory.
+    private fun certificatePath(file: String) = JSONObject.quote(tempDir.resolve(file).toAbsolutePath().toString())
+
     private fun serverConfig(port: Int, uuid: String, host: String = "ws.test"): String = """
         {"log":{"loglevel":"warning"},
          "inbounds":[{"listen":"127.0.0.1","port":$port,"protocol":"vmess",
@@ -162,7 +165,7 @@ class GfVpnV2EngineVmessWebSocketEndToEndTest {
            "streamSettings":{"network":"ws","security":"tls",
              "wsSettings":{"path":"/vmess-test","host":"$host"},
              "tlsSettings":{"rejectUnknownSni":true,"certificates":[
-               {"certificateFile":"leaf.pem","keyFile":"leaf-key.pem"}]}}}],
+               {"certificateFile":${certificatePath("leaf.pem")},"keyFile":${certificatePath("leaf-key.pem")}}]}}}],
          "outbounds":[{"protocol":"freedom",
            "settings":{"finalRules":[{"action":"allow","ip":["127.0.0.0/8"]}]}}]}
     """.trimIndent()

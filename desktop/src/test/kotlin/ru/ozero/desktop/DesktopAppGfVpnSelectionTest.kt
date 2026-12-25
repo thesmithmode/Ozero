@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -11,11 +12,11 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Path
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -90,13 +91,13 @@ class DesktopAppGfVpnSelectionTest {
     }
 
     private fun ComposeUiTest.scrollGfVpnToKey(key: String) {
-        // Lazy-list semantics waits for layout; the otherwise paused clock must advance during the scroll.
-        mainClock.autoAdvance = true
-        try {
-            onNodeWithTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG).performScrollToKey(key)
-        } finally {
-            mainClock.autoAdvance = false
-        }
+        // Keep the app's repeating animations on the manual clock, including during lazy layout.
+        val list = onNodeWithTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG)
+        val indexForKey = list.fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
+        val index = runOnIdle { indexForKey(key) }
+        assertTrue(index >= 0, "Missing gfVPN row: $key")
+        list.performSemanticsAction(SemanticsActions.ScrollToIndex) { scroll -> assertTrue(scroll(index)) }
+        settle()
     }
 
     private fun ComposeUiTest.openGfVpnSettings() {
