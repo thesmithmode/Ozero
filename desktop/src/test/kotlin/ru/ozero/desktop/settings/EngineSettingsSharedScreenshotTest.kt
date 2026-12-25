@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.saveComparisonScreenshot
 import ru.ozero.app.ui.EngineSettingsComparisonFixture
+import ru.ozero.app.ui.UrnetworkBalanceComparisonFixture
 
 @OptIn(ExperimentalTestApi::class)
 class EngineSettingsSharedScreenshotTest {
@@ -34,4 +35,12 @@ class EngineSettingsSharedScreenshotTest {
         onNodeWithTag("urnetwork_toggle_fixed_ip").performClick().assertIsOn()
         onNodeWithTag("ur-region").performClick().assertIsSelected()
     }
+    @Test
+    fun sharedUrnetworkBalanceAt360Dp() = runComposeUiTest {
+        setContent { UrnetworkBalanceComparisonFixture() }
+        val viewport = onNodeWithTag("urnetwork_balance_360").assertIsDisplayed()
+        assertEquals(360.dp, viewport.getUnclippedBoundsInRoot().right - viewport.getUnclippedBoundsInRoot().left)
+        saveComparisonScreenshot(viewport, "urnetwork-balance-shared-360.png")
+    }
+
 }
