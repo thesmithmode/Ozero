@@ -81,10 +81,16 @@ class LinuxDebReplayTest(unittest.TestCase):
     def test_managed_route_plan_requires_explicit_handover_consent(self):
         namespace = "ozero-replay"
         declined = replay.managed_route_plan(consent=False, namespace=namespace)
-        accepted = replay.managed_route_plan(consent=True, namespace=namespace)
+        with mock.patch.object(replay, "managed_ip", return_value='[{"ifindex":7}]'):
+            accepted = replay.managed_route_plan(consent=True, namespace=namespace)
 
         self.assertIs(declined["consentHandover"], False)
         self.assertIs(accepted["consentHandover"], True)
+        self.assertNotIn("handoverIdentity", declined)
+        self.assertEqual(
+            {"interfaceName": replay.MANAGED_INTERFACE, "interfaceIndex": 7, "manager": "network-manager"},
+            accepted["handoverIdentity"],
+        )
         for plan in (declined, accepted):
             self.assertEqual(plan["mode"], "routes")
             self.assertEqual(plan["dnsServers"], ["192.0.2.53"])

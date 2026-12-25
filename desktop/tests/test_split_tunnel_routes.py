@@ -381,7 +381,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
                 helper,
                 "query_ip_json",
                 side_effect=[[], karing_rules, [{"dst": "default", "dev": "karing0"}],
-                             [{"ifname": "karing0", "linkinfo": {"info_kind": "tun"}}]],
+                             [{"ifname": "karing0", "linkinfo": {"info_kind": "tun"}}], [{"ifindex": 7}]],
             ),
             mock.patch.object(helper, "find_tunnel_fd_owner", return_value=(1000, "karing")),
             mock.patch.object(helper, "run_ip") as run_ip,
@@ -573,6 +573,9 @@ class SplitTunnelRouteTest(unittest.TestCase):
             with self.assertRaises(helper.RouteConflictError) as raised:
                 helper.validate_route_network_state(
                     "ozero-sbox", allow_managed_vpn_handover=True, on_handoff=mock.Mock(),
+                    expected_handover_identity={
+                        "interfaceName": "karing0", "interfaceIndex": 7, "manager": "network-manager",
+                    },
                 )
 
         self.assertIn("could not disconnect it safely", raised.exception.safe_message)

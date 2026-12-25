@@ -291,7 +291,14 @@ class StartupGuardTest(unittest.TestCase):
             # Admission occurred while no competing VPN existed; a later
             # handover is not covered by that consent and must never mutate it.
             with self.assertRaisesRegex(self.error, "later foreign VPN handover"):
-                self.h["validate_session_start_payload"](dict(request, consentHandover=True), UID)
+                self.h["validate_session_start_payload"](
+                    dict(
+                        request,
+                        consentHandover=True,
+                        handoverIdentity={"interfaceName": "karing0", "interfaceIndex": 7, "manager": "network-manager"},
+                    ),
+                    UID,
+                )
             with patch.dict(self.h, {"ensure_no_route_lease": Mock(), "find_active_singbox_tun_lease": Mock()}):
                 plan = {k: v for k, v in validated.items() if k != "startupGuardId"}
                 with self.assertRaisesRegex(self.error, "later foreign VPN handover"):
