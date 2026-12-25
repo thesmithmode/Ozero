@@ -507,6 +507,10 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
             mesh = helper.tailscale_mesh_lookup(rules[5200], 4) and helper.tailscale_mesh_lookup(rules[5270], 4)
             mesh6 = helper.tailscale_mesh_lookup(rules6[5200], 6) and helper.tailscale_mesh_lookup(rules6[5270], 6)
             conflict = helper.describe_conflicting_tunnel(rules[5270], 4)
+            suppressed_main_conflict = helper.describe_conflicting_tunnel(rules[5000], 4)
+            unsuppressed_main_rule = dict(rules[5000])
+            unsuppressed_main_rule.pop("suppress_prefixlen", None)
+            unsuppressed_main_conflict = helper.describe_conflicting_tunnel(unsuppressed_main_rule, 4)
             with mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None):
                 capture_required = helper.validate_route_network_state("ozero-sbox", early_capture=True)
             plan = {"interfaceName": "ozero-sbox", "bridgeRouteTables": [],
@@ -543,6 +547,8 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
                 retained_exit_rejected = True
             return {"ok": True, "lan": lan, "mesh": mesh, "mark_main": mark_main,
                     "mark_default": mark_default, "mark_unreachable": mark_unreachable, "conflict": conflict,
+                    "suppressed_main_conflict": suppressed_main_conflict,
+                    "unsuppressed_main_conflict": unsuppressed_main_conflict,
                     "mesh6": mesh6, "capture_required": capture_required, "retained": retained,
                     "retained6": retained6, "retained_exit_rejected": retained_exit_rejected,
                     "exit": exit_conflict, "gateway": helper.inactive_early_lookup(rules[5000], 4, allow_routed=True)}
@@ -560,6 +566,8 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
         self.assertTrue(result["mark_default"], result)
         self.assertTrue(result["mark_unreachable"], result)
         self.assertIsNone(result["conflict"], result)
+        self.assertIsNone(result["suppressed_main_conflict"], result)
+        self.assertEqual(("main", "ozero-sbox"), result["unsuppressed_main_conflict"][:2], result)
         self.assertEqual(["52", "tailscale0"], result["exit"][:2], result)
         self.assertTrue(result["gateway"], result)
 

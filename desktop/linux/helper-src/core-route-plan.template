@@ -63,17 +63,6 @@ def validate_route_network_state(
             f"{device}` and disable that VPN using the app or service that created it; "
             "Ozero left routes unchanged."
         )
-        identity_matches = allow_managed_vpn_handover and handover_identity_is_current(
-            expected_handover_identity, device, handover_manager,
-        )
-        if allow_managed_vpn_handover and not identity_matches:
-            raise RouteConflictError(
-                "The confirmed VPN owner changed before handover",
-                safe_message + " The confirmed interface owner changed; Ozero left this VPN unchanged.",
-                interface_name=device,
-                owner_name=owner_name,
-                handover_manager=handover_manager,
-            )
         if allow_managed_vpn_handover and _handover_consumed:
             raise RouteConflictError(
                 "A second VPN handover requires separate confirmation",
@@ -84,6 +73,16 @@ def validate_route_network_state(
             )
         if allow_managed_vpn_handover and recognition_status == "dependency_missing":
             raise MissingHelperDependency("nmcli is unavailable")
+        if allow_managed_vpn_handover and handover_manager is not None and not handover_identity_is_current(
+            expected_handover_identity, device, handover_manager,
+        ):
+            raise RouteConflictError(
+                "The confirmed VPN owner changed before handover",
+                safe_message + " The confirmed interface owner changed; Ozero left this VPN unchanged.",
+                interface_name=device,
+                owner_name=owner_name,
+                handover_manager=handover_manager,
+            )
         if allow_managed_vpn_handover and handover_manager == "network-manager":
             connection_uuid = handover_connection[0]
             if on_handoff is None:
@@ -546,10 +545,21 @@ def describe_conflicting_tunnel(rule, family):
     if not isinstance(routes, list) or tailscale_only_routes(routes, family):
         return None
     for route in routes:
+        if rule_suppresses_route(rule, route):
+            continue
         conflict = describe_tunnel_route(table, route)
         if conflict is not None:
             return conflict
     return None
+
+
+def rule_suppresses_route(rule, route):
+    if not isinstance(rule, dict) or not isinstance(route, dict):
+        return False
+    table = rule.get("table", rule.get("lookup"))
+    if table not in ("main", "254", 254) or type(rule.get("suppress_prefixlen")) is not int:
+        return False
+    return rule["suppress_prefixlen"] == 0 and route.get("dst") == "default"
 
 
 def require_retained_guard_family(family, operations, relay, bridge_rules=(), allow_missing_tunnel_routes=False,
