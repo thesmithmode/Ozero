@@ -719,7 +719,8 @@ class DesktopWarpConnection internal constructor(
     internal fun disconnectActiveNetworkGeneration(expectedGeneration: Long, stillCurrent: () -> Boolean): Boolean =
         synchronized(lock) {
             if (closed || operation != null || !state.isActive()) return@synchronized false
-            if (egressOnlySession || generation != expectedGeneration || !hasSessionResources()) return@synchronized false
+            if (egressOnlySession || generation != expectedGeneration) return@synchronized false
+            if (!hasSessionResources()) return@synchronized false
             if (!stillCurrent()) return@synchronized false
             beginDisconnect()
             executor.execute { stopSession() }

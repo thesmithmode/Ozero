@@ -125,6 +125,16 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
         }
     }
 
+    private fun assertMissingGfVpnTarget(windows: Boolean, windowsLanConflict: Boolean) {
+        desktop.gfVpnSettings = GfVpnV2Settings(manualLinks = "trojan://pw@192.0.2.1:443#Manual")
+        val reason = failure("GFVPN")
+        when {
+            windowsLanConflict -> assertEquals(LAN_BYPASS_CONFLICT, reason)
+            windows -> assertEquals(EXPECTED_WINDOWS_WARP_POLICY_FAILURE, reason)
+            else -> assertTrue(reason.contains("unavailable live targets: warp"))
+        }
+    }
+
     @ParameterizedTest
     @EnumSource(DesktopSplitTunnelMode::class)
     fun `missing policy target stops prepared engines before launch`(mode: DesktopSplitTunnelMode) {
@@ -145,15 +155,7 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
                     "Чтобы сохранить правила, включите цепочку с профилем sing-box."
             }
             assertEquals(byeDpiFailure, failure("BYEDPI"))
-            if (gfVpnController.supported) {
-                gfVpnSettings = GfVpnV2Settings(manualLinks = "trojan://pw@192.0.2.1:443#Manual")
-                val reason = failure("GFVPN")
-                when {
-                    windowsLanConflict -> assertEquals(LAN_BYPASS_CONFLICT, reason)
-                    windows -> assertEquals(EXPECTED_WINDOWS_WARP_POLICY_FAILURE, reason)
-                    else -> assertTrue(reason.contains("unavailable live targets: warp"))
-                }
-            }
+            if (gfVpnController.supported) assertMissingGfVpnTarget(windows, windowsLanConflict)
             val chainProfile = org.json.JSONObject(cachedSource("Chain").profiles.first().profileJson)
             chainProfile.getJSONArray("outbounds").getJSONObject(0).put("tag", "proxy")
             chainProfile.put("route", org.json.JSONObject().put("final", "proxy"))

@@ -288,30 +288,35 @@ internal class UrnetworkDesktopHostAdapter(
                     tunnel = tunnel,
                     cleanup = { deleteTree(directory) },
                 )
-            } catch (failure: Throwable) {
-                val pendingTunnelCleanup = (failure as? WintunStartupCleanupException)?.pendingCleanup
-                if (pendingTunnelCleanup != null) {
-                    val cleanup = RetryableUrnetworkStartupCleanup(
-                        listOf(pendingTunnelCleanup, AutoCloseable { deleteTree(directory) }),
-                    )
-                    try {
-                        cleanup.close()
-                    } catch (cleanupFailure: Throwable) {
-                        failure.addSuppressed(cleanupFailure)
-                        throw UrnetworkStartupCleanupException(failure, cleanup)
-                    }
-                    throw (failure.cause ?: failure)
-                } else {
-                    runCatching { deleteTree(directory) }.onFailure(failure::addSuppressed)
-                }
-                if (failure is WintunException && failure.windowsError == WINDOWS_ACCESS_DENIED) {
-                    throw IOException(
+            } catch (failure: WintunStartupCleanupException) {
+                throw retryWindowsStartupCleanup(failure, directory)
+            } catch (failure: WintunException) {
+                runCatching { deleteTree(directory) }.onFailure(failure::addSuppressed)
+                throw if (failure.windowsError == WINDOWS_ACCESS_DENIED) {
+                    IOException(
                         "Windows denied access to the URnetwork adapter. " +
                             "The Ozero network service does not yet manage this adapter.",
                         failure,
                     )
+                } else {
+                    failure
                 }
+            } catch (failure: Throwable) {
+                runCatching { deleteTree(directory) }.onFailure(failure::addSuppressed)
                 throw failure
+            }
+        }
+
+        private fun retryWindowsStartupCleanup(failure: WintunStartupCleanupException, directory: Path): Throwable {
+            val cleanup = RetryableUrnetworkStartupCleanup(
+                listOf(failure.pendingCleanup, AutoCloseable { deleteTree(directory) }),
+            )
+            return try {
+                cleanup.close()
+                failure.cause ?: failure
+            } catch (cleanupFailure: Throwable) {
+                failure.addSuppressed(cleanupFailure)
+                UrnetworkStartupCleanupException(failure, cleanup)
             }
         }
 

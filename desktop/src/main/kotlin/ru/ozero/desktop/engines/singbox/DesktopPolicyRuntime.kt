@@ -400,7 +400,8 @@ internal class DesktopPolicyRuntime(
                                 targetFactories.map(PolicyTunTargetFactory::engineId)
                             ).toSet()
                         require(
-                            !consentHandover || handoverIdentity == null ||
+                            !consentHandover ||
+                                handoverIdentity == null ||
                                 desktopIdentityBoundPolicySupported(linux, planned)
                         ) {
                             "The routing policy requires manual VPN handover before native targets start."

@@ -108,6 +108,7 @@ class DesktopTakeoverOwnerRevalidationTest {
         assertNull(standaloneWarpTakeoverOwner(snapshot, 7, null))
         assertNull(standaloneWarpTakeoverOwner(snapshot.copy(sessionPresent = false), 7, baseline))
         assertNull(standaloneWarpTakeoverOwner(snapshot.copy(operationPending = true), 7, baseline))
-        assertNull(standaloneWarpTakeoverOwner(snapshot.copy(state = DesktopWarpConnection.State.STOPPING), 7, baseline))
+        val stopping = snapshot.copy(state = DesktopWarpConnection.State.STOPPING)
+        assertNull(standaloneWarpTakeoverOwner(stopping, 7, baseline))
     }
 }

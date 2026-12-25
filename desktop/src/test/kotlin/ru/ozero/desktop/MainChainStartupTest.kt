@@ -49,8 +49,11 @@ internal class MainChainStartupTest : MainDesktopActionFixture() {
                     splitMode == DesktopSplitTunnelMode.BYPASS_LAN
                 assertStartFailure(
                     "SINGBOX",
-                    if (windowsLanConflict) LAN_BYPASS_CONFLICT else
-                        "The bundled sing-box runtime is available on x64 only.",
+                    if (windowsLanConflict) {
+                        LAN_BYPASS_CONFLICT
+                    } else {
+                        "The bundled sing-box runtime is available on x64 only."
+                    },
                 )
                 userPreferences = userPreferences.copy(desktopProxyChainEnabled = true)
                 assertStartFailure(
