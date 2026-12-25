@@ -337,7 +337,10 @@ def stop_lease(lease_id, uid, started_process=None, started_mode=None, start_tic
                 raise HelperError("The policy TUN must be stopped before its WARP target")
             if dependent is not None and dependent["mode"] == "tgwss-warp-egress" and dependent.get("parentUuid") == lease_id:
                 raise HelperError("Telegram WSS must stop before its WARP target")
-        cleanup_warp_state(state)
+        if started_process is None:
+            cleanup_warp_state(state)
+        else:
+            cleanup_warp_state(state, started_process)
         return
     if state["mode"] == "tgwss-warp-egress":
         state["phase"] = "stopping"

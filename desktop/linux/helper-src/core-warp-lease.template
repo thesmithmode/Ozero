@@ -41,7 +41,7 @@ def remove_awg_socket(interface_name):
         raise HelperError("The AmneziaWG UAPI socket could not be removed") from None
 
 
-def cleanup_warp_state(state):
+def cleanup_warp_state(state, started_process=None):
     preserve_on_conflict = state.get("preserveOnConflict", state.get("phase") != "active")
     state["preserveOnConflict"] = preserve_on_conflict
     state["phase"] = "stopping"
@@ -49,6 +49,12 @@ def cleanup_warp_state(state):
     # Stop the tunnel while its policy routes still point at the TUN interface. Removing
     # those routes first would let live WireGuard traffic fall back to the physical route.
     terminate_owned_process(state)
+    if started_process is not None:
+        # A readable pidfd proves exit, but only the Popen owner can reap this exact child.
+        try:
+            started_process.wait(timeout=AWG_STOP_TIMEOUT_SECONDS)
+        except (OSError, subprocess.TimeoutExpired):
+            raise HelperError("The AmneziaWG child could not be reaped") from None
     rollback_warp_routes(state)
     if state["dnsApplied"]:
         fingerprint = state.get("dnsGuardFingerprint")
@@ -166,7 +172,7 @@ def configure_awg(interface_name, runtime_profile, process, cancel_event=None):
     raise HelperError("The AmneziaWG UAPI did not become ready" + (": awg setconf: " + last_error if last_error else ""))
 
 
-def has_warp_peer_handshake(interface_name):
+def has_warp_peer_handshake(interface_name, expected_peer=None, not_before=0):
     try:
         result = subprocess.run(
             [AWG_PATH, "show", interface_name, "latest-handshakes"],
@@ -196,7 +202,9 @@ def has_warp_peer_handshake(interface_name):
             handshake_timestamp = int(fields[1])
         except (binascii.Error, ValueError):
             continue
-        if len(peer_key) == 32 and handshake_timestamp > 0:
+        if expected_peer is not None and (peer_key != expected_peer or handshake_timestamp > int(time.time())):
+            continue
+        if len(peer_key) == 32 and handshake_timestamp > 0 and handshake_timestamp >= not_before:
             return True
     return False
 
@@ -230,16 +238,33 @@ def set_egress_handshake_interval(interface_name, peer, seconds):
         raise HelperError("Could not configure the WARP startup keepalive")
 
 
-def verify_warp_handshake(interface_name, process, cancel_event=None):
+def verify_warp_handshake(interface_name, process, cancel_event=None, profile=None, not_before=0):
+    expected_peer = None
+    if profile is not None:
+        keys = [line.removeprefix("PublicKey = ") for line in profile.splitlines() if line.startswith("PublicKey = ")]
+        if len(keys) != 1 or not valid_wg_key(keys[0]):
+            raise HelperError("The WARP handshake peer is invalid")
+        expected_peer = base64.b64decode(keys[0], validate=True)
     deadline = time.monotonic() + AWG_HANDSHAKE_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
         if STOP_REQUESTED or (cancel_event is not None and cancel_event.is_set()):
             raise HelperError("WARP handshake verification was interrupted")
         if process.poll() is not None:
             raise HelperError("The AmneziaWG process exited before peer handshake")
-        if has_warp_peer_handshake(interface_name):
+        confirmed = has_warp_peer_handshake(interface_name, expected_peer, not_before)
+        if STOP_REQUESTED or (cancel_event is not None and cancel_event.is_set()):
+            raise HelperError("WARP handshake verification was interrupted")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        if confirmed:
+            if process.poll() is not None:
+                raise HelperError("The AmneziaWG process exited before peer handshake")
             return
-        time.sleep(0.5)
+        if cancel_event is None:
+            time.sleep(min(0.5, remaining))
+        else:
+            cancel_event.wait(min(0.5, remaining))
     raise HelperError("The WARP peer did not complete a handshake")
 
 
@@ -308,6 +333,7 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
         if not wait_for_warp_process_privileges(process, start_ticks, uid, gid, cancel_event):
             raise HelperError("AmneziaWG startup could not be verified")
 
+        configured_at = int(time.time())
         configure_awg(interface_name, request["profile"], process, cancel_event)
         run_ip(["link", "set", "dev", interface_name, "mtu", str(plan["mtu"])])
         for address in plan["addresses"]:
@@ -361,7 +387,7 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
         handshake_peer = startup_handshake_peer(request["profile"])
         if handshake_peer is not None:
             set_egress_handshake_interval(interface_name, handshake_peer, 25)
-        verify_warp_handshake(interface_name, process, cancel_event)
+        verify_warp_handshake(interface_name, process, cancel_event, request["profile"], configured_at)
         if handshake_peer is not None:
             set_egress_handshake_interval(interface_name, handshake_peer, 0)
         check_cancelled()
@@ -375,7 +401,10 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
             os.close(tun_descriptor)
         try:
             prepare_start_handoff_rollback(state, cancel_event)
-            cleanup_warp_state(state)
+            cleanup_warp_state(state, process)
         except HelperError as cleanup_failure:
+            if process is not None:
+                with FAILED_START_CLEANUPS_LOCK:
+                    FAILED_START_CLEANUPS[lease_id] = (uid, "warp", process, state["startTicks"])
             raise WarpStartupCleanupError(startup_failure, cleanup_failure) from None
         raise

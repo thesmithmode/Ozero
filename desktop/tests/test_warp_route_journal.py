@@ -175,6 +175,35 @@ class WarpRouteJournalTest(unittest.TestCase):
 
 
 class WarpHandshakeTest(unittest.TestCase):
+    def test_only_the_configured_peer_and_current_attempt_can_confirm_a_handshake(self):
+        expected = bytes(range(32))
+        peer = base64.b64encode(expected)
+        other = base64.b64encode(b"X" * 32)
+        for key, timestamp, ready in ((other, 101, False), (peer, 99, False), (peer, 103, False), (peer, 100, True)):
+            output = key + b"\t" + str(timestamp).encode("ascii") + b"\n"
+            reply = mock.Mock(returncode=0, stdout=output, stderr=b"")
+            with self.subTest(timestamp=timestamp, ready=ready), mock.patch.object(helper.time, "time", return_value=102), \
+                    mock.patch.object(helper.subprocess, "run", return_value=reply):
+                self.assertEqual(ready, helper.has_warp_peer_handshake("ozero123456789", expected, 100))
+
+    def test_cancel_or_exit_during_successful_query_cannot_publish_ready(self):
+        peer = base64.b64encode(bytes(range(32))).decode("ascii")
+        for cancelled in (True, False):
+            event = helper.threading.Event()
+            process = mock.Mock()
+            process.poll.side_effect = [None, 1]
+
+            def query(_interface, expected, not_before):
+                self.assertEqual(bytes(range(32)), expected)
+                self.assertEqual(100, not_before)
+                if cancelled:
+                    event.set()
+                return True
+
+            with mock.patch.object(helper, "has_warp_peer_handshake", side_effect=query), \
+                    self.assertRaisesRegex(helper.HelperError, "interrupted" if cancelled else "exited"):
+                helper.verify_warp_handshake("ozero123456789", process, event, f"[Peer]\nPublicKey = {peer}\n", 100)
+
     def test_latest_handshakes_requires_a_valid_peer_key_and_timestamp(self):
         peer_key = base64.b64encode(bytes(range(32))).decode("ascii")
         result = mock.Mock(returncode=0, stdout=f"{peer_key}\t12345\n".encode(), stderr=b"")

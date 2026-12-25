@@ -197,10 +197,33 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
                 helper.start_warp_lease(self.lease_id, 1000, 1000, request, cancelled)
         pidfd.assert_called_once_with(4242, 0)
         send.assert_called_once_with(33, helper.signal.SIGTERM)
+        process.wait.assert_called_once_with(timeout=helper.AWG_STOP_TIMEOUT_SECONDS)
         self.assertIn(("starting", 4242, 25), [tuple(state[k] for k in ("phase", "pid", "startTicks")) for state in writes_at_signal])
         self.assertTrue(listeners[0].closed)
         remove_socket.assert_called_once_with(request["interfaceName"])
         remove.assert_called_once_with(self.lease_id)
+
+    def test_handshake_failure_reaps_exact_child_before_rollback_and_can_retry_wait(self):
+        request = warp_request(egress_only=True)
+        process = mock.Mock(pid=4242)
+        process.wait.side_effect = [helper.subprocess.TimeoutExpired("awg", 8), 0]
+        with mock.patch.dict(helper.FAILED_START_CLEANUPS, clear=True), \
+                self.prepared_start(request, process, cleanup=helper.cleanup_warp_state) as (writes, _), \
+                mock.patch.object(helper, "validate_route_network_state"), \
+                mock.patch.object(helper, "verify_warp_handshake", side_effect=helper.HelperError("peer timeout")), \
+                mock.patch.object(helper, "terminate_owned_process"), \
+                mock.patch.object(helper, "remove_awg_socket"), \
+                mock.patch.object(helper, "remove_state") as remove, \
+                mock.patch.object(helper, "lease_lock", return_value=contextlib.nullcontext()):
+            with self.assertRaises(helper.WarpStartupCleanupError):
+                helper.start_warp_lease(self.lease_id, 1000, 1000, request)
+            remove.assert_not_called()
+            self.assertEqual((1000, "warp", process, 25), helper.FAILED_START_CLEANUPS[self.lease_id])
+            helper.read_state.return_value = writes[-1]
+            helper.stop_session_lease(self.lease_id, 1000, None)
+            self.assertNotIn(self.lease_id, helper.FAILED_START_CLEANUPS)
+            self.assertEqual([mock.call(timeout=helper.AWG_STOP_TIMEOUT_SECONDS)] * 2, process.wait.call_args_list)
+            remove.assert_called_once_with(self.lease_id)
 
     def test_cancellation_during_route_or_handshake_never_publishes_active_session(self):
         apply_routes = helper.apply_warp_routes

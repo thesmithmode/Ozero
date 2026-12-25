@@ -666,10 +666,10 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
         validate_installation(require_warp=True)
         validate_warp_runtime()
         with lease_lock():
-            process, _ = start_warp_lease(lease_id, uid, gid, request, cancel_event)
+            process, start_ticks = start_warp_lease(lease_id, uid, gid, request, cancel_event)
         return SessionBrokerLease(
             {"ready": "READY"},
-            cleanup,
+            lambda: stop_owned_lease(lease_id, uid, process, mode, start_ticks),
             monitor_managed_process(lease_id, uid, process, mode),
             retain_on_exit=True,
         )

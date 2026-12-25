@@ -285,7 +285,8 @@ class HelperWarpLeaseCoverageTest(unittest.TestCase):
                 routes.assert_called_once()
                 self.assertEqual(not egress_only, dns.called)
                 self.assertEqual([4] if egress_only else None, write.call_args.args[0].get("egressFamilies"))
-                handshake.assert_called_once_with("ozero0", process, None)
+                handshake.assert_called_once_with("ozero0", process, None, self.request(egress_only)["profile"], mock.ANY)
+                self.assertGreater(handshake.call_args.args[4], 0)
                 cleanup.assert_not_called()
                 listener.close.assert_called_once_with()
 

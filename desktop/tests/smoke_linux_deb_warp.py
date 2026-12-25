@@ -224,6 +224,20 @@ def assert_clean(client, lease, helper, baseline, shim, dns_state):
     require(status == {"Interfaces": []} and not dns_state.exists(), "Resolved link DNS survived cleanup")
 
 
+def warp_child_identity(helper, lease):
+    state = json.loads((deb.STATE_DIRECTORY / (lease + ".json")).read_text(encoding="utf-8"))
+    pid, ticks = state["pid"], state["startTicks"]
+    require(state["mode"] == "warp" and pid and ticks and helper.proc_start_ticks(pid) == ticks,
+            "The installed WARP broker did not retain a live child identity")
+    return pid, ticks
+
+
+def require_reaped(helper, identity):
+    # A zombie retains its /proc start time until its parent consumes the exit status.
+    pid, ticks = identity
+    require(helper.proc_start_ticks(pid) != ticks, "The installed WARP helper left an unreaped child")
+
+
 def exercise(uid, helper):
     client, peer = create_pair()
     baseline = deb.network_policy_state(client)
@@ -248,12 +262,24 @@ def exercise(uid, helper):
                 raise RuntimeError(f"WARP failed before DNS setup: {response.get('error_code')}") from failure
             require(handshake(client, helper.AWG_PATH, CLIENT, wrong_public) == 0,
                     "Unexpected handshake with the wrong peer key")
+            wrong_child = warp_child_identity(helper, lease)
             failed = broker.response_for(pending, timeout=75)
             require_handshake_timeout(failed, time.monotonic() - started, helper.AWG_HANDSHAKE_TIMEOUT_SECONDS)
+            require_reaped(helper, wrong_child)
             require(["default-route", CLIENT, "yes"] in deb.read_dns_calls(calls), "Timeout preceded DNS setup")
             require(handshake(peer, helper.AWG_PATH, PEER, public) == 0, "Wrong peer key established a session")
             assert_clean(client, lease, helper, baseline, shim, dns_state)
             print("WARP wrong-key timeout and rollback passed", flush=True)
+
+            cancelled_lease = str(uuid.uuid4())
+            pending = broker.send_request("start", cancelled_lease, request(helper, private, wrong_public))
+            deb.wait_for_file(dns_state, timeout=40)
+            cancelled_child = warp_child_identity(helper, cancelled_lease)
+            stop = broker.send_request("stop", cancelled_lease, None)
+            require(broker.response_for(pending, timeout=15).get("ok") is False, "Cancelled WARP reported READY")
+            require(broker.response_for(stop, timeout=5).get("ok") is True, "Pending WARP stop failed")
+            require_reaped(helper, cancelled_child)
+            assert_clean(client, cancelled_lease, helper, baseline, shim, dns_state)
 
             # Before any correct peer or application traffic exists, verify the full-tunnel
             # path can prime an idle peer without changing the user's saved zero interval.
@@ -261,6 +287,7 @@ def exercise(uid, helper):
             idle["profile"] = idle["profile"].replace("PersistentKeepalive = 1\n", "PersistentKeepalive = 0\n")
             idle_lease = str(uuid.uuid4())
             require_ready(broker.request("start", idle_lease, idle, timeout=100))
+            idle_child = warp_child_identity(helper, idle_lease)
             require(handshake(client, helper.AWG_PATH, CLIENT, peer_public) > 0,
                     "Idle full-tunnel peer had no handshake")
             require(handshake(peer, helper.AWG_PATH, PEER, public) > 0, "No full-tunnel peer handshake")
@@ -268,6 +295,7 @@ def exercise(uid, helper):
             require(len(keepalive) == 2 and keepalive[0] == peer_public and keepalive[1] in {"off", "0"},
                     "Full-tunnel startup changed the saved zero keepalive interval")
             deb.stop_lease_twice(broker, idle_lease)
+            require_reaped(helper, idle_child)
             assert_clean(client, idle_lease, helper, baseline, shim, dns_state)
             print("OZERO_INSTALLED_WARP_IDLE_FULL_HANDSHAKE_RESTORED_OK", flush=True)
 
