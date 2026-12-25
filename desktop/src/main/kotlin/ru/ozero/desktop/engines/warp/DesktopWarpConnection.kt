@@ -197,9 +197,8 @@ class DesktopWarpConnection internal constructor(
 
     /** Network evidence belongs to one session; stale observers cannot change a newer connection. */
     internal fun markPhysicalNetworkChanged(expectedGeneration: Long): Boolean = synchronized(lock) {
-        if (generation != expectedGeneration || !state.isActive() || operation != null || egressOnlySession) {
-            return@synchronized false
-        }
+        if (generation != expectedGeneration || !state.isActive() || operation != null) return@synchronized false
+        if (egressOnlySession) return@synchronized false
         if (physicalNetworkChanged) return@synchronized true
         physicalNetworkChanged = true
         state = State.ACTIVE_UNVERIFIED
