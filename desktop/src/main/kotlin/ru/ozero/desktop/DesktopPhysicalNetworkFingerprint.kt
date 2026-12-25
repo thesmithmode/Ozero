@@ -63,8 +63,7 @@ internal object DesktopPhysicalNetworkFingerprint {
     private fun physicalInterfaces(): List<String> {
         val availableInterfaces = NetworkInterface.getNetworkInterfaces() ?: return emptyList()
         val physical = Collections.list(availableInterfaces).filterNot {
-            it.isLoopback || it.isVirtual || isOzeroInterface(it.name) ||
-                isOzeroInterface(it.displayName.orEmpty())
+            isExcludedPhysicalInterface(it)
         }
         return physical.mapNotNull { network ->
             if (!network.isUp) return@mapNotNull null
@@ -72,6 +71,13 @@ internal object DesktopPhysicalNetworkFingerprint {
                 .orEmpty()
             "link:${network.name}:${network.displayName.orEmpty()}:$hardwareAddress"
         }
+    }
+
+    private fun isExcludedPhysicalInterface(network: NetworkInterface): Boolean {
+        if (network.isLoopback) return true
+        if (network.isVirtual) return true
+        if (isOzeroInterface(network.name)) return true
+        return isOzeroInterface(network.displayName.orEmpty())
     }
 
     private fun linuxDefaultRoutes(): List<String> {

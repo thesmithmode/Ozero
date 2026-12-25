@@ -52,15 +52,15 @@ function New-TestRule([string]$Sid, [int]$Rights, [bool]$InheritOnly = $false) {
 }
 Assert-RegistrySafe 'fixture'
 $global:owner = 'S-1-5-21-123-456-789-1001'
-Expect-Failure 'untrusted owner' { Assert-RegistrySafe 'fixture' }
+Expect-Failure 'class=untrusted-owner' { Assert-RegistrySafe 'fixture' }
 $global:owner = 'S-1-5-18'
 $global:rules = @(New-TestRule 'S-1-5-32-545' 2)
-Expect-Failure 'unsafe access' { Assert-RegistrySafe 'fixture' }
+Expect-Failure 'class=users; rights=0x00000002; affected=0x00000002' { Assert-RegistrySafe 'fixture' }
 Assert-RegistrySafe 'fixture' -Ancestor
 $global:rules = @(New-TestRule 'S-1-5-32-545' 32)
-Assert-RegistrySafe 'fixture' -Ancestor
+Expect-Failure 'class=users; rights=0x00000020; affected=0x00000020' { Assert-RegistrySafe 'fixture' -Ancestor }
 $global:rules = @(New-TestRule 'S-1-5-32-545' 32)
-Expect-Failure 'unsafe access' { Assert-RegistrySafe 'fixture' }
+Expect-Failure 'class=users; rights=0x00000020; affected=0x00000020' { Assert-RegistrySafe 'fixture' }
 $global:rules = @(New-TestRule 'S-1-5-32-545' 2 $true)
 Assert-RegistrySafe 'fixture'
 $global:rules = @()

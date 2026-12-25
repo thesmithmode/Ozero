@@ -136,36 +136,36 @@ private val routingRegionLabels = mapOf(
             "Адреса выбранной страны пойдут напрямую. " +
                 "Остальной трафик пойдёт через VPN. " +
                 "Ранее заданные правила сохранят приоритет."
-        ),
+            ),
         "en" to (
             "Addresses in the selected country go direct. " +
                 "Other traffic uses the VPN. " +
                 "Earlier rules keep priority."
-        ),
+            ),
     ),
     "routing_region_same_fallback" to mapOf(
         "ru" to (
             "Действие региона совпадает с финальным действием. " +
                 "Измените финальное действие, " +
                 "если выбор страны должен менять маршрут."
-        ),
+            ),
         "en" to (
             "The region action matches the final action. " +
                 "Change the final action if selecting a country " +
                 "should change routing."
-        ),
+            ),
     ),
     "routing_region_windows_effect" to mapOf(
         "ru" to (
             "В Windows Direct недоступен. Регион идёт через активный VPN. " +
                 "После выбора можно изменить группу и " +
                 "выбрать другой доступный движок."
-        ),
+            ),
         "en" to (
             "Direct is unavailable on Windows. The region uses the active VPN. " +
                 "After selection, edit the group to choose " +
                 "another available engine."
-        ),
+            ),
     ),
     "routing_region_search_hint" to mapOf("ru" to "Страна или код ISO", "en" to "Country or ISO code"),
     "routing_region_no_results" to mapOf("ru" to "Нет совпадений", "en" to "No matching countries"),
