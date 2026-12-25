@@ -9,6 +9,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Arrays
 import javax.swing.SwingUtilities
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -457,9 +458,25 @@ internal fun DesktopAppState.importDesktopBackupCategories(requested: Set<Backup
         return
     }
     val onboardingImport = onboarding
+    val backupDialogs = backupDialogLauncher
+    val importLanguage = DesktopStrings.resolveTag(userPreferences.languageTag)
     launchDesktopBackup(password, restoring = true) {
         val result = try {
-            runCatching { prepareBackupImport(source.toPath(), androidArchive, password, requested, onboardingImport) }
+            Result.success(
+                prepareBackupImport(
+                    source.toPath(),
+                    androidArchive,
+                    password,
+                    requested,
+                    onboardingImport,
+                    importLanguage,
+                    backupDialogs,
+                ),
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Result.failure(failure)
         } finally {
             password.fill('\u0000')
         }
@@ -469,17 +486,21 @@ internal fun DesktopAppState.importDesktopBackupCategories(requested: Set<Backup
 
 private class InvalidAndroidConnectionArchive(cause: Exception) : Exception(cause)
 
+private class BackupImportConfirmationDeclined : Exception()
+
 private class ImportedDesktopBackup(
     val restored: PreparedDesktopRestore,
     val transfer: AndroidConnectionTransfer?,
 )
 
-private fun DesktopAppState.prepareBackupImport(
+private suspend fun DesktopAppState.prepareBackupImport(
     source: Path,
     androidArchive: Boolean,
     password: CharArray,
     requested: Set<BackupCategory>,
     onboardingImport: Boolean,
+    importLanguage: String,
+    backupDialogs: DesktopBackupDialogLauncher,
 ): ImportedDesktopBackup {
     val transfer = if (androidArchive) {
         val existing = if (BackupCategory.CORE in requested) {
@@ -502,6 +523,18 @@ private fun DesktopAppState.prepareBackupImport(
     } else {
         null
     }
+    val affectedGroups = transfer?.routingGroupsNeedingConfirmation ?: 0
+    if (affectedGroups > 0) {
+        val accepted = withContext(Dispatchers.Main) {
+            backupDialogs.confirmImportWarning(
+                DesktopStrings.get("desktop_android_backup_import_warning_title", importLanguage),
+                DesktopStrings.get(
+                    "desktop_android_backup_routing_groups_warning", importLanguage, affectedGroups,
+                ),
+            )
+        }
+        if (!accepted) throw BackupImportConfirmationDeclined()
+    }
     val archive = transfer?.data ?: DesktopBackupArchive.read(source, password)
     return ImportedDesktopBackup(restoreDesktopBackup(archive, requested, onboardingImport), transfer)
 }
@@ -519,6 +552,8 @@ private fun DesktopAppState.publishBackupImport(result: Result<ImportedDesktopBa
                 DesktopStrings.get("desktop_android_backup_invalid", language)
             is NoPortableAndroidConnectionsException ->
                 DesktopStrings.get("desktop_android_backup_no_connections", language)
+            is BackupImportConfirmationDeclined ->
+                DesktopStrings.get("desktop_android_backup_import_cancelled", language)
             is UnreadableBackupSource -> DesktopStrings.get("desktop_android_backup_current_unreadable", language)
             else -> desktopRestoreError(failure)
         }
@@ -542,10 +577,12 @@ private fun DesktopAppState.androidConnectionTransferMessage(transfer: AndroidCo
                 ),
             )
         }
-        if (transfer.omittedRoutingGroups > 0) {
+        if (transfer.routingGroupsNeedingConfirmation > 0) {
             add(
                 DesktopStrings.get(
-                    "desktop_android_backup_routing_groups_omitted", language, transfer.omittedRoutingGroups,
+                    "desktop_android_backup_routing_groups_changed",
+                    language,
+                    transfer.routingGroupsNeedingConfirmation,
                 ),
             )
         }

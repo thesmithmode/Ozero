@@ -248,17 +248,18 @@ internal class AndroidConnectionBackupTest {
             },
         )
 
-        val restored = checkNotNull(
-            AndroidConnectionBackup.decode(
-                bytes,
-                DesktopBackupData(DesktopUserPreferences(languageTag = "en"), emptyList()),
-                setOf(BackupCategory.CORE),
-            ).data.routingConfig,
+        val transfer = AndroidConnectionBackup.decode(
+            bytes,
+            DesktopBackupData(DesktopUserPreferences(languageTag = "en"), emptyList()),
+            setOf(BackupCategory.CORE),
         )
+        val restored = checkNotNull(transfer.data.routingConfig)
 
         assertEquals(listOf("any-app", "domain"), restored.groups.map { it.id })
         assertTrue(restored.groups.first().sources.processNames.isEmpty())
         assertEquals(listOf("example.org"), restored.groups.first().sources.domainSuffixes)
+        assertEquals(1, transfer.omittedRoutingGroups)
+        assertEquals(2, transfer.routingGroupsNeedingConfirmation)
     }
 
     @Test
@@ -319,6 +320,7 @@ internal class AndroidConnectionBackupTest {
         val appTransfer = AndroidConnectionBackup.decode(appBytes, existing, setOf(BackupCategory.CORE))
         assertTrue(checkNotNull(appTransfer.data.routingConfig).groups.isEmpty())
         assertEquals(1, appTransfer.omittedRoutingGroups)
+        assertEquals(1, appTransfer.routingGroupsNeedingConfirmation)
         // An unselected category cannot modify or reject the desktop policy.
         val unselected = AndroidConnectionBackup.decode(bytes, existing, setOf(BackupCategory.MASQUE))
         assertEquals(policy, checkNotNull(unselected.data.routingConfig))
@@ -488,6 +490,8 @@ internal class MainAndroidConnectionTransferTest : MainDesktopActionFixture() {
             backupDialogLauncher = object : DesktopBackupDialogLauncher {
                 override fun chooseBackupFile(save: Boolean) = input.toFile()
                 override fun requestPassword(confirm: Boolean): CharArray? = error("Unexpected password request")
+
+                override fun confirmImportWarning(title: String, message: String): Boolean = true
             }
             writePolicy(policy)
             SwingUtilities.invokeAndWait { importDesktopBackupCategories(setOf(BackupCategory.CORE)) }
@@ -509,10 +513,143 @@ internal class MainAndroidConnectionTransferTest : MainDesktopActionFixture() {
             assertTrue(
                 desktopBackupMessage.orEmpty().contains(
                     DesktopStrings.get(
-                        "desktop_android_backup_routing_groups_omitted",
+                        "desktop_android_backup_routing_groups_changed",
                         DesktopStrings.resolveTag(userPreferences.languageTag), 1,
                     ),
                 ),
+            )
+        }
+    }
+
+    @Test
+    fun `routing import confirms adjusted groups before commit and uses the decoded snapshot`() {
+        val input = home.resolve("routing-snapshot.ozb")
+        val original = RoutingConfig(finalAction = RoutingGroupAction.Block)
+        val imported = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    "partial-app", "App and domain", true, RoutingGroupAction.Block,
+                    RoutingGroupSources(
+                        processNames = listOf("com.example.app"),
+                        domainSuffixes = listOf("example.org"),
+                    ),
+                ),
+            ),
+        )
+        val replacement = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    "replacement", "Replacement", true, RoutingGroupAction.Block,
+                    RoutingGroupSources(domains = listOf("replacement.example")),
+                ),
+            ),
+        )
+        fun payload(policy: RoutingConfig) = portableAndroidBackup { fixture ->
+            fixture.copy(
+                settings = androidBackupSettings.copy(
+                    fptnToken = null, operaRegion = null, operaSelection = null, operaServerAddress = null,
+                    routingConfigJson = DesktopRoutingConfigJson.toJson(policy),
+                ),
+                warpSlots = emptyList(),
+                singbox = null,
+            )
+        }
+        Files.write(input, payload(imported))
+        val replacementBytes = payload(replacement)
+        val initialDesktopPolicy = RoutingConfig(finalAction = RoutingGroupAction.Block, privateDirect = false)
+        with(desktop) {
+            ui = DesktopAppUiOverrides()
+            routingPolicyStore.saveConfig(initialDesktopPolicy)
+            backupDialogLauncher = object : DesktopBackupDialogLauncher {
+                override fun chooseBackupFile(save: Boolean) = input.toFile()
+                override fun requestPassword(confirm: Boolean): CharArray? = error("Unexpected password request")
+
+                override fun confirmImportWarning(title: String, message: String): Boolean {
+                    assertEquals(initialDesktopPolicy, routingPolicyStore.loadConfig())
+                    val language = DesktopStrings.resolveTag(userPreferences.languageTag)
+                    assertEquals(DesktopStrings.get("desktop_android_backup_import_warning_title", language), title)
+                    assertEquals(
+                        DesktopStrings.get("desktop_android_backup_routing_groups_warning", language, 1),
+                        message,
+                    )
+                    assertFalse(message.contains("desktop_android_backup_routing_groups_warning"))
+                    Files.write(input, replacementBytes)
+                    return true
+                }
+            }
+            SwingUtilities.invokeAndWait { importDesktopBackupCategories(setOf(BackupCategory.CORE)) }
+            awaitUi { !desktopBackupBusy && desktopBackupMessage != null }
+
+            val restored = checkNotNull(routingPolicyStore.loadConfig())
+            assertEquals(listOf("partial-app"), restored.groups.map { it.id })
+            assertTrue(restored.groups.single().sources.processNames.isEmpty())
+            assertEquals(listOf("example.org"), restored.groups.single().sources.domainSuffixes)
+            assertTrue(
+                desktopBackupMessage.orEmpty().contains(
+                    DesktopStrings.get(
+                        "desktop_android_backup_routing_groups_changed",
+                        DesktopStrings.resolveTag(userPreferences.languageTag),
+                        1,
+                    ),
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun `declining routing import confirmation leaves settings unchanged`() {
+        val input = home.resolve("routing-decline.ozb")
+        val original = RoutingConfig(finalAction = RoutingGroupAction.Block)
+        val incompatible = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    "all-app", "App and domain", true, RoutingGroupAction.Direct,
+                    RoutingGroupSources(
+                        processNames = listOf("com.example.app"),
+                        domainSuffixes = listOf("direct.example"),
+                    ),
+                    matchAll = true,
+                ),
+            ),
+        )
+        Files.write(
+            input,
+            portableAndroidBackup { fixture ->
+                fixture.copy(
+                    settings = androidBackupSettings.copy(
+                        fptnToken = null, operaRegion = null, operaSelection = null, operaServerAddress = null,
+                        routingConfigJson = DesktopRoutingConfigJson.toJson(incompatible),
+                    ),
+                    warpSlots = emptyList(),
+                    singbox = null,
+                )
+            },
+        )
+        with(desktop) {
+            ui = DesktopAppUiOverrides()
+            routingPolicyStore.saveConfig(original)
+            val preferencesBefore = checkNotNull(preferencesStore.snapshot())
+            val profilesBefore = checkNotNull(warpProfileStore.snapshot())
+            val subscriptionsBefore = checkNotNull(subscriptionStore.snapshot())
+            backupDialogLauncher = object : DesktopBackupDialogLauncher {
+                override fun chooseBackupFile(save: Boolean) = input.toFile()
+                override fun requestPassword(confirm: Boolean): CharArray? = error("Unexpected password request")
+                override fun confirmImportWarning(title: String, message: String): Boolean = false
+            }
+            SwingUtilities.invokeAndWait { importDesktopBackupCategories(setOf(BackupCategory.CORE)) }
+            awaitUi { !desktopBackupBusy && desktopBackupMessage != null }
+
+            assertEquals(original, routingPolicyStore.loadConfig())
+            org.junit.jupiter.api.Assertions.assertArrayEquals(preferencesBefore, preferencesStore.snapshot())
+            org.junit.jupiter.api.Assertions.assertArrayEquals(profilesBefore, warpProfileStore.snapshot())
+            org.junit.jupiter.api.Assertions.assertArrayEquals(subscriptionsBefore, subscriptionStore.snapshot())
+            assertFalse(desktopBackupRecoveryRequired)
+            assertEquals(
+                DesktopStrings.get(
+                    "desktop_android_backup_import_cancelled",
+                    DesktopStrings.resolveTag(userPreferences.languageTag),
+                ),
+                desktopBackupMessage,
             )
         }
     }

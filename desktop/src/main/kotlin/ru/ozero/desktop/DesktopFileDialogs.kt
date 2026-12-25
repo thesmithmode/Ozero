@@ -110,12 +110,23 @@ internal class DesktopFileDialogs(private val show: (FileDialog) -> Unit) {
 internal interface DesktopBackupDialogLauncher {
     fun chooseBackupFile(save: Boolean): File?
     fun requestPassword(confirm: Boolean): CharArray?
+
+    fun confirmImportWarning(title: String, message: String): Boolean = false
 }
 
 internal object SystemDesktopBackupDialogLauncher : DesktopBackupDialogLauncher {
     override fun chooseBackupFile(save: Boolean): File? = chooseDesktopBackupFile(save)
 
     override fun requestPassword(confirm: Boolean): CharArray? = requestDesktopBackupPassword(confirm)
+
+    override fun confirmImportWarning(title: String, message: String): Boolean =
+        JOptionPane.showConfirmDialog(
+            null,
+            message,
+            title,
+            JOptionPane.YES_NO_OPTION,
+            JOptionPane.WARNING_MESSAGE,
+        ) == JOptionPane.YES_OPTION
 }
 
 internal fun requestDesktopBackupPassword(

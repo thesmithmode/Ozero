@@ -83,6 +83,7 @@ internal object AndroidConnectionBackup {
         var pausedRefresh = false
         var omittedProfiles = 0
         var omittedRoutingGroups = 0
+        var routingGroupsNeedingConfirmation = 0
         var byeDpiSkipped = 0
         if (BackupCategory.CORE in requested) {
             val core = transferCore(root, restored)
@@ -91,6 +92,7 @@ internal object AndroidConnectionBackup {
                 pausedRefresh = core.pausedConnectedOnlyRefresh
                 omittedProfiles = core.omittedProfiles
                 omittedRoutingGroups = core.omittedRoutingGroups
+                routingGroupsNeedingConfirmation = core.routingGroupsNeedingConfirmation
             }
         }
         if (BackupCategory.MASQUE in requested && root.has("masque")) {
@@ -117,6 +119,7 @@ internal object AndroidConnectionBackup {
         return AndroidConnectionTransfer(
             restored, pausedRefresh, omittedProfiles, byeDpiSkipped,
             omittedRoutingGroups = omittedRoutingGroups,
+            routingGroupsNeedingConfirmation = routingGroupsNeedingConfirmation,
         )
     }
 
@@ -135,7 +138,7 @@ internal object AndroidConnectionBackup {
             require(FptnDesktopTokenParser.parse(it) is FptnTokenParseResult.Parsed) { "Invalid Android FPTN token" }
         }
         val opera = restoreOpera(settings, existing.preferences)
-        val (routing, omittedRoutingGroups) = restoreRouting(settings)
+        val (routing, omittedRoutingGroups, routingGroupsNeedingConfirmation) = restoreRouting(settings)
         val hasConnectionProfiles = singbox != null || warp != null || fptn != null
         if (!hasConnectionProfiles && opera == null && routing == null) return null
         val preferences = singbox?.preferences(opera ?: existing.preferences) ?: (opera ?: existing.preferences)
@@ -170,12 +173,13 @@ internal object AndroidConnectionBackup {
         return AndroidConnectionTransfer(
             data, singbox?.pausedConnectedOnlyRefresh == true,
             singbox?.omittedProfiles ?: 0, omittedRoutingGroups = omittedRoutingGroups,
+            routingGroupsNeedingConfirmation = routingGroupsNeedingConfirmation,
         )
     }
 
     private fun restoreRouting(
         settings: JSONObject,
-    ): Pair<ru.ozero.shared.routingui.RoutingConfig?, Int> {
+    ): Triple<ru.ozero.shared.routingui.RoutingConfig?, Int, Int> {
         // Android uses an empty string to clear its own policy. It has no portable
         // desktop equivalent; leave the existing desktop policy intact in that case.
         return if (settings.has("routingConfigJson") && !settings.isNull("routingConfigJson")) {
@@ -187,8 +191,10 @@ internal object AndroidConnectionBackup {
                 // Keep an ANY group after dropping that selector (which narrows its match set).
                 // An ALL group cannot be weakened without broadening Direct or Block, so omit it.
                 var omitted = 0
+                var affected = 0
                 val groups = policy.groups.mapNotNull { group ->
                     if (group.sources.processNames.isEmpty()) return@mapNotNull group
+                    affected++
                     if (group.matchAll) {
                         omitted++
                         return@mapNotNull null
@@ -201,10 +207,10 @@ internal object AndroidConnectionBackup {
                         group.copy(sources = portableSources)
                     }
                 }
-                policy.copy(groups = groups) to omitted
-            } ?: (null to 0)
+                Triple(policy.copy(groups = groups), omitted, affected)
+            } ?: Triple(null, 0, 0)
         } else {
-            null to 0
+            Triple(null, 0, 0)
         }
     }
 
@@ -267,6 +273,7 @@ internal class AndroidConnectionTransfer(
     val omittedProfiles: Int,
     val byeDpiSkipped: Int = 0,
     val omittedRoutingGroups: Int = 0,
+    val routingGroupsNeedingConfirmation: Int = 0,
 )
 
 internal class NoPortableAndroidConnectionsException : IllegalArgumentException("No selected portable connections")
