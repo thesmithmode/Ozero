@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import kotlin.test.Test
@@ -96,6 +97,32 @@ abstract class RoutingPolicyEditorContentTest {
         onNodeWithTag(RoutingPolicyEditorTags.IMPORT).assertIsNotEnabled()
         onNodeWithTag(RoutingPolicyEditorTags.EXPORT).performClick()
         assertEquals(policy, exported)
+    }
+
+    @Test
+    fun importPanelValidatesInputCallsImportAndCanBeClosed() = runComposeUiTest {
+        val policy = RoutingPolicyModel()
+        var imported: String? = null
+        setContent {
+            MaterialTheme {
+                RoutingPolicyEditorContent(
+                    policy = policy,
+                    engineOptions = engineOptions(),
+                    onPolicyChange = {},
+                    onImportJson = { imported = it },
+                    onExport = {},
+                )
+            }
+        }
+
+        onNodeWithTag(RoutingPolicyEditorTags.IMPORT).performClick()
+        onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT).assertIsNotEnabled()
+        onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON).performTextInput("{\"rules\": []}")
+        onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT).performClick()
+        assertEquals("{\"rules\": []}", imported)
+        onNodeWithTag(RoutingPolicyEditorTags.IMPORT).performClick()
+        onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON).assertDoesNotExist()
+        onNodeWithText("No routing rules yet").assertExists()
     }
 
     private fun engineOptions() = listOf(RoutingEngineOption("warp", "WARP"))

@@ -117,5 +117,18 @@ class RoutingRegionSelectionTest {
         val conflict = RoutingRegionSelection.prepare(conflictingRemote, "CA", directAllowed = true)
         assertEquals(conflictingRemote, conflict.config)
         assertTrue(conflict.error.orEmpty().contains("region-geoip-ca"))
+
+        val conflictingGroup = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    "region-auto-us", "User group", true, RoutingGroupAction.Block,
+                    RoutingGroupSources(domains = listOf("private.example")),
+                ),
+                RoutingRegionSelection.select(RoutingConfig(), "RU", directAllowed = false).groups.single(),
+            ),
+        )
+        val groupConflict = RoutingRegionSelection.prepare(conflictingGroup, "US", directAllowed = false)
+        assertEquals(conflictingGroup, groupConflict.config)
+        assertTrue(groupConflict.error.orEmpty().contains("region ID"))
     }
 }

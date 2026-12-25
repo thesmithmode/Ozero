@@ -65,6 +65,9 @@ fun RoutingRegionSelector(
     }
     val selectedCode = RoutingRegionSelection.selectedCountry(config)
     val selectedName = countries.firstOrNull { it.first.equals(selectedCode, ignoreCase = true) }?.second
+    val selectedGroup = selectedCode?.let { code ->
+        config.groups.lastOrNull { it.id == RoutingRegionSelection.GROUP_ID_PREFIX + code }
+    }
     var dialogOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var selectionError by remember { mutableStateOf<String?>(null) }
@@ -77,12 +80,18 @@ fun RoutingRegionSelector(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(localizedText("routing_region_title"), style = MaterialTheme.typography.titleMedium)
                 Text(
-                    selectedName?.let { "$it ($selectedCode)" } ?: localizedText("routing_region_none"),
+                    selectedName?.let { "$it (${selectedCode?.uppercase()})" } ?: localizedText("routing_region_none"),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if (selectedCode != null) {
                     Text(
-                        localizedText(if (directAllowed) "routing_region_direct" else "routing_region_vpn"),
+                        localizedText(
+                            if (selectedGroup?.action?.kind == RoutingGroupActionKind.DIRECT) {
+                                "routing_region_direct"
+                            } else {
+                                "routing_region_vpn"
+                            },
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                     )
                 }
