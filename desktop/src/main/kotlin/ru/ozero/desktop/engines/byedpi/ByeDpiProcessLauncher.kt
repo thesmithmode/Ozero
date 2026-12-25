@@ -68,7 +68,9 @@ internal class JvmManagedByeDpiProcess(private val process: Process) : ByeDpiMan
 
     override fun drainOutputWithoutLogging() {
         outputReader = DesktopEngineOutputLogger("ByeDPI").drainProtocol(process.inputStream, onFinished = {}) { line ->
-            if (isByeDpiLocalBindCollision(line)) localBindCollision = true
+            if (isByeDpiLocalBindCollision(line, System.getProperty("os.name").startsWith("Windows", true))) {
+                localBindCollision = true
+            }
         }
     }
 
@@ -102,9 +104,12 @@ internal class JvmManagedByeDpiProcess(private val process: Process) : ByeDpiMan
 
 /**
  * The pinned upstream listen_socket calls uniperror("bind"): error.h prints GetLastError on Windows
- * and perror on Unix. The diagnostic omits the port; the caller also checks that its port is occupied.
+ * and perror on Unix. On Windows, binding with SO_REUSEADDR against a socket held with
+ * SO_EXCLUSIVEADDRUSE reports WSAEACCES (10013), not WSAEADDRINUSE (10048).
+ * The diagnostic omits the port; the caller also checks that its port is occupied.
  * https://github.com/hufrea/byedpi/blob/7efde1b1296eaaa187b70e951894dde17527489c/proxy.c#L965
  */
-internal fun isByeDpiLocalBindCollision(line: String): Boolean =
+internal fun isByeDpiLocalBindCollision(line: String, windows: Boolean = false): Boolean =
     line.equals("bind: 10048", ignoreCase = true) ||
+        (windows && line.equals("bind: 10013", ignoreCase = true)) ||
         line.equals("bind: Address already in use", ignoreCase = true)

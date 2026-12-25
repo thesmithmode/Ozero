@@ -36,13 +36,38 @@ $f.dump = 'ozero-network-service-installer-v1'
 if ($f.imports -ne 1 -or $f.status -ne 'Stopped' -or ($f.transitions -join ',') -ne 'Stopped/60') {
     throw 'Uninstall must load the module and wait for the broker to stop'
 }
-Check-Log '^stop,delete,remove Ozero,remove NetworkService$'
+Check-Log '^stop,delete,remove Ozero,remove installed-runtime-owner.txt$'
+if (!$f.paths.NetworkService) { throw 'Uninstall removed unfamiliar service data' }
 Reset-Fixture
 $f = $global:ozFake
 $f.status = 'Running'
 $f.paths.Ozero = $f.paths.NetworkService = $f.paths['installed-runtime-owner.txt'] = $f.paths['installed-msi-owner.txt'] = $true
 $f.dump = 'ozero-network-service-installer-v1'
 Expect-Error 'ownership conflicts with an MSI' { & $remove $pin }
+Check-Log '^$'
+Reset-Fixture
+$f = $global:ozFake
+$f.status = 'Running'
+$f.paths.OzeroServiceApp = $f.paths.NetworkService = $f.paths['installed-runtime-owner.txt'] = $true
+$f.dump = 'ozero-network-service-installer-v1'
+$f.executable = Join-Path $f.ProgramFiles 'OzeroServiceApp/Ozero.exe'
+$f.image = '"{0}" --windows-network-service' -f $f.executable
+$f.registryEntries = @([pscustomobject]@{ PSPath = 'Registry::test'; PSChildName = '{01234567-89AB-CDEF-0123-456789ABCDEF}'; DisplayName = 'Ozero'; WindowsInstaller = 1 })
+& $remove $pin -Standalone
+Check-Log '^stop,delete,remove OzeroServiceApp,remove installed-runtime-owner.txt$'
+if ($f.registryEntries.Count -ne 1) { throw 'Standalone removal changed the MSI registration' }
+Reset-Fixture
+$f = $global:ozFake
+$f.status = 'Running'
+$f.paths.OzeroServiceApp = $f.paths.NetworkService = $f.paths['installed-runtime-owner.txt'] = $true
+$f.dump = 'ozero-network-service-installer-v1'
+Expect-Error 'different runtime' { & $remove $pin -Standalone }
+Check-Log '^$'
+Reset-Fixture
+$f = $global:ozFake
+$f.status = 'Running'
+$f.paths['OzeroServiceApp.update-backup'] = $true
+Expect-Error 'previous update left recovery data' { & $remove $pin -Standalone }
 Check-Log '^$'
 Reset-Fixture
 $f = $global:ozFake
@@ -58,7 +83,8 @@ $f = $global:ozFake
 $f.status = 'Running'
 $f.paths.Ozero = $f.paths.NetworkService = $true
 & $remove $pin
-Check-Log '^stop,delete,remove NetworkService$'
+Check-Log '^stop,delete$'
+if (!$f.paths.NetworkService) { throw 'Uninstall removed unfamiliar service data' }
 
 foreach ($mode in 'stop','timeout','journal') {
     Reset-Fixture
@@ -202,6 +228,8 @@ $f.status = $null
 $f.registryEntries = @([pscustomobject]@{ PSPath = 'Registry::test'; PSChildName = $guid; DisplayName = 'Ozero'; WindowsInstaller = 1 })
 Expect-Error 'MSI registration exists without its runtime' { & $install $pin $hash }
 Check-Log '^$'
+Expect-Error 'MSI registration exists' { & $install $pin $hash -Standalone }
+Check-Log '^$'
 Reset-Fixture
 $f = $global:ozFake
 $f.status = $null
@@ -245,6 +273,51 @@ $f = $global:ozFake
 $f.installRootAttributes = [IO.FileAttributes]::ReparsePoint
 Expect-Error 'Service data directory cannot be a reparse point' { Set-OzeroServiceDataAcl (Join-Path $f.ProgramData 'Ozero/NetworkService') }
 Check-Log '^$'
+# Allow only trusted owners and read/execute for untrusted principals.
+Reset-Fixture
+$f = $global:ozFake
+$f.aclRules = @(New-TestAclRule 'S-1-5-32-545' 0x1200A9)
+Assert-OzeroSafeTree $sandbox
+$f.aclRules = @(New-TestAclRule 'S-1-5-32-545' -2147483648)
+Assert-OzeroSafeTree $sandbox
+$f.aclRules = @(New-TestAclRule 'S-1-5-32-545' 0x1F01FF 'Deny')
+Assert-OzeroSafeTree $sandbox
+foreach ($right in @(0x2, 0x4, 0x10, 0x40, 0x100, 0x10000, 0x40000, 0x80000, 0x40000000, 0x10000000)) {
+    $f.aclRules = @(New-TestAclRule 'S-1-5-32-545' $right)
+    Expect-Error 'Untrusted write access' { Assert-OzeroSafeTree $sandbox }
+}
+$f.aclRules = @(New-TestAclRule 'S-1-5-32-544' 0x1F01FF)
+Assert-OzeroSafeTree $sandbox
+$inheritedOnly = New-TestAclRule 'S-1-3-0' 0x1F01FF
+$inheritedOnly.PropagationFlags = [Security.AccessControl.PropagationFlags]::InheritOnly
+$f.aclRules = @($inheritedOnly)
+Assert-OzeroSafeTree $sandbox
+$f.aclRules = @(New-TestAclRule 'S-1-5-32-544' 0x1F01FF)
+$nested = Join-Path $sandbox 'nested'
+$file = Join-Path $nested 'app.jar'
+$f.safeItems[$sandbox] = @{ Attributes = 0; PSIsContainer = $true }
+$f.safeItems[$nested] = @{ Attributes = 0; PSIsContainer = $true }
+$f.safeItems[$file] = @{ Attributes = 0; PSIsContainer = $false }
+$f.safeChildren[$sandbox] = @(@{ FullName = $nested })
+$f.safeChildren[$nested] = @(@{ FullName = $file })
+$f.aclRulesByPath[$file] = @(New-TestAclRule 'S-1-5-32-545' 0x2)
+Expect-Error 'Untrusted write access' { Assert-OzeroSafeTree $sandbox }
+$f.aclRulesByPath[$file] = @(New-TestAclRule 'S-1-5-32-545' 0x1200A9)
+Assert-OzeroSafeTree $sandbox
+$f.safeItems[$nested] = @{ Attributes = [IO.FileAttributes]::ReparsePoint; PSIsContainer = $true }
+Expect-Error 'Untrusted reparse point' { Assert-OzeroSafeTree $sandbox }
+$f.safeItems.Clear()
+$f.safeChildren.Clear()
+$f.aclRulesByPath.Clear()
+$f.aclOwner = 'S-1-5-21-100-100-100-1000'
+Expect-Error 'Untrusted owner' { Assert-OzeroSafeTree $sandbox }
+$f.aclOwner = 'S-1-5-18'
+$f.aclFailure = $true
+Expect-Error 'ACL unavailable' { Assert-OzeroSafeTree $sandbox }
+$f.aclFailure = $false
+$f.rootAttributes = [IO.FileAttributes]::ReparsePoint
+Expect-Error 'Untrusted reparse point' { Assert-OzeroSafeTree $sandbox }
+
 foreach ($cmd in '/grant:r','/inheritance:r','/setowner') {
     Reset-Fixture
     $global:ozFake.failAcl = $cmd
@@ -258,6 +331,7 @@ foreach ($cmd in '/grant:r','/inheritance:r','/setowner') {
 
 Reset-Fixture
 Expect-Error 'runtime is missing' { & $update $pin $hash }
+Expect-Error 'runtime is missing' { & $update $pin $hash -Standalone }
 Reset-Fixture
 $f = $global:ozFake
 $f.paths['Ozero.exe'] = $f.paths.Ozero = $true
@@ -287,6 +361,12 @@ $f = $global:ozFake
 $f.paths['Ozero.exe'] = $f.paths.Ozero = $true
 $f.installedSignatureStatus = 'HashMismatch'
 Expect-Error 'installed launcher signature' { & $update $pin $hash }
+Check-Log '^$'
+Reset-Fixture
+$f = $global:ozFake
+$f.paths['Ozero.exe'] = $f.paths.Ozero = $true
+$f.filesByPath[(Join-Path $f.ProgramFiles 'Ozero')] = @('Ozero.exe', 'package.sha256', 'user-file.txt')
+Expect-Error 'file set' { & $update $pin $hash }
 Check-Log '^$'
 Reset-Fixture
 $f = $global:ozFake
@@ -337,6 +417,13 @@ foreach ($mode in 'sdset','failure','move','acl','success') {
         }
     }
 }
+Reset-Fixture
+$f = $global:ozFake
+$f.paths['Ozero.exe'] = $f.paths.Ozero = $true
+$f.status = 'Running'
+& $update $pin $hash -KeepBackup
+if (!$f.paths.Ozero -or !$f.paths['Ozero.update-backup']) { throw 'Two-phase update did not retain the previous runtime' }
+if ($f.log -contains 'remove Ozero.update-backup') { throw 'Two-phase update deleted its rollback copy' }
 Reset-Fixture
 $f = $global:ozFake
 $f.paths['Ozero.exe'] = $f.paths.Ozero = $true
@@ -410,6 +497,26 @@ foreach ($leaf in 'network-lease.bin','dns-recovery.bin','warp-lease.bin','HevRu
 }
 Reset-Fixture
 $f = $global:ozFake
+$f.paths.Ozero = $f.paths.NetworkService = $f.paths['installed-runtime-owner.txt'] = $true
+$f.dump = 'ozero-network-service-installer-v1'
+$f.filesByPath[(Join-Path $f.ProgramFiles 'Ozero')] = @('Ozero.exe', 'package.sha256', 'user-file.txt')
+Expect-Error 'file set' { & $remove $pin }
+Check-Log '^$'
+Reset-Fixture
+$f = $global:ozFake
+$f.paths.Ozero = $f.paths.NetworkService = $f.paths['installed-runtime-owner.txt'] = $true
+$f.dump = 'ozero-network-service-installer-v1'
+$f.installedManifestMissing = $true
+Expect-Error 'Installed package manifest is missing' { & $remove $pin }
+Check-Log '^$'
+Reset-Fixture
+$f = $global:ozFake
+$f.paths.NetworkService = $true
+$f.safeChildren[(Join-Path $f.ProgramData 'Ozero/NetworkService')] = @()
+& $remove $pin
+Check-Log 'remove NetworkService$'
+Reset-Fixture
+$f = $global:ozFake
 $f.status = $null
 & $remove $pin
 Check-Log '^$'
@@ -422,7 +529,8 @@ $f.paths.Ozero = $f.paths.NetworkService = $true
 $f.paths['installed-runtime-owner.txt'] = $true
 $f.dump = 'ozero-network-service-installer-v1'
 & $remove $pin
-Check-Log 'delete,remove Ozero,remove NetworkService$'
+Check-Log 'delete,remove Ozero,remove installed-runtime-owner.txt$'
+if (!$f.paths.NetworkService) { throw 'Uninstall removed unfamiliar service data' }
 
 Reset-Fixture
 $f = $global:ozFake

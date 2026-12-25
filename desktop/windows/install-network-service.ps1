@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$ExpectedThumbprint,
-    [Parameter(Mandatory = $true)][string]$ExpectedPackageManifestSha256
+    [Parameter(Mandatory = $true)][string]$ExpectedPackageManifestSha256,
+    [switch]$Standalone
 )
 $ErrorActionPreference = 'Stop'
 
@@ -25,13 +26,20 @@ function Assert-Administrator {
 }
 
 Assert-Administrator
+Assert-OzeroProtectedParent -Path $env:ProgramFiles
 $packageRoot = Join-Path $PSScriptRoot 'package'
 Test-OzeroPackage -Root $packageRoot -ExpectedManifestSha256 $ExpectedPackageManifestSha256 -ExpectedThumbprint $ExpectedThumbprint
 
-$installDir = Join-Path $env:ProgramFiles 'Ozero'
+$runtimeName = if ($Standalone) { 'OzeroServiceApp' } else { 'Ozero' }
+$installDir = Join-Path $env:ProgramFiles $runtimeName
 $serviceExe = Join-Path $installDir 'Ozero.exe'
 $dataDir = Join-Path $env:ProgramData 'Ozero\NetworkService'
+$dataRoot = Split-Path -Parent $dataDir
+Assert-OzeroSafeAncestors -Path $installDir
+Assert-OzeroSafeAncestors -Path $dataRoot
+if (Test-Path -LiteralPath $dataRoot) { Assert-OzeroSafeTree -Root $dataRoot }
 $installDirectoryExisted = Test-Path -LiteralPath $installDir
+if ($installDirectoryExisted) { Assert-OzeroSafeTree -Root $installDir }
 $existing = Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue
 if ($existing) {
     throw 'The Ozero network service already exists. Preserve it and use the signed updater.'
@@ -41,6 +49,9 @@ $runtimeMarker = Join-Path $dataDir 'installed-runtime-owner.txt'
 $msiMarker = Join-Path $dataDir 'installed-msi-owner.txt'
 $msiMarkerCreated = $false
 $msiProductCode = Get-OzeroMsiProductCode
+if ($Standalone -and $msiProductCode) {
+    throw 'An Ozero MSI registration exists. Preserve it and use its original installer.'
+}
 if (-not $installDirectoryExisted -and $msiProductCode) {
     throw 'An Ozero MSI registration exists without its runtime. Preserve it and repair the MSI installation.'
 }

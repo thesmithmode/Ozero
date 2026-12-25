@@ -26,6 +26,9 @@ class ByeDpiStartupBindOutputTest {
         )) {
             assertFalse(isByeDpiLocalBindCollision(line), line)
         }
+        assertTrue(isByeDpiLocalBindCollision("bind: 10013", windows = true))
+        assertFalse(isByeDpiLocalBindCollision("connect: 10013", windows = true))
+        assertFalse(isByeDpiLocalBindCollision("bind: 10013 extra", windows = true))
     }
 
     @Test

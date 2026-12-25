@@ -30,13 +30,13 @@ function Convert-TestSource($path) {
                 { $_ -in @('Get-Service','Start-Service','Stop-Service','Get-CimInstance','Start-Process',
                     'Get-AuthenticodeSignature','sc.exe','icacls.exe','Start-Sleep','New-Item','Copy-Item',
                     'Move-Item','Remove-Item','Get-ChildItem','Get-Content','Get-FileHash','Get-Item',
-                    'Set-Content','Test-Path','Resolve-Path','Get-ItemProperty') } {
+                    'Set-Content','Test-Path','Resolve-Path','Get-ItemProperty','Get-Acl') } {
                     $token = $node.CommandElements[0].Extent
                     Edit $token.StartOffset $token.Text.Length "Mock-$cmd"
                 }
                 { $_ -in @('Join-Path','Split-Path','ConvertTo-Json','Out-Null','Write-Host','Import-Module',
                     'Export-ModuleMember','Assert-Administrator','Assert-PinnedSignature','Test-OzeroPackage','Get-OzeroMsiProductCode',
-                    'Set-OzeroInstallAcl','Set-OzeroServiceDataAcl','Wait-OzeroServiceTransition',
+                    'Set-OzeroInstallAcl','Set-OzeroServiceDataAcl','New-OzeroProtectedDirectory','Assert-OzeroSafeTree','Assert-OzeroSafeAncestors','Assert-OzeroSafeItem','Assert-OzeroProtectedParent','Wait-OzeroServiceTransition',
                     'Get-OzeroServiceRuntimeSnapshot','Stop-OzeroService') } {}
                 default { throw "Unreviewed command $cmd in $name" }
             }
@@ -46,6 +46,9 @@ function Convert-TestSource($path) {
                 '[Security.Principal.WindowsIdentity]::GetCurrent()' { Edit $span.StartOffset $span.Text.Length '$global:ozFake.identity' }
                 '[Security.Principal.WindowsPrincipal]::new($identity)' { Edit $span.StartOffset $span.Text.Length '$global:ozFake.principal' }
                 '[DateTime]::UtcNow.AddSeconds(15)' { Edit $span.StartOffset $span.Text.Length '$global:ozFake.deadline' }
+                '[Security.AccessControl.DirectorySecurity]::new()' { Edit $span.StartOffset $span.Text.Length '[pscustomobject]@{}' }
+                '$security.SetSecurityDescriptorSddlForm(''O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'')' { Edit $span.StartOffset $span.Text.Length '$null' }
+                '[IO.FileSystemAclExtensions]::Create($directory, $security)' { Edit $span.StartOffset $span.Text.Length '$(Mock-CreateProtectedDirectory $Path)' }
             }
         }
         if ($node -is [MemberExpressionAst] -and $span.Text -eq '[Environment]::Is64BitProcess') {

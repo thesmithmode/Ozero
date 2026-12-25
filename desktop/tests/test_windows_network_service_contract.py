@@ -19,6 +19,75 @@ PACKAGE_STAGER = ROOT / "desktop/windows/Stage-ServicePackage.ps1"
 
 
 class WindowsNetworkServiceContractTest(unittest.TestCase):
+    def test_bootstrapper_registry_and_owned_cleanup_policy(self):
+        powershell = shutil.which("pwsh")
+        if powershell is None:
+            self.skipTest("PowerShell is unavailable")
+        script = ROOT / "desktop/tests/powershell-coverage/bootstrap-cases.ps1"
+        result = subprocess.run(
+            [powershell, "-NoProfile", "-File", str(script)],
+            cwd=ROOT, capture_output=True, text=True, timeout=90,
+        )
+        self.assertEqual(0, result.returncode, result.stderr or result.stdout)
+        self.assertIn("Bootstrapper policy tests passed", result.stdout)
+
+    def test_native_bootstrapper_pins_release_and_checks_real_service_in_smoke(self):
+        native = (ROOT / "desktop/windows/OzeroBootstrapper.cpp").read_text(encoding="utf-8")
+        builder = (ROOT / "desktop/windows/Build-ServiceBootstrapper.ps1").read_text(encoding="utf-8")
+        runner = (ROOT / "desktop/windows/Invoke-ServiceBootstrap.ps1").read_text(encoding="utf-8")
+        smoke = (ROOT / "desktop/windows/Test-ServiceBootstrapper.ps1").read_text(encoding="utf-8")
+        workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
+        self.assertIn("SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)", native)
+        self.assertIn("WinVerifyTrust", native)
+        self.assertIn("CERT_SHA1_HASH_PROP_ID", native)
+        self.assertIn("OZERO_SCRIPT_HASH", native)
+        self.assertIn("CREATE_UNICODE_ENVIRONMENT", native)
+        self.assertIn("OZERO_MANIFEST_HASH", native)
+        self.assertIn("MOVEFILE_DELAY_UNTIL_REBOOT", native)
+        self.assertIn("ERROR_SUCCESS_REBOOT_REQUIRED", native)
+        self.assertIn("OzeroPendingRemoval", runner)
+        self.assertIn("Directory]::Move($setupRoot, $backupRoot)", runner)
+        self.assertIn("-KeepBackup", runner)
+        self.assertIn("OzeroServiceApp", runner)
+        self.assertIn("OZERO_UNINSTALL_HASH", native)
+        self.assertIn("OZERO_MODULE_HASH", native)
+        self.assertIn("Global\\\\OzeroServiceSetup-operation-v1", native)
+        self.assertIn("/DEPENDENTLOADFLAG:0x800", builder)
+        self.assertIn("Set-AuthenticodeSignature", builder)
+        self.assertIn("Test-OzeroPackage", runner)
+        self.assertIn("Assert-Publisher $To", runner)
+        self.assertLess(runner.index("Installer component does not match the signed release"), runner.index("Import-Module"))
+        self.assertIn("Modified bootstrap script was not rejected", smoke)
+        self.assertIn("Modified package manifest was not rejected", smoke)
+        self.assertIn("A different validly signed sidecar was not rejected", smoke)
+        self.assertIn("A later MSI installation changed or collided", smoke)
+        self.assertIn("Remove-Item -LiteralPath $root, $updateRoot, $failureRoot", smoke)
+        self.assertIn("$remove.ExitCode -ne 3010", smoke)
+        self.assertIn("Start-Process -FilePath $bootstrapper -ArgumentList '--install'", smoke)
+        self.assertIn("Start-Process -FilePath $installedExe -ArgumentList '--uninstall'", smoke)
+        self.assertIn("Bootstrapper did not start the network service", smoke)
+        self.assertIn("desktop/windows/Test-ServiceBootstrapper.ps1", workflow)
+        self.assertIn("Exercise installed Windows network service lifecycle after EXE", workflow)
+
+    def test_installer_rejects_untrusted_runtime_and_journal_tree_acls(self):
+        module = PACKAGE_MODULE.read_text(encoding="utf-8")
+        installer = INSTALLER.read_text(encoding="utf-8")
+        updater = UPDATER.read_text(encoding="utf-8")
+        uninstaller = UNINSTALLER.read_text(encoding="utf-8")
+        safe_item = module[module.index("function Assert-OzeroSafeItem"):module.index("function Assert-OzeroSafeTree")]
+        safe_tree = module[module.index("function Assert-OzeroSafeTree"):module.index("function Set-OzeroInstallAcl")]
+        self.assertIn("ReparsePoint", safe_item)
+        self.assertIn("GetOwner([Security.Principal.SecurityIdentifier])", safe_item)
+        self.assertIn("Untrusted write access", safe_item)
+        self.assertIn("0x500D0156", safe_item)
+        self.assertLess(safe_tree.index("Assert-OzeroSafeItem"), safe_tree.index("Get-ChildItem"))
+        self.assertLess(installer.index("Assert-OzeroSafeTree -Root $dataRoot"), installer.index("$runtimeMarker ="))
+        self.assertLess(installer.index("Assert-OzeroSafeTree -Root $installDir"), installer.index("Test-OzeroPackage `"))
+        self.assertLess(updater.index("Assert-OzeroSafeTree -Root $dataRoot"), updater.index("$msiMarker ="))
+        self.assertLess(uninstaller.index("Assert-OzeroSafeTree -Root $dataRoot"), uninstaller.index("Get-Content"))
+        workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
+        self.assertIn("desktop/windows/Test-ServiceAclSafety.ps1", workflow)
+
     def test_windows_route_lookup_has_its_own_bounded_timeout(self):
         source = (SERVICE_SOURCE.parents[1] / "routing/WindowsRouteConfigurator.kt").read_text(encoding="utf-8")
         self.assertIn("COMMAND_TIMEOUT = Duration.ofSeconds(12)", source)
@@ -706,9 +775,8 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
     def test_windows_installed_smoke_launches_with_verified_same_user_limited_token(self):
         workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
         smoke_helper = (ROOT / "desktop/tests/Invoke-LimitedTokenProcess.ps1").read_text(encoding="utf-8")
-        signing_setup = workflow[
-            workflow.index("$signedFiles = @("):workflow.index("New-PackageManifest.ps1")
-        ]
+        signing_start = workflow.index("$signedFiles = @(")
+        signing_setup = workflow[signing_start:workflow.index("New-PackageManifest.ps1", signing_start)]
         installed_smoke = workflow[
             workflow.index("function Invoke-InstalledOzeroCommand"):workflow.index("try {", workflow.index("function Invoke-InstalledOzeroCommand"))
         ]
@@ -923,8 +991,8 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("route-query-result-validated", smoke)
 
     def test_installed_route_observer_processes_mocked_routes_as_six_field_rows(self):
-        powershell = shutil.which("pwsh") or "/workspace/ozero-review-tools/pwsh/pwsh"
-        if not pathlib.Path(powershell).is_file():
+        powershell = shutil.which("pwsh")
+        if powershell is None:
             self.skipTest("PowerShell is unavailable")
         observer = ROOT / "desktop/tests/Invoke-WindowsRouteObserver.ps1"
         with tempfile.TemporaryDirectory() as temp_directory:

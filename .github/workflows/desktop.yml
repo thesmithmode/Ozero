@@ -154,6 +154,12 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12.16'
+      - name: Install IPv4 bound socket guard prerequisites
+        run: |
+          if ! test -x /usr/sbin/nft || ! test -x /usr/sbin/ip; then
+            sudo apt-get update
+            sudo apt-get install -y nftables iproute2
+          fi
       - name: Verify Linux RPDB preflight in an isolated namespace
         timeout-minutes: 5
         run: sudo python desktop/tests/smoke_linux_rpdb_preflight.py
@@ -2602,7 +2608,8 @@ jobs:
     name: Debian 13 clean install and first profile (no host privileges)
     if: >-
       always() && !cancelled() && needs.linux-deb-build.result == 'success' &&
-      github.event_name == 'push' && github.ref == 'refs/heads/dot' &&
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot') &&
       contains(github.event.head_commit.message, '[mint22]')
     needs: [linux-deb-build]
     runs-on: ubuntu-24.04
@@ -2649,7 +2656,8 @@ jobs:
     name: Mint 22.1 Cinnamon userspace (install and desktop entry)
     if: >-
       always() && !cancelled() && needs.linux-deb-build.result == 'success' &&
-      github.event_name == 'push' && github.ref == 'refs/heads/dot' &&
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot') &&
       contains(github.event.head_commit.message, '[mint22]')
     needs: [linux-deb-build]
     runs-on: ubuntu-24.04
@@ -3092,7 +3100,7 @@ jobs:
     name: Windows package and installed smoke
     runs-on: windows-2022
     needs: [native-windows, native-windows-fptn, windows-test-compile]
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         timeout-minutes: 5
@@ -3197,6 +3205,10 @@ jobs:
       - name: Stage third-party source directions with Windows executable
         shell: pwsh
         run: Copy-Item -LiteralPath 'desktop/src/main/resources/THIRD-PARTY-SOURCE.txt' -Destination 'desktop/build/compose/binaries/main/app/Ozero/THIRD-PARTY-SOURCE.txt'
+      - name: Check Windows service tree ACL boundary
+        shell: pwsh
+        run: |
+          & 'desktop/windows/Test-ServiceAclSafety.ps1' -Parent $env:ProgramData -InstallParent $env:ProgramFiles
       - name: Stage installed Windows network service package
         shell: pwsh
         run: |
@@ -3211,25 +3223,42 @@ jobs:
             'install-network-service.ps1',
             'update-network-service.ps1',
             'uninstall-network-service.ps1',
-            'NetworkServicePackage.psm1'
+            'NetworkServicePackage.psm1',
+            'Build-ServiceBootstrapper.ps1',
+            'Invoke-ServiceBootstrap.ps1',
+            'OzeroBootstrapper.cpp',
+            'OzeroBootstrapper.manifest',
+            'New-PackageManifest.ps1'
           )) {
             if (-not (Test-Path -LiteralPath (Join-Path $package $required))) {
               throw "Windows service package is missing required content: $required"
             }
           }
+      - name: Exercise native signed service bootstrapper
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem -LiteralPath 'desktop/build/compose/binaries/main/exe' -Filter '*.exe' -File -ErrorAction Stop)
+          if ($installers.Count -ne 1) { throw 'The jpackage installer output is missing or ambiguous.' }
+          & 'desktop/windows/Test-ServiceBootstrapper.ps1' `
+            -StagedPackage 'desktop/build/windows-service-package' -ScratchParent $env:RUNNER_TEMP `
+            -JpackageInstaller $installers[0].FullName
       - name: Exercise installed Windows network service lifecycle after EXE and signed service setup
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $source = (Resolve-Path 'desktop/build/windows-service-package').Path
-          $smokeRoot = Join-Path $env:RUNNER_TEMP 'ozero-windows-service-smoke'
-          $certificateFile = Join-Path $env:RUNNER_TEMP 'ozero-service-smoke.cer'
+          $smokeRoot = Join-Path $env:RUNNER_TEMP ('ozero-windows-service-smoke-' + [Guid]::NewGuid().ToString('N'))
+          $certificateFile = Join-Path $env:RUNNER_TEMP ('ozero-service-smoke-' + [Guid]::NewGuid().ToString('N') + '.cer')
           $userTempDirectory = Join-Path $env:LOCALAPPDATA 'Temp'
           $thumbprint = $null
+          $certificateSubject = 'CN=Ozero Windows Service CI ' + [Guid]::NewGuid().ToString('N')
           $primaryFailure = $null
           $cleanupFailure = $null
           $healthcheckStagePath = $null
           $installerCopy = $null
+          $smokeRootCreated = $false
+          $installerCopyCreated = $false
+          $certificateFileCreated = $false
           $installerAttempted = $false
           $installedAppRoot = Join-Path $env:ProgramFiles 'Ozero'
           $serviceInstallAttempted = $false
@@ -3261,22 +3290,29 @@ jobs:
                 @(Get-OzeroMsiProducts).Count -ne 0) {
               throw 'Refusing to run the installer smoke over an existing Ozero installation or service.'
             }
-            New-Item -ItemType Directory -Force -Path $smokeRoot | Out-Null
+            if (Test-Path -LiteralPath $smokeRoot) { throw 'Smoke directory already exists.' }
+            New-Item -ItemType Directory -Path $smokeRoot -ErrorAction Stop | Out-Null
+            $smokeRootCreated = $true
             Get-ChildItem -LiteralPath $source -Force | Copy-Item -Destination $smokeRoot -Recurse -Force
             $certificate = New-SelfSignedCertificate `
-              -Subject 'CN=Ozero Windows Service CI Smoke' `
+              -Subject $certificateSubject `
               -CertStoreLocation 'Cert:\LocalMachine\My' `
               -Type CodeSigningCert `
               -KeyAlgorithm RSA `
               -KeyLength 2048 `
               -NotAfter (Get-Date).AddDays(2)
             $thumbprint = $certificate.Thumbprint
+            if (Test-Path -LiteralPath $certificateFile) { throw 'Certificate smoke path already exists.' }
             Export-Certificate -Cert $certificate -FilePath $certificateFile | Out-Null
+            $certificateFileCreated = $true
             Import-Certificate -FilePath $certificateFile -CertStoreLocation 'Cert:\LocalMachine\Root' | Out-Null
+            Import-Certificate -FilePath $certificateFile -CertStoreLocation 'Cert:\LocalMachine\TrustedPublisher' | Out-Null
             $installers = @(Get-ChildItem -LiteralPath 'desktop/build/compose/binaries/main/exe' -Filter '*.exe' -File -ErrorAction Stop)
             if ($installers.Count -ne 1) { throw 'The Windows installer output is missing or ambiguous.' }
-            $installerCopy = Join-Path $env:RUNNER_TEMP 'ozero-windows-installer-smoke.exe'
-            Copy-Item -LiteralPath $installers[0].FullName -Destination $installerCopy -Force
+            $installerCopy = Join-Path $env:RUNNER_TEMP ('ozero-windows-installer-' + [Guid]::NewGuid().ToString('N') + '.exe')
+            if (Test-Path -LiteralPath $installerCopy) { throw 'Installer smoke path already exists.' }
+            Copy-Item -LiteralPath $installers[0].FullName -Destination $installerCopy -ErrorAction Stop
+            $installerCopyCreated = $true
             $installerAttempted = $true
             $installerProcess = Start-Process -FilePath $installerCopy `
               -ArgumentList @('/quiet', '/norestart') -Wait -PassThru
@@ -3287,6 +3323,19 @@ jobs:
             if (-not (Test-Path -LiteralPath $installedLauncher -PathType Leaf) -or
                 -not (Test-Path -LiteralPath (Join-Path $installedAppRoot 'app') -PathType Container)) {
               throw 'The generated Windows installer did not install the expected Ozero application image.'
+            }
+            # The separate setup must refuse a real jpackage MSI without
+            # modifying it or creating the network service.
+            $msiProducts = @(Get-OzeroMsiProducts)
+            if ($msiProducts.Count -ne 1) { throw 'The generated MSI registration is missing or ambiguous.' }
+            $originalLauncherHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $installedLauncher).Hash
+            & (Join-Path $smokeRoot 'Build-ServiceBootstrapper.ps1') -PackageRoot $smokeRoot -PublisherThumbprint $thumbprint
+            $separateSetup = Join-Path $smokeRoot 'Ozero-Service-Setup.exe'
+            $msiRejection = Start-Process -FilePath $separateSetup -ArgumentList '--install' -Wait -PassThru
+            if ($msiRejection.ExitCode -eq 0 -or (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue) -or
+                (Get-FileHash -Algorithm SHA256 -LiteralPath $installedLauncher).Hash -ne $originalLauncherHash -or
+                @(Get-OzeroMsiProducts).Count -ne 1) {
+              throw 'Separate bootstrapper did not preserve the installed MSI and launcher.'
             }
             $installedSignature = Set-AuthenticodeSignature `
               -FilePath $installedLauncher -Certificate $certificate -HashAlgorithm SHA256
@@ -3446,9 +3495,22 @@ jobs:
                 }
               }
             } finally {
-              if ($thumbprint) {
-                Remove-Item -LiteralPath "Cert:\LocalMachine\Root\$thumbprint" -Force -ErrorAction SilentlyContinue
-                Remove-Item -LiteralPath "Cert:\LocalMachine\My\$thumbprint" -Force -ErrorAction SilentlyContinue
+              $testThumbprints = @($thumbprint)
+              try {
+                $testThumbprints += @(Get-ChildItem -Path Cert:\LocalMachine\My -ErrorAction Stop |
+                  Where-Object { $_.Subject -eq $certificateSubject } | ForEach-Object Thumbprint)
+              } catch { if (-not $cleanupFailure) { $cleanupFailure = $_ } }
+              foreach ($testThumbprint in @($testThumbprints | Where-Object { $_ } | Select-Object -Unique)) {
+                foreach ($store in @('TrustedPublisher', 'Root', 'My')) {
+                  try {
+                    $path = "Cert:\LocalMachine\$store\$testThumbprint"
+                    if (Test-Path -LiteralPath $path) {
+                      if ($store -eq 'My') { Remove-Item -LiteralPath $path -DeleteKey -Force -ErrorAction Stop }
+                      else { Remove-Item -LiteralPath $path -Force -ErrorAction Stop }
+                    }
+                    if (Test-Path -LiteralPath $path) { throw "Test certificate remains in $store." }
+                  } catch { if (-not $cleanupFailure) { $cleanupFailure = $_ } }
+                }
               }
               if ($installerAttempted -and -not (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue)) {
                 try {
@@ -3468,8 +3530,8 @@ jobs:
                   if (-not $cleanupFailure) { $cleanupFailure = $_ }
                 }
               }
-              Remove-Item -LiteralPath $certificateFile -Force -ErrorAction SilentlyContinue
-              if ($installerCopy) { Remove-Item -LiteralPath $installerCopy -Force -ErrorAction SilentlyContinue }
+              if ($certificateFileCreated) { Remove-Item -LiteralPath $certificateFile -Force -ErrorAction SilentlyContinue }
+              if ($installerCopyCreated) { Remove-Item -LiteralPath $installerCopy -Force -ErrorAction SilentlyContinue }
               if ($healthcheckStagePath) {
                 Remove-Item -LiteralPath $healthcheckStagePath -Force -ErrorAction SilentlyContinue
               }
@@ -3479,7 +3541,7 @@ jobs:
                 Remove-Item -LiteralPath $routeObserverDirectory -Recurse -Force -ErrorAction SilentlyContinue
               }
               Remove-Item Env:OZERO_WINDOWS_PACKAGE_SMOKE_RESULT -ErrorAction SilentlyContinue
-              Remove-Item -LiteralPath $smokeRoot -Recurse -Force -ErrorAction SilentlyContinue
+              if ($smokeRootCreated) { Remove-Item -LiteralPath $smokeRoot -Recurse -Force -ErrorAction SilentlyContinue }
             }
           }
           if ($primaryFailure) {

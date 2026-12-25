@@ -27,7 +27,8 @@ class DebianParallelContract(unittest.TestCase):
         build = job("linux-deb-build")
         self.assertIn("repack-linux-deb.sh", build)
         self.assertIn("sha256sum", build)
-        for name in ("linux-deb", "linux-deb-replay", "linux-deb-distro-matrix", "linux-mint-xia-userspace"):
+        for name in ("linux-deb", "linux-deb-replay", "linux-deb-distro-matrix",
+                     "debian-trixie-first-launch", "linux-mint-xia-userspace"):
             with self.subTest(name=name):
                 consumer = job(name)
                 self.assertIn("needs: [linux-deb-build]", consumer)
@@ -36,14 +37,19 @@ class DebianParallelContract(unittest.TestCase):
                 self.assertIn("sha256sum", consumer)
         self.assertIn("linux-deb-build", job("desktop-final-gate"))
 
-    def test_mint_uses_the_same_candidate_only_on_explicit_dot_runs(self):
+    def test_mint_and_debian_first_launch_run_for_explicit_pc_and_dot_candidates(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
-        job = re.split(r"\n  [^ \n]", workflow.split("\n  linux-mint-xia-userspace:\n", 1)[1], maxsplit=1)[0]
-        self.assertIn("always() && !cancelled() && needs.linux-deb-build.result == 'success'", job)
-        self.assertIn("github.ref == 'refs/heads/dot'", job)
-        self.assertIn("contains(github.event.head_commit.message, '[mint22]')", job)
-        self.assertIn("persist-credentials: false", job)
-        self.assertNotIn("continue-on-error", job)
+        for name in ("linux-mint-xia-userspace", "debian-trixie-first-launch"):
+            with self.subTest(name=name):
+                job = re.split(r"\n  [^ \n]", workflow.split(f"\n  {name}:\n", 1)[1], maxsplit=1)[0]
+                self.assertIn("always() && !cancelled() && needs.linux-deb-build.result == 'success'", job)
+                self.assertIn("github.event_name == 'push'", job)
+                self.assertIn("(github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot')", job)
+                self.assertIn("contains(github.event.head_commit.message, '[mint22]')", job)
+                self.assertNotIn("continue-on-error", job)
+                if name == "linux-mint-xia-userspace":
+                    self.assertIn("actions/checkout@", job)
+                    self.assertIn("persist-credentials: false", job)
 
     def test_install_runs_after_skipped_optional_native_reuse(self):
         consumer = WORKFLOW.read_text(encoding="utf-8").split("\n  linux-deb:\n", 1)[1].split("\n  linux-deb-replay:", 1)[0]
