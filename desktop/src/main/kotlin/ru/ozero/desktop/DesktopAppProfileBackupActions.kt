@@ -542,5 +542,12 @@ private fun DesktopAppState.androidConnectionTransferMessage(transfer: AndroidCo
                 ),
             )
         }
+        if (transfer.omittedRoutingGroups > 0) {
+            add(
+                DesktopStrings.get(
+                    "desktop_android_backup_routing_groups_omitted", language, transfer.omittedRoutingGroups,
+                ),
+            )
+        }
     }.joinToString(" ")
 }

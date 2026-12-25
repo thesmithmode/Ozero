@@ -214,6 +214,42 @@ internal class AndroidConnectionBackupTest {
     }
 
     @Test
+    fun `Android routing backup keeps portable selectors and safely drops package selectors`() {
+        val policy = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    "any-app", "Apps or domain", true, RoutingGroupAction.Block,
+                    RoutingGroupSources(processNames = listOf("org.example.app"), domainSuffixes = listOf("example.org")),
+                ),
+                RoutingGroup(
+                    "all-app", "Apps and domain", true, RoutingGroupAction.Direct,
+                    RoutingGroupSources(processNames = listOf("org.example.app"), domainSuffixes = listOf("direct.example")),
+                    matchAll = true,
+                ),
+                RoutingGroup(
+                    "domain", "Domain only", true, RoutingGroupAction.Auto,
+                    RoutingGroupSources(domains = listOf("plain.example")),
+                ),
+            ),
+        )
+        val bytes = portableAndroidBackup(transform = { data ->
+            data.copy(settings = data.settings.copy(
+                routingConfigJson = ru.ozero.shared.routing.RoutingConfigCodec.toJson(policy),
+            ))
+        })
+
+        val restored = AndroidConnectionBackup.decode(
+            bytes,
+            DesktopBackupData(DesktopUserPreferences(languageTag = "en"), emptyList()),
+            setOf(BackupCategory.CORE),
+        ).data.routingConfig
+
+        assertEquals(listOf("any-app", "domain"), restored.groups.map { it.id })
+        assertTrue(restored.groups.first().sources.processNames.isEmpty())
+        assertEquals(listOf("example.org"), restored.groups.first().sources.domainSuffixes)
+    }
+
+    @Test
     fun `routing only Android backup transfers v3 policy and survives desktop archive`() {
         val policy = RoutingPresets.russiaForAndroid()
         assertTrue(policy.groups.all { it.sources.processNames.isEmpty() })
@@ -261,9 +297,9 @@ internal class AndroidConnectionBackupTest {
         val appBytes = portableAndroidBackup {
             it.copy(settings = it.settings.copy(routingConfigJson = DesktopRoutingConfigJson.toJson(appPolicy)))
         }
-        assertThrows(IllegalArgumentException::class.java) {
-            AndroidConnectionBackup.decode(appBytes, existing, setOf(BackupCategory.CORE))
-        }
+        val appTransfer = AndroidConnectionBackup.decode(appBytes, existing, setOf(BackupCategory.CORE))
+        assertTrue(appTransfer.data.routingConfig.groups.isEmpty())
+        assertEquals(1, appTransfer.omittedRoutingGroups)
         // An unselected category cannot modify or reject the desktop policy.
         val unselected = AndroidConnectionBackup.decode(bytes, existing, setOf(BackupCategory.MASQUE))
         assertEquals(policy, unselected.data.routingConfig)
@@ -408,7 +444,7 @@ internal class AndroidConnectionBackupTest {
 
 internal class MainAndroidConnectionTransferTest : MainDesktopActionFixture() {
     @Test
-    fun `Android routing import persists policy and rejects unsupported package rules atomically`() {
+    fun `Android routing import skips unsafe app groups and reports the omission`() {
         val input = home.resolve("routing.ozb")
         val original = RoutingConfig(finalAction = RoutingGroupAction.Block)
         val policy = RoutingConfig(finalAction = RoutingGroupAction.Auto, privateDirect = false)
@@ -449,7 +485,16 @@ internal class MainAndroidConnectionTransferTest : MainDesktopActionFixture() {
             writePolicy(incompatible)
             SwingUtilities.invokeAndWait { importDesktopBackupCategories(setOf(BackupCategory.CORE)) }
             awaitUi { !desktopBackupBusy && desktopBackupMessage != null }
-            assertEquals(policy, routingPolicyStore.loadConfig())
+            val imported = policy.copy(groups = emptyList())
+            assertEquals(imported, routingPolicyStore.loadConfig())
+            assertTrue(
+                desktopBackupMessage.orEmpty().contains(
+                    DesktopStrings.get(
+                        "desktop_android_backup_routing_groups_omitted",
+                        DesktopStrings.resolveTag(userPreferences.languageTag), 1,
+                    ),
+                ),
+            )
         }
     }
 

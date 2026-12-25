@@ -28,12 +28,21 @@ internal object WindowsExternalVpnPreflight {
             if (${'$'}v4) {
                 if (${'$'}length -ge 8 -and ${'$'}bytes[0] -eq 127) { return ${'$'}false }
                 if (${'$'}length -ge 16 -and ${'$'}bytes[0] -eq 169 -and ${'$'}bytes[1] -eq 254) { return ${'$'}false }
+                # Tailscale assigns 100.64.0.0/10 to tailnet nodes; it is not an exit route.
+                if (${'$'}length -ge 10 -and ${'$'}bytes[0] -eq 100 -and (${'$'}bytes[1] -band 192) -eq 64) {
+                    return ${'$'}false
+                }
                 if (${'$'}length -ge 4 -and ${'$'}bytes[0] -ge 224 -and ${'$'}bytes[0] -le 239) { return ${'$'}false }
             } else {
                 if (${'$'}length -ge 10 -and ${'$'}bytes[0] -eq 254 -and (${'$'}bytes[1] -band 192) -eq 128) {
                     return ${'$'}false
                 }
                 if (${'$'}length -ge 8 -and ${'$'}bytes[0] -eq 255) { return ${'$'}false }
+                # Tailscale's fixed ULA is a local tailnet prefix, not an Internet route.
+                if (${'$'}length -ge 48 -and ${'$'}bytes[0] -eq 253 -and ${'$'}bytes[1] -eq 122 -and
+                    ${'$'}bytes[2] -eq 17 -and ${'$'}bytes[3] -eq 92 -and ${'$'}bytes[4] -eq 161 -and ${'$'}bytes[5] -eq 224) {
+                    return ${'$'}false
+                }
                 if (${'$'}length -eq 128 -and ${'$'}address.Equals([Net.IPAddress]::IPv6Loopback)) {
                     return ${'$'}false
                 }
@@ -159,6 +168,13 @@ internal object WindowsExternalVpnPreflight {
 
     private fun isRoutedPrefix(literal: String, bits: Int, family: Int): Boolean {
         val address = InetAddress.getByName(literal)
+        val bytes = address.address
+        if (family == 4 && bytes.size == 4 && bits >= 10 && (bytes[0].toInt() and 0xFF) == 100 &&
+            (bytes[1].toInt() and 0xFF) in 64..127
+        ) return false
+        if (family == 6 && bytes.size == 16 && bits >= 48 &&
+            bytes.take(6).map { it.toInt() and 0xFF } == listOf(0xFD, 0x7A, 0x11, 0x5C, 0xA1, 0xE0)
+        ) return false
         if (address.isLoopbackAddress && bits >= (if (family == 4) 8 else 128)) return false
         if (address.isLinkLocalAddress && bits >= (if (family == 4) 16 else 10)) return false
         if (address.isMulticastAddress && bits >= (if (family == 4) 4 else 8)) return false

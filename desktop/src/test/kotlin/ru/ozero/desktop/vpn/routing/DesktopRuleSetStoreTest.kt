@@ -1,6 +1,9 @@
 package ru.ozero.desktop.vpn.routing
 
 import java.io.IOException
+import java.net.InetAddress
+import java.net.URI
+import java.net.UnknownHostException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -16,6 +19,7 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import okhttp3.Dns
 import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
 import ru.ozero.shared.routingui.RemoteRuleSet
 import ru.ozero.shared.routingui.RoutingConfig
@@ -137,6 +141,54 @@ class DesktopRuleSetStoreTest {
         assertThrows(IllegalArgumentException::class.java) { DesktopRuleSetStore(Path.of("ozero/rulesets")) }
         assertEquals(Path.of("/usr/lib/ozero/rulesets"), DesktopRuleSetStore.defaultBundledDirectory("Linux"))
         assertNull(DesktopRuleSetStore.defaultBundledDirectory("Windows 11"))
+    }
+
+    @Test
+    fun `a bundled classpath rule-set is extracted to the helper-approved cache`() {
+        val entry = RuleSetCatalog.find("geoip:ru")!!
+        val store = DesktopRuleSetStore(
+            root.resolve("ozero/rulesets"),
+            bundledDirectory = null,
+            fetcher = { _, _ -> error("not used") },
+            validatorFactory = { RuleSetValidator {} },
+        )
+
+        val path = store.catalogPath(entry)
+
+        assertTrue(Path.of(checkNotNull(path)).parent == store.cacheDirectory)
+        assertTrue(Path.of(checkNotNull(path)).fileName.toString().startsWith("bundled-"))
+        assertTrue(Files.readString(Path.of(checkNotNull(path))).startsWith("SRSfixture"))
+        assertEquals(
+            RuleSetStatus.Source.CACHE,
+            store.status(RoutingConfig()).single { it.fileName == entry.fileName }.source,
+        )
+    }
+
+    @Test
+    fun `corrupt cache with stale digest cannot shadow the bundled classpath version`() {
+        val entry = RuleSetCatalog.find("geoip:ru")!!
+        val cache = root.resolve("ozero/rulesets")
+        Files.createDirectories(cache)
+        Files.writeString(cache.resolve(entry.fileName), "SRSstale user cache")
+        Files.writeString(
+            cache.resolve("state.json"),
+            JSONObject().put(
+                "files",
+                JSONObject().put(entry.cacheFileName, JSONObject().put("sha256", "0".repeat(64))),
+            ).toString(),
+        )
+        val store = DesktopRuleSetStore(
+            cache,
+            bundledDirectory = null,
+            fetcher = { _, _ -> error("not used") },
+            validatorFactory = { RuleSetValidator {} },
+        )
+
+        val path = store.catalogPath(entry)
+
+        assertTrue(Path.of(checkNotNull(path)).fileName.toString().startsWith("bundled-"))
+        assertTrue(Files.readString(Path.of(checkNotNull(path))).startsWith("SRSfixture"))
+        assertEquals("SRSstale user cache", Files.readString(cache.resolve(entry.fileName)))
     }
 
     @Test
@@ -520,6 +572,46 @@ class DesktopRuleSetStoreTest {
         assertThrows(IllegalArgumentException::class.java) {
             RuleSetFetcher.Https.fetch("http://example.com/a.srs", 10)
         }
+    }
+
+    @Test
+    fun `https fetcher rejects URL forms that can target local services`() {
+        listOf(
+            "https://127.0.0.1/rules.srs",
+            "https://[::1]/rules.srs",
+            "https://user@example.com/rules.srs",
+        ).forEach { url ->
+            assertThrows(IllegalArgumentException::class.java) { RuleSetFetcher.Https.fetch(url, 10) }
+        }
+        assertTrue(isSafeRuleSetUri(URI("https://example.com:8443/rules.srs")))
+        assertFalse(isSafeRuleSetUri(URI("https://100.64.0.1/rules.srs")))
+    }
+
+    @Test
+    fun `rule-set DNS filters private answers before connection`() {
+        val dns = publicRuleSetDns(object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> {
+                assertEquals("rules.example", hostname)
+                return listOf(
+                    InetAddress.getByName("127.0.0.1"),
+                    InetAddress.getByName("10.2.3.4"),
+                    InetAddress.getByName("100.64.0.1"),
+                    InetAddress.getByName("8.8.8.8"),
+                )
+            }
+        })
+
+        assertEquals(listOf("8.8.8.8"), dns.lookup("rules.example").map(InetAddress::getHostAddress))
+    }
+
+    @Test
+    fun `rule-set DNS fails when all answers are private or special-use`() {
+        val dns = publicRuleSetDns(object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> =
+                listOf(InetAddress.getByName("127.0.0.1"), InetAddress.getByName("100.64.0.1"))
+        })
+
+        assertThrows(UnknownHostException::class.java) { dns.lookup("rules.example") }
     }
 
     /** Live: the real list from runetfreedom downloads, passes the checks and matches telegram.org in sing-box. */

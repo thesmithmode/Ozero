@@ -25,7 +25,12 @@ class AndroidRoutingSelectorBoundaryTest {
         val domains = mutableListOf("example.org")
         val networks = mutableListOf("192.0.2.0/24")
         val candidate = group.copy(
-            sources = RoutingGroupSources(processNames = names, processPaths = paths, domains = domains, ipCidrs = networks),
+            sources = RoutingGroupSources(
+                processNames = names,
+                processPaths = paths,
+                domains = domains,
+                ipCidrs = networks,
+            ),
         )
         RoutingConfigCodec.validateGroup(candidate)
         fun rejectChange(source: MutableList<String>, replacement: String) {

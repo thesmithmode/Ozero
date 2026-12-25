@@ -1,10 +1,10 @@
 package ru.ozero.desktop.vpn.routing
 
 import java.io.IOException
+import java.net.InetAddress
 import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
+import java.net.Proxy
+import java.net.UnknownHostException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -14,6 +14,13 @@ import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
 import java.time.format.DateTimeParseException
+import java.util.concurrent.TimeUnit
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Dns
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import ru.ozero.desktop.engines.gfvpn.isPublicSourceAddress
 import org.json.JSONObject
 import ru.ozero.shared.routingui.RemoteRuleSet
 import ru.ozero.shared.routingui.RoutingConfig
@@ -27,33 +34,92 @@ fun interface RuleSetFetcher {
 
     companion object {
         val Https = RuleSetFetcher { url, maxBytes ->
-            require(url.startsWith("https://")) { "Rule-sets are downloaded over HTTPS only" }
-            val client = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(15))
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .build()
-            val request = HttpRequest.newBuilder(URI.create(url))
-                .timeout(Duration.ofSeconds(60))
-                .header("User-Agent", "Ozero-Desktop-RuleSets/1")
-                .GET()
-                .build()
-            val response = try {
-                client.send(request, HttpResponse.BodyHandlers.ofInputStream())
-            } catch (interrupted: InterruptedException) {
-                Thread.currentThread().interrupt()
-                throw IOException("Rule-set download interrupted", interrupted)
-            }
-            response.body().use { body ->
-                if (response.statusCode() !=
-                    200
-                ) {
-                    throw IOException("Rule-set download failed: HTTP ${response.statusCode()}")
+            require(maxBytes in 1 until Int.MAX_VALUE) { "Rule-set size limit is invalid" }
+            val initial = url.toHttpUrlOrNull() ?: throw IllegalArgumentException("Invalid rule-set URL")
+            require(isSafeRuleSetUrl(initial)) { "Unsafe rule-set URL" }
+            DnsOverHttpsUpstreamResolver().use { resolver ->
+                var target = initial
+                val startedAt = System.nanoTime()
+                repeat(MAX_RULE_SET_REDIRECTS + 1) { redirectCount ->
+                    if (!isSafeRuleSetUrl(target)) throw IOException("Unsafe rule-set redirect")
+                    val remainingMillis = TimeUnit.NANOSECONDS.toMillis(
+                        MAX_RULE_SET_DOWNLOAD_NANOS - (System.nanoTime() - startedAt),
+                    )
+                    if (remainingMillis <= 0) throw IOException("Rule-set download timed out")
+                    val request = Request.Builder().url(target).header("User-Agent", "Ozero-Desktop-RuleSets/1")
+                        .get().build()
+                    val client = ruleSetHttpClient.newBuilder()
+                        .dns(publicRuleSetDns(resolver.asOkHttpDns()))
+                        .build()
+                    val call = client.newCall(request)
+                    call.timeout().timeout(remainingMillis, TimeUnit.MILLISECONDS)
+                    call.execute().use { response ->
+                        if (response.code in REDIRECT_CODES) {
+                            if (redirectCount == MAX_RULE_SET_REDIRECTS) {
+                                throw IOException("Too many rule-set redirects")
+                            }
+                            val location = response.header("Location")
+                                ?: throw IOException("Rule-set redirect has no location")
+                            target = response.request.url.resolve(location)
+                                ?: throw IOException("Invalid rule-set redirect")
+                            if (!isSafeRuleSetUrl(target)) throw IOException("Unsafe rule-set redirect")
+                        } else {
+                            if (response.code != 200) {
+                                throw IOException("Rule-set download failed: HTTP ${response.code}")
+                            }
+                            val body = response.body ?: throw IOException("Rule-set response has no body")
+                            if (body.contentLength() > maxBytes) throw IOException("Rule-set exceeds the size limit")
+                            val bytes = body.byteStream().use { it.readNBytes(maxBytes + 1) }
+                            if (bytes.size > maxBytes) throw IOException("Rule-set exceeds the size limit")
+                            return@RuleSetFetcher bytes
+                        }
+                    }
                 }
-                body.readNBytes(maxBytes + 1)
+                throw IOException("Rule-set download failed")
             }
         }
     }
 }
+
+/** Resolve each request once, then let OkHttp connect only to the public addresses returned here. */
+internal fun publicRuleSetDns(delegate: Dns): Dns = object : Dns {
+    override fun lookup(hostname: String): List<InetAddress> {
+        val resolved = delegate.lookup(hostname)
+        return resolved.filter { isPublicSourceAddress(it.hostAddress) }
+            .distinctBy(InetAddress::getHostAddress)
+            .takeIf { it.isNotEmpty() }
+            ?: throw UnknownHostException("Rule-set host has no public address")
+    }
+}
+
+internal fun isSafeRuleSetUri(uri: URI): Boolean = uri.isAbsolute && uri.scheme.equals("https", ignoreCase = true) &&
+    !uri.host.isNullOrBlank() && uri.userInfo == null && uri.fragment == null && uri.port in -1..65535 &&
+    uri.port != 0 && isPublicRuleSetHost(uri.host)
+
+internal fun isSafeRuleSetUrl(url: HttpUrl): Boolean = url.isHttps && url.username.isEmpty() && url.password.isEmpty() &&
+    url.fragment == null && isPublicRuleSetHost(url.host)
+
+private fun isPublicRuleSetHost(hostname: String): Boolean {
+    val host = hostname.removeSurrounding("[", "]")
+    if (host.any(Char::isWhitespace) || host.endsWith('.')) return false
+    val numeric = host.contains(':') || host.all { it.isDigit() || it == '.' }
+    if (!numeric) return true
+    return isPublicSourceAddress(host)
+}
+
+private val ruleSetHttpClient = OkHttpClient.Builder()
+    .proxy(Proxy.NO_PROXY)
+    .connectTimeout(15, TimeUnit.SECONDS)
+    .readTimeout(60, TimeUnit.SECONDS)
+    .callTimeout(60, TimeUnit.SECONDS)
+    .followRedirects(false)
+    .followSslRedirects(false)
+    .retryOnConnectionFailure(false)
+    .build()
+
+private const val MAX_RULE_SET_REDIRECTS = 5
+private const val MAX_RULE_SET_DOWNLOAD_NANOS = 60_000_000_000L
+private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
 
 /** Validates a staged binary list before it can replace the cached version. */
 fun interface RuleSetValidator : AutoCloseable {
@@ -107,6 +173,7 @@ class DesktopRuleSetStore(
     override fun catalogPath(entry: RuleSetEntry): String? =
         catalogCachePath(entry.cacheFileName, readState().optJSONObject(FILES)?.optJSONObject(entry.cacheFileName))
             ?: bundledDirectory?.takeIf { entry.bundled }?.let { validFile(it.resolve(entry.fileName)) }
+            ?: entry.takeIf(RuleSetEntry::bundled)?.let(::materializeBundledResource)
 
     override fun remotePath(remote: RemoteRuleSet): String? {
         val fileName = remoteFileName(remote)
@@ -221,7 +288,8 @@ class DesktopRuleSetStore(
                 entry.cacheFileName, entry.title, files,
                 entry.takeIf {
                     it.bundled
-                }?.let { bundledDirectory?.resolve(it.fileName) }
+                }?.let { bundledDirectory?.resolve(it.fileName) },
+                packagedResource = entry.bundled && hasBundledResource(entry),
             )
         }
         val remote = config.groups.flatMap { it.sources.remoteRuleSets }.distinctBy { it.id }.map { remote ->
@@ -238,6 +306,7 @@ class DesktopRuleSetStore(
         files: JSONObject,
         packaged: Path?,
         cacheMatchesSource: Boolean = true,
+        packagedResource: Boolean = false,
     ): RuleSetStatus {
         val meta = files.optJSONObject(fileName)
         val cached = if (cacheMatchesSource) {
@@ -258,9 +327,35 @@ class DesktopRuleSetStore(
             )
             packaged != null && validFile(packaged) != null ->
                 RuleSetStatus(fileName, title, RuleSetStatus.Source.PACKAGE, null, Files.size(packaged), null)
+            packagedResource -> RuleSetStatus(fileName, title, RuleSetStatus.Source.PACKAGE, null, null, null)
             else -> RuleSetStatus(fileName, title, RuleSetStatus.Source.MISSING, null, null, null)
         }
     }
+
+    private fun materializeBundledResource(entry: RuleSetEntry): String? {
+        val bytes = bundledResource(entry) ?: return null
+        return try {
+            if (bytes.size > MAX_BYTES || !isRuleSet(bytes)) return null
+            val digest = sha256(bytes)
+            val target = cacheDirectory.resolve("bundled-$digest-${entry.fileName}")
+            val existing = validFile(target)
+            if (existing != null && Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS).use {
+                    it.readNBytes(MAX_BYTES + 1).contentEquals(bytes)
+                }
+            ) return existing
+            Files.createDirectories(cacheDirectory)
+            writeAtomically(target, bytes)
+            validFile(target)
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    private fun hasBundledResource(entry: RuleSetEntry): Boolean =
+        javaClass.getResource("/rulesets/${entry.fileName}") != null
+
+    private fun bundledResource(entry: RuleSetEntry): ByteArray? =
+        javaClass.getResourceAsStream("/rulesets/${entry.fileName}")?.use { it.readNBytes(MAX_BYTES + 1) }
 
     private fun remoteCachePath(fileName: String, metadata: JSONObject?): String? {
         val hash = metadata?.optString("sha256") ?: return null

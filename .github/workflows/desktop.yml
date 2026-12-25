@@ -3147,6 +3147,9 @@ jobs:
           pattern: native-windows-*
           path: desktop/src/main/resources/native
           merge-multiple: true
+      - name: Stage bundled sing-box rule-sets for Windows
+        shell: pwsh
+        run: python desktop/scripts/rulesets/fetch_rulesets.py --list desktop/rulesets/bundled.txt --output desktop/src/main/resources/rulesets
       - name: Configure release installer version
         if: inputs.package-version != ''
         shell: bash
@@ -3199,6 +3202,22 @@ jobs:
             if (-not (Test-Path -LiteralPath (Join-Path $distribution $required))) {
               throw "Compose Windows app image is missing required output: $required"
             }
+          }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $jars = @(Get-ChildItem -LiteralPath (Join-Path $distribution 'app') -Filter '*.jar' -File -Recurse -ErrorAction Stop)
+          $expectedRuleSets = @(Get-Content -LiteralPath 'desktop/rulesets/bundled.txt' | ForEach-Object {
+            $line = $_.Trim()
+            if ($line -and -not $line.StartsWith('#')) { 'rulesets/' + ($line -split '\s+')[0] }
+          })
+          foreach ($ruleSet in $expectedRuleSets) {
+            $found = $false
+            foreach ($jar in $jars) {
+              $archive = [System.IO.Compression.ZipFile]::OpenRead($jar.FullName)
+              try {
+                if ($null -ne $archive.GetEntry($ruleSet)) { $found = $true; break }
+              } finally { $archive.Dispose() }
+            }
+            if (-not $found) { throw "Windows app image is missing bundled rule-set: $ruleSet" }
           }
           $installers = @(Get-ChildItem -LiteralPath 'desktop/build/compose/binaries/main/exe' -Filter '*.exe' -File -ErrorAction Stop)
           if ($installers.Count -eq 0) { throw 'Compose did not produce a Windows EXE installer.' }

@@ -130,7 +130,7 @@ internal object AndroidConnectionBackup {
             require(FptnDesktopTokenParser.parse(it) is FptnTokenParseResult.Parsed) { "Invalid Android FPTN token" }
         }
         val opera = restoreOpera(settings, existing.preferences)
-        val routing = restoreRouting(settings)
+        val (routing, omittedRoutingGroups) = restoreRouting(settings)
         val hasConnectionProfiles = singbox != null || warp != null || fptn != null
         if (!hasConnectionProfiles && opera == null && routing == null) return null
         val preferences = singbox?.preferences(opera ?: existing.preferences) ?: (opera ?: existing.preferences)
@@ -164,27 +164,42 @@ internal object AndroidConnectionBackup {
         )
         return AndroidConnectionTransfer(
             data, singbox?.pausedConnectedOnlyRefresh == true,
-            singbox?.omittedProfiles ?: 0
+            singbox?.omittedProfiles ?: 0, omittedRoutingGroups = omittedRoutingGroups,
         )
     }
 
-    private fun restoreRouting(settings: JSONObject): ru.ozero.shared.routingui.RoutingConfig? {
+    private fun restoreRouting(
+        settings: JSONObject,
+    ): Pair<ru.ozero.shared.routingui.RoutingConfig?, Int> {
         // Android uses an empty string to clear its own policy. It has no portable
         // desktop equivalent; leave the existing desktop policy intact in that case.
         return if (settings.has("routingConfigJson") && !settings.isNull("routingConfigJson")) {
             val json = settings.get("routingConfigJson") as? String
                 ?: throw IllegalArgumentException("Invalid Android routing policy")
             json.takeIf(String::isNotEmpty)?.let {
-                // Android process names denote application package IDs, not desktop
-                // executable names. Reinterpreting them could misroute traffic.
+                // Android process names denote package IDs, not desktop executable names.
                 val policy = DesktopRoutingConfigJson.fromJson(it)
-                require(policy.groups.all { group -> group.sources.processNames.isEmpty() }) {
-                    "Android application routing cannot be transferred to desktop"
+                // Keep an ANY group after dropping that selector (which narrows its match set).
+                // An ALL group cannot be weakened without broadening Direct or Block, so omit it.
+                var omitted = 0
+                val groups = policy.groups.mapNotNull { group ->
+                    if (group.sources.processNames.isEmpty()) return@mapNotNull group
+                    if (group.matchAll) {
+                        omitted++
+                        return@mapNotNull null
+                    }
+                    val portableSources = group.sources.copy(processNames = emptyList())
+                    if (portableSources.isEmpty()) {
+                        omitted++
+                        null
+                    } else {
+                        group.copy(sources = portableSources)
+                    }
                 }
-                policy
-            }
+                policy.copy(groups = groups) to omitted
+            } ?: (null to 0)
         } else {
-            null
+            null to 0
         }
     }
 
@@ -246,6 +261,7 @@ internal class AndroidConnectionTransfer(
     val pausedConnectedOnlyRefresh: Boolean,
     val omittedProfiles: Int,
     val byeDpiSkipped: Int = 0,
+    val omittedRoutingGroups: Int = 0,
 )
 
 internal class NoPortableAndroidConnectionsException : IllegalArgumentException("No selected portable connections")
