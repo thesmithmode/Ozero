@@ -62,7 +62,6 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -74,10 +73,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import ru.ozero.app.R
 import ru.ozero.app.ui.theme.OzeroPalette
-import ru.ozero.enginewarp.AwgPreset
-import ru.ozero.enginewarp.AwgPresets
-import ru.ozero.enginewarp.DnsPresets
-import ru.ozero.enginewarp.EndpointPresets
 import ru.ozero.enginewarp.WarpConfigSlot
 import ru.ozero.enginewarp.WarpEditDraft
 import ru.ozero.enginewarp.WarpSettingsUiState
@@ -369,7 +364,7 @@ private fun WarpInterfaceSection(draft: WarpEditDraft, onDraftChange: (WarpEditD
             )
         }
     }
-    WarpDnsPresetsCard(draft, onDraftChange)
+    WarpDnsPresetCard(draft, stringResource(R.string.warp_field_dns), onDraftChange)
     WarpTextField(
         label = stringResource(R.string.warp_field_dns),
         value = draft.dns,
@@ -380,7 +375,7 @@ private fun WarpInterfaceSection(draft: WarpEditDraft, onDraftChange: (WarpEditD
 
 @Composable
 private fun WarpPeerSection(draft: WarpEditDraft, onDraftChange: (WarpEditDraft) -> Unit) {
-    WarpTweaksEndpointSection(draft, onDraftChange)
+    WarpEndpointPresetCard(draft, stringResource(R.string.warp_tweaks_endpoint_section), onDraftChange)
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = OzeroPalette.Bg1),
@@ -416,7 +411,7 @@ private fun WarpPeerSection(draft: WarpEditDraft, onDraftChange: (WarpEditDraft)
 
 @Composable
 private fun WarpAwgSection(draft: WarpEditDraft, onDraftChange: (WarpEditDraft) -> Unit) {
-    WarpTweaksAwgSection(draft, onDraftChange)
+    WarpAwgPresetCard(draft, stringResource(R.string.warp_tweaks_awg_section), onDraftChange)
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = OzeroPalette.Bg1),
@@ -474,64 +469,6 @@ private fun WarpAwgSection(draft: WarpEditDraft, onDraftChange: (WarpEditDraft) 
             )
         }
     }
-}
-
-@Composable
-private fun WarpDnsPresetsCard(draft: WarpEditDraft, onDraftChange: (WarpEditDraft) -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth().testTag("warp_dns_presets"),
-        colors = CardDefaults.cardColors(containerColor = OzeroPalette.Bg1),
-    ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = stringResource(R.string.warp_field_dns),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            DnsPresets.ALL.forEach { preset ->
-                val selected = draft.dns == preset.servers.joinToString(", ")
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .selectable(
-                            selected = selected,
-                            onClick = { onDraftChange(draft.copy(dns = preset.servers.joinToString(", "))) },
-                        )
-                        .testTag("warp_dns_preset_${preset.id}"),
-                ) {
-                    RadioButton(
-                        selected = selected,
-                        onClick = { onDraftChange(draft.copy(dns = preset.servers.joinToString(", "))) },
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(text = preset.name, style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            text = preset.servers.joinToString(", "),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun applyPreset(draft: WarpEditDraft, preset: AwgPreset): WarpEditDraft {
-    val p = preset.params
-    return draft.copy(
-        jc = p.junkPacketCount.toString(),
-        jmin = p.junkPacketMinSize.toString(),
-        jmax = p.junkPacketMaxSize.toString(),
-        s1 = p.initPacketJunkSize.toString(),
-        s2 = p.responsePacketJunkSize.toString(),
-        h1 = p.initPacketMagicHeader.toString(),
-        h2 = p.responsePacketMagicHeader.toString(),
-        h3 = p.cookieReplyMagicHeader.toString(),
-        h4 = p.transportMagicHeader.toString(),
-    )
 }
 
 @Composable
@@ -861,98 +798,6 @@ private fun WarpConfigSlotCard(
         }
         IconButton(onClick = onDelete) {
             Icon(Icons.Filled.Delete, contentDescription = null)
-        }
-    }
-}
-
-@Composable
-private fun WarpTweaksEndpointSection(draft: WarpEditDraft, onDraftChange: (WarpEditDraft) -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth().testTag("warp_tweaks_endpoint"),
-        colors = CardDefaults.cardColors(
-            containerColor = OzeroPalette.Bg1,
-        ),
-    ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = stringResource(R.string.warp_tweaks_endpoint_section),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            EndpointPresets.ALL.forEach { preset ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .selectable(
-                            selected = draft.endpoint == preset.endpoint,
-                            onClick = { onDraftChange(draft.copy(endpoint = preset.endpoint)) },
-                        )
-                        .testTag("warp_tweaks_ep_${preset.id}"),
-                ) {
-                    RadioButton(
-                        selected = draft.endpoint == preset.endpoint,
-                        onClick = { onDraftChange(draft.copy(endpoint = preset.endpoint)) },
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(text = preset.name, style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            text = preset.endpoint,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun WarpTweaksAwgSection(draft: WarpEditDraft, onDraftChange: (WarpEditDraft) -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth().testTag("warp_tweaks_awg"),
-        colors = CardDefaults.cardColors(
-            containerColor = OzeroPalette.Bg1,
-        ),
-    ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = stringResource(R.string.warp_tweaks_awg_section),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            AwgPresets.CLICKABLE.forEach { preset ->
-                val p = preset.params
-                val isSelected = draft.jc == p.junkPacketCount.toString() &&
-                    draft.jmin == p.junkPacketMinSize.toString() &&
-                    draft.jmax == p.junkPacketMaxSize.toString()
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .selectable(
-                            selected = isSelected,
-                            onClick = { onDraftChange(applyPreset(draft, preset)) },
-                        )
-                        .testTag("warp_tweaks_awg_${preset.id}"),
-                ) {
-                    RadioButton(
-                        selected = isSelected,
-                        onClick = { onDraftChange(applyPreset(draft, preset)) },
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(text = preset.name, style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            text = "Jc=${p.junkPacketCount} Jmin=${p.junkPacketMinSize} Jmax=${p.junkPacketMaxSize}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
-                }
-            }
         }
     }
 }

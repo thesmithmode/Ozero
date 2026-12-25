@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -27,7 +26,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,8 +50,11 @@ import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import ru.ozero.app.ui.settings.engines.WarpEmptyCard
+import ru.ozero.app.ui.settings.engines.WarpAwgPresetCard
+import ru.ozero.app.ui.settings.engines.WarpDnsPresetCard
 import ru.ozero.app.ui.settings.engines.WarpEmptyActions
+import ru.ozero.app.ui.settings.engines.WarpEmptyCard
+import ru.ozero.app.ui.settings.engines.WarpEndpointPresetCard
 import ru.ozero.app.ui.settings.engines.WarpHeader
 import ru.ozero.app.ui.settings.engines.WarpProfileCard
 import ru.ozero.desktop.LocalDesktopSessionStatus
@@ -65,10 +66,6 @@ import ru.ozero.desktop.engines.warp.DesktopWarpGeneratorPreset
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
-import ru.ozero.enginewarp.AwgPreset
-import ru.ozero.enginewarp.AwgPresets
-import ru.ozero.enginewarp.DnsPresets
-import ru.ozero.enginewarp.EndpointPresets
 import ru.ozero.enginewarp.WarpEditDraft
 import ru.ozero.enginewarp.draftFromConfig
 import java.awt.Desktop
@@ -546,37 +543,6 @@ private fun WarpInfoLinksDialog(
     )
 }
 
-private fun applyPreset(draft: WarpEditDraft, preset: AwgPreset): WarpEditDraft {
-    val p = preset.params
-    return draft.copy(
-        jc = p.junkPacketCount.toString(),
-        jmin = p.junkPacketMinSize.toString(),
-        jmax = p.junkPacketMaxSize.toString(),
-        s1 = p.initPacketJunkSize.toString(),
-        s2 = p.responsePacketJunkSize.toString(),
-        h1 = p.initPacketMagicHeader.toString(),
-        h2 = p.responsePacketMagicHeader.toString(),
-        h3 = p.cookieReplyMagicHeader.toString(),
-        h4 = p.transportMagicHeader.toString(),
-    )
-}
-
-@Composable
-private fun WarpPresetRow(name: String, detail: String, tag: String, selected: Boolean, onSelect: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth()
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
-            .testTag(tag).padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected = selected, onClick = null)
-        Column(Modifier.weight(1f)) {
-            Text(name)
-            Text(detail, style = MaterialTheme.typography.bodySmall)
-        }
-    }
-}
-
 @Composable
 private fun WarpDraftFields(draft: WarpEditDraft, onChange: (WarpEditDraft) -> Unit) {
     Column(
@@ -606,49 +572,17 @@ private fun WarpDraftFields(draft: WarpEditDraft, onChange: (WarpEditDraft) -> U
                 onChange(draft.copy(mtu = it))
             }
         }
-        WarpDraftSection(desktopString("warp_field_dns"), dnsPresets = true) {
-            DnsPresets.ALL.forEach { preset ->
-                val presetDns = preset.servers.joinToString(", ")
-                val selected = draft.dns == presetDns
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .selectable(
-                            selected = selected,
-                            role = Role.RadioButton,
-                            onClick = { onChange(draft.copy(dns = presetDns)) },
-                        )
-                        .testTag("warp_dns_preset_${preset.id}"),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButton(
-                        selected = selected,
-                        onClick = { onChange(draft.copy(dns = presetDns)) },
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(preset.name, style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            presetDns,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
-                }
-            }
-        }
+        WarpDnsPresetCard(
+            draft, desktopString("warp_field_dns"), onChange, OzeroDesktopPalette.Bg1, Role.RadioButton,
+        )
         WarpDraftField(desktopString("warp_field_dns"), draft.dns, "warp_edit_dns") {
             onChange(draft.copy(dns = it))
         }
         WarpPeerFields(draft, onChange)
+        WarpAwgPresetCard(
+            draft, desktopString("warp_tweaks_awg_section"), onChange, OzeroDesktopPalette.Bg1, Role.RadioButton,
+        )
         WarpDraftSection(desktopString("warp_section_awg")) {
-            AwgPresets.CLICKABLE.forEach { preset ->
-                val next = applyPreset(draft, preset)
-                WarpPresetRow(
-                    preset.name, "Jc ${next.jc} · Jmin ${next.jmin} · Jmax ${next.jmax}",
-                    "warp_tweaks_awg_${preset.id}", draft == next,
-                ) { onChange(next) }
-            }
             WarpDraftField("Jc", draft.jc, "warp_edit_jc") {
                 onChange(draft.copy(jc = it))
             }
@@ -683,16 +617,15 @@ private fun WarpDraftFields(draft: WarpEditDraft, onChange: (WarpEditDraft) -> U
 @Composable
 private fun WarpDraftSection(
     title: String,
-    dnsPresets: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     Card(
-        modifier = if (dnsPresets) Modifier.fillMaxWidth().testTag("warp_dns_presets") else Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.Bg1),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(if (dnsPresets) 2.dp else 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             content()
@@ -1023,29 +956,22 @@ private fun maskSecret(value: String): String = if (value.isBlank()) "—" else 
 
 @Composable
 private fun WarpPeerFields(draft: WarpEditDraft, onChange: (WarpEditDraft) -> Unit) {
-    WarpDraftSection("Peer") {
-        EndpointPresets.ALL.forEach { preset ->
-            WarpPresetRow(
-                preset.name,
-                preset.endpoint,
-                "warp_tweaks_ep_${preset.id}",
-                draft.endpoint == preset.endpoint,
-            ) {
-                onChange(draft.copy(endpoint = preset.endpoint))
-            }
-        }
-        WarpDraftField("Endpoint", draft.endpoint, "warp_edit_endpoint") {
+    WarpEndpointPresetCard(
+        draft, desktopString("warp_tweaks_endpoint_section"), onChange, OzeroDesktopPalette.Bg1, Role.RadioButton,
+    )
+    WarpDraftSection(desktopString("warp_section_peer")) {
+        WarpDraftField(desktopString("warp_field_endpoint"), draft.endpoint, "warp_edit_endpoint") {
             onChange(draft.copy(endpoint = it))
         }
         Text(
             "На ПК нельзя выбрать отдельный DNS для адреса узла. Поле DNS выше относится к туннелю.",
             style = MaterialTheme.typography.bodySmall,
         )
-        WarpDraftField("PublicKey (Peer)", draft.peerPublicKey, "warp_edit_peer_pub") {
+        WarpDraftField(desktopString("warp_field_peer_public_key"), draft.peerPublicKey, "warp_edit_peer_pub") {
             onChange(draft.copy(peerPublicKey = it))
         }
         WarpDraftField(
-            "PersistentKeepalive",
+            desktopString("warp_field_keepalive"),
             draft.keepalive,
             "warp_edit_keepalive",
         ) { onChange(draft.copy(keepalive = it)) }

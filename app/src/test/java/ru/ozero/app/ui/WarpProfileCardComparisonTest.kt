@@ -42,4 +42,21 @@ class WarpProfileCardComparisonTest {
         rule.onNodeWithTag("warp-card-delete").performClick()
         assertEquals(listOf("edit", "delete"), actions)
     }
+    @Test
+    fun presetCardAt360Dp() {
+        lateinit var view: View
+        val draft = mutableStateOf(warpPresetComparisonDraft())
+        rule.setContent {
+            view = LocalView.current
+            WarpPresetComparisonFixture(draft)
+        }
+        val viewport = rule.onNodeWithTag("warp_presets_360").assertIsDisplayed()
+        val size = viewport.getUnclippedBoundsInRoot()
+        assertEquals(360.dp, size.right - size.left)
+        val bounds = viewport.fetchSemanticsNode().boundsInRoot
+        rule.runOnIdle { saveComparisonScreenshot(view, bounds, "warp-awg-presets-360.png") }
+        rule.onNodeWithTag("warp_tweaks_awg_off").performClick()
+        assertEquals("0", draft.value.jc)
+    }
+
 }
