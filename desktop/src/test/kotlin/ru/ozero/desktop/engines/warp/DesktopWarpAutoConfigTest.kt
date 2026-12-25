@@ -174,6 +174,35 @@ class DesktopWarpAutoConfigTest {
     }
 
     @Test
+    fun `Cyberportal rejects Amnezia parameters outside helper limits before acknowledgement`() = runTest {
+        val invalid = validConf.replace("MTU = 1280", "MTU = 1280\nS3 = 1501")
+        val body = JSONObject().put("success", true)
+            .put("content", JSONObject().put("importText", invalid)).toString()
+        val transport = FakeTransport(replyResponses = listOf(Result.success(DesktopWarpHttpReply(200, body = body))))
+
+        val result = DesktopWarpAutoConfig(transport = transport).generateFromCyberportal(
+            DesktopWarpGeneratorPreset.DEFAULT,
+        )
+
+        assertTrue(result.isFailure)
+        assertTrue(transport.getCalls.isEmpty())
+    }
+
+    @Test
+    fun `Cyberportal advanced preset rejects a vanilla WireGuard response`() = runTest {
+        val body = JSONObject().put("success", true)
+            .put("content", JSONObject().put("importText", validConf)).toString()
+        val transport = FakeTransport(replyResponses = listOf(Result.success(DesktopWarpHttpReply(200, body = body))))
+
+        val result = DesktopWarpAutoConfig(transport = transport).generateFromCyberportal(
+            DesktopWarpGeneratorPreset.AMNEZIA_ADVANCED,
+        )
+
+        assertTrue(result.isFailure)
+        assertTrue(transport.getCalls.isEmpty())
+    }
+
+    @Test
     fun `Cyberportal acknowledgement timeout is best effort but external cancellation remains active`() = runTest {
         val profileBody = JSONObject().put("success", true)
             .put("content", JSONObject().put("importText", validConf)).toString()

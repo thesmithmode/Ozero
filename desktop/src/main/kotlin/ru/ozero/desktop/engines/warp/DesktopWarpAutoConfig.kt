@@ -15,6 +15,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import ru.ozero.desktop.vpn.routing.RouteInputs
 import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.enginewarp.AwgParams
 import ru.ozero.enginewarp.WarpConfig
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -264,7 +265,7 @@ internal class DesktopWarpAutoConfig(
         validateCloudflarePeer(parsed.config)
         validateFullTunnelRoutes(parsed.config)
         validateRuntimeSettings(parsed.config)
-        if (preset == DesktopWarpGeneratorPreset.AMNEZIA_ADVANCED && parsed.config.awgParams == AwgParams.VANILLA) {
+        if (preset == DesktopWarpGeneratorPreset.AMNEZIA_ADVANCED && !AMNEZIA_FIELD.containsMatchIn(rawIni)) {
             throw IOException("Cyberportal returned vanilla WireGuard for an AmneziaWG request")
         }
         Result.success(RegisteredDesktopWarpConfig(profile = parsed, rawIni = rawIni))
@@ -326,7 +327,8 @@ internal class DesktopWarpAutoConfig(
             awg.payloadPacketSizeCount1 !in 0..1500 || awg.payloadPacketSizeCount2 !in 0..1500 ||
             awg.payloadPacketSizeCount3 !in 0..1500 || awg.specialJunk3 !in 0..1500 || awg.specialJunk4 !in 0..1500 ||
             listOf(awg.payloadHexI1, awg.payloadHexI2, awg.payloadHexI3, awg.payloadHexI4, awg.payloadHexI5)
-                .filterNotNull().any { it.length % 2 != 0 || it.length > 2400 || !it.matches(Regex("[0-9a-fA-F]*")) }
+                .filterNotNull()
+                .any { it.length % 2 != 0 || it.length !in 2..4096 || !it.matches(Regex("[0-9a-fA-F]+")) }
         ) {
             throw IOException("WARP mirror returned unsupported AmneziaWG parameters")
         }
@@ -371,6 +373,7 @@ internal class DesktopWarpAutoConfig(
     }
 
     companion object {
+        private val AMNEZIA_FIELD = Regex("(?im)^\\s*(?:S[1-4]|Jc|Jmin|Jmax|H[1-4]|I[1-5])\\s*=")
         const val CLOUDFLARE_WARP_PEER_PUBKEY = "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo="
         const val CLOUDFLARE_WARP_PEER_HOST = "engage.cloudflareclient.com"
         const val COOLDOWN_MS = 5 * 60 * 1000L
