@@ -57,6 +57,23 @@ class DesktopEngineOutputLoggerTest {
     }
 
     @Test
+    fun `FPTN readiness receives the original endpoint but diagnostics contain no private values`() {
+        val logged = mutableListOf<String>()
+        val readiness = mutableListOf<String>()
+        val line = "SOCKS ready 192.0.2.11:1080 peer=private.example:443 token=secret /tmp/private.json"
+        val logger = DesktopEngineOutputLogger("FPTN") { _, _, message -> logged += message }
+        val reader = logger.drain(ByteArrayInputStream(line.toByteArray()), readiness::add)
+        reader.join(2_000)
+        assertFalse(reader.isAlive)
+        assertEquals(listOf(line), readiness)
+        val safe = logged.single()
+        assertTrue(safe.startsWith("SOCKS ready srv#"))
+        listOf("192.0.2.11", "private.example", "secret", "/tmp/private.json").forEach {
+            assertFalse(safe.contains(it))
+        }
+    }
+
+    @Test
     fun `records bounded lines and forwards every nonempty line`() {
         val logged = mutableListOf<Triple<DesktopLogStore.Level, String, String>>()
         val forwarded = mutableListOf<String>()
@@ -78,7 +95,7 @@ class DesktopEngineOutputLoggerTest {
         assertEquals(DesktopLogStore.Level.WARN, logged.first().first)
         assertEquals("sing-box", logged.first().second)
         assertEquals("first line", logged.first().third)
-        assertEquals("x".repeat(2_048) + " [строка усечена]", logged.last().third)
+        assertEquals("<redacted-token> [строка усечена]", logged.last().third)
     }
 
     @Test
