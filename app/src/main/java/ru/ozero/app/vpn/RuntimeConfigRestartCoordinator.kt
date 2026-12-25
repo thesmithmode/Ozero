@@ -220,7 +220,7 @@ class RuntimeConfigRestartCoordinator @Inject constructor(
     }
 
     private fun autoRestartTimeoutMs(auto: AutoRestart): Long =
-        auto.candidates.distinct().filterNot { it.manualStandaloneOnly }.sumOf { engine ->
+        auto.candidates.distinct().sumOf { engine ->
             val start = maxOf(
                 restartStartTimeoutMs(engine),
                 EngineStartupBudget.chainTimeoutMs(engine) + RESTART_START_TIMEOUT_MS,

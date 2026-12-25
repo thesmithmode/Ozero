@@ -51,8 +51,13 @@ class SettingsRepositoryImpl @Inject constructor(
 
     override suspend fun setAutoStart(enabled: Boolean) {
         dataStore.edit { prefs ->
-            if (enabled && LegacyEngineMigration.isRemoved(prefs[SettingsKeys.MANUAL_ENGINE])) {
+            val manual = prefs[SettingsKeys.MANUAL_ENGINE]
+            val priority = prefs[SettingsKeys.ENGINE_AUTO_PRIORITY]
+            if (enabled && LegacyEngineMigration.removedSelection(manual, priority)) {
                 prefs.remove(SettingsKeys.MANUAL_ENGINE)
+                if (priority != null && LegacyEngineMigration.cleanPriority(priority) == null) {
+                    prefs.remove(SettingsKeys.ENGINE_AUTO_PRIORITY)
+                }
             }
             prefs[SettingsKeys.AUTO_START] = enabled
         }
@@ -124,7 +129,7 @@ class SettingsRepositoryImpl @Inject constructor(
         dataStore.edit { prefs ->
             val operaEnabled = prefs[SettingsKeys.OPERA_AUTO_ENABLED] == true
             val cleaned = priority.distinct().filter {
-                !it.isStub && !it.manualStandaloneOnly && (it != EngineId.OPERA || operaEnabled)
+                !it.isStub && (it != EngineId.OPERA || operaEnabled)
             }
             if (cleaned.isEmpty()) {
                 prefs.remove(SettingsKeys.ENGINE_AUTO_PRIORITY)
@@ -236,7 +241,9 @@ class SettingsRepositoryImpl @Inject constructor(
     private fun Preferences.toSettingsModel(): SettingsModel = SettingsModel(
         splitMode = readSplitMode(),
         ipv6Enabled = this[SettingsKeys.IPV6_ENABLED] ?: SettingsModel.DEFAULT_IPV6_ENABLED,
-        autoStart = !LegacyEngineMigration.isRemoved(this[SettingsKeys.MANUAL_ENGINE]) &&
+        autoStart = !LegacyEngineMigration.removedSelection(
+            this[SettingsKeys.MANUAL_ENGINE], this[SettingsKeys.ENGINE_AUTO_PRIORITY],
+        ) &&
             (this[SettingsKeys.AUTO_START] ?: SettingsModel.DEFAULT_AUTO_START),
         trafficMode = readTrafficMode(),
         manualEngine = readManualEngine(),
@@ -317,11 +324,11 @@ class SettingsRepositoryImpl @Inject constructor(
         val raw = this[SettingsKeys.ENGINE_AUTO_PRIORITY] ?: return defaults
         val parsed = raw.split(",")
             .mapNotNull { name -> runCatching { EngineId.valueOf(name.trim()) }.getOrNull() }
-            .filter { !it.isStub && !it.manualStandaloneOnly && (it != EngineId.OPERA || operaEnabled) }
+            .filter { !it.isStub && (it != EngineId.OPERA || operaEnabled) }
             .distinct()
         if (parsed.isEmpty()) return defaults
         val missing = EngineId.entries.filter {
-            !it.isStub && !it.manualStandaloneOnly && it !in parsed && (it != EngineId.OPERA || operaEnabled)
+            !it.isStub && it !in parsed && (it != EngineId.OPERA || operaEnabled)
         }
         return parsed + missing
     }

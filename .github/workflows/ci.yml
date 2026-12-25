@@ -1019,7 +1019,6 @@ jobs:
           :common-dns:testDebugUnitTest :common-dns:jacocoTestReport :common-dns:jacocoTestCoverageVerification
           :common-crypto:testDebugUnitTest :common-crypto:jacocoTestReport :common-crypto:jacocoTestCoverageVerification
           :common-net:testDebugUnitTest :common-net:jacocoTestReport :common-net:jacocoTestCoverageVerification
-          :engine-tgwss:testDebugUnitTest :engine-tgwss:jacocoTestReport :engine-tgwss:jacocoTestCoverageVerification
           --stacktrace --continue
 
       - name: Verify tests were discovered
@@ -1027,7 +1026,7 @@ jobs:
         run: |
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py \
-          core-storage core-backup engines-core common-dns common-crypto common-net engine-tgwss
+          core-storage core-backup engines-core common-dns common-crypto common-net
 
       - name: Upload test reports
         if: always()
@@ -1042,7 +1041,6 @@ jobs:
             common-dns/build/reports/tests/**
             common-crypto/build/reports/tests/**
             common-net/build/reports/tests/**
-            engine-tgwss/build/reports/tests/**
           retention-days: 14
 
       - name: Summarize coverage

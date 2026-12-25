@@ -319,7 +319,7 @@ class StartSequenceCoordinator(
         if (!usesCustomTun) deps.engineWatchdog.startHealthKillswitchWatcher(activeEngineId)
         val customRoutedProbe = bridge != null ||
             (usesCustomTun && activeEngineId in setOf(EngineId.SINGBOX, EngineId.OPERA))
-        if (customRoutedProbe || activeEngineId.manualStandaloneOnly || needsRoutedProbe(activeEngineId)) {
+        if (customRoutedProbe || needsRoutedProbe(activeEngineId)) {
             deps.engineWatchdog.startRoutedProbeWatchdog(
                 activeEngineId,
                 if (bridge != null) EngineId.SINGBOX else activeEngineId,
@@ -375,7 +375,7 @@ class StartSequenceCoordinator(
                 PersistentLoggers.warn(TAG, "proxy healthMonitor.start threw: ${t.message}")
             }
         deps.engineWatchdog.startHealthKillswitchWatcher(engineId)
-        val needsWatchdog = bridged || engineId == EngineId.OPERA || engineId.manualStandaloneOnly
+        val needsWatchdog = bridged || engineId == EngineId.OPERA
         if (needsWatchdog || needsRoutedProbe(engineId)) {
             deps.engineWatchdog.startRoutedProbeWatchdog(engineId, if (bridged) EngineId.SINGBOX else engineId)
         }
@@ -480,8 +480,7 @@ class StartSequenceCoordinator(
     ): EngineConfig? {
         val plugin = deps.enginePlugins.firstOrNull { it.id == engineId } ?: return null
         val needsBridge = settings.routingConfigJson != null && engineId != EngineId.SINGBOX
-        val bridgeUnavailable = engineId.manualStandaloneOnly ||
-            !plugin.capabilities.providesLocalSocksWithoutUpstream ||
+        val bridgeUnavailable = !plugin.capabilities.providesLocalSocksWithoutUpstream ||
             deps.enginePlugins.none { it.id == EngineId.SINGBOX }
         if (needsBridge && bridgeUnavailable) return null
         return if (trafficMode == TrafficMode.PROXY || needsBridge) {
@@ -507,7 +506,7 @@ class StartSequenceCoordinator(
 
     private fun resolveTargetForUi(manualEngine: EngineId?, settings: SettingsModel): EngineId? {
         if (manualEngine != null) return manualEngine
-        val pluginIds = deps.enginePlugins.filterNot { it.id.manualStandaloneOnly }.mapTo(mutableSetOf()) { it.id }
+        val pluginIds = deps.enginePlugins.mapTo(mutableSetOf()) { it.id }
         return settings.engineAutoPriority.firstOrNull { it in pluginIds }
             ?: pluginIds.firstOrNull()
     }
@@ -526,7 +525,6 @@ class StartSequenceCoordinator(
         val candidates = mutableListOf<Pair<EngineId, EngineConfig>>()
         for (id in settings.engineAutoPriority) {
             if (state.stopping.get()) return emptyList()
-            if (id.manualStandaloneOnly) continue
             if (!engineAllowedForTrafficMode(id, trafficMode)) continue
             val config = buildEngineConfig(id, settings, trafficMode) ?: continue
             candidates += id to config

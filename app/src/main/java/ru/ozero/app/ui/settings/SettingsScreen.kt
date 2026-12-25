@@ -64,7 +64,6 @@ fun SettingsScreen(
     onOpenSingboxSettings: () -> Unit = {},
     onOpenOperaSettings: () -> Unit = {},
     onOpenGfVpnSettings: () -> Unit = {},
-    onOpenTelegramWssSettings: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -87,7 +86,6 @@ fun SettingsScreen(
             onOpenLanguage = onOpenLanguage,
             onOpenFptnSettings = onOpenFptnSettings,
             onOpenSingboxSettings = onOpenSingboxSettings,
-            onOpenTelegramWssSettings = onOpenTelegramWssSettings,
             onOpenOperaSettings = onOpenOperaSettings,
             onOpenGfVpnSettings = onOpenGfVpnSettings,
         ),
@@ -218,11 +216,6 @@ private fun ContentBody(
                     stringResource(R.string.settings_singbox_title),
                     stringResource(R.string.settings_singbox_summary),
                     onOpen = nav.onOpenSingboxSettings,
-                ),
-                telegramWss = EngineSettingsLink(
-                    "Telegram WSS",
-                    stringResource(R.string.tgwss_summary),
-                    onOpen = nav.onOpenTelegramWssSettings,
                 ),
                 opera = EngineSettingsLink(
                     "Opera Proxy",

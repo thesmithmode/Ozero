@@ -133,7 +133,13 @@ class BootReceiverTrafficModeTest {
         advanceUntilIdle()
         assertEquals(OzeroVpnService.ACTION_START, shadowApplication.getAllStartedServices().single().action)
 
-        for (settings in listOf("\"autoStart\":false", "\"autoStart\":true,\"manualEngine\":\"MASTERDNS\"")) {
+        val blocked = listOf(
+            "\"autoStart\":false",
+            "\"autoStart\":true,\"manualEngine\":\"MASTERDNS\"",
+            "\"autoStart\":true,\"manualEngine\":\"TGWSS\"",
+            "\"autoStart\":true,\"engineAutoPriority\":\"tgwss,TGWSS\"",
+        )
+        for (settings in blocked) {
             restore("\"autoStart\":true")
             restore(settings)
             assertFalse(BootReceiver.prefs(app).getBoolean("auto_start_on_boot", true))

@@ -18,7 +18,6 @@ internal fun engineParamsTarget(engineId: EngineId?): TopScreen = when (engineId
     EngineId.BYEDPI -> TopScreen.ByeDpiEngineSettings
     EngineId.FPTN -> TopScreen.FptnSettings
     EngineId.SINGBOX -> TopScreen.SingboxSettings
-    EngineId.TGWSS -> TopScreen.TelegramWssSettings
     EngineId.OPERA -> TopScreen.OperaSettings
     EngineId.GFVPN -> TopScreen.GfVpnSettings
 }
@@ -91,7 +90,6 @@ private fun destinationActions(
             TopScreen.MasqueSettings,
             TopScreen.FptnSettings,
             TopScreen.SingboxSettings,
-            TopScreen.TelegramWssSettings,
             TopScreen.OperaSettings,
             TopScreen.GfVpnSettings,
             TopScreen.StatsHistory,
@@ -103,7 +101,6 @@ private fun destinationActions(
         TopScreen.UrnetworkEngineSettings -> listOf(TopScreen.UrnetworkSharedTraffic)
         TopScreen.GfVpnSettings -> listOf(TopScreen.SplitTunnel)
         TopScreen.SingboxSettings -> listOf(TopScreen.SingboxAdvancedSettings)
-        TopScreen.TelegramWssSettings -> listOf(TopScreen.SplitTunnel, TopScreen.WarpEngineSettings)
         else -> emptyList()
     }
     return targets.associateWith { target -> { navigate(target) } }

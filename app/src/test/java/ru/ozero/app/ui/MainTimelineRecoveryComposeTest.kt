@@ -100,7 +100,7 @@ class MainTimelineRecoveryComposeTest {
             isConnected = false,
             engineAutoPriority = listOf(
                 EngineId.WARP, EngineId.URNETWORK, EngineId.BYEDPI,
-                EngineId.SINGBOX, EngineId.FPTN, EngineId.MASQUE, EngineId.OPERA, EngineId.TGWSS, EngineId.GFVPN,
+                EngineId.SINGBOX, EngineId.FPTN, EngineId.MASQUE, EngineId.OPERA, EngineId.GFVPN,
             ),
         )
         val callbacks = ExpertMainCallbacks({}, {}, {}, {}, {}, {})

@@ -99,7 +99,7 @@ class SettingsRepositoryTest {
 
     @Test
     fun `priority containing only disallowed engines falls back without enabling Opera`() = runTest {
-        repository.setEngineAutoPriority(listOf(EngineId.OPERA, EngineId.TGWSS, EngineId.OPERA))
+        repository.setEngineAutoPriority(listOf(EngineId.OPERA, EngineId.OPERA))
         assertNull(dataStore.data.first()[SettingsKeys.ENGINE_AUTO_PRIORITY])
         assertEquals(SettingsModel.DEFAULT_ENGINE_AUTO_PRIORITY, repository.settings.first().engineAutoPriority)
         dataStore.edit { it[SettingsKeys.ENGINE_AUTO_PRIORITY] = " TGWSS,OPERA,TGWSS " }
@@ -286,18 +286,30 @@ class SettingsRepositoryTest {
     }
 
     @Test
-    fun `Telegram WSS works in TUN and proxy mode without entering auto priority`() = runTest {
-        repository.setManualEngine(EngineId.TGWSS)
-        assertEquals(EngineId.TGWSS, repository.settings.first().manualEngine)
-        repository.setTrafficMode(TrafficMode.PROXY)
-        repository.setManualEngine(EngineId.TGWSS)
-        assertEquals(EngineId.TGWSS, repository.settings.first().manualEngine)
-        repository.setEngineAutoPriority(listOf(EngineId.TGWSS, EngineId.WARP))
-        assertFalse(EngineId.TGWSS in repository.settings.first().engineAutoPriority)
-        dataStore.edit { prefs -> prefs[SettingsKeys.ENGINE_AUTO_PRIORITY] = "TGWSS,WARP" }
-        assertFalse(EngineId.TGWSS in repository.settings.first().engineAutoPriority)
-        repository.setTrafficMode(TrafficMode.TUN)
-        assertEquals(EngineId.TGWSS, repository.settings.first().manualEngine)
+    fun `retired Telegram selections never become an implicit automatic connection`() = runTest {
+        for (manual in listOf("TGWSS", null)) {
+            dataStore.edit {
+                it.clear()
+                if (manual != null) it[SettingsKeys.MANUAL_ENGINE] = manual
+                it[SettingsKeys.AUTO_START] = true
+                it[SettingsKeys.ENGINE_AUTO_PRIORITY] = " tgwss, TGWSS"
+                it[SettingsKeys.TRAFFIC_MODE] = TrafficMode.PROXY.name
+            }
+            val model = repository.settings.first()
+            assertNull(model.manualEngine)
+            assertFalse(model.autoStart)
+            assertFalse(model.engineAutoPriority.any { it.name == "TGWSS" })
+            val original = dataStore.data.first()
+            assertTrue(LegacyEnginePreferencesMigration.shouldMigrate(original))
+            val migrated = LegacyEnginePreferencesMigration.migrate(original)
+            assertFalse(LegacyEnginePreferencesMigration.shouldMigrate(migrated))
+            assertNull(migrated[SettingsKeys.MANUAL_ENGINE])
+            assertNull(migrated[SettingsKeys.ENGINE_AUTO_PRIORITY])
+            assertEquals(false, migrated[SettingsKeys.AUTO_START])
+            assertEquals("PROXY", migrated[SettingsKeys.TRAFFIC_MODE])
+            repository.setAutoStart(true)
+            assertTrue(repository.settings.first().autoStart)
+        }
     }
 
     @Test
@@ -398,7 +410,7 @@ class SettingsRepositoryTest {
         val priority = repository.settings.first().engineAutoPriority
         assertEquals(listOf(EngineId.WARP, EngineId.BYEDPI), priority.take(2))
         assertTrue(EngineId.OPERA in priority)
-        assertFalse(EngineId.TGWSS in priority)
+        assertFalse(priority.any { it.name == "TGWSS" })
         assertEquals(priority.size, priority.distinct().size)
     }
 

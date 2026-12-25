@@ -24,7 +24,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import ru.ozero.app.warp.WarpEngineService
 import ru.ozero.commonvpn.RuntimeFailureRouter
-import ru.ozero.commonvpn.TunnelController
 import ru.ozero.enginescore.EngineId
 import ru.ozero.enginewarp.IWarpEngineProcess
 import ru.ozero.enginewarp.WarpConfig
@@ -43,7 +42,6 @@ import kotlin.test.assertTrue
 class WarpProcessRecoveryTest {
     @get:Rule val folder = TemporaryFolder()
 
-    private val controller = TunnelController()
     private val failures = mutableListOf<Pair<EngineId, String>>()
     private val router = RuntimeFailureRouter().apply { bind { owner, reason -> failures.add(owner to reason) } }
     private val process = mockk<IWarpEngineProcess>(relaxed = true)
@@ -77,7 +75,7 @@ class WarpProcessRecoveryTest {
             return true
         }
     }
-    private val bridge = WarpModule.provideWarpSdkBridge(context, router, controller)
+    private val bridge = WarpModule.provideWarpSdkBridge(context, router)
 
     init {
         every { binder.queryLocalInterface(any()) } returns process
@@ -89,21 +87,17 @@ class WarpProcessRecoveryTest {
     private suspend fun start() = bridge.startProxy("test", "[Interface]\n[Peer]", folder.root.path, 2080) { true }
 
     @Test
-    fun lossDuringEachTelegramPhaseUsesCurrentOwnerAndReconnects() = runBlocking {
-        val id = EngineId.TGWSS
-        controller.onProbing(id)
+    fun warpLossCallbacksReleaseEachBindingAndAllowReconnect() = runBlocking {
+        val id = EngineId.WARP
         assertEquals(WarpSdkBridge.ProxyResult.Success, start())
         death.captured.binderDied()
 
-        controller.onConnecting(id)
         assertEquals(WarpSdkBridge.ProxyResult.Success, start())
         connections.last().onServiceDisconnected(component)
 
-        controller.onEngineStarted(id, 2080)
         assertEquals(WarpSdkBridge.ProxyResult.Success, start())
         connections.last().onBindingDied(component)
 
-        controller.onEngineDied(id, "lost")
         assertEquals(WarpSdkBridge.ProxyResult.Success, start())
         death.captured.binderDied()
         bridge.stopProxy()
@@ -116,15 +110,9 @@ class WarpProcessRecoveryTest {
     }
 
     @Test
-    fun ownerIsResolvedAtDeathEvenIfEngineChangedAfterBinding() = runBlocking {
-        controller.onProbing(EngineId.TGWSS)
+    fun repeatedBinderDeathsAreAttributedToWarp() = runBlocking {
         assertEquals(WarpSdkBridge.ProxyResult.Success, start())
-        controller.reset()
-        controller.onProbing(EngineId.WARP)
-        controller.onConnecting(EngineId.WARP)
-        controller.onEngineStarted(EngineId.WARP, 2080)
         death.captured.binderDied()
-        controller.reset()
         assertEquals(WarpSdkBridge.ProxyResult.Success, start())
         death.captured.binderDied()
         bridge.stopProxy()
@@ -156,7 +144,7 @@ class WarpProcessRecoveryTest {
     }
 
     @Test
-    fun bothRuntimeObserversIgnoreRenamesAndDetectEndpointChangesAndRemoval() = runBlocking {
+    fun warpObserverIgnoresRenamesAndDetectsEndpointChangesAndRemoval() = runBlocking {
         val config = WarpConfig(
             "private",
             peerPublicKey = "peer",
@@ -174,9 +162,8 @@ class WarpProcessRecoveryTest {
         )
         val providers = listOf(
             WarpModule.provideWarpRuntimeConfigProvider(store),
-            WarpModule.provideTelegramWarpRuntimeConfigProvider(store),
         )
-        assertEquals(listOf(EngineId.WARP, EngineId.TGWSS), providers.map { it.engineId })
+        assertEquals(listOf(EngineId.WARP), providers.map { it.engineId })
         providers.forEach {
             assertFalse(it.includeStarting)
             assertFalse(it.replayAfterStarting)

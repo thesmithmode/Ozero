@@ -41,7 +41,6 @@ class StartSequenceCoordinatorContractTest {
         val budgets = mapOf(
             EngineId.OPERA to 75_000L,
             EngineId.MASQUE to 60_000L,
-            EngineId.TGWSS to 180_000L,
             EngineId.GFVPN to 310_000L,
         )
         budgets.forEach { (engine, timeout) ->
@@ -59,7 +58,6 @@ class StartSequenceCoordinatorContractTest {
         val budgets = mapOf(
             EngineId.OPERA to 100_000L,
             EngineId.MASQUE to 90_000L,
-            EngineId.TGWSS to 210_000L,
             EngineId.GFVPN to 540_000L,
         )
         for (engine in EngineId.entries) {

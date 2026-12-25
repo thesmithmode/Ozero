@@ -91,7 +91,8 @@ class AppBackupManager(
             autoStart = fromCategory(
                 BackupCategory.GENERAL_SETTINGS in categories,
             ) {
-                if (LegacyEngineMigration.isRemoved(prefs[SettingsKeys.MANUAL_ENGINE])) {
+                val priority = prefs[SettingsKeys.ENGINE_AUTO_PRIORITY]
+                if (LegacyEngineMigration.removedSelection(prefs[SettingsKeys.MANUAL_ENGINE], priority)) {
                     false
                 } else {
                     prefs[SettingsKeys.AUTO_START]
@@ -289,9 +290,11 @@ class AppBackupManager(
 
     private fun importGeneral(prefs: MutablePreferences, s: BackupSettings): Boolean? {
         s.ipv6Enabled?.let { prefs[SettingsKeys.IPV6_ENABLED] = it }
-        val removedSelection = LegacyEngineMigration.isRemoved(s.manualEngine)
-        val existingRemoved = LegacyEngineMigration.isRemoved(prefs[SettingsKeys.MANUAL_ENGINE])
-        val restoredAutoStart = if (removedSelection || (existingRemoved && s.manualEngine == null)) {
+        val removedSelection = LegacyEngineMigration.removedSelection(
+            s.manualEngine ?: prefs[SettingsKeys.MANUAL_ENGINE],
+            s.engineAutoPriority ?: prefs[SettingsKeys.ENGINE_AUTO_PRIORITY],
+        )
+        val restoredAutoStart = if (removedSelection) {
             prefs.remove(SettingsKeys.MANUAL_ENGINE)
             false
         } else {

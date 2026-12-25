@@ -353,7 +353,7 @@ class RuntimeConfigRestartCoordinatorTest {
 
     @Test
     fun `slow engine restart succeeds inside its startup budget`() = runTest {
-        for (target in listOf(EngineId.FPTN, EngineId.OPERA, EngineId.MASQUE, EngineId.TGWSS, EngineId.GFVPN)) {
+        for (target in listOf(EngineId.FPTN, EngineId.OPERA, EngineId.MASQUE, EngineId.GFVPN)) {
             val actions = mutableListOf<String?>()
             val controller = TunnelController()
             controller.setState(TunnelState.Connected(EngineId.WARP, 51820))

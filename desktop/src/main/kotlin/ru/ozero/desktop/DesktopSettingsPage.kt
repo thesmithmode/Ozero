@@ -189,7 +189,6 @@ private fun SettingsEngineDestinationsSection(gfVpnSupported: Boolean, onNavigat
             desktopString("settings_singbox_title"),
             desktopString("settings_singbox_summary"),
         ) { onNavigate(SettingsDestination.Singbox) },
-        telegramWss = null,
         opera = EngineSettingsLink(
             "Opera Proxy",
             desktopString("settings_opera_summary"),

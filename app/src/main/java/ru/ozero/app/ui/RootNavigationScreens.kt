@@ -1,9 +1,7 @@
 package ru.ozero.app.ui
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.compositionLocalOf
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.ozero.app.ui.about.AboutScreen
 import ru.ozero.app.ui.backup.BackupScreen
 import ru.ozero.app.ui.logs.LogsScreen
@@ -14,7 +12,6 @@ import ru.ozero.app.ui.settings.SettingsScreen
 import ru.ozero.app.ui.settings.engines.ByeDpiEngineSettingsScreen
 import ru.ozero.app.ui.settings.engines.FptnEngineSettingsScreen
 import ru.ozero.app.ui.settings.engines.OperaEngineSettingsScreen
-import ru.ozero.app.ui.settings.engines.TelegramWssSettingsScreen
 import ru.ozero.app.ui.settings.engines.UrnetworkEngineSettingsScreen
 import ru.ozero.app.ui.settings.engines.UrnetworkSharedTrafficScreen
 import ru.ozero.app.ui.settings.engines.WarpMasqueSettingsScreen
@@ -51,7 +48,6 @@ internal fun RootNavigationScreens(
             onOpenMasqueSettings = { destination.open(TopScreen.MasqueSettings) },
             onOpenFptnSettings = { destination.open(TopScreen.FptnSettings) },
             onOpenSingboxSettings = { destination.open(TopScreen.SingboxSettings) },
-            onOpenTelegramWssSettings = { destination.open(TopScreen.TelegramWssSettings) },
             onOpenOperaSettings = { destination.open(TopScreen.OperaSettings) },
             onOpenGfVpnSettings = { destination.open(TopScreen.GfVpnSettings) },
             onOpenStatsHistory = { destination.open(TopScreen.StatsHistory) },
@@ -88,17 +84,6 @@ internal fun RootNavigationScreens(
             onOpenAdvanced = { destination.open(TopScreen.SingboxAdvancedSettings) },
         )
         TopScreen.SingboxAdvancedSettings -> SingboxAdvancedSettingsScreen(onBack = destination.onBack)
-        TopScreen.TelegramWssSettings -> {
-            val state by viewModel.state.collectAsStateWithLifecycle()
-            val trafficMode by viewModel.trafficMode.collectAsStateWithLifecycle()
-            TelegramWssSettingsScreen(
-                state = state,
-                trafficMode = trafficMode,
-                onBack = destination.onBack,
-                onOpenSplitTunnel = { destination.open(TopScreen.SplitTunnel) },
-                onOpenWarp = { destination.open(TopScreen.WarpEngineSettings) },
-            )
-        }
         TopScreen.StrategyTest -> StrategyTestScreen(onBack = destination.onBack)
         TopScreen.StatsHistory -> TrafficStatsScreen(onBack = destination.onBack)
         TopScreen.Main -> MainScreen(

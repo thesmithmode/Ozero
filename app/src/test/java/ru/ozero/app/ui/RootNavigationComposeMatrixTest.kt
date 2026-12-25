@@ -85,7 +85,6 @@ class RootNavigationComposeMatrixTest {
             TopScreen.MasqueSettings,
             TopScreen.FptnSettings,
             TopScreen.SingboxSettings,
-            TopScreen.TelegramWssSettings,
             TopScreen.OperaSettings,
             TopScreen.GfVpnSettings,
             TopScreen.StatsHistory,
@@ -122,7 +121,6 @@ class RootNavigationComposeMatrixTest {
             EngineId.BYEDPI to TopScreen.ByeDpiEngineSettings,
             EngineId.FPTN to TopScreen.FptnSettings,
             EngineId.SINGBOX to TopScreen.SingboxSettings,
-            EngineId.TGWSS to TopScreen.TelegramWssSettings,
             EngineId.OPERA to TopScreen.OperaSettings,
             EngineId.GFVPN to TopScreen.GfVpnSettings,
         )
@@ -204,7 +202,6 @@ class RootNavigationComposeMatrixTest {
         TopScreen.UrnetworkEngineSettings -> listOf(TopScreen.UrnetworkSharedTraffic)
         TopScreen.GfVpnSettings -> listOf(TopScreen.SplitTunnel)
         TopScreen.SingboxSettings -> listOf(TopScreen.SingboxAdvancedSettings)
-        TopScreen.TelegramWssSettings -> listOf(TopScreen.SplitTunnel, TopScreen.WarpEngineSettings)
         else -> emptyList()
     }
 }

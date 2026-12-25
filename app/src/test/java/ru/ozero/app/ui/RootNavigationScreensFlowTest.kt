@@ -289,7 +289,6 @@ class RootNavigationScreensFlowTest {
             "settings_warp_row" to TopScreen.WarpEngineSettings,
             "settings_singbox_row" to TopScreen.SingboxSettings,
             "settings_fptn_row" to TopScreen.FptnSettings,
-            "settings_tgwss_row" to TopScreen.TelegramWssSettings,
             "settings_opera_row" to TopScreen.OperaSettings,
             "settings_gfvpn_row" to TopScreen.GfVpnSettings,
             SettingsTestTags.ALLOWED_APPS_ROW to TopScreen.SplitTunnel,
@@ -306,22 +305,6 @@ class RootNavigationScreensFlowTest {
         rule.onNodeWithTag(SettingsTestTags.BACK).performClick()
         rule.runOnIdle {
             assertEquals(targets.values.toList(), events)
-            assertEquals(1, backClicks)
-        }
-    }
-
-    @Test
-    fun telegramRouteForwardsBothShortcutsAndBack() {
-        val main = mockk<MainViewModel>()
-        every { main.state } returns MutableStateFlow(TunnelState.Idle)
-        every { main.trafficMode } returns MutableStateFlow(TrafficMode.PROXY)
-        render(TopScreen.TelegramWssSettings, main)
-        rule.onNodeWithText(rule.activity.getString(R.string.tgwss_not_running)).assertExists()
-        rule.onNodeWithText(rule.activity.getString(R.string.settings_split_tunnel_title)).performClick()
-        rule.onNodeWithText(rule.activity.getString(R.string.settings_warp_title)).performClick()
-        rule.onNodeWithContentDescription(rule.activity.getString(R.string.settings_back)).performClick()
-        rule.runOnIdle {
-            assertEquals(listOf(TopScreen.SplitTunnel, TopScreen.WarpEngineSettings), events)
             assertEquals(1, backClicks)
         }
     }

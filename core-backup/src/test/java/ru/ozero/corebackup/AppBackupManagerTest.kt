@@ -252,21 +252,30 @@ class AppBackupManagerTest {
     }
 
     @Test
-    fun `Telegram WSS selection and proxy mode round trip through general settings backup`() = runTest {
+    fun `legacy Telegram backup preserves proxy mode and surviving priority without autostart`() = runTest {
         ozeroDs.edit { prefs ->
             prefs[SettingsKeys.MANUAL_ENGINE] = "TGWSS"
+            prefs[SettingsKeys.AUTO_START] = true
             prefs[SettingsKeys.TRAFFIC_MODE] = "PROXY"
+            prefs[SettingsKeys.ENGINE_AUTO_PRIORITY] = "WARP,TGWSS,FPTN"
         }
         val exported = manager.export(setOf(BackupCategory.GENERAL_SETTINGS))
-        assertEquals("TGWSS", exported.settings.manualEngine)
+        assertNull(exported.settings.manualEngine)
+        assertEquals(false, exported.settings.autoStart)
         assertEquals("PROXY", exported.settings.trafficMode)
+        assertEquals("WARP,FPTN", exported.settings.engineAutoPriority)
         ozeroDs.edit { prefs ->
-            prefs.remove(SettingsKeys.MANUAL_ENGINE)
+            prefs[SettingsKeys.MANUAL_ENGINE] = "WARP"
             prefs[SettingsKeys.TRAFFIC_MODE] = "TUN"
         }
-        manager.import(exported, setOf(BackupCategory.GENERAL_SETTINGS))
+        val legacy = exported.settings.copy(
+            manualEngine = " tGwSs ", autoStart = true, engineAutoPriority = "TGWSS,WARP",
+        )
+        manager.import(exported.copy(settings = legacy), setOf(BackupCategory.GENERAL_SETTINGS))
         val restored = ozeroDs.data.first()
-        assertEquals("TGWSS", restored[SettingsKeys.MANUAL_ENGINE])
+        assertNull(restored[SettingsKeys.MANUAL_ENGINE])
+        assertEquals(false, restored[SettingsKeys.AUTO_START])
+        assertEquals("WARP", restored[SettingsKeys.ENGINE_AUTO_PRIORITY])
         assertEquals("PROXY", restored[SettingsKeys.TRAFFIC_MODE])
     }
 

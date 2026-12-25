@@ -18,17 +18,15 @@ class RootNavigationEngineParamsTargetTest {
         assertEquals(TopScreen.ByeDpiEngineSettings, target(EngineId.BYEDPI))
         assertEquals(TopScreen.FptnSettings, target(EngineId.FPTN))
         assertEquals(TopScreen.SingboxSettings, target(EngineId.SINGBOX))
-        assertEquals(TopScreen.TelegramWssSettings, target(EngineId.TGWSS))
         assertEquals(TopScreen.OperaSettings, target(EngineId.OPERA))
         assertEquals(TopScreen.GfVpnSettings, target(EngineId.GFVPN))
     }
 
     @Test
-    fun `restoring navigation retains the complete path back from WARP to Telegram WSS`() {
+    fun `restoring navigation retains the complete path back from WARP to settings`() {
         val screens = listOf(
             TopScreen.Main,
             TopScreen.Settings,
-            TopScreen.TelegramWssSettings,
             TopScreen.WarpEngineSettings,
         )
 
@@ -36,6 +34,10 @@ class RootNavigationEngineParamsTargetTest {
         val restored = screenHistorySaver.restore(checkNotNull(saved))
 
         assertEquals(screens, restored)
+        assertEquals(
+            screens,
+            screenHistorySaver.restore(listOf("Main", "Settings", "TelegramWssSettings", "WarpEngineSettings")),
+        )
     }
 
     @Test

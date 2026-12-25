@@ -132,7 +132,7 @@ class SettingsCommitRecoveryTest {
             assertNull(model.urnetworkCountryCode)
             assertEquals(listOf("192.0.2.4", "2001:db8::1"), model.customDnsServers)
             assertEquals(EngineId.WARP, model.engineAutoPriority.first())
-            assertFalse(EngineId.TGWSS in model.engineAutoPriority)
+            assertFalse(model.engineAutoPriority.any { it.name == "TGWSS" })
             assertFalse(EngineId.OPERA in model.engineAutoPriority)
             assertEquals(1, model.engineAutoPriority.count { it == EngineId.WARP })
         }
@@ -147,6 +147,6 @@ class SettingsCommitRecoveryTest {
         val priority = reopen().settings.first().engineAutoPriority
         assertEquals(listOf(EngineId.FPTN, EngineId.WARP), priority.take(2))
         assertEquals(1, priority.count { it == EngineId.OPERA })
-        assertFalse(EngineId.TGWSS in priority)
+        assertFalse(priority.any { it.name == "TGWSS" })
     }
 }

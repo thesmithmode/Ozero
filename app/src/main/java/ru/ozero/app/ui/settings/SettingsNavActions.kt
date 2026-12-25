@@ -17,5 +17,4 @@ data class SettingsNavActions(
     val onOpenSingboxSettings: () -> Unit = {},
     val onOpenOperaSettings: () -> Unit = {},
     val onOpenGfVpnSettings: () -> Unit = {},
-    val onOpenTelegramWssSettings: () -> Unit = {},
 )

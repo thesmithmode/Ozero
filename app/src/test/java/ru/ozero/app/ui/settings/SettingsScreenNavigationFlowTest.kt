@@ -82,7 +82,6 @@ class SettingsScreenNavigationFlowTest {
                     onOpenFptnSettings = { routes += "fptn" },
                     onOpenOperaSettings = { routes += "opera" },
                     onOpenGfVpnSettings = { routes += "gf" },
-                    onOpenTelegramWssSettings = { routes += "telegram" },
                     viewModel = model,
                 )
             }
@@ -158,6 +157,7 @@ class SettingsScreenNavigationFlowTest {
     fun navigationDispatchesExactlyOneDestinationForEachShortcut() {
         render(expert)
         rule.onNodeWithTag("settings_masque_row").assertDoesNotExist()
+        rule.onNodeWithTag("settings_tgwss_row").assertDoesNotExist()
         val targets = linkedMapOf(
             SettingsTestTags.SERVERS_ROW to "servers",
             SettingsTestTags.AUTO_MODE_OPEN_ROW to "auto",
@@ -166,7 +166,6 @@ class SettingsScreenNavigationFlowTest {
             "settings_warp_row" to "warp",
             "settings_singbox_row" to "singbox",
             "settings_fptn_row" to "fptn",
-            "settings_tgwss_row" to "telegram",
             "settings_opera_row" to "opera",
             "settings_gfvpn_row" to "gf",
             SettingsTestTags.ALLOWED_APPS_ROW to "apps",

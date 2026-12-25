@@ -46,23 +46,6 @@ class ChainOrchestratorRollbackMatrixTest {
         orchestrator.stop()
     }
 
-    @Test
-    fun `rejecting standalone only chain stops existing engines before returning`() = runTest {
-        val events = mutableListOf<String>()
-        val head = RecordingPlugin(EngineId.BYEDPI, events)
-        val telegram = RecordingPlugin(EngineId.TGWSS, events)
-        val orchestrator = ChainOrchestrator(setOf(head, telegram))
-        val step = ChainStep(head.id, EngineConfig.ByeDpi())
-        assertIs<ChainResult.Success>(orchestrator.start(listOf(step)))
-        val failure = assertIs<ChainResult.Failure>(
-            orchestrator.start(listOf(step, ChainStep(telegram.id, EngineConfig.TelegramWss()))),
-        )
-        assertEquals(1, failure.failedAtIndex)
-        assertEquals(1, failure.rolledBack)
-        assertEquals(listOf("start:BYEDPI", "stop:BYEDPI"), events)
-        assertEquals(emptyList(), orchestrator.activeEngines())
-    }
-
     private class RecordingPlugin(
         override val id: EngineId,
         private val events: MutableList<String>,

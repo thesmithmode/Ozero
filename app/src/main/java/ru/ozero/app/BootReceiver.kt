@@ -56,7 +56,8 @@ class BootReceiver : BroadcastReceiver() {
 
     private suspend fun currentTrafficMode(): TrafficMode? {
         val settings = settingsDataStore.data.first()
-        if (LegacyEngineMigration.isRemoved(settings[SettingsKeys.MANUAL_ENGINE])) return null
+        val priority = settings[SettingsKeys.ENGINE_AUTO_PRIORITY]
+        if (LegacyEngineMigration.removedSelection(settings[SettingsKeys.MANUAL_ENGINE], priority)) return null
         if (settings[SettingsKeys.AUTO_START] != true) return null
         val raw = settings[SettingsKeys.TRAFFIC_MODE]
         return raw
