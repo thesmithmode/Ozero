@@ -146,6 +146,66 @@ class LinuxDebReplayTest(unittest.TestCase):
             commands,
         )
 
+    def test_tailscale_non_exit_fixture_uses_exact_dual_stack_rules_and_only_tailnet_routes(self):
+        with mock.patch.object(replay, "run_privileged") as run_privileged:
+            replay.install_policy_fixture("test-ns", "tailscale-no-exit")
+        commands = [call.args for call in run_privileged.call_args_list]
+        prefix = (replay.IP, "netns", "exec", "test-ns", replay.IP)
+        self.assertIn(prefix + ("link", "add", "dev", replay.TAILSCALE_INTERFACE, "type", "dummy"), commands)
+        for family in ("-4", "-6"):
+            self.assertIn(
+                prefix + (
+                    family, "rule", "add", "priority", "5210", "fwmark", replay.TAILSCALE_MARK, "lookup", "main",
+                ),
+                commands,
+            )
+            self.assertIn(
+                prefix + (
+                    family, "rule", "add", "priority", "5230", "fwmark", replay.TAILSCALE_MARK, "lookup", "default",
+                ),
+                commands,
+            )
+            self.assertIn(
+                prefix + (
+                    family, "rule", "add", "priority", "5250", "fwmark", replay.TAILSCALE_MARK, "unreachable",
+                ),
+                commands,
+            )
+            self.assertIn(
+                prefix + (family, "rule", "add", "priority", "5270", "lookup", replay.TAILSCALE_ROUTE_TABLE),
+                commands,
+            )
+        self.assertIn(
+            prefix + (
+                "-4", "route", "add", replay.TAILSCALE_IPV4_ROUTE, "dev", replay.TAILSCALE_INTERFACE,
+                "table", replay.TAILSCALE_ROUTE_TABLE,
+            ),
+            commands,
+        )
+        self.assertIn(
+            prefix + (
+                "-6", "route", "add", replay.TAILSCALE_IPV6_ROUTE, "dev", replay.TAILSCALE_INTERFACE,
+                "table", replay.TAILSCALE_ROUTE_TABLE,
+            ),
+            commands,
+        )
+
+    def test_routing_snapshot_explicitly_preserves_table_52_routes(self):
+        def managed_ip(_namespace, *arguments):
+            if arguments[-4:] == ("route", "show", "table", "all"):
+                return "[]"
+            if arguments[-2:] == ("rule", "show"):
+                return "[]"
+            raise AssertionError(arguments)
+
+        route4 = {"dst": replay.TAILSCALE_IPV4_ROUTE, "dev": replay.TAILSCALE_INTERFACE, "table": 52}
+        route6 = {"dst": replay.TAILSCALE_IPV6_ROUTE, "dev": replay.TAILSCALE_INTERFACE, "table": 52}
+        with mock.patch.object(replay, "managed_ip", side_effect=managed_ip), \
+                mock.patch.object(replay, "managed_route_table", side_effect=[[route4], [route6]]):
+            snapshot = replay.routing_policy_snapshot("test-ns")
+        self.assertEqual(snapshot["-4"]["table52"], [json.dumps(route4, sort_keys=True, separators=(",", ":"))])
+        self.assertEqual(snapshot["-6"]["table52"], [json.dumps(route6, sort_keys=True, separators=(",", ":"))])
+
     def test_policy_refusal_requires_helper_diagnostic_and_persistent_typed_error(self):
         output = "\n".join((
             "OZERO_INSTALLED_LINUX_VPN_STAGE=helper-diagnostic-captured",
@@ -183,6 +243,7 @@ class LinuxDebReplayTest(unittest.TestCase):
         names = (
             '"app-harmless-policy-traffic"',
             '"app-ipv6-effective-policy-refusal"',
+            '"app-tailscale-mesh-traffic"',
             '"app-vpn-lifecycle"',
         )
         positions = [source.index(name) for name in names]
@@ -294,11 +355,11 @@ class LinuxDebReplayTest(unittest.TestCase):
 
         self.assertEqual(
             later,
-            ["managed", "effective-ipv4", "harmless-empty-and-nop", "effective-ipv6", "clean"],
+            ["managed", "effective-ipv4", "harmless-empty-and-nop", "effective-ipv6", "tailscale-no-exit", "clean"],
         )
         self.assertEqual(
             [result["status"] for result in instance.results],
-            ["failed", "passed", "passed", "passed", "passed", "passed"],
+            ["failed", "passed", "passed", "passed", "passed", "passed", "passed"],
         )
 
     def _write_log(self, line):

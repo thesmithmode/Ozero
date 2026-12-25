@@ -29,6 +29,11 @@ POLICY_CODE_MARKER = "OZERO_INSTALLED_VPN_CODE ROUTING_POLICY_UNVERIFIED"
 DEFAULT_TIMEOUT_SECONDS = 180
 MANAGED_UUID = "12345678-1234-4234-8234-123456789abc"
 MANAGED_INTERFACE = "nm-wg"
+TAILSCALE_INTERFACE = "ts-replay"
+TAILSCALE_ROUTE_TABLE = "52"
+TAILSCALE_MARK = "0x80000/0xff0000"
+TAILSCALE_IPV4_ROUTE = "100.64.0.0/10"
+TAILSCALE_IPV6_ROUTE = "fd7a:115c:a1e0::/48"
 
 
 def sanitized(value, replacements=()):
@@ -240,6 +245,37 @@ def install_policy_fixture(namespace, fixture):
             "2001:db8:ffff::/48", "dev", "lo", "table", "2022",
         )
         return
+    if fixture == "tailscale-no-exit":
+        run_privileged(
+            IP, "netns", "exec", namespace, IP, "link", "add", "dev", TAILSCALE_INTERFACE, "type", "dummy",
+        )
+        run_privileged(IP, "netns", "exec", namespace, IP, "link", "set", "dev", TAILSCALE_INTERFACE, "up")
+        for family in ("-4", "-6"):
+            run_privileged(
+                IP, "netns", "exec", namespace, IP, family, "rule", "add",
+                "priority", "5210", "fwmark", TAILSCALE_MARK, "lookup", "main",
+            )
+            run_privileged(
+                IP, "netns", "exec", namespace, IP, family, "rule", "add",
+                "priority", "5230", "fwmark", TAILSCALE_MARK, "lookup", "default",
+            )
+            run_privileged(
+                IP, "netns", "exec", namespace, IP, family, "rule", "add",
+                "priority", "5250", "fwmark", TAILSCALE_MARK, "unreachable",
+            )
+            run_privileged(
+                IP, "netns", "exec", namespace, IP, family, "rule", "add",
+                "priority", "5270", "lookup", TAILSCALE_ROUTE_TABLE,
+            )
+        run_privileged(
+            IP, "netns", "exec", namespace, IP, "-4", "route", "add", TAILSCALE_IPV4_ROUTE,
+            "dev", TAILSCALE_INTERFACE, "table", TAILSCALE_ROUTE_TABLE,
+        )
+        run_privileged(
+            IP, "netns", "exec", namespace, IP, "-6", "route", "add", TAILSCALE_IPV6_ROUTE,
+            "dev", TAILSCALE_INTERFACE, "table", TAILSCALE_ROUTE_TABLE,
+        )
+        return
     raise ValueError("Unknown installed app policy fixture")
 
 
@@ -395,10 +431,17 @@ def routing_policy_snapshot(namespace):
             raise RuntimeError("Invalid routing snapshot")
         return sorted(json.dumps(entry, sort_keys=True, separators=(",", ":")) for entry in entries)
 
+    def table52(family):
+        entries = managed_route_table(namespace, family, TAILSCALE_ROUTE_TABLE)
+        if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
+            raise RuntimeError("Invalid table 52 routing snapshot")
+        return sorted(json.dumps(entry, sort_keys=True, separators=(",", ":")) for entry in entries)
+
     return {
         family: {
             "rules": json.loads(managed_ip(namespace, "-j", family, "rule", "show")),
             "routes": routes(family),
+            "table52": table52(family),
         }
         for family in ("-4", "-6")
     }
@@ -822,6 +865,11 @@ class Replay:
                 "installed app routed controlled IPv4 and IPv6 traffic while preserving empty custom lookups "
                 "and inert nop rules"
             )
+        if policy_fixture == "tailscale-no-exit":
+            return (
+                "installed app routed controlled IPv4/IPv6 traffic and preserved Tailscale's "
+                "5210/5230/5250/5270 rules and non-exit table 52 routes"
+            )
         return "installed app connected, routed IPv4/IPv6 traffic, disconnected, and restored namespace; " + \
             str(sum(label == "expected_loopback_baseline" for label, _ in classified)) + \
             " loopback-only sing-box ERROR logged as expected baseline"
@@ -843,6 +891,10 @@ class Replay:
                 "app-ipv6-effective-policy-refusal",
                 lambda log: self.launcher_stage(log, policy_fixture="effective-ipv6"),
             )
+            self.record(
+                "app-tailscale-mesh-traffic",
+                lambda log: self.launcher_stage(log, policy_fixture="tailscale-no-exit"),
+            )
             self.record("app-vpn-lifecycle", lambda log: self.launcher_stage(log))
         return self.write_summary()
 
@@ -857,6 +909,7 @@ class Replay:
                 "restored after DNS rollback, and retried",
                 "Installed app routed IPv4 and IPv6 with empty custom lookup and inert nop rules preserved",
                 "Installed app refused an effective IPv6 lookup without mutating foreign policy",
+                "Installed app routed controlled IPv4/IPv6 traffic with non-exit Tailscale RPDB rules and table 52",
                 "Installed app clean traffic and lifecycle in a fresh loopback-only namespace",
                 "Full Karing UI integration is not exercised",
             ],
@@ -869,7 +922,7 @@ class Replay:
             "Installed Debian VPN replay",
             "Environment: Ubuntu 22.04 CI approximation of Mint; isolated network namespaces",
             "Scope: helper real-TUN conflict, managed handover consent/DNS rollback/retry, "
-            "app RPDB policy refusal, clean app traffic/lifecycle",
+            "app RPDB refusal, preserved Tailscale mesh policy with IPv4/IPv6 traffic, clean lifecycle",
             "Not exercised: full Karing UI integration; handover is exercised through the installed helper broker",
             "Scenarios:",
         ]
