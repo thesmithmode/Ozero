@@ -195,10 +195,12 @@ class DesktopGfVpnModesTest {
         val requests = mutableListOf<String>()
         val controller = DesktopGfVpnController(
             store = DesktopGfVpnSettingsStore(dir.resolve("settings.json")),
-            catalog = GfVpnV2Catalog(GfVpnSubscriptionSource { uri, _ ->
-                requests.add(uri.toString())
-                link
-            }),
+            catalog = GfVpnV2Catalog(
+                GfVpnSubscriptionSource { uri, _ ->
+                    requests.add(uri.toString())
+                    link
+                },
+            ),
             runtime = {
                 GfVpnV2Runtime(
                     resourceOpener = { ByteArrayInputStream(byteArrayOf(1)) },

@@ -110,7 +110,7 @@ class ByeDpiProcessLaunchersMatrixTest {
     fun `Linux helper request retains argument boundaries and pins runtime identity`() {
         val arguments = listOf("-s5", "value with spaces", "--literal=semi;colon", "-fexample.test")
 
-        val request = serializeLinuxRequest(32_768, arguments)
+        val request = JSONObject(LinuxByeDpiProcessLauncher.serializeRequest(32_768, arguments))
 
         assertEquals(1, request.getInt("version"))
         assertEquals("byedpi", request.getString("mode"))
@@ -153,16 +153,6 @@ class ByeDpiProcessLaunchersMatrixTest {
         assertEquals("Bundled ByeDPI executable is unavailable", directoryFailure.message)
         assertEquals("Bundled ByeDPI executable is unavailable", symlinkFailure.message)
         assertTrue(Files.isRegularFile(binary))
-    }
-
-    private fun serializeLinuxRequest(port: Int, arguments: List<String>): JSONObject {
-        val companion = LinuxByeDpiProcessLauncher::class.java.declaredFields
-            .single { it.name == "Companion" }
-            .apply { isAccessible = true }
-            .get(null)
-        val method = companion.javaClass.declaredMethods.single { it.name == "serializeRequest" }
-        method.isAccessible = true
-        return JSONObject(method.invoke(companion, port, arguments) as String)
     }
 
     private fun assumeSetprivAvailable() {
