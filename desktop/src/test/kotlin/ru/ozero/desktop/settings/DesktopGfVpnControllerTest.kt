@@ -6,6 +6,7 @@ import java.net.URLEncoder
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Base64
+import java.util.concurrent.CancellationException
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -601,6 +602,74 @@ class DesktopGfVpnControllerTest {
 
         assertEquals(293, resolvedHosts.size)
         assertEquals(293, measured.size)
+    }
+
+    @Test
+    fun autoStartAdvancesBoundedWindowsAfterUnresolvedCatalogCandidates() {
+        val manual = (0 until 293).joinToString("\n") { index ->
+            "trojan://pw@window-$index.example:443#Node$index"
+        }
+        val resolvedWindows = mutableListOf<List<String>>()
+        val historyPath = dir.resolve("candidate-window.json")
+        val resolve: (List<String>) -> Map<String, List<String>> = { hosts ->
+            resolvedWindows += hosts
+            hosts.filter { it == "window-292.example" }.associateWith { listOf("8.8.8.8") }
+        }
+        val controller = DesktopGfVpnController(
+            store = DesktopGfVpnSettingsStore(historyPath),
+            runtime = { runtime("Linux") },
+            resolveIpv4 = resolve,
+            resolveDual = resolve,
+        )
+        val settings = GfVpnV2Settings(manualLinks = manual)
+
+        assertTrue(controller.prepareStart(settings).isFailure)
+        assertTrue(controller.prepareStart(settings).isFailure)
+        val plan = controller.prepareStart(settings).getOrThrow()
+
+        assertEquals(3, resolvedWindows.size)
+        assertEquals(DesktopGfVpnController.MAX_START_CANDIDATES, resolvedWindows[0].size)
+        assertEquals("window-0.example", resolvedWindows[0].first())
+        assertEquals("window-127.example", resolvedWindows[0].last())
+        assertEquals("window-128.example", resolvedWindows[1].first())
+        assertEquals("window-255.example", resolvedWindows[1].last())
+        assertTrue("window-292.example" in resolvedWindows[2])
+        assertTrue(resolvedWindows.all { it.size <= DesktopGfVpnController.MAX_START_CANDIDATES })
+        assertEquals(listOf("8.8.8.8"), plan.upstreamHosts)
+        val links = JSONObject(plan.configJson).getJSONArray("links")
+        assertEquals("window-292.example", GfVpnShareLinks.parse(links.getString(0)).host)
+        assertFalse(Files.exists(historyPath), "Candidate history must remain in memory")
+    }
+
+    @Test
+    fun cancellationDoesNotAdvanceTheNextAutomaticCandidateWindow() {
+        val manual = (0 until 293).joinToString("\n") { index ->
+            "trojan://pw@cancel-$index.example:443#Node$index"
+        }
+        val resolvedWindows = mutableListOf<List<String>>()
+        var cancelFirstCall = true
+        val resolve: (List<String>) -> Map<String, List<String>> = { hosts ->
+            resolvedWindows += hosts
+            if (cancelFirstCall) {
+                cancelFirstCall = false
+                throw CancellationException("synthetic cancellation")
+            }
+            hosts.associateWith { listOf("8.8.8.8") }
+        }
+        val controller = DesktopGfVpnController(
+            store = DesktopGfVpnSettingsStore(dir.resolve("cancel-candidate-window.json")),
+            runtime = { runtime("Linux") },
+            resolveIpv4 = resolve,
+            resolveDual = resolve,
+        )
+        val settings = GfVpnV2Settings(manualLinks = manual)
+
+        assertTrue(controller.prepareStart(settings).exceptionOrNull() is CancellationException)
+        assertTrue(controller.prepareStart(settings).isSuccess)
+
+        assertEquals(2, resolvedWindows.size)
+        assertEquals(resolvedWindows[0], resolvedWindows[1])
+        assertEquals("cancel-0.example", resolvedWindows[1].first())
     }
 
     @Test

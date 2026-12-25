@@ -3,6 +3,7 @@ package ru.ozero.desktop.engines.gfvpn
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -14,6 +15,42 @@ import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 
 class GfVpnV2AttemptMatrixTest {
+    @Test
+    fun `fully unreachable TCP window rotates candidates and success clears its recent failure`() {
+        var time = 1L
+        val history = GfVpnAttemptHistory { time }
+        val nodes = (0 until 20).map { index ->
+            GfVpnNode(GfVpnProtocol.TROJAN, "Node$index", "node$index.example", 443, "fixture")
+        }
+        val firstWindow = nodes.take(8)
+
+        history.begin(firstWindow, GfVpnNodeSelector.AUTO, true, null).unreachable(firstWindow)
+
+        assertEquals(nodes.drop(8) + firstWindow, history.prioritizeCandidates(nodes))
+        val successful = firstWindow[4]
+        history.begin(listOf(successful), GfVpnNodeSelector.AUTO, true, null).succeeded(successful, successful)
+        assertEquals(successful, history.prioritizeCandidates(nodes).first())
+
+        time += TimeUnit.MINUTES.toNanos(11)
+        assertEquals(nodes, history.prioritizeCandidates(nodes))
+    }
+
+    @Test
+    fun `candidate failure cache remains bounded and expires`() {
+        var time = 1L
+        val history = GfVpnAttemptHistory { time }
+        val nodes = (0 until 5_000).map { index ->
+            GfVpnNode(GfVpnProtocol.TROJAN, "Node$index", "node$index.example", 443, "fixture")
+        }
+
+        history.markUnresolved(nodes, emptySet())
+
+        val reverse = nodes.reversed()
+        assertEquals(nodes.take(904).reversed(), history.prioritizeCandidates(reverse).take(904))
+        time += TimeUnit.MINUTES.toNanos(11)
+        assertEquals(reverse, history.prioritizeCandidates(reverse))
+    }
+
     @Test
     @EnabledOnOs(OS.LINUX)
     fun `startup attempts use the reachable IP that ranked each node`(@TempDir temp: Path) {

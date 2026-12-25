@@ -97,6 +97,8 @@ class GfVpnV2Engine(
         val candidates = round.prioritizeNodes(
             GfVpnNodeSelector.candidates(round.prioritizeNodes(selected), selectedKey, probe),
         )
+        checkStartupNotInterrupted()
+        if (candidates.isEmpty()) round.unreachable(selected)
         check(candidates.isNotEmpty()) { "Нет доступных серверов gfVPN для выбранного режима" }
         val attempts =
             ArrayDeque(round.prioritizeAttempts(candidateAttempts(candidates, reachableAddresses)).take(maxAttempts))

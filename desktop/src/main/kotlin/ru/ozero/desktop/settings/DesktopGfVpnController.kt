@@ -139,6 +139,7 @@ class DesktopGfVpnController(
             val selectedHosts = start.nodes.map(GfVpnNode::host).distinct()
             val resolved = if (ipv6Enabled) resolveDual(selectedHosts) else resolveIpv4(selectedHosts)
             val safeAddresses = publicSourceSafeAddresses(effective, resolved)
+            attemptHistory.markUnresolved(start.nodes, safeAddresses.keys)
             val (addresses, routableNodes) = boundedRoutePlan(start.nodes, safeAddresses)
             val hosts = addresses.values.flatten().distinct()
             check(hosts.isNotEmpty()) { "Нет доступных адресов серверов gfVPN." }
@@ -187,8 +188,15 @@ class DesktopGfVpnController(
     private data class StartConfiguration(val selection: String, val nodes: List<GfVpnNode>)
 
     /** Limit untrusted public catalogs before both engine config generation and route planning. */
-    private fun boundedCandidates(nodes: List<GfVpnNode>, selection: String): List<GfVpnNode> =
-        GfVpnNodeSelector.filter(nodes, selection).take(MAX_START_CANDIDATES)
+    private fun boundedCandidates(nodes: List<GfVpnNode>, selection: String): List<GfVpnNode> {
+        val selected = GfVpnNodeSelector.filter(nodes, selection)
+        val ordered = if (selection == GfVpnNodeSelector.AUTO || selection.startsWith("country:")) {
+            attemptHistory.prioritizeCandidates(selected)
+        } else {
+            selected
+        }
+        return ordered.take(MAX_START_CANDIDATES)
+    }
 
     private fun boundedRoutePlan(
         candidates: List<GfVpnNode>,
