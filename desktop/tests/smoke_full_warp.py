@@ -16,7 +16,7 @@ import time
 import uuid
 from unittest import mock
 
-from smoke_tgwss_warp_routes import helper, run
+from smoke_warp_routes import helper, run
 
 DESTINATIONS = ((socket.AF_INET, "93.184.216.34"), (socket.AF_INET6, "2606:4700:4700::1111"))
 PORT = 18444

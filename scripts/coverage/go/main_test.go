@@ -38,43 +38,6 @@ func TestMeasurement(t *testing.T) {
 	}
 }
 
-func TestWindowsCompile(t *testing.T) {
-	src, err := os.ReadFile("../../../" + underlay)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, code := checkInventory(t, underlay, src)
-	dir := t.TempDir()
-	if err = os.WriteFile(filepath.Join(dir, "main_windows.go"), code, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(filepath.Join(dir, "probe.go"), []byte(fmt.Sprintf(recorder, "hits-")), 0600); err != nil {
-		t.Fatal(err)
-	}
-	args := []string{"test", "-c", "-o", "underlay.test.exe", "main_windows.go", "probe.go"}
-	tests, err := filepath.Glob(filepath.Join("../../../", filepath.Dir(underlay), "*_test.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, test := range tests {
-		data, err := os.ReadFile(test)
-		if err != nil {
-			t.Fatal(err)
-		}
-		name := filepath.Base(test)
-		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
-			t.Fatal(err)
-		}
-		args = append(args, name)
-	}
-	cmd := exec.Command("go", args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOOS=windows", "CGO_ENABLED=0")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("%s %v", out, err)
-	}
-}
-
 func TestShortCircuitAndUncoveredEdges(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "main.go")

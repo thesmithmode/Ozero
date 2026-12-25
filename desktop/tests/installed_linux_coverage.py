@@ -31,10 +31,6 @@ SCENARIOS = {
     "policy-gfvpn": (POLICY_LOG, "OZERO_GFVPN_SECONDARY_CLEANUP_OK", "InstalledLinuxGfVpnPolicySmoke"),
     "fptn": ("installed-linux-fptn-policy-smoke.log", "OZERO_INSTALLED_FPTN_POLICY_LAB_OK",
              "InstalledLinuxFptnPolicySmoke"),
-    "tgwss-secondary": ("installed-linux-tgwss-secondary-smoke.log", "OZERO_INSTALLED_LINUX_TGWSS_SECONDARY_LAB_OK",
-                        "InstalledLinuxTelegramMixedSmoke"),
-    "tgwss-grouped": ("installed-linux-tgwss-grouped-smoke.log", "OZERO_INSTALLED_LINUX_TGWSS_GROUPED_LAB_OK",
-                      "InstalledLinuxTelegramMixedSmoke"),
     "ipv6-block": ("installed-linux-ipv6-block-smoke.log", "OZERO_INSTALLED_LINUX_IPV6_BLOCK_LAB_OK",
                    "InstalledLinuxIpv6BlockSmoke"),
 }

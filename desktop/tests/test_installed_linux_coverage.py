@@ -123,7 +123,7 @@ class InstalledLinuxCoverageTest(unittest.TestCase):
             classes.mkdir()
             origin = {"run_id": "1", "workflow_sha": "a" * 40, "checkout_sha": "b" * 40}
             manifest = {}
-            for scenario in ("fptn", "tgwss-secondary", "ipv6-block"):
+            for scenario in ("fptn", "policy-gfvpn", "ipv6-block"):
                 log, marker, class_name = cov.SCENARIOS[scenario]
                 name = cov.PREFIX + class_name
                 class_path = classes / (name + ".class")
@@ -149,13 +149,13 @@ class InstalledLinuxCoverageTest(unittest.TestCase):
                 self.assertFalse(report["eligible_for_gate"])
                 self.assertEqual(report["workloads"]["fptn"]["probe"], "verified")
                 self.assertFalse(report["workloads"]["fptn"]["traffic_marker_present"])
-                self.assertTrue(report["workloads"]["tgwss-secondary"]["traffic_marker_present"])
+                self.assertTrue(report["workloads"]["policy-gfvpn"]["traffic_marker_present"])
                 self.assertEqual(report["workloads"]["ipv6-block"]["probe"], "invalid")
                 self.assertEqual(report["workloads"]["policy-ordinary"]["probe"], "invalid")
                 self.assertEqual(report["workloads"]["policy-groups"]["probe"], "missing")
-                self.assertEqual({p.name for p in target.glob("*.exec")}, {"fptn.exec", "tgwss-secondary.exec"})
+                self.assertEqual({p.name for p in target.glob("*.exec")}, {"fptn.exec", "policy-gfvpn.exec"})
                 self.assertFalse((target / "completed.json").exists())
-                for scenario in ("fptn", "tgwss-secondary"):
+                for scenario in ("fptn", "policy-gfvpn"):
                     self.assertEqual((target / (scenario + ".exec")).read_bytes(),
                                      (root / "data" / (scenario + ".exec")).read_bytes())
                 with self.assertRaises(FileNotFoundError):

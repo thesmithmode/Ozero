@@ -13,13 +13,13 @@ from unittest import mock
 
 
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
-SMOKE_PATH = Path(__file__).resolve().parent / "smoke_tgwss_warp_routes.py"
+SMOKE_PATH = Path(__file__).resolve().parent / "smoke_warp_routes.py"
 DESTINATION_PATH = Path(__file__).resolve().parents[1] / "src" / "main" / "kotlin" / "ru" / "ozero" / "desktop" / "engines" / "tgwss" / "TelegramDestination.kt"
 loader = importlib.machinery.SourceFileLoader("ozero_net_helper_tgwss", str(HELPER_PATH))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 helper = importlib.util.module_from_spec(spec)
 loader.exec_module(helper)
-smoke_loader = importlib.machinery.SourceFileLoader("smoke_tgwss_warp_routes_test", str(SMOKE_PATH))
+smoke_loader = importlib.machinery.SourceFileLoader("smoke_warp_routes_test", str(SMOKE_PATH))
 smoke_spec = importlib.util.spec_from_loader(smoke_loader.name, smoke_loader)
 smoke = importlib.util.module_from_spec(smoke_spec)
 smoke_loader.exec_module(smoke)
