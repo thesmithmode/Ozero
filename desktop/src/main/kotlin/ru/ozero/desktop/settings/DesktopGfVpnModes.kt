@@ -2,14 +2,11 @@ package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import ru.ozero.app.ui.settings.SettingsOptionCard
+import ru.ozero.app.ui.settings.engines.GfVpnModeSelector
 import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopOptions
 import ru.ozero.desktop.engines.gfvpn.GfVpnNodeSelector
 
@@ -18,25 +15,18 @@ import ru.ozero.desktop.engines.gfvpn.GfVpnNodeSelector
 internal fun GfVpnModeCards(selection: String, enabled: Boolean, onSelect: (String) -> Unit) {
     val russian = LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)
     val labels = if (russian) {
-        listOf("Авто", "Быстро", "Надёжно", "Белый список")
+        listOf("Авто", "Быстро", "Надёжно", "Белый список (Россия)")
     } else {
-        listOf("Auto", "Fast", "Reliable", "Allowlist")
+        listOf("Auto", "Fast", "Reliable", "Whitelist (Russia)")
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        GfVpnDesktopOptions.SERVER_MODES.zip(labels).chunked(2).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { (value, label) ->
-                    SettingsOptionCard(
-                        label = label,
-                        selected = value == selection,
-                        enabled = enabled,
-                        onClick = { onSelect(value) },
-                        modifier = Modifier.weight(1f).testTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + value),
-                        compact = true,
-                    )
-                }
-            }
-        }
+        GfVpnModeSelector(
+            selection = selection,
+            modes = GfVpnDesktopOptions.SERVER_MODES.zip(labels),
+            enabled = enabled,
+            onSelect = onSelect,
+            testTagPrefix = DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX,
+        )
         val hint = when (selection) {
             GfVpnNodeSelector.WHITELIST -> if (russian) {
                 "Только добавленные пакеты белых списков Cyberportal. Доступность зависит от сети."

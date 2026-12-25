@@ -3,7 +3,6 @@ package ru.ozero.app.ui.settings.engines
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -209,22 +208,12 @@ private fun GfVpnServerModes(
         "reliability" to stringResource(R.string.gfvpn_reliability),
         "whitelist-ru" to stringResource(R.string.gfvpn_whitelist),
     )
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        serverModes.chunked(2).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { (value, label) ->
-                    SettingsOptionCard(
-                        label = label,
-                        selected = options.serverSelection == value,
-                        enabled = enabled,
-                        onClick = { update { it.copy(serverSelection = value) } },
-                        modifier = Modifier.weight(1f),
-                        compact = true,
-                    )
-                }
-            }
-        }
-    }
+    GfVpnModeSelector(
+        selection = options.serverSelection,
+        modes = serverModes,
+        enabled = enabled,
+        onSelect = { value -> update { it.copy(serverSelection = value) } },
+    )
 }
 
 private data class GfVpnCountryItem(

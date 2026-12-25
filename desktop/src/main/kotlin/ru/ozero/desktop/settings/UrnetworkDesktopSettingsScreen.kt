@@ -16,13 +16,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Switch
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -32,12 +26,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import ru.ozero.app.ui.settings.SettingsOptionCard
+import ru.ozero.app.ui.settings.engines.UrnetworkLocationRow
+import ru.ozero.app.ui.settings.engines.UrnetworkLocationSearch
+import ru.ozero.app.ui.settings.engines.UrnetworkModeLabels
+import ru.ozero.app.ui.settings.engines.UrnetworkModeSection
 import ru.ozero.desktop.LocalDesktopSessionStatus
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
@@ -84,7 +80,7 @@ internal fun UrnetworkDesktopSettingsScreen(
         item("terms") { UrnetworkTermsCard(termsAccepted) { showTerms = true } }
         item("balance") { UrnetworkDesktopBalanceCard(visibleServices, connected) }
         item("performance") {
-            UrnetworkSettingsCard(desktopString("urnetwork_mode_title")) {
+            UrnetworkSettingsCard(null) {
                 UrnetworkPerformanceControls(
                     performance = performance ?: UrnetworkDesktopPerformanceSettings(),
                     enabled = canChoose,
@@ -217,20 +213,21 @@ private fun UrnetworkLocationHeader(
                 (selectedLocation?.name ?: desktopString("urnetwork_location_best_available"))
         )
         services?.selectedLocation?.let { Text("Сейчас выбран: ${it.name}") }
-        SettingsOptionCard(
-            label = desktopString("urnetwork_location_best_available"),
+        UrnetworkLocationRow(
+            name = desktopString("urnetwork_location_best_available"),
+            flag = "",
+            providerCount = 0,
             selected = selectedLocation == null,
             enabled = canChoose,
             onClick = { choose(null) },
             modifier = Modifier.testTag("urnetwork-location-auto"),
         )
         if (connected) {
-            OutlinedTextField(
-                value = locationQuery,
-                onValueChange = { onLocationQueryChange(it.take(100)) },
-                label = { Text(desktopString("urnetwork_search_hint")) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("urnetwork-location-search"),
+            UrnetworkLocationSearch(
+                query = locationQuery,
+                hint = desktopString("urnetwork_search_hint"),
+                onQueryChange = { onLocationQueryChange(it.take(100)) },
+                modifier = Modifier.testTag("urnetwork-location-search"),
             )
             when (services?.locationLoad) {
                 null, UrnetworkServiceLoad.LOADING -> Text("Загрузка регионов…")
@@ -256,11 +253,13 @@ private fun UrnetworkLocationRow(
     choose: (UrnetworkDesktopLocationChoice?) -> Unit,
 ) {
     val location = item.location
-    val country = location.countryCode?.let { " · $it" }.orEmpty()
-    val providers = item.providers?.let { " · провайдеров: $it" }.orEmpty()
+    val flag = location.countryCode?.map { String(Character.toChars(0x1F1E6 + it.code - 'A'.code)) }
+        ?.joinToString("").orEmpty()
     Column {
-        SettingsOptionCard(
-            label = location.name + country + providers,
+        UrnetworkLocationRow(
+            name = location.name,
+            flag = flag,
+            providerCount = item.providers ?: 0,
             selected = selectedLocation?.id == location.id,
             enabled = canChoose,
             onClick = { choose(location) },
@@ -312,7 +311,6 @@ private fun UrnetworkDesktopBalanceCard(services: UrnetworkDesktopServices?, con
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun UrnetworkPerformanceControls(
     performance: UrnetworkDesktopPerformanceSettings,
@@ -322,42 +320,36 @@ private fun UrnetworkPerformanceControls(
     var saveError by remember { mutableStateOf(false) }
     var confirmDirect by remember { mutableStateOf(false) }
     val save: (UrnetworkDesktopPerformanceSettings) -> Unit = { saveError = !onChange(it) }
-    val modes = listOf(
-        UrnetworkDesktopWindow.AUTO to "urnetwork_mode_auto",
-        UrnetworkDesktopWindow.QUALITY to "urnetwork_mode_quality",
-        UrnetworkDesktopWindow.SPEED to "urnetwork_mode_speed",
-    )
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        modes.forEachIndexed { index, (mode, label) ->
-            SegmentedButton(
-                selected = performance.window == mode,
-                onClick = { save(performance.withWindow(mode)) },
-                enabled = enabled,
-                shape = SegmentedButtonDefaults.itemShape(index, modes.size),
-                modifier = Modifier.testTag("urnetwork-mode-" + mode.name.lowercase(java.util.Locale.ROOT)),
-            ) { Text(desktopString(label)) }
-        }
-    }
-    Text(desktopString("urnetwork_mode_hint"), style = MaterialTheme.typography.bodySmall)
-    UrnetworkPerformanceToggle(
-        label = desktopString("urnetwork_fixed_ip_size"),
-        tag = "urnetwork_toggle_fixed_ip",
-        checked = performance.fixedIpSize,
+    UrnetworkModeSection(
+        selected = performance.window.name.lowercase(java.util.Locale.ROOT),
+        fixedIp = performance.fixedIpSize,
+        allowDirect = performance.allowDirect,
+        labels = UrnetworkModeLabels(
+            title = desktopString("urnetwork_mode_title"),
+            choices = listOf(
+                "auto" to desktopString("urnetwork_mode_auto"),
+                "quality" to desktopString("urnetwork_mode_quality"),
+                "speed" to desktopString("urnetwork_mode_speed"),
+            ),
+            hint = desktopString("urnetwork_mode_hint"),
+            fixedIp = desktopString("urnetwork_fixed_ip_size"),
+            enhancedAnonymization = desktopString("urnetwork_enhanced_anonymization"),
+        ),
         enabled = enabled,
-        onChange = { save(performance.withFixedIp(it)) },
+        modeTestTagPrefix = "urnetwork-mode-",
+        switchTagsOnControl = true,
+        onSelect = { mode ->
+            val window = UrnetworkDesktopWindow.valueOf(mode.uppercase(java.util.Locale.ROOT))
+            save(performance.withWindow(window))
+        },
+        onToggleFixedIp = { save(performance.withFixedIp(it)) },
+        onToggleAllowDirect = { allow ->
+            if (allow) confirmDirect = true else save(performance.copy(allowDirect = false))
+        },
     )
     Text(
         "Один peer вместо пула. При включении в режиме «Авто» будет выбран режим «Веб».",
         style = MaterialTheme.typography.bodySmall,
-    )
-    UrnetworkPerformanceToggle(
-        label = desktopString("urnetwork_enhanced_anonymization"),
-        tag = "urnetwork_toggle_enhanced_anonymization",
-        checked = !performance.allowDirect,
-        enabled = enabled,
-        onChange = { anonymous ->
-            if (anonymous) save(performance.copy(allowDirect = false)) else confirmDirect = true
-        },
     )
     if (saveError) Text("Не удалось сохранить настройки режима.", color = MaterialTheme.colorScheme.error)
     if (confirmDirect) {
@@ -375,20 +367,6 @@ private fun UrnetworkPerformanceControls(
             },
             dismissButton = { TextButton(onClick = { confirmDirect = false }) { Text("Отмена") } },
         )
-    }
-}
-
-@Composable
-private fun UrnetworkPerformanceToggle(
-    label: String,
-    tag: String,
-    checked: Boolean,
-    enabled: Boolean,
-    onChange: (Boolean) -> Unit,
-) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Switch(checked, onChange, modifier = Modifier.testTag(tag), enabled = enabled)
     }
 }
 
@@ -432,7 +410,7 @@ internal fun UrnetworkTermsDialog(onAcceptTerms: () -> Boolean, onDismiss: () ->
 }
 
 @Composable
-private fun UrnetworkSettingsCard(title: String, content: @Composable () -> Unit) {
+private fun UrnetworkSettingsCard(title: String?, content: @Composable () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
@@ -444,7 +422,7 @@ private fun UrnetworkSettingsCard(title: String, content: @Composable () -> Unit
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(title, style = MaterialTheme.typography.titleSmall, color = OzeroDesktopPalette.Text)
+            if (title != null) Text(title, style = MaterialTheme.typography.titleSmall, color = OzeroDesktopPalette.Text)
             ProvideTextStyle(MaterialTheme.typography.bodyMedium, content)
         }
     }
