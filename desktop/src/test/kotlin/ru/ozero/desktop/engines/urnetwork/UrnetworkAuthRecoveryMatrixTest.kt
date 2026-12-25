@@ -211,14 +211,22 @@ class UrnetworkAuthRecoveryMatrixTest {
     @Test
     fun `invalid client replies never publish a session or surface server details`() {
         val responses = listOf(
-            null to "returned no response",
-            """{"error":{"detail":"private"}}""" to "was rejected",
-            """{"by_client_jwt":" "}""" to "returned no credential",
+            null to "URnetwork client authentication returned no response",
+            """{"error":{"detail":"private"}}""" to "URnetwork auth: action=client category=rejected",
+            """{"by_client_jwt":" "}""" to "URnetwork client authentication returned no credential",
         )
-        for ((response, reason) in responses) {
+        for ((response, expected) in responses) {
             val native = FakeNative(loginResult = LOGIN, clientResult = response)
             val failure = assertThrows(IllegalStateException::class.java) { start(native.api) }
-            assertEquals("URnetwork client authentication $reason", failure.message)
+            assertEquals(expected, failure.message)
+            fun checkSafe(error: Throwable) {
+                val message = error.message.orEmpty()
+                assertFalse(message.contains("private"))
+                if (response != null) assertFalse(message.contains(response))
+                error.cause?.let(::checkSafe)
+                error.suppressed.forEach(::checkSafe)
+            }
+            checkSafe(failure)
             assertReleased(native)
         }
     }
