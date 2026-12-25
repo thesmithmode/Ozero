@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
@@ -47,6 +48,8 @@ class SingboxSelectionComparisonScreenshotTest {
         assertEquals(360.dp, size.right - size.left)
         val bounds = viewport.fetchSemanticsNode().boundsInRoot
         compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-selection-360.png") }
+        compose.onNodeWithText("sing-box chain").assertIsDisplayed()
+        compose.onNodeWithText("No chain configured").assertIsDisplayed()
         compose.onNodeWithTag("comparison_auto").assertIsSelected()
         compose.onNodeWithTag("comparison_profile").performClick().assertIsSelected()
         compose.runOnIdle { assertEquals(false, automatic.value) }

@@ -69,6 +69,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import ru.ozero.app.R
 import ru.ozero.app.ui.settings.engines.SingboxAutoSelectionRow
+import ru.ozero.app.ui.settings.engines.SingboxChainHeading
 import ru.ozero.app.ui.settings.engines.SingboxProfileSelectionRow
 import ru.ozero.app.ui.settings.engines.SingboxSubscriptionHeader
 import ru.ozero.app.util.InputTooLargeException
@@ -318,26 +319,12 @@ private fun SingboxChainSection(
     }
     val canAdd = allProfiles.any { profile -> profile.id != selectedProfileId && profile.id !in chainProfileIds }
     Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = stringResource(R.string.singbox_chain_title),
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(vertical = 4.dp),
+        SingboxChainHeading(
+            title = stringResource(R.string.singbox_chain_title),
+            summary = stringResource(R.string.singbox_chain_summary),
+            empty = if (chain.isEmpty()) stringResource(R.string.singbox_chain_empty) else null,
         )
-        Text(
-            text = stringResource(R.string.singbox_chain_summary),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 8.dp),
-        )
-        if (chain.isEmpty()) {
-            Text(
-                text = stringResource(R.string.singbox_chain_empty),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 8.dp),
-            )
-        } else {
+        if (chain.isNotEmpty()) {
             chain.forEachIndexed { index, profile ->
                 SingboxChainStepRow(
                     profile = profile,

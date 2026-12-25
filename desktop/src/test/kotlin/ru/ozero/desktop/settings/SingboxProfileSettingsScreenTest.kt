@@ -219,6 +219,8 @@ class SingboxProfileSettingsScreenTest {
             events,
             width = 360,
         )
+        singboxText("Цепочка sing-box").assertIsDisplayed()
+        singboxText("Цепочка не настроена").assertIsDisplayed()
         val toggle = hasTestTag("singbox-group-toggle-a")
         singboxNode(toggle).performClick()
         onNodeWithTag(DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX + "a:node").assertDoesNotExist()

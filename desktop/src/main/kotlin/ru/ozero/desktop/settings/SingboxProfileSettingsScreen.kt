@@ -49,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import ru.ozero.app.ui.settings.engines.SingboxAutoSelectionRow
+import ru.ozero.app.ui.settings.engines.SingboxChainHeading
 import ru.ozero.app.ui.settings.engines.SingboxProfileSelectionRow
 import ru.ozero.app.ui.settings.engines.SingboxSubscriptionHeader
 import ru.ozero.desktop.OzeroDesktopPalette
@@ -173,6 +174,22 @@ internal fun SingboxProfileSettingsScreen(
         item("auto-selection") {
             AutoSelectModeItem(selection, access.canSelectAutomatic)
         }
+        item("chain") {
+            if (subscriptionState.subscriptions.any { it.profiles.isNotEmpty() } ||
+                selection.chainProfileIds.isNotEmpty()
+            ) {
+                Column {
+                    SingboxChainHeading(
+                        title = desktopString("singbox_chain_title"),
+                        summary = desktopString("singbox_chain_summary"),
+                        empty = desktopString("singbox_chain_empty").takeIf { selection.chainProfileIds.isEmpty() },
+                    )
+                    if (subscriptionState.subscriptionStoreAvailable) {
+                        ChainRecoveryControls(subscriptionState.subscriptions, selection, access.canEditSubscriptions)
+                    }
+                }
+            }
+        }
         item("profile") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -240,8 +257,8 @@ internal fun SingboxProfileSettingsScreen(
     SubscriptionDialogs(editor, subscriptionState.subscriptions, access.canEditSubscriptions, subscriptionActions)
 }
 
-// The automatic choice, profile and subscription information precede the editor.
-private const val SUBSCRIPTION_EDITOR_INDEX = 3
+// The automatic choice, chain, profile and subscription information precede the editor.
+private const val SUBSCRIPTION_EDITOR_INDEX = 4
 internal const val DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG = "desktop-singbox-settings-scroll"
 internal const val DESKTOP_SUBSCRIPTIONS_HEADER_TEST_TAG = "desktop-subscriptions-header"
 internal const val DESKTOP_SUBSCRIPTION_GROUP_TEST_TAG_PREFIX = "desktop-subscription-group-"
@@ -398,20 +415,12 @@ private fun LazyListScope.subscriptionItems(
                 ALL_SUBSCRIPTIONS_REFRESH_ID -> ProfileMessageCard("Обновляются все подписки…")
                 AUTO_SUBSCRIPTIONS_REFRESH_ID -> ProfileMessageCard("Выполняется автообновление подписок…")
             }
-            Text(
-                "Профили можно собрать в цепочку: трафик сначала проходит через выбранные узлы, затем через основной.",
-                style = MaterialTheme.typography.bodySmall,
-                color = OzeroDesktopPalette.Text2,
-            )
             if (selection.selectedSubscriptionProfileId == null) {
                 Text(
                     "Для цепочки сначала выберите основной профиль из подписки.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.tertiary,
                 )
-            }
-            if (state.subscriptionStoreAvailable) {
-                ChainRecoveryControls(subscriptions, selection, enabled)
             }
         }
     }

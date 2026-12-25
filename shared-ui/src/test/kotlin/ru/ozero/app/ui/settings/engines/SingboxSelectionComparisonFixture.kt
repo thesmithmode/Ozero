@@ -38,6 +38,11 @@ internal fun SingboxSelectionComparisonFixture(automatic: Boolean, onAutomatic: 
                         selected = automatic, role = Role.RadioButton, onClick = { onAutomatic(true) },
                     ),
                 )
+                SingboxChainHeading(
+                    title = "sing-box chain",
+                    summary = "The selected server connects through this chain.",
+                    empty = "No chain configured",
+                )
                 SingboxSubscriptionHeader(
                     title = "Example subscription",
                     status = "Updated · 1 server",
