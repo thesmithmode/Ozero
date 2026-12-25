@@ -843,8 +843,7 @@ private fun preparePolicyTargets(
     val stored = createTargets(ordered, liveTargets, startupResources, beforeStart, isCancelled)
     // Preparation order may differ from active routing order when the active
     // SOCKS target depends on an already admitted native egress group.
-    val ownsTelegram = linux && liveTargets.any { it.engineId == "tgwss" }
-    if (ordered != factories || ownsTelegram) liveTargets.sortBy { if (it.engineId == activeEngineId) 0 else 1 }
+    if (ordered != factories) liveTargets.sortBy { if (it.engineId == activeEngineId) 0 else 1 }
     return stored
 }
 

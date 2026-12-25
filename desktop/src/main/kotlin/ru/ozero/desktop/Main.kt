@@ -42,7 +42,6 @@ import ru.ozero.desktop.engines.singbox.PolicyTime
 import ru.ozero.desktop.engines.singbox.PolicyWakeDetector
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
-import ru.ozero.desktop.engines.tgwss.TelegramWssRuntime
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -280,7 +279,6 @@ internal fun runDesktopApplication(
     val initialOnboarding = remember { shouldShowDesktopOnboarding() }
     val connection = remember { SingboxDesktopConnection() }
     val warpConnection = remember { DesktopWarpConnection() }
-    val telegramWssRuntime = remember(warpConnection) { TelegramWssRuntime(warpConnection) }
     val proxyConnection = remember { DesktopProxyConnection() }
     val routingPolicyStore = remember { DesktopRoutingPolicyStore() }
     val policyRuntime = remember(routingPolicyStore) { DesktopPolicyRuntime(routingPolicyStore) }
@@ -341,9 +339,7 @@ internal fun runDesktopApplication(
                         uiOverrides.singboxServerProbe::stopAndClose,
                         uiOverrides.byeDpiStrategyScan::stopAndClose,
                         connection::stopAndClose,
-                        {
-                            if (telegramWssRuntime.stopAndClose()) warpConnection.stopAndClose() else false
-                        },
+                        warpConnection::stopAndClose,
                         proxyConnection::stopAndClose,
                         {
                             byeDpiRuntime.close()
@@ -390,7 +386,6 @@ internal fun runDesktopApplication(
                     policyRuntime,
                     routingPolicyStore,
                     desktopLogStore,
-                    telegramWssRuntime,
                 )
                 DesktopShutdownDialog(shutdownState.value, shutdown::requestShutdown, shutdown::leaveWithLeaseWarning)
             }
@@ -451,7 +446,6 @@ internal fun OzeroDesktopApp(
     policyRuntime: DesktopPolicyRuntime,
     routingPolicyStore: DesktopRoutingPolicyStore,
     desktopLogStore: DesktopLogStore,
-    telegramWssRuntime: TelegramWssRuntime,
 ) {
     val ui = LocalDesktopAppUiOverrides.current
     val settingsScrollState = ui.settingsScrollState ?: rememberScrollState()
@@ -479,7 +473,6 @@ internal fun OzeroDesktopApp(
             policyRuntime,
             routingPolicyStore,
             desktopLogStore,
-            telegramWssRuntime,
             navigationState,
         ) {
             DesktopAppState(
@@ -495,7 +488,6 @@ internal fun OzeroDesktopApp(
                 desktopLogStore,
                 navigationState,
                 initialOnboarding,
-                telegramWssRuntime = telegramWssRuntime,
             )
         }
     state.ui = ui

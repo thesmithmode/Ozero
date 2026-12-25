@@ -306,10 +306,10 @@ internal class DesktopConnectDecisionRegressionTest : MainDesktopActionFixture()
     }
 
     @Test
-    fun `TGWSS owns its WARP dependency independently of native target reservations`() {
+    fun `retired preferences never reserve WARP without an active policy dependency`() {
         with(desktop) {
             val initial = proxyConnectionSnapshot.copy(engineId = "tgwss", state = State.STARTING)
-            assertTrue(initial.sharedPolicyOwns("warp"))
+            assertFalse(initial.sharedPolicyOwns("warp"))
             assertFalse(initial.sharedPolicyOwns("tgwss"))
             assertFalse(initial.sharedPolicyOwns("fptn"))
             assertFalse(initial.copy(engineId = "singbox").sharedPolicyOwns("warp"))

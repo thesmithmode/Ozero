@@ -69,8 +69,6 @@ internal object InstalledLinuxPolicyTunSmoke {
             physicalDefault = System.getenv("OZERO_INSTALLED_POLICY_GROUPS") == "1" ||
                 System.getenv("OZERO_INSTALLED_POLICY_GFVPN_SECONDARY") == "1" ||
                 fptn,
-            groupedTgwss = System.getenv("OZERO_INSTALLED_POLICY_TGWSS_SECONDARY") == "1" &&
-                System.getenv("OZERO_INSTALLED_POLICY_TGWSS_GROUPED") == "1",
             fptn = fptn,
         )
     }
@@ -85,17 +83,11 @@ internal object InstalledLinuxPolicyTunSmoke {
     internal fun requireLabNetwork(
         dependencies: RunDependencies,
         physicalDefault: Boolean = false,
-        groupedTgwss: Boolean = false,
         fptn: Boolean = false,
     ) {
-        check(!groupedTgwss || !physicalDefault) { "Grouped TGWSS lab cannot own a physical default route" }
-        check(!fptn || physicalDefault && !groupedTgwss) { "FPTN lab requires its isolated physical peer" }
+        check(!fptn || physicalDefault) { "FPTN lab requires its isolated physical peer" }
         validateLinks(dependencies.output("-o", "link", "show"))
-        val expected = when {
-            fptn -> "192.0.2.129/30"
-            groupedTgwss -> "192.0.2.129/24"
-            else -> "192.0.2.1/30"
-        }
+        val expected = if (fptn) "192.0.2.129/30" else "192.0.2.1/30"
         val peer = if (fptn) FPTN_PEER else PEER
         val addresses = Regex("\\binet\\s+(\\S+)").findAll(
             dependencies.output("-4", "-o", "addr", "show", "dev", "lab0"),
@@ -143,10 +135,6 @@ internal object InstalledLinuxPolicyTunSmoke {
     fun exercise(dependencies: RunDependencies) {
         if (System.getenv("OZERO_INSTALLED_POLICY_FPTN") == "1") {
             InstalledLinuxFptnPolicySmoke.exercise(dependencies)
-            return
-        }
-        if (System.getenv("OZERO_INSTALLED_POLICY_TGWSS_SECONDARY") == "1") {
-            InstalledLinuxTelegramMixedSmoke.exercise(dependencies)
             return
         }
         if (System.getenv("OZERO_INSTALLED_POLICY_GFVPN_SECONDARY") == "1") {

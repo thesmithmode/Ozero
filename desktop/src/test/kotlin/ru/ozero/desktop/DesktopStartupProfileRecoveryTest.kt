@@ -24,7 +24,6 @@ internal class DesktopStartupProfileRecoveryTest : MainDesktopActionFixture() {
             navigationState = DesktopAppNavigationState(),
             initialOnboarding = true,
             byeDpiCapabilities = byeDpiCapabilities,
-            telegramWssRuntime = telegramWssRuntime,
         )
     }
 

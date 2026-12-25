@@ -37,8 +37,8 @@ class DesktopProxyEngineFactoryTest {
         assertFalse(DesktopEngineOption.entries.any { it.name == "TGWSS" })
         assertTrue("TGWSS" !in DESKTOP_SELECTABLE_ENGINE_IDS)
         assertFalse("TGWSS" in DesktopProxyEngineFactory.supportedEngineIds())
-        assertTrue(DESKTOP_TGWSS_BLOCKER_UI.contains("WARP"))
-        assertTrue(DESKTOP_TGWSS_BLOCKER_UI.contains("не прошли полную проверку"))
+        assertTrue(DESKTOP_TGWSS_BLOCKER_UI.contains("удалён"))
+        assertTrue(DESKTOP_TGWSS_BLOCKER_UI.contains("правилах маршрутизации"))
     }
 
     @Test

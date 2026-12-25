@@ -28,7 +28,6 @@ import ru.ozero.desktop.engines.opera.OperaDesktopServerListState
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
-import ru.ozero.desktop.engines.tgwss.TelegramWssRuntime
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpAutoConfig
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -91,7 +90,6 @@ internal class DesktopAppState(
     val initialOnboarding: Boolean,
     val byeDpiCapabilities: ByeDpiDesktopCapabilities = ByeDpiDesktopSupport.currentCapabilities(),
     val routingEditor: DesktopRoutingEditorState = DesktopRoutingEditorState(routingPolicyStore),
-    val telegramWssRuntime: TelegramWssRuntime = TelegramWssRuntime(warpConnection),
 ) {
     var karingHandover = defaultKaringHandover
     val takeoverBaseline = MutableStateFlow<DesktopTakeoverBaseline?>(null)
@@ -392,19 +390,6 @@ internal class DesktopAppState(
                 },
                 cancelStart = { connection.cancelConnect() },
                 stop = { connection.disconnect() },
-            ),
-            "TGWSS" to DesktopEngineSwitch.Session(
-                readState = {
-                    when (telegramWssRuntime.state) {
-                        TelegramWssRuntime.State.STOPPED -> DesktopVpnController.State.STOPPED
-                        TelegramWssRuntime.State.STARTING -> DesktopVpnController.State.STARTING
-                        TelegramWssRuntime.State.ACTIVE -> DesktopVpnController.State.ACTIVE_UNVERIFIED
-                        TelegramWssRuntime.State.STOPPING -> DesktopVpnController.State.STOPPING
-                        TelegramWssRuntime.State.FAILED -> DesktopVpnController.State.FAILED
-                    }
-                },
-                cancelStart = { telegramWssRuntime.cancelStart() },
-                stop = { telegramWssRuntime.stop().await() },
             ),
             "WARP" to DesktopEngineSwitch.Session(
                 readState = {

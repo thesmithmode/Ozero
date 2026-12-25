@@ -21,7 +21,6 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import ru.ozero.desktop.engines.tgwss.TelegramWssRuntime
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopLogStore
@@ -924,11 +923,6 @@ private fun DesktopAppState.cancelDesktopEngineOwner(engineId: String): Boolean 
             cancelDesktopStarts(policyRuntime::cancelConnect, connection::cancelConnect)
         else -> policyRuntime.cancelConnect()
     }
-
-internal fun cancelDesktopTelegramStart(runtime: TelegramWssRuntime, cancelPolicy: () -> Boolean): Boolean {
-    val cancelled = runtime.cancelStart()
-    return cancelPolicy() || cancelled
-}
 
 // A prepared egress and its policy can both still be starting. Always signal both owners.
 internal fun cancelDesktopStarts(vararg cancel: () -> Boolean): Boolean {

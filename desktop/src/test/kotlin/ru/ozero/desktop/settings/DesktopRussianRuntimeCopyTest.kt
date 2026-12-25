@@ -23,7 +23,7 @@ class DesktopRussianRuntimeCopyTest {
 
     @Test
     fun `Telegram WSS blocker uses Russian descriptions without implementation jargon`() {
-        assertTrue(DESKTOP_TGWSS_BLOCKER_UI.startsWith("Telegram WSS пока недоступен на ПК."))
+        assertTrue(DESKTOP_TGWSS_BLOCKER_UI.startsWith("Telegram WSS удалён."))
         listOf("standalone", "fallback", "underlay relay", "connection runtime", "underlay helper")
             .forEach { term -> assertFalse(DESKTOP_TGWSS_BLOCKER_UI.contains(term, ignoreCase = true)) }
     }
