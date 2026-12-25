@@ -219,11 +219,20 @@ internal class FptnTunTransport(
         } catch (error: Throwable) {
             rememberFailure(error)
         }
+        var tunCloseFailed = false
         try {
             _pfd?.close()
             _pfd = null
         } catch (error: Throwable) {
+            tunCloseFailed = true
             rememberFailure(error)
+        }
+        if (tunCloseFailed && scope != null && scope.coroutineContext[Job]?.isCompleted == false) {
+            // Cancelling a coroutine does not interrupt a blocking TUN read. If the
+            // descriptor did not close, retain both owners and let a later stop retry.
+            scope.cancel()
+            cleanupPending = hasOwnedTransport
+            throw checkNotNull(failure)
         }
         try {
             scope?.cancel()
