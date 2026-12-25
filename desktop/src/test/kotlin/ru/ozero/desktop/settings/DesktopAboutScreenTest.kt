@@ -2,6 +2,10 @@ package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -147,18 +151,23 @@ class DesktopAboutScreenTest {
     }
 
     @Test
-    fun `about page remains usable when the external link callback fails`() = runComposeUiTest {
+    fun `about page reports link failure and clears it after a successful retry`() = runComposeUiTest {
         val attemptedLinks = mutableListOf<URI>()
+        var language by mutableStateOf("ru")
         setContent {
             Box(Modifier.size(460.dp, 700.dp)) {
                 OzeroDesktopTheme {
-                    DesktopAboutScreen(
-                        canOpenLinks = true,
-                        openLink = { uri ->
-                            attemptedLinks.add(uri)
-                            throw UnsupportedOperationException("fake link opener is unavailable")
-                        },
-                    )
+                    CompositionLocalProvider(LocalDesktopLanguageTag provides language) {
+                        DesktopAboutScreen(
+                            canOpenLinks = true,
+                            openLink = { uri ->
+                                attemptedLinks.add(uri)
+                                if (attemptedLinks.size == 1) {
+                                    throw UnsupportedOperationException("fake link opener is unavailable")
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -170,8 +179,16 @@ class DesktopAboutScreenTest {
             .assertIsEnabled()
             .performSemanticsAction(SemanticsActions.OnClick)
 
+        onNodeWithText("Не удалось открыть Telegram. Попробуйте ещё раз.").assertExists()
         runOnIdle {
             assertEquals(listOf(URI("https://t.me/vpn_ozero")), attemptedLinks)
+            language = "en"
+        }
+        onNodeWithText("Could not open Telegram. Try again.").assertExists()
+        onNodeWithText(DesktopStrings.get("about_telegram_channel", "en")).assertIsEnabled().performClick()
+        onNodeWithText("Could not open Telegram. Try again.").assertDoesNotExist()
+        runOnIdle {
+            assertEquals(List(2) { URI("https://t.me/vpn_ozero") }, attemptedLinks)
         }
         onNodeWithText("Новые версии нужно проверять и устанавливать вручную.", substring = true).assertExists()
     }

@@ -46,7 +46,11 @@ internal class StrategyBackupFile(private val file: File, private val owner: Any
     }
 
     private fun snapshot(): ByteArray? {
-        if (!file.exists()) return null
+        if (!file.exists()) {
+            // Existence alone cannot distinguish an inaccessible path from a missing entry.
+            val entries = file.parentFile?.list() ?: throw IOException("Cannot read local strategy backup snapshot")
+            if (file.name !in entries) return null
+        }
         if (!file.isFile) throw IOException("Cannot read local strategy backup snapshot")
         return try {
             file.readBytes()

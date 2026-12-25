@@ -152,7 +152,7 @@ class DesktopPreferencesStore(
     // Startup tolerates a damaged file; a backup must never advertise that fallback as saved settings.
     @Throws(IOException::class)
     internal fun loadForBackup(): DesktopUserPreferences =
-        preferencesFrom(readSettingsProperties(rejectMalformed = true))
+        preferencesFrom(readSettingsProperties(rejectMalformed = true, requireKnownPresence = true))
 
     @Throws(IOException::class)
     internal fun loadMigratingLegacySetup(
@@ -221,6 +221,10 @@ class DesktopPreferencesStore(
 
     private fun checkSettingsSize(bytes: Long) {
         if (bytes > MAX_FILE_SIZE_BYTES) throw IOException("Desktop preferences file exceeds the size limit")
+    }
+
+    private fun checkBackupSize(bytes: Long) {
+        if (bytes > MAX_FILE_SIZE_BYTES) throw IOException("Desktop preferences backup exceeds the size limit")
     }
 
     private fun readUrnetworkLocation(properties: Properties): UrnetworkDesktopLocationChoice? =
@@ -393,7 +397,7 @@ class DesktopPreferencesStore(
      * Exports the non-secret preference allowlist. VPN profiles and credentials are never included.
      */
     @Throws(IOException::class)
-    fun exportBackup(path: Path, preferences: DesktopUserPreferences = load()) {
+    fun exportBackup(path: Path, preferences: DesktopUserPreferences = loadForBackup()) {
         val destination = path.toAbsolutePath().normalize()
         if (destination == settingsFile) {
             throw IOException("A backup cannot overwrite the live preferences file")
@@ -419,9 +423,7 @@ class DesktopPreferencesStore(
         val contents = ByteArrayOutputStream().also {
             properties.store(it, "Ozero desktop preferences backup; non-secret values only")
         }.toByteArray()
-        if (contents.size > MAX_FILE_SIZE_BYTES) {
-            throw IOException("Desktop preferences backup exceeds the size limit")
-        }
+        checkBackupSize(contents.size.toLong())
 
         val parent = destination.parent ?: throw IOException("Backup file must have a parent directory")
         Files.createDirectories(parent)
@@ -456,15 +458,11 @@ class DesktopPreferencesStore(
         if (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) {
             throw IOException("Desktop preferences backup is not a regular file")
         }
-        if (Files.size(source) > MAX_FILE_SIZE_BYTES) {
-            throw IOException("Desktop preferences backup exceeds the size limit")
-        }
+        checkBackupSize(Files.size(source))
         val bytes = Files.newInputStream(source, LinkOption.NOFOLLOW_LINKS).use {
             it.readNBytes(MAX_FILE_SIZE_BYTES.toInt() + 1)
         }
-        if (bytes.size > MAX_FILE_SIZE_BYTES) {
-            throw IOException("Desktop preferences backup exceeds the size limit")
-        }
+        checkBackupSize(bytes.size.toLong())
 
         val properties = Properties()
         try {

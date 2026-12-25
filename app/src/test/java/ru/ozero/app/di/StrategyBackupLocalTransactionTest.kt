@@ -1,6 +1,5 @@
 package ru.ozero.app.di
 
-import android.content.SharedPreferences
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
@@ -299,7 +298,7 @@ class StrategyBackupLocalTransactionTest {
     @Test
     fun `default local commit stays off caller thread and callback stays on caller`() = runTest {
         val caller = Thread.currentThread()
-        val preferences = PreferencesDouble(mapOf("byedpi_proxytest_requests_per_domain" to 2))
+        val preferences = StrategyBackupPreferencesDouble(mapOf("byedpi_proxytest_requests_per_domain" to 2))
         val settings = SharedPrefsStrategyTestSettingsStore(preferences.proxy)
         // Exercise the same public three-argument JVM constructor in old and new code.
         val provider = StrategyBackupProviderImpl::class.java.getConstructor(
@@ -575,7 +574,7 @@ class StrategyBackupLocalTransactionTest {
         initial: Map<String, Any> = mapOf("byedpi_proxytest_requests_per_domain" to 2, "unrelated" to "keep"),
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ): Fixture {
-        val preferences = PreferencesDouble(initial)
+        val preferences = StrategyBackupPreferencesDouble(initial)
         val settings = SharedPrefsStrategyTestSettingsStore(preferences.proxy)
         val domains = FileDomainListStore(root)
         val saved = FileSavedStrategyStore(root)
@@ -591,7 +590,7 @@ class StrategyBackupLocalTransactionTest {
     }
 
     private data class Fixture(
-        val preferences: PreferencesDouble,
+        val preferences: StrategyBackupPreferencesDouble,
         val settings: SharedPrefsStrategyTestSettingsStore,
         val domains: FileDomainListStore,
         val saved: FileSavedStrategyStore,
@@ -599,68 +598,4 @@ class StrategyBackupLocalTransactionTest {
         val domainFile: File,
         val savedFile: File,
     )
-
-    /** Android SharedPreferences interface seam; commit(false) deliberately changes memory. */
-    private class PreferencesDouble(initial: Map<String, Any>) {
-        private val values = initial.toMutableMap()
-        val commitResults = ArrayDeque<Boolean>()
-        var commitCalls = 0
-            private set
-        var afterCommit: (Int) -> Unit = {}
-        var failSnapshot = false
-        var beforeRead: () -> Unit = {}
-
-        val proxy = Proxy.newProxyInstance(
-            SharedPreferences::class.java.classLoader,
-            arrayOf(SharedPreferences::class.java),
-        ) { _, method, args ->
-            when (method.name) {
-                "getAll" -> {
-                    beforeRead()
-                    if (failSnapshot) throw IOException("synthetic unreadable snapshot")
-                    copyValues()
-                }
-                "getInt", "getLong", "getFloat", "getBoolean", "getString" -> {
-                    beforeRead()
-                    values[args[0]] ?: args[1]
-                }
-                "edit" -> editor()
-                else -> error("Unexpected SharedPreferences method: ${method.name}")
-            }
-        } as SharedPreferences
-
-        fun copyValues(): Map<String, Any> = values.toMap()
-
-        private fun editor(): SharedPreferences.Editor {
-            val changes = linkedMapOf<String, Any?>()
-            return Proxy.newProxyInstance(
-                SharedPreferences.Editor::class.java.classLoader,
-                arrayOf(SharedPreferences.Editor::class.java),
-            ) { editor, method, args ->
-                when (method.name) {
-                    "putInt", "putLong", "putFloat", "putBoolean", "putString", "putStringSet" -> {
-                        changes[args[0] as String] = args[1]
-                        editor
-                    }
-                    "remove" -> {
-                        changes[args[0] as String] = null
-                        editor
-                    }
-                    "commit", "apply" -> {
-                        for ((key, value) in changes) {
-                            if (value == null) values.remove(key) else values[key] = value
-                        }
-                        if (method.name == "commit") {
-                            commitCalls++
-                            afterCommit(commitCalls)
-                            commitResults.removeFirstOrNull() ?: true
-                        } else {
-                            null
-                        }
-                    }
-                    else -> error("Unexpected SharedPreferences.Editor method: ${method.name}")
-                }
-            } as SharedPreferences.Editor
-        }
-    }
 }

@@ -41,14 +41,21 @@ class BackupViewModel internal constructor(
 
     private var pendingImport: PendingBackup? = null
 
+    private enum class OperationKind { PARSE, DURABLE }
+
     private var operationId = 0L
+    private var operationKind: OperationKind? = null
 
     private fun <T> runOperation(
         name: String,
         action: suspend () -> T,
+        kind: OperationKind = OperationKind.DURABLE,
         onSuccess: (T) -> BackupUiState,
     ) {
+        // A delayed dialog or document callback must not replace an admitted write.
+        if (operationKind == OperationKind.DURABLE && _uiState.value == BackupUiState.InProgress) return
         val id = ++operationId
+        operationKind = kind
         pendingImport = null
         _uiState.value = BackupUiState.InProgress
         viewModelScope.launch {
@@ -57,6 +64,7 @@ class BackupViewModel internal constructor(
             if (id != operationId) return@launch
             _uiState.value = result.fold(onSuccess) { error ->
                 if (error is CancellationException) {
+                    operationKind = null
                     _uiState.value = BackupUiState.Idle
                     throw error
                 }
@@ -91,7 +99,7 @@ class BackupViewModel internal constructor(
                     parseAndroidRoutingImport(routing, Build.VERSION.SDK_INT) is RoutingImportResult.Accepted
                 PendingBackup(data, supported)
             }
-        }) { pending ->
+        }, kind = OperationKind.PARSE) { pending ->
             pendingImport = pending
             BackupUiState.PendingImport(BackupCategory.availableIn(pending.data))
         }
@@ -109,13 +117,24 @@ class BackupViewModel internal constructor(
     }
 
     fun cancelImport() {
-        operationId++
-        pendingImport = null
-        _uiState.value = BackupUiState.Idle
+        // The category dialog can still issue a dismiss callback before recomposition.
+        // Cancel only a parse or pending import, never a durable write or its receipt.
+        if (operationKind == OperationKind.DURABLE) return
+        resetOperation()
     }
 
     fun dismissResult() {
-        cancelImport()
+        when (_uiState.value) {
+            BackupUiState.ExportSuccess, BackupUiState.ImportSuccess, is BackupUiState.Error -> resetOperation()
+            else -> Unit
+        }
+    }
+
+    private fun resetOperation() {
+        operationId++
+        operationKind = null
+        pendingImport = null
+        _uiState.value = BackupUiState.Idle
     }
 
     internal companion object {

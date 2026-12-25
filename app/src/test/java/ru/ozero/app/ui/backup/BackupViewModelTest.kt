@@ -10,11 +10,13 @@ import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
@@ -177,6 +179,116 @@ class BackupViewModelTest {
         advanceUntilIdle()
 
         coVerify(exactly = 1) { manager.import(data, any()) }
+    }
+
+    @Test
+    fun `stale dialog and document callbacks cannot hide or replace a confirmed restore`() = runTest(dispatcher) {
+        val context = contextWithInput(byteArrayOf(9, 8, 7))
+        val uri = backupUri()
+        val data = sampleBackupData()
+        val categories = setOf(BackupCategory.GENERAL_SETTINGS)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        every { AppBackupSerializer.deserializeAuto(any()) } returns data
+        coEvery { manager.import(data, categories) } coAnswers {
+            entered.complete(Unit)
+            release.await()
+        }
+        val vm = BackupViewModel(manager, dispatcher)
+        try {
+            vm.beginImport(context, uri)
+            advanceUntilIdle()
+            assertIs<BackupUiState.PendingImport>(vm.uiState.value)
+            vm.confirmImport(categories)
+            runCurrent()
+            assertTrue(entered.isCompleted)
+            // Confirm and dismiss callbacks from the same dialog can be delivered
+            // before the next composition removes it.
+            vm.cancelImport()
+            vm.dismissResult()
+            assertIs<BackupUiState.InProgress>(vm.uiState.value)
+            vm.beginImport(contextWithInput(byteArrayOf(5)), uri)
+            vm.export(contextWithOutput(java.io.ByteArrayOutputStream()), uri, categories)
+            vm.confirmImport(categories)
+            runCurrent()
+            assertIs<BackupUiState.InProgress>(vm.uiState.value)
+            verify(exactly = 1) { AppBackupSerializer.deserializeAuto(any()) }
+            coVerify(exactly = 0) { manager.export(any()) }
+            coVerify(exactly = 1) { manager.import(data, categories) }
+
+            release.complete(Unit)
+            advanceUntilIdle()
+            assertIs<BackupUiState.ImportSuccess>(vm.uiState.value)
+            vm.cancelImport()
+            assertIs<BackupUiState.ImportSuccess>(vm.uiState.value)
+            vm.dismissResult()
+            assertIs<BackupUiState.Idle>(vm.uiState.value)
+        } finally {
+            release.complete(Unit)
+            advanceUntilIdle()
+        }
+    }
+
+    @Test
+    fun `delayed document callbacks cannot replace an export before its receipt`() = runTest(dispatcher) {
+        val output = java.io.ByteArrayOutputStream()
+        val context = contextWithOutput(output)
+        val uri = backupUri()
+        val data = sampleBackupData()
+        val categories = setOf(BackupCategory.GENERAL_SETTINGS)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        coEvery { manager.export(categories) } coAnswers {
+            entered.complete(Unit)
+            release.await()
+            data
+        }
+        every { AppBackupSerializer.serializeEncrypted(data) } returns byteArrayOf(1, 2, 3)
+        val vm = BackupViewModel(manager, dispatcher)
+        try {
+            vm.export(context, uri, categories)
+            runCurrent()
+            assertTrue(entered.isCompleted)
+            vm.cancelImport()
+            vm.dismissResult()
+            vm.export(context, uri, categories)
+            vm.beginImport(contextWithInput(byteArrayOf(4)), uri)
+            runCurrent()
+            assertIs<BackupUiState.InProgress>(vm.uiState.value)
+            coVerify(exactly = 1) { manager.export(categories) }
+            verify(exactly = 0) { AppBackupSerializer.deserializeAuto(any()) }
+            release.complete(Unit)
+            advanceUntilIdle()
+            assertIs<BackupUiState.ExportSuccess>(vm.uiState.value)
+            assertEquals(listOf<Byte>(1, 2, 3), output.toByteArray().toList())
+            vm.cancelImport()
+            assertIs<BackupUiState.ExportSuccess>(vm.uiState.value)
+            vm.dismissResult()
+            assertIs<BackupUiState.Idle>(vm.uiState.value)
+        } finally {
+            release.complete(Unit)
+            advanceUntilIdle()
+        }
+    }
+
+    @Test
+    fun `deliberate parse cancellation still discards the pending operation`() = runTest(dispatcher) {
+        val data = sampleBackupData()
+        every { AppBackupSerializer.deserializeAuto(any()) } returns data
+        val vm = BackupViewModel(manager, dispatcher)
+        vm.beginImport(contextWithInput(byteArrayOf(1)), backupUri())
+        assertIs<BackupUiState.InProgress>(vm.uiState.value)
+        vm.cancelImport()
+        advanceUntilIdle()
+        assertIs<BackupUiState.Idle>(vm.uiState.value)
+        verify(exactly = 0) { AppBackupSerializer.deserializeAuto(any()) }
+        vm.beginImport(contextWithInput(byteArrayOf(2)), backupUri())
+        advanceUntilIdle()
+        assertIs<BackupUiState.PendingImport>(vm.uiState.value)
+        vm.cancelImport()
+        vm.confirmImport(BackupCategory.ALL)
+        assertIs<BackupUiState.Idle>(vm.uiState.value)
+        coVerify(exactly = 0) { manager.import(any(), any()) }
     }
 
     @Test
@@ -348,6 +460,8 @@ class BackupViewModelTest {
 
         coVerify(exactly = 1) { manager.import(data, any()) }
         vm.cancelImport()
+        assertIs<BackupUiState.Error>(vm.uiState.value)
+        vm.dismissResult()
         assertIs<BackupUiState.Idle>(vm.uiState.value)
     }
 

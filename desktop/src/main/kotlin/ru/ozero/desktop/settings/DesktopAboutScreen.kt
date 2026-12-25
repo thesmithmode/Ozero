@@ -22,14 +22,22 @@ internal fun DesktopAboutScreen(
     appVersionName: String = desktopAppVersionName(),
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var linkOpenFailed by remember { mutableStateOf(false) }
     AboutContent(
         version = desktopString("about_version", appVersionName),
         channel = desktopString("about_telegram_channel"),
         modifier = modifier,
         enabled = canOpenLinks,
-        openChannel = { runCatching { openLink(URI(TELEGRAM_URL)) } },
+        openChannel = { linkOpenFailed = runCatching { openLink(URI(TELEGRAM_URL)) }.isFailure },
         onVersionClick = { expanded = !expanded },
     ) {
+        if (canOpenLinks && linkOpenFailed) {
+            Text(
+                text = desktopString("desktop_about_link_error"),
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text2,
+            )
+        }
         if (expanded) DesktopBuildDetails()
         if (!canOpenLinks) {
             Text(

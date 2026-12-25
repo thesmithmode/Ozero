@@ -161,6 +161,7 @@ desktop_ip_unknown|IP не определён|IP unknown|IP 未知|IP desconocid
 desktop_open_engine_settings|Открыть настройки движка|Open engine settings|打开引擎设置|Abrir ajustes del motor|فتح إعدادات المحرك|Ouvrir les réglages du moteur|इंजन की सेटिंग खोलें|Abrir configurações do motor|Moduleinstellungen öffnen|エンジン設定を開く
 desktop_engine_settings|Параметры движка|Engine settings|引擎设置|Ajustes del motor|إعدادات المحرك|Réglages du moteur|इंजन की सेटिंग|Configurações do motor|Moduleinstellungen|エンジン設定
 desktop_error_message|Сообщение об ошибке|Error message|错误消息|Mensaje de error|رسالة خطأ|Message d’erreur|त्रुटि संदेश|Mensagem de erro|Fehlermeldung|エラーメッセージ
+desktop_about_link_error|Не удалось открыть Telegram. Попробуйте ещё раз.|Could not open Telegram. Try again.|无法打开 Telegram。请重试。|No se pudo abrir Telegram. Inténtalo de nuevo.|تعذر فتح Telegram. حاول مرة أخرى.|Impossible d’ouvrir Telegram. Réessayez.|Telegram नहीं खुल सका। फिर से कोशिश करें।|Não foi possível abrir o Telegram. Tente novamente.|Telegram konnte nicht geöffnet werden. Versuchen Sie es erneut.|Telegram を開けませんでした。もう一度お試しください。
 desktop_details|Подробнее|Details|详情|Detalles|التفاصيل|Détails|विवरण|Detalhes|Details|詳細
 desktop_hide|Скрыть|Hide|隐藏|Ocultar|إخفاء|Masquer|छिपाएँ|Ocultar|Ausblenden|非表示
 desktop_status_checking|Проверка подключения…|Checking connection…|正在检查连接…|Comprobando la conexión…|جارٍ التحقق من الاتصال…|Vérification de la connexion…|कनेक्शन की जाँच हो रही है…|Verificando a conexão…|Verbindung wird geprüft…|接続を確認中…
