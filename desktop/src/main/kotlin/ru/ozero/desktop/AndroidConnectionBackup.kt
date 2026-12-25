@@ -132,7 +132,7 @@ internal object AndroidConnectionBackup {
         val hasConnectionProfiles = singbox != null || warp != null || fptn != null
         if (!hasConnectionProfiles && opera == null) return null
         val preferences = singbox?.preferences(opera ?: existing.preferences) ?: (opera ?: existing.preferences)
-        val selection = if (singbox == null && warp != null && preferences.lastEngineId == WARP_ENGINE_ID) {
+        val selection = if (warp != null && preferences.lastEngineId == WARP_ENGINE_ID) {
             preferences.copy(selectedServerId = WARP_PROFILE_ID_PREFIX + warp.first().id)
         } else {
             preferences

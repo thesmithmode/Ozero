@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.app.ui.strategy.DomainListStore
+import ru.ozero.app.ui.strategy.PreparedStrategyBackupWrite
 import ru.ozero.app.ui.strategy.SavedStrategyStore
 import ru.ozero.app.ui.strategy.StrategyTestSettings
 import ru.ozero.app.ui.strategy.StrategyTestSettingsStore
@@ -29,6 +30,7 @@ import java.io.File
 import java.io.IOException
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -42,6 +44,14 @@ class StrategyBackupRecoveryTest {
         override fun load() = current
         override fun save(settings: StrategyTestSettings) {
             current = settings
+        }
+
+        override fun prepareBackupWrite(
+            transform: (StrategyTestSettings) -> StrategyTestSettings,
+        ): PreparedStrategyBackupWrite {
+            val before = current
+            val after = transform(before)
+            return PreparedStrategyBackupWrite({ current = after }, { current = before })
         }
     }
 
@@ -108,11 +118,12 @@ class StrategyBackupRecoveryTest {
     }
 
     @Test
-    fun damagedStoresFallBackIndependentlyAndSettingsCanBeRepaired() = runTest {
+    fun damagedStoresFallBackIndependentlyAndUnreadableBackupSnapshotIsRefused() = runTest {
         val broken = mockk<StrategyTestSettingsStore>(relaxUnitFun = true)
         val domains = mockk<DomainListStore>()
         val saved = mockk<SavedStrategyStore>()
         every { broken.load() } throws IOException("settings")
+        every { broken.prepareBackupWrite(any()) } throws IOException("settings snapshot")
         every { domains.load() } throws IOException("domains")
         every { saved.load() } throws IOException("saved")
         val backup = BackupModule.provideStrategyBackupProvider(broken, domains, saved)
@@ -121,8 +132,10 @@ class StrategyBackupRecoveryTest {
         assertNull(exported.settings?.customStrategies)
         assertTrue(exported.domainLists.isEmpty())
         assertTrue(exported.savedStrategies.isEmpty())
-        backup.import(BackupStrategy(settings = BackupStrategySettings(customStrategies = "-S")))
-        verify(exactly = 1) { broken.save(StrategyTestSettings(customStrategies = "-S")) }
+        assertFailsWith<IOException> {
+            backup.import(BackupStrategy(settings = BackupStrategySettings(customStrategies = "-S")))
+        }
+        verify(exactly = 0) { broken.save(any()) }
         verify(exactly = 0) { domains.save(any()) }
         verify(exactly = 0) { saved.save(any()) }
     }

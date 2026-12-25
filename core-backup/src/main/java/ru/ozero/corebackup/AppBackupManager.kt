@@ -4,7 +4,12 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import ru.ozero.corestorage.dao.AppSplitRuleDao
 import ru.ozero.corestorage.entity.AppSplitRule
 import ru.ozero.enginescore.settings.AutoStartGateway
@@ -28,6 +33,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.coroutines.coroutineContext
 
 class AppBackupManager(
     private val ozeroSettings: DataStore<Preferences>,
@@ -41,15 +47,16 @@ class AppBackupManager(
     private val autoStartGateway: AutoStartGateway? = null,
     private val singboxProvider: SingboxBackupProvider? = null,
 ) {
+    private val backupOperation = Mutex()
 
-    suspend fun export(categories: Set<BackupCategory> = BackupCategory.ALL): AppBackupData {
+    suspend fun export(categories: Set<BackupCategory> = BackupCategory.ALL): AppBackupData = backupOperation.withLock {
         val prefs = ozeroSettings.data.first()
         val urnetwork = if (BackupCategory.URNETWORK in categories) exportUrnetwork() else BackupUrnetwork()
         val warpSlots =
             if (BackupCategory.WARP in categories) warpSlotStore.slots().first().map { it.toBackup() } else emptyList()
         val splitRules = if (BackupCategory.SPLIT_TUNNEL in categories) exportSplit() else emptyList()
         val strategy = if (BackupCategory.STRATEGY in categories) strategyProvider?.export() else null
-        return AppBackupData(
+        AppBackupData(
             exportedAt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
                 timeZone = TimeZone.getTimeZone("UTC")
             }.format(Date()),
@@ -186,7 +193,10 @@ class AppBackupManager(
             BackupSplitRule(packageName = it.packageName, isExcluded = it.isExcluded)
         }
 
-    suspend fun import(data: AppBackupData, categories: Set<BackupCategory> = BackupCategory.ALL) {
+    suspend fun import(
+        data: AppBackupData,
+        categories: Set<BackupCategory> = BackupCategory.ALL,
+    ): Unit = backupOperation.withLock {
         val masque = data.masque?.takeIf { BackupCategory.MASQUE in categories }
         val masqueProfile = masque?.profileJson?.let(MasqueProfile::parse)
         val masqueTransport = masque?.transport?.let(MasqueTransport::valueOf)
@@ -199,26 +209,82 @@ class AppBackupManager(
         data.singbox?.takeIf { BackupCategory.SINGBOX in categories }?.let {
             requireNotNull(singboxProvider) { "Sing-box restore unavailable" }.restore(it)
         }
-        var restoredAutoStart: Boolean? = null
-        ozeroSettings.edit { prefs ->
-            if (BackupCategory.GENERAL_SETTINGS in categories) {
-                restoredAutoStart = importGeneral(prefs, importedSettings)
-            }
-            if (BackupCategory.BYEDPI in categories) importByedpi(prefs, importedSettings)
-            if (BackupCategory.URNETWORK in categories) importUrnPrefs(prefs, importedSettings)
-            if (BackupCategory.DNS_HOSTS in categories) importDns(prefs, importedSettings)
+        val strategy = data.strategy?.takeIf { BackupCategory.STRATEGY in categories }
+        val pairedStrategy = strategy?.takeIf {
+            strategyProvider != null && !hasIndependentWritesBeforeStrategy(data, categories)
         }
+        val restoredAutoStart = importLocalSettings(importedSettings, categories, pairedStrategy)
         restoredAutoStart?.let { autoStartGateway?.setAutoStart(it) }
         if (BackupCategory.GENERAL_SETTINGS in categories) importFptnToken(importedSettings)
         if (BackupCategory.URNETWORK in categories) importUrnConfig(data.urnetwork)
         if (BackupCategory.WARP in categories && data.warpSlots.isNotEmpty()) {
             warpSlotStore.replaceAll(data.warpSlots.map { it.toSlot() })
         }
-        if (BackupCategory.STRATEGY in categories) data.strategy?.let { strategyProvider?.import(it) }
+        if (pairedStrategy == null) strategy?.let { strategyProvider?.import(it) }
         if (BackupCategory.SPLIT_TUNNEL in categories) importSplitTunnel(data)
         if (masque != null && masqueTransport != null) {
             masqueStore?.restore(masqueProfile, masqueTransport, masque.autoEnabled)
         }
+    }
+
+    // Keep the previous restore order for categories with independent writes before Strategy.
+    // A local settings/strategy pair cannot compensate those other stores or the OS gateway.
+    private suspend fun hasIndependentWritesBeforeStrategy(
+        data: AppBackupData,
+        categories: Set<BackupCategory>,
+    ): Boolean {
+        if (BackupCategory.URNETWORK in categories) return true
+        if (BackupCategory.WARP in categories && data.warpSlots.isNotEmpty()) return true
+        if (BackupCategory.GENERAL_SETTINGS !in categories) return false
+        if (fptnStore != null && !data.settings.fptnToken.isNullOrBlank()) return true
+        if (autoStartGateway == null) return false
+
+        val preview = ozeroSettings.data.first().toMutablePreferences()
+        return importGeneral(preview, data.settings) != null
+    }
+
+    private suspend fun importLocalSettings(
+        importedSettings: BackupSettings,
+        categories: Set<BackupCategory>,
+        pairedStrategy: BackupStrategy?,
+    ): Boolean? {
+        val provider = strategyProvider
+        if (pairedStrategy == null || provider == null) {
+            return importPreferences(importedSettings, categories)
+        }
+
+        coroutineContext.ensureActive()
+        var restoredAutoStart: Boolean? = null
+        // DataStore can finish writing before a cancelled caller receives its receipt.
+        // Finish this bounded local commit as one unit once admitted.
+        withContext(NonCancellable) {
+            provider.importWithCommit(pairedStrategy) {
+                restoredAutoStart = importPreferences(importedSettings, categories, localPair = true)
+            }
+        }
+        return restoredAutoStart
+    }
+
+    private suspend fun importPreferences(
+        importedSettings: BackupSettings,
+        categories: Set<BackupCategory>,
+        localPair: Boolean = false,
+    ): Boolean? {
+        var restoredAutoStart: Boolean? = null
+        ozeroSettings.edit { prefs ->
+            if (BackupCategory.GENERAL_SETTINGS in categories) {
+                restoredAutoStart = importGeneral(prefs, importedSettings)
+                // Recheck the gateway decision on the actual DataStore generation, not just
+                // the preview. An intervening settings change must not add a side effect.
+                check(!localPair || autoStartGateway == null || restoredAutoStart == null) {
+                    "Settings changed during local backup restore; retry"
+                }
+            }
+            if (BackupCategory.BYEDPI in categories) importByedpi(prefs, importedSettings)
+            if (BackupCategory.URNETWORK in categories) importUrnPrefs(prefs, importedSettings)
+            if (BackupCategory.DNS_HOSTS in categories) importDns(prefs, importedSettings)
+        }
+        return restoredAutoStart
     }
 
     private fun importGeneral(prefs: MutablePreferences, s: BackupSettings): Boolean? {

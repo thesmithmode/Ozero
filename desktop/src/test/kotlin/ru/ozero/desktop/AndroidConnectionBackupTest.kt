@@ -9,6 +9,8 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.corebackup.AppBackupData
 import ru.ozero.corebackup.AppBackupSerializer
 import ru.ozero.corebackup.BackupMasque
@@ -21,6 +23,7 @@ import ru.ozero.corebackup.BackupWarpSlot
 import ru.ozero.desktop.settings.BackupCategory
 import ru.ozero.desktop.settings.DesktopBackupArchive
 import ru.ozero.desktop.settings.DesktopBackupData
+import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.enginebyedpi.ByeDpiUiArgsBuilder
@@ -205,6 +208,37 @@ internal class AndroidConnectionBackupTest {
     }
 
     @Test
+    fun `omitted rows receipt covers aliases instead of falsely claiming cache truncation`() {
+        assertEquals(
+            "Records not transferred (duplicates or cache limit): 1.",
+            DesktopStrings.get("desktop_android_backup_profiles_omitted", "en", 1),
+        )
+        DesktopStrings.SUPPORTED_TAGS.filter(String::isNotEmpty).forEach { tag ->
+            val one = DesktopStrings.get("desktop_android_backup_profiles_omitted", tag, 1)
+            val two = DesktopStrings.get("desktop_android_backup_profiles_omitted", tag, 2)
+            assertTrue(one.isNotBlank() && one != two && "%d" !in one && "%d" !in two)
+        }
+    }
+
+    @Test
+    fun `unsupported row outside the full cache is not imported but a protected row must be valid`() {
+        val unsupported = androidRow(51).put("profile", JSONObject().put("kind", "unrecognized-portable-kind"))
+        val rows = (1..50).map(::androidRow) + unsupported
+        val group = androidGroup("Local", "", 1..1, false).put("profiles", JSONArray(rows))
+        val catalogue = JSONObject().put("groups", JSONArray(listOf(group))).put("chain", JSONArray())
+        fun archive(selected: Int): ByteArray = portableAndroidBackup {
+            it.copy(singbox = BackupSingbox(catalogue.put("selected", selected).toString()))
+        }
+        val existing = DesktopBackupData(DesktopUserPreferences(), emptyList())
+        val restored = AndroidConnectionBackup.decode(archive(50), existing, setOf(BackupCategory.CORE))
+        assertEquals(50, restored.data.subscriptionGroups.single().profiles.size)
+        assertEquals(1, restored.omittedProfiles)
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidConnectionBackup.decode(archive(51), existing, setOf(BackupCategory.CORE))
+        }
+    }
+
+    @Test
     fun `automatic selection remains automatic and invalid references reject the entire transfer`() {
         val existing = DesktopBackupData(DesktopUserPreferences(), emptyList())
         val automatic = AndroidConnectionBackup.decode(portableAndroidBackup(-1), existing, setOf(BackupCategory.CORE))
@@ -311,6 +345,89 @@ internal class AndroidConnectionBackupTest {
 }
 
 internal class MainAndroidConnectionTransferTest : MainDesktopActionFixture() {
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `importing a catalogue without a sing-box selection keeps the WARP selection on disk`(includeWarp: Boolean) {
+        val input = home.resolve("catalogue.ozb")
+        val oldSlot = localWarpSlot("Existing")
+        val payload = portableAndroidBackup { fixture ->
+            val catalogue = JSONObject(checkNotNull(fixture.singbox).json).apply { remove("selected") }
+            fixture.copy(
+                singbox = BackupSingbox(catalogue.toString()),
+                warpSlots = if (includeWarp) fixture.warpSlots else emptyList(),
+            )
+        }
+        Files.write(input, payload)
+        with(desktop) {
+            ui = DesktopAppUiOverrides()
+            warpProfileStore.save(listOf(oldSlot))
+            preferencesStore.save(
+                DesktopUserPreferences(
+                    lastEngineId = WARP_ENGINE_ID,
+                    selectedServerId = WARP_PROFILE_ID_PREFIX + oldSlot.id,
+                ),
+            )
+            backupDialogLauncher = object : DesktopBackupDialogLauncher {
+                override fun chooseBackupFile(save: Boolean) = input.toFile()
+                override fun requestPassword(confirm: Boolean): CharArray? = error("Unexpected password request")
+            }
+            SwingUtilities.invokeAndWait { importDesktopBackupCategories(setOf(BackupCategory.CORE)) }
+            awaitUi { !desktopBackupBusy && desktopBackupMessage != null }
+            assertEquals(listOf("Remote", "Local"), subscriptionStore.load().map { it.name })
+            val slot = warpProfileStore.load().single()
+            assertEquals(if (includeWarp) "Android WARP" else "Existing", slot.name)
+            val stored = preferencesStore.load()
+            assertEquals(WARP_ENGINE_ID, stored.lastEngineId)
+            assertEquals(WARP_PROFILE_ID_PREFIX + slot.id, stored.selectedServerId)
+            assertEquals(stored, userPreferences)
+            assertFalse(stored.singboxAutoSelect)
+            assertEquals(2, stored.singboxChainProfileIds.size)
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = [49, 100])
+    fun `duplicate cached rows leave room for unique profiles and protected late selections`(selected: Long) {
+        val input = home.resolve("aliases.ozb")
+        val rows = (1..49).map { id ->
+            androidRow(1).put("id", id).put("name", "Profile $id")
+        } + (50..100).map(::androidRow)
+        val group = androidGroup("Local", "", 1..1, false).put("profiles", JSONArray(rows))
+        val chain = if (selected == 49L) listOf(99, 100) else listOf(49, 99)
+        val catalogue = JSONObject().put("groups", JSONArray(listOf(group)))
+            .put("chain", JSONArray(chain)).put("selected", selected)
+        Files.write(input, portableAndroidBackup { it.copy(singbox = BackupSingbox(catalogue.toString())) })
+        with(desktop) {
+            ui = DesktopAppUiOverrides()
+            backupDialogLauncher = object : DesktopBackupDialogLauncher {
+                override fun chooseBackupFile(save: Boolean) = input.toFile()
+                override fun requestPassword(confirm: Boolean): CharArray? = error("Unexpected password request")
+            }
+            SwingUtilities.invokeAndWait { importDesktopBackupCategories(setOf(BackupCategory.CORE)) }
+            awaitUi { !desktopBackupBusy && desktopBackupMessage != null }
+            val stored = subscriptionStore.load().single()
+            assertEquals(100, stored.serverCount)
+            val expected = listOf(1) + (50..96) + listOf(99, 100)
+            assertEquals(expected.map { "Profile $it" }, stored.profiles.map { it.name })
+            val selectedName = "Profile ${if (selected == 49L) 1 else selected}"
+            val selectedRow = stored.profiles.single { it.name == selectedName }
+            val preferences = preferencesStore.load()
+            assertEquals(SINGBOX_PROFILE_ID_PREFIX + selectedRow.id, preferences.selectedServerId)
+            assertEquals(
+                chain.map { id -> stored.profiles.single { it.name == "Profile ${if (id == 49) 1 else id}" }.id },
+                preferences.singboxChainProfileIds,
+            )
+            assertEquals(stored, subscriptionGroups.single())
+            assertEquals(selectedRow.profileJson, profile?.sourceJson)
+            val omitted = DesktopStrings.get(
+                "desktop_android_backup_profiles_omitted",
+                DesktopStrings.resolveTag(userPreferences.languageTag),
+                50,
+            )
+            assertTrue(desktopBackupMessage.orEmpty().contains(omitted), desktopBackupMessage)
+        }
+    }
+
     @Test
     fun `ordinary import commits authentic Android file without asking for a desktop password`() {
         val input = home.resolve("android.ozb")

@@ -3,11 +3,14 @@ package ru.ozero.app.ui.strategy
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 
 interface SavedStrategyStore {
     fun load(): List<SavedStrategy>
     fun save(strategies: List<SavedStrategy>)
+    fun prepareBackupWrite(strategies: List<SavedStrategy>): PreparedStrategyBackupWrite =
+        throw IOException("Local saved-strategy backup snapshot is unavailable")
     fun update(transform: (List<SavedStrategy>) -> List<SavedStrategy>): List<SavedStrategy> {
         val updated = transform(load())
         save(updated)
@@ -22,6 +25,7 @@ class FileSavedStrategyStore(
 ) : SavedStrategyStore {
 
     private val file = File(filesDir, fileName)
+    private val backupFile = StrategyBackupFile(file, this)
 
     @Synchronized
     override fun update(transform: (List<SavedStrategy>) -> List<SavedStrategy>): List<SavedStrategy> {
@@ -54,6 +58,15 @@ class FileSavedStrategyStore(
 
     @Synchronized
     override fun save(strategies: List<SavedStrategy>) {
+        val payload = serialize(strategies)
+        backupFile.markInteractiveWrite()
+        runCatching { file.writeText(payload) }
+    }
+
+    override fun prepareBackupWrite(strategies: List<SavedStrategy>): PreparedStrategyBackupWrite =
+        backupFile.prepare(serialize(strategies).toByteArray(Charsets.UTF_8))
+
+    private fun serialize(strategies: List<SavedStrategy>): String {
         val trimmed = trimToLimit(strategies)
         val array = JSONArray()
         trimmed.forEach { s ->
@@ -68,7 +81,7 @@ class FileSavedStrategyStore(
                     .put("bestNetworks", JSONArray(s.bestNetworks.toList())),
             )
         }
-        runCatching { file.writeText(array.toString()) }
+        return array.toString()
     }
 
     private fun trimToLimit(strategies: List<SavedStrategy>): List<SavedStrategy> {

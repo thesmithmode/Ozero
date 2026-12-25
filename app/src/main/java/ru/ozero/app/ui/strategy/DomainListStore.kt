@@ -3,10 +3,13 @@ package ru.ozero.app.ui.strategy
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 
 interface DomainListStore {
     fun load(): List<DomainList>
     fun save(lists: List<DomainList>)
+    fun prepareBackupWrite(lists: List<DomainList>): PreparedStrategyBackupWrite =
+        throw IOException("Local domain-list backup snapshot is unavailable")
 }
 
 class FileDomainListStore(
@@ -15,7 +18,9 @@ class FileDomainListStore(
 ) : DomainListStore {
 
     private val file = File(filesDir, fileName)
+    private val backupFile = StrategyBackupFile(file, this)
 
+    @Synchronized
     override fun load(): List<DomainList> {
         if (!file.exists()) return emptyList()
         return runCatching {
@@ -39,7 +44,17 @@ class FileDomainListStore(
     private fun isValidDomain(d: String): Boolean =
         d.length in 1..253 && DOMAIN_REGEX.matches(d)
 
+    @Synchronized
     override fun save(lists: List<DomainList>) {
+        val payload = serialize(lists)
+        backupFile.markInteractiveWrite()
+        runCatching { file.writeText(payload) }
+    }
+
+    override fun prepareBackupWrite(lists: List<DomainList>): PreparedStrategyBackupWrite =
+        backupFile.prepare(serialize(lists).toByteArray(Charsets.UTF_8))
+
+    private fun serialize(lists: List<DomainList>): String {
         val array = JSONArray()
         lists.forEach { l ->
             val domains = JSONArray()
@@ -53,7 +68,7 @@ class FileDomainListStore(
                     .put("isBuiltIn", l.isBuiltIn),
             )
         }
-        runCatching { file.writeText(array.toString()) }
+        return array.toString()
     }
 
     private companion object {

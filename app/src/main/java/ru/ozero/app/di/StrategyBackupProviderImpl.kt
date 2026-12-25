@@ -1,7 +1,18 @@
 package ru.ozero.app.di
 
+import java.io.IOException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
 import ru.ozero.app.ui.strategy.DomainList
 import ru.ozero.app.ui.strategy.DomainListStore
+import ru.ozero.app.ui.strategy.PreparedStrategyBackupWrite
 import ru.ozero.app.ui.strategy.SavedStrategy
 import ru.ozero.app.ui.strategy.SavedStrategyStore
 import ru.ozero.app.ui.strategy.StrategyTestSettings
@@ -12,11 +23,14 @@ import ru.ozero.corebackup.BackupStrategy
 import ru.ozero.corebackup.BackupStrategySettings
 import ru.ozero.corebackup.StrategyBackupProvider
 
-class StrategyBackupProviderImpl(
+class StrategyBackupProviderImpl @JvmOverloads constructor(
     private val settingsStore: StrategyTestSettingsStore,
     private val domainListStore: DomainListStore,
     private val savedStrategyStore: SavedStrategyStore,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : StrategyBackupProvider {
+
+    private val importMutex = Mutex()
 
     override suspend fun export(): BackupStrategy {
         val s = runCatching { settingsStore.load() }.getOrDefault(StrategyTestSettings())
@@ -42,33 +56,67 @@ class StrategyBackupProviderImpl(
         )
     }
 
-    override suspend fun import(strategy: BackupStrategy) {
-        strategy.settings?.let { ss ->
-            val current = runCatching { settingsStore.load() }.getOrDefault(StrategyTestSettings())
-            settingsStore.save(
-                current.copy(
-                    requestsPerDomain = ss.requestsPerDomain ?: current.requestsPerDomain,
-                    concurrentLimit = ss.concurrentLimit ?: current.concurrentLimit,
-                    timeoutSeconds = ss.timeoutSeconds ?: current.timeoutSeconds,
-                    delayBetweenMs = ss.delayBetweenMs ?: current.delayBetweenMs,
-                    useCustomStrategies = ss.useCustomStrategies ?: current.useCustomStrategies,
-                    customStrategies = ss.customStrategies ?: current.customStrategies,
-                    evolutionMode = ss.evolutionMode ?: current.evolutionMode,
-                    evolutionPopulationSize = ss.evolutionPopulationSize ?: current.evolutionPopulationSize,
-                    evolutionMaxGenerations = ss.evolutionMaxGenerations ?: current.evolutionMaxGenerations,
-                    evolutionMutationRate = ss.evolutionMutationRate ?: current.evolutionMutationRate,
-                    evolutionEliteCount = ss.evolutionEliteCount ?: current.evolutionEliteCount,
-                    evolutionTargetFitness = ss.evolutionTargetFitness ?: current.evolutionTargetFitness,
-                ).normalized(),
-            )
-        }
-        if (strategy.domainLists.isNotEmpty()) {
-            domainListStore.save(strategy.domainLists.map { it.toDomain() })
-        }
-        if (strategy.savedStrategies.isNotEmpty()) {
-            savedStrategyStore.save(strategy.savedStrategies.map { it.toSaved() })
+    override suspend fun importWithCommit(strategy: BackupStrategy, commit: suspend () -> Unit) = importMutex.withLock {
+        currentCoroutineContext().ensureActive()
+        val attempted = mutableListOf<PreparedStrategyBackupWrite>()
+        try {
+            // These stores have synchronous commits and file synchronization. Keep the
+            // caller responsive, and retain every attempted owner across dispatch/cancel.
+            withContext(ioDispatcher) {
+                for (write in prepareWrites(strategy)) {
+                    currentCoroutineContext().ensureActive()
+                    attempted += write
+                    write.write()
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            commit()
+        } catch (failure: Exception) {
+            // Keep the result observable in a cancelled caller. Returning directly
+            // from a different dispatcher would allow prompt cancellation to discard it.
+            val rollbackFailed = withContext(NonCancellable) {
+                withContext(ioDispatcher) { rollbackWrites(attempted) }
+            }
+            if (rollbackFailed) throw StrategyBackupRollbackException()
+            throw failure
         }
     }
+
+    private fun rollbackWrites(attempted: List<PreparedStrategyBackupWrite>): Boolean {
+        var failed = false
+        for (write in attempted.asReversed()) {
+            if (runCatching { write.rollback() }.isFailure) failed = true
+        }
+        return failed
+    }
+
+    private fun prepareWrites(strategy: BackupStrategy): List<PreparedStrategyBackupWrite> = buildList {
+        strategy.settings?.let { settings ->
+            add(settingsStore.prepareBackupWrite { current -> current.merge(settings) })
+        }
+        if (strategy.domainLists.isNotEmpty()) {
+            add(domainListStore.prepareBackupWrite(strategy.domainLists.map { it.toDomain() }))
+        }
+        if (strategy.savedStrategies.isNotEmpty()) {
+            add(savedStrategyStore.prepareBackupWrite(strategy.savedStrategies.map { it.toSaved() }))
+        }
+    }
+
+    private fun StrategyTestSettings.merge(ss: BackupStrategySettings): StrategyTestSettings =
+        copy(
+            requestsPerDomain = ss.requestsPerDomain ?: requestsPerDomain,
+            concurrentLimit = ss.concurrentLimit ?: concurrentLimit,
+            timeoutSeconds = ss.timeoutSeconds ?: timeoutSeconds,
+            delayBetweenMs = ss.delayBetweenMs ?: delayBetweenMs,
+            useCustomStrategies = ss.useCustomStrategies ?: useCustomStrategies,
+            customStrategies = ss.customStrategies ?: customStrategies,
+            evolutionMode = ss.evolutionMode ?: evolutionMode,
+            evolutionPopulationSize = ss.evolutionPopulationSize ?: evolutionPopulationSize,
+            evolutionMaxGenerations = ss.evolutionMaxGenerations ?: evolutionMaxGenerations,
+            evolutionMutationRate = ss.evolutionMutationRate ?: evolutionMutationRate,
+            evolutionEliteCount = ss.evolutionEliteCount ?: evolutionEliteCount,
+            evolutionTargetFitness = ss.evolutionTargetFitness ?: evolutionTargetFitness,
+        ).normalized()
 
     private fun DomainList.toBackup() = BackupDomainList(
         id = id, name = name, domains = domains, isActive = isActive, isBuiltIn = isBuiltIn,
@@ -86,3 +134,5 @@ class StrategyBackupProviderImpl(
         id = id, command = command, name = name, isPinned = isPinned,
     )
 }
+
+class StrategyBackupRollbackException : IOException("Не удалось восстановить прежние локальные данные подбора.")

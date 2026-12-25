@@ -24,8 +24,8 @@ internal class AndroidSingboxBackup private constructor(
     val omittedProfiles: Int,
 ) {
     fun preferences(base: DesktopUserPreferences): DesktopUserPreferences = base.copy(
-        lastEngineId = SINGBOX_ENGINE_ID,
-        selectedServerId = selectionId,
+        lastEngineId = if (selectionId == null) base.lastEngineId else SINGBOX_ENGINE_ID,
+        selectedServerId = selectionId ?: base.selectedServerId.takeUnless { base.lastEngineId == SINGBOX_ENGINE_ID },
         singboxAutoSelect = automatic,
         singboxChainProfileIds = chain,
     )
@@ -92,18 +92,22 @@ internal class AndroidSingboxBackup private constructor(
                 require(id > 0 && seenIds.add(id)) { "Duplicate Android Sing-box profile reference" }
                 id to row
             }
-            // Reserve the desktop limit for saved selection and chain even if they are
-            // near the end of a large Android subscription; never drop them silently.
+            // Reserve distinct desktop identities for the saved selection and chain,
+            // even if their Android row IDs refer to aliases near the end of the list.
             val cap = DesktopSubscriptionStore.MAX_PROFILES_PER_GROUP
-            val keep = indexed.filter { it.first in protected }.mapTo(mutableSetOf()) { it.first }
-            require(keep.size <= cap)
-            for ((id, _) in indexed) {
-                if (keep.size == cap) break
-                keep.add(id)
+            val requiredRows = indexed.filter { it.first in protected }.associate { (id, row) ->
+                id to restoreRow(id, row, groupId, ids)
             }
-            val rows = indexed.asSequence().filter { it.first in keep }
-                .map { (id, row) -> restoreRow(id, row, groupId, ids) }
-                .distinctBy(DesktopSubscriptionProfile::id).toList()
+            val pendingIds = requiredRows.values.mapTo(mutableSetOf(), DesktopSubscriptionProfile::id)
+            require(pendingIds.size <= cap)
+            val rows = linkedMapOf<String, DesktopSubscriptionProfile>()
+            for ((id, row) in indexed) {
+                val required = requiredRows[id]
+                if (required == null && rows.size + pendingIds.size >= cap) continue
+                val restored = required ?: restoreRow(id, row, groupId, ids)
+                rows.putIfAbsent(restored.id, restored)
+                pendingIds.remove(restored.id)
+            }
             return DesktopSubscriptionGroup(
                 id = groupId,
                 name = name,
@@ -117,7 +121,7 @@ internal class AndroidSingboxBackup private constructor(
                 ),
                 serverCount = indexed.size,
                 userOrder = index,
-                profiles = rows,
+                profiles = rows.values.toList(),
             )
         }
 
