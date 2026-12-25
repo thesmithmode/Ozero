@@ -14,13 +14,15 @@ internal object WindowsRouteSafety {
     fun supportsStandaloneWarp(config: WarpConfig, ipv6Enabled: Boolean, bypassLan: Boolean): Boolean = try {
         val routes = config.allowedIps.filter { ipv6Enabled || ':' !in it }
         val families = routes.map { RouteInputs.network(it).address.family }.toSet()
-        families.isNotEmpty() && (!bypassLan || 4 in families) && families.all { family ->
-            val cidr = if (family == 4) config.interfaceAddressV4 else config.interfaceAddressV6
-            val address = RouteInputs.addressPrefix(cidr).address
-            address.family == family &&
-                address.literal !in setOf("0.0.0.0", "::") &&
-                coversAddressFamily(routes, family)
-        }
+        families.isNotEmpty() &&
+            (!bypassLan || 4 in families) &&
+            families.all { family ->
+                val cidr = if (family == 4) config.interfaceAddressV4 else config.interfaceAddressV6
+                val address = RouteInputs.addressPrefix(cidr).address
+                address.family == family &&
+                    address.literal !in setOf("0.0.0.0", "::") &&
+                    coversAddressFamily(routes, family)
+            }
     } catch (_: IllegalArgumentException) {
         false
     }

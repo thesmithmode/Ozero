@@ -42,6 +42,12 @@ class DesktopHomeScreenTest {
     private var unconfiguredEngineFixture = UnconfiguredEngineFixture()
     private val access = mutableStateOf(DesktopHomeAccess.Standard)
 
+    private data class WarpTrafficFixture(
+        val peerHandshakeConfirmed: Boolean = false,
+        val receivedBytes: Long? = null,
+        val sentBytes: Long? = null,
+    )
+
     private data class UnconfiguredEngineFixture(
         val supported: Boolean = false,
         val selectionAccepted: Boolean = true,
@@ -427,9 +433,7 @@ class DesktopHomeScreenTest {
                 otherSessionState = state.value,
                 warpState = DesktopWarpConnection.State.VERIFIED,
                 warpProfileName = "Travel",
-                peerHandshakeConfirmed = true,
-                receivedBytes = 1536,
-                sentBytes = 2048,
+                warpTraffic = WarpTrafficFixture(peerHandshakeConfirmed = true, receivedBytes = 1536, sentBytes = 2048),
             )
         }
 
@@ -983,9 +987,7 @@ class DesktopHomeScreenTest {
         otherSessionOperationPending: Boolean = false,
         warpState: DesktopWarpConnection.State = DesktopWarpConnection.State.STOPPED,
         warpProfileName: String? = null,
-        peerHandshakeConfirmed: Boolean = false,
-        receivedBytes: Long? = null,
-        sentBytes: Long? = null,
+        warpTraffic: WarpTrafficFixture = WarpTrafficFixture(),
         onAutoConnectHandled: () -> Unit = {},
         onAutoConnectUnavailable: () -> Unit = {},
         onAutoConnect: () -> Unit = {},
@@ -1019,9 +1021,9 @@ class DesktopHomeScreenTest {
                                 operationPending = false,
                                 errorMessage = warpErrorMessage,
                                 activeProfileName = warpProfileName,
-                                peerHandshakeConfirmed = peerHandshakeConfirmed,
-                                receivedBytes = receivedBytes,
-                                sentBytes = sentBytes,
+                                peerHandshakeConfirmed = warpTraffic.peerHandshakeConfirmed,
+                                receivedBytes = warpTraffic.receivedBytes,
+                                sentBytes = warpTraffic.sentBytes,
                             ),
                             otherSession = DesktopHomeOtherSession(
                                 active = otherSessionActive,

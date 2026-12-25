@@ -123,7 +123,11 @@ internal fun DesktopTrafficStatsScreen(
                 }
             }
         }
-        if (liveEngineId != null && !removedDesktopEngine(liveEngineId) && !liveEngineId.equals("WARP", ignoreCase = true)) {
+        if (
+            liveEngineId != null &&
+            !removedDesktopEngine(liveEngineId) &&
+            !liveEngineId.equals("WARP", ignoreCase = true)
+        ) {
             item {
                 TrafficInfoCard(
                     desktopString("desktop_stats_active_engine", liveEngineId.uppercase(Locale.ROOT)),
