@@ -31,7 +31,7 @@ internal class UrnetworkDesktopAuthBootstrapper(
     private val authTimeoutMillis: Long = TimeUnit.SECONDS.toMillis(AUTH_TIMEOUT_SECONDS),
     private val randomName: () -> String = ::newNetworkName,
 ) {
-    fun bootstrap(termsAccepted: Boolean): BootstrapResult {
+    fun bootstrap(termsAccepted: Boolean, controlPinsJson: String? = null): BootstrapResult {
         require(termsAccepted) { "URnetwork terms must be accepted before account bootstrap" }
         Files.createDirectories(storageDirectory)
         DesktopPrivateFiles.restrictOwnedDirectory(storageDirectory)
@@ -47,6 +47,11 @@ internal class UrnetworkDesktopAuthBootstrapper(
                 NETWORK_SPACE_VALUES.toString(),
             )
             check(space != 0L) { "URnetwork network space could not be initialized" }
+            if (controlPinsJson != null) {
+                check(nativeApi.urnet_ozero_set_control_pins(space, controlPinsJson) != 0.toByte()) {
+                    "URnetwork control-plane pin installation failed"
+                }
+            }
             nativeApi.urnet_network_space_manager_set_active_network_space(manager, space)
             activeSpaceSet = true
             val api = nativeApi.urnet_network_space_get_api(space)
@@ -78,18 +83,20 @@ internal class UrnetworkDesktopAuthBootstrapper(
                 ?: throw IllegalStateException("URnetwork bootstrap returned invalid runtime fields")
             return BootstrapResult(manager, space, config)
         } catch (failure: Throwable) {
+            val resources = mutableListOf<AutoCloseable>()
             if (activeSpaceSet) {
-                runCatching {
-                    nativeApi.urnet_network_space_manager_set_active_network_space(manager, 0L)
-                }.onFailure { if (it !== failure) failure.addSuppressed(it) }
+                resources += AutoCloseable { nativeApi.urnet_network_space_manager_set_active_network_space(manager, 0L) }
             }
-            if (space != 0L) {
-                runCatching { closeHandle(nativeApi, space, nativeApi::urnet_network_space_close) }
-                    .onFailure { if (it !== failure) failure.addSuppressed(it) }
+            if (space != 0L) resources += NativeStartupHandle(nativeApi, space, nativeApi::urnet_network_space_close)
+            resources += NativeStartupHandle(nativeApi, manager, nativeApi::urnet_network_space_manager_close)
+            resources += AutoCloseable { nativeApi.urnet_free_memory() }
+            val cleanup = SequentialStartupCleanup(resources)
+            try {
+                cleanup.close()
+            } catch (cleanupFailure: Throwable) {
+                failure.addSuppressed(cleanupFailure)
+                throw UrnetworkStartupCleanupException(failure, cleanup)
             }
-            runCatching { closeHandle(nativeApi, manager, nativeApi::urnet_network_space_manager_close) }
-                .onFailure { if (it !== failure) failure.addSuppressed(it) }
-            runCatching { nativeApi.urnet_free_memory() }.onFailure { if (it !== failure) failure.addSuppressed(it) }
             throw failure
         }
     }
@@ -399,14 +406,6 @@ internal class UrnetworkDesktopAuthBootstrapper(
         fun newNetworkName(): String = buildString {
             append('n')
             repeat(16) { append("0123456789abcdef".random()) }
-        }
-
-        fun closeHandle(api: UrnetworkNativeApi, handle: Long, close: (Long) -> Unit) {
-            try {
-                close(handle)
-            } finally {
-                api.urnet_release(handle)
-            }
         }
     }
 }

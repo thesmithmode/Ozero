@@ -98,6 +98,35 @@ class UrnetworkDesktopEgressTargetTest {
     }
 
     @Test
+    fun `SDK pins contain only protected addresses with empty unresolvable hosts`() {
+        val endpoints = createMetadata().controlPlaneEndpoints
+        val pins = org.json.JSONObject(UrnetworkDesktopHostAdapter.controlPlanePinsJson(endpoints))
+        assertEquals("198.51.100.9", pins.getJSONArray("api.bringyour.com").getString(0))
+        assertEquals("2001:db8::9", pins.getJSONArray("connect.bringyour.com").getString(0))
+        assertEquals(0, pins.getJSONArray("api.ur.network").length())
+        assertEquals(0, pins.getJSONArray("ur.network").length())
+        assertEquals(19, pins.length())
+        assertThrows(IllegalArgumentException::class.java) {
+            UrnetworkDesktopHostAdapter.controlPlanePinsJson(
+                endpoints + UrnetworkControlPlaneEndpoint("untrusted.example", "192.0.2.50"),
+            )
+        }
+    }
+
+    @Test
+    fun `IPv6 disabled sends no IPv6 pin to SDK`() {
+        val endpoints = UrnetworkDesktopHostAdapter.resolveControlPlaneEndpoints(ipv6Enabled = false) {
+            listOf("198.51.100.9", "2001:db8::9")
+        }
+        val pins = org.json.JSONObject(UrnetworkDesktopHostAdapter.controlPlanePinsJson(endpoints))
+        for (host in listOf("api.bringyour.com", "connect.bringyour.com")) {
+            val addresses = pins.getJSONArray(host)
+            assertEquals(1, addresses.length())
+            assertEquals("198.51.100.9", addresses.getString(0))
+        }
+    }
+
+    @Test
     fun `secure endpoint resolver uses DoH for names and never resolves numeric addresses`() {
         val lookedUp = mutableListOf<String>()
         val resolver = UrnetworkDesktopHostAdapter.secureEndpointResolver { hostname ->

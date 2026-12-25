@@ -29,6 +29,7 @@ internal interface UrnetworkNativeApi : Library {
     ): Long
     fun urnet_network_space_manager_set_active_network_space(manager: Long, space: Long)
     fun urnet_network_space_manager_close(manager: Long)
+    fun urnet_ozero_set_control_pins(space: Long, pinsJson: String): Byte
     fun urnet_network_space_get_api(space: Long): Long
     fun urnet_network_space_close(space: Long)
     fun urnet_new_id(): Pointer?

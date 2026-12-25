@@ -27,13 +27,19 @@ class UrnetworkRuntimeReuseTest(unittest.TestCase):
         self.directory = Path(self.temp.name)
         self.stager = self.directory / "stager"
         self.stager.mkdir()
-        for name in ("stage.py", "lock.json", "ozero_bootstrap_dns_test.go"):
+        for name in ("stage.py", "lock.json", "ozero_bootstrap_dns_test.go", "ozero_control_pins.go",
+                     "ozero_control_pins_cgo.go", "ozero_control_pins_test.go"):
             (self.stager / name).write_bytes(name.encode())
         binary, license_text, notices = b"fixture binary", b"license", b"notices"
         self.manifest = {
             "schemaVersion": 1, "target": "linux-x86_64",
             "stager": {"scriptSha256": digest(b"stage.py"), "lockSha256": digest(b"lock.json")},
-            "buildInputs": {"sourceFiles": {"urnetworkBootstrapDnsTestSha256": digest(b"ozero_bootstrap_dns_test.go")}},
+            "buildInputs": {"sourceFiles": {
+                "urnetworkBootstrapDnsTestSha256": digest(b"ozero_bootstrap_dns_test.go"),
+                "urnetworkControlPinsSdkSha256": digest(b"ozero_control_pins.go"),
+                "urnetworkControlPinsCgoSha256": digest(b"ozero_control_pins_cgo.go"),
+                "urnetworkControlPinsTestSha256": digest(b"ozero_control_pins_test.go"),
+            }},
             "artifact": {"file": "libURnetworkSdk.so", "sha256": digest(binary), "sizeBytes": len(binary)},
             "sdk": {"licenseSha256": digest(license_text)},
             "notices": {"file": "THIRD-PARTY-LICENSES.txt", "sha256": digest(notices)},
@@ -70,6 +76,16 @@ class UrnetworkRuntimeReuseTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unexpected artifact entries"):
             REUSE.extract_verified(archive, checksum, self.directory / "badpath", self.stager)
         self.assertFalse((self.directory / "outside").exists())
+
+    def test_control_pin_inputs_are_verified_individually(self):
+        archive, checksum = self.archive()
+        for index, name in enumerate(("ozero_control_pins.go", "ozero_control_pins_cgo.go",
+                                      "ozero_control_pins_test.go")):
+            path = self.stager / name
+            path.write_text("changed")
+            with self.assertRaisesRegex(ValueError, "control pin input changed"):
+                REUSE.extract_verified(archive, checksum, self.directory / f"pin-{index}", self.stager)
+            path.write_bytes(name.encode())
 
     def test_trusted_dot_job_and_exact_key_are_required(self):
         repo = "owner/repo"

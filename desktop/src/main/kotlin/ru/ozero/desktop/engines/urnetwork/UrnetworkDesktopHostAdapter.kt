@@ -128,6 +128,7 @@ internal class UrnetworkDesktopHostAdapter(
                     callerOwnsStartupResources = true,
                     performanceSettings = performance,
                     selectedLocation = location,
+                    controlPinsJson = if (linux) controlPlanePinsJson(metadata.controlPlaneEndpoints) else null,
                 )
             }
         } catch (failure: Throwable) {
@@ -226,6 +227,19 @@ internal class UrnetworkDesktopHostAdapter(
             controlPlaneEndpoints = controlPlaneEndpoints,
             parentHelperLeaseId = parentHelperLeaseId,
         )
+
+        internal fun controlPlanePinsJson(endpoints: List<UrnetworkControlPlaneEndpoint>): String {
+            val grouped = endpoints.groupBy(UrnetworkControlPlaneEndpoint::hostname)
+            val allowed = (REQUIRED_CONTROL_PLANE_HOSTS + OPTIONAL_CONTROL_PLANE_HOSTS).distinct()
+            require(grouped.keys.all { it in allowed })
+            return org.json.JSONObject().apply {
+                allowed.forEach { host ->
+                    put(host, org.json.JSONArray(grouped[host].orEmpty().map { it.address }))
+                }
+                // No route is added for the apex. A query for it must fail closed.
+                put("ur.network", org.json.JSONArray())
+            }.toString()
+        }
 
         internal fun resolveControlPlaneEndpoints(
             ipv6Enabled: Boolean = true,

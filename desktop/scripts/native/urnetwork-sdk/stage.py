@@ -398,6 +398,30 @@ def disable_bootstrap_plain_dns(sources: dict[str, Path], lock: dict) -> str:
     return hashlib.sha256(patched.encode("utf-8")).hexdigest()
 
 
+def install_control_pins(sources: dict[str, Path], lock: dict) -> str:
+    """Install the reviewed, per-NetworkSpace desktop control-name pin seam."""
+    if lock.get("upstream", {}).get("sdk", {}).get("commit") != "e3e8fb3db456d9d0c4927522c4e64d746409bd36":
+        fail("URnetwork control pins require the reviewed SDK revision")
+    source = sources["sdk"] / "network_space.go"
+    original = source.read_text(encoding="utf-8")
+    field = "\tclientStrategy *connect.ClientStrategy\n"
+    update = "self.clientStrategy.SetInternalDohSettings(spaceControlDohSettings(&current))"
+    if original.count(field) != 1 or original.count(update) != 1:
+        fail("Pinned SDK control DNS anchors changed")
+    patched = original.replace(field, field + "\tozeroControlPins map[string][]string\n")
+    patched = patched.replace(update, "self.clientStrategy.SetInternalDohSettings(self.ozeroDohSettings(&current))")
+    source.write_text(patched, encoding="utf-8", newline="\n")
+    for name, target in (
+        ("ozero_control_pins.go", sources["sdk"] / "ozero_control_pins.go"),
+        ("ozero_control_pins_test.go", sources["sdk"] / "ozero_control_pins_test.go"),
+        ("ozero_control_pins_cgo.go", sources["sdk"] / "cgo" / "ozero_control_pins_cgo.go"),
+    ):
+        if target.exists():
+            fail("Pinned SDK already contains the Ozero control pin source")
+        shutil.copyfile(Path(__file__).with_name(name), target)
+    return hashlib.sha256(patched.encode("utf-8")).hexdigest()
+
+
 def canonicalize_urnetwork_module_paths(contents: str, *, go_mod: bool) -> str:
     """Rewrite the old SDK paths to match the pinned modules' /v2026 module paths."""
     for old_path, canonical_path in SDK_CANONICAL_MODULE_PATHS.items():
@@ -491,6 +515,31 @@ def dns_test_overlay(connect: Path, temp: Path, native_test: Path) -> Path:
     return overlay
 
 
+def run_control_pins_test(go_binary: Path, sdk: Path, temp: Path, env: dict) -> None:
+    empty = temp / "ozero-sdk-empty-test.go"
+    empty.write_text("package sdk\n", encoding="utf-8")
+    replacements = {
+        str(path.resolve()): str(empty.resolve())
+        for path in sdk.glob("*_test.go") if path.name != "ozero_control_pins_test.go"
+    }
+    overlay = temp / "ozero-sdk-pins-overlay.json"
+    overlay.write_text(json.dumps({"Replace": replacements}), encoding="utf-8")
+    run([str(go_binary), "test", "-overlay", str(overlay), "-count=1", "-run", "^TestOzeroControlPins$", "."],
+        cwd=sdk, env=env)
+
+
+def verify_control_pins_abi(library: Path, env: dict) -> None:
+    # Resolve the exact C ABI name and exercise only the invalid-handle guard.
+    # No NetworkSpace, network access, credentials, or route changes are involved.
+    probe = (
+        "import ctypes,sys; "
+        "lib=ctypes.CDLL(sys.argv[1]); fn=lib.urnet_ozero_set_control_pins; "
+        "fn.argtypes=[ctypes.c_uint64,ctypes.c_char_p]; fn.restype=ctypes.c_bool; "
+        "assert fn(0,b'{}') is False"
+    )
+    run([sys.executable, "-c", probe, str(library)], cwd=library.parent, env=env)
+
+
 def build_linux(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Path, dict]:
     tools = lock["toolchains"]
     go_pin = tools["go"]["linuxX64"]
@@ -512,6 +561,7 @@ def build_linux(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Path,
     go_mod_path = cgo / "go.mod"
     module_path_patch_sha256 = apply_sdk_module_path_compatibility_patch(sources, lock)
     bootstrap_dns_sha256 = disable_bootstrap_plain_dns(sources, lock)
+    control_pins_sha256 = install_control_pins(sources, lock)
     match = re.search(r"(?m)^go\s+([0-9]+\.[0-9]+\.[0-9]+)\s*$", go_mod_path.read_text(encoding="utf-8"))
     if match is None or match.group(1) != tools["go"]["version"]:
         fail("Pinned SDK cgo module Go directive does not match the locked Go toolchain")
@@ -529,6 +579,8 @@ def build_linux(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Path,
     env["CGO_ENABLED"] = "1"
     env["GOEXPERIMENT"] = "greenteagc"
     run([str(go_binary), "version"], cwd=cgo, env=env)
+    env["CC"] = env["LINUX_AMD64_CC"]
+    run_control_pins_test(go_binary, sources["sdk"], temp, env)
     run(["make", "build_linux_amd64"], cwd=cgo, env=env)
 
     native_test = Path(__file__).with_name("ozero_bootstrap_dns_test.go")
@@ -544,11 +596,13 @@ def build_linux(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Path,
     if not output.is_file() or output.stat().st_size == 0:
         fail("Pinned URnetwork SDK build did not produce libURnetworkSdk.so")
     verify_elf_x64(output)
+    verify_control_pins_abi(output, env)
     return output, {
         "go": {"version": tools["go"]["version"], **go_pin},
         "zig": {"version": zig_pin["version"], "url": zig_pin["url"], "sha256": zig_pin["sha256"]},
         "modulePathCompatibilitySha256": module_path_patch_sha256,
         "bootstrapDnsSourceSha256": bootstrap_dns_sha256,
+        "controlPinsSourceSha256": control_pins_sha256,
     }
 
 
@@ -573,6 +627,7 @@ def build_windows(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Pat
     go_mod_path = cgo / "go.mod"
     module_path_patch_sha256 = apply_sdk_module_path_compatibility_patch(sources, lock)
     bootstrap_dns_sha256 = disable_bootstrap_plain_dns(sources, lock)
+    control_pins_sha256 = install_control_pins(sources, lock)
     match = re.search(r"(?m)^go\s+([0-9]+\.[0-9]+\.[0-9]+)\s*$", go_mod_path.read_text(encoding="utf-8"))
     if match is None or match.group(1) != tools["go"]["version"]:
         fail("Pinned SDK cgo module Go directive does not match the locked Go toolchain")
@@ -584,6 +639,9 @@ def build_windows(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Pat
     env["GOFLAGS"] = "-mod=readonly"
     env["GOTOOLCHAIN"] = "local"
     env["GOEXPERIMENT"] = "greenteagc"
+    env["CC"] = str(mingw_bin / "x86_64-w64-mingw32-clang.exe")
+    env["CGO_ENABLED"] = "1"
+    run_control_pins_test(go_binary, sources["sdk"], temp, env)
     script = sources["windows-build"] / lock["upstream"]["windowsBuildScript"]["path"]
     shell = shutil.which("pwsh") or shutil.which("powershell")
     if shell is None:
@@ -612,6 +670,7 @@ def build_windows(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Pat
     if not output.is_file() or output.stat().st_size == 0:
         fail("Pinned URnetwork SDK build did not produce URnetworkSdk.dll")
     verify_pe_x64(output)
+    verify_control_pins_abi(output, env)
     return output, {
         "go": {"version": tools["go"]["version"], **go_pin},
         "llvmMingw": {
@@ -622,6 +681,7 @@ def build_windows(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Pat
         },
         "modulePathCompatibilitySha256": module_path_patch_sha256,
         "bootstrapDnsSourceSha256": bootstrap_dns_sha256,
+        "controlPinsSourceSha256": control_pins_sha256,
     }
 
 
@@ -682,6 +742,10 @@ def main() -> int:
         source_files = {
             "urnetworkModulePathCompatibilityPatchSha256": toolchain["modulePathCompatibilitySha256"],
             "urnetworkBootstrapDnsSourceSha256": toolchain["bootstrapDnsSourceSha256"],
+            "urnetworkControlPinsSourceSha256": toolchain["controlPinsSourceSha256"],
+            "urnetworkControlPinsSdkSha256": sha256_file(Path(__file__).with_name("ozero_control_pins.go")),
+            "urnetworkControlPinsCgoSha256": sha256_file(Path(__file__).with_name("ozero_control_pins_cgo.go")),
+            "urnetworkControlPinsTestSha256": sha256_file(Path(__file__).with_name("ozero_control_pins_test.go")),
             "urnetworkBootstrapDnsTestSha256": sha256_file(Path(__file__).with_name("ozero_bootstrap_dns_test.go")),
             "cgoMakefileSha256": sha256_file(module_dir / "Makefile"),
             "cgoHeaderSha256": sha256_file(module_dir / "include/urnetwork_sdk.h"),

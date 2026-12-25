@@ -142,7 +142,7 @@ class UrnetworkAuthRecoveryMatrixTest {
         val native = FakeNative(loginResult = """{"wallet_auth":{}}""")
         native.challengeResponse = { if (it == 1) challenge(it) else """{"error":{"message":"denied"}}""" }
         val failure = assertThrows(IllegalStateException::class.java) { start(native.api) }
-        assertEquals("URnetwork wallet challenge was rejected", failure.message)
+        assertEquals("URnetwork auth: action=challenge category=rejected", failure.message)
         assertEquals(2, native.challenges.size)
         verifyProof(native.loginArgs.single().getJSONObject("wallet_auth"), 1)
         assertTrue(native.createArgs.isEmpty())
@@ -296,7 +296,7 @@ class UrnetworkAuthRecoveryMatrixTest {
         val error = assertThrows(IllegalStateException::class.java) {
             UrnetworkDesktopAuthBootstrapper(api, storage, "1.0", authTimeoutMillis = 10).bootstrap(true)
         }
-        assertEquals("URnetwork authentication timed out", error.message)
+        assertEquals("URnetwork auth: action=challenge category=timeout", error.message)
         assertReleased(native)
         assertTrue(native.createArgs.isEmpty())
         start(api)
@@ -314,7 +314,7 @@ class UrnetworkAuthRecoveryMatrixTest {
             }
         }
         val failure = assertThrows(IllegalStateException::class.java) { start(api) }
-        assertEquals("URnetwork authentication request failed", failure.message)
+        assertEquals("URnetwork auth: action=login category=unavailable", failure.message)
         assertTrue(native.createArgs.isEmpty())
         assertReleased(native)
     }
@@ -333,31 +333,43 @@ class UrnetworkAuthRecoveryMatrixTest {
         val failure = assertThrows(IllegalStateException::class.java) {
             UrnetworkDesktopAuthBootstrapper(api, storage, "1.0", authTimeoutMillis = 10).bootstrap(true)
         }
-        assertEquals("URnetwork authentication timed out", failure.message)
+        assertEquals("URnetwork auth: action=login category=timeout", failure.message)
         assertTrue(native.createArgs.isEmpty())
         assertReleased(native)
     }
 
     @Test
-    fun `native invocation error survives a failed deactivation and memory release`() {
+    fun `native invocation failure retains cleanup until deactivation and memory release succeed`() {
         val native = FakeNative()
         val fatal = IllegalArgumentException("callback registration")
+        var failDeactivation = true
+        var failFree = true
         val api = object : UrnetworkNativeApi by native.api {
             override fun urnet_api_auth_login(api: Long, argsJson: String, callback: AuthCallback, userData: Pointer?) {
                 throw fatal
             }
 
             override fun urnet_network_space_manager_set_active_network_space(manager: Long, space: Long) {
+                if (space == 0L && failDeactivation) {
+                    failDeactivation = false
+                    error("deactivation failed")
+                }
                 native.api.urnet_network_space_manager_set_active_network_space(manager, space)
-                if (space == 0L) error("deactivation failed")
             }
 
             override fun urnet_free_memory() {
+                if (failFree) {
+                    failFree = false
+                    error("memory cleanup failed")
+                }
                 native.api.urnet_free_memory()
-                error("memory cleanup failed")
             }
         }
-        assertSame(fatal, assertThrows(IllegalArgumentException::class.java) { start(api) })
+        val failure = assertThrows(UrnetworkStartupCleanupException::class.java) { start(api) }
+        assertSame(fatal, failure.cause)
+        assertTrue(native.closedManagers.isEmpty())
+        assertThrows(IllegalStateException::class.java) { failure.pendingCleanup.close() }
+        failure.pendingCleanup.close()
         assertReleased(native)
     }
 

@@ -170,12 +170,13 @@ internal class UrnetworkDesktopSdkSession private constructor(
             callerOwnsStartupResources: Boolean = false,
             performanceSettings: UrnetworkDesktopPerformanceSettings? = null,
             selectedLocation: UrnetworkDesktopLocationChoice? = null,
+            controlPinsJson: String? = null,
         ): UrnetworkDesktopSdkSession {
             require(termsAccepted) { "URnetwork terms must be accepted before loading the SDK" }
             try {
                 return startSession(
                     tunnel, routeLease, storageDirectory, appVersion, termsAccepted,
-                    performanceSettings, selectedLocation,
+                    performanceSettings, selectedLocation, controlPinsJson,
                 )
             } catch (failure: Throwable) {
                 if (callerOwnsStartupResources) throw failure
@@ -199,12 +200,13 @@ internal class UrnetworkDesktopSdkSession private constructor(
             termsAccepted: Boolean,
             performanceSettings: UrnetworkDesktopPerformanceSettings?,
             selectedLocation: UrnetworkDesktopLocationChoice?,
+            controlPinsJson: String?,
         ): UrnetworkDesktopSdkSession {
             require(termsAccepted) { "URnetwork terms must be accepted before loading the SDK" }
             val loaded = UrnetworkNativeLibrary.load(storageDirectory.toAbsolutePath().toString())
             val api = loaded.api
             val bootstrap = UrnetworkDesktopAuthBootstrapper(api, storageDirectory, appVersion)
-                .bootstrap(termsAccepted)
+                .bootstrap(termsAccepted, controlPinsJson)
             var device = 0L
             var controller = 0L
             var bridge: UrnetworkPacketTunnelBridge? = null
@@ -317,7 +319,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
 }
 
 /** Native close and release are separate operations and may need separate retries. */
-private class NativeStartupHandle(
+internal class NativeStartupHandle(
     private val api: UrnetworkNativeApi,
     private val handle: Long,
     private val closeHandle: (Long) -> Unit,
