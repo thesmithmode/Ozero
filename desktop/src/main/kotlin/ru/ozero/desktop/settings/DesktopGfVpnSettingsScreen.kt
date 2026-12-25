@@ -193,7 +193,9 @@ fun DesktopGfVpnSettingsScreen(
             DesktopGfVpnConnectionCard(
                 presentation = presentation,
                 state = state,
-                connectEnabled = runtimeSupported && configured && !unsaved &&
+                connectEnabled = runtimeSupported &&
+                    configured &&
+                    !unsaved &&
                     !feedback.operationPending &&
                     !feedback.busy,
                 runtimeSupported = runtimeSupported,

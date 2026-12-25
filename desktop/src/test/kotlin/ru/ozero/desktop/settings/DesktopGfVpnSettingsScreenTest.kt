@@ -165,7 +165,7 @@ class DesktopGfVpnSettingsScreenTest {
             )
         }
         gfVpnNodeTag("gfvpn-load-cyberportal-catalog").performClick()
-        gfVpnText("При загрузке каталога Cyberportal увидит ваш IP.", substring = true).assertIsDisplayed()
+        onNodeWithText("При загрузке каталога Cyberportal увидит ваш IP.", substring = true).assertIsDisplayed()
         assertEquals(0, catalogueRequests)
         onNodeWithTag("gfvpn-cyberportal-consent-cancel").performClick()
         assertEquals(0, catalogueRequests)
