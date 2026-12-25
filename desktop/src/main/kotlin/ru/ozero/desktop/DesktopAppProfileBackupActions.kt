@@ -74,7 +74,7 @@ private fun DesktopAppState.warpCatalogEditAllowed(
             snapshot.state == DesktopWarpConnection.State.FAILED
         snapshot.operationPending || snapshot.sessionPresent || !idleState
     }
-    val blocked = desktopBackupRestoring || warpRegistrationInProgress || busy
+    val blocked = desktopBackupBusy || desktopBackupRestoring || warpRegistrationInProgress || busy
     if (blocked) warpProfileError = blockedMessage
     return !blocked
 }
@@ -369,8 +369,24 @@ private fun DesktopAppState.readSelectedBackupSources(categories: Set<BackupCate
     )
 }
 
+private fun DesktopAppState.canStartBackupExport(categories: Set<BackupCategory>): Boolean {
+    if (desktopBackupBusy || desktopBackupRecoveryRequired) return false
+    if (BackupCategory.CORE in categories) {
+        if (refreshingSubscriptionId != null || subscriptionCatalogCommitting) {
+            desktopBackupMessage = "Дождитесь завершения обновления подписок перед экспортом настроек."
+            return false
+        }
+        val profileJobs = listOf(warpProfileImportJob, fptnTokenImportJob, singboxProfileImportJob, warpRegistrationJob)
+        if (warpRegistrationInProgress || profileJobs.any { it?.isActive == true }) {
+            desktopBackupMessage = "Дождитесь завершения изменения профилей перед экспортом настроек."
+            return false
+        }
+    }
+    return true
+}
+
 internal val DesktopAppState.exportDesktopBackup get() = export@{ categories: Set<BackupCategory> ->
-    if (desktopBackupBusy || desktopBackupRecoveryRequired) return@export
+    if (!canStartBackupExport(categories)) return@export
     if (BackupCategory.CORE in categories && !subscriptionStoreAvailable) {
         desktopBackupMessage = "Не удалось прочитать подписки, поэтому резервная копия не создана."
     } else {
@@ -384,7 +400,7 @@ internal val DesktopAppState.exportDesktopBackup get() = export@{ categories: Se
         if (target != null) {
             val password = backupDialogLauncher.requestPassword(confirm = true)
             if (password != null) {
-                if (desktopBackupBusy || desktopBackupRecoveryRequired) {
+                if (!canStartBackupExport(categories)) {
                     Arrays.fill(password, '\u0000')
                     return@export
                 }

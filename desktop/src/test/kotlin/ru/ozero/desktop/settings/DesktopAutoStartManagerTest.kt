@@ -313,6 +313,34 @@ class DesktopAutoStartManagerTest {
     }
 
     @Test
+    fun `Windows disable preserves custom startup and removes known entries`() = withLauncher { _, launcher ->
+        val registry = RecordingWindowsRunRegistry()
+        val manager = DesktopAutoStartManager("Windows", { launcher }, windowsRunRegistry = registry)
+        registry.values["Other app"] = "unrelated"
+        for (custom in listOf(
+            "\"C:\\example\\Other.exe\"",
+            "\"Ozero.exe\"",
+            "\"C:\\example\\Ozero.exe\" --custom",
+            "\"C:\\example\\Ozero.exe\" \"C:\\example\\Other.exe\"",
+            "C:\\example\\Ozero.exe",
+        )) {
+            registry.values["Ozero VPN"] = custom
+            assertThrows(java.io.IOException::class.java) { manager.disable() }
+            assertEquals(custom, registry.values["Ozero VPN"])
+            assertEquals(0, registry.removals)
+        }
+        for (owned in listOf("\"C:\\example\\Ozero.exe\"", "\"$launcher\"")) {
+            registry.values["Ozero VPN"] = owned
+            manager.disable()
+            assertFalse(registry.contains("Ozero VPN"))
+        }
+        assertEquals(2, registry.removals)
+        manager.disable()
+        assertEquals(2, registry.removals)
+        assertEquals("unrelated", registry.values["Other app"])
+    }
+
+    @Test
     fun `unsupported and unpackaged launches return explicit errors`() {
         val unsupported = DesktopAutoStartManager(
             osName = "macOS",
@@ -386,12 +414,14 @@ class DesktopAutoStartManagerTest {
     private class RecordingWindowsRunRegistry : WindowsRunRegistry {
         val values = mutableMapOf<String, String>()
         var writes = 0
+        var removals = 0
         override fun put(name: String, command: String) {
             values[name] = command
             writes++
         }
         override fun remove(name: String) {
             values.remove(name)
+            removals++
         }
         override fun contains(name: String): Boolean = name in values
         override fun get(name: String): String? = values[name]

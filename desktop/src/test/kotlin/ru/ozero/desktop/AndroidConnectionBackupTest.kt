@@ -80,7 +80,11 @@ private fun androidGroup(name: String, url: String, ids: IntRange, connected: Bo
     JSONObject().put("name", name).put("url", url).put("builtIn", false).put("autoUpdate", true)
         .put("delay", 60).put("whenConnected", connected).put("profiles", JSONArray(ids.map(::androidRow)))
 
-private fun portableAndroidBackup(selection: Long = 60, chain: List<Long> = listOf(59, 61)): ByteArray =
+private fun portableAndroidBackup(
+    selection: Long = 60,
+    chain: List<Long> = listOf(59, 61),
+    transform: (AppBackupData) -> AppBackupData = { it },
+): ByteArray =
     AppBackupSerializer.serializeEncrypted(
         AppBackupData(
             exportedAt = "2026-12-24T00:00:00Z",
@@ -138,7 +142,7 @@ private fun portableAndroidBackup(selection: Long = 60, chain: List<Long> = list
                     ),
                 ).put("chain", JSONArray(chain)).put("selected", selection).toString(),
             ),
-        ),
+        ).let(transform),
     )
 
 internal class AndroidConnectionBackupTest {
@@ -211,6 +215,74 @@ internal class AndroidConnectionBackupTest {
         }
         assertThrows(IllegalArgumentException::class.java) {
             AndroidConnectionBackup.decode(portableAndroidBackup(60, listOf(999)), existing, setOf(BackupCategory.CORE))
+        }
+    }
+
+    @Test
+    fun `WARP only transfer selects the active slot for WARP without changing other engine selection`() {
+        val bytes = portableAndroidBackup { fixture ->
+            val active = fixture.warpSlots.single()
+            fixture.copy(
+                settings = androidBackupSettings.copy(
+                    fptnToken = null, operaRegion = null, operaSelection = null, operaServerAddress = null,
+                ),
+                singbox = null,
+                warpSlots = listOf(
+                    active.copy(id = UUID(0, 2).toString(), name = "Inactive fixture", isActive = false),
+                    active,
+                ),
+            )
+        }
+        val original = DesktopUserPreferences(
+            lastEngineId = WARP_ENGINE_ID,
+            selectedServerId = WARP_PROFILE_ID_PREFIX + "previous",
+            languageTag = "en",
+            autoConnect = false,
+        )
+        val empty = DesktopBackupData(original, emptyList())
+        val restored = AndroidConnectionBackup.decode(bytes, empty, setOf(BackupCategory.CORE)).data
+        assertEquals(listOf("Android WARP", "Inactive fixture"), restored.warpProfiles.map { it.name })
+        assertEquals(
+            original.copy(selectedServerId = WARP_PROFILE_ID_PREFIX + restored.warpProfiles.first().id),
+            restored.preferences,
+        )
+        assertFalse(restored.containsSubscriptionSection)
+        assertFalse(restored.containsFptnTokenSection)
+        assertNull(restored.fptnToken)
+        val otherSelection = original.copy(lastEngineId = "singbox", selectedServerId = "sb-existing")
+        val other = AndroidConnectionBackup.decode(
+            bytes, empty.copy(preferences = otherSelection), setOf(BackupCategory.CORE),
+        ).data
+        assertEquals(otherSelection, other.preferences)
+        assertEquals(restored.warpProfiles.map { it.id to it.name }, other.warpProfiles.map { it.id to it.name })
+        assertTrue(restored.warpProfiles.map { it.profile.render() } == other.warpProfiles.map { it.profile.render() })
+    }
+
+    @Test
+    fun `duplicate ambiguous oversized or malformed WARP slot metadata refuses the entire transfer`() {
+        val existing = DesktopBackupData(DesktopUserPreferences(languageTag = "en"), emptyList())
+        val variations = listOf(
+            "duplicate ID", "multiple active slots", "oversized catalog", "bad UUID", "blank name",
+        )
+        for (variant in variations) {
+            val bytes = portableAndroidBackup { fixture ->
+                val active = fixture.warpSlots.single()
+                val slots = when (variant) {
+                    "duplicate ID" -> listOf(active, active.copy(id = active.id.uppercase(), isActive = false))
+                    "multiple active slots" -> listOf(active, active.copy(id = UUID(0, 2).toString()))
+                    "oversized catalog" -> List(51) { id ->
+                        active.copy(id = UUID(0, id.toLong() + 1).toString(), isActive = false)
+                    }
+                    "bad UUID" -> listOf(active.copy(id = "invalid"))
+                    else -> listOf(active.copy(name = " "))
+                }
+                fixture.copy(warpSlots = slots)
+            }
+            assertThrows(IllegalArgumentException::class.java, {
+                AndroidConnectionBackup.decode(bytes, existing, setOf(BackupCategory.CORE))
+            }, variant)
+            assertTrue(existing.warpProfiles.isEmpty())
+            assertEquals("en", existing.preferences.languageTag)
         }
     }
 

@@ -382,11 +382,10 @@ internal val DesktopAppState.refreshDueSubscriptions: () -> Unit get() = {
 }
 
 // Recheck action admission even when a dialog or callback was rendered before a refresh or restore.
-private fun DesktopAppState.canEditSubscriptionCatalog(): Boolean =
-    !desktopBackupRestoring &&
-        !singboxProbeBlocksConnection &&
-        refreshingSubscriptionId == null &&
-        subscriptionStoreAvailable
+private fun DesktopAppState.canEditSubscriptionCatalog(): Boolean {
+    if (desktopBackupBusy || preferenceGenerationBlocked) return false
+    return !singboxProbeBlocksConnection && refreshingSubscriptionId == null && subscriptionStoreAvailable
+}
 
 private fun DesktopAppState.canSubmitSubscription(url: String): Boolean {
     if (!canEditSubscriptionCatalog()) return false

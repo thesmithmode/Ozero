@@ -33,7 +33,8 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.routing.RoutingConfigInspector
 
 private fun DesktopAppState.fptnSettingsChangeBlocked(): Boolean =
-    desktopBackupRestoring ||
+    desktopBackupBusy ||
+        desktopBackupRestoring ||
         proxyConnectionSnapshot.sharedPolicyOwns("fptn") ||
         listOf(fptnSnapshot, fptnConnection.snapshot()).any {
             !canSelectFptnServer(it.state, it.operationPending)
@@ -145,7 +146,7 @@ private fun DesktopAppState.saveFptnServerSelection(server: FptnDesktopServer?) 
 }
 
 internal val DesktopAppState.updateFptnSni: (String) -> Unit get() = save@{ candidate ->
-    if (preferenceGenerationBlocked) return@save
+    if (desktopBackupBusy || preferenceGenerationBlocked) return@save
     val result = DesktopFptnSniSettings.save(preferencesStore, userPreferences, candidate)
     result.preferences?.let { updated ->
         userPreferences = updated

@@ -68,7 +68,14 @@ internal class DesktopAutoStartManager(
 
     fun disable() {
         when {
-            isWindows() -> windowsRunRegistry.remove(APP_VALUE_NAME)
+            isWindows() -> {
+                val existing = windowsRunRegistry.get(APP_VALUE_NAME) ?: return
+                val current = launcherProvider()?.toAbsolutePath()?.normalize()?.let(::quoteWindows)
+                if (existing != current && !isGeneratedWindowsCommand(existing)) {
+                    throw IOException("The Windows Run entry for Ozero is not managed by this application.")
+                }
+                windowsRunRegistry.remove(APP_VALUE_NAME)
+            }
             isLinux() -> removeXdgDesktopEntry()
             else -> throw IOException(UNSUPPORTED_PLATFORM)
         }
