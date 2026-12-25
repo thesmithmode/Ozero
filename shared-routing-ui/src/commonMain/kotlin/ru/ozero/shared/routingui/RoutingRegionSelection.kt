@@ -53,20 +53,33 @@ object RoutingRegionSelection {
         enabled = true,
         // Windows keeps regional matching useful through the active tunnel until Direct has safe protection.
         action = if (directAllowed) RoutingGroupAction.Direct else RoutingGroupAction.Auto,
-        sources = if (code == "ru") {
-            RoutingGroupSources(ruleSets = listOf("geoip:ru", "geosite:category-ru"))
-        } else {
-            RoutingGroupSources(
-                remoteRuleSets = listOf(
-                    RemoteRuleSet(
-                        id = "region-geoip-$code",
-                        url = "https://raw.githubusercontent.com/Loyalsoldier/geoip/release/srs/$code.srs",
-                        kind = RuleSetKind.IP,
-                    ),
-                ),
-            )
-        },
+        sources = regionSources(code),
     )
+
+    private fun regionSources(code: String): RoutingGroupSources {
+        if (code == "ru") return RoutingGroupSources(ruleSets = listOf("geoip:ru", "geosite:category-ru"))
+        val remote = mutableListOf(
+            RemoteRuleSet(
+                id = "region-geoip-$code",
+                url = "https://raw.githubusercontent.com/Loyalsoldier/geoip/release/srs/$code.srs",
+                kind = RuleSetKind.IP,
+            ),
+        )
+        val geosite = when (code) {
+            "cn" -> "cn"
+            "ir" -> "category-ir"
+            else -> null
+        }
+        if (geosite != null) {
+            remote += RemoteRuleSet(
+                id = "region-geosite-$code",
+                url = "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/" +
+                    "$GEOSITE_SOURCE_COMMIT/geo/geosite/$geosite.srs",
+                kind = RuleSetKind.DOMAIN,
+            )
+        }
+        return RoutingGroupSources(remoteRuleSets = remote)
+    }
 
     private fun isUneditedGeneratedGroup(group: RoutingGroup): Boolean {
         val code = countryCode(group.id) ?: return false
@@ -79,4 +92,6 @@ object RoutingRegionSelection {
         ?.takeIf(ISO2::matches)
 
     private val ISO2 = Regex("[a-z]{2}")
+
+    private const val GEOSITE_SOURCE_COMMIT = "96515f9ae379c7d22e6a0c6d09ce1c744dc73968"
 }

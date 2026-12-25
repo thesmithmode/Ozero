@@ -143,15 +143,31 @@ private fun safeRuleSetUrlAuthority(url: HttpUrl): Boolean =
     url.username.isEmpty() && url.password.isEmpty() && url.fragment == null && isPublicRuleSetHost(url.host)
 
 private fun packagedRegionFileName(remote: RemoteRuleSet): String? {
-    if (remote.kind != RuleSetKind.IP) return null
     val url = remote.url.toHttpUrlOrNull() ?: return null
     if (!url.isHttps || url.host != "raw.githubusercontent.com" || url.port != 443) return null
     if (url.username.isNotEmpty() || url.password.isNotEmpty()) return null
     if (url.query != null || url.fragment != null) return null
-    val code = Regex("/Loyalsoldier/geoip/release/srs/([a-z]{2})\\.srs").matchEntire(url.encodedPath)
-        ?.groupValues?.getOrNull(1) ?: return null
-    return "region-geoip-$code.srs".takeIf { remote.id == "region-geoip-$code" }
+    return when (remote.kind) {
+        RuleSetKind.IP -> {
+            val code = Regex("/Loyalsoldier/geoip/release/srs/([a-z]{2})\\.srs")
+                .matchEntire(url.encodedPath)?.groupValues?.getOrNull(1) ?: return null
+            "region-geoip-$code.srs".takeIf { remote.id == "region-geoip-$code" }
+        }
+        RuleSetKind.DOMAIN -> packagedGeositeFileName(remote, url.encodedPath)
+    }
 }
+
+private fun packagedGeositeFileName(remote: RemoteRuleSet, path: String): String? = when (remote.id) {
+    "region-geosite-cn" -> "region-geosite-cn.srs".takeIf {
+        path == "/MetaCubeX/meta-rules-dat/$GEOSITE_SOURCE_COMMIT/geo/geosite/cn.srs"
+    }
+    "region-geosite-ir" -> "region-geosite-ir.srs".takeIf {
+        path == "/MetaCubeX/meta-rules-dat/$GEOSITE_SOURCE_COMMIT/geo/geosite/category-ir.srs"
+    }
+    else -> null
+}
+
+private const val GEOSITE_SOURCE_COMMIT = "96515f9ae379c7d22e6a0c6d09ce1c744dc73968"
 
 private fun isPublicRuleSetHost(hostname: String): Boolean {
     val host = hostname.removeSurrounding("[", "]")

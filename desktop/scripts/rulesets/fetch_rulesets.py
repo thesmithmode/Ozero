@@ -20,6 +20,7 @@ VENDOR_ARCHIVE = ROOT / "rulesets/vendor/region-rule-sets.zip"
 VENDOR_SHA256 = ROOT / "rulesets/vendor/region-rule-sets.zip.sha256"
 GEOIP_SOURCE_COMMIT = "59a496cc9dccc27246a0642106218d0defd6a7fe"
 RUSSIA_SOURCE_COMMIT = "03694d9586efbdc52c640cc37b51a4d6c9e074dd"
+GEOSITE_SOURCE_COMMIT = "96515f9ae379c7d22e6a0c6d09ce1c744dc73968"
 
 
 def read_list(path):
@@ -58,7 +59,8 @@ def load_vendor(archive_path, checksum_path, entries):
                 raise SystemExit("vendor notice is too large")
             required_ru = {f"ru/{name}" for name, _ in entries}
             countries = {name for name in names if re.fullmatch(r"geoip/[a-z]{2}\.srs", name)}
-            if len(countries) != 250 or set(source_manifest) != required_ru | countries:
+            geosites = {"geosite/cn.srs", "geosite/category-ir.srs"}
+            if len(countries) != 250 or set(source_manifest) != required_ru | countries | geosites:
                 raise SystemExit("vendor archive does not match its expected source files")
             if set(names) != set(source_manifest) | {"manifest.json", "NOTICE.txt"}:
                 raise SystemExit("vendor archive has unexpected entries")
@@ -80,6 +82,12 @@ def load_vendor(archive_path, checksum_path, entries):
             expected_sources.update({
                 name: ("Loyalsoldier/geoip", GEOIP_SOURCE_COMMIT, f"srs/{pathlib.PurePosixPath(name).name}")
                 for name in countries
+            })
+            expected_sources.update({
+                "geosite/cn.srs": ("MetaCubeX/meta-rules-dat", GEOSITE_SOURCE_COMMIT, "geo/geosite/cn.srs"),
+                "geosite/category-ir.srs": (
+                    "MetaCubeX/meta-rules-dat", GEOSITE_SOURCE_COMMIT, "geo/geosite/category-ir.srs",
+                ),
             })
             if sum(info.file_size for info in archive.infolist()) > MAX_ARCHIVE_CONTENT_BYTES:
                 raise SystemExit("vendor archive uncompressed content exceeds the size limit")
@@ -136,6 +144,19 @@ def main(argv=None):
                 "sha256": hashlib.sha256(data).hexdigest(), "size": len(data),
                 "url": f"https://raw.githubusercontent.com/Loyalsoldier/geoip/release/srs/{code}.srs",
                 "sourceCommit": GEOIP_SOURCE_COMMIT,
+            }
+        elif archive_name.startswith("geosite/"):
+            source_name = pathlib.PurePosixPath(archive_name).name
+            code = "ir" if source_name == "category-ir.srs" else "cn"
+            file_name = f"region-geosite-{code}.srs"
+            data = vendor[archive_name]
+            regions[file_name] = {
+                "sha256": hashlib.sha256(data).hexdigest(), "size": len(data),
+                "url": (
+                    "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/"
+                    f"{GEOSITE_SOURCE_COMMIT}/geo/geosite/{source_name}"
+                ),
+                "sourceCommit": GEOSITE_SOURCE_COMMIT,
             }
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     (output / "regions-manifest.json").write_text(

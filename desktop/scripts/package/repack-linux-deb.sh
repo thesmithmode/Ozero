@@ -77,8 +77,9 @@ for name in listing:
         raise SystemExit("rule-set does not match its manifest: " + name)
 regions = json.loads((source / "regions-manifest.json").read_text(encoding="utf-8"))
 expected_regions = {name for name in regions if re.fullmatch(r"region-geoip-[a-z]{2}\.srs", name)}
-if len(expected_regions) != 250 or expected_regions != set(regions):
-    raise SystemExit("regional rule-set manifest does not list exactly 250 country files")
+expected_geosites = {"region-geosite-cn.srs", "region-geosite-ir.srs"}
+if len(expected_regions) != 250 or expected_regions | expected_geosites != set(regions):
+    raise SystemExit("regional rule-set manifest does not list the expected GeoIP and GeoSite files")
 for name, metadata in regions.items():
     path = source / name
     if path.is_symlink() or not path.is_file():
@@ -476,7 +477,7 @@ while read -r ruleset_name _; do
 done < "$rulesets_list"
 install -m 0644 "$rulesets_source/manifest.json" "$package_root/usr/lib/ozero/rulesets/manifest.json"
 install -m 0644 "$rulesets_source/regions-manifest.json" "$package_root/usr/lib/ozero/rulesets/regions-manifest.json"
-for region_ruleset in "$rulesets_source"/region-geoip-??.srs; do
+for region_ruleset in "$rulesets_source"/region-geoip-??.srs "$rulesets_source"/region-geosite-*.srs; do
   [[ -f "$region_ruleset" && ! -L "$region_ruleset" ]] || fail "regional rule-set is not a regular file: $region_ruleset"
   install -m 0644 "$region_ruleset" "$package_root/usr/lib/ozero/rulesets/$(basename -- "$region_ruleset")"
 done
@@ -537,7 +538,7 @@ expected = {
     "./usr/lib/ozero/rulesets/geoip-ru-blocked.srs": ("-rw-r--r--", "root/root"),
 }
 regions = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
-if len(regions) != 250:
+if len(regions) != 252:
     raise SystemExit("unexpected regional rule-set count in package manifest")
 for name in regions:
     expected[f"./usr/lib/ozero/rulesets/{name}"] = ("-rw-r--r--", "root/root")

@@ -162,4 +162,62 @@ class DesktopRuleSetStoreBundledRegionTest {
         assertNull(store.remotePath(differentKind))
         assertNull(store.remotePath(differentUrl))
     }
+
+    @Test
+    fun `packaged China and Iran GeoSite rule-sets are available offline for exact definitions`() {
+        val commit = "96515f9ae379c7d22e6a0c6d09ce1c744dc73968"
+        val china = RemoteRuleSet(
+            "region-geosite-cn",
+            "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/$commit/geo/geosite/cn.srs",
+            RuleSetKind.DOMAIN,
+        )
+        val iran = RemoteRuleSet(
+            "region-geosite-ir",
+            "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/$commit/geo/geosite/category-ir.srs",
+            RuleSetKind.DOMAIN,
+        )
+        val resources = mapOf(
+            "/rulesets/region-geosite-cn.srs" to "SRSchina domain rules".toByteArray(),
+            "/rulesets/region-geosite-ir.srs" to "SRSiran domain rules".toByteArray(),
+        )
+        val config = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    "regions", "Regions", true, RoutingGroupAction.Direct,
+                    RoutingGroupSources(remoteRuleSets = listOf(china, iran)),
+                ),
+            ),
+        )
+        val store = DesktopRuleSetStore(
+            root.resolve("ozero/rulesets"),
+            bundledDirectory = null,
+            fetcher = { _, _ -> error("verified package resources must work offline") },
+            validatorFactory = { RuleSetValidator {} },
+            resourceReader = { path -> resources[path]?.let { bytes -> ByteArrayInputStream(bytes) } },
+        )
+
+        store.prepare(config)
+
+        val expectedFiles = listOf(
+            china to resources.getValue("/rulesets/region-geosite-cn.srs"),
+            iran to resources.getValue("/rulesets/region-geosite-ir.srs"),
+        )
+        for ((remote, expected) in expectedFiles) {
+            val packaged = Path.of(checkNotNull(store.remotePath(remote)))
+            assertTrue(packaged.fileName.toString().startsWith("bundled-"))
+            assertArrayEquals(expected, Files.readAllBytes(packaged))
+            assertEquals(
+                RuleSetStatus.Source.PACKAGE,
+                store.status(config).single { it.title == remote.url }.source,
+            )
+        }
+        assertNull(store.remotePath(china.copy(id = "custom-cn")))
+        assertNull(store.remotePath(iran.copy(kind = RuleSetKind.IP)))
+        assertNull(store.remotePath(iran.copy(url = "https://rules.example/category-ir.srs")))
+        assertNull(
+            store.remotePath(
+                china.copy(url = china.url.replace(commit, "0".repeat(commit.length))),
+            ),
+        )
+    }
 }

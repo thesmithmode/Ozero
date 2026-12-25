@@ -41,6 +41,27 @@ class RoutingRegionSelectionTest {
     }
 
     @Test
+    fun `China and Iran add their pinned country-specific domain rule-sets`() {
+        val china = RoutingRegionSelection.select(RoutingConfig(), "CN", directAllowed = true)
+        val iran = RoutingRegionSelection.select(RoutingConfig(), "IR", directAllowed = true)
+        val chinaRules = china.groups.single().sources.remoteRuleSets
+        val iranRules = iran.groups.single().sources.remoteRuleSets
+        val chinaDomain = chinaRules.single { it.kind == RuleSetKind.DOMAIN }
+        val iranDomain = iranRules.single { it.kind == RuleSetKind.DOMAIN }
+
+        assertEquals("region-geosite-cn", chinaDomain.id)
+        assertEquals(
+            "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/" +
+                "96515f9ae379c7d22e6a0c6d09ce1c744dc73968/geo/geosite/cn.srs",
+            chinaDomain.url,
+        )
+        assertEquals("region-geosite-ir", iranDomain.id)
+        assertTrue(iranDomain.url.endsWith("/geo/geosite/category-ir.srs"))
+        assertEquals(2, chinaRules.size)
+        assertEquals(2, iranRules.size)
+    }
+
+    @Test
     fun `Windows routes region matches through the current engine without enabling Direct`() {
         val config = RoutingRegionSelection.select(RoutingConfig(), "US", directAllowed = false)
 
