@@ -66,7 +66,7 @@ internal data class WarpRoutedSocksEndpoint(
         require(password.isNotBlank() && password.length <= MAX_SOCKS_CREDENTIAL_BYTES)
     }
 
-    fun applyToTelegramEngineConfig(configJson: String): String =
+    fun applyToEngineConfig(configJson: String): String =
         JSONObject(configJson)
             .put(TELEGRAM_WARP_SOCKS_PORT, port)
             .put(TELEGRAM_WARP_SOCKS_USERNAME, username)

@@ -258,7 +258,8 @@ class TgwssUnderlayTest(unittest.TestCase):
             "ownerUid": 1000,
             "socketMark": 438,
         }
-        self.assertEqual(helper.validate_tgwss_underlay_request(request, 1000), request)
+        with self.assertRaises(helper.HelperError):
+            helper.validate_warp_relay_request(request, 1000)
         for invalid in (
             dict(request, ownerUid=1001),
             dict(request, socketMark=439),
@@ -266,19 +267,19 @@ class TgwssUnderlayTest(unittest.TestCase):
             dict(request, extra="value"),
         ):
             with self.subTest(invalid=invalid), self.assertRaises(helper.HelperError):
-                helper.validate_tgwss_underlay_request(invalid, 1000)
+                helper.validate_warp_relay_request(invalid, 1000)
 
     def test_warp_egress_request_pins_mark_parent_and_interface(self):
         parent_id = "00000000-0000-4000-8000-000000000001"
         request = {
             "version": 1,
-            "mode": "tgwss-warp-egress",
+            "mode": "warp-full-egress", "fullFallback": True, "ipv6Enabled": False,
             "ownerUid": 1000,
             "socketMark": 439,
             "parentLeaseId": parent_id,
             "interfaceName": "ozero-warp0",
         }
-        validated = helper.validate_tgwss_underlay_request(request, 1000)
+        validated = helper.validate_warp_relay_request(request, 1000)
         self.assertEqual(validated["parentLeaseId"], parent_id)
         self.assertEqual(validated["interfaceName"], "ozero-warp0")
         for invalid in (
@@ -287,7 +288,7 @@ class TgwssUnderlayTest(unittest.TestCase):
             dict(request, parentLeaseId="bad"),
         ):
             with self.subTest(invalid=invalid), self.assertRaises(helper.HelperError):
-                helper.validate_tgwss_underlay_request(invalid, 1000)
+                helper.validate_warp_relay_request(invalid, 1000)
 
     def test_warp_egress_route_plan_is_allowlist_only_and_fail_closed(self):
         operations = helper.planned_tgwss_route_operations("ozero-warp0")
@@ -599,24 +600,6 @@ class TgwssUnderlayTest(unittest.TestCase):
         finally:
             peer.close()
             remote.close()
-
-    def test_control_pipe_eof_stops_the_listener(self):
-        output = StringIO()
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener, \
-             mock.patch.object(helper.socket, "socket", return_value=listener), \
-             mock.patch.object(helper.sys, "stdout", output), \
-             mock.patch.object(helper.select, "select", return_value=([91], [], [])), \
-             mock.patch.object(helper.os, "read", return_value=b""):
-            self.assertEqual(helper.supervise_tgwss_underlay(438, control_fd=91), 0)
-            self.assertLess(listener.fileno(), 0)
-
-        ready = output.getvalue().strip().split(" ")
-        self.assertEqual(ready[0], "READY")
-        port = int(ready[1])
-        self.assertTrue(1 <= port <= 65535)
-        with socket.socket() as probe:
-            self.assertNotEqual(probe.connect_ex(("127.0.0.1", port)), 0)
-
 
 if __name__ == "__main__":
     unittest.main()

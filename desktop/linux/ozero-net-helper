@@ -165,8 +165,7 @@ DIAGNOSTIC_REQUEST_MODES = {
     "urnetwork-tun",
     "singbox-tun",
     "singbox-run",
-    "tgwss-underlay",
-    "tgwss-warp-egress",
+    "warp-full-egress",
 }
 DIAGNOSTIC_REQUEST_ID = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
@@ -419,45 +418,21 @@ def validate_caller_identity():
     return uid, account.pw_gid
 
 
-def validate_tgwss_underlay_request(value, uid):
-    if not isinstance(value, dict):
-        raise HelperError("TGWSS underlay request schema is invalid")
-    mode = value.get("mode")
-    expected = {"version", "mode", "ownerUid", "socketMark"}
-    if mode == "tgwss-warp-egress":
-        expected.update({"parentLeaseId", "interfaceName"})
-    full_fields = expected | {"fullFallback", "ipv6Enabled"} if mode == "tgwss-warp-egress" else expected
-    if set(value) not in (expected, full_fields):
-        raise HelperError("TGWSS underlay request schema is invalid")
-    if "fullFallback" in value and (value["fullFallback"] is not True or type(value["ipv6Enabled"]) is not bool):
-        raise HelperError("Full WARP fallback requires explicitly selected address families")
-    expected_mark = {
-        "tgwss-underlay": FWMARK,
-        "tgwss-warp-egress": TGWSS_FWMARK,
-    }.get(mode)
+def validate_warp_relay_request(value, uid):
+    fields = {"version", "mode", "ownerUid", "socketMark", "parentLeaseId", "interfaceName",
+              "fullFallback", "ipv6Enabled"}
+    if not isinstance(value, dict) or set(value) != fields:
+        raise HelperError("WARP relay request schema is invalid")
     if (
-        type(value["version"]) is not int
-        or value["version"] != PLAN_VERSION
-        or expected_mark is None
-        or type(value["ownerUid"]) is not int
-        or value["ownerUid"] != uid
-        or type(value["socketMark"]) is not int
-        or value["socketMark"] != expected_mark
+        value["mode"] != "warp-full-egress"
+        or type(value["version"]) is not int or value["version"] != PLAN_VERSION
+        or type(value["ownerUid"]) is not int or value["ownerUid"] != uid
+        or type(value["socketMark"]) is not int or value["socketMark"] != TGWSS_FWMARK
+        or value["fullFallback"] is not True or type(value["ipv6Enabled"]) is not bool
     ):
-        raise HelperError("TGWSS underlay request owner or socket mark is invalid")
-    result = {
-        "version": PLAN_VERSION,
-        "mode": mode,
-        "ownerUid": uid,
-        "socketMark": expected_mark,
-    }
-    if mode == "tgwss-warp-egress":
-        result["parentLeaseId"] = validate_uuid(value["parentLeaseId"])
-        result["interfaceName"] = validate_interface_name(value["interfaceName"])
-        if "fullFallback" in value:
-            result["fullFallback"] = True
-            result["ipv6Enabled"] = value["ipv6Enabled"]
-    return result
+        raise HelperError("WARP relay request has invalid scope, owner or socket mark")
+    return {**value, "parentLeaseId": validate_uuid(value["parentLeaseId"]),
+            "interfaceName": validate_interface_name(value["interfaceName"])}
 
 
 def validate_root_directory(path, exact_mode=None):
@@ -1352,8 +1327,6 @@ def read_request():
         return validate_warp_request(value)
     if mode == "byedpi":
         return parse_bydpi_request(value)
-    if mode in {"tgwss-underlay", "tgwss-warp-egress"}:
-        return value
     raise HelperError("Request mode is unsupported")
 
 
@@ -10195,68 +10168,6 @@ def relay_tgwss_socks_stream(client, upstream, closing):
 upstream_lock = threading.Lock()
 
 
-def supervise_tgwss_underlay(socket_mark, control_fd=None):
-    global STOP_REQUESTED
-    token = bytearray(secrets.token_bytes(32))
-    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
-    listener.bind(("127.0.0.1", 0))
-    listener.listen(32)
-    listener.settimeout(0.2)
-    closing = threading.Event()
-    connections = set()
-    workers = set()
-    try:
-        sys.stdout.write("READY " + str(listener.getsockname()[1]) + " " + base64.urlsafe_b64encode(token).decode("ascii").rstrip("=") + "\n")
-        sys.stdout.flush()
-    except OSError:
-        listener.close()
-        token[:] = b"\x00" * len(token)
-        return 1
-    input_fd = sys.stdin.fileno() if control_fd is None else control_fd
-    try:
-        while not STOP_REQUESTED and not closing.is_set():
-            readable, _, _ = select.select([input_fd], [], [], 0.1)
-            if readable:
-                data = os.read(input_fd, MAX_PLAN_BYTES + 1)
-                if data:
-                    raise HelperError("TGWSS underlay control input contains unexpected data")
-                break
-            try:
-                client, _ = listener.accept()
-            except socket.timeout:
-                continue
-            with upstream_lock:
-                if len(workers) >= 32:
-                    client.close()
-                    continue
-                connections.add(client)
-            def serve_client(connection):
-                try:
-                    relay_tgwss_socks_connection(connection, token, socket_mark, closing, connections)
-                finally:
-                    with upstream_lock:
-                        workers.discard(threading.current_thread())
-            worker = threading.Thread(target=serve_client, args=(client,), daemon=True)
-            with upstream_lock:
-                if closing.is_set():
-                    connections.discard(client)
-                    client.close()
-                    continue
-                workers.add(worker)
-                try:
-                    worker.start()
-                except Exception:
-                    workers.discard(worker)
-                    connections.discard(client)
-                    client.close()
-                    raise
-        return 0
-    finally:
-        close_tgwss_underlay_resources(listener, closing, connections, workers)
-        token[:] = b"\x00" * len(token)
-
-
 def close_tgwss_underlay_resources(listener, closing, connections, workers):
     closing.set()
     with contextlib.suppress(OSError):
@@ -10302,7 +10213,7 @@ class TgwssRelaySession:
         self._thread = threading.Thread(
             target=self._serve,
             args=(on_exit, stop_requested),
-            name="ozero-tgwss-underlay-session",
+            name="ozero-warp-relay-session",
             daemon=True,
         )
         self._thread.start()
@@ -12438,11 +12349,8 @@ def validate_session_start_payload(value, uid):
         return validate_singbox_tun_request(value)
     if mode == "singbox-run":
         return validate_singbox_run_request(value)
-    if mode in {"tgwss-underlay", "tgwss-warp-egress"}:
-        request = validate_tgwss_underlay_request(value, uid)
-        if request["mode"] != mode:
-            raise HelperError("TGWSS helper operation does not match the requested route mode")
-        return request
+    if mode == "warp-full-egress":
+        return validate_warp_relay_request(value, uid)
     raise HelperError("Request mode is unsupported")
 
 
@@ -13355,19 +13263,15 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
             return start_singbox_run_lease(lease_id, uid, gid, request, cancel_event,
                                            startup_guard_id=startup_guard_id)
         return start_singbox_run_lease(lease_id, uid, gid, request, cancel_event)
-    if mode == "tgwss-underlay":
-        relay = TgwssRelaySession(request["socketMark"])
-        result = {"ready": "READY", "port": relay.port, "token": relay.token}
-        return SessionBrokerLease(result, relay.close, relay.monitor)
-    if mode == "tgwss-warp-egress":
+    if mode == "warp-full-egress":
         with lease_lock():
             scope_state = start_tgwss_underlay_routes(
                 lease_id, uid, request["parentLeaseId"], request["interfaceName"],
-                **({"full_fallback": True, "ipv6_enabled": request["ipv6Enabled"]} if request.get("fullFallback") else {}),
+                full_fallback=True, ipv6_enabled=request["ipv6Enabled"],
             )
         relay = None
 
-        def cleanup_warp_egress_tgwss():
+        def cleanup_warp_relay():
             failure = None
             if relay is not None:
                 try:
@@ -13380,7 +13284,7 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
                 if failure is None:
                     failure = route_failure
                 else:
-                    append_cleanup_note(failure, "TGWSS route cleanup also failed")
+                    append_cleanup_note(failure, "WARP relay route cleanup also failed")
                     failure.__context__ = route_failure
             if failure is not None:
                 raise failure
@@ -13388,20 +13292,20 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
         try:
             scope = WarpRelayScope(
                 scope_state["interfaceName"], scope_state["linkIndex"],
-                scope_state.get("fullFallback", False), scope_state.get("ipv6Enabled", False),
+                True, request["ipv6Enabled"],
             )
             relay = TgwssRelaySession(request["socketMark"], scope)
             result = {"ready": "READY", "port": relay.port, "token": relay.token}
             return SessionBrokerLease(
                 result,
-                cleanup_warp_egress_tgwss,
+                cleanup_warp_relay,
                 relay.monitor,
             )
         except BaseException as start_failure:
             try:
-                cleanup_warp_egress_tgwss()
+                cleanup_warp_relay()
             except BaseException as cleanup_failure:
-                append_cleanup_note(start_failure, "TGWSS startup rollback also failed")
+                append_cleanup_note(start_failure, "WARP relay startup rollback also failed")
                 start_failure.__context__ = cleanup_failure
             raise
     if mode == "warp":

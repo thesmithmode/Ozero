@@ -77,8 +77,7 @@ class PolkitPolicyTest(unittest.TestCase):
             "fptn-tun",
             "urnetwork-tun",
             "singbox-tun",
-            "tgwss-underlay",
-            "tgwss-warp-egress",
+            "warp-full-egress",
         ):
             with self.subTest(mode=mode):
                 self.assertTrue(f'"{mode}"' in helper_source, f"broker must support validated mode {mode}")

@@ -497,7 +497,7 @@ class StartupGuardTest(unittest.TestCase):
         ):
             with self.subTest(mode=mode, request=request), self.assertRaises(self.error):
                 admission(UID, mode, request=request)
-        for mode in ("warp", "singbox-tun", "singbox-run", "fptn-tun", "urnetwork-tun", "tgwss-underlay"):
+        for mode in ("warp", "singbox-tun", "singbox-run", "fptn-tun", "urnetwork-tun", "warp-full-egress"):
             with self.subTest(mode=mode), self.assertRaisesRegex(self.error, "scoped startup transport"):
                 admission(UID, mode)
         for uid, mode, guard in ((UID + 1, "hev", None), (UID, "routes", SECOND), (UID, "routes", None)):

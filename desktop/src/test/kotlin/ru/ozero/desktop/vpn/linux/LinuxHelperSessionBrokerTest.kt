@@ -1409,7 +1409,7 @@ class LinuxHelperSessionBrokerTest {
                 when (request.optJSONObject("payload")?.optString("mode")) {
                     "hev", "warp" -> JSONObject().put("ready", "READY")
                     "byedpi" -> JSONObject().put("ready", "READY 42").put("pid", 42)
-                    "tgwss-underlay" ->
+                    "warp-full-egress" ->
                         JSONObject().put("ready", "READY").put("port", 12345).put("token", "A".repeat(43))
                     else -> JSONObject()
                 }

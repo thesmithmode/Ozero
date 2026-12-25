@@ -32,8 +32,7 @@ class DesktopWarpConnection internal constructor(
     private val startupOutcomeDecorator: ((DesktopWarpProfile, Boolean, StartupOutcome) -> StartupOutcome)? = null,
     private val egressStartupOutcomeProvider: ((DesktopWarpProfile, Boolean) -> StartupOutcome)? = null,
     private val windowsStartupStageReporter: (String) -> Unit = {},
-    private val linuxTelegramConnectorFactory: (String, String) -> WarpTargetSocketConnector =
-        ::LinuxWarpTelegramSocketConnector,
+    private val linuxTelegramConnectorFactory: ((String, String) -> WarpTargetSocketConnector)? = null,
     private val linuxWarpSessionProviderFactory: () -> LinuxWarpSessionStarting =
         ::LinuxWarpSessionProvider,
     private val windowsWarpSessionStarter:
@@ -49,7 +48,6 @@ class DesktopWarpConnection internal constructor(
         startupOutcomeDecorator = null,
         egressStartupOutcomeProvider = null,
         windowsStartupStageReporter = {},
-        linuxTelegramConnectorFactory = ::LinuxWarpTelegramSocketConnector,
         linuxWarpSessionProviderFactory = ::LinuxWarpSessionProvider,
         windowsWarpSessionStarter = null,
     )
@@ -266,11 +264,11 @@ class DesktopWarpConnection internal constructor(
     }
 
     /** Opens the WARP-only loopback SOCKS endpoint for an explicitly opted-in desktop engine. */
-    fun createTelegramWssEngineConfig(
+    internal fun createRoutedSocksConfig(
         baseJson: String,
         fullLinuxFallback: Boolean = false,
     ): String = synchronized(lock) {
-        check(isTelegramWssLeaseActive()) { "An active WARP route lease is required for Telegram WSS." }
+        check(isRoutedSocksLeaseActive()) { "An active WARP route lease is required for Telegram WSS." }
         check(pendingRoutedSocksStartup == null) { "Stop must finish the previous WARP relay cleanup first." }
         val existingServer = routedSocksServer
         if (existingServer?.isClosed() == false) {
@@ -289,14 +287,14 @@ class DesktopWarpConnection internal constructor(
         }
         val server = routedSocksServer ?: run {
             val targetConnector = try {
-                createTelegramTargetConnector(fullLinuxFallback)
+                createRoutedSocksConnector(fullLinuxFallback)
             } catch (failure: LinuxTelegramRelayStartupFailure) {
                 pendingRoutedSocksStartup = failure.pendingCleanup
                 throw failure
             }
             val created = try {
                 WarpRoutedSocksServer(
-                    ::isTelegramWssLeaseActive,
+                    ::isRoutedSocksLeaseActive,
                     warpTargetSocketConnector = targetConnector,
                     // The old narrow Telegram connector remains IPv4-only. Egress
                     // family capability is advertised only to the explicit full relay.
@@ -315,10 +313,10 @@ class DesktopWarpConnection internal constructor(
             routedSocksFullFallback = fullLinuxFallback
             created
         }
-        server.start().applyToTelegramEngineConfig(baseJson)
+        server.start().applyToEngineConfig(baseJson)
     }
 
-    private fun createTelegramTargetConnector(fullLinuxFallback: Boolean): WarpTargetSocketConnector? = when {
+    private fun createRoutedSocksConnector(fullLinuxFallback: Boolean): WarpTargetSocketConnector? = when {
         System.getProperty("os.name").startsWith("Windows", ignoreCase = true) -> {
             val target = activeEgressTarget
                 ?: error("A verified WARP adapter is required for Telegram WSS on Windows.")
@@ -339,13 +337,14 @@ class DesktopWarpConnection internal constructor(
             if (fullLinuxFallback) {
                 LinuxWarpFullSocksConnector(parentLeaseId, target.interfaceName, !routedSocksIpv4Only)
             } else {
-                linuxTelegramConnectorFactory(parentLeaseId, target.interfaceName)
+                checkNotNull(linuxTelegramConnectorFactory) { "A scoped WARP connector is unavailable." }
+                    .invoke(parentLeaseId, target.interfaceName)
             }
         }
         else -> null
     }
 
-    private fun isTelegramWssLeaseActive(): Boolean {
+    private fun isRoutedSocksLeaseActive(): Boolean {
         val current = session
         val egressTarget = activeEgressTarget
         return state.isActive() &&

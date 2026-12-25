@@ -1222,7 +1222,7 @@ class WarpRoutedSocksServerTest {
     @Test
     fun `endpoint is loopback-only and injects only its port`() {
         val endpoint = WarpRoutedSocksEndpoint("127.0.0.1", 43210, "user-123", "secret-456")
-        val config = endpoint.applyToTelegramEngineConfig("{\"socksPort\":1080}")
+        val config = endpoint.applyToEngineConfig("{\"socksPort\":1080}")
         assertTrue(config.contains("\"warpSocksPort\":43210"))
         assertTrue(config.contains("\"warpSocksUsername\":\"user-123\""))
         assertTrue(config.contains("\"warpSocksPassword\":\"secret-456\""))

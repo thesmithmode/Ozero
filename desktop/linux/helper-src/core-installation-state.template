@@ -72,45 +72,21 @@ def validate_caller_identity():
     return uid, account.pw_gid
 
 
-def validate_tgwss_underlay_request(value, uid):
-    if not isinstance(value, dict):
-        raise HelperError("TGWSS underlay request schema is invalid")
-    mode = value.get("mode")
-    expected = {"version", "mode", "ownerUid", "socketMark"}
-    if mode == "tgwss-warp-egress":
-        expected.update({"parentLeaseId", "interfaceName"})
-    full_fields = expected | {"fullFallback", "ipv6Enabled"} if mode == "tgwss-warp-egress" else expected
-    if set(value) not in (expected, full_fields):
-        raise HelperError("TGWSS underlay request schema is invalid")
-    if "fullFallback" in value and (value["fullFallback"] is not True or type(value["ipv6Enabled"]) is not bool):
-        raise HelperError("Full WARP fallback requires explicitly selected address families")
-    expected_mark = {
-        "tgwss-underlay": FWMARK,
-        "tgwss-warp-egress": TGWSS_FWMARK,
-    }.get(mode)
+def validate_warp_relay_request(value, uid):
+    fields = {"version", "mode", "ownerUid", "socketMark", "parentLeaseId", "interfaceName",
+              "fullFallback", "ipv6Enabled"}
+    if not isinstance(value, dict) or set(value) != fields:
+        raise HelperError("WARP relay request schema is invalid")
     if (
-        type(value["version"]) is not int
-        or value["version"] != PLAN_VERSION
-        or expected_mark is None
-        or type(value["ownerUid"]) is not int
-        or value["ownerUid"] != uid
-        or type(value["socketMark"]) is not int
-        or value["socketMark"] != expected_mark
+        value["mode"] != "warp-full-egress"
+        or type(value["version"]) is not int or value["version"] != PLAN_VERSION
+        or type(value["ownerUid"]) is not int or value["ownerUid"] != uid
+        or type(value["socketMark"]) is not int or value["socketMark"] != TGWSS_FWMARK
+        or value["fullFallback"] is not True or type(value["ipv6Enabled"]) is not bool
     ):
-        raise HelperError("TGWSS underlay request owner or socket mark is invalid")
-    result = {
-        "version": PLAN_VERSION,
-        "mode": mode,
-        "ownerUid": uid,
-        "socketMark": expected_mark,
-    }
-    if mode == "tgwss-warp-egress":
-        result["parentLeaseId"] = validate_uuid(value["parentLeaseId"])
-        result["interfaceName"] = validate_interface_name(value["interfaceName"])
-        if "fullFallback" in value:
-            result["fullFallback"] = True
-            result["ipv6Enabled"] = value["ipv6Enabled"]
-    return result
+        raise HelperError("WARP relay request has invalid scope, owner or socket mark")
+    return {**value, "parentLeaseId": validate_uuid(value["parentLeaseId"]),
+            "interfaceName": validate_interface_name(value["interfaceName"])}
 
 
 def validate_root_directory(path, exact_mode=None):

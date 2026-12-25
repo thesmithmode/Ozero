@@ -134,7 +134,8 @@ class HelperProtocolTest(unittest.TestCase):
             raw = json.dumps(raw_value).encode() + b"\n"
             with mock.patch.object(helper.sys, "stdin", self.stdin), \
                     mock.patch.object(helper.os, "read", side_effect=[raw[index:index + 1] for index in range(len(raw))] + [b""]):
-                self.assertEqual(raw_value, helper.read_request())
+                with self.assertRaisesRegex(helper.HelperError, "unsupported"):
+                    helper.read_request()
 
         for raw_value, message in (([1], "must be an object"), ({"mode": "unknown"}, "unsupported")):
             raw = json.dumps(raw_value).encode() + b"\n"

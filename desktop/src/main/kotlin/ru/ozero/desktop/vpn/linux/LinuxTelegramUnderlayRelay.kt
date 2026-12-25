@@ -52,17 +52,12 @@ class LinuxTelegramUnderlayRelay internal constructor(
 
     fun cancelPendingStart(): Boolean = runCatching {
         LinuxHelperSessionBroker.cancelPendingStartsAsync(
-            setOf("tgwss-underlay", "tgwss-warp-egress"), CANCEL_TIMEOUT_MILLIS,
+            setOf("warp-full-egress"), CANCEL_TIMEOUT_MILLIS,
         )
     }.getOrDefault(false)
 
-    fun start(): Session = startSession("tgwss-underlay", SOCKET_MARK, null, null)
-
-    fun startWarpEgress(parentLeaseId: String, interfaceName: String): Session =
-        startSession("tgwss-warp-egress", WARP_EGRESS_SOCKET_MARK, parentLeaseId, interfaceName)
-
     internal fun startWarpFullEgress(parentLeaseId: String, interfaceName: String, ipv6Enabled: Boolean): Session =
-        startSession("tgwss-warp-egress", WARP_EGRESS_SOCKET_MARK, parentLeaseId, interfaceName, ipv6Enabled)
+        startSession("warp-full-egress", WARP_EGRESS_SOCKET_MARK, parentLeaseId, interfaceName, ipv6Enabled)
 
     private fun startSession(
         mode: String,
@@ -318,7 +313,6 @@ class LinuxTelegramUnderlayRelay internal constructor(
     companion object {
         private const val READY_LINE = "READY"
         private val READY_PREFIX = "$READY_LINE ".toByteArray(Charsets.US_ASCII)
-        private const val SOCKET_MARK = 438
         private const val WARP_EGRESS_SOCKET_MARK = 439
         private const val TOKEN_SIZE = LinuxHelperRelayToken.SIZE
         private const val CONNECT_TIMEOUT_MILLIS = 5_000
@@ -344,21 +338,13 @@ class LinuxTelegramUnderlayRelay internal constructor(
                 .put("mode", mode)
                 .put("ownerUid", ownerUid)
                 .put("socketMark", socketMark)
-            when (mode) {
-                "tgwss-underlay" -> {
-                    require(socketMark == SOCKET_MARK && parentLeaseId == null && interfaceName == null)
-                    require(fullFallbackIpv6 == null)
-                }
-                "tgwss-warp-egress" -> {
-                    require(socketMark == WARP_EGRESS_SOCKET_MARK)
-                    require(parentLeaseId?.matches(UUID_PATTERN) == true)
-                    validateLinuxHelperInterfaceName(requireNotNull(interfaceName))
-                    request.put("parentLeaseId", parentLeaseId)
-                    request.put("interfaceName", interfaceName)
-                    fullFallbackIpv6?.let { request.put("fullFallback", true).put("ipv6Enabled", it) }
-                }
-                else -> throw IllegalArgumentException("Unsupported TGWSS route mode")
-            }
+            require(mode == "warp-full-egress" && fullFallbackIpv6 != null)
+            require(socketMark == WARP_EGRESS_SOCKET_MARK)
+            require(parentLeaseId?.matches(UUID_PATTERN) == true)
+            validateLinuxHelperInterfaceName(requireNotNull(interfaceName))
+            request.put("parentLeaseId", parentLeaseId)
+            request.put("interfaceName", interfaceName)
+            request.put("fullFallback", true).put("ipv6Enabled", fullFallbackIpv6)
             return request
         }
 

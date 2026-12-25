@@ -57,7 +57,7 @@ class BrokerRecoveryTest(unittest.TestCase):
         cleanup.assert_called_once_with()
 
     def test_non_object_requests_are_rejected_before_start(self):
-        for validate in (helper.validate_session_start_payload, helper.validate_tgwss_underlay_request):
+        for validate in (helper.validate_session_start_payload, helper.validate_warp_relay_request):
             with self.subTest(validate=validate), self.assertRaises(helper.HelperError):
                 validate([], 1000)
 

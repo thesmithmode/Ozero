@@ -20,10 +20,6 @@ internal class LinuxWarpTelegramSocketConnector internal constructor(
         session::close,
     )
 
-    constructor(parentLeaseId: String, interfaceName: String) : this(
-        LinuxTelegramUnderlayRelay().startWarpEgress(parentLeaseId, interfaceName),
-    )
-
     override fun connect(target: InetSocketAddress, timeoutMillis: Int): WarpTargetSocketConnection {
         if (closed) throw IOException("Linux WARP Telegram route is closed")
         if (!isTelegramWssWarpTarget(target)) {

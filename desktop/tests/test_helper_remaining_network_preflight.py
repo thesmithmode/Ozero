@@ -99,15 +99,12 @@ class HelperStartPayloadDispatchTest(unittest.TestCase):
                 validate.assert_called_once()
 
         for mode in ("tgwss-underlay", "tgwss-warp-egress"):
-            with self.subTest(mode=mode), mock.patch.object(
-                helper, "validate_tgwss_underlay_request", return_value={"mode": mode},
-            ) as validate:
-                self.assertEqual({"mode": mode}, helper.validate_session_start_payload({"mode": mode}, 1000))
-                validate.assert_called_once_with({"mode": mode}, 1000)
-
-        with mock.patch.object(helper, "validate_tgwss_underlay_request", return_value={"mode": "tgwss-underlay"}), \
-                self.assertRaisesRegex(helper.HelperError, "does not match"):
-            helper.validate_session_start_payload({"mode": "tgwss-warp-egress"}, 1000)
+            with self.subTest(mode=mode), self.assertRaisesRegex(helper.HelperError, "unsupported"):
+                helper.validate_session_start_payload({"mode": mode}, 1000)
+        with mock.patch.object(helper, "validate_warp_relay_request", return_value={"ok": True}) as validate:
+            payload = {"mode": "warp-full-egress"}
+            self.assertEqual({"ok": True}, helper.validate_session_start_payload(payload, 1000))
+            validate.assert_called_once_with(payload, 1000)
         with self.assertRaisesRegex(helper.HelperError, "mode is unsupported"):
             helper.validate_session_start_payload({"mode": "unsupported"}, 1000)
 

@@ -54,13 +54,13 @@ class DesktopWarpConnectorRetryTest {
                 DesktopWarpConnection.StartupAttemptResult.Active,
                 connection.connectEgressOnly(profile(), "Egress").get(3, TimeUnit.SECONDS),
             )
-            assertThrows(IOException::class.java) { connection.createTelegramWssEngineConfig("{}") }
+            assertThrows(IOException::class.java) { connection.createRoutedSocksConfig("{}") }
             assertTrue(connection.egressTarget()?.ready == true)
             assertTrue(cleanup.isEmpty())
-            assertThrows(JSONException::class.java) { connection.createTelegramWssEngineConfig("{") }
-            val config = JSONObject(connection.createTelegramWssEngineConfig("{}"))
+            assertThrows(JSONException::class.java) { connection.createRoutedSocksConfig("{") }
+            val config = JSONObject(connection.createRoutedSocksConfig("{}"))
             assertTrue(config.getInt("warpSocksPort") in 1..65535)
-            val repeated = JSONObject(connection.createTelegramWssEngineConfig("{}"))
+            val repeated = JSONObject(connection.createRoutedSocksConfig("{}"))
             assertEquals(config.getInt("warpSocksPort"), repeated.getInt("warpSocksPort"))
             assertEquals(2, allocations)
             assertTrue(connection.stopAndClose())
@@ -106,9 +106,9 @@ class DesktopWarpConnectorRetryTest {
                 connection.connectEgressOnly(profile(), "Egress").get(3, TimeUnit.SECONDS),
             )
             assertThrows(LinuxTelegramRelayStartupFailure::class.java) {
-                connection.createTelegramWssEngineConfig("{}")
+                connection.createRoutedSocksConfig("{}")
             }
-            assertThrows(IllegalStateException::class.java) { connection.createTelegramWssEngineConfig("{}") }
+            assertThrows(IllegalStateException::class.java) { connection.createRoutedSocksConfig("{}") }
             assertEquals(1, allocations)
             assertFalse(connection.stopAndClose())
             assertEquals(listOf("relay"), events)
@@ -159,10 +159,10 @@ class DesktopWarpConnectorRetryTest {
                 DesktopWarpConnection.StartupAttemptResult.Active,
                 connection.connectEgressOnly(profile(), "Egress").get(3, TimeUnit.SECONDS),
             )
-            val failure = assertThrows(IOException::class.java) { connection.createTelegramWssEngineConfig("{}") }
+            val failure = assertThrows(IOException::class.java) { connection.createRoutedSocksConfig("{}") }
             assertEquals("SOCKS initialization failed", failure.message)
             assertEquals("connector still busy", failure.suppressed.single().message)
-            assertThrows(IllegalStateException::class.java) { connection.createTelegramWssEngineConfig("{}") }
+            assertThrows(IllegalStateException::class.java) { connection.createRoutedSocksConfig("{}") }
             assertEquals(1, allocations)
             assertEquals(listOf("connector"), events)
             assertTrue(connection.stopAndClose())

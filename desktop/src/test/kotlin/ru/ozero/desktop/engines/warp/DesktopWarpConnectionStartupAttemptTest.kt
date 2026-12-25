@@ -190,7 +190,7 @@ class DesktopWarpConnectionStartupAttemptTest {
                 DesktopWarpConnection.StartupAttemptResult.Active,
                 connection.connectEgressOnly(profile(), "Primary").get(2, TimeUnit.SECONDS),
             )
-            val config = JSONObject(connection.createTelegramWssEngineConfig("{}"))
+            val config = JSONObject(connection.createRoutedSocksConfig("{}"))
             assertTrue(config.getInt("warpSocksPort") in 1..65535)
             assertTrue(connection.stopAndClose())
             assertEquals(listOf("telegram-route", "warp-parent"), cleanup)
@@ -232,7 +232,7 @@ class DesktopWarpConnectionStartupAttemptTest {
             )
             for (full in listOf(false, true)) {
                 val refusal = assertThrows(IllegalStateException::class.java) {
-                    connection.createTelegramWssEngineConfig("{}", fullLinuxFallback = full)
+                    connection.createRoutedSocksConfig("{}", fullLinuxFallback = full)
                 }
                 assertEquals("Telegram WSS requires a complete IPv4 WARP peer route.", refusal.message)
             }
@@ -343,7 +343,7 @@ class DesktopWarpConnectionStartupAttemptTest {
                 !it.operationPending &&
                     it.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED
             }
-            val config = JSONObject(connection.createTelegramWssEngineConfig("{}"))
+            val config = JSONObject(connection.createRoutedSocksConfig("{}"))
             val socksPort = config.getInt("warpSocksPort")
             assertTrue(socksPort in 1..65535)
             port.set(socksPort)
@@ -377,7 +377,7 @@ class DesktopWarpConnectionStartupAttemptTest {
                     it.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED
             }
             val refusal = assertThrows(IllegalStateException::class.java) {
-                connection.createTelegramWssEngineConfig("{}")
+                connection.createRoutedSocksConfig("{}")
             }
             assertEquals("A verified WARP adapter is required for Telegram WSS on Windows.", refusal.message)
         } finally {

@@ -13,8 +13,6 @@ def read_request():
         return validate_warp_request(value)
     if mode == "byedpi":
         return parse_bydpi_request(value)
-    if mode in {"tgwss-underlay", "tgwss-warp-egress"}:
-        return value
     raise HelperError("Request mode is unsupported")
 
 

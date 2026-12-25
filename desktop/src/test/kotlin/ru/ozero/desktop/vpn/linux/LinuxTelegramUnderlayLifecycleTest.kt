@@ -47,12 +47,11 @@ class LinuxTelegramUnderlayLifecycleTest {
     }
 
     @Test
-    fun `underlay request has no parent and warp requires a bounded adapter name and valid parent`() {
+    fun `underlay is retired and warp requires a bounded adapter name and valid parent`() {
         fun underlay(mark: Int, id: String?, name: String?) =
             LinuxTelegramUnderlayRelay.buildStartRequest(1000, "tgwss-underlay", mark, id, name)
 
-        val request = underlay(438, null, null)
-        assertEquals(setOf("version", "mode", "socketMark", "ownerUid"), request.keys().asSequence().toSet())
+        assertThrows(IllegalArgumentException::class.java) { underlay(438, null, null) }
         assertThrows(IllegalArgumentException::class.java) { underlay(439, null, null) }
         assertThrows(IllegalArgumentException::class.java) { underlay(438, parent, null) }
         assertThrows(IllegalArgumentException::class.java) { underlay(438, null, "ozero") }
@@ -63,7 +62,7 @@ class LinuxTelegramUnderlayLifecycleTest {
         }
         for ((id, name) in listOf(null to "ozero", parent to null, parent to "a/b", parent to "x".repeat(16))) {
             assertThrows(IllegalArgumentException::class.java) {
-                LinuxTelegramUnderlayRelay.buildStartRequest(1000, "tgwss-warp-egress", 439, id, name)
+                LinuxTelegramUnderlayRelay.buildStartRequest(1000, "warp-full-egress", 439, id, name, false)
             }
         }
     }
@@ -113,7 +112,9 @@ class LinuxTelegramUnderlayLifecycleTest {
         )
         for ((metadata, reason) in cases) {
             withBroker(metadata) {
-                val failure = assertThrows(IOException::class.java) { LinuxTelegramUnderlayRelay().start() }
+                val failure = assertThrows(IOException::class.java) {
+                    LinuxTelegramUnderlayRelay().startWarpFullEgress(parent, "ozero-warp", false)
+                }
                 assertTrue(failure.message.orEmpty().contains(reason), failure.message)
             }
         }
@@ -126,13 +127,13 @@ class LinuxTelegramUnderlayLifecycleTest {
         val metadata = JSONObject().put("ready", "READY").put("port", 12345).put("token", "A".repeat(43))
         val frames = withBroker(metadata) {
             val relay = LinuxTelegramUnderlayRelay()
-            relay.startWarpEgress(parent, "ozero-warp").use { session ->
+            relay.startWarpFullEgress(parent, "ozero-warp", false).use { session ->
                 assertEquals(12345, session.port)
                 assertFalse(relay.cancelPendingStart())
             }
         }
         val payload = frames.first().getJSONObject("payload")
-        assertEquals("tgwss-warp-egress", payload.getString("mode"))
+        assertEquals("warp-full-egress", payload.getString("mode"))
         assertEquals(parent, payload.getString("parentLeaseId"))
         assertEquals("ozero-warp", payload.getString("interfaceName"))
     }

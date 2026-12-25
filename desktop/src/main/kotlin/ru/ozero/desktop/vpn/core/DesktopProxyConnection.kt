@@ -258,7 +258,7 @@ class DesktopProxyConnection internal constructor(
         cancelConnectRequested = true
         startupThread?.interrupt()
         LinuxHelperSessionBroker.cancelPendingStartsAsync(
-            setOf("hev", "byedpi", "routes", "tgwss-underlay", "fptn-tun", "urnetwork-tun", "singbox-tun", "warp"),
+            setOf("hev", "byedpi", "routes", "warp-full-egress", "fptn-tun", "urnetwork-tun", "singbox-tun", "warp"),
         )
         true
     }

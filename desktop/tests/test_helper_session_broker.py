@@ -1350,7 +1350,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
     def test_start_payload_accepts_only_validated_warp_egress_tgwss_routes(self):
         payload = {
             "version": 1,
-            "mode": "tgwss-warp-egress",
+            "mode": "warp-full-egress", "fullFallback": True, "ipv6Enabled": False,
             "ownerUid": 1000,
             "socketMark": helper.TGWSS_FWMARK,
             "parentLeaseId": LEASE_B,
@@ -1372,7 +1372,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
     def test_warp_egress_tgwss_start_binds_routes_and_relay_to_the_same_session_lease(self):
         payload = {
             "version": 1,
-            "mode": "tgwss-warp-egress",
+            "mode": "warp-full-egress", "fullFallback": True, "ipv6Enabled": False,
             "ownerUid": 1000,
             "socketMark": helper.TGWSS_FWMARK,
             "parentLeaseId": LEASE_B,
@@ -1401,7 +1401,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
 
         with (
             mock.patch.object(helper, "start_tgwss_underlay_routes",
-                              side_effect=lambda *args: events.append(("route-start", *args)) or
+                              side_effect=lambda *args, **kwargs: events.append(("route-start", *args, kwargs)) or
                               {"interfaceName": "ozero-warp0", "linkIndex": 42}),
             mock.patch.object(helper, "stop_owned_lease", side_effect=lambda *args: events.append(("route-stop", *args))),
             mock.patch.object(helper, "lease_lock", return_value=contextlib.nullcontext()),
@@ -1424,7 +1424,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
 
         self.assertEqual(
             [
-                ("route-start", LEASE_A, 1000, LEASE_B, "ozero-warp0"),
+                ("route-start", LEASE_A, 1000, LEASE_B, "ozero-warp0", {"full_fallback": True, "ipv6_enabled": False}),
                 ("relay-start", helper.TGWSS_FWMARK, "ozero-warp0", 42),
                 ("relay-stop",),
                 ("route-stop", LEASE_A, 1000),

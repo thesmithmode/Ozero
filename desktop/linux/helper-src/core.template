@@ -165,8 +165,7 @@ DIAGNOSTIC_REQUEST_MODES = {
     "urnetwork-tun",
     "singbox-tun",
     "singbox-run",
-    "tgwss-underlay",
-    "tgwss-warp-egress",
+    "warp-full-egress",
 }
 DIAGNOSTIC_REQUEST_ID = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"

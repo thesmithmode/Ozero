@@ -688,8 +688,7 @@ private val DIAGNOSTIC_MODES = setOf(
     "urnetwork-tun",
     "singbox-tun",
     "singbox-run",
-    "tgwss-underlay",
-    "tgwss-warp-egress",
+    "warp-full-egress",
 )
 
 internal class LinuxHelperSessionBrokerClient(

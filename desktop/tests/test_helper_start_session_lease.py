@@ -74,19 +74,15 @@ class HelperStartSessionLeaseTest(unittest.TestCase):
             self.assertIs(expected, self.start("singbox-run"))
         self.assertEqual(LEASE_ID, start.call_args.args[0])
 
-    def test_tgwss_underlay_returns_ephemeral_relay_and_warp_handover_cleans_both_resources(self):
-        tunnel_relay = relay()
-        request = {"mode": "tgwss-underlay", "socketMark": helper.FWMARK}
-        with mock.patch.object(helper, "STOP_REQUESTED", False), \
-                mock.patch.object(helper, "TgwssRelaySession", return_value=tunnel_relay):
-            lease = self.start("tgwss-underlay", request)
-        self.assertEqual({"ready": "READY", "port": 1099, "token": "ephemeral"}, lease.result)
-        lease._cleanup()
-        tunnel_relay.close.assert_called_once_with()
+    def test_retired_relay_modes_cannot_create_leases(self):
+        for mode in ("tgwss-underlay", "tgwss-warp-egress"):
+            with self.subTest(mode=mode), self.assertRaisesRegex(helper.HelperError, "unsupported"):
+                self.start(mode)
 
+    def test_full_warp_handover_cleans_both_resources(self):
         tunnel_relay = relay()
         request = {
-            "mode": "tgwss-warp-egress",
+            "mode": "warp-full-egress", "fullFallback": True, "ipv6Enabled": False,
             "socketMark": helper.TGWSS_FWMARK,
             "parentLeaseId": LEASE_ID,
             "interfaceName": "ozero-awg0",
@@ -96,9 +92,10 @@ class HelperStartSessionLeaseTest(unittest.TestCase):
                 mock.patch.object(helper, "start_tgwss_underlay_routes", return_value={"interfaceName": "ozero-awg0", "linkIndex": 42}) as start_routes, \
                 mock.patch.object(helper, "TgwssRelaySession", return_value=tunnel_relay), \
                 mock.patch.object(helper, "stop_owned_lease") as stop_routes:
-            lease = self.start("tgwss-warp-egress", request)
+            lease = self.start("warp-full-egress", request)
+            self.assertEqual({"ready": "READY", "port": 1099, "token": "ephemeral"}, lease.result)
             lease._cleanup()
-        start_routes.assert_called_once_with(LEASE_ID, 1000, LEASE_ID, "ozero-awg0")
+        start_routes.assert_called_once_with(LEASE_ID, 1000, LEASE_ID, "ozero-awg0", full_fallback=True, ipv6_enabled=False)
         tunnel_relay.close.assert_called_once_with()
         stop_routes.assert_called_once_with(LEASE_ID, 1000)
 
@@ -106,7 +103,7 @@ class HelperStartSessionLeaseTest(unittest.TestCase):
         tunnel_relay = relay()
         tunnel_relay.close.side_effect = helper.HelperError("relay close failed")
         request = {
-            "mode": "tgwss-warp-egress",
+            "mode": "warp-full-egress", "fullFallback": True, "ipv6Enabled": False,
             "socketMark": helper.TGWSS_FWMARK,
             "parentLeaseId": LEASE_ID,
             "interfaceName": "ozero-awg0",
@@ -116,7 +113,7 @@ class HelperStartSessionLeaseTest(unittest.TestCase):
                 mock.patch.object(helper, "start_tgwss_underlay_routes", return_value={"interfaceName": "ozero-awg0", "linkIndex": 42}), \
                 mock.patch.object(helper, "TgwssRelaySession", return_value=tunnel_relay), \
                 mock.patch.object(helper, "stop_owned_lease", side_effect=helper.HelperError("route stop failed")) as stop:
-            lease = self.start("tgwss-warp-egress", request)
+            lease = self.start("warp-full-egress", request)
             with self.assertRaisesRegex(helper.HelperError, "relay close failed") as raised:
                 lease._cleanup()
         tunnel_relay.close.assert_called_once_with()
@@ -126,7 +123,7 @@ class HelperStartSessionLeaseTest(unittest.TestCase):
 
     def test_tgwss_start_rollback_preserves_start_error_when_route_cleanup_fails(self):
         request = {
-            "mode": "tgwss-warp-egress",
+            "mode": "warp-full-egress", "fullFallback": True, "ipv6Enabled": False,
             "socketMark": helper.TGWSS_FWMARK,
             "parentLeaseId": LEASE_ID,
             "interfaceName": "ozero-awg0",
@@ -137,7 +134,7 @@ class HelperStartSessionLeaseTest(unittest.TestCase):
                 mock.patch.object(helper, "TgwssRelaySession", side_effect=helper.HelperError("relay start failed")), \
                 mock.patch.object(helper, "stop_owned_lease", side_effect=helper.HelperError("route cleanup failed")) as stop, \
                 self.assertRaisesRegex(helper.HelperError, "relay start failed") as raised:
-            self.start("tgwss-warp-egress", request)
+            self.start("warp-full-egress", request)
         stop.assert_called_once_with(LEASE_ID, 1000)
         self.assertTrue(getattr(raised.exception, "__notes__", []))
 

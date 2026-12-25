@@ -179,7 +179,7 @@ class DesktopWarpPlatformStartupMatrixTest {
             helperExit.complete(1)
             assertTrue(it.egressTarget()?.ready == true)
             val rejected = assertThrows(IllegalStateException::class.java) {
-                connection.createTelegramWssEngineConfig("{}")
+                connection.createRoutedSocksConfig("{}")
             }
             assertEquals("An active WARP route lease is required for Telegram WSS.", rejected.message)
             it.closeEgressSession()
@@ -252,10 +252,10 @@ class DesktopWarpPlatformStartupMatrixTest {
                 assertEquals(row.name != "full route", ipv4Only, row.name)
             }
             if (row.shouldEnableRoutedSocks || row.egressOnly) {
-                assertTrue(connection.createTelegramWssEngineConfig("{}").isNotBlank(), row.name)
+                assertTrue(connection.createRoutedSocksConfig("{}").isNotBlank(), row.name)
             } else {
                 assertThrows(IllegalStateException::class.java) {
-                    connection.createTelegramWssEngineConfig("{}")
+                    connection.createRoutedSocksConfig("{}")
                 }
             }
             if (row.egressOnly) {

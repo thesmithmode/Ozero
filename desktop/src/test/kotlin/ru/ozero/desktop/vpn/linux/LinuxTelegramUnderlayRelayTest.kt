@@ -28,7 +28,7 @@ class LinuxTelegramUnderlayRelayTest {
     fun `full fallback request is explicit and cannot be applied to physical underlay`() {
         val parent = "11111111-1111-4111-8111-111111111111"
         val request = LinuxTelegramUnderlayRelay.buildStartRequest(
-            1000, "tgwss-warp-egress", 439, parent, "ozero-warp-lab", fullFallbackIpv6 = false,
+            1000, "warp-full-egress", 439, parent, "ozero-warp-lab", fullFallbackIpv6 = false,
         )
         assertTrue(request.getBoolean("fullFallback"))
         assertFalse(request.getBoolean("ipv6Enabled"))
@@ -51,19 +51,20 @@ class LinuxTelegramUnderlayRelayTest {
     fun `WARP egress request carries exact owner mark parent and interface fields`() {
         val request = LinuxTelegramUnderlayRelay.buildStartRequest(
             ownerUid = 1000,
-            mode = "tgwss-warp-egress",
+            mode = "warp-full-egress",
             socketMark = 439,
             parentLeaseId = "12345678-1234-4234-8234-123456789abc",
             interfaceName = "ozero-warp0",
+            fullFallbackIpv6 = false,
         )
 
         assertEquals(1, request.getInt("version"))
-        assertEquals("tgwss-warp-egress", request.getString("mode"))
+        assertEquals("warp-full-egress", request.getString("mode"))
         assertEquals(1000, request.getInt("ownerUid"))
         assertEquals(439, request.getInt("socketMark"))
         assertEquals("12345678-1234-4234-8234-123456789abc", request.getString("parentLeaseId"))
         assertEquals("ozero-warp0", request.getString("interfaceName"))
-        assertEquals(6, request.length())
+        assertEquals(8, request.length())
     }
 
     @Test
@@ -71,19 +72,21 @@ class LinuxTelegramUnderlayRelayTest {
         assertThrows(IllegalArgumentException::class.java) {
             LinuxTelegramUnderlayRelay.buildStartRequest(
                 1000,
-                "tgwss-warp-egress",
+                "warp-full-egress",
                 438,
                 "12345678-1234-4234-8234-123456789abc",
                 "ozero-warp0",
+                false,
             )
         }
         assertThrows(IllegalArgumentException::class.java) {
             LinuxTelegramUnderlayRelay.buildStartRequest(
                 1000,
-                "tgwss-warp-egress",
+                "warp-full-egress",
                 439,
                 "invalid",
                 "ozero-warp0",
+                false,
             )
         }
     }

@@ -613,19 +613,15 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
             return start_singbox_run_lease(lease_id, uid, gid, request, cancel_event,
                                            startup_guard_id=startup_guard_id)
         return start_singbox_run_lease(lease_id, uid, gid, request, cancel_event)
-    if mode == "tgwss-underlay":
-        relay = TgwssRelaySession(request["socketMark"])
-        result = {"ready": "READY", "port": relay.port, "token": relay.token}
-        return SessionBrokerLease(result, relay.close, relay.monitor)
-    if mode == "tgwss-warp-egress":
+    if mode == "warp-full-egress":
         with lease_lock():
             scope_state = start_tgwss_underlay_routes(
                 lease_id, uid, request["parentLeaseId"], request["interfaceName"],
-                **({"full_fallback": True, "ipv6_enabled": request["ipv6Enabled"]} if request.get("fullFallback") else {}),
+                full_fallback=True, ipv6_enabled=request["ipv6Enabled"],
             )
         relay = None
 
-        def cleanup_warp_egress_tgwss():
+        def cleanup_warp_relay():
             failure = None
             if relay is not None:
                 try:
@@ -638,7 +634,7 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
                 if failure is None:
                     failure = route_failure
                 else:
-                    append_cleanup_note(failure, "TGWSS route cleanup also failed")
+                    append_cleanup_note(failure, "WARP relay route cleanup also failed")
                     failure.__context__ = route_failure
             if failure is not None:
                 raise failure
@@ -646,20 +642,20 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
         try:
             scope = WarpRelayScope(
                 scope_state["interfaceName"], scope_state["linkIndex"],
-                scope_state.get("fullFallback", False), scope_state.get("ipv6Enabled", False),
+                True, request["ipv6Enabled"],
             )
             relay = TgwssRelaySession(request["socketMark"], scope)
             result = {"ready": "READY", "port": relay.port, "token": relay.token}
             return SessionBrokerLease(
                 result,
-                cleanup_warp_egress_tgwss,
+                cleanup_warp_relay,
                 relay.monitor,
             )
         except BaseException as start_failure:
             try:
-                cleanup_warp_egress_tgwss()
+                cleanup_warp_relay()
             except BaseException as cleanup_failure:
-                append_cleanup_note(start_failure, "TGWSS startup rollback also failed")
+                append_cleanup_note(start_failure, "WARP relay startup rollback also failed")
                 start_failure.__context__ = cleanup_failure
             raise
     if mode == "warp":

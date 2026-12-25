@@ -16,11 +16,11 @@ INTERFACE = "ozero-testwarp"
 class FullWarpRelayTest(unittest.TestCase):
     def test_full_fallback_opt_in_has_explicit_families_and_is_never_physical(self):
         request = {
-            "version": helper.PLAN_VERSION, "mode": "tgwss-warp-egress", "ownerUid": 1000,
+            "version": helper.PLAN_VERSION, "mode": "warp-full-egress", "ownerUid": 1000,
             "socketMark": helper.TGWSS_FWMARK, "parentLeaseId": PARENT, "interfaceName": INTERFACE,
             "fullFallback": True, "ipv6Enabled": False,
         }
-        self.assertEqual(request, helper.validate_tgwss_underlay_request(request, 1000))
+        self.assertEqual(request, helper.validate_warp_relay_request(request, 1000))
         for invalid in [
             dict(request, fullFallback=False), dict(request, ipv6Enabled=1),
             {key: value for key, value in request.items() if key != "ipv6Enabled"},
@@ -28,7 +28,7 @@ class FullWarpRelayTest(unittest.TestCase):
             {**request, "mode": "tgwss-underlay", "socketMark": helper.FWMARK},
         ]:
             with self.subTest(invalid=invalid), self.assertRaises(helper.HelperError):
-                helper.validate_tgwss_underlay_request(invalid, 1000)
+                helper.validate_warp_relay_request(invalid, 1000)
 
     def test_full_journal_owns_both_guarded_defaults_and_preserves_legacy_restricted_state(self):
         plan = helper.planned_tgwss_route_operations(INTERFACE, True, True)

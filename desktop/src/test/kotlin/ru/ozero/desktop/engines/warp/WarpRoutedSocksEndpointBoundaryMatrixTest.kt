@@ -66,7 +66,7 @@ class WarpRoutedSocksEndpointBoundaryMatrixTest {
             """.trimIndent(),
         )
 
-        val config = JSONObject(endpoint.applyToTelegramEngineConfig(original.toString()))
+        val config = JSONObject(endpoint.applyToEngineConfig(original.toString()))
 
         assertEquals(1080, config.getInt("socksPort"))
         assertEquals(43210, config.getInt("warpSocksPort"))
@@ -84,7 +84,7 @@ class WarpRoutedSocksEndpointBoundaryMatrixTest {
     fun `config injection rejects malformed JSON without returning a partial config`() {
         val endpoint = endpoint()
         listOf("", "not-json", "{broken", "[]").forEach { input ->
-            assertThrows(JSONException::class.java) { endpoint.applyToTelegramEngineConfig(input) }
+            assertThrows(JSONException::class.java) { endpoint.applyToEngineConfig(input) }
         }
     }
 

@@ -89,7 +89,7 @@ class DesktopWarpTrafficLifecycleTest {
             assertEquals(State.ACTIVE_UNVERIFIED, committing.state)
             assertFalse(connection.markVerified())
             assertFalse(connection.cancelConnect())
-            assertThrows(IllegalStateException::class.java) { connection.createTelegramWssEngineConfig("{}") }
+            assertThrows(IllegalStateException::class.java) { connection.createRoutedSocksConfig("{}") }
             assertEquals(StartupAttemptResult.NotStarted, connection.connect(profile, "Duplicate").get())
             assertThrows(IllegalStateException::class.java) { connection.closeEgressSession() }
             command.run()
@@ -147,7 +147,7 @@ class DesktopWarpTrafficLifecycleTest {
             assertTrue(rollingBack.sessionPresent)
             assertTrue(checkNotNull(connection.egressTarget()).ready)
             assertThrows(IllegalStateException::class.java) { connection.closeEgressSession() }
-            assertThrows(IllegalStateException::class.java) { connection.createTelegramWssEngineConfig("{}") }
+            assertThrows(IllegalStateException::class.java) { connection.createRoutedSocksConfig("{}") }
             observedRollback = true
         }
         connection = DesktopWarpConnection(

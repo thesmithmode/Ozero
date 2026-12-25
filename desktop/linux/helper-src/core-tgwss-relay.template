@@ -353,68 +353,6 @@ def relay_tgwss_socks_stream(client, upstream, closing):
 upstream_lock = threading.Lock()
 
 
-def supervise_tgwss_underlay(socket_mark, control_fd=None):
-    global STOP_REQUESTED
-    token = bytearray(secrets.token_bytes(32))
-    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
-    listener.bind(("127.0.0.1", 0))
-    listener.listen(32)
-    listener.settimeout(0.2)
-    closing = threading.Event()
-    connections = set()
-    workers = set()
-    try:
-        sys.stdout.write("READY " + str(listener.getsockname()[1]) + " " + base64.urlsafe_b64encode(token).decode("ascii").rstrip("=") + "\n")
-        sys.stdout.flush()
-    except OSError:
-        listener.close()
-        token[:] = b"\x00" * len(token)
-        return 1
-    input_fd = sys.stdin.fileno() if control_fd is None else control_fd
-    try:
-        while not STOP_REQUESTED and not closing.is_set():
-            readable, _, _ = select.select([input_fd], [], [], 0.1)
-            if readable:
-                data = os.read(input_fd, MAX_PLAN_BYTES + 1)
-                if data:
-                    raise HelperError("TGWSS underlay control input contains unexpected data")
-                break
-            try:
-                client, _ = listener.accept()
-            except socket.timeout:
-                continue
-            with upstream_lock:
-                if len(workers) >= 32:
-                    client.close()
-                    continue
-                connections.add(client)
-            def serve_client(connection):
-                try:
-                    relay_tgwss_socks_connection(connection, token, socket_mark, closing, connections)
-                finally:
-                    with upstream_lock:
-                        workers.discard(threading.current_thread())
-            worker = threading.Thread(target=serve_client, args=(client,), daemon=True)
-            with upstream_lock:
-                if closing.is_set():
-                    connections.discard(client)
-                    client.close()
-                    continue
-                workers.add(worker)
-                try:
-                    worker.start()
-                except Exception:
-                    workers.discard(worker)
-                    connections.discard(client)
-                    client.close()
-                    raise
-        return 0
-    finally:
-        close_tgwss_underlay_resources(listener, closing, connections, workers)
-        token[:] = b"\x00" * len(token)
-
-
 def close_tgwss_underlay_resources(listener, closing, connections, workers):
     closing.set()
     with contextlib.suppress(OSError):
@@ -460,7 +398,7 @@ class TgwssRelaySession:
         self._thread = threading.Thread(
             target=self._serve,
             args=(on_exit, stop_requested),
-            name="ozero-tgwss-underlay-session",
+            name="ozero-warp-relay-session",
             daemon=True,
         )
         self._thread.start()

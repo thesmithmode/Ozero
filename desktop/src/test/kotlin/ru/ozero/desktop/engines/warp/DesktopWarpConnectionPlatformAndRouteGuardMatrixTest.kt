@@ -50,7 +50,7 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
         val stopped = DesktopWarpConnection()
         try {
             val stoppedFailure = assertThrows(IllegalStateException::class.java) {
-                stopped.createTelegramWssEngineConfig("{}")
+                stopped.createRoutedSocksConfig("{}")
             }
             assertEquals("An active WARP route lease is required for Telegram WSS.", stoppedFailure.message)
         } finally {
@@ -67,7 +67,7 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
                 activeWithoutRoute.connect(profile(), "No routed SOCKS").get(2, TimeUnit.SECONDS),
             )
             assertThrows(IllegalStateException::class.java) {
-                activeWithoutRoute.createTelegramWssEngineConfig("{}")
+                activeWithoutRoute.createRoutedSocksConfig("{}")
             }
             assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, activeWithoutRoute.snapshot().state)
         } finally {
@@ -176,7 +176,7 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
             )
 
             val failure = assertThrows(IllegalStateException::class.java) {
-                connection.createTelegramWssEngineConfig("{}")
+                connection.createRoutedSocksConfig("{}")
             }
             assertEquals("A live Linux WARP session is required for Telegram egress routing.", failure.message)
             assertTrue(connection.snapshot().sessionPresent)
@@ -208,7 +208,7 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
                 connection.connectEgressOnly(profile(), "Windows egress").get(2, TimeUnit.SECONDS),
             )
 
-            val first = JSONObject(connection.createTelegramWssEngineConfig("{\"outbounds\":[]}"))
+            val first = JSONObject(connection.createRoutedSocksConfig("{\"outbounds\":[]}"))
             val firstPort = first.getInt("warpSocksPort")
             assertTrue(firstPort in 1..65_535)
             assertTrue(first.getString("warpSocksUsername").isNotBlank())
@@ -218,11 +218,11 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
                 isAccessible = true
             }
             val closedServer = field.get(connection) as WarpRoutedSocksServer
-            val repeated = JSONObject(connection.createTelegramWssEngineConfig("{\"outbounds\":[]}"))
+            val repeated = JSONObject(connection.createRoutedSocksConfig("{\"outbounds\":[]}"))
             assertEquals(firstPort, repeated.getInt("warpSocksPort"))
 
             closedServer.close()
-            val recreated = JSONObject(connection.createTelegramWssEngineConfig("{\"outbounds\":[]}"))
+            val recreated = JSONObject(connection.createRoutedSocksConfig("{\"outbounds\":[]}"))
             val replacement = field.get(connection)
             assertNotNull(replacement)
             assertNotSame(closedServer, replacement)
@@ -334,7 +334,7 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
             ).use { connection ->
                 val attempt = connection.connect(profile(), "Local").get(5, TimeUnit.SECONDS)
                 assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, attempt)
-                val config = JSONObject(connection.createTelegramWssEngineConfig("{}"))
+                val config = JSONObject(connection.createRoutedSocksConfig("{}"))
                 assertTrue(config.getInt("warpSocksPort") in 1..65_535)
                 val field = DesktopWarpConnection::class.java.getDeclaredField("routedSocksServer")
                 field.isAccessible = true
@@ -344,7 +344,7 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
                 assertTrue(server.isClosed())
                 assertEquals(DesktopWarpConnection.State.FAILED, connection.snapshot().state)
                 assertTrue(connection.snapshot().sessionPresent)
-                assertThrows(IllegalStateException::class.java) { connection.createTelegramWssEngineConfig("{}") }
+                assertThrows(IllegalStateException::class.java) { connection.createRoutedSocksConfig("{}") }
             }
         } finally {
             restoreProperty("os.name", original)

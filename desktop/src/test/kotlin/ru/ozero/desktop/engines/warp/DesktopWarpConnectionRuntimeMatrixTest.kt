@@ -331,7 +331,7 @@ class DesktopWarpConnectionRuntimeMatrixTest {
                 DesktopWarpConnection.StartupAttemptResult.Active,
                 it.connectEgressOnly(profile(), "Egress").get(3, TimeUnit.SECONDS),
             )
-            it.createTelegramWssEngineConfig("{}")
+            it.createRoutedSocksConfig("{}")
             exit.complete(1)
 
             val failed = it.snapshot()
@@ -340,7 +340,7 @@ class DesktopWarpConnectionRuntimeMatrixTest {
             assertTrue(failed.sessionPresent)
             assertTrue(cleanupAttempted.get())
             assertTrue(cleanup.isEmpty())
-            assertThrows(IllegalStateException::class.java) { connection.createTelegramWssEngineConfig("{}") }
+            assertThrows(IllegalStateException::class.java) { connection.createRoutedSocksConfig("{}") }
             retryAllowed.set(true)
             it.closeEgressSession()
             it.closeEgressSession()
@@ -417,7 +417,7 @@ class DesktopWarpConnectionRuntimeMatrixTest {
                 DesktopWarpConnection.StartupAttemptResult.Active,
                 it.connectEgressOnly(profile(), "Egress").get(3, TimeUnit.SECONDS),
             )
-            it.createTelegramWssEngineConfig("{}")
+            it.createRoutedSocksConfig("{}")
             val exited = CompletableFuture.runAsync { exit.complete(1) }
             try {
                 assertTrue(relayStopping.await(3, TimeUnit.SECONDS))
