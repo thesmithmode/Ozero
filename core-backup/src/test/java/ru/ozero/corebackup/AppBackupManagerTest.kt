@@ -252,6 +252,30 @@ class AppBackupManagerTest {
     }
 
     @Test
+    fun `engine confirmation survives serialization only for selected general settings`() = runTest {
+        val general = setOf(BackupCategory.GENERAL_SETTINGS)
+        assertNull(manager.export(general).settings.engineConfirmationRequired)
+        ozeroDs.edit { prefs ->
+            prefs[SettingsKeys.ENGINE_CONFIRMATION_REQUIRED] = true
+            prefs[SettingsKeys.AUTO_START] = false
+        }
+        val partial = manager.export(setOf(BackupCategory.DNS_HOSTS))
+        assertNull(partial.settings.engineConfirmationRequired)
+        val backup = AppBackupSerializer.deserialize(AppBackupSerializer.serialize(manager.export(general)))
+        val clean = FakePreferencesDataStore()
+        val importer = AppBackupManager(clean, warpStore, urnStore, splitDao)
+        importer.import(backup, setOf(BackupCategory.DNS_HOSTS))
+        assertNull(clean.data.first()[SettingsKeys.ENGINE_CONFIRMATION_REQUIRED])
+        importer.import(backup, general)
+        assertEquals(true, clean.data.first()[SettingsKeys.ENGINE_CONFIRMATION_REQUIRED])
+        assertEquals(false, clean.data.first()[SettingsKeys.AUTO_START])
+        val forged = backup.settings.copy(engineConfirmationRequired = false, autoStart = true)
+        importer.import(backup.copy(settings = forged), general)
+        assertEquals(true, clean.data.first()[SettingsKeys.ENGINE_CONFIRMATION_REQUIRED])
+        assertEquals(false, clean.data.first()[SettingsKeys.AUTO_START])
+    }
+
+    @Test
     fun `legacy Telegram backup preserves proxy mode and surviving priority without autostart`() = runTest {
         ozeroDs.edit { prefs ->
             prefs[SettingsKeys.MANUAL_ENGINE] = "TGWSS"
@@ -261,6 +285,7 @@ class AppBackupManagerTest {
         }
         val exported = manager.export(setOf(BackupCategory.GENERAL_SETTINGS))
         assertNull(exported.settings.manualEngine)
+        assertEquals(true, exported.settings.engineConfirmationRequired)
         assertEquals(false, exported.settings.autoStart)
         assertEquals("PROXY", exported.settings.trafficMode)
         assertEquals("WARP,FPTN", exported.settings.engineAutoPriority)

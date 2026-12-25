@@ -32,7 +32,10 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowVpnService
 import ru.ozero.app.di.BackupModule
 import ru.ozero.app.settings.BootReceiverAutoStartGateway
+import ru.ozero.app.settings.LegacyEnginePreferencesMigration
+import ru.ozero.app.settings.SettingsRepositoryImpl
 import ru.ozero.commonvpn.OzeroVpnService
+import ru.ozero.corebackup.AppBackupManager
 import ru.ozero.corebackup.AppBackupSerializer
 import ru.ozero.corebackup.BackupCategory
 import ru.ozero.enginescore.settings.SettingsKeys
@@ -148,6 +151,38 @@ class BootReceiverTrafficModeTest {
             advanceUntilIdle()
             assertTrue(shadowApplication.getAllStartedServices().isEmpty())
         }
+    }
+
+    @Test
+    fun `migrated backup requires a manual start on a fresh install even after a false override`() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val gateway = BootReceiverAutoStartGateway(app)
+        val source = FakePreferencesDataStore("TUN", true)
+        source.edit { it[SettingsKeys.MANUAL_ENGINE] = "TGWSS" }
+        source.updateData { LegacyEnginePreferencesMigration.migrate(it) }
+        val general = setOf(BackupCategory.GENERAL_SETTINGS)
+        val exporter = AppBackupManager(source, mockk(), mockk(), mockk())
+        val encoded = AppBackupSerializer.serialize(exporter.export(general))
+        assertFalse(encoded.contains("TGWSS"))
+        val backup = AppBackupSerializer.deserialize(encoded)
+        assertEquals(true, backup.settings.engineConfirmationRequired)
+        assertEquals(false, backup.settings.autoStart)
+
+        val fresh = FakePreferencesDataStore(null)
+        val importer = AppBackupManager(fresh, mockk(), mockk(), mockk(), autoStartGateway = gateway)
+        val repository = SettingsRepositoryImpl(fresh, gateway)
+        importer.import(backup, general)
+        assertTrue(repository.settings.first().engineConfirmationRequired)
+        val forged = backup.settings.copy(engineConfirmationRequired = false, autoStart = true)
+        importer.import(backup.copy(settings = forged), general)
+        assertTrue(repository.settings.first().engineConfirmationRequired)
+        assertFalse(repository.settings.first().autoStart)
+        assertFalse(BootReceiver.prefs(app).getBoolean("auto_start_on_boot", true))
+
+        repository.confirmEngineSelection()
+        assertFalse(repository.settings.first().engineConfirmationRequired)
+        assertFalse(repository.settings.first().autoStart)
+        assertFalse(AppBackupSerializer.serialize(importer.export(general)).contains("engineConfirmationRequired"))
     }
 
     @Test

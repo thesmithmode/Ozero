@@ -80,28 +80,23 @@ class AppBackupManager(
         return BackupMasque(settings.profile?.exportJson(), settings.transport.name, settings.autoEnabled)
     }
 
-    private fun exportSettings(prefs: Preferences, categories: Set<BackupCategory>): BackupSettings =
-        BackupSettings(
+    private fun exportSettings(prefs: Preferences, categories: Set<BackupCategory>): BackupSettings {
+        val general = BackupCategory.GENERAL_SETTINGS in categories
+        val needsConfirmation = prefs[SettingsKeys.ENGINE_CONFIRMATION_REQUIRED] == true ||
+            LegacyEngineMigration.removedSelection(
+                prefs[SettingsKeys.MANUAL_ENGINE],
+                prefs[SettingsKeys.ENGINE_AUTO_PRIORITY],
+                prefs[SettingsKeys.OPERA_AUTO_ENABLED] == true,
+            )
+        return BackupSettings(
             splitMode = fromCategory(
                 BackupCategory.SPLIT_TUNNEL in categories,
             ) { prefs[SettingsKeys.SPLIT_MODE] },
             ipv6Enabled = fromCategory(
                 BackupCategory.GENERAL_SETTINGS in categories,
             ) { prefs[SettingsKeys.IPV6_ENABLED] },
-            autoStart = fromCategory(
-                BackupCategory.GENERAL_SETTINGS in categories,
-            ) {
-                val removed = LegacyEngineMigration.removedSelection(
-                    prefs[SettingsKeys.MANUAL_ENGINE],
-                    prefs[SettingsKeys.ENGINE_AUTO_PRIORITY],
-                    prefs[SettingsKeys.OPERA_AUTO_ENABLED] == true,
-                )
-                if (removed || prefs[SettingsKeys.ENGINE_CONFIRMATION_REQUIRED] == true) {
-                    false
-                } else {
-                    prefs[SettingsKeys.AUTO_START]
-                }
-            },
+            autoStart = fromCategory(general) { if (needsConfirmation) false else prefs[SettingsKeys.AUTO_START] },
+            engineConfirmationRequired = true.takeIf { general && needsConfirmation },
             manualEngine = fromCategory(
                 BackupCategory.GENERAL_SETTINGS in categories,
             ) { prefs[SettingsKeys.MANUAL_ENGINE]?.takeUnless(LegacyEngineMigration::isRemoved) },
@@ -169,6 +164,7 @@ class AppBackupManager(
                 BackupCategory.GENERAL_SETTINGS in categories,
             ) { fptnStore?.currentConfig()?.token?.takeIf { it.isNotBlank() } },
         )
+    }
 
     private fun <T> fromCategory(enabled: Boolean, value: () -> T?): T? = if (enabled) value() else null
 
@@ -299,14 +295,15 @@ class AppBackupManager(
             s.engineAutoPriority ?: prefs[SettingsKeys.ENGINE_AUTO_PRIORITY],
             s.operaAutoEnabled ?: (prefs[SettingsKeys.OPERA_AUTO_ENABLED] == true),
         )
-        val restoredAutoStart = if (removedSelection) {
+        if (removedSelection || s.engineConfirmationRequired == true) {
             prefs[SettingsKeys.ENGINE_CONFIRMATION_REQUIRED] = true
+        }
+        if (removedSelection) {
             prefs.remove(SettingsKeys.MANUAL_ENGINE)
-            false
         } else {
             s.manualEngine?.let { prefs[SettingsKeys.MANUAL_ENGINE] = it }
-            if (prefs[SettingsKeys.ENGINE_CONFIRMATION_REQUIRED] == true) false else s.autoStart
         }
+        val restoredAutoStart = if (prefs[SettingsKeys.ENGINE_CONFIRMATION_REQUIRED] == true) false else s.autoStart
         restoredAutoStart?.let { prefs[SettingsKeys.AUTO_START] = it }
         s.uiLocaleTag?.let { prefs[SettingsKeys.UI_LOCALE_TAG] = it }
         s.appMode?.let { prefs[SettingsKeys.APP_MODE] = it }
