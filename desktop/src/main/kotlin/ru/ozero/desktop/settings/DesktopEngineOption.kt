@@ -35,8 +35,37 @@ val DESKTOP_UNAVAILABLE_ENGINE_IDS = setOf(
 internal fun removedDesktopEngine(id: String?): Boolean =
     LegacyEngineMigration.isRemoved(id)
 
-internal fun removedDesktopSelection(manual: String?, last: String?, priority: String?): Boolean =
-    LegacyEngineMigration.removedSelection(manual, priority) || removedDesktopEngine(last)
+internal data class DesktopStoredPriority(
+    val order: List<String>,
+    val valid: Boolean,
+    private val requiresConfirmation: Boolean,
+) {
+    fun allowsAutoConnect(manual: String?, last: String?): Boolean {
+        if (removedDesktopEngine(manual) || removedDesktopEngine(last)) return false
+        return !requiresConfirmation || (manual != null && manual in DESKTOP_SELECTABLE_ENGINE_IDS)
+    }
+}
+
+/** Derive consent and the applied order from the same entries. Defaults never replace a retired choice silently. */
+internal fun parseDesktopPriority(raw: String?): DesktopStoredPriority {
+    if (raw == null) {
+        return DesktopStoredPriority(DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY, valid = true, requiresConfirmation = false)
+    }
+    val entries = raw.split(',').map(String::trim)
+    val surviving = entries.filterNot(::removedDesktopEngine)
+    val migrated = surviving.size != entries.size
+    val known = surviving.filter { it in DESKTOP_SELECTABLE_ENGINE_IDS }.distinct()
+    val maxEntries = DESKTOP_SELECTABLE_ENGINE_IDS.size + DESKTOP_UNAVAILABLE_ENGINE_IDS.size + 1
+    val valid = entries.size <= maxEntries &&
+        entries.distinct().size == entries.size &&
+        known.size == surviving.size
+    val order = if (valid || migrated) known else emptyList()
+    return DesktopStoredPriority(
+        order = order.ifEmpty { DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY },
+        valid = valid,
+        requiresConfirmation = migrated && (!valid || known.isEmpty()),
+    )
+}
 
 // A portable saved preference is not evidence that this installation can run its engine.
 internal fun desktopCanSelectEngine(id: String, gfVpnSupported: Boolean): Boolean =

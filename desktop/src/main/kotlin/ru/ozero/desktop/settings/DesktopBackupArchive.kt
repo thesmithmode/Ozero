@@ -349,9 +349,13 @@ internal object DesktopBackupArchive {
         }
         val preferences = try {
             val removedLast = removedDesktopEngine(preferencesJson.optString("lastEngineId"))
-            val removedSelection = removedDesktopSelection(
-                preferencesJson.optString("manualEngineId"), preferencesJson.optString("lastEngineId"),
-                preferencesJson.optString("engineAutoPriority"),
+            val priority = parseDesktopPriority(
+                preferencesJson.optString("engineAutoPriority").takeIf { preferencesJson.has("engineAutoPriority") },
+            )
+            require(priority.valid) { "Unsupported desktop engine priority" }
+            val allowAutoConnect = priority.allowsAutoConnect(
+                preferencesJson.optString("manualEngineId"),
+                preferencesJson.optString("lastEngineId"),
             )
             val manualEngineId = preferencesJson.optString("manualEngineId")
                 .takeIf { preferencesJson.has("manualEngineId") }
@@ -362,20 +366,6 @@ internal object DesktopBackupArchive {
                         else -> throw IllegalArgumentException("Unsupported desktop engine")
                     }
                 }
-            val engineAutoPriority = preferencesJson.optString("engineAutoPriority")
-                .takeIf { preferencesJson.has("engineAutoPriority") }
-                ?.split(',')
-                ?.let { priority ->
-                    val hasUnsupported = priority.any {
-                        it !in DESKTOP_SELECTABLE_ENGINE_IDS &&
-                            !removedDesktopEngine(it)
-                    }
-                    if (hasUnsupported || priority.distinct().size != priority.size) {
-                        throw IllegalArgumentException("Unsupported desktop engine priority")
-                    }
-                    priority.filterNot { removedDesktopEngine(it) }
-                        .takeIf { it.isNotEmpty() } ?: DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
-                } ?: DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
             DesktopUserPreferences(
                 languageTag = preferencesJson.optString("languageTag").takeIf { preferencesJson.has("languageTag") },
                 lastTabId = preferencesJson.optString("lastTabId").takeIf { preferencesJson.has("lastTabId") },
@@ -386,14 +376,14 @@ internal object DesktopBackupArchive {
                 fptnServerId = preferencesJson.optString("fptnServerId")
                     .takeIf { preferencesJson.has("fptnServerId") },
                 fptnSniDomain = preferencesJson.optString("fptnSniDomain", DEFAULT_FPTN_SNI_DOMAIN),
-                autoConnect = !removedSelection && preferencesJson.optBoolean("autoConnect", false),
+                autoConnect = allowAutoConnect && preferencesJson.optBoolean("autoConnect", false),
                 ipv6Enabled = preferencesJson.optBoolean("ipv6Enabled", false),
                 dnsPresetId = preferencesJson.optString("dnsPresetId", "cf"),
                 splitTunnelMode = runCatching {
                     DesktopSplitTunnelMode.valueOf(preferencesJson.optString("splitTunnelMode", "ALL"))
                 }.getOrDefault(DesktopSplitTunnelMode.ALL),
                 manualEngineId = manualEngineId,
-                engineAutoPriority = engineAutoPriority,
+                engineAutoPriority = priority.order,
                 desktopProxyChainEnabled = preferencesJson.optBoolean("desktopProxyChainEnabled", false),
                 singboxChainProfileIds = preferencesJson.optString("singboxChainProfileIds")
                     .takeIf { preferencesJson.has("singboxChainProfileIds") }

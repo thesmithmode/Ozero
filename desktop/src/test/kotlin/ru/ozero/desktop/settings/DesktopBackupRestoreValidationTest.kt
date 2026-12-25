@@ -133,6 +133,21 @@ class DesktopBackupRestoreValidationTest {
     }
 
     @Test
+    fun `retired backup priorities preserve only the intended engine and still reject unknown entries`() {
+        val password = "archive test password".toCharArray()
+        val preferences = JSONObject().put("autoConnect", true).put("engineAutoPriority", "TGWSS, FPTN")
+        val document = versionSixDocument().put("preferences", preferences)
+        val restored = DesktopBackupArchive.decrypt(legacyArchive(document.toString(), 6, password), password)
+        assertEquals(listOf("FPTN"), restored.preferences.engineAutoPriority)
+        assertEquals(true, restored.preferences.autoConnect)
+        reject(
+            "preferences",
+            preferences.put("engineAutoPriority", "TGWSS,FPTN,UNKNOWN"),
+            "Backup preferences are invalid",
+        )
+    }
+
+    @Test
     fun `legacy priority containing only unavailable engines falls back without dropping the selected tab`() {
         val password = "archive test password".toCharArray()
         val preferences = JSONObject().put("lastTabId", "servers").put("engineAutoPriority", "TGWSS")

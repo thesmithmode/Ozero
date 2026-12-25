@@ -53,6 +53,26 @@ class DesktopPreferencesStoreTest {
     }
 
     @Test
+    fun `retired entries cannot expand an explicit Auto priority to the default engines`() {
+        val file = temporaryDirectory.resolve("retired.properties")
+        val store = DesktopPreferencesStore(file)
+        val cases = listOf(
+            "TGWSS, FPTN" to true,
+            "TGWSS,FPTN,UNKNOWN" to false,
+            "TGWSS,FPTN, FPTN" to false,
+            "TGWSS,FPTN," to false,
+        )
+        for ((raw, allowed) in cases) {
+            Files.writeString(file, "autoConnect=true\nengineAutoPriority=$raw\n")
+            val loaded = store.load()
+            assertEquals(listOf("FPTN"), loaded.engineAutoPriority, raw)
+            assertEquals(allowed, loaded.autoConnect, raw)
+            store.save(loaded)
+            assertEquals(loaded, store.load(), raw)
+        }
+    }
+
+    @Test
     fun `priority containing only removed engines falls back to the full default order`() {
         val file = temporaryDirectory.resolve("preferences.properties")
         Files.writeString(file, "engineAutoPriority=MasterDns\nipv6Enabled=true\n")
