@@ -8,6 +8,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -100,8 +101,10 @@ class StrategyTestViewModel @Inject constructor(
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
-    private val _domainLists = MutableStateFlow<List<DomainList>>(emptyList())
-    val domainLists: StateFlow<List<DomainList>> = _domainLists.asStateFlow()
+    private val domainListOwner = DomainListStateOwner(domainListManager)
+    private val _domainLists = domainListOwner.lists
+    val domainLists: StateFlow<List<DomainList>> = _domainLists
+    val domainListFailure: StateFlow<DomainListFailureReceipt?> = domainListOwner.failure
 
     private val _runSummary = MutableStateFlow("")
     val runSummary: StateFlow<String> = _runSummary.asStateFlow()
@@ -143,9 +146,7 @@ class StrategyTestViewModel @Inject constructor(
             _strategies.value = commands.map { cmd ->
                 byCmd[cmd] ?: StrategyResult(command = cmd)
             }.sortedForUi()
-            _domainLists.value = withContext(ioDispatcher) {
-                runCatching { domainListManager.load() }.getOrDefault(emptyList())
-            }
+            domainListOwner.load(ioDispatcher)
             _settings.value = withContext(ioDispatcher) {
                 runCatching { settingsStore.load() }.getOrDefault(StrategyTestSettings())
             }
@@ -159,27 +160,30 @@ class StrategyTestViewModel @Inject constructor(
     }
 
     fun onToggleDomainList(id: String) {
-        val updated = domainListManager.toggle(_domainLists.value, id)
-        _domainLists.value = updated
-        viewModelScope.launch(ioDispatcher) { runCatching { domainListManager.save(updated) } }
+        editDomainLists { domainListManager.toggle(it, id) }
     }
 
     fun onAddDomainList(name: String, domains: List<String>) {
-        val updated = domainListManager.addCustom(_domainLists.value, name, domains)
-        _domainLists.value = updated
-        viewModelScope.launch(ioDispatcher) { runCatching { domainListManager.save(updated) } }
+        val admittedDomains = domains.toList()
+        editDomainLists { domainListManager.addCustom(it, name, admittedDomains) }
     }
 
     fun onDeleteDomainList(id: String) {
-        val updated = domainListManager.delete(_domainLists.value, id)
-        _domainLists.value = updated
-        viewModelScope.launch(ioDispatcher) { runCatching { domainListManager.save(updated) } }
+        editDomainLists { domainListManager.delete(it, id) }
     }
 
     fun onResetDomainLists() {
-        val updated = domainListManager.resetToDefaults(_domainLists.value)
-        _domainLists.value = updated
-        viewModelScope.launch(ioDispatcher) { runCatching { domainListManager.save(updated) } }
+        editDomainLists(domainListManager::resetToDefaults)
+    }
+
+    fun onDomainListErrorDismiss(id: Long) {
+        domainListOwner.dismissFailure(id)
+    }
+
+    private fun editDomainLists(transform: (List<DomainList>) -> List<DomainList>) {
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            domainListOwner.edit(ioDispatcher, transform)
+        }
     }
 
     fun onSettingsChange(newSettings: StrategyTestSettings) {

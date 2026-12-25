@@ -1,5 +1,6 @@
 package ru.ozero.app.ui.stats
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import ru.ozero.corestorage.dao.SessionStatsDao
 import ru.ozero.corestorage.entity.SessionStatsEntity
+import java.io.IOException
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -371,7 +373,7 @@ class TrafficStatsViewModelTest {
     }
 
     @Test
-    fun `deleting the last selected engine reveals remaining completed history`() = runTest {
+    fun `deleting last matching session preserves selection until explicit reset`() = runTest {
         val now = System.currentTimeMillis()
         dao.flow.value = listOf(
             sample(1L, engineId = "A", startedAt = now - 10_000L),
@@ -387,14 +389,21 @@ class TrafficStatsViewModelTest {
         advanceUntilIdle()
 
         assertEquals(listOf("B"), vm.availableEngines.value)
+        assertEquals(setOf("A"), vm.engineFilter.value)
+        assertEquals(emptyList(), vm.sessions.value)
+        assertEquals(TrafficSummary(0L, 0L, 0, 0L), vm.summary.value)
+        assertEquals(TrafficChartData.Empty, vm.chartData.value)
+        assertEquals(listOf(1L), dao.deletedIds)
+
+        vm.clearEngineFilter()
+        advanceUntilIdle()
         assertEquals(emptySet<String>(), vm.engineFilter.value)
         assertEquals(listOf(2L), vm.sessions.value.map { it.id })
         assertEquals(TrafficSummary(300L, 400L, 1, 5_000L), vm.summary.value)
-        assertEquals(listOf(1L), dao.deletedIds)
     }
 
     @Test
-    fun `removing a selected engine preserves another selected engine and later data updates`() = runTest {
+    fun `removing one selected engine preserves both choices and matching returns`() = runTest {
         val now = System.currentTimeMillis()
         val first = sample(1L, engineId = "A", startedAt = now - 15_000L)
         val second = sample(2L, engineId = "B", startedAt = now - 10_000L)
@@ -409,18 +418,24 @@ class TrafficStatsViewModelTest {
         vm.deleteSession(1L)
         advanceUntilIdle()
         assertEquals(listOf("B", "C"), vm.availableEngines.value)
-        assertEquals(setOf("B"), vm.engineFilter.value)
+        assertEquals(setOf("A", "B"), vm.engineFilter.value)
         assertEquals(listOf(2L), vm.sessions.value.map { it.id })
 
-        dao.flow.value = listOf(second.copy(rxBytes = 450L), other)
+        val updated = second.copy(rxBytes = 450L)
+        dao.flow.value = listOf(updated, other)
         advanceUntilIdle()
-        assertEquals(setOf("B"), vm.engineFilter.value)
+        assertEquals(setOf("A", "B"), vm.engineFilter.value)
         assertEquals(listOf(2L), vm.sessions.value.map { it.id })
         assertEquals(450L, vm.summary.value.totalRx)
+
+        dao.flow.value = listOf(updated, other, first.copy(id = 4L))
+        advanceUntilIdle()
+        assertEquals(setOf("A", "B"), vm.engineFilter.value)
+        assertEquals(setOf(2L, 4L), vm.sessions.value.map { it.id }.toSet())
     }
 
     @Test
-    fun `clearing completed history does not leave a filter masking the next session`() = runTest {
+    fun `clearing completed history preserves selection for returning matching sessions`() = runTest {
         val now = System.currentTimeMillis()
         dao.flow.value = listOf(
             sample(1L, engineId = "A", startedAt = now - 10_000L),
@@ -434,14 +449,50 @@ class TrafficStatsViewModelTest {
         vm.clearSessions()
         advanceUntilIdle()
         assertEquals(emptyList(), vm.availableEngines.value)
-        assertEquals(emptySet<String>(), vm.engineFilter.value)
+        assertEquals(setOf("A"), vm.engineFilter.value)
         assertEquals(emptyList(), vm.sessions.value)
 
-        dao.flow.value = listOf(sample(3L, engineId = "B", startedAt = now - 6_000L))
+        val other = sample(3L, engineId = "B", startedAt = now - 6_000L)
+        dao.flow.value = listOf(other)
         advanceUntilIdle()
-        assertEquals(listOf(3L), vm.sessions.value.map { it.id })
+        assertEquals(emptyList(), vm.sessions.value)
+        assertEquals(setOf("A"), vm.engineFilter.value)
+        dao.flow.value = listOf(other, sample(4L, engineId = "A", startedAt = now - 4_000L))
+        advanceUntilIdle()
+        assertEquals(listOf(4L), vm.sessions.value.map { it.id })
         assertEquals(1, vm.summary.value.sessionCount)
         assertEquals(1, dao.clearCompletedCalls)
+    }
+
+    @Test
+    fun `passive history refresh preserves period and filter until selected engine returns`() = runTest {
+        val now = System.currentTimeMillis()
+        val first = sample(1L, engineId = "A", startedAt = now - 10_000L)
+        val second = sample(2L, engineId = "B", startedAt = now - 8_000L)
+        dao.flow.value = listOf(first, second)
+        val vm = vm()
+        advanceUntilIdle()
+        vm.setTimeframe(TrafficTimeframe.MONTH)
+        advanceUntilIdle()
+        vm.toggleEngineFilter("A")
+        advanceUntilIdle()
+
+        dao.flow.value = listOf(second)
+        advanceUntilIdle()
+        assertEquals(TrafficTimeframe.MONTH, vm.timeframe.value)
+        assertEquals(setOf("A"), vm.engineFilter.value)
+        assertEquals(emptyList(), vm.sessions.value)
+        assertEquals(TrafficChartData.Empty, vm.chartData.value)
+        dao.flow.value = emptyList()
+        advanceUntilIdle()
+        assertEquals(setOf("A"), vm.engineFilter.value)
+
+        dao.flow.value = listOf(second, first.copy(id = 3L, rxBytes = 5_000L))
+        advanceUntilIdle()
+        assertEquals(TrafficTimeframe.MONTH, vm.timeframe.value)
+        assertEquals(setOf("A"), vm.engineFilter.value)
+        assertEquals(listOf(3L), vm.sessions.value.map { it.id })
+        assertEquals(5_000L, vm.summary.value.totalRx)
     }
 
     @Test
@@ -466,6 +517,83 @@ class TrafficStatsViewModelTest {
 
         assertEquals(1, dao.clearCompletedCalls)
         assertEquals(emptyList(), vm.sessions.value)
+    }
+
+    @Test
+    fun `failed deletion keeps saved history and allows a deliberate retry`() = runTest {
+        dao.flow.value = listOf(sample(1L), sample(2L))
+        val vm = vm()
+        advanceUntilIdle()
+
+        dao.failDelete = true
+        vm.deleteSession(1L)
+        advanceUntilIdle()
+        assertEquals(setOf(1L, 2L), vm.sessions.value.map { it.id }.toSet())
+        assertEquals(emptyList(), dao.deletedIds)
+
+        dao.failDelete = false
+        vm.deleteSession(1L)
+        advanceUntilIdle()
+        assertEquals(listOf(1L), dao.deletedIds)
+        assertEquals(listOf(2L), vm.sessions.value.map { it.id })
+    }
+
+    @Test
+    fun `failed clear keeps saved history and allows a deliberate retry`() = runTest {
+        dao.flow.value = listOf(sample(1L), sample(2L))
+        val vm = vm()
+        advanceUntilIdle()
+
+        dao.failClear = true
+        vm.clearSessions()
+        advanceUntilIdle()
+        assertEquals(setOf(1L, 2L), vm.sessions.value.map { it.id }.toSet())
+        assertEquals(0, dao.clearCompletedCalls)
+
+        dao.failClear = false
+        vm.clearSessions()
+        advanceUntilIdle()
+        assertEquals(1, dao.clearCompletedCalls)
+        assertEquals(emptyList(), vm.sessions.value)
+    }
+
+    @Test
+    fun `newer history failure survives stale acknowledgement and cancellation is not a failure`() = runTest {
+        dao.flow.value = listOf(sample(1L), sample(2L))
+        val vm = vm()
+        advanceUntilIdle()
+
+        dao.failDelete = true
+        vm.deleteSession(1L)
+        advanceUntilIdle()
+        val deletion = checkNotNull(vm.historyMutationFailure.value)
+        assertEquals(HistoryMutationAction.DELETE, deletion.action)
+
+        dao.failClear = true
+        vm.clearSessions()
+        advanceUntilIdle()
+        val clear = checkNotNull(vm.historyMutationFailure.value)
+        assertEquals(HistoryMutationAction.CLEAR, clear.action)
+        assertTrue(clear.id > deletion.id)
+        vm.dismissHistoryMutationFailure(deletion.id)
+        assertEquals(clear, vm.historyMutationFailure.value)
+        vm.dismissHistoryMutationFailure(clear.id)
+        assertEquals(null, vm.historyMutationFailure.value)
+        assertEquals(setOf(1L, 2L), vm.sessions.value.map { it.id }.toSet())
+
+        dao.failDelete = false
+        dao.cancelDelete = true
+        vm.deleteSession(1L)
+        advanceUntilIdle()
+        assertEquals(null, vm.historyMutationFailure.value)
+        assertEquals(emptyList(), dao.deletedIds)
+        assertEquals(setOf(1L, 2L), vm.sessions.value.map { it.id }.toSet())
+
+        dao.cancelDelete = false
+        vm.deleteSession(1L)
+        advanceUntilIdle()
+        assertEquals(listOf(1L), dao.deletedIds)
+        assertEquals(listOf(2L), vm.sessions.value.map { it.id })
     }
 
     @Nested
@@ -606,6 +734,9 @@ class TrafficStatsViewModelTest {
         var observeAllCalled: Boolean = false
         val deletedIds = mutableListOf<Long>()
         var clearCompletedCalls: Int = 0
+        var failDelete: Boolean = false
+        var cancelDelete: Boolean = false
+        var failClear: Boolean = false
 
         override fun observeRecent(limit: Int): Flow<List<SessionStatsEntity>> = flow
 
@@ -633,12 +764,15 @@ class TrafficStatsViewModelTest {
         override suspend fun deleteOlderThan(olderThan: Long): Int = 0
 
         override suspend fun deleteById(id: Long): Int {
+            if (cancelDelete) throw CancellationException("synthetic cancelled history write")
+            if (failDelete) throw IOException("synthetic local deletion failure")
             deletedIds += id
             flow.value = flow.value.filterNot { it.id == id }
             return 1
         }
 
         override suspend fun deleteCompleted(): Int {
+            if (failClear) throw IOException("synthetic local clear failure")
             clearCompletedCalls += 1
             val count = flow.value.count { it.endedAt != null }
             flow.value = flow.value.filter { it.endedAt == null }

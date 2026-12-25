@@ -43,6 +43,13 @@ class DomainListManager(
 
     fun save(lists: List<DomainList>) = store.save(lists)
 
+    /** Apply a logical edit to current owned data and return the committed managed view. */
+    fun update(transform: (List<DomainList>) -> List<DomainList>): List<DomainList> =
+        syncBuiltIns(store.update { current -> transform(syncBuiltIns(current)) })
+
+    /** Read the latest managed view without seeding or performing another edit. */
+    fun readCommitted(): List<DomainList>? = store.readCommitted()?.let(::syncBuiltIns)
+
     companion object {
         val BUILT_IN_CONFIGS = DomainListPolicy.BUILT_IN_CONFIGS
     }

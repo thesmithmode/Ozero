@@ -3,6 +3,7 @@ package ru.ozero.app.ui.stats
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -28,11 +29,14 @@ class TrafficStatsViewModel @Inject constructor(
     private val engineFilterRef = MutableStateFlow<Set<String>>(emptySet())
     private val sessionsExpandedRef = MutableStateFlow(false)
     private val sessionSortRef = MutableStateFlow(SessionSort.TIME_DESC)
+    private val historyMutationFailureRef = MutableStateFlow<HistoryMutationFailure?>(null)
+    private var nextHistoryFailureId = 0L
 
     val timeframe: StateFlow<TrafficTimeframe> = timeframeRef.asStateFlow()
     val engineFilter: StateFlow<Set<String>> = engineFilterRef.asStateFlow()
     val sessionsExpanded: StateFlow<Boolean> = sessionsExpandedRef.asStateFlow()
     val sessionSort: StateFlow<SessionSort> = sessionSortRef.asStateFlow()
+    internal val historyMutationFailure = historyMutationFailureRef.asStateFlow()
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val rawSessions: StateFlow<List<SessionStatsEntity>> =
@@ -119,16 +123,6 @@ class TrafficStatsViewModel @Inject constructor(
                 initialValue = emptyList(),
             )
 
-    init {
-        viewModelScope.launch {
-            availableEngines.collect { engines ->
-                // Deleting the last matching session must not leave a hidden filter masking the remaining history.
-                val available = engines.toSet()
-                engineFilterRef.update { selected -> selected.intersect(available) }
-            }
-        }
-    }
-
     fun setTimeframe(tf: TrafficTimeframe) {
         timeframeRef.value = tf
         engineFilterRef.value = emptySet()
@@ -153,15 +147,27 @@ class TrafficStatsViewModel @Inject constructor(
     }
 
     fun deleteSession(id: Long) {
-        viewModelScope.launch {
-            dao.deleteById(id)
-        }
+        launchHistoryMutation(HistoryMutationAction.DELETE) { dao.deleteById(id) }
     }
 
     fun clearSessions() {
+        launchHistoryMutation(HistoryMutationAction.CLEAR) { dao.deleteCompleted() }
+    }
+
+    private fun launchHistoryMutation(
+        action: HistoryMutationAction,
+        mutate: suspend () -> Unit,
+    ) {
         viewModelScope.launch {
-            dao.deleteCompleted()
+            runCatching { mutate() }.onFailure { failure ->
+                if (failure is CancellationException || failure !is Exception) throw failure
+                historyMutationFailureRef.value = HistoryMutationFailure(++nextHistoryFailureId, action)
+            }
         }
+    }
+
+    internal fun dismissHistoryMutationFailure(id: Long) {
+        historyMutationFailureRef.update { failure -> failure?.takeUnless { it.id == id } }
     }
 
     internal companion object {
@@ -221,3 +227,7 @@ class TrafficStatsViewModel @Inject constructor(
         }
     }
 }
+
+internal enum class HistoryMutationAction { DELETE, CLEAR }
+
+internal data class HistoryMutationFailure(val id: Long, val action: HistoryMutationAction)

@@ -797,17 +797,21 @@ internal abstract class StrategyViewModelFixture {
 
     protected fun defaultSites() = listOf("a.example", "b.example")
 
-    protected fun newVm(sites: List<String> = defaultSites()): StrategyTestViewModel =
-        newVmWithContext(mockk(relaxed = true), sites)
+    protected fun newVm(
+        sites: List<String> = defaultSites(),
+        domainListStore: DomainListStore = domainStore,
+    ): StrategyTestViewModel =
+        newVmWithContext(mockk(relaxed = true), sites, domainListStore)
 
     protected fun newVmWithContext(
         context: Context,
         sites: List<String> = defaultSites(),
+        domainListStore: DomainListStore = domainStore,
     ): StrategyTestViewModel {
         val builtIns = listOf(
             DomainList(id = "test", name = "Test", domains = sites, isActive = true, isBuiltIn = true),
         )
-        val manager = DomainListManager(domainStore, builtIns)
+        val manager = DomainListManager(domainListStore, builtIns)
         return StrategyTestViewModel(
             context = context,
             repository = repo,
@@ -932,6 +936,11 @@ internal abstract class StrategyViewModelFixture {
         override fun save(lists: List<DomainList>) {
             data = lists
         }
+
+        override fun update(transform: (List<DomainList>) -> List<DomainList>): List<DomainList> =
+            transform(data).also { data = it }
+
+        override fun readCommitted(): List<DomainList> = data
     }
 
     protected class FakeSettingsRepository : SettingsRepository {

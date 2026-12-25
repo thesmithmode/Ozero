@@ -74,6 +74,7 @@ fun StrategyTestScreen(
     val isRunning by viewModel.isRunning.collectAsStateWithLifecycle()
     val strategies by viewModel.strategies.collectAsStateWithLifecycle()
     val domainLists by viewModel.domainLists.collectAsStateWithLifecycle()
+    val domainListFailure = viewModel.domainListFailure.collectAsStateWithLifecycle().value
     val savedStrategies by viewModel.savedStrategies.collectAsStateWithLifecycle()
     val evolutionState by viewModel.evolutionState.collectAsStateWithLifecycle()
     val runSummary by viewModel.runSummary.collectAsStateWithLifecycle()
@@ -97,16 +98,17 @@ fun StrategyTestScreen(
     val errorText = when (errorMessage) {
         StrategyTestError.VpnRunning -> stringResource(R.string.strategy_test_vpn_running_error)
         StrategyTestError.NoSites -> stringResource(R.string.strategy_test_no_sites)
-        null -> null
+        null -> domainListFailureText(domainListFailure?.kind)
     }
     if (errorText != null) {
+        val dismissError = strategyFailureDismiss(viewModel, errorMessage, domainListFailure)
         AlertDialog(
             modifier = Modifier.testTag("strategy_test_error_dialog"),
-            onDismissRequest = viewModel::onErrorDismiss,
+            onDismissRequest = dismissError,
             title = { Text(stringResource(R.string.error_generic)) },
             text = { Text(errorText) },
             confirmButton = {
-                TextButton(onClick = viewModel::onErrorDismiss) {
+                TextButton(onClick = dismissError) {
                     Text(stringResource(R.string.strategy_test_error_close))
                 }
             },
@@ -184,6 +186,24 @@ fun StrategyTestScreen(
         onApply = viewModel::onApply,
         onToggleSave = viewModel::onToggleSave,
     )
+}
+
+private fun strategyFailureDismiss(
+    viewModel: StrategyTestViewModel,
+    scanError: StrategyTestError?,
+    receipt: DomainListFailureReceipt?,
+): () -> Unit = if (scanError != null) {
+    viewModel::onErrorDismiss
+} else {
+    { receipt?.let { viewModel.onDomainListErrorDismiss(it.id) } }
+}
+
+@Composable
+private fun domainListFailureText(failure: DomainListFailure?): String? = when (failure) {
+    DomainListFailure.Read -> stringResource(R.string.domain_list_read_failed)
+    DomainListFailure.Write -> stringResource(R.string.domain_list_write_failed)
+    DomainListFailure.InvalidDomain -> stringResource(R.string.domain_list_invalid_domain)
+    null -> null
 }
 
 internal enum class SheetTarget { Saved, Settings, DomainLists }
@@ -460,6 +480,7 @@ private fun AddDomainListDialog(
 ) {
     var name by rememberSaveable { mutableStateOf("") }
     var sitesText by rememberSaveable { mutableStateOf("") }
+    var invalidDomain by rememberSaveable { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.domain_list_add_title)) },
@@ -474,9 +495,18 @@ private fun AddDomainListDialog(
                 )
                 OutlinedTextField(
                     value = sitesText,
-                    onValueChange = { sitesText = it },
+                    onValueChange = {
+                        sitesText = it
+                        invalidDomain = false
+                    },
                     label = { Text(stringResource(R.string.domain_list_sites_hint)) },
                     modifier = Modifier.fillMaxWidth().testTag("add_list_sites"),
+                    isError = invalidDomain,
+                    supportingText = if (invalidDomain) {
+                        { Text(stringResource(R.string.domain_list_invalid_domain)) }
+                    } else {
+                        null
+                    },
                     minLines = 3,
                     maxLines = 8,
                 )
@@ -485,8 +515,12 @@ private fun AddDomainListDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    val sites = sitesText.lines().map(String::trim).filter(String::isNotEmpty)
-                    if (name.isNotBlank() && sites.isNotEmpty()) onConfirm(name.trim(), sites)
+                    val sites = parseDomainListDraft(sitesText)
+                    when {
+                        name.isBlank() || sites.isEmpty() -> Unit
+                        sites.any { !isValidDomainListEntry(it) } -> invalidDomain = true
+                        else -> onConfirm(name.trim(), sites)
+                    }
                 },
                 modifier = Modifier.testTag("add_list_confirm"),
             ) {

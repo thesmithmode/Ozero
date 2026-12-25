@@ -152,6 +152,7 @@
     <string name="stats_history_period_week">Semaine</string>
     <string name="stats_history_period_month">Mois</string>
     <string name="stats_history_filter_clear">Effacer les filtres</string>
+    <string name="stats_history_write_failed">Impossible de modifier l’historique du trafic. Réessayez.</string>
     <string name="stats_history_traffic">↓ %1$s   ↑ %2$s</string>
     <string name="urnetwork_peer_count_label">Pairs: %1$d</string>
     <string name="urnetwork_peer_searching">Pairs indisponibles, nouvelle tentative %1$d s</string>
@@ -209,6 +210,9 @@
     <string name="domain_list_sites_hint">Sites (one per line)</string>
     <string name="domain_list_add_title">New list</string>
     <string name="domain_list_save">Save</string>
+    <string name="domain_list_read_failed">Impossible de lire les listes de domaines. Vérifiez l’accès au stockage.</string>
+    <string name="domain_list_write_failed">Impossible de confirmer la sauvegarde des listes de domaines. Vérifiez les listes avant de réessayer.</string>
+    <string name="domain_list_invalid_domain">Saisissez des noms de domaine valides, un par ligne.</string>
     <string name="domain_list_cancel">Cancel</string>
     <string name="saved_strategies_title">Saved Strategies</string>
     <string name="saved_strategies_empty">No saved strategies</string>

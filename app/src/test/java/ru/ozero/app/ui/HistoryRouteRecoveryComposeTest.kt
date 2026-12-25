@@ -52,6 +52,7 @@ import ru.ozero.app.ui.logs.copyToClipboard
 import ru.ozero.app.ui.stats.TrafficStatsTestTags
 import ru.ozero.app.ui.stats.TrafficStatsViewModel
 import ru.ozero.app.ui.stats.TrafficTimeframe
+import ru.ozero.app.ui.strategy.DomainListFailureReceipt
 import ru.ozero.app.ui.strategy.EvolutionUiPhase
 import ru.ozero.app.ui.strategy.EvolutionUiState
 import ru.ozero.app.ui.strategy.SavedStrategy
@@ -262,6 +263,7 @@ class HistoryRouteRecoveryComposeTest {
         every { model.isRunning } returns running
         every { model.strategies } returns MutableStateFlow(emptyList())
         every { model.domainLists } returns MutableStateFlow(emptyList())
+        every { model.domainListFailure } returns MutableStateFlow<DomainListFailureReceipt?>(null)
         every { model.savedStrategies } returns MutableStateFlow(listOf(SavedStrategy("a", "sample", "saved")))
         every { model.evolutionState } returns progress
         every { model.runSummary } returns MutableStateFlow("phase one")

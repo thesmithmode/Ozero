@@ -5,6 +5,19 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 
+private val DOMAIN_REGEX = Regex(
+    "^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?" +
+        "(\\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$",
+)
+
+internal fun parseDomainListDraft(text: String): List<String> =
+    text.lines().map(String::trim).filter(String::isNotEmpty)
+
+internal fun isValidDomainListEntry(domain: String): Boolean =
+    domain.length in 1..253 && DOMAIN_REGEX.matches(domain)
+
+internal class InvalidDomainListInputException : IOException("Invalid local domain-list input")
+
 interface DomainListStore {
     data class ManagedLoad(val lists: List<DomainList>, val defaultsSeeded: Boolean)
 
@@ -18,6 +31,12 @@ interface DomainListStore {
     fun load(): List<DomainList>
     fun loadForBackup(): List<DomainList> = throw IOException("Local domain-list backup read is unavailable")
     fun save(lists: List<DomainList>)
+    fun update(transform: (List<DomainList>) -> List<DomainList>): List<DomainList> =
+        throw IOException("Local domain-list committed mutation is unavailable")
+
+    fun readCommitted(): List<DomainList>? =
+        throw IOException("Local domain-list committed read is unavailable")
+
     fun prepareBackupWrite(lists: List<DomainList>): PreparedStrategyBackupWrite =
         throw IOException("Local domain-list backup snapshot is unavailable")
 }
@@ -69,25 +88,37 @@ class FileDomainListStore(
                 require(!o.has("isActive") || o.opt("isActive") is Boolean)
                 require(!o.has("isBuiltIn") || o.opt("isBuiltIn") is Boolean)
                 require((0 until domainsArr.length()).all { domainsArr.opt(it) is String })
-                require(domains.all(::isValidDomain))
+                require(domains.all(::isValidDomainListEntry))
             }
             DomainList(
                 id = o.getString("id"),
                 name = o.getString("name"),
-                domains = domains.filter(::isValidDomain),
+                domains = domains.filter(::isValidDomainListEntry),
                 isActive = o.optBoolean("isActive", true),
                 isBuiltIn = o.optBoolean("isBuiltIn", false),
             )
         }
-
-    private fun isValidDomain(d: String): Boolean =
-        d.length in 1..253 && DOMAIN_REGEX.matches(d)
 
     @Synchronized
     override fun save(lists: List<DomainList>) {
         val payload = serialize(lists)
         backupFile.markInteractiveWrite()
         runCatching { file.writeText(payload) }
+    }
+
+    override fun update(transform: (List<DomainList>) -> List<DomainList>): List<DomainList> =
+        backupFile.writeCommitted { before ->
+            val stored = before?.let(::decodeManagementSource).orEmpty()
+            val updated = transform(stored)
+            if (updated.any { list -> list.domains.any { !isValidDomainListEntry(it) } }) {
+                throw InvalidDomainListInputException()
+            }
+            val replacement = serialize(updated).toByteArray(Charsets.UTF_8)
+            replacement to decode(decodeStrategyBackupArray(replacement), strict = true)
+        }
+
+    override fun readCommitted(): List<DomainList>? = backupFile.readOrWriteCommitted { before ->
+        null to before?.let(::decodeManagementSource)
     }
 
     override fun prepareBackupWrite(lists: List<DomainList>): PreparedStrategyBackupWrite =
@@ -108,12 +139,5 @@ class FileDomainListStore(
             )
         }
         return array.toString()
-    }
-
-    private companion object {
-        val DOMAIN_REGEX = Regex(
-            "^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?" +
-                "(\\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$",
-        )
     }
 }

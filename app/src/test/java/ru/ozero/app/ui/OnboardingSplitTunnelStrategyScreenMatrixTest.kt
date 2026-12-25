@@ -30,6 +30,7 @@ import ru.ozero.app.ui.splittunnel.SplitTunnelScreen
 import ru.ozero.app.ui.splittunnel.SplitTunnelTestTags
 import ru.ozero.app.ui.splittunnel.SplitTunnelUiState
 import ru.ozero.app.ui.splittunnel.SplitTunnelViewModel
+import ru.ozero.app.ui.strategy.DomainListFailureReceipt
 import ru.ozero.app.ui.strategy.EvolutionUiState
 import ru.ozero.app.ui.strategy.StrategyTestScreen
 import ru.ozero.app.ui.strategy.StrategyTestSettings
@@ -158,6 +159,7 @@ class OnboardingSplitTunnelStrategyScreenMatrixTest {
         every { viewModel.isRunning } returns MutableStateFlow(false)
         every { viewModel.strategies } returns MutableStateFlow(emptyList())
         every { viewModel.domainLists } returns MutableStateFlow(emptyList())
+        every { viewModel.domainListFailure } returns MutableStateFlow<DomainListFailureReceipt?>(null)
         every { viewModel.savedStrategies } returns MutableStateFlow(emptyList())
         every { viewModel.evolutionState } returns MutableStateFlow<EvolutionUiState?>(null)
         every { viewModel.runSummary } returns MutableStateFlow("")

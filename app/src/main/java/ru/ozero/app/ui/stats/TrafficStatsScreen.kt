@@ -37,11 +37,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -130,6 +134,14 @@ fun TrafficStatsScreen(
     val sessions by viewModel.sessions.collectAsStateWithLifecycle()
     val sessionsExpanded by viewModel.sessionsExpanded.collectAsStateWithLifecycle()
     val sessionSort by viewModel.sessionSort.collectAsStateWithLifecycle()
+    val historyMutationFailure by viewModel.historyMutationFailure.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    val historyFailureMessage = stringResource(R.string.stats_history_write_failed)
+    LaunchedEffect(historyMutationFailure?.id) {
+        val failure = historyMutationFailure ?: return@LaunchedEffect
+        snackbar.showSnackbar(historyFailureMessage, duration = SnackbarDuration.Long)
+        viewModel.dismissHistoryMutationFailure(failure.id)
+    }
 
     TrafficStatsScreenContent(
         state = TrafficStatsScreenState(
@@ -153,6 +165,7 @@ fun TrafficStatsScreen(
             onClearSessions = viewModel::clearSessions,
             onDeleteSession = viewModel::deleteSession,
         ),
+        snackbarHost = { SnackbarHost(snackbar) },
     )
 }
 
@@ -161,12 +174,14 @@ fun TrafficStatsScreen(
 internal fun TrafficStatsScreenContent(
     state: TrafficStatsScreenState,
     callbacks: TrafficStatsScreenCallbacks,
+    snackbarHost: @Composable () -> Unit = {},
 ) {
     BackHandler(onBack = callbacks.onBack)
     val chartHeight = if (LocalDensity.current.fontScale > 1f) 216.dp else 180.dp
 
     Scaffold(
         modifier = Modifier.testTag(TrafficStatsTestTags.ROOT),
+        snackbarHost = snackbarHost,
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.stats_traffic_title)) },
@@ -191,10 +206,10 @@ internal fun TrafficStatsScreenContent(
                     onSelect = callbacks.onTimeframeSelect,
                 )
             }
-            if (state.availableEngines.size > 1) {
+            if (state.availableEngines.size > 1 || state.engineFilter.isNotEmpty()) {
                 item {
                     EngineFilterRow(
-                        engines = state.availableEngines,
+                        engines = (state.availableEngines + state.engineFilter).distinct().sorted(),
                         selected = state.engineFilter,
                         onToggle = callbacks.onEngineToggle,
                         onClear = callbacks.onEngineClear,

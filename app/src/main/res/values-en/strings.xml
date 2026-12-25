@@ -214,6 +214,9 @@
     <string name="domain_list_sites_hint">Sites (one per line)</string>
     <string name="domain_list_add_title">New list</string>
     <string name="domain_list_save">Save</string>
+    <string name="domain_list_read_failed">Could not read domain lists. Check storage access.</string>
+    <string name="domain_list_write_failed">Could not verify that domain lists were saved. Check the lists before trying again.</string>
+    <string name="domain_list_invalid_domain">Enter valid domain names, one per line.</string>
     <string name="domain_list_cancel">Cancel</string>
     <string name="saved_strategies_title">Saved Strategies</string>
 <string name="saved_strategies_empty">No saved strategies</string>
@@ -388,6 +391,7 @@
     <string name="stats_history_clear_confirm">Clear</string>
     <string name="stats_history_clear_cancel">Cancel</string>
     <string name="stats_history_filter_clear">Clear filters</string>
+    <string name="stats_history_write_failed">Could not change traffic history. Try again.</string>
     <string name="engine_chip_auto">Auto</string>
 
     <string name="mode_expert_badge">EXPERT</string>

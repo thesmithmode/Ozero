@@ -36,6 +36,7 @@ import ru.ozero.app.R
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.corestorage.dao.SessionStatsDao
 import ru.ozero.corestorage.entity.SessionStatsEntity
+import java.io.IOException
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w800dp-h1400dp-mdpi")
@@ -164,6 +165,95 @@ class TrafficStatsScreenInteractionTest {
     }
 
     @Test
+    fun deletingFilteredSessionLeavesSelectionVisibleAndResetRevealsRemainingRows() {
+        render(rows)
+        val reset = label(R.string.stats_history_filter_clear)
+        rule.onNodeWithTag("engine_filter_legacy").performClick()
+        expand(1)
+        rule.onNodeWithTag("delete_session_2").performScrollTo().performClick()
+        rule.onNodeWithTag("delete_session_2").assertDoesNotExist()
+        rule.onNodeWithTag(TrafficStatsTestTags.CHART).assertDoesNotExist()
+        rule.onNodeWithTag("clear_sessions").assertDoesNotExist()
+        rule.runOnIdle {
+            assertEquals(listOf("BYEDPI"), model.availableEngines.value)
+            assertEquals(setOf("legacy"), model.engineFilter.value)
+            assertEquals(emptyList<SessionStatsEntity>(), model.sessions.value)
+        }
+        rule.onNodeWithTag("engine_filter_legacy").assertIsDisplayed()
+        rule.onNodeWithText(reset).assertIsDisplayed().performClick()
+        rule.runOnIdle {
+            assertTrue(model.engineFilter.value.isEmpty())
+            assertEquals(listOf(1L), model.sessions.value.map { it.id })
+        }
+        rule.onNodeWithTag("delete_session_1").assertExists()
+        rule.onNodeWithText(reset).assertDoesNotExist()
+        assertEquals(listOf(2L), dao.deletedIds)
+    }
+
+    @Test
+    fun unavailableSelectionCanBeDeselectedEvenWhenHistoryIsEmpty() {
+        render(rows)
+        val reset = label(R.string.stats_history_filter_clear)
+        rule.onNodeWithTag("engine_filter_legacy").performClick()
+        rule.runOnIdle { dao.flow.value = emptyList() }
+        rule.onNodeWithTag(TrafficStatsTestTags.CHART).assertDoesNotExist()
+        rule.onNodeWithText(reset).assertIsDisplayed()
+        rule.runOnIdle {
+            assertTrue(model.availableEngines.value.isEmpty())
+            assertEquals(setOf("legacy"), model.engineFilter.value)
+        }
+        rule.onNodeWithTag("engine_filter_legacy").assertIsDisplayed().performClick()
+        rule.onNodeWithText(reset).assertDoesNotExist()
+        rule.runOnIdle {
+            assertTrue(model.engineFilter.value.isEmpty())
+            dao.flow.value = listOf(session(1, "BYEDPI", 1024))
+        }
+        rule.runOnIdle { assertEquals(listOf(1L), model.sessions.value.map { it.id }) }
+    }
+
+    @Test
+    fun failedDeleteShowsFeedbackAndLeavesRowsAvailableForRetry() {
+        render(rows)
+        expand(2)
+        val failure = label(R.string.stats_history_write_failed)
+
+        rule.onNodeWithText(failure).assertDoesNotExist()
+        rule.runOnIdle { dao.failDelete = true }
+        rule.onNodeWithTag("delete_session_2").performScrollTo().performClick()
+        rule.onNodeWithText(failure).assertIsDisplayed()
+        rule.runOnIdle { assertEquals(HistoryMutationAction.DELETE, model.historyMutationFailure.value?.action) }
+        rule.onAllNodesWithTag("session_card").assertCountEquals(2)
+        assertEquals(emptyList<Long>(), dao.deletedIds)
+
+        rule.runOnIdle { dao.failDelete = false }
+        rule.onNodeWithTag("delete_session_2").performScrollTo().performClick()
+        rule.onNodeWithTag("delete_session_2").assertDoesNotExist()
+        assertEquals(listOf(2L), dao.deletedIds)
+    }
+
+    @Test
+    fun failedClearShowsFeedbackAndLeavesRowsAvailableForRetry() {
+        render(rows.take(1))
+        expand(1)
+        val failure = label(R.string.stats_history_write_failed)
+
+        rule.onNodeWithText(failure).assertDoesNotExist()
+        rule.runOnIdle { dao.failClear = true }
+        rule.onNodeWithTag("clear_sessions").performClick()
+        rule.onNodeWithText(label(R.string.stats_history_clear_confirm)).performClick()
+        rule.onNodeWithText(failure).assertIsDisplayed()
+        rule.runOnIdle { assertEquals(HistoryMutationAction.CLEAR, model.historyMutationFailure.value?.action) }
+        rule.onNodeWithTag("delete_session_1").assertExists()
+        assertEquals(0, dao.clearCompletedCalls)
+
+        rule.runOnIdle { dao.failClear = false }
+        rule.onNodeWithTag("clear_sessions").performClick()
+        rule.onNodeWithText(label(R.string.stats_history_clear_confirm)).performClick()
+        rule.onNodeWithTag("delete_session_1").assertDoesNotExist()
+        assertEquals(1, dao.clearCompletedCalls)
+    }
+
+    @Test
     fun chartUsesFewerAxisLabelsAtLargeScaleAndRendersZeroAndMissingData() {
         render(rows)
         fun checkAxes(x: Int, y: Int) {
@@ -192,6 +282,8 @@ class TrafficStatsScreenInteractionTest {
         var observeAllCalled: Boolean = false
         val deletedIds = mutableListOf<Long>()
         var clearCompletedCalls: Int = 0
+        var failDelete = false
+        var failClear = false
 
         override fun observeRecent(limit: Int): Flow<List<SessionStatsEntity>> = flow
 
@@ -216,12 +308,14 @@ class TrafficStatsScreenInteractionTest {
         override suspend fun deleteOlderThan(olderThan: Long): Int = 0
 
         override suspend fun deleteById(id: Long): Int {
+            if (failDelete) throw IOException("synthetic local deletion failure")
             deletedIds += id
             flow.value = flow.value.filterNot { it.id == id }
             return 1
         }
 
         override suspend fun deleteCompleted(): Int {
+            if (failClear) throw IOException("synthetic local clear failure")
             clearCompletedCalls += 1
             val count = flow.value.count { it.endedAt != null }
             flow.value = flow.value.filter { it.endedAt == null }
