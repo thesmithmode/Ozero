@@ -2,6 +2,7 @@ package ru.ozero.app.ui.settings.engines
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.MaterialTheme
@@ -18,14 +19,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import ru.ozero.app.ui.theme.OzeroTheme
 
 @Composable
 internal fun SingboxSelectionComparisonFixture(automatic: Boolean, onAutomatic: (Boolean) -> Unit) {
     var expanded by remember { mutableStateOf(true) }
     var sortByName by remember { mutableStateOf(false) }
     var timeout by remember { mutableIntStateOf(3) }
-    MaterialTheme {
-        Surface {
+    OzeroTheme {
+        Surface(modifier = Modifier.fillMaxSize()) {
             Column(Modifier.padding(horizontal = 16.dp)) {
                 SingboxAutoSelectionRow(
                     selected = automatic,
