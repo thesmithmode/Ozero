@@ -226,6 +226,7 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                             )
                         }
                         if (systemVpn) {
+                            progress.advance(DesktopConnectPhase.ROUTES)
                             routesBeforeRegistration = withTimeoutOrNull(3_000) {
                                 runInterruptible(Dispatchers.IO) { takeoverRouteSnapshot() }
                             }
@@ -239,6 +240,7 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                             return@connect DesktopEngineStartOutcome.Failed(true, HANDOVER_ROUTE_CHANGED)
                         }
                         if (cancellation.isCancelled) return@connect DesktopEngineStartOutcome.Cancelled
+                        if (systemVpn) progress.advance(DesktopConnectPhase.PREPARING)
                         withContext(Dispatchers.Main) {
                             beginWarpRegistration()
                         }
@@ -307,6 +309,7 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                     var observed: Set<DesktopVpnRouteOwner>? = null
                     // Capture before handover so a VPN arriving during handover cannot become baseline.
                     if (systemVpn) {
+                        progress.advance(DesktopConnectPhase.ROUTES)
                         observed = withTimeoutOrNull(3_000) {
                             runInterruptible(Dispatchers.IO) { takeoverRouteSnapshot() }
                         }
@@ -351,7 +354,6 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                         }
                     }
                     var cancelledWithoutStart = false
-                    progress.advance(DesktopConnectPhase.ROUTES)
                     val started = startWithKaringHandover(
                         effectiveConsent,
                         systemVpn = systemVpn,

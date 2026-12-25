@@ -88,7 +88,17 @@ internal class DesktopConnectProgress(
 private val attemptSequence = AtomicLong()
 
 // Do not put arbitrary helper response text, profile names or endpoints in phase events.
-private fun safeCode(code: String?): String = code?.takeIf { it in connectionErrorCodes } ?: "START_FAILED"
+// Keep the complete code= field below the log sanitizer's opaque-token threshold.
+private fun safeCode(code: String?): String = when (code) {
+    "AUTH_AGENT_DISPLAY_UNAVAILABLE" -> "AUTH_NO_DISPLAY"
+    "AUTH_AGENT_REGISTRATION_FAILED" -> "AUTH_REGISTRATION_FAILED"
+    "AUTH_AGENT_REQUEST_REJECTED" -> "AUTH_REQUEST_REJECTED"
+    "AUTH_AGENT_AUTHENTICATION_FAILED" -> "AUTH_AGENT_AUTH_FAILED"
+    "SYSTEM_DIRECTORY_UNAVAILABLE" -> "SYSTEM_DIR_UNAVAILABLE"
+    "SYSTEM_COMPONENT_UNAVAILABLE" -> "SYSTEM_COMPONENT_MISSING"
+    "DNS_REVERSE_MAPPING_INVALID" -> "DNS_REVERSE_MAP_INVALID"
+    else -> code?.takeIf { it in connectionErrorCodes } ?: "START_FAILED"
+}
 
 private val connectionErrorCodes = linuxLocalAuthorizationErrorCodes + setOf(
     "START_CANCELLED", "ROUTE_CONFLICT", "ROUTING_POLICY_UNVERIFIED", "SESSION_NOT_ACTIVE", "EGRESS_UNREACHABLE",

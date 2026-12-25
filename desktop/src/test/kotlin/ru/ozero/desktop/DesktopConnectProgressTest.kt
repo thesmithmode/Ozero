@@ -54,6 +54,17 @@ internal class DesktopConnectProgressTest {
     }
 
     @Test
+    fun `known long authorization failures survive opaque token filtering`() {
+        val denied = DesktopEngineStartOutcome.Failed(true, "private", "AUTH_AGENT_AUTHENTICATION_FAILED")
+        val progress = attempt()
+        progress.trace {
+            progress.advance(DesktopConnectPhase.ROUTES)
+            CompletableFuture.completedFuture(denied)
+        }
+        assertTrue(logs.readRecent().any { "phase=ROUTES outcome=failed code=AUTH_AGENT_AUTH_FAILED" in it })
+    }
+
+    @Test
     fun `an old cancellation cannot replace the phase of the next attempt`() {
         val old = attempt()
         val pending = old.trace { CompletableFuture<DesktopEngineStartOutcome>() }
