@@ -11,6 +11,7 @@ import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -30,10 +31,7 @@ class OperaDesktopEngineLifecycleTest {
         val loopback = InetAddress.getByName("127.0.0.1")
         ServerSocket(0, 2, loopback).use { listener ->
             listener.soTimeout = 5_000
-            val peer = CompletableFuture.runAsync {
-                serveSocksGreeting(listener)
-                serveSocksTraffic(listener)
-            }
+            val peer = CompletableFuture.runAsync { serveSocksProbeAndTraffic(listener) }
             val process = FakeProcess()
             val runtime = OperaDesktopRuntime(
                 launch = { _, _ -> process },
@@ -75,16 +73,13 @@ class OperaDesktopEngineLifecycleTest {
         }
     }
 
-    private fun serveSocksGreeting(listener: ServerSocket) {
+    private fun serveSocksProbeAndTraffic(listener: ServerSocket) {
         listener.accept().use { socket ->
             socket.soTimeout = 5_000
             val input = DataInputStream(socket.getInputStream())
             check(input.readUnsignedByte() == 5 && input.readUnsignedByte() == 1 && input.readUnsignedByte() == 0)
             socket.getOutputStream().write(byteArrayOf(5, 0))
         }
-    }
-
-    private fun serveSocksTraffic(listener: ServerSocket) {
         listener.accept().use { socket ->
             socket.soTimeout = 5_000
             val input = DataInputStream(socket.getInputStream())
@@ -287,7 +282,7 @@ class OperaDesktopEngineLifecycleTest {
         val arguments = requireNotNull(command)
         assertTrue(arguments.containsAll(listOf("-country", "AS", "-server-selection", "first")))
         assertEquals(
-            "https://1.1.1.1/dns-query,https://1.0.0.1/dns-query",
+            "https://8.8.8.8/dns-query,https://8.8.4.4/dns-query",
             arguments[arguments.indexOf("-bootstrap-dns") + 1],
         )
         assertTrue(arguments.contains("https://example.com/"))
@@ -303,6 +298,143 @@ class OperaDesktopEngineLifecycleTest {
 
         assertFalse(Files.exists(csvPath))
         assertTrue(Files.list(workingRoot()).use { it.findAny().isEmpty })
+    }
+
+    @Test
+    fun `bootstrap errors retry only after cleanup with a fresh port and a validated endpoint`() {
+        val binary = Files.createFile(directory.resolve("opera-proxy"))
+        for (code in listOf(9, 10, 12)) {
+            val attempts = mutableListOf<List<String>>()
+            val events = CopyOnWriteArrayList<String>()
+            var firstDirectory: Path? = null
+            val runtime = OperaDesktopRuntime(
+                launch = { args, dir ->
+                    attempts.add(args)
+                    if (attempts.size == 1) {
+                        firstDirectory = dir
+                        FakeProcess("").apply { finish(code) }
+                    } else {
+                        assertFalse(Files.exists(requireNotNull(firstDirectory)))
+                        FakeProcess()
+                    }
+                },
+                reserveEphemeralPort = { 43123 + attempts.size },
+                isSocks5Ready = { true },
+                nanoTime = System::nanoTime,
+                sleep = Thread::sleep,
+                stopProcess = { if (it.isAlive) it.destroy() },
+                isWindows = { true },
+                isSupportedPlatform = { true },
+                record = { _, message -> events.add(message) },
+            )
+            val session = OperaDesktopEngine(binary, workingRoot(), 5_000, runtime).start("{}")
+            try {
+                assertEquals("93.184.216.34", session.operaSelectedUpstreamHost)
+                assertEquals(2, attempts.size)
+                assertTrue(attempts.first().containsAll(listOf("127.0.0.1:43123", "fastest")))
+                assertTrue(attempts.last().containsAll(listOf("127.0.0.1:43124", "first")))
+                assertTrue(attempts.last().contains("https://8.8.8.8/dns-query,https://8.8.4.4/dns-query"))
+                assertTrue(events.any { it.endsWith("exitCode=$code") })
+                assertTrue(events.any { "ENDPOINT_CONFIRMED" in it })
+            } finally {
+                session.close()
+            }
+        }
+    }
+
+    @Test
+    fun `CSV retry keeps the pinned row and both modes discard raw native output`() {
+        val binary = Files.createFile(directory.resolve("opera-proxy"))
+        val prefix = "MAIN    : 2026/12/24 12:00:00 main.go:1896: INFO     "
+        val secret = "https://user:secret@example.org/path?key=private"
+        val output = "${prefix}Attempting action \"device registration\", attempt #1...\n" +
+            "SOCKS   : failed $secret\nCRITICAL $secret\n"
+        for (csv in listOf(true, false)) {
+            val events = CopyOnWriteArrayList<String>()
+            val rows = mutableListOf<String>()
+            var launches = 0
+            val runtime = OperaDesktopRuntime(
+                launch = { args, _ ->
+                    launches++
+                    if (csv) {
+                        rows.add(Files.readString(Path.of(args[args.indexOf("-discover-csv") + 1])))
+                    } else {
+                        assertTrue(args.contains("random"))
+                    }
+                    FakeProcess(output).apply { finish(10) }
+                },
+                reserveEphemeralPort = { 43123 },
+                isSocks5Ready = { error("dead process") },
+                nanoTime = System::nanoTime,
+                sleep = Thread::sleep,
+                stopProcess = { check(!it.isAlive) },
+                isWindows = { true },
+                isSupportedPlatform = { true },
+                record = { _, message -> events.add(message) },
+            )
+            val engine = OperaDesktopEngine(binary, workingRoot(), 5_000, runtime)
+            val config = if (csv) {
+                """{"serverAddress":"vpn.example,198.51.100.8:443"}"""
+            } else {
+                """{"selection":"random"}"""
+            }
+            assertThrows(IllegalStateException::class.java) { engine.start(config) }
+            assertEquals(2, launches)
+            if (csv) {
+                assertEquals(2, rows.size)
+                assertEquals(rows.first(), rows.last())
+                assertTrue("vpn.example,198.51.100.8,443" in rows.first())
+            }
+            assertEquals(2, events.count { "DEVICE_REGISTER " in it })
+            assertEquals(2, events.count { "DEVICE_REGISTER_FAILED" in it })
+            val safe = Regex("""startup event=[A-Z_]+ elapsedMs=\d+( exitCode=10)?""")
+            assertTrue(events.all(safe::matches))
+        }
+    }
+
+    @Test
+    fun `no bootstrap retry after invalid or duplicate markers deadline or interruption`() {
+        val marker = "MAIN    : 2026/12/24 12:00:00 main.go:1: INFO     Selected endpoint address: "
+        val binary = Files.createFile(directory.resolve("opera-proxy"))
+        for (reason in listOf("invalid", "duplicate", "deadline", "cancel", "cleanup")) {
+            val output = when (reason) {
+                "invalid" -> "${marker}bad:443\n"
+                "duplicate" -> "${marker}93.184.216.34:443\n".repeat(2)
+                else -> ""
+            }
+            var launches = 0
+            var now = 0L
+            var firstStop = true
+            val runtime = OperaDesktopRuntime(
+                launch = { _, _ ->
+                    launches++
+                    FakeProcess(output).apply { finish(12) }
+                },
+                reserveEphemeralPort = { 43123 },
+                isSocks5Ready = { false },
+                nanoTime = { now },
+                sleep = { error("unexpected wait") },
+                stopProcess = {
+                    if (firstStop) {
+                        firstStop = false
+                        if (reason == "deadline") now = TimeUnit.SECONDS.toNanos(1)
+                        if (reason == "cleanup") error("incomplete cleanup")
+                        if (reason == "cancel") Thread.currentThread().interrupt()
+                    }
+                },
+                isWindows = { true },
+                isSupportedPlatform = { true },
+            )
+            val engine = OperaDesktopEngine(binary, workingRoot(), 500, runtime)
+            try {
+                assertThrows(IllegalStateException::class.java) { engine.start("{}") }
+                assertEquals(1, launches, reason)
+                assertEquals(reason == "cancel", Thread.currentThread().isInterrupted)
+            } finally {
+                Thread.interrupted()
+                engine.close()
+            }
+        }
     }
 
     @Test
