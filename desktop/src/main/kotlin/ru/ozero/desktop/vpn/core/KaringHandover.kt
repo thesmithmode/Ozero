@@ -422,6 +422,28 @@ private val karingCancellation = KaringCancellationRegistry()
 internal fun cancelKaringHandover(engineId: String): Boolean = karingCancellation.cancel(engineId)
 internal fun cancelCurrentKaringHandover(): Boolean = karingCancellation.cancelCurrent()
 
+private data class LinuxPreflightResult(
+    val route: DesktopVpnRouteOwner? = null,
+    val failure: DesktopEngineStartOutcome.Failed? = null,
+)
+
+private fun selectExpectedRoute(
+    localRoutes: Set<DesktopVpnRouteOwner>?,
+    expectedRoute: DesktopVpnRouteOwner?,
+): DesktopVpnRouteOwner? {
+    if (expectedRoute == null) return localRoutes?.singleOrNull()
+    return localRoutes?.filter { it.interfaceName == expectedRoute.interfaceName }
+        ?.singleOrNull()?.takeIf { it == expectedRoute }
+}
+
+private fun karingRouteConflict(route: DesktopVpnRouteOwner) = DesktopEngineStartOutcome.Failed(
+    cleanupComplete = true,
+    message = "Обнаружен активный VPN Karing.",
+    errorCode = "ROUTE_CONFLICT",
+    conflictInterface = route.interfaceName,
+    conflictOwner = "karing",
+)
+
 internal class KaringHandover(
     private val linuxPreflight: (() -> DesktopVpnRouteOwner?)?,
     private val snapshot: () -> Set<DesktopVpnRouteOwner>?,
@@ -520,71 +542,74 @@ internal class KaringHandover(
         expectedRoute: DesktopVpnRouteOwner?,
         onObserved: (Set<DesktopVpnRouteOwner>, DesktopVpnRouteOwner?) -> Unit,
     ): DesktopEngineStartOutcome? {
-        if (systemVpn && windows() && windowsExternalProbe != null) {
-            val externalFailure = inspectWindowsExternalRoutes()
-            if (externalFailure != null) {
-                if (isKaringOwner(externalFailure.conflictOwner)) {
-                    val observed = withContext(Dispatchers.IO) { inspectLocalRoutes() }
-                    val candidate = observed?.singleOrNull()
-                    val selected = if (
-                        candidate != null && candidate.interfaceName.equals(externalFailure.conflictInterface, true) &&
-                        candidate.interfaceIndex != null && isVerifiedKaring(candidate)
-                    ) candidate else null
-                    if (observed != null && selected != null) onObserved(observed, selected)
-                    else return externalFailure.copy(conflictOwner = null, handoverManager = "manual")
-                }
-                return externalFailure
-            }
-        }
-        val shouldInspectLinux = consent && systemVpn && !windows()
-        val verifiedLinuxRoute = if (shouldInspectLinux && linuxPreflight != null) {
-            try {
-                withContext(Dispatchers.IO) {
-                    // This unprivileged snapshot is an optional handover hint, not
-                    // the authoritative routing admission. Unknown or ambiguous
-                    // observations must not prevent the real helper from checking
-                    // the network. They never authorize an automatic disconnect.
-                    val localRoutes = inspectLocalRoutes()
-                    val selected = if (expectedRoute == null) {
-                        localRoutes?.singleOrNull()
-                    } else {
-                        localRoutes?.filter { it.interfaceName == expectedRoute.interfaceName }
-                            ?.singleOrNull()?.takeIf { it == expectedRoute }
-                    }
-                    if (localRoutes != null) onObserved(localRoutes, selected)
-                    if (selected != null) linuxPreflight.invoke() else null
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                return preflightFailure(failure)
-            }
-        } else {
-            null
-        }
+        inspectWindowsPreflightFailure(systemVpn, onObserved)?.let { return it }
+        val linuxPreflight = inspectLinuxPreflightRoute(consent, systemVpn, expectedRoute, onObserved)
+        linuxPreflight.failure?.let { return it }
         if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
-        return if (consent && systemVpn) {
-            val route = if (windows()) {
-                routes()?.let { observed ->
-                    observed.singleOrNull().also { onObserved(observed, it) }?.takeIf { isVerifiedKaring(it) }
-                }
-            } else {
-                verifiedLinuxRoute
+        return selectedHandoverRoute(consent, systemVpn, linuxPreflight.route, onObserved)
+    }
+
+    private suspend fun inspectWindowsPreflightFailure(
+        systemVpn: Boolean,
+        onObserved: (Set<DesktopVpnRouteOwner>, DesktopVpnRouteOwner?) -> Unit,
+    ): DesktopEngineStartOutcome.Failed? {
+        if (!systemVpn || !windows() || windowsExternalProbe == null) return null
+        val externalFailure = inspectWindowsExternalRoutes() ?: return null
+        if (!isKaringOwner(externalFailure.conflictOwner)) return externalFailure
+        val observed = withContext(Dispatchers.IO) { inspectLocalRoutes() }
+        val candidate = observed?.singleOrNull()
+        val selected = candidate?.takeIf {
+            it.interfaceName.equals(externalFailure.conflictInterface, true) &&
+                it.interfaceIndex != null &&
+                isVerifiedKaring(it)
+        }
+        if (observed == null || selected == null) {
+            return externalFailure.copy(conflictOwner = null, handoverManager = "manual")
+        }
+        onObserved(observed, selected)
+        return externalFailure
+    }
+
+    private suspend fun inspectLinuxPreflightRoute(
+        consent: Boolean,
+        systemVpn: Boolean,
+        expectedRoute: DesktopVpnRouteOwner?,
+        onObserved: (Set<DesktopVpnRouteOwner>, DesktopVpnRouteOwner?) -> Unit,
+    ): LinuxPreflightResult {
+        if (!consent || !systemVpn) return LinuxPreflightResult()
+        if (windows() || linuxPreflight == null) return LinuxPreflightResult()
+        return try {
+            withContext(Dispatchers.IO) {
+                // This unprivileged snapshot is an optional handover hint, not
+                // the authoritative routing admission. Unknown or ambiguous
+                // observations never authorize an automatic disconnect.
+                val localRoutes = inspectLocalRoutes()
+                val selected = selectExpectedRoute(localRoutes, expectedRoute)
+                if (localRoutes != null) onObserved(localRoutes, selected)
+                LinuxPreflightResult(route = selected?.let { linuxPreflight.invoke() })
             }
-            if (route != null) {
-                DesktopEngineStartOutcome.Failed(
-                    cleanupComplete = true,
-                    message = "Обнаружен активный VPN Karing.",
-                    errorCode = "ROUTE_CONFLICT",
-                    conflictInterface = route.interfaceName,
-                    conflictOwner = "karing",
-                )
-            } else {
-                null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            LinuxPreflightResult(failure = preflightFailure(failure))
+        }
+    }
+
+    private suspend fun selectedHandoverRoute(
+        consent: Boolean,
+        systemVpn: Boolean,
+        verifiedLinuxRoute: DesktopVpnRouteOwner?,
+        onObserved: (Set<DesktopVpnRouteOwner>, DesktopVpnRouteOwner?) -> Unit,
+    ): DesktopEngineStartOutcome? {
+        if (!consent || !systemVpn) return null
+        val route = if (windows()) {
+            routes()?.let { observed ->
+                observed.singleOrNull().also { onObserved(observed, it) }?.takeIf { isVerifiedKaring(it) }
             }
         } else {
-            null
+            verifiedLinuxRoute
         }
+        return route?.let(::karingRouteConflict)
     }
 
     private suspend fun inspectWindowsExternalRoutes(): DesktopEngineStartOutcome.Failed? {
