@@ -214,61 +214,88 @@ internal fun WarpProfileSettingsScreen(
     }
 
     WarpProfileDialogContent(dialogs, profiles, canManageProfiles, actions)
-    if (dialogs.cyberportalConsentVisible) {
-        val russian = LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)
-        AlertDialog(
-            modifier = Modifier.testTag("warp_cyberportal_consent_dialog"),
-            onDismissRequest = { dialogs.cyberportalConsentVisible = false },
-            title = { Text(if (russian) "Публичный генератор WARP" else "Public WARP generator") },
-            text = {
-                Text(
-                    if (russian) {
-                        "Сторонний сервер warp-gen.cyb-portal.org получит ваш IP и параметры, создаст приватный " +
-                            "ключ и конфигурацию WARP. Профиль будет сохранён на этом устройстве. " +
-                            "Продолжайте, только если доверяете сервису."
-                    } else {
-                        "The third-party server warp-gen.cyb-portal.org will receive your IP and settings, then " +
-                            "create a private key and WARP configuration. The profile will be saved on this device. " +
-                            "Continue only if you trust this service."
-                    },
+    WarpCyberportalConsentDialog(dialogs, canManageProfiles, cooldownRemainingMs, actions)
+    WarpProfileInfoDialog(dialogs, infoLinkEnvironment)
+}
+
+@Composable
+private fun WarpCyberportalConsentDialog(
+    dialogs: WarpProfileDialogs,
+    canManageProfiles: Boolean,
+    cooldownRemainingMs: Long,
+    actions: WarpProfileActions,
+) {
+    if (!dialogs.cyberportalConsentVisible) return
+    val russian = LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)
+    val enabled = canManageProfiles && cooldownRemainingMs == 0L
+    AlertDialog(
+        modifier = Modifier.testTag("warp_cyberportal_consent_dialog"),
+        onDismissRequest = { dialogs.cyberportalConsentVisible = false },
+        title = { Text(if (russian) "Публичный генератор WARP" else "Public WARP generator") },
+        text = {
+            Text(
+                if (russian) {
+                    "Сторонний сервер warp-gen.cyb-portal.org получит ваш IP и параметры, создаст приватный " +
+                        "ключ и конфигурацию WARP. Профиль будет сохранён на этом устройстве. " +
+                        "Продолжайте, только если доверяете сервису."
+                } else {
+                    "The third-party server warp-gen.cyb-portal.org will receive your IP and settings, then " +
+                        "create a private key and WARP configuration. The profile will be saved on this device. " +
+                        "Continue only if you trust this service."
+                },
+            )
+        },
+        confirmButton = {
+            Column {
+                WarpGeneratorPresetButton(
+                    label = if (russian) "Создать стандартный профиль" else "Create standard profile",
+                    enabled = enabled,
+                    preset = DesktopWarpGeneratorPreset.DEFAULT,
+                    dialogs = dialogs,
+                    onGenerate = actions.onGenerateFromCyberportal,
                 )
-            },
-            confirmButton = {
-                Column {
-                    TextButton(
-                        enabled = canManageProfiles && cooldownRemainingMs == 0L,
-                        onClick = {
-                            dialogs.cyberportalConsentVisible = false
-                            actions.onGenerateFromCyberportal(DesktopWarpGeneratorPreset.DEFAULT)
-                        },
-                    ) {
-                        Text(if (russian) "Создать стандартный профиль" else "Create standard profile")
-                    }
-                    TextButton(
-                        enabled = canManageProfiles && cooldownRemainingMs == 0L,
-                        onClick = {
-                            dialogs.cyberportalConsentVisible = false
-                            actions.onGenerateFromCyberportal(DesktopWarpGeneratorPreset.AMNEZIA_ADVANCED)
-                        },
-                    ) {
-                        Text(if (russian) "Создать профиль AmneziaWG" else "Create AmneziaWG profile")
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { dialogs.cyberportalConsentVisible = false }) {
-                    Text(if (russian) "Отмена" else "Cancel")
-                }
-            },
-        )
-    }
-    if (dialogs.infoDialogVisible) {
-        WarpInfoLinksDialog(
-            canOpenLinks = infoLinkEnvironment.canOpenLinks,
-            onDismiss = { dialogs.infoDialogVisible = false },
-            onOpenLink = infoLinkEnvironment.openLink,
-        )
-    }
+                WarpGeneratorPresetButton(
+                    label = if (russian) "Создать профиль AmneziaWG" else "Create AmneziaWG profile",
+                    enabled = enabled,
+                    preset = DesktopWarpGeneratorPreset.AMNEZIA_ADVANCED,
+                    dialogs = dialogs,
+                    onGenerate = actions.onGenerateFromCyberportal,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { dialogs.cyberportalConsentVisible = false }) {
+                Text(if (russian) "Отмена" else "Cancel")
+            }
+        },
+    )
+}
+
+@Composable
+private fun WarpGeneratorPresetButton(
+    label: String,
+    enabled: Boolean,
+    preset: DesktopWarpGeneratorPreset,
+    dialogs: WarpProfileDialogs,
+    onGenerate: (DesktopWarpGeneratorPreset) -> Unit,
+) {
+    TextButton(
+        enabled = enabled,
+        onClick = {
+            dialogs.cyberportalConsentVisible = false
+            onGenerate(preset)
+        },
+    ) { Text(label) }
+}
+
+@Composable
+private fun WarpProfileInfoDialog(dialogs: WarpProfileDialogs, environment: WarpInfoLinkEnvironment) {
+    if (!dialogs.infoDialogVisible) return
+    WarpInfoLinksDialog(
+        canOpenLinks = environment.canOpenLinks,
+        onDismiss = { dialogs.infoDialogVisible = false },
+        onOpenLink = environment.openLink,
+    )
 }
 
 @Composable

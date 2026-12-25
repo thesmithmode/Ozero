@@ -28,6 +28,7 @@ import ru.ozero.desktop.settings.DesktopAutoModeSettingsScreen
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopGfVpnActions
 import ru.ozero.desktop.settings.DesktopGfVpnCatalogState
+import ru.ozero.desktop.settings.DesktopGfVpnScreenFeedback
 import ru.ozero.desktop.settings.DesktopGfVpnSettingsScreen
 import ru.ozero.desktop.settings.desktopMoveAutoChoice
 import ru.ozero.desktop.settings.desktopString
@@ -580,18 +581,20 @@ internal fun DesktopAppState.AppSettingsGfVpn(modifier: Modifier) {
         nodes = gfVpnNodes,
         latencies = gfVpnLatencies,
         autoEnabled = DesktopEngineOption.GFVPN.name in userPreferences.engineAutoPriority,
-        message = when {
-            gfVpnSharedPolicyOwned -> desktopString("desktop_gfvpn_shared_policy")
-            gfVpnAutoRefreshPending -> desktopString("desktop_gfvpn_refreshing_background")
-            else -> gfVpnMessage
-        },
+        feedback = DesktopGfVpnScreenFeedback(
+            message = when {
+                gfVpnSharedPolicyOwned -> desktopString("desktop_gfvpn_shared_policy")
+                gfVpnAutoRefreshPending -> desktopString("desktop_gfvpn_refreshing_background")
+                else -> gfVpnMessage
+            },
+            error = gfVpnError ?: proxyConnectionSnapshot.errorMessage
+                .takeIf { gfVpnSessionActive || gfVpnSharedPolicyOwned } ?: gfVpnAutoRefreshError,
+            busy = gfVpnBusy || desktopBackupRestoring,
+            operationPending = gfVpnOperationPending || gfVpnSharedPolicyOwned,
+        ),
         runtimeSupported = gfVpnController.supported,
-        error = gfVpnError ?: proxyConnectionSnapshot.errorMessage
-            .takeIf { gfVpnSessionActive || gfVpnSharedPolicyOwned } ?: gfVpnAutoRefreshError,
-        busy = gfVpnBusy || desktopBackupRestoring,
         cyberportalCatalog = DesktopGfVpnCatalogState(gfVpnPublicPacks, gfVpnPublicPacksLoading),
         state = gfVpnConnectionState,
-        operationPending = gfVpnOperationPending || gfVpnSharedPolicyOwned,
         actions = DesktopGfVpnActions(
             onSave = saveGfVpnSettings,
             onRefresh = refreshGfVpn.takeUnless { gfVpnAutoRefreshPending },

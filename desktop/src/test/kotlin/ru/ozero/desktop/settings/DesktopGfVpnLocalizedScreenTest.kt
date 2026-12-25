@@ -34,11 +34,8 @@ internal class DesktopGfVpnLocalizedScreenTest {
                         nodes = emptyList(),
                         latencies = emptyMap(),
                         autoEnabled = false,
-                        message = null,
-                        error = null,
-                        busy = false,
+                        feedback = DesktopGfVpnScreenFeedback(),
                         state = DesktopVpnController.State.STOPPED,
-                        operationPending = false,
                         actions = DesktopGfVpnActions(),
                     )
                 }
@@ -72,11 +69,8 @@ internal class DesktopGfVpnLocalizedScreenTest {
                         nodes = listOf(v6, v4),
                         latencies = emptyMap(),
                         autoEnabled = false,
-                        message = null,
-                        error = null,
-                        busy = false,
+                        feedback = DesktopGfVpnScreenFeedback(),
                         state = DesktopVpnController.State.STOPPED,
-                        operationPending = false,
                         actions = DesktopGfVpnActions(),
                     )
                 }

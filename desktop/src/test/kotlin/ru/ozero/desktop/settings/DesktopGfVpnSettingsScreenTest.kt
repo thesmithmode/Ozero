@@ -511,11 +511,13 @@ class DesktopGfVpnSettingsScreenTest {
                     nodes = nodes,
                     latencies = latencies,
                     autoEnabled = autoEnabled,
-                    message = if (autoRefreshPending) "Подписки обновляются в фоне." else message,
-                    error = error,
-                    busy = busy,
+                    feedback = DesktopGfVpnScreenFeedback(
+                        message = if (autoRefreshPending) "Подписки обновляются в фоне." else message,
+                        error = error,
+                        busy = busy,
+                        operationPending = operationPending,
+                    ),
                     state = state,
-                    operationPending = operationPending,
                     runtimeSupported = runtimeSupported,
                     cyberportalCatalog = DesktopGfVpnCatalogState(cyberportalPacks, cyberportalLoading),
                     actions = DesktopGfVpnActions(

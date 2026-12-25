@@ -32,8 +32,11 @@ internal fun DesktopAppState.AppSettingsWarpTransports(modifier: Modifier) {
             masqueLabel = "MASQUE",
             applyLabel = desktopString("strategy_test_apply"),
             applyVisible = selected != target.name,
-            applyEnabled = activeEngineId == null && !autoConnectPending && !masqueBusy &&
-                !warpRegistrationInProgress && !desktopBackupBusy,
+            applyEnabled = activeEngineId == null &&
+                !autoConnectPending &&
+                !masqueBusy &&
+                !warpRegistrationInProgress &&
+                !desktopBackupBusy,
             onSelect = { showMasque = it == WarpMasqueChoice.MASQUE },
             onApply = { selectManualEngine(target.name) },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),

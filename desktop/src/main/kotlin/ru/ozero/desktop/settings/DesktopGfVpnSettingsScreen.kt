@@ -139,17 +139,21 @@ data class DesktopGfVpnCatalogState(
     val loading: Boolean = false,
 )
 
+data class DesktopGfVpnScreenFeedback(
+    val message: String? = null,
+    val error: String? = null,
+    val busy: Boolean = false,
+    val operationPending: Boolean = false,
+)
+
 @Composable
 fun DesktopGfVpnSettingsScreen(
     settings: GfVpnV2Settings,
     nodes: List<GfVpnNode>,
     latencies: Map<String, Long?>,
     autoEnabled: Boolean,
-    message: String?,
-    error: String?,
-    busy: Boolean,
+    feedback: DesktopGfVpnScreenFeedback = DesktopGfVpnScreenFeedback(),
     state: DesktopVpnController.State,
-    operationPending: Boolean,
     actions: DesktopGfVpnActions,
     modifier: Modifier = Modifier,
     scrollState: LazyListState = rememberLazyListState(),
@@ -169,11 +173,12 @@ fun DesktopGfVpnSettingsScreen(
     val feedbackNearSources = sourceFeedback && state == DesktopVpnController.State.STOPPED
     val callbacks = actions.withSourceFeedback { sourceFeedback = it }
     val unsaved = settings.hasSourceEdits(manual, subscriptions, backend, apiKey)
-    val editingEnabled = state == DesktopVpnController.State.STOPPED && !operationPending && !busy
+    val editingEnabled = state == DesktopVpnController.State.STOPPED &&
+        !feedback.operationPending && !feedback.busy
     val presentation = desktopGfVpnPresentation(state, LocalDesktopLanguageTag.current)
     val configured = hasGfVpnStartInput(settings, nodes)
     val russian = LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)
-    ObservePendingGfVpnSource(settings, pendingPublicSource, error, callbacks.onRefresh) {
+    ObservePendingGfVpnSource(settings, pendingPublicSource, feedback.error, callbacks.onRefresh) {
         pendingPublicSource = it
     }
     LazyColumn(
@@ -187,9 +192,10 @@ fun DesktopGfVpnSettingsScreen(
             DesktopGfVpnConnectionCard(
                 presentation = presentation,
                 state = state,
-                connectEnabled = runtimeSupported && configured && !unsaved && !operationPending && !busy,
+                connectEnabled = runtimeSupported && configured && !unsaved &&
+                    !feedback.operationPending && !feedback.busy,
                 runtimeSupported = runtimeSupported,
-                disconnectEnabled = !operationPending,
+                disconnectEnabled = !feedback.operationPending,
                 autoEnabled = autoEnabled,
                 autoToggleEnabled = editingEnabled && (runtimeSupported || autoEnabled),
                 onConnect = callbacks.onConnect,
@@ -197,7 +203,7 @@ fun DesktopGfVpnSettingsScreen(
                 onAutoEnabled = callbacks.onAutoEnabled,
             )
         }
-        if (!feedbackNearSources) gfVpnStatusItems(message, error)
+        if (!feedbackNearSources) gfVpnStatusItems(feedback.message, feedback.error)
         gfVpnServerItems(
             selection = GfVpnNodeSelector.canonicalSelection(nodes, settings.selection),
             nodes = nodes,
@@ -233,8 +239,8 @@ fun DesktopGfVpnSettingsScreen(
                 apiKey = apiKey,
                 editingEnabled = editingEnabled,
                 unsaved = unsaved,
-                message = message,
-                error = error,
+                message = feedback.message,
+                error = feedback.error,
                 feedbackNearSources = feedbackNearSources,
             ),
             callbacks,
