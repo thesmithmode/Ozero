@@ -476,19 +476,21 @@ private fun LazyListScope.subscriptionItems(
         val sorted = sortDesktopSubscriptionProfiles(
             group.profiles, selection.sortSubscriptionProfilesByName, state.probe.results,
         )
-        if (expanded) items(sorted, key = { "profile:" + group.id + ":" + it.id }) { profile ->
-            SubscriptionProfileRow(
-                profile = profile,
-                tag = DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX + group.id + ":" + profile.id,
-                selectedProfileId = selection.selectedSubscriptionProfileId,
-                probeLabel = singboxProbeLabel(profile.id, state.probe),
-                chainOrder = chainProfileIds.indexOf(profile.id),
-                chainFull = chainProfileIds.size >= MAX_SINGBOX_CHAIN_PROFILES,
-                canSelect = canSelectCached(group.id),
-                canEditChain = enabled,
-                onSelect = { selection.onSelectSubscriptionProfile(profile) },
-                onToggleChain = { selection.onChainProfileToggle(profile.id, profile.id !in chainProfileIds) },
-            )
+        if (expanded) {
+            items(sorted, key = { "profile:" + group.id + ":" + it.id }) { profile ->
+                SubscriptionProfileRow(
+                    profile = profile,
+                    tag = DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX + group.id + ":" + profile.id,
+                    selectedProfileId = selection.selectedSubscriptionProfileId,
+                    probeLabel = singboxProbeLabel(profile.id, state.probe),
+                    chainOrder = chainProfileIds.indexOf(profile.id),
+                    chainFull = chainProfileIds.size >= MAX_SINGBOX_CHAIN_PROFILES,
+                    canSelect = canSelectCached(group.id),
+                    canEditChain = enabled,
+                    onSelect = { selection.onSelectSubscriptionProfile(profile) },
+                    onToggleChain = { selection.onChainProfileToggle(profile.id, profile.id !in chainProfileIds) },
+                )
+            }
         }
     }
 }
