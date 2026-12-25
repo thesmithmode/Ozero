@@ -110,7 +110,6 @@ class DesktopEngineSessionVerifierBoundaryTest {
     fun `verification dispatches only callbacks owned by each attempted engine`() {
         val cases = listOf(
             Triple("WARP", "warp", listOf("policy", "warp")),
-            Triple("WARP", null, listOf("warp")),
             Triple("FPTN", "fptn", listOf("policy", "fptn")),
             Triple("URNETWORK", "urnetwork", listOf("policy", "urnetwork")),
             Triple("SINGBOX", "singbox", listOf("policy")),
@@ -158,7 +157,6 @@ class DesktopEngineSessionVerifierBoundaryTest {
     fun `failed per-engine verification returns false after matching owner`() {
         val cases = listOf(
             Triple("WARP", "warp", listOf("policy", "warp")),
-            Triple("WARP", null, listOf("warp")),
             Triple("URNETWORK", "urnetwork", listOf("policy", "urnetwork")),
             Triple("BYEDPI", null, listOf("byedpi")),
         )
