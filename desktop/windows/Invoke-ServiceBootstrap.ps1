@@ -152,7 +152,7 @@ function Assert-RegistryAncestors {
         $path = $parent
     }
 }
-function Assert-Registration([int]$ExpectedPending) {
+function Get-RegistrationPending {
     Assert-RegistryAncestors
     $key = Get-Item -LiteralPath $registryPath -ErrorAction Stop
     Assert-RegistrySafe -Path $registryPath
@@ -160,15 +160,28 @@ function Assert-Registration([int]$ExpectedPending) {
     $allowed = @('DisplayName', 'Publisher', 'UninstallString', 'QuietUninstallString',
         'OzeroOwner', 'OzeroPendingRemoval', 'NoModify', 'NoRepair')
     $actual = @($key.GetValueNames())
-    if ($actual.Count -ne $allowed.Count -or @($actual | Where-Object { $_ -notin $allowed }).Count) {
+    if ($actual.Count -ne $allowed.Count -or @($actual | Where-Object { $_ -cnotin $allowed }).Count) {
         throw 'Uninstall registration contains unknown values; preserve it.'
     }
-    if ($key.GetValue('DisplayName') -ne 'OzeroService' -or $key.GetValue('Publisher') -ne 'Ozero' -or
-        $key.GetValue('OzeroOwner') -ne 'ozero-bootstrap-v1' -or
+    foreach ($name in $allowed) {
+        $kind = if ($name -in @('OzeroPendingRemoval', 'NoModify', 'NoRepair')) { 'DWord' } else { 'String' }
+        if ($key.GetValueKind($name).ToString() -cne $kind) {
+            throw 'Uninstall registration contains an unexpected value type; preserve it.'
+        }
+    }
+    $pending = $key.GetValue('OzeroPendingRemoval')
+    if ($key.GetValue('DisplayName') -cne 'OzeroService' -or $key.GetValue('Publisher') -cne 'Ozero' -or
+        $key.GetValue('OzeroOwner') -cne 'ozero-bootstrap-v1' -or
         $key.GetValue('UninstallString') -cne $uninstallCommand -or
         $key.GetValue('QuietUninstallString') -cne $uninstallCommand -or
-        $key.GetValue('OzeroPendingRemoval') -ne $ExpectedPending -or
+        $pending -notin @(0, 1) -or
         $key.GetValue('NoModify') -ne 1 -or $key.GetValue('NoRepair') -ne 1) {
+        throw 'Uninstall registration does not match this installation; preserve it.'
+    }
+    return $pending
+}
+function Assert-Registration([int]$ExpectedPending) {
+    if ((Get-RegistrationPending) -ne $ExpectedPending) {
         throw 'Uninstall registration does not match this installation; preserve it.'
     }
 }
@@ -217,6 +230,42 @@ function Get-RegistrationState([string]$Root) {
         throw 'Installed setup registration state is invalid; preserve it.'
     }
     return $state
+}
+# Both markers are fixed-width ASCII. Never truncate the only protected
+# registration record when advancing its last byte, including on a retry.
+function Set-RemovalPending([string]$RegistrationState) {
+    $path = Join-Path $setupRoot 'registration-state.txt'
+    $stream = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    try {
+        $expected = [Text.Encoding]::ASCII.GetBytes($RegistrationState)
+        if ($stream.Length -ne $expected.Length) { throw 'Registration state length changed during removal.' }
+        foreach ($byte in $expected) {
+            if ($stream.ReadByte() -ne $byte) { throw 'Registration state changed during removal.' }
+        }
+        $stream.Position = $stream.Length - 1
+        $stream.WriteByte([byte][char]'1')
+        $stream.Flush($true)
+    } finally { $stream.Dispose() }
+}
+
+# The caller has already verified the protected setup tree and pinned release.
+# Only uninstall can reconcile a committed registry marker with an old state file.
+function Complete-PendingRemoval([string]$RegistrationState) {
+    switch -CaseSensitive ($RegistrationState) {
+        'registered:0' { if ((Get-RegistrationPending) -eq 0) { return $false } }
+        'registered:1' { Assert-Registration 1 }
+        'unregistered:0' { return $false }
+        'unregistered:1' { }
+        default { throw 'Invalid removal state.' }
+    }
+    # A wildcard permits an empty result without suppressing lookup errors.
+    $service = Get-Service -Name 'OzeroNetworkBroker*' -ErrorAction Stop |
+        Where-Object { $_.Name -eq 'OzeroNetworkBroker' }
+    if ($service -or (Test-Path -LiteralPath $runtimeRoot -ErrorAction Stop)) {
+        throw 'Removal was interrupted while the service or runtime remains; preserve it for administrator repair.'
+    }
+    if ($RegistrationState -eq 'registered:0') { Set-RemovalPending $RegistrationState }
+    return $true
 }
 function Assert-InstalledFiles([string]$Root, [switch]$ExpectedRelease) {
     Assert-OzeroSafeTree -Root $Root
@@ -471,17 +520,10 @@ switch ($Action) {
             if (Test-Path -LiteralPath $path) { throw "A previous update left recovery data; preserve it before uninstalling: $path" }
         }
         $registrationState = Get-RegistrationState $setupRoot
-        if ($registrationState -in @('registered:1', 'unregistered:1')) {
-            if ($registrationState -eq 'registered:1') { Assert-Registration 1 }
-            if ((Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue) -or
-                (Test-Path -LiteralPath $runtimeRoot)) {
-                throw 'Removal was interrupted while the service or runtime remains; preserve it for administrator repair.'
-            }
-            # Retrying completes a partially queued reboot cleanup; never run
-            # service uninstall again once its durable pending marker is set.
+        if (Complete-PendingRemoval $registrationState) {
+            Set-BootstrapStage 'uninstall-complete'
             return
         }
-        if ($registrationState -eq 'registered:0') { Assert-Registration 0 }
         & (Join-Path $payload 'uninstall-network-service.ps1') -ExpectedThumbprint $ExpectedThumbprint -Standalone
         # MoveFileEx is performed by the native EXE after this process exits.
         # A pending marker prevents another update if any scheduling fails.
@@ -489,8 +531,7 @@ switch ($Action) {
             Set-ItemProperty -LiteralPath $registryPath -Name 'OzeroPendingRemoval' -Value 1 -ErrorAction Stop
             Assert-Registration 1
         }
-        [IO.File]::WriteAllText((Join-Path $setupRoot 'registration-state.txt'),
-            ($registrationState.Replace(':0', ':1')), [Text.Encoding]::ASCII)
+        Set-RemovalPending $registrationState
         Set-BootstrapStage 'uninstall-complete'
     }
     'unregister' {

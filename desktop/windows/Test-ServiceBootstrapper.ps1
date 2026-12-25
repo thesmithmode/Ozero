@@ -274,6 +274,22 @@ try {
     }
     # Remove both original downloads before exercising the registered uninstaller.
     Remove-Item -LiteralPath $root, $updateRoot, $failureRoot -Recurse -Force -ErrorAction Stop
+    if ($registrationState -eq 'registered:0') {
+        # Permit release and ACL checks, but fail the file update after the
+        # service, runtime and registry transition have already committed.
+        $reader = [IO.File]::Open($registrationStatePath, [IO.FileMode]::Open,
+            [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        try {
+            $interrupted = Start-Process -FilePath $installedExe -ArgumentList '--uninstall' -Wait -PassThru
+            if ($interrupted.ExitCode -in @(0, 3010) -or
+                [IO.File]::ReadAllText($registrationStatePath) -cne 'registered:0' -or
+                (Get-ItemProperty -LiteralPath $registration -ErrorAction Stop).OzeroPendingRemoval -ne 1 -or
+                (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue) -or
+                (Test-Path -LiteralPath $installedRoot)) {
+                throw 'Could not reproduce interruption between removal markers.'
+            }
+        } finally { $reader.Dispose() }
+    }
     $remove = Invoke-SetupAndCapture $installedExe '--uninstall' 3010 'Installed signed bootstrapper removal'
     if ($remove.ExitCode -ne 3010) { throw "Installed uninstaller did not request restart: $($remove.ExitCode)." }
     if ((Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue) -or
