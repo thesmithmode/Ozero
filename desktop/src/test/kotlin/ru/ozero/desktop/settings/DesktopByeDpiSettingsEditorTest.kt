@@ -1,10 +1,13 @@
 package ru.ozero.desktop.settings
 
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelectable
@@ -14,7 +17,9 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
@@ -30,7 +35,7 @@ class DesktopByeDpiSettingsEditorTest {
         var saved: DesktopByeDpiSettings? = null
         setContent {
             OzeroDesktopTheme {
-                Box(Modifier.size(900.dp, 600.dp)) {
+                Column(Modifier.size(900.dp, 600.dp).verticalScroll(rememberScrollState())) {
                     DesktopByeDpiSettingsEditor(
                         settings = original,
                         error = null,
@@ -53,13 +58,17 @@ class DesktopByeDpiSettingsEditorTest {
             action(AnnotatedString("-Kt,h -o2"))
         }
         simple.performClick().assertIsSelected()
-        onNode(hasText("Сохранить параметры")).assertIsNotEnabled()
-        onNode(hasText("Исключить указанные домены") and isSelectable()).performClick()
+        onNodeWithTag("byedpi_ui_max_connections").performScrollTo().performTextReplacement("256")
+        onNode(hasText("Сохранить параметры")).performScrollTo().assertIsEnabled()
+        onNode(hasText("Исключить указанные домены") and isSelectable()).performScrollTo().performClick()
 
-        onNode(hasText("Сохранить параметры")).performClick()
-        assertEquals(original.args, saved?.args)
+        onNode(hasText("Сохранить параметры")).performScrollTo().performClick()
+        assertEquals("-Kt,h -o2", saved?.args)
+        assertEquals(true, saved?.useUiMode)
+        assertEquals(256, saved?.uiSettings?.maxConnections)
+        assertEquals(true, saved?.effectiveArgs()?.contains("-c256"))
 
-        commandLine.performClick().assertIsSelected()
+        commandLine.performScrollTo().performClick().assertIsSelected()
         onNode(hasSetTextAction() and hasText("-Kt,h -o2")).assertExists()
     }
 
@@ -68,7 +77,7 @@ class DesktopByeDpiSettingsEditorTest {
         var saved: DesktopByeDpiSettings? = null
         setContent {
             OzeroDesktopTheme {
-                Box(Modifier.size(900.dp, 600.dp)) {
+                Column(Modifier.size(900.dp, 600.dp).verticalScroll(rememberScrollState())) {
                     DesktopByeDpiSettingsEditor(
                         settings = DesktopByeDpiSettings(),
                         error = null,

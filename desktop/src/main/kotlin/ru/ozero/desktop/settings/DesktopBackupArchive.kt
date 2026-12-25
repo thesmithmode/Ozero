@@ -2,6 +2,7 @@ package ru.ozero.desktop.settings
 
 import ru.ozero.desktop.vpn.routing.DesktopRoutingConfigJson
 import ru.ozero.shared.routingui.RoutingConfig
+import ru.ozero.enginescore.settings.ByeDpiUiSettings
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -103,6 +104,8 @@ internal object DesktopBackupArchive {
         validatePassword(password)
         val selected = data.selectedData()
         val version = when {
+            selected.byeDpiSettings.useUiMode || selected.byeDpiSettings.uiSettings != ByeDpiUiSettings.DEFAULT ->
+                BYEDPI_UI_VERSION
             selected.warpProfiles.any { DesktopWarpProfileMetadata.hasStoredValues(it.profile) } -> WARP_METADATA_VERSION
             selected.byeDpiSettings.savedStrategies.isNotEmpty() -> SAVED_BYEDPI_VERSION
             selected.preferences.singboxAutoSelect -> AUTOMATIC_SELECTION_VERSION
@@ -529,6 +532,7 @@ internal object DesktopBackupArchive {
             decodeByeDpiSettings(
                 byeDpiObject ?: throw IOException("Backup ByeDPI settings are invalid"),
                 hasSavedStrategies,
+                version >= BYEDPI_UI_VERSION,
             )
         }
         val categories = if (version == PARTIAL_VERSION || version >= LOCAL_PROFILE_PARTIAL_VERSION) {
@@ -655,8 +659,13 @@ internal object DesktopBackupArchive {
         }
     }
 
-    private fun decodeByeDpiSettings(value: JSONObject, savedLibrary: Boolean): DesktopByeDpiSettings {
-        val fields = if (savedLibrary) BYEDPI_SETTINGS_FIELDS + "savedStrategies" else BYEDPI_SETTINGS_FIELDS
+    private fun decodeByeDpiSettings(
+        value: JSONObject,
+        savedLibrary: Boolean,
+        uiFormat: Boolean,
+    ): DesktopByeDpiSettings {
+        val fields = BYEDPI_SETTINGS_FIELDS + (if (savedLibrary) setOf("savedStrategies") else emptySet()) +
+            (if (uiFormat) setOf("useUiMode", "uiSettings") else emptySet())
         val validTypes =
             value.opt("args") is String && value.opt("hostsMode") is String && value.opt("hosts") is JSONArray
         if (value.keys().asSequence().toSet() != fields || !validTypes) {
@@ -673,10 +682,23 @@ internal object DesktopBackupArchive {
                 hosts = hosts,
                 savedStrategies = if (savedLibrary) {
                     DesktopSavedByeDpiStrategies.decode(value.getJSONArray("savedStrategies")).also {
-                        require(it.isNotEmpty())
+                        require(uiFormat || it.isNotEmpty())
                     }
                 } else {
                     emptyList()
+                },
+                useUiMode = if (uiFormat) {
+                    value.get("useUiMode") as? Boolean ?: throw IllegalArgumentException()
+                } else {
+                    false
+                },
+                uiSettings = if (uiFormat) {
+                    val json = value.getJSONObject("uiSettings")
+                    ByeDpiUiSettings.fromJson(json.toString()).also {
+                        require(json.similar(JSONObject(it.toJson())))
+                    }
+                } else {
+                    ByeDpiUiSettings.DEFAULT
                 },
             ).also { it.persistedJson() }
         } catch (_: Exception) {
@@ -866,6 +888,7 @@ internal object DesktopBackupArchive {
     private const val AUTOMATIC_SELECTION_VERSION = 14
     private const val SAVED_BYEDPI_VERSION = 15
     private const val WARP_METADATA_VERSION = 16
+    private const val BYEDPI_UI_VERSION = 17
     private const val SALT_BYTES = 16
     private const val NONCE_BYTES = 12
     private const val TAG_BYTES = 16
@@ -917,6 +940,7 @@ internal object DesktopBackupArchive {
             AUTOMATIC_SELECTION_VERSION to setOf(gfVpn),
             SAVED_BYEDPI_VERSION to setOf(gfVpn),
             WARP_METADATA_VERSION to setOf(gfVpn),
+            BYEDPI_UI_VERSION to setOf(gfVpn),
         )
     }
     private val BYEDPI_SETTINGS_FIELDS = setOf("args", "hostsMode", "hosts")

@@ -17,11 +17,31 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.warp.UnsupportedDesktopWarpPeerException
+import ru.ozero.enginescore.settings.ByeDpiUiSettings
 
 @Suppress("LargeClass")
 class DesktopBackupArchiveTest {
     @TempDir
     lateinit var directory: Path
+
+    @Test
+    fun `UI and command settings survive an encrypted backup in either selected mode`() {
+        val password = "file-test-password".toCharArray()
+        val ui = ByeDpiUiSettings.DEFAULT.copy(maxConnections = 256)
+        for (selected in listOf(true, false)) {
+            val settings = DesktopByeDpiSettings(args = "-s7 -An", useUiMode = selected, uiSettings = ui)
+            val source = DesktopBackupData(DesktopUserPreferences(), emptyList(), byeDpiSettings = settings)
+            val archive = DesktopBackupArchive.encrypt(source, password)
+            assertEquals(17, archive[4].toInt())
+            val restored = DesktopBackupArchive.decrypt(archive, password).byeDpiSettings
+            assertEquals(settings, restored)
+            assertEquals("-s7 -An", restored.copy(useUiMode = false).effectiveArgs())
+            assertEquals(
+                settings.copy(useUiMode = true).effectiveArgs(),
+                restored.copy(useUiMode = true).effectiveArgs(),
+            )
+        }
+    }
 
     @Test
     fun `standalone transport requires a MASQUE category and an explicit supported mode`() {

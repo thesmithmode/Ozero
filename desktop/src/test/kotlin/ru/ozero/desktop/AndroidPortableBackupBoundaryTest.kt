@@ -15,7 +15,6 @@ import ru.ozero.desktop.settings.DesktopByeDpiHostsMode
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.settings.DesktopSavedByeDpiStrategies
 import ru.ozero.desktop.settings.DesktopSavedByeDpiStrategy
-import ru.ozero.enginebyedpi.ByeDpiUiArgsBuilder
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.settings.ByeDpiUiSettings
 import ru.ozero.enginewarp.AwgParams
@@ -72,19 +71,53 @@ class AndroidPortableBackupBoundaryTest {
             desyncUdp = true,
             udpFakeCount = 3,
         )
-        val expected = previous.copy(args = ByeDpiUiArgsBuilder.buildArgsOnly(ui).joinToString(" "))
+        val expected = previous.copy(useUiMode = true, uiSettings = ui)
         assertEquals(expected, restore(JSONObject().put("bydpiUiSettingsJson", ui.toJson())))
         assertEquals(
-            expected,
+            expected.copy(args = "-s99"),
             restore(
                 JSONObject().put("bydpiUseUiMode", true)
                     .put("bydpiUiSettingsJson", ui.toJson()).put("bydpiWinningArgs", "-s99"),
             ),
         )
         assertEquals(
-            previous.copy(args = ByeDpiUiArgsBuilder.buildArgsOnly(ByeDpiUiSettings.DEFAULT).joinToString(" ")),
+            previous.copy(useUiMode = true),
             restore(JSONObject().put("bydpiUseUiMode", true)),
         )
+    }
+
+    @Test
+    fun `Android import preserves both modes for later switching`() {
+        val ui = ByeDpiUiSettings.DEFAULT.copy(maxConnections = 256)
+        for (selected in listOf(true, false)) {
+            val restored = restore(
+                JSONObject().put("bydpiUseUiMode", selected)
+                    .put("bydpiUiSettingsJson", ui.toJson()).put("bydpiWinningArgs", "-s7 -An"),
+            )
+            assertEquals(selected, restored.useUiMode)
+            assertEquals(ui, restored.uiSettings)
+            assertEquals("-s7 -An", restored.copy(useUiMode = false).effectiveArgs())
+            assertEquals(
+                previous.copy(useUiMode = true, uiSettings = ui).effectiveArgs(),
+                restored.copy(useUiMode = true).effectiveArgs(),
+            )
+        }
+    }
+
+    @Test
+    fun `inactive Linux command survives UI import while runtime validates selected mode`() {
+        val restored = restore(
+            JSONObject().put("bydpiUseUiMode", true)
+                .put("bydpiUiSettingsJson", ByeDpiUiSettings.DEFAULT.toJson())
+                .put("bydpiWinningArgs", "-F -An"),
+        )
+        assertEquals("-F -An", restored.args)
+        assertTrue(restored.effectiveArgs().isNotBlank())
+        if (!System.getProperty("os.name").orEmpty().contains("linux", ignoreCase = true)) {
+            assertThrows(IllegalArgumentException::class.java) { restored.copy(useUiMode = false).effectiveArgs() }
+        } else {
+            assertEquals("-F -An", restored.copy(useUiMode = false).effectiveArgs())
+        }
     }
 
     @Test

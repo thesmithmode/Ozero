@@ -23,6 +23,7 @@ import ru.ozero.corebackup.BackupWarpSlot
 import ru.ozero.desktop.settings.BackupCategory
 import ru.ozero.desktop.settings.DesktopBackupArchive
 import ru.ozero.desktop.settings.DesktopBackupData
+import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
@@ -172,7 +173,9 @@ internal class AndroidConnectionBackupTest {
         assertEquals(1, transfer.byeDpiSkipped)
         assertEquals(1, transfer.warpProfilesWithDefaultRoutes)
         val expectedByeDpiArgs = ByeDpiUiArgsBuilder.buildArgsOnly(ByeDpiUiSettings.DEFAULT).joinToString(" ")
-        assertEquals(expectedByeDpiArgs, data.byeDpiSettings.args)
+        assertTrue(data.byeDpiSettings.useUiMode)
+        assertEquals(expectedByeDpiArgs, data.byeDpiSettings.effectiveArgs())
+        assertEquals(DesktopByeDpiSettings.DEFAULT_ARGS, data.byeDpiSettings.args)
         assertEquals(listOf("fixture.example"), data.byeDpiSettings.hosts)
         assertTrue(data.byeDpiSettings.savedStrategies.single().pinned)
         assertEquals(10, transfer.omittedProfiles)

@@ -102,7 +102,7 @@ internal fun DesktopAppState.desktopRoutingSetupFailure(
         markedByeDpiPolicySetupFailure(
             routingEditor.config,
             userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-            byeDpiSettings.args,
+            runCatching { byeDpiSettings.effectiveArgs() }.getOrNull() ?: return BYEDPI_CONFIG,
         )
     } else {
         standaloneByeDpiPolicyFailure(

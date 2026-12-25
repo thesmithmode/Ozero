@@ -178,7 +178,7 @@ internal fun DesktopAppState.applyByeDpiStrategyResult(result: DesktopByeDpiStra
     if (desktopProbeBlocksConnection || settingsChangeBlocked) return
     if (result !in byeDpiStrategyState.results || result.successfulSites == 0) return
     val arguments = result.candidate.arguments ?: return
-    if (!saveStrategySettings { it.copy(args = arguments) }) {
+    if (!saveStrategySettings { it.copy(args = arguments, useUiMode = false) }) {
         byeDpiStrategyState = byeDpiStrategyState.copy(error = "Не удалось сохранить стратегию ByeDPI.")
     }
 }
@@ -204,7 +204,7 @@ internal fun DesktopAppState.deleteByeDpiSavedStrategy(id: String): Boolean =
 
 internal fun DesktopAppState.applyByeDpiSavedStrategy(id: String): Boolean =
     saveStrategySettings { settings ->
-        settings.copy(args = settings.savedStrategies.single { it.id == id }.args)
+        settings.copy(args = settings.savedStrategies.single { it.id == id }.args, useUiMode = false)
     }
 
 private fun DesktopAppState.saveStrategySettings(update: (DesktopByeDpiSettings) -> DesktopByeDpiSettings): Boolean {

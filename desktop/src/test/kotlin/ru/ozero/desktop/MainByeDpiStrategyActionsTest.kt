@@ -175,6 +175,7 @@ internal class MainByeDpiStrategyActionsTest : MainDesktopActionFixture() {
             args = "-s1",
             hostsMode = DesktopByeDpiHostsMode.WHITELIST,
             hosts = listOf("allowed.example"),
+            useUiMode = true,
         )
         val good = DesktopByeDpiStrategyResult(
             DesktopByeDpiStrategyCandidate("-d1", "-d1"),
@@ -193,7 +194,7 @@ internal class MainByeDpiStrategyActionsTest : MainDesktopActionFixture() {
                 applyByeDpiStrategyResult(good.copy(candidate = DesktopByeDpiStrategyCandidate("-s2", "-s2")))
                 assertEquals(current, byeDpiSettingsStore.load())
                 applyByeDpiStrategyResult(good)
-                val expected = current.copy(args = "-d1")
+                val expected = current.copy(args = "-d1", useUiMode = false)
                 assertEquals(expected, byeDpiSettings)
                 assertEquals(expected, byeDpiSettingsStore.load())
             }
@@ -204,6 +205,7 @@ internal class MainByeDpiStrategyActionsTest : MainDesktopActionFixture() {
     fun `saved strategy actions are explicit, preserve active configuration and refuse a pending probe`() {
         val initial = DesktopByeDpiSettings(
             args = "-s1", hostsMode = DesktopByeDpiHostsMode.WHITELIST, hosts = listOf("allowed.example"),
+            useUiMode = true,
         )
         with(desktop) {
             SwingUtilities.invokeAndWait {
@@ -223,6 +225,8 @@ internal class MainByeDpiStrategyActionsTest : MainDesktopActionFixture() {
                 assertTrue(applyByeDpiSavedStrategy(saved.id))
                 val applied = byeDpiSettingsStore.load()
                 assertEquals("-s3", applied.args)
+                assertFalse(applied.useUiMode)
+                assertEquals("-s3", applied.effectiveArgs())
                 assertEquals(initial.hosts, applied.hosts)
                 assertEquals(initial.hostsMode, applied.hostsMode)
                 assertTrue(applied.savedStrategies.single().pinned)
