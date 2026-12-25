@@ -6,7 +6,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import ru.ozero.desktop.engines.tgwss.TelegramDestination
 import ru.ozero.desktop.engines.warp.hasFullWarpSocksIpv6Capability
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
@@ -60,7 +59,7 @@ class DesktopWarpRoutePlanFactoryTest {
     }
 
     @Test
-    fun `Windows IPv4-only full tunnel route lease declares only exact Telegram routes for its adapter`() {
+    fun `Windows IPv4-only full tunnel route lease does not inject retired destination routes`() {
         val config = parseProfile().copy(
             interfaceAddressV6 = "",
             allowedIps = listOf("0.0.0.0/0"),
@@ -69,10 +68,7 @@ class DesktopWarpRoutePlanFactoryTest {
 
         assertEquals(listOf("10.64.0.2/32"), plan.addresses)
         assertTrue(WindowsRouteSafety.isFullTunnel(plan))
-        assertEquals(
-            TelegramDestination.underlayAddresses().map { WarpTelegramRoute(plan.interfaceName, "$it/32") },
-            plan.warpTelegramRoutes,
-        )
+        assertTrue(plan.warpTelegramRoutes.isEmpty())
     }
 
     @Test

@@ -12,7 +12,6 @@ import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 import ru.ozero.desktop.vpn.routing.DesktopRoutingRule
-import ru.ozero.desktop.vpn.routing.RoutePlan
 
 internal class SingboxPolicyTunRunnerTest : SingboxPolicyTunRunnerTestFixture() {
     @Test
@@ -228,7 +227,7 @@ internal class SingboxPolicyTunRunnerTest : SingboxPolicyTunRunnerTestFixture() 
     }
 
     @Test
-    fun `unused Telegram WSS target does not create Windows WARP underlay routes`() {
+    fun `retired targets cannot create Windows routes even with a WARP bridge`() {
         val previousOsName = System.getProperty("os.name")
         try {
             System.setProperty("os.name", "Windows 11")
@@ -245,14 +244,13 @@ internal class SingboxPolicyTunRunnerTest : SingboxPolicyTunRunnerTestFixture() 
                 ),
             )
 
-            val json = SingboxPolicyTunConfig.build(
-                DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()),
-                warp,
-                listOf(warp, tgwss),
-            )
-            val parsed = SingboxPolicyTunConfig.parse(json, warp, listOf(warp, tgwss))
-
+            val policy = DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList())
+            val json = SingboxPolicyTunConfig.build(policy, warp)
+            val parsed = SingboxPolicyTunConfig.parse(json, warp)
             assertTrue(parsed.warpTelegramRoutes.isEmpty())
+            assertThrows(IllegalArgumentException::class.java) {
+                SingboxPolicyTunConfig.parse(json, warp, listOf(warp, tgwss))
+            }
 
             val telegramPolicy = DesktopRoutingPolicy(
                 defaultAction = DesktopRoutingAction.BLOCK,
@@ -267,28 +265,9 @@ internal class SingboxPolicyTunRunnerTest : SingboxPolicyTunRunnerTestFixture() 
                     )
                 ),
             )
-            val routedJson = SingboxPolicyTunConfig.build(telegramPolicy, warp, listOf(warp, tgwss))
-            val routedConfig = SingboxPolicyTunConfig.parse(routedJson, warp, listOf(warp, tgwss))
-
-            assertTrue(routedConfig.warpTelegramRoutes.isNotEmpty())
-            assertTrue(
-                routedConfig.warpTelegramRoutes.any { it.destinationPrefix == "1.1.1.1/32" },
-                "Pinned WARP DoH route must be added only to the TGWSS scoped policy",
-            )
-            assertEquals(RoutePlan.SINGBOX_LINUX_INTERFACE, routedConfig.interfaceName)
-            assertTrue(routedConfig.warpTelegramRoutes.all { it.interfaceName == warp.interfaceName })
-            assertTrue(routedConfig.warpTelegramRoutes.all { it.interfaceName != routedConfig.interfaceName })
-            assertEquals(
-                routedConfig.warpTelegramRoutes,
-                RoutePlan(
-                    interfaceName = routedConfig.interfaceName,
-                    addresses = routedConfig.addresses,
-                    fwmark = null,
-                    tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"),
-                    bypassRoutes = listOf("162.159.192.1/32"),
-                    warpTelegramRoutes = routedConfig.warpTelegramRoutes,
-                ).warpTelegramRoutes,
-            )
+            assertThrows(IllegalArgumentException::class.java) {
+                SingboxPolicyTunConfig.build(telegramPolicy, warp, listOf(warp, tgwss))
+            }
         } finally {
             if (previousOsName ==
                 null

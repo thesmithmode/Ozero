@@ -1,6 +1,5 @@
 package ru.ozero.desktop.vpn.routing
 
-import ru.ozero.desktop.engines.tgwss.TelegramDestination
 import ru.ozero.enginewarp.WarpConfig
 import java.util.UUID
 
@@ -83,23 +82,7 @@ object DesktopWarpRoutePlanFactory {
             bypassRoutes = bypassRoutes,
             bypassLan = bypassLan,
             egressOnly = egressOnly,
-        ).let { plan ->
-            if (
-                !linux &&
-                !plan.egressOnly &&
-                !plan.bypassLan &&
-                plan.addresses.any { !it.contains(':') } &&
-                WindowsRouteSafety.isFullIPv4Tunnel(plan)
-            ) {
-                plan.copy(
-                    warpTelegramRoutes = TelegramDestination.underlayAddresses().map { destination ->
-                        WarpTelegramRoute(interfaceName, "$destination/32")
-                    },
-                )
-            } else {
-                plan
-            }
-        }
+        )
         return DesktopWarpRoutePlan(
             interfaceName = interfaceName,
             config = resolvedConfig,

@@ -558,22 +558,6 @@ internal class SingboxPolicyTunConfig private constructor(
                 "Direct routing is unavailable on Windows while the full-tunnel kill switch is active. Remove Direct rules or use a tunnel action."
             }
             validateOutboundReferences(tags)
-            val telegramOutboundTag = expectedTargets.entries
-                .singleOrNull { it.value.engineId == "tgwss" }
-                ?.key
-            val warpTelegramRoutes = if (
-                isWindowsHost() && telegramOutboundTag != null && telegramOutboundTag in usedTags
-            ) {
-                val interfaceName = expectedTargets.values
-                    .singleOrNull { it.engineId == "warp" && it.isBridge }
-                    ?.interfaceName
-                    ?: throw IllegalArgumentException("Windows TGWSS routing requires a live WARP bridge target.")
-                ru.ozero.desktop.engines.tgwss.telegramWssWarpRouteAddresses().map { address ->
-                    WarpTelegramRoute(interfaceName, "$address/32")
-                }
-            } else {
-                emptyList()
-            }
             return SingboxPolicyTunConfig(
                 interfaceName = interfaceName,
                 addresses = addresses,
@@ -610,7 +594,7 @@ internal class SingboxPolicyTunConfig private constructor(
                     engineTarget.isBridge && tag in effectiveTags
                 }.values.mapNotNull(DesktopPolicyTunOutboundTarget::interfaceName),
                 bridgeRouteTables = bridgeTags.indices.map { BRIDGE_TABLE_INDEX_BASE + it },
-                warpTelegramRoutes = warpTelegramRoutes,
+                warpTelegramRoutes = emptyList(),
                 bypassLan = bypassLan,
                 addressFamilies = PolicyAddressFamilies(effectiveIpv6Enabled, ipv6Enabled),
                 dnsServerAddress = dnsServerAddress,
@@ -981,18 +965,12 @@ private fun normalizeTargets(
     val targets = listOf(activeTarget) + availableTargets.filterNot { it.engineId == activeTarget.engineId }
     val bridges = targets.filter(DesktopPolicyTunOutboundTarget::isBridge)
     val grouped = bridges.filter { it.policyGroupId != null }
-    val groupedProxies = targets.filter { !it.isBridge && it.policyGroupId != null }
-    require(
-        groupedProxies.size <= 1 &&
-            groupedProxies.all { proxy ->
-                proxy.engineId == "tgwss" &&
-                    grouped.any { bridge ->
-                        bridge.engineId == "warp" &&
-                            proxy.policyGroupId == bridge.policyGroupId &&
-                            proxy.parentHelperLeaseId == bridge.parentHelperLeaseId
-                    }
-            }
-    ) { "A grouped Telegram WSS target must use the exact owned WARP Bridge parent." }
+    require(targets.none { ru.ozero.enginescore.settings.LegacyEngineMigration.isRemoved(it.engineId) }) {
+        "A retired engine cannot be used as a policy target."
+    }
+    require(targets.none { !it.isBridge && it.policyGroupId != null }) {
+        "Only native Bridge targets may carry policy group ownership."
+    }
     if (grouped.isEmpty()) {
         require(bridges.count { it.parentHelperLeaseId != null } <= 1) {
             "Linux policy TUN supports one helper-owned egress target at a time."

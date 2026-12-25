@@ -25,14 +25,14 @@ import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
 
 class DesktopWarpConnectionStartupAttemptTest {
     @Test
-    fun `Windows IPv4-only full tunnel supports the WARP SOCKS endpoint`() {
+    fun `Windows IPv4-only full tunnel does not activate a retired SOCKS route`() {
         val config = profile().config.copy(
             interfaceAddressV6 = "",
             allowedIps = listOf("0.0.0.0/0"),
         )
         val routePlan = DesktopWarpRoutePlanFactory.create(config, linux = false).routePlan
 
-        assertTrue(shouldEnableWindowsWarpSocks(routePlan))
+        assertFalse(shouldEnableWindowsWarpSocks(routePlan))
     }
 
     @Test
