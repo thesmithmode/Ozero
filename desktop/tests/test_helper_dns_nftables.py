@@ -478,6 +478,7 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
             ip("link", "set", "ozero-sbox", "mtu", "1280")
             ip("address", "add", "192.168.42.2/24", "dev", "lan0")
             ip("route", "add", "default", "via", "192.168.42.1")
+            ip("route", "add", "192.168.43.0/24", "via", "192.168.42.1", "dev", "lan0")
             ip("rule", "add", "pref", "5000", "lookup", "main", "suppress_prefixlength", "0")
             ip("tuntap", "add", "dev", "tailscale0", "mode", "tun")
             ip("link", "set", "tailscale0", "up")
@@ -536,7 +537,6 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
                 retained_exit_rejected = False
             except helper.HelperError:
                 retained_exit_rejected = True
-            ip("route", "add", "192.168.43.0/24", "via", "192.168.42.1")
             return {"ok": True, "lan": lan, "mesh": mesh, "mark_main": mark_main,
                     "mark_default": mark_default, "mark_unreachable": mark_unreachable, "conflict": conflict,
                     "mesh6": mesh6, "capture_required": capture_required, "retained": retained,
@@ -549,8 +549,8 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
         self.assertTrue(result["mesh"], result)
         self.assertTrue(result["mesh6"], result)
         self.assertTrue(result["capture_required"], result)
-        self.assertIsNone(result["retained"], result)
-        self.assertIsNone(result["retained6"], result)
+        self.assertEqual([], result["retained"], result)
+        self.assertEqual([], result["retained6"], result)
         self.assertTrue(result["retained_exit_rejected"], result)
         self.assertTrue(result["mark_main"], result)
         self.assertTrue(result["mark_default"], result)
