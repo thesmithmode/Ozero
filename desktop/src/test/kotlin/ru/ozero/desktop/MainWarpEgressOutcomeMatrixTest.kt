@@ -43,8 +43,12 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
         started()
     }
     private val standaloneConsent = AtomicReference(false)
+    private val standaloneBypass = AtomicReference<Boolean?>(null)
     private val connection = DesktopWarpConnection(
-        startupOutcomeProvider = { profile, _ -> egressOutcome(profile, standaloneConsent.get()) },
+        startupOutcomeProvider = { profile, bypassLan ->
+            standaloneBypass.set(bypassLan)
+            egressOutcome(profile, standaloneConsent.get())
+        },
         standaloneConsentObserver = { consent -> standaloneConsent.set(consent) },
         egressStartupOutcomeProvider = { profile, consent -> egressOutcome(profile, consent) },
     )
@@ -104,6 +108,18 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
         assertEquals(slot.id, DesktopWarpProfileStore().load().single().id)
     }
 
+    private fun ComposeUiTest.awaitStandaloneWarp(fixture: DesktopAppTestFixture, bypassLan: Boolean) {
+        // ACTIVE_UNVERIFIED is published before startup releases the operation and finalizes the session.
+        awaitState {
+            fixture.logStore.readRecent().any { "WARP подключён; доступ в интернет пока не проверен." in it }
+        }
+        val snapshot = connection.snapshot()
+        assertFalse(snapshot.operationPending)
+        assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, snapshot.state)
+        assertEquals(bypassLan, standaloneBypass.get())
+        assertNull(runtime.currentPolicySession)
+    }
+
     @Test
     fun `explicit connection verifies the WARP bridge and releases it after policy routes`() {
         egressOutcome = { _, consent ->
@@ -113,23 +129,17 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
             check(!consent)
             started()
         }
-        withWarp {
+        withWarp { fixture ->
             click("Подключить")
-            awaitState {
-                connection.snapshot().state == if (windows) {
-                    DesktopWarpConnection.State.ACTIVE_UNVERIFIED
-                } else {
-                    DesktopWarpConnection.State.VERIFIED
-                }
-            }
-            if (!windows) awaitState { runtime.snapshot().state == DesktopVpnController.State.VERIFIED }
-            settle()
-            onNodeWithText(title).assertDoesNotExist()
             if (windows) {
-                assertNull(runtime.currentPolicySession)
+                awaitStandaloneWarp(fixture, bypassLan = false)
             } else {
+                awaitState { connection.snapshot().state == DesktopWarpConnection.State.VERIFIED }
+                awaitState { runtime.snapshot().state == DesktopVpnController.State.VERIFIED }
                 assertEquals("warp", runtime.currentPolicySession?.engineId)
             }
+            settle()
+            onNodeWithText(title).assertDoesNotExist()
             assertEquals(listOf("request:false"), events.filter { it.startsWith("request:") })
             assertTrue(connection.snapshot().peerHandshakeConfirmed)
             awaitState {
@@ -207,12 +217,16 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
         withWarp(settings = false, probe = probe) { fixture ->
             click(onNodeWithContentDescription("Подключить VPN"))
             if (windows) {
-                awaitState { connection.snapshot().state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED }
-                assertNull(runtime.currentPolicySession)
-                result.complete(LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.7", null, null, null)))
+                awaitStandaloneWarp(fixture, bypassLan = false)
+                if (cancel) {
+                    result.cancel()
+                } else {
+                    result.complete(LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.7", null, null, null)))
+                }
                 settle()
                 assertFalse("probe:warp" in events)
                 assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, connection.snapshot().state)
+                awaitState { onAllNodesWithContentDescription("Отключить VPN").fetchSemanticsNodes().size == 1 }
                 click(onNodeWithContentDescription("Отключить VPN"))
                 awaitState { connection.snapshot().state == DesktopWarpConnection.State.STOPPED }
                 onNodeWithText("192.0.2.7").assertDoesNotExist()
@@ -261,15 +275,14 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
                 }
                 settle()
                 click("Подключить")
-                awaitState {
-                    state.warpConnectionSnapshot.state == if (windows) {
-                        DesktopWarpConnection.State.ACTIVE_UNVERIFIED
-                    } else {
-                        DesktopWarpConnection.State.VERIFIED
-                    }
+                val expectedState = if (windows) {
+                    DesktopWarpConnection.State.ACTIVE_UNVERIFIED
+                } else {
+                    DesktopWarpConnection.State.VERIFIED
                 }
+                awaitState { state.warpConnectionSnapshot.state == expectedState }
                 if (windows) {
-                    assertNull(runtime.currentPolicySession)
+                    awaitStandaloneWarp(fixture, bypassLan = true)
                     assertFalse(fixture.logStore.readRecent().any { "Доступ в интернет проверен." in it })
                 } else {
                     awaitState { fixture.logStore.readRecent().any { "Доступ в интернет проверен." in it } }
@@ -307,9 +320,8 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
         withWarp(probe = probe) { fixture ->
             click("Подключить")
             if (windows) {
-                awaitState { connection.snapshot().state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED }
+                awaitStandaloneWarp(fixture, bypassLan = false)
                 assertEquals(0, probes.get())
-                assertNull(runtime.currentPolicySession)
                 connection.closeEgressSession()
                 awaitState { connection.snapshot().state == DesktopWarpConnection.State.STOPPED }
                 settle()

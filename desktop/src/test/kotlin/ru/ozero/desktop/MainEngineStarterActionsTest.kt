@@ -28,6 +28,10 @@ import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 import ru.ozero.shared.routingui.RoutingGroupAction
 
+private const val EXPECTED_WINDOWS_WARP_POLICY_FAILURE =
+    "Windows не поддерживает WARP внутри пользовательских правил маршрутизации. " +
+        "Уберите WARP из правил или выберите отдельный полный туннель WARP."
+
 internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
     private fun failure(id: String): String {
         val result = desktop.startIdleDesktopEngine(id, false, null).get(5, TimeUnit.SECONDS)
@@ -132,24 +136,22 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
             }
             assertTrue(routingEditor.setFinal(RoutingGroupAction.engine("warp")))
             userPreferences = userPreferences.copy(splitTunnelMode = mode)
-            val windowsLanConflict = System.getProperty("os.name").startsWith("Windows", ignoreCase = true) &&
-                mode == DesktopSplitTunnelMode.BYPASS_LAN
-            assertEquals(
-                if (windowsLanConflict) LAN_BYPASS_CONFLICT else
-                    "Полный туннель ByeDPI требует DNS движка и изменения правил. " +
-                        "Чтобы сохранить правила, включите цепочку с профилем sing-box.",
-                failure("BYEDPI"),
-            )
+            val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+            val windowsLanConflict = windows && mode == DesktopSplitTunnelMode.BYPASS_LAN
+            val byeDpiFailure = if (windowsLanConflict) {
+                LAN_BYPASS_CONFLICT
+            } else {
+                "Полный туннель ByeDPI требует DNS движка и изменения правил. " +
+                    "Чтобы сохранить правила, включите цепочку с профилем sing-box."
+            }
+            assertEquals(byeDpiFailure, failure("BYEDPI"))
             if (gfVpnController.supported) {
                 gfVpnSettings = GfVpnV2Settings(manualLinks = "trojan://pw@192.0.2.1:443#Manual")
                 val reason = failure("GFVPN")
-                if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
-                    val expected = if (windowsLanConflict) LAN_BYPASS_CONFLICT else
-                        "Windows не поддерживает WARP внутри пользовательских правил маршрутизации. " +
-                            "Уберите WARP из правил или выберите отдельный полный туннель WARP."
-                    assertEquals(expected, reason)
-                } else {
-                    assertTrue(reason.contains("unavailable live targets: warp"))
+                when {
+                    windowsLanConflict -> assertEquals(LAN_BYPASS_CONFLICT, reason)
+                    windows -> assertEquals(EXPECTED_WINDOWS_WARP_POLICY_FAILURE, reason)
+                    else -> assertTrue(reason.contains("unavailable live targets: warp"))
                 }
             }
             val chainProfile = org.json.JSONObject(cachedSource("Chain").profiles.first().profileJson)
@@ -174,11 +176,7 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
     fun `Windows rejects WARP as a custom policy target before starting a supported engine`() {
         with(desktop) {
             assertTrue(routingEditor.setFinal(RoutingGroupAction.engine("warp")))
-            assertEquals(
-                "Windows не поддерживает WARP внутри пользовательских правил маршрутизации. " +
-                    "Уберите WARP из правил или выберите отдельный полный туннель WARP.",
-                failure("SINGBOX"),
-            )
+            assertEquals(EXPECTED_WINDOWS_WARP_POLICY_FAILURE, failure("SINGBOX"))
             assertFalse(warpConnection.snapshot().sessionPresent)
             assertTrue(policyRuntime.snapshot().reservedEngineIds.isEmpty())
         }
