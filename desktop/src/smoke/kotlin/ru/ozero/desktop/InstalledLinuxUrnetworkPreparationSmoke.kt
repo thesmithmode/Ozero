@@ -81,12 +81,14 @@ internal object InstalledLinuxUrnetworkPreparationSmoke {
         before: List<String>,
     ) {
         val expected = IOException("controlled resolver failure after TUN attachment")
+        val resolverInvoked = AtomicBoolean(false)
         val resolved = AtomicBoolean(false)
         val verifyLock = Any()
         val adapter = UrnetworkDesktopHostAdapter(
             storageDirectory = storage,
             appVersion = "installed-smoke",
             endpointResolver = { host ->
+                resolverInvoked.set(true)
                 if (host in required) {
                     synchronized(verifyLock) {
                         if (!resolved.get()) {
@@ -101,14 +103,16 @@ internal object InstalledLinuxUrnetworkPreparationSmoke {
         )
         val denied = runCatching { adapter.prepareEgressTarget(termsAccepted = false) }
         denied.getOrNull()?.use { error("URnetwork prepared a tunnel before accepting terms") }
-        check(denied.exceptionOrNull() is IllegalArgumentException && !resolved.get())
+        check(denied.exceptionOrNull() is IllegalArgumentException && !resolverInvoked.get())
         requireRetired(dependencies, before)
         val failed = runCatching { adapter.prepareEgressTarget(termsAccepted = true) }
         failed.getOrNull()?.use { error("URnetwork ignored the controlled resolver failure") }
         val failure = failed.exceptionOrNull()
         check(
-            resolved.get() && failure is RouteConfigurationException &&
-                failure.message == "Could not resolve an explicit upstream hostname" && failure.cause === expected,
+            resolved.get() &&
+                failure is RouteConfigurationException &&
+                failure.message == "Could not resolve an explicit upstream hostname" &&
+                failure.cause === expected,
         ) { "URnetwork lost the original post-attachment startup failure" }
         requireRetired(dependencies, before)
         println("OZERO_INSTALLED_URNETWORK_TUN_FAILED_PREPARATION_CLEANUP_OK")

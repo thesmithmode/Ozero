@@ -154,10 +154,19 @@ class DesktopLogStore(
         private val EMAIL_ADDRESS = Regex(
             """(?<!$EMAIL_LOCAL_CHAR)$EMAIL_LOCAL_CHAR++@[\p{L}\p{N}-]++(?:\.[\p{L}\p{N}-]++)+""",
         )
-        private val PROXY_URI =
-            Regex("(?i)\\b(vless|vmess|trojan|ss|hysteria2?|tuic|naive\\+https?|wireguard|awg)://\\S+")
+        private val PROXY_URI = Regex(
+            """(?i)\b(?:vless|vmess|trojan|ss|hysteria2?|hy2|tuic|naive\+https?|wireguard|wg|awg)://""" +
+                """[^\s"'<>]++""",
+        )
+        // FPTN accepts whitespace inside base64; keep ordinary "FPTN: ..." diagnostic labels intact.
+        private val FPTN_TOKEN = Regex("""(?i)\bfptnb?:[a-z0-9+/]++(?:[ \t\r\n]++[a-z0-9+/]++)*+={0,2}""")
+        // A cookie header can contain several fields. Preserve the next diagnostic line.
+        private val COOKIE_HEADER = Regex("""(?i)\b((?:set-)?cookie)[ \t]*+:[ \t]*+[^\r\n]*+""")
         private val SENSITIVE_ASSIGNMENT = Regex(
-            "(?i)\\b(access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|api[_-]?key|client[_-]?jwt|private[_-]?key|token|password|secret|authorization|credential|cookie|jwt)\\b\\s*[:=]\\s*(\"[^\"]*\"|'[^']*'|Bearer\\s+[^\\s,;]+|[^\\s,;]+)",
+            """(?i)\b(access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|api[_-]?key|""" +
+                """client[_-]?jwt|private[_-]?key|token|password|secret|authorization|credential|cookie|jwt)""" +
+                """\b["']?[ \t]*+[:=][ \t]*+("(?:\\.|[^"\\])*+"|'(?:\\.|[^'\\])*+'|""" +
+                """(?:Bearer|Basic)[ \t]++[^\s,;]++|"[^\r\n]*+|'[^\r\n]*+|[^\s,;]++)""",
         )
         private val BEARER_TOKEN = Regex("(?i)\\bBearer\\s+[A-Za-z0-9._~+/-]+=*")
         private val JWT = Regex("\\b[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{8,}\\b")
@@ -183,9 +192,11 @@ class DesktopLogStore(
 
         internal fun sanitizeForDisplay(value: String): String {
             val safe = value
+                .replace(COOKIE_HEADER, "\$1=<redacted>")
+                .replace(FPTN_TOKEN, "<redacted-uri>")
                 .replace(CONTROL_CHARACTERS, " ")
-                .replace(USERINFO_URI, "\$1<redacted>@\$2")
                 .replace(PROXY_URI, "<redacted-uri>")
+                .replace(USERINFO_URI, "\$1<redacted>@\$2")
                 .replace(EMAIL_ADDRESS, "<redacted-email>")
                 .replace(SENSITIVE_ASSIGNMENT, "\$1=<redacted>")
                 .replace(BEARER_TOKEN, "Bearer <redacted>")
@@ -208,7 +219,8 @@ class DesktopLogStore(
         }
 
         internal fun sanitizeNetworkOutput(value: String): String = sanitizeForDisplay(
-            value.replace(PROXY_URI, "<redacted-uri>")
+            value.replace(FPTN_TOKEN, "<redacted-uri>")
+                .replace(PROXY_URI, "<redacted-uri>")
                 .replace(EXCEPTION_URI) { uriServerIdentifier(it.value) }
                 .replace(EMAIL_ADDRESS, "<redacted-email>")
                 .replace(ABSOLUTE_PATH) { stableIdentifier("path", it.value) }
@@ -225,6 +237,7 @@ class DesktopLogStore(
             }
             val safe = sanitizeForDisplay(
                 message
+                    .replace(FPTN_TOKEN, "<redacted-uri>")
                     .replace(PROXY_URI, "<redacted-uri>")
                     .replace(EXCEPTION_URI) { uriServerIdentifier(it.value) }
                     .replace(EMAIL_ADDRESS, "<redacted-email>")
