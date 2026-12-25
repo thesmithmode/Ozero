@@ -567,7 +567,7 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
         self.assertTrue(result["mark_unreachable"], result)
         self.assertIsNone(result["conflict"], result)
         self.assertIsNone(result["suppressed_main_conflict"], result)
-        self.assertEqual(("main", "ozero-sbox"), result["unsuppressed_main_conflict"][:2], result)
+        self.assertEqual(["main", "ozero-sbox"], result["unsuppressed_main_conflict"][:2], result)
         self.assertEqual(["52", "tailscale0"], result["exit"][:2], result)
         self.assertTrue(result["gateway"], result)
 
