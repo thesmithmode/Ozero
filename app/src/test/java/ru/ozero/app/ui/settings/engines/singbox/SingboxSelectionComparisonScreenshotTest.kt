@@ -41,7 +41,7 @@ class SingboxSelectionComparisonScreenshotTest {
         val automatic = mutableStateOf(true)
         compose.setContent {
             view = LocalView.current
-            Box(Modifier.size(360.dp, 260.dp).testTag("singbox_comparison_viewport")) {
+            Box(Modifier.size(360.dp, 600.dp).testTag("singbox_comparison_viewport")) {
                 SingboxSelectionComparisonFixture(automatic.value) { automatic.value = it }
             }
         }
@@ -69,5 +69,8 @@ class SingboxSelectionComparisonScreenshotTest {
         compose.onNodeWithTag("comparison_auto").assertIsSelected()
         compose.onNodeWithTag("comparison_profile").performClick().assertIsSelected()
         compose.runOnIdle { assertEquals(false, automatic.value) }
+        compose.onNodeWithTag("comparison_sort").performClick().assertIsSelected()
+        compose.onNodeWithTag("comparison_subscription").performClick()
+        compose.onNodeWithTag("comparison_profile").assertDoesNotExist()
     }
 }

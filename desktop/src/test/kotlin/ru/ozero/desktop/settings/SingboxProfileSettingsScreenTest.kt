@@ -211,6 +211,23 @@ class SingboxProfileSettingsScreenTest {
     }
 
     @Test
+    fun `subscription collapse retains cached profile selection at 360 dp`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val node = DesktopSubscriptionProfile("node", "Alpha node", profileJson("a.example"))
+        render(
+            Model(snapshot = stopped, subscriptions = listOf(group("a", "Source", 0, profiles = listOf(node)))),
+            events,
+            width = 360,
+        )
+        val toggle = hasTestTag("singbox-group-toggle-a")
+        singboxNode(toggle).performClick()
+        onNodeWithTag(DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX + "a:node").assertDoesNotExist()
+        singboxNode(toggle).performClick()
+        click("Alpha node")
+        assertEquals(listOf("select:node"), events)
+    }
+
+    @Test
     fun `compact subscriptions wrap actions and allow selection by profile name`() = runComposeUiTest {
         val events = mutableListOf<String>()
         val node = DesktopSubscriptionProfile("node", "Alpha node", profileJson("a.example"))

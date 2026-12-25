@@ -2,27 +2,24 @@ package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import kotlin.math.roundToInt
+import ru.ozero.app.ui.settings.engines.SingboxProbeTimeoutSection
+import ru.ozero.app.ui.settings.engines.SingboxSortChoice
 import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
 import ru.ozero.enginesingbox.RoutedProbeResult
 
@@ -55,39 +52,30 @@ internal fun SingboxProbeControls(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(desktopString("singbox_sort_section"), style = MaterialTheme.typography.labelLarge)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            listOf(false to "singbox_sort_by_latency", true to "singbox_sort_by_name").forEach { (byName, label) ->
-                val selected = selection.sortSubscriptionProfilesByName == byName
-                Row(
-                    modifier = Modifier.weight(1f)
-                        .testTag("singbox-sort-" + if (byName) "name" else "latency")
-                        .selectable(
-                            selected = selected,
-                            enabled = enabled,
-                            role = Role.RadioButton,
-                            onClick = { selection.onSubscriptionProfileSortChanged(byName) },
-                        ),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButton(selected = selected, onClick = null, enabled = enabled)
-                    Text(desktopString(label), style = MaterialTheme.typography.bodyMedium)
-                }
-            }
+        listOf(false to "singbox_sort_by_latency", true to "singbox_sort_by_name").forEach { (byName, label) ->
+            val selected = selection.sortSubscriptionProfilesByName == byName
+            SingboxSortChoice(
+                label = desktopString(label),
+                selected = selected,
+                enabled = enabled,
+                modifier = Modifier.testTag("singbox-sort-" + if (byName) "name" else "latency")
+                    .selectable(
+                        selected = selected,
+                        enabled = enabled,
+                        role = Role.RadioButton,
+                        onClick = { selection.onSubscriptionProfileSortChanged(byName) },
+                    ),
+            )
         }
         var timeout by remember(probe.timeoutSeconds) { mutableIntStateOf(probe.timeoutSeconds) }
-        Text(desktopString("singbox_probe_timeout_label"), style = MaterialTheme.typography.labelLarge)
-        Text(desktopString("singbox_probe_timeout_value", timeout), style = MaterialTheme.typography.bodyMedium)
-        Slider(
-            value = timeout.toFloat(),
-            onValueChange = { timeout = it.roundToInt() },
-            onValueChangeFinished = { actions.onProbeTimeout(timeout) },
-            valueRange = 1f..10f,
-            steps = 8,
+        SingboxProbeTimeoutSection(
+            seconds = timeout,
+            label = desktopString("singbox_probe_timeout_label"),
+            valueLabel = desktopString("singbox_probe_timeout_value", timeout),
+            hint = desktopString("singbox_probe_timeout_hint"),
             enabled = enabled,
-            modifier = Modifier.fillMaxWidth().testTag("singbox_probe_timeout_slider"),
+            onChange = { timeout = it },
+            onChangeFinished = { actions.onProbeTimeout(timeout) },
         )
         OutlinedButton(
             onClick = {

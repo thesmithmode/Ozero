@@ -28,7 +28,7 @@ class SingboxSelectionComparisonScreenshotTest {
     fun sharedSelectionAt360Dp() = runComposeUiTest {
         val automatic = mutableStateOf(true)
         setContent {
-            Box(Modifier.size(360.dp, 260.dp).testTag("singbox_comparison_viewport")) {
+            Box(Modifier.size(360.dp, 600.dp).testTag("singbox_comparison_viewport")) {
                 SingboxSelectionComparisonFixture(automatic.value) { automatic.value = it }
             }
         }
@@ -47,5 +47,8 @@ class SingboxSelectionComparisonScreenshotTest {
         onNodeWithTag("comparison_auto").assertIsSelected()
         onNodeWithTag("comparison_profile").performClick().assertIsSelected()
         assertEquals(false, automatic.value)
+        onNodeWithTag("comparison_sort").performClick().assertIsSelected()
+        onNodeWithTag("comparison_subscription").performClick()
+        onNodeWithTag("comparison_profile").assertDoesNotExist()
     }
 }

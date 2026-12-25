@@ -5,6 +5,7 @@ import java.time.Instant
 import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -27,7 +28,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -36,6 +36,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import ru.ozero.app.ui.settings.engines.SingboxAutoSelectionRow
 import ru.ozero.app.ui.settings.engines.SingboxProfileSelectionRow
+import ru.ozero.app.ui.settings.engines.SingboxSubscriptionHeader
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
 import ru.ozero.desktop.desktopSurfaceTextButtonColors
@@ -160,6 +162,7 @@ internal fun SingboxProfileSettingsScreen(
     val canImport = access.canImport
     val editor = remember { SubscriptionEditor() }
     val shareEditor = remember { ShareLinkEditor() }
+    val expandedSubscriptions = remember { mutableStateMapOf<String, Boolean>() }
 
     LazyColumn(
         modifier = modifier.fillMaxWidth().testTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG),
@@ -230,6 +233,7 @@ internal fun SingboxProfileSettingsScreen(
             selection = selection,
             enabled = access.canEditSubscriptions,
             canSelectCached = access::canSelectCached,
+            expandedSubscriptions = expandedSubscriptions,
             onEditStarted = { scrollState.requestScrollToItem(SUBSCRIPTION_EDITOR_INDEX) },
         )
     }
@@ -377,6 +381,7 @@ private fun LazyListScope.subscriptionItems(
     selection: SingboxSubscriptionSelection,
     enabled: Boolean,
     canSelectCached: (String) -> Boolean,
+    expandedSubscriptions: MutableMap<String, Boolean>,
     onEditStarted: () -> Unit,
 ) {
     val subscriptions = state.subscriptions
@@ -432,6 +437,7 @@ private fun LazyListScope.subscriptionItems(
         }
     }
     subscriptions.sortedBy(DesktopSubscriptionGroup::userOrder).forEach { group ->
+        val expanded = expandedSubscriptions[group.id] ?: true
         item("subscription:" + group.id) {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
@@ -439,15 +445,27 @@ private fun LazyListScope.subscriptionItems(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 HorizontalDivider()
-                SubscriptionDetails(group, enabled, editor, actions)
-                SubscriptionControls(group, editor, enabled, state, actions, onEditStarted)
+                SingboxSubscriptionHeader(
+                    title = group.name,
+                    status = desktopSubscriptionStatus(group),
+                    expanded = expanded,
+                    failed = group.lastRefreshErrorCode != null,
+                    modifier = Modifier.clickable { expandedSubscriptions[group.id] = !expanded }
+                        .testTag("singbox-group-toggle-" + group.id),
+                ) {
+                    SubscriptionProbeButton(group, state, actions, enabled)
+                }
+                if (expanded) {
+                    SubscriptionDetails(group, enabled, editor, actions)
+                    SubscriptionControls(group, editor, enabled, state, actions, onEditStarted)
+                }
             }
         }
         val chainProfileIds = selection.chainProfileIds
         val sorted = sortDesktopSubscriptionProfiles(
             group.profiles, selection.sortSubscriptionProfilesByName, state.probe.results,
         )
-        items(sorted, key = { "profile:" + group.id + ":" + it.id }) { profile ->
+        if (expanded) items(sorted, key = { "profile:" + group.id + ":" + it.id }) { profile ->
             SubscriptionProfileRow(
                 profile = profile,
                 tag = DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX + group.id + ":" + profile.id,
@@ -580,16 +598,29 @@ private fun SubscriptionEditorFields(
 }
 
 @Composable
+private fun desktopSubscriptionStatus(group: DesktopSubscriptionGroup): String {
+    val updated = group.lastUpdated.takeIf { it > 0 }?.let {
+        java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+            .format(java.util.Date(it))
+    }
+    val error = group.lastRefreshErrorCode?.let(::subscriptionErrorLabel)
+    return when {
+        error != null && updated != null -> desktopString(
+            "singbox_group_status_error_after_update", updated, group.serverCount, error,
+        )
+        error != null -> desktopString("singbox_group_status_error", error)
+        updated != null -> desktopString("singbox_group_status_updated", updated, group.serverCount)
+        else -> desktopString("singbox_group_status_never")
+    }
+}
+
+@Composable
 private fun SubscriptionDetails(
     group: DesktopSubscriptionGroup,
     enabled: Boolean,
     editor: SubscriptionEditor,
     actions: SingboxSubscriptionActions,
 ) {
-    Text(
-        group.name,
-        style = MaterialTheme.typography.bodyMedium,
-    )
     Text(
         if (group.local) desktopString("desktop_singbox_local_group") else subscriptionHost(group.url),
         style = MaterialTheme.typography.labelSmall,
@@ -669,6 +700,40 @@ private fun SubscriptionDetails(
 }
 
 @Composable
+private fun SubscriptionProbeButton(
+    group: DesktopSubscriptionGroup,
+    state: SingboxSubscriptionState,
+    actions: SingboxSubscriptionActions,
+    enabled: Boolean,
+) {
+    TextButton(
+        onClick = {
+            if (group.profiles.any { it.id in state.probe.pending }) {
+                actions.onStopProbe()
+            } else {
+                actions.onProbe(group.id)
+            }
+        },
+        enabled = enabled &&
+            group.profiles.isNotEmpty() ||
+            group.profiles.any { it.id in state.probe.pending },
+        modifier = Modifier.testTag("singbox-probe-group-" + group.id),
+        colors = desktopSurfaceTextButtonColors(),
+    ) {
+        Text(
+            if (group.profiles.any {
+                    it.id in state.probe.pending
+                }
+            ) {
+                "Отменить тест"
+            } else {
+                desktopString("singbox_group_ping")
+            }
+        )
+    }
+}
+
+@Composable
 @OptIn(ExperimentalLayoutApi::class)
 private fun SubscriptionControls(
     group: DesktopSubscriptionGroup,
@@ -713,31 +778,6 @@ private fun SubscriptionControls(
                 enabled = enabled,
                 colors = desktopSurfaceTextButtonColors(),
             ) { Text(if (busyGroupId == group.id) "Обновление…" else "Обновить") }
-        }
-        TextButton(
-            onClick = {
-                if (group.profiles.any { it.id in state.probe.pending }) {
-                    actions.onStopProbe()
-                } else {
-                    actions.onProbe(group.id)
-                }
-            },
-            enabled = enabled &&
-                group.profiles.isNotEmpty() ||
-                group.profiles.any { it.id in state.probe.pending },
-            modifier = Modifier.testTag("singbox-probe-group-" + group.id),
-            colors = desktopSurfaceTextButtonColors(),
-        ) {
-            Text(
-                if (group.profiles.any {
-                        it.id in state.probe.pending
-                    }
-                ) {
-                    "Отменить тест"
-                } else {
-                    desktopString("singbox_group_ping")
-                }
-            )
         }
         TextButton(
             onClick = { editor.pendingRemoveId = group.id },
