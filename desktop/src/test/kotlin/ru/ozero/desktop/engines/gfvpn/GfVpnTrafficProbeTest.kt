@@ -8,6 +8,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.KeyStore
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
@@ -213,6 +215,64 @@ class GfVpnTrafficProbeTest {
                     ),
                 )
                 assertEquals(4, server.requestCount)
+            }
+        }
+    }
+
+    @Test
+    fun `interrupt cancels active HTTPS and never advances to another target`() {
+        val tls = localTls
+        MockWebServer().use { server ->
+            server.useHttps(tls.server.socketFactory, false)
+            server.start(LOOPBACK, 0)
+            LocalSocks(server.port).use { proxy ->
+                val target = GfVpnTrafficProbe.Endpoint(
+                    "https://127.0.0.1:${server.port}/trace", GfVpnTrafficProbe.Format.TRACE,
+                )
+                val trust = GfVpnTrafficProbe.TestTrust(tls.client.socketFactory, tls.manager)
+                server.enqueue(MockResponse().setBody("ip=8.8.8.8\nts=1\ncolo=AMS\n").setBodyDelay(5, TimeUnit.SECONDS))
+                val failure = AtomicReference<Throwable?>()
+                val interrupted = AtomicBoolean(false)
+                val worker = thread {
+                    try {
+                        GfVpnTrafficProbe.verify(
+                            proxy.port, SocksCredentials("user", "password"), List(4) { target }, trust,
+                        )
+                    } catch (error: Throwable) {
+                        failure.set(error)
+                        interrupted.set(Thread.currentThread().isInterrupted)
+                    }
+                }
+                assertTrue(server.takeRequest(3, TimeUnit.SECONDS) != null)
+                worker.interrupt()
+                worker.join(2_000)
+                assertFalse(worker.isAlive)
+                assertTrue(failure.get() is InterruptedException)
+                assertTrue(interrupted.get())
+                assertEquals(1, server.requestCount)
+            }
+        }
+    }
+
+    @Test
+    fun `shared deadline prevents later HTTPS probes`() {
+        val tls = localTls
+        MockWebServer().use { server ->
+            server.useHttps(tls.server.socketFactory, false)
+            server.start(LOOPBACK, 0)
+            LocalSocks(server.port).use { proxy ->
+                val target = GfVpnTrafficProbe.Endpoint(
+                    "https://127.0.0.1:${server.port}/trace", GfVpnTrafficProbe.Format.TRACE,
+                )
+                val trust = GfVpnTrafficProbe.TestTrust(tls.client.socketFactory, tls.manager)
+                server.enqueue(MockResponse().setBody("delayed").setBodyDelay(5, TimeUnit.SECONDS))
+                val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(500)
+                assertFalse(
+                    GfVpnTrafficProbe.verify(
+                        proxy.port, SocksCredentials("user", "password"), List(4) { target }, trust, deadline,
+                    ),
+                )
+                assertTrue(server.requestCount <= 1)
             }
         }
     }

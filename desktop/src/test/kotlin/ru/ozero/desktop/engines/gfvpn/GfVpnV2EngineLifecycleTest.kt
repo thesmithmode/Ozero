@@ -407,6 +407,41 @@ class GfVpnV2EngineLifecycleTest {
     }
 
     @Test
+    fun overallBudgetStopsUnreadyRuntimeAndLogsOnlySafeStages() {
+        val binary = script("budget-runtime", "exec /bin/sleep 30")
+        val messages = mutableListOf<String>()
+        var launches = 0
+        var process: Process? = null
+        val engine = GfVpnV2Engine(
+            binaries = { binary },
+            workingRoot = tempDir.resolve("work"),
+            latencyProbe = GfVpnLatencyProbe { 1L },
+            startupTimeoutMs = 5_000,
+            overallStartupTimeoutMs = 1_500,
+            processStarter = { builder ->
+                launches++
+                builder.start().also { process = it }
+            },
+            record = messages::add,
+        )
+        val started = System.nanoTime()
+        val failure = assertThrows(IllegalStateException::class.java) {
+            engine.start(GfVpnV2Engine.configJson(listOf(vless, hy2)))
+        }
+        assertTrue(failure.message.orEmpty().contains("общее время"))
+        assertEquals(1, launches)
+        assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) < 10_000)
+        assertFalse(checkNotNull(process).isAlive)
+        assertNull(engine.activeNode)
+        assertTrue(Files.list(tempDir.resolve("work")).use { it.findAny().isEmpty })
+        assertTrue(messages.any { it == "ranking started" })
+        assertTrue(messages.any { it == "attempt=1 runtime=xray" })
+        assertTrue(messages.any { it == "startup deadline reached" })
+        assertTrue(messages.any { it == "cleanup completed" })
+        assertTrue(messages.none { it.contains("127.0.0.1") || it.contains(uuid) || it.contains("DE one") })
+    }
+
+    @Test
     fun attemptsAreBounded() {
         val counter = AtomicReference(0)
         val failing = script("xray", "exit 1")

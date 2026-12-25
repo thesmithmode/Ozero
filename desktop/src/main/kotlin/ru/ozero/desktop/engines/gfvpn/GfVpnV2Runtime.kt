@@ -61,7 +61,7 @@ class GfVpnV2Runtime internal constructor(
         ipv4Hosts: Map<String, List<String>>? = null,
         ipv6Enabled: Boolean = ipv4Hosts == null,
         processStarter: (ProcessBuilder) -> Process = ::startParentBound,
-        trafficProbe: (Int, SocksCredentials) -> Boolean = GfVpnTrafficProbe::verify,
+        trafficProbe: ((Int, SocksCredentials) -> Boolean)? = null,
     ): StagedGfVpnV2Engine {
         if (!platformSupported) throw UnsupportedOperationException(UNSUPPORTED_MESSAGE)
         check(supported) { MISSING_RUNTIME_MESSAGE }

@@ -157,8 +157,11 @@ object GfVpnNodeSelector {
     fun candidates(nodes: List<GfVpnNode>, selection: String, probe: GfVpnLatencyProbe): List<GfVpnNode> =
         candidatesWithin(
             nodes, selection, probe,
-            if (selection == PERFORMANCE) FAST_RANK_TIMEOUT_MS else RANK_TIMEOUT_MS,
+            rankingTimeoutMs(selection),
         )
+
+    internal fun rankingTimeoutMs(selection: String): Long =
+        if (selection == PERFORMANCE) FAST_RANK_TIMEOUT_MS else RANK_TIMEOUT_MS
 
     internal fun candidatesWithin(
         nodes: List<GfVpnNode>,

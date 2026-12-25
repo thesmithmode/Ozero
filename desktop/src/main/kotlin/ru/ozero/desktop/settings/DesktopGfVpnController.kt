@@ -143,12 +143,14 @@ class DesktopGfVpnController(
         settings: GfVpnV2Settings,
         ipv6Enabled: Boolean = true,
     ): Result<DesktopGfVpnStartPlan> = runCatching {
+        checkStartCancelled()
         val bundled = supportedRuntime()
         val initialRefresh = if (needsInitialRefresh(settings, catalog.startNodes(settings))) {
             refreshBeforeStart(settings, ipv6Enabled)
         } else {
             null
         }
+        checkStartCancelled()
         val effective = initialRefresh?.settings ?: settings
         try {
             if (initialRefresh?.errors?.isNotEmpty() == true && catalog.startNodes(effective).isEmpty()) {
@@ -157,7 +159,9 @@ class DesktopGfVpnController(
             val start = resolveStart(effective, bundled, ipv6Enabled)
             val selectedHosts = start.nodes.map(GfVpnNode::host).distinct()
             val resolved = if (ipv6Enabled) resolveDual(selectedHosts) else resolveIpv4(selectedHosts)
+            checkStartCancelled()
             val safeAddresses = publicSourceSafeAddresses(effective, resolved)
+            checkStartCancelled()
             attemptHistory.markUnresolved(start.nodes, safeAddresses.keys)
             val (addresses, routableNodes) = boundedRoutePlan(start.nodes, safeAddresses)
             val hosts = addresses.values.flatten().distinct()
@@ -165,6 +169,7 @@ class DesktopGfVpnController(
             val config = checkNotNull(catalog.engineConfig(routableNodes, start.selection)) {
                 "Нет доступных серверов gfVPN для запуска."
             }
+            checkStartCancelled()
             DesktopGfVpnStartPlan(
                 { bundled.createEngine(addresses, ipv6Enabled).also { it.engine.attemptHistory = attemptHistory } },
                 config, hosts, initialRefresh,
@@ -175,9 +180,14 @@ class DesktopGfVpnController(
             Thread.currentThread().interrupt()
             throw interrupted
         } catch (failure: Exception) {
+            checkStartCancelled()
             if (initialRefresh == null) throw failure
             throw DesktopGfVpnStartFailure(initialRefresh, failure)
         }
+    }
+
+    private fun checkStartCancelled() {
+        if (Thread.currentThread().isInterrupted) throw CancellationException("gfVPN start cancelled")
     }
 
     private fun supportedRuntime(): GfVpnV2Runtime =

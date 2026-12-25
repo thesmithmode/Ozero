@@ -112,6 +112,39 @@ class DesktopGfVpnControllerStartPlanningTest {
     }
 
     @Test
+    fun cancelledResolutionDoesNotWriteSelectionOrReturnAStartPlan() {
+        val store = DesktopGfVpnSettingsStore(dir.resolve("cancelled-selection.json"))
+        val catalog = GfVpnV2Catalog()
+        val original = GfVpnV2Settings(manualLinks = "$fast\n$slow", selection = "reliability")
+        val manual = original.copy(selection = catalog.nodes(original).last().key)
+        store.save(manual)
+        var cancel = true
+        val resolver: (List<String>) -> Map<String, List<String>> = { hosts ->
+            if (cancel) Thread.currentThread().interrupt()
+            hosts.associateWith { listOf("192.0.2.1") }
+        }
+        val controller = DesktopGfVpnController(
+            store = store,
+            catalog = catalog,
+            runtime = { runtime("Linux") },
+            resolveIpv4 = resolver,
+            resolveDual = resolver,
+        )
+        try {
+            val result = controller.prepareStart(manual)
+            assertTrue(result.exceptionOrNull() is CancellationException)
+            assertEquals(manual, store.load())
+        } finally {
+            Thread.interrupted()
+        }
+        cancel = false
+        val plan = controller.prepareStart(manual).getOrThrow()
+        assertEquals(manual.selection, JSONObject(plan.configJson).getString("selection"))
+        assertEquals(1, JSONObject(plan.configJson).getJSONArray("links").length())
+        assertEquals(manual, store.load())
+    }
+
+    @Test
     fun selectedManualNodeStartsWithoutReadingUnrelatedSources() {
         val requests = mutableListOf<String>()
         val controller = controller(onFetch = { requests += it })

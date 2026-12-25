@@ -10,6 +10,9 @@ import java.util.Comparator
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -79,6 +82,47 @@ class GfVpnV2PortRaceTest {
         assertEquals(1, starts)
         assertEquals(1, allocated)
         assertEquals(1, removed.size)
+    }
+
+    @Test
+    fun cancelledVerificationDoesNotRecordFailureOrChangeManualSelection() {
+        val binary = executable()
+        val port = freePort()
+        val messages = mutableListOf<String>()
+        val engine = GfVpnV2Engine(
+            binaries = { binary },
+            workingRoot = tempDir.resolve("work"),
+            latencyProbe = GfVpnLatencyProbe { 1 },
+            processStarter = { SocksReadyProcess(port) },
+            trafficProbe = { _, _ ->
+                Thread.currentThread().interrupt()
+                true
+            },
+            record = messages::add,
+        ).also { it.reserveLoopbackPort = { port } }
+        val links = listOf(
+            "vless://00000000-0000-0000-0000-000000000001@127.0.0.1:443?type=tcp&security=none#first",
+            "vless://00000000-0000-0000-0000-000000000002@127.0.0.1:444?type=tcp&security=none#second",
+        )
+        val nodes = engine.parseConfig(GfVpnV2Engine.configJson(links)).first
+        val history = GfVpnAttemptHistory()
+        history.begin(nodes, "reliability", true, null).succeeded(nodes.first(), nodes.first())
+        engine.attemptHistory = history
+        try {
+            assertThrows(IllegalStateException::class.java) {
+                engine.start(GfVpnV2Engine.configJson(links, nodes.first().key))
+            }
+            assertTrue(Thread.currentThread().isInterrupted)
+            assertNull(engine.activeNode)
+            assertEquals(nodes.first(), history.prioritizeCandidates(nodes).first())
+            assertTrue(messages.contains("SOCKS ready"))
+            assertFalse(messages.contains("HTTPS verified"))
+            assertTrue(messages.contains("cleanup completed"))
+            assertTrue(messages.none { it.contains("127.0.0.1") || it.contains("00000000") })
+        } finally {
+            Thread.interrupted()
+            engine.closeOwnedProcess()
+        }
     }
 
     private fun executable(): Path = Files.createTempFile(tempDir, "gfvpn-test-", ".bin").also {
