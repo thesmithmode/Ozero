@@ -21,6 +21,17 @@ AWG_UNIT = "awg-quick@awg0.service"
 AWG_JOURNAL = {"unit": AWG_UNIT, "device": "awg0"}
 
 
+def preflight_query(device, index, events):
+    def query(arguments, **_kwargs):
+        if arguments == ["-4", "rule", "show"] and not any(event[0] == "stop" for event in events):
+            return [{"priority": 9000, "lookup": 2022}]
+        if arguments == ["-d", "link", "show", "dev", device]:
+            return [{"ifname": device, "ifindex": index}]
+        return []
+
+    return query
+
+
 class SystemdVpnHandoverTest(unittest.TestCase):
     def test_prompt_identity_rejects_replaced_manager_or_link_index(self):
         identity = {"interfaceName": "tun0", "interfaceIndex": 42, "manager": "systemd-openvpn"}
@@ -107,7 +118,6 @@ class SystemdVpnHandoverTest(unittest.TestCase):
         with (
             mock.patch.object(helper, "vpn_unit_properties", return_value={"ActiveState": "inactive"}),
             mock.patch.object(helper, "openvpn_unit_for_device", return_value=(JOURNAL, OWNER)),
-            mock.patch.object(helper, "handover_identity_is_current", return_value=True),
             mock.patch.object(helper.os.path, "exists", return_value=False),
             mock.patch.object(helper, "run_systemctl") as command,
             mock.patch.object(helper, "write_state"),
@@ -119,18 +129,16 @@ class SystemdVpnHandoverTest(unittest.TestCase):
         self.assertEqual([], state["handoffConnections"])
 
     def test_preflight_journals_before_stopping_the_verified_unit(self):
-        rule = {"priority": 9000, "lookup": 2022}
         events = []
         with (
             mock.patch.object(helper.os.path, "exists", return_value=True),
-            mock.patch.object(helper, "query_ip_json", side_effect=[[], [rule], [], [], [], [], [], [], []]),
+            mock.patch.object(helper, "query_ip_json", side_effect=preflight_query("tun0", 42, events)),
             mock.patch.object(
                 helper, "describe_conflicting_tunnel", return_value=("2022", "tun0", "openvpn uid=0"),
             ),
             mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None),
             mock.patch.object(helper, "active_network_manager_vpns", return_value=[]),
             mock.patch.object(helper, "openvpn_unit_for_device", return_value=(JOURNAL, OWNER)),
-            mock.patch.object(helper, "handover_identity_is_current", return_value=True),
             mock.patch.object(
                 helper, "disconnect_openvpn_unit",
                 side_effect=lambda connection, owner: events.append(("stop", connection, owner)),
@@ -148,11 +156,10 @@ class SystemdVpnHandoverTest(unittest.TestCase):
         self.assertEqual([("journal", JOURNAL), ("stop", JOURNAL, OWNER)], events)
 
     def test_systemd_openvpn_handover_works_without_nmcli_when_networkmanager_is_absent(self):
-        rule = {"priority": 9000, "lookup": 2022}
         events = []
         with (
             mock.patch.object(helper.os.path, "exists", return_value=True),
-            mock.patch.object(helper, "query_ip_json", side_effect=[[], [rule], [], [], [], [], [], [], []]),
+            mock.patch.object(helper, "query_ip_json", side_effect=preflight_query("tun0", 42, events)),
             mock.patch.object(
                 helper, "describe_conflicting_tunnel", return_value=("2022", "tun0", "openvpn uid=0"),
             ),
@@ -192,7 +199,6 @@ class SystemdVpnHandoverTest(unittest.TestCase):
             mock.patch.object(helper.subprocess, "run", return_value=result),
             mock.patch.object(helper, "network_manager_service_active", return_value=False),
             mock.patch.object(helper, "wgquick_unit_for_device", return_value=WG_JOURNAL),
-            mock.patch.object(helper, "handover_identity_is_current", return_value=True),
         ):
             self.assertEqual(
                 ("systemd-wg-quick", WG_JOURNAL, None, "confirmed"),
@@ -203,7 +209,6 @@ class SystemdVpnHandoverTest(unittest.TestCase):
             mock.patch.object(helper.subprocess, "run", return_value=result),
             mock.patch.object(helper, "network_manager_service_active", return_value=False),
             mock.patch.object(helper, "awgquick_unit_for_device", return_value=AWG_JOURNAL),
-            mock.patch.object(helper, "handover_identity_is_current", return_value=True),
         ):
             self.assertEqual(
                 ("systemd-awg-quick", AWG_JOURNAL, None, "confirmed"),
@@ -211,11 +216,10 @@ class SystemdVpnHandoverTest(unittest.TestCase):
             )
 
     def test_preflight_journals_wg_quick_before_stopping_its_matching_unit(self):
-        rule = {"priority": 9000, "lookup": 2022}
         events = []
         with (
             mock.patch.object(helper.os.path, "exists", return_value=True),
-            mock.patch.object(helper, "query_ip_json", side_effect=[[], [rule], [], [], [], [], [], [], []]),
+            mock.patch.object(helper, "query_ip_json", side_effect=preflight_query("wg0", 43, events)),
             mock.patch.object(helper, "describe_conflicting_tunnel", return_value=("2022", "wg0", "wireguard")),
             mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None),
             mock.patch.object(helper, "active_network_manager_vpns", return_value=[]),
@@ -238,11 +242,10 @@ class SystemdVpnHandoverTest(unittest.TestCase):
         self.assertEqual([("journal", WG_JOURNAL), ("stop", WG_JOURNAL)], events)
 
     def test_preflight_journals_awg_quick_before_stopping_its_matching_kernel_device(self):
-        rule = {"priority": 9000, "lookup": 2022}
         events = []
         with (
             mock.patch.object(helper.os.path, "exists", return_value=True),
-            mock.patch.object(helper, "query_ip_json", side_effect=[[], [rule], [], [], [], [], [], [], []]),
+            mock.patch.object(helper, "query_ip_json", side_effect=preflight_query("awg0", 44, events)),
             mock.patch.object(helper, "describe_conflicting_tunnel", return_value=("2022", "awg0", "amneziawg")),
             mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None),
             mock.patch.object(helper, "active_network_manager_vpns", return_value=[]),
@@ -283,6 +286,9 @@ class SystemdVpnHandoverTest(unittest.TestCase):
             with self.assertRaises(helper.RouteConflictError):
                 helper.validate_route_network_state(
                     "ozero-sbox", allow_managed_vpn_handover=True, on_handoff=handoff,
+                    expected_handover_identity={
+                        "interfaceName": "tun0", "interfaceIndex": 42, "manager": "network-manager",
+                    },
                 )
         detect.assert_not_called()
         handoff.assert_not_called()

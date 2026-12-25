@@ -225,6 +225,17 @@ class HelperRouteLeaseGuardTest(unittest.TestCase):
             helper.bridge_route_table_rules(table, 4)
 
 
+NETWORK_MANAGER_TUN = {"interfaceName": "tun9", "interfaceIndex": 49, "manager": "network-manager"}
+
+
+def query_handover_links(arguments, **_kwargs):
+    if arguments == ["-d", "link", "show", "dev", "tun9"]:
+        return [{"ifname": "tun9", "ifindex": 49}]
+    if arguments == ["-d", "link", "show", "dev", "wg0"]:
+        return [{"ifname": "wg0", "ifindex": 43}]
+    return []
+
+
 class HelperNetworkConflictRetryTest(unittest.TestCase):
     def test_fakeip_and_dns_conflicts_can_be_journaled_and_retried_after_handover(self):
         vpn = ("main", "tun9", "other-vpn")
@@ -233,7 +244,7 @@ class HelperNetworkConflictRetryTest(unittest.TestCase):
             with self.subTest(conflict_name=conflict_name), \
                     mock.patch.object(helper, "FAMILIES", (4,)), \
                     mock.patch.object(helper.os.path, "exists", return_value=True), \
-                    mock.patch.object(helper, "query_ip_json", return_value=[]), \
+                    mock.patch.object(helper, "query_ip_json", side_effect=query_handover_links), \
                     mock.patch.object(helper, "describe_conflicting_tunnel", return_value=None), \
                     mock.patch.object(helper, "describe_main_route_conflict", return_value=None), \
                     mock.patch.object(helper, "describe_fakeip_address_conflict", side_effect=[vpn, None]), \
@@ -243,10 +254,14 @@ class HelperNetworkConflictRetryTest(unittest.TestCase):
                     mock.patch.object(helper, "disconnect_network_manager_vpn"):
                 if conflict_name == "conflicting_resolved_dns_tunnel":
                     with mock.patch.object(helper, "describe_fakeip_address_conflict", return_value=None):
-                        helper.validate_route_network_state("ozero0", True, handoffs.append)
+                        helper.validate_route_network_state(
+                            "ozero0", True, handoffs.append, expected_handover_identity=NETWORK_MANAGER_TUN,
+                        )
                 else:
                     with mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None):
-                        helper.validate_route_network_state("ozero0", True, handoffs.append)
+                        helper.validate_route_network_state(
+                            "ozero0", True, handoffs.append, expected_handover_identity=NETWORK_MANAGER_TUN,
+                        )
             self.assertEqual([{"uuid": "vpn-id", "type": "wireguard", "device": "tun9"}], handoffs)
 
 
@@ -322,7 +337,7 @@ class HelperRouteNetworkStateTest(unittest.TestCase):
         handoff = []
         with mock.patch.object(helper, "FAMILIES", (4,)), \
                 mock.patch.object(helper.os.path, "exists", return_value=True), \
-                mock.patch.object(helper, "query_ip_json", return_value=[]), \
+                mock.patch.object(helper, "query_ip_json", side_effect=query_handover_links), \
                 mock.patch.object(helper, "describe_conflicting_tunnel", return_value=None), \
                 mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None), \
                 mock.patch.object(helper, "describe_main_route_conflict",
@@ -330,7 +345,9 @@ class HelperRouteNetworkStateTest(unittest.TestCase):
                 mock.patch.object(helper, "active_network_manager_vpns",
                                   return_value=[("vpn-id", "wireguard", "tun9")]), \
                 mock.patch.object(helper, "disconnect_network_manager_vpn") as disconnect:
-            helper.validate_route_network_state("ozero0", True, handoff.append)
+            helper.validate_route_network_state(
+                "ozero0", True, handoff.append, expected_handover_identity=NETWORK_MANAGER_TUN,
+            )
         self.assertEqual([{"uuid": "vpn-id", "type": "wireguard", "device": "tun9"}], handoff)
         disconnect.assert_called_once_with("vpn-id", "tun9", "wireguard")
 
@@ -351,7 +368,7 @@ class HelperRouteNetworkStateTest(unittest.TestCase):
         disconnect = "disconnect_openvpn_unit" if vpn_kind == "openvpn" else "disconnect_wgquick_unit"
         with mock.patch.object(helper, "FAMILIES", (4,)), \
                 mock.patch.object(helper.os.path, "exists", return_value=True), \
-                mock.patch.object(helper, "query_ip_json", return_value=[]), \
+                mock.patch.object(helper, "query_ip_json", side_effect=query_handover_links), \
                 mock.patch.object(helper, "describe_conflicting_tunnel", return_value=None), \
                 mock.patch.object(helper, "describe_main_route_conflict", side_effect=[conflict, None]), \
                 mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None), \
@@ -360,7 +377,14 @@ class HelperRouteNetworkStateTest(unittest.TestCase):
                 mock.patch.object(helper, function, return_value=discovered), \
                 mock.patch.object(helper, disconnect, side_effect=disconnect_error) as stop:
             try:
-                helper.validate_route_network_state("ozero0", True, events.append if with_journal else None)
+                helper.validate_route_network_state(
+                    "ozero0", True, events.append if with_journal else None,
+                    expected_handover_identity={
+                        "interfaceName": device,
+                        "interfaceIndex": 49 if vpn_kind == "openvpn" else 43,
+                        "manager": "systemd-openvpn" if vpn_kind == "openvpn" else "systemd-wg-quick",
+                    },
+                )
                 failure = None
             except helper.HelperError as error:
                 failure = error
