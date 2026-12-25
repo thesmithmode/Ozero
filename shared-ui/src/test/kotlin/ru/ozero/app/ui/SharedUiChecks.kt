@@ -50,6 +50,10 @@ import ru.ozero.app.ui.settings.engines.MasqueSettingsContent
 import ru.ozero.app.ui.settings.engines.OperaLabels
 import ru.ozero.app.ui.settings.engines.OperaServerItem
 import ru.ozero.app.ui.settings.engines.OperaSettingsContent
+import ru.ozero.app.ui.settings.engines.WarpEmptyActions
+import ru.ozero.app.ui.settings.engines.WarpEmptyCard
+import ru.ozero.app.ui.settings.engines.WarpMasqueChoice
+import ru.ozero.app.ui.settings.engines.WarpMasqueTransportSelector
 
 internal class SharedUiChecks(
     private val ui: SemanticsNodeInteractionsProvider,
@@ -195,6 +199,36 @@ internal class SharedUiChecks(
         assertEquals(0, registrations)
         ui.onNodeWithText("Accept").performClick()
         assertEquals(1, registrations)
+    }
+
+    fun warpMasqueSelectionAndEmptyActions() {
+        val selected = mutableStateOf(WarpMasqueChoice.WARP)
+        var applied = 0
+        var generated = 0
+        render {
+            Column(Modifier.width(360.dp)) {
+                WarpMasqueTransportSelector(
+                    selected.value,
+                    "AmneziaWG",
+                    "MASQUE",
+                    "Apply",
+                    applyVisible = true,
+                    applyEnabled = true,
+                    onSelect = { selected.value = it },
+                    onApply = { applied++ },
+                )
+                WarpEmptyCard("No profile", null) {
+                    WarpEmptyActions("Generate", "Import", { generated++ }, {})
+                }
+            }
+        }
+        ui.onNodeWithTag("warp_transport_awg").assertIsSelected()
+        ui.onNodeWithTag("warp_transport_masque").performClick().assertIsSelected()
+        ui.onNodeWithTag("warp_transport_apply").performClick()
+        assertEquals(1, applied)
+        ui.onNodeWithTag("warp_generate_button").performClick()
+        ui.onNodeWithTag("warp_import_button_empty").assertIsEnabled()
+        assertEquals(1, generated)
     }
 
     fun lockedSettings() {

@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -21,16 +22,20 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import java.awt.image.BufferedImage
+import java.io.File
+import java.net.URI
+import javax.imageio.ImageIO
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
-import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpGeneratorPreset
+import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.windowsWarpSupport
 import ru.ozero.enginewarp.DnsPresets
-import java.net.URI
 
 @OptIn(ExperimentalTestApi::class)
 internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixture() {
@@ -38,40 +43,96 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
     fun `public WARP generator requires consent and offers distinct supported profiles`() = runComposeUiTest {
         val generated = mutableListOf<DesktopWarpGeneratorPreset>()
         setContent {
-            OzeroDesktopTheme {
-                WarpProfileSettingsScreen(
-                    runtimeSupport = windowsWarpSupport(serviceAvailable = true),
-                    profiles = emptyList(),
-                    selectedProfileId = null,
-                    importError = null,
-                    connectionSnapshot = stopped,
-                    registrationInProgress = false,
-                    registrationProgress = null,
-                    registrationCurrent = 0,
-                    registrationTotal = 0,
-                    cooldownRemainingMs = 0L,
-                    actions = WarpProfileActions(
-                        onGenerate = {},
-                        onGenerateFromCyberportal = generated::add,
-                        onCancelGenerate = {},
-                        onImport = {},
-                        onConnect = {},
-                        onDisconnect = {},
-                        onCreateCopy = {},
-                        onSelect = {},
-                        onRename = { _, _ -> },
-                        onEdit = { false },
-                        onDelete = {},
-                    ),
-                )
+            OzeroDesktopTheme(languageTag = "en") {
+                Box(Modifier.size(360.dp, 800.dp)) {
+                    WarpProfileSettingsScreen(
+                        runtimeSupport = windowsWarpSupport(serviceAvailable = true),
+                        profiles = emptyList(),
+                        selectedProfileId = null,
+                        importError = null,
+                        connectionSnapshot = stopped,
+                        registrationInProgress = false,
+                        registrationProgress = null,
+                        registrationCurrent = 0,
+                        registrationTotal = 0,
+                        cooldownRemainingMs = 0L,
+                        actions = WarpProfileActions(
+                            onGenerate = {},
+                            onGenerateFromCyberportal = generated::add,
+                            onCancelGenerate = {},
+                            onImport = {},
+                            onConnect = {},
+                            onDisconnect = {},
+                            onCreateCopy = {},
+                            onSelect = {},
+                            onRename = { _, _ -> },
+                            onEdit = { false },
+                            onDelete = {},
+                        ),
+                    )
+                }
             }
         }
 
         onNodeWithTag("warp_generate_cyberportal_button").performClick()
-        onNodeWithText("warp-gen.cyb-portal.org", substring = true).assertExists()
+        onNodeWithTag("warp_cyberportal_consent_dialog").assertIsDisplayed()
+        onNodeWithText("The third-party server", substring = true).assertIsDisplayed()
+        onNodeWithText("Create standard profile").assertIsDisplayed()
+        onNodeWithText("Create AmneziaWG profile").assertIsDisplayed()
+        val dialog = onNodeWithTag("warp_cyberportal_consent_dialog").captureToImage()
+        val pixels = IntArray(dialog.width * dialog.height)
+        dialog.readPixels(pixels)
+        val screenshot = BufferedImage(dialog.width, dialog.height, BufferedImage.TYPE_INT_ARGB)
+        screenshot.setRGB(0, 0, dialog.width, dialog.height, pixels, 0, dialog.width)
+        val directory = File("build/reports/ui-screens")
+        directory.mkdirs()
+        assertTrue(ImageIO.write(screenshot, "png", directory.resolve("warp-cyberportal-consent-360.png")))
         assertTrue(generated.isEmpty())
-        onNodeWithText("Создать AmneziaWG профиль").performClick()
+        onNodeWithText("Create AmneziaWG profile").performClick()
         assertEquals(listOf(DesktopWarpGeneratorPreset.AMNEZIA_ADVANCED), generated)
+    }
+
+    @Test
+    fun `public WARP consent is localized and cancellation does not generate`() = runComposeUiTest {
+        var generated = false
+        setContent {
+            OzeroDesktopTheme(languageTag = "ru") {
+                Box(Modifier.size(360.dp, 800.dp)) {
+                    WarpProfileSettingsScreen(
+                        runtimeSupport = windowsWarpSupport(serviceAvailable = true),
+                        profiles = emptyList(),
+                        selectedProfileId = null,
+                        importError = null,
+                        connectionSnapshot = stopped,
+                        registrationInProgress = false,
+                        registrationProgress = null,
+                        registrationCurrent = 0,
+                        registrationTotal = 0,
+                        cooldownRemainingMs = 0L,
+                        actions = WarpProfileActions(
+                            onGenerate = {},
+                            onGenerateFromCyberportal = { generated = true },
+                            onCancelGenerate = {},
+                            onImport = {},
+                            onConnect = {},
+                            onDisconnect = {},
+                            onCreateCopy = {},
+                            onSelect = {},
+                            onRename = { _, _ -> },
+                            onEdit = { false },
+                            onDelete = {},
+                        ),
+                    )
+                }
+            }
+        }
+        onNodeWithTag("warp_generate_cyberportal_button").performClick()
+        onNodeWithText("Сторонний сервер", substring = true).assertIsDisplayed()
+        onNodeWithText("Создать стандартный профиль").assertIsDisplayed()
+        onNodeWithText("Создать профиль AmneziaWG").assertIsDisplayed()
+        assertFalse(generated)
+        onNodeWithText("Отмена").performClick()
+        assertFalse(generated)
     }
 
     @Test

@@ -49,6 +49,9 @@ class SharedUiContractTest {
     fun tokenDraft() = verify { tokenDraft() }
 
     @Test
+    fun warpMasqueSelectionAndEmptyActions() = verify { warpMasqueSelectionAndEmptyActions() }
+
+    @Test
     fun masqueConsent() = verify { masqueConsent() }
 
     @Test

@@ -84,19 +84,23 @@ internal fun WarpEmptyActions(
     onImport: () -> Unit,
     canGenerate: Boolean = true,
     canImport: Boolean = true,
+    generateTag: String = "warp_generate_button",
+    importTag: String = "warp_import_button_empty",
+    extraAction: (@Composable () -> Unit)? = null,
 ) {
     Button(
         onClick = onGenerate,
         enabled = canGenerate,
-        modifier = Modifier.fillMaxWidth().testTag("warp_generate_button"),
+        modifier = Modifier.fillMaxWidth().testTag(generateTag),
     ) {
         Text(generate)
     }
     OutlinedButton(
         onClick = onImport,
         enabled = canImport,
-        modifier = Modifier.fillMaxWidth().testTag("warp_import_button_empty"),
+        modifier = Modifier.fillMaxWidth().testTag(importTag),
     ) {
         Text(importFile)
     }
+    extraAction?.invoke()
 }

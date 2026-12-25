@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import ru.ozero.app.ui.settings.engines.WarpEmptyCard
+import ru.ozero.app.ui.settings.engines.WarpEmptyActions
 import ru.ozero.app.ui.settings.engines.WarpHeader
 import ru.ozero.desktop.LocalDesktopSessionStatus
 import ru.ozero.desktop.OzeroDesktopPalette
@@ -214,13 +215,22 @@ internal fun WarpProfileSettingsScreen(
 
     WarpProfileDialogContent(dialogs, profiles, canManageProfiles, actions)
     if (dialogs.cyberportalConsentVisible) {
+        val russian = LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)
         AlertDialog(
+            modifier = Modifier.testTag("warp_cyberportal_consent_dialog"),
             onDismissRequest = { dialogs.cyberportalConsentVisible = false },
-            title = { Text("Публичный генератор WARP") },
+            title = { Text(if (russian) "Публичный генератор WARP" else "Public WARP generator") },
             text = {
                 Text(
-                    "Запрос отправит ваш IP-адрес и выбранные параметры на warp-gen.cyb-portal.org. " +
-                        "Сгенерированный профиль будет сохранён на этом устройстве. Продолжить?"
+                    if (russian) {
+                        "Сторонний сервер warp-gen.cyb-portal.org получит ваш IP и параметры, создаст приватный " +
+                            "ключ и конфигурацию WARP. Профиль будет сохранён на этом устройстве. " +
+                            "Продолжайте, только если доверяете сервису."
+                    } else {
+                        "The third-party server warp-gen.cyb-portal.org will receive your IP and settings, then " +
+                            "create a private key and WARP configuration. The profile will be saved on this device. " +
+                            "Continue only if you trust this service."
+                    },
                 )
             },
             confirmButton = {
@@ -231,18 +241,24 @@ internal fun WarpProfileSettingsScreen(
                             dialogs.cyberportalConsentVisible = false
                             actions.onGenerateFromCyberportal(DesktopWarpGeneratorPreset.DEFAULT)
                         },
-                    ) { Text("Создать стандартный профиль") }
+                    ) {
+                        Text(if (russian) "Создать стандартный профиль" else "Create standard profile")
+                    }
                     TextButton(
                         enabled = canManageProfiles && cooldownRemainingMs == 0L,
                         onClick = {
                             dialogs.cyberportalConsentVisible = false
                             actions.onGenerateFromCyberportal(DesktopWarpGeneratorPreset.AMNEZIA_ADVANCED)
                         },
-                    ) { Text("Создать AmneziaWG профиль") }
+                    ) {
+                        Text(if (russian) "Создать профиль AmneziaWG" else "Create AmneziaWG profile")
+                    }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { dialogs.cyberportalConsentVisible = false }) { Text("Отмена") }
+                TextButton(onClick = { dialogs.cyberportalConsentVisible = false }) {
+                    Text(if (russian) "Отмена" else "Cancel")
+                }
             },
         )
     }
@@ -291,6 +307,7 @@ private fun WarpProfileList(
                 onGenerate = actions.onGenerate,
                 onGenerateFromCyberportal = { dialogs.cyberportalConsentVisible = true },
                 onImport = actions.onImport,
+                emptyProfile = profiles.isEmpty(),
             )
         }
     }
@@ -966,31 +983,33 @@ private fun WarpGenerationActions(
     onGenerate: () -> Unit,
     onGenerateFromCyberportal: () -> Unit,
     onImport: () -> Unit,
+    emptyProfile: Boolean,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = onGenerate,
-                enabled = canGenerate,
-                modifier = Modifier.weight(1f).testTag("warp_generate_button"),
-            ) {
-                Text(desktopString("warp_generate"))
-            }
-            OutlinedButton(
-                onClick = onImport,
-                enabled = canImport,
-                modifier = Modifier.weight(1f).testTag("warp_import_button"),
-            ) {
-                Text(desktopString("warp_import_file"))
-            }
-        }
-        OutlinedButton(
-            onClick = onGenerateFromCyberportal,
-            enabled = canGenerate,
-            modifier = Modifier.fillMaxWidth().testTag("warp_generate_cyberportal_button"),
-        ) {
-            Text("Публичный генератор")
-        }
+        WarpEmptyActions(
+            generate = desktopString("warp_generate"),
+            importFile = desktopString("warp_import_file"),
+            onGenerate = onGenerate,
+            onImport = onImport,
+            canGenerate = canGenerate,
+            canImport = canImport,
+            importTag = if (emptyProfile) "warp_import_button_empty" else "warp_import_button",
+            extraAction = {
+                OutlinedButton(
+                    onClick = onGenerateFromCyberportal,
+                    enabled = canGenerate,
+                    modifier = Modifier.fillMaxWidth().testTag("warp_generate_cyberportal_button"),
+                ) {
+                    Text(
+                        if (LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)) {
+                            "Публичный генератор"
+                        } else {
+                            "Public generator"
+                        },
+                    )
+                }
+            },
+        )
     }
 }
 
