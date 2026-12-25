@@ -315,6 +315,29 @@ internal class DesktopAppHomeProjectionTest : MainDesktopActionFixture() {
     }
 
     @Test
+    fun `first Opera click starts after URnetwork releases the failed target and policy`() {
+        with(desktop) {
+            userPreferences = userPreferences.copy(manualEngineId = "URNETWORK", urNetworkTermsAccepted = true)
+            urNetworkSnapshot = urNetworkSnapshot.copy(
+                state = UrnetworkDesktopConnection.State.FAILED,
+                cleanupPending = true,
+            )
+            assertTrue(selectManualEngine("OPERA") { error("Switch must wait for an explicit click") })
+            fun power() = homeModel(DesktopHomeAccess.Standard, null).powerAction()
+            assertEquals(DesktopPowerAction.STOP_OTHER, power())
+            urNetworkSnapshot = urNetworkSnapshot.copy(cleanupPending = false)
+            proxyConnectionSnapshot = proxyConnectionSnapshot.copy(reservedEngineIds = listOf("urnetwork"))
+            assertEquals(DesktopPowerAction.STOP_OTHER, power())
+            proxyConnectionSnapshot = proxyConnectionSnapshot.copy(reservedEngineIds = emptyList())
+            assertEquals(DesktopPowerAction.START, power())
+            assertEquals("OPERA", homeModel(DesktopHomeAccess.Standard, null).controls.uiSelectedEngineId)
+            homeFailureCleanupComplete = true
+            urNetworkSnapshot = urNetworkSnapshot.copy(cleanupPending = true)
+            assertEquals(DesktopPowerAction.STOP_OTHER, power())
+        }
+    }
+
+    @Test
     fun `changing selection keeps failed session available for cleanup before retry`() {
         with(desktop) {
             userPreferences = userPreferences.copy(manualEngineId = "OPERA")
