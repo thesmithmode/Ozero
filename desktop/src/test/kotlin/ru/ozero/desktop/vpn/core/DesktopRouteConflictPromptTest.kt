@@ -5,8 +5,32 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.DesktopVpnRouteOwner
 
 class DesktopRouteConflictPromptTest {
+    @Test
+    fun `native engines without Linux identity propagation retain manual retry`() {
+        val platform = System.getProperty("os.name")
+        val linux = platform.startsWith("Linux", ignoreCase = true)
+        val windows = platform.startsWith("Windows", ignoreCase = true)
+        for (engine in listOf("FPTN", "URNETWORK", "BYEDPI")) {
+            val prompt = DesktopRouteConflictPrompt(
+                engineId = engine,
+                interfaceName = "tun0",
+                ownerName = "Office",
+                handoverManager = DesktopVpnHandoverManager.NETWORK_MANAGER,
+                observedRoute = DesktopVpnRouteOwner("tun0", "Office", 7),
+                observedRouteCount = 1,
+            )
+            if (windows) {
+                assertTrue(prompt.canAutomaticallyHandover, engine)
+            } else {
+                assertFalse(prompt.canAutomaticallyHandover, engine)
+                if (linux) assertTrue(desktopRouteConflictInstructions(prompt).contains("не будет отключать"))
+            }
+        }
+    }
+
     @Test
     fun `prompt is absent unless conflict interface and recognized handover manager are present`() {
         val routeConflict = DesktopEngineStartOutcome.Failed(

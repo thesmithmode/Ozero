@@ -93,10 +93,14 @@ internal class MainOfflineHandoverTest : MainOrchestrationFixture() {
                 runOnIdle { state.autoConnectDesktopEngine() }
                 awaitMessage(title)
                 try {
-                    // FPTN does not yet carry an identity-bound Linux handover.
-                    // Its retry must leave the foreign VPN under user control.
-                    onNodeWithText("Отключить и продолжить").assertDoesNotExist()
-                    click("Повторить")
+                    if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+                        // Linux FPTN does not carry an identity-bound handover yet.
+                        onNodeWithText("Отключить и продолжить").assertDoesNotExist()
+                        click("Повторить")
+                    } else {
+                        onNodeWithText("Повторить").assertDoesNotExist()
+                        click("Отключить и продолжить")
+                    }
                     awaitState { attempts.get() == 3 }
                     onNodeWithText(decline).assertIsNotEnabled()
                     onNodeWithText("Подключение…").assertIsNotEnabled()
