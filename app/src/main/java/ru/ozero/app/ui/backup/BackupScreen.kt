@@ -64,7 +64,6 @@ fun BackupScreen(
     val preview by viewModel.preview.collectAsStateWithLifecycle()
     val receipt by viewModel.receipt.collectAsStateWithLifecycle()
     val durableBlocked by viewModel.durableBlocked.collectAsStateWithLifecycle()
-    val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
 
     val exportSuccessMsg = stringResource(R.string.backup_export_success)
@@ -73,21 +72,7 @@ fun BackupScreen(
     val filename = stringResource(R.string.backup_filename)
 
     var showExportDialog by rememberSaveable { mutableStateOf(false) }
-    var pendingExportCategories by remember { mutableStateOf<Set<BackupCategory>>(emptySet()) }
-
-    val exportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/octet-stream"),
-    ) { uri: Uri? ->
-        val cats = pendingExportCategories
-        pendingExportCategories = emptySet()
-        viewModel.completeExportDocument(context, uri, cats)
-    }
-
-    val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-    ) { uri: Uri? ->
-        viewModel.completeImportDocument(context, uri)
-    }
+    val documents = rememberBackupDocumentActions(viewModel, filename)
 
     BackupResultEffects(
         receipt = receipt,
@@ -148,16 +133,7 @@ fun BackupScreen(
                 }
 
                 OutlinedButton(
-                    onClick = {
-                        viewModel.requestImportDocument()?.let { id ->
-                            try {
-                                importLauncher.launch(arrayOf("*/*"))
-                            } catch (failure: Exception) {
-                                viewModel.abandonDocumentRequest(id)
-                                throw failure
-                            }
-                        }
-                    },
+                    onClick = documents.openImport,
                     modifier = Modifier.fillMaxWidth(),
                     enabled = state == BackupUiState.Idle && !durableBlocked,
                 ) {
@@ -174,18 +150,7 @@ fun BackupScreen(
             initiallySelected = BackupCategory.ALL,
             onConfirm = { selected ->
                 showExportDialog = false
-                if (selected.isNotEmpty()) {
-                    viewModel.requestExportDocument()?.let { id ->
-                        pendingExportCategories = selected
-                        try {
-                            exportLauncher.launch(filename)
-                        } catch (failure: Exception) {
-                            pendingExportCategories = emptySet()
-                            viewModel.abandonDocumentRequest(id)
-                            throw failure
-                        }
-                    }
-                }
+                documents.openExport(selected)
             },
             onDismiss = { showExportDialog = false },
         )
@@ -204,6 +169,61 @@ fun BackupScreen(
             )
         }
     }
+}
+
+private class BackupDocumentActions(
+    val openImport: () -> Unit,
+    val openExport: (Set<BackupCategory>) -> Unit,
+)
+
+@Composable
+private fun rememberBackupDocumentActions(
+    viewModel: BackupViewModel,
+    filename: String,
+): BackupDocumentActions {
+    val context = LocalContext.current
+    var pendingExportCategories by remember { mutableStateOf<Set<BackupCategory>>(emptySet()) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream"),
+    ) { uri: Uri? ->
+        val cats = pendingExportCategories
+        pendingExportCategories = emptySet()
+        viewModel.completeExportDocument(context, uri, cats)
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        viewModel.completeImportDocument(context, uri)
+    }
+
+    return BackupDocumentActions(
+        openImport = {
+            viewModel.requestImportDocument()?.let { id ->
+                try {
+                    importLauncher.launch(arrayOf("*/*"))
+                } catch (failure: Exception) {
+                    viewModel.abandonDocumentRequest(id)
+                    throw failure
+                }
+            }
+        },
+        openExport = { selected ->
+            if (selected.isNotEmpty()) {
+                viewModel.requestExportDocument()?.let { id ->
+                    pendingExportCategories = selected
+                    try {
+                        exportLauncher.launch(filename)
+                    } catch (failure: Exception) {
+                        pendingExportCategories = emptySet()
+                        viewModel.abandonDocumentRequest(id)
+                        throw failure
+                    }
+                }
+            }
+        },
+    )
 }
 
 @Composable

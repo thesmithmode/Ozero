@@ -29,10 +29,18 @@ class FileSavedStrategyStore(
     private val backupFile = StrategyBackupFile(file, this)
 
     @Synchronized
-    override fun update(transform: (List<SavedStrategy>) -> List<SavedStrategy>): List<SavedStrategy> {
-        val updated = transform(load())
-        save(updated)
-        return updated
+    override fun update(transform: (List<SavedStrategy>) -> List<SavedStrategy>): List<SavedStrategy> =
+        backupFile.writeCommitted { before ->
+            val current = before?.let(::decodeOwnedUpdate).orEmpty()
+            val payload = serialize(transform(current)).toByteArray(Charsets.UTF_8)
+            payload to decodeOwnedUpdate(payload)
+        }
+
+    private fun decodeOwnedUpdate(bytes: ByteArray): List<SavedStrategy> = try {
+        decode(decodeStrategyBackupArray(bytes), strict = true)
+    } catch (_: Exception) {
+        // A user edit is not explicit repair of an unreadable or malformed collection.
+        throw IOException("Cannot read local saved strategy update source")
     }
 
     @Synchronized

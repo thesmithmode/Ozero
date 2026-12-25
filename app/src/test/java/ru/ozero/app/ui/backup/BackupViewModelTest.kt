@@ -318,6 +318,12 @@ class BackupViewModelTest {
             assertEquals(secondId, vm.preview.value?.id)
             val firstReceipt = checkNotNull(vm.receipt.value)
             assertIs<BackupUiState.Error>(firstReceipt.state)
+            assertEquals(false, vm.durableBlocked.value)
+            vm.confirmPreview(firstId, categories)
+            advanceUntilIdle()
+            assertEquals(BackupUiState.PendingImport(categories), vm.uiState.value)
+            assertEquals(secondId, vm.preview.value?.id)
+            coVerify(exactly = 0) { manager.import(second, categories) }
             vm.confirmPreview(secondId, categories)
             advanceUntilIdle()
             coVerify(exactly = 1) { manager.import(first, categories) }
@@ -356,12 +362,69 @@ class BackupViewModelTest {
     }
 
     @Test
+    fun `cancelling a newer preview resumes the admitted restore and preserves its receipt`() = runTest(dispatcher) {
+        val original = localeBackup("fr")
+        val newer = localeBackup("en")
+        val categories = setOf(BackupCategory.GENERAL_SETTINGS)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        every { AppBackupSerializer.deserializeAuto(any()) } returnsMany listOf(original, newer)
+        coEvery { manager.import(original, categories) } coAnswers {
+            entered.complete(Unit)
+            release.await()
+        }
+        val vm = BackupViewModel(manager, dispatcher)
+        val uri = backupUri()
+        try {
+            vm.beginImport(contextWithInput(byteArrayOf(1)), uri)
+            advanceUntilIdle()
+            vm.confirmPreview(checkNotNull(vm.preview.value).id, categories)
+            runCurrent()
+            assertTrue(entered.isCompleted)
+
+            vm.beginImport(contextWithInput(byteArrayOf(2)), uri)
+            advanceUntilIdle()
+            assertEquals(BackupUiState.PendingImport(categories), vm.uiState.value)
+            val newerId = checkNotNull(vm.preview.value).id
+            vm.cancelPreview(newerId)
+            assertIs<BackupUiState.InProgress>(vm.uiState.value)
+            assertEquals(null, vm.preview.value)
+            assertTrue(vm.durableBlocked.value)
+            vm.confirmPreview(newerId, categories)
+            runCurrent()
+            coVerify(exactly = 0) { manager.import(newer, categories) }
+
+            release.complete(Unit)
+            advanceUntilIdle()
+            coVerify(exactly = 1) { manager.import(original, categories) }
+            assertIs<BackupUiState.ImportSuccess>(vm.uiState.value)
+            val receipt = checkNotNull(vm.receipt.value)
+            assertIs<BackupUiState.ImportSuccess>(receipt.state)
+            vm.cancelPreview(newerId)
+            assertEquals(receipt, vm.receipt.value)
+            vm.dismissReceipt(receipt.id)
+            assertIs<BackupUiState.Idle>(vm.uiState.value)
+        } finally {
+            release.complete(Unit)
+            advanceUntilIdle()
+        }
+    }
+
+    @Test
     fun `document result consumes the original request but never replaces a newer preview`() = runTest(dispatcher) {
         val data = localeBackup("fr")
         every { AppBackupSerializer.deserializeAuto(any()) } returns data
         val vm = BackupViewModel(manager, dispatcher)
         val uri = backupUri()
         checkNotNull(vm.requestImportDocument())
+        assertEquals(null, vm.requestExportDocument())
+        vm.completeExportDocument(
+            contextWithOutput(java.io.ByteArrayOutputStream()),
+            uri,
+            setOf(BackupCategory.GENERAL_SETTINGS),
+        )
+        advanceUntilIdle()
+        coVerify(exactly = 0) { manager.export(any()) }
         assertEquals(null, vm.requestExportDocument())
         vm.beginImport(contextWithInput(byteArrayOf(1)), uri)
         advanceUntilIdle()
@@ -381,8 +444,11 @@ class BackupViewModelTest {
         val cancelled = checkNotNull(vm.requestImportDocument())
         vm.abandonDocumentRequest(cancelled)
         checkNotNull(vm.requestImportDocument())
+        vm.abandonDocumentRequest(cancelled)
+        assertEquals(null, vm.requestExportDocument())
         vm.completeImportDocument(contextWithInput(byteArrayOf(3)), null)
         assertIs<BackupUiState.Idle>(vm.uiState.value)
+        vm.abandonDocumentRequest(checkNotNull(vm.requestExportDocument()))
     }
 
     @Test

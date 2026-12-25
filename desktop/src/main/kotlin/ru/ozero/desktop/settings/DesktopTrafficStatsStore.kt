@@ -179,7 +179,7 @@ internal class DesktopTrafficStatsStore(
 
     private fun ensureLoaded(): MutableList<DesktopTrafficSession> {
         sessions?.let { return it }
-        if (!Files.exists(normalizedFile, LinkOption.NOFOLLOW_LINKS)) {
+        if (Files.notExists(normalizedFile, LinkOption.NOFOLLOW_LINKS)) {
             return mutableListOf<DesktopTrafficSession>().also { sessions = it }
         }
         if (!Files.isRegularFile(normalizedFile, LinkOption.NOFOLLOW_LINKS) ||

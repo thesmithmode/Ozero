@@ -11,7 +11,8 @@ class PreparedStrategyBackupWrite internal constructor(
 )
 
 /**
- * Backup-only file replacement. Ordinary interactive writes retain their existing API.
+ * File replacement for backup transactions and owning interactive edits.
+ * Standalone best-effort interactive saves retain their existing API.
  * The owner is the same monitor used by the interactive store. Never restore over an
  * intervening write, including one that happens while the backup commit callback suspends.
  */
@@ -43,6 +44,16 @@ internal class StrategyBackupFile(private val file: File, private val owner: Any
                 }
             },
         )
+    }
+
+    /** Commit one owning interactive edit from the same exact source used for its receipt. */
+    fun <T> writeCommitted(transform: (ByteArray?) -> Pair<ByteArray, T>): T = synchronized(owner) {
+        val before = snapshot()
+        val originalGeneration = generation
+        val (replacement, receipt) = transform(before?.copyOf())
+        requireCurrent(originalGeneration, before)
+        replace(replacement) { generation++ }
+        receipt
     }
 
     private fun snapshot(): ByteArray? {

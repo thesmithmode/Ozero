@@ -15,7 +15,11 @@ internal fun readStrategyBackupArray(file: File): JSONArray? {
         if (file.name !in entries) return null
     }
     if (!file.isFile) throw IOException("Cannot read local backup source")
-    val text = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(file.readBytes())).toString()
+    return decodeStrategyBackupArray(file.readBytes())
+}
+
+internal fun decodeStrategyBackupArray(bytes: ByteArray): JSONArray {
+    val text = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
     require('\u0000' !in text)
     val tokener = JSONTokener(text)
     val array = tokener.nextValue() as? JSONArray ?: throw IOException("Invalid local backup source")
