@@ -130,7 +130,7 @@ internal class MainWarpSessionLifecycleTest : MainOrchestrationFixture() {
             val copy = store.load().single { it.id != original.id }
             assertEquals("Ozero-2", copy.name)
             assertEquals("warp-profile-${copy.id}", DesktopPreferencesStore().load().selectedServerId)
-            click(onAllNodesWithText("Переименовать")[1])
+            click(onAllNodesWithText("Изменить")[1])
             onNode(hasSetTextAction() and hasText("Ozero-2")).performTextReplacement("  Secondary  ")
             settle()
             click("Сохранить")
