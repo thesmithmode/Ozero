@@ -15,6 +15,7 @@ import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 import ru.ozero.desktop.vpn.core.TunnelOptions
 import ru.ozero.desktop.vpn.routing.UpstreamBypassResolver
+import ru.ozero.desktop.vpn.windows.WintunException
 import ru.ozero.desktop.vpn.windows.WintunStartupCleanupException
 
 class UrnetworkPlatformBoundaryTest {
@@ -69,6 +70,31 @@ class UrnetworkPlatformBoundaryTest {
         tunnel.use { assertEquals(options.name, it.name) }
         assertEquals(1, closes)
         assertFalse(Files.exists(staged.parent))
+    }
+
+    @Test
+    fun `Windows adapter access denied reports service limitation without leaking staged files`() {
+        lateinit var staged: Path
+        val denied = WintunException("access denied", windowsError = 5)
+        val failure = assertThrows(IOException::class.java) {
+            UrnetworkDesktopHostAdapter.openWindowsTunnel(
+                copyRuntime = { _, path -> staged = Files.writeString(path, "fixture") },
+            ) { _, _ -> throw denied }
+        }
+        assertSame(denied, failure.cause)
+        assertTrue(failure.message.orEmpty().contains("does not yet manage this adapter"))
+        assertFalse(Files.exists(staged.parent))
+    }
+
+    @Test
+    fun `other Wintun failures are not reported as access denied`() {
+        val original = WintunException("driver unavailable", windowsError = 2)
+        val failure = assertThrows(WintunException::class.java) {
+            UrnetworkDesktopHostAdapter.openWindowsTunnel(
+                copyRuntime = { _, path -> Files.writeString(path, "fixture") },
+            ) { _, _ -> throw original }
+        }
+        assertSame(original, failure)
     }
 
     @Test

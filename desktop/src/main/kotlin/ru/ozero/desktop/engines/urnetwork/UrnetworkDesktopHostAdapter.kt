@@ -20,6 +20,7 @@ import ru.ozero.desktop.vpn.routing.RouteConfigurator
 import ru.ozero.desktop.vpn.routing.UpstreamBypassResolver
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.RouteInputs
+import ru.ozero.desktop.vpn.windows.WintunException
 import ru.ozero.desktop.vpn.windows.WintunTunnelProvider
 import ru.ozero.desktop.vpn.windows.WindowsTunnelConfigurator
 import ru.ozero.desktop.vpn.windows.WintunStartupCleanupException
@@ -303,6 +304,13 @@ internal class UrnetworkDesktopHostAdapter(
                 } else {
                     runCatching { deleteTree(directory) }.onFailure(failure::addSuppressed)
                 }
+                if (failure is WintunException && failure.windowsError == WINDOWS_ACCESS_DENIED) {
+                    throw IOException(
+                        "Windows denied access to the URnetwork adapter. " +
+                            "The Ozero network service does not yet manage this adapter.",
+                        failure,
+                    )
+                }
                 throw failure
             }
         }
@@ -331,6 +339,7 @@ internal class UrnetworkDesktopHostAdapter(
             Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
         }
 
+        private const val WINDOWS_ACCESS_DENIED = 5
         private const val WINDOWS_INTERFACE_NAME = "OzeroUrnet"
     }
 }
