@@ -52,8 +52,19 @@ class MainScreenChartTest {
 
     @Test
     fun `displayHistory вызывает bucketizeTimeAligned без position-based padding`() {
-        val block = screenSource.substringAfter("var selectedTf by remember")
-            .substringBefore("Card(")
+        val block = screenSource.substringAfter("val selectedTf = trafficState.timeframe")
+            .substringBefore("TrafficCard(")
+        val adapter = File(
+            System.getProperty("user.dir") ?: ".", "src/main/java/ru/ozero/app/ui/SpeedSample.kt",
+        ).readText()
+        val buckets = File(
+            System.getProperty("user.dir") ?: ".",
+            "../shared-ui/src/main/kotlin/ru/ozero/app/ui/components/TrafficSamples.kt",
+        ).readText()
+        assertTrue(screenSource.contains("rememberHomeTrafficState(sessionStartMs)"))
+        assertTrue(adapter.contains("bucketizeTrafficSamples("))
+        assertTrue(buckets.contains("samples.maxOfOrNull(timestamp)"))
+        assertTrue(buckets.contains("Math.floorDiv(timestamp(sample) - firstBucketStart, bucketMs)"))
         assertTrue(
             block.contains("bucketizeTimeAligned"),
             "displayHistory обязан вызывать bucketizeTimeAligned — time-anchored buckets " +

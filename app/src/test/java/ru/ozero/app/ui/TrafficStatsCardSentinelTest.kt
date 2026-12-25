@@ -29,12 +29,16 @@ class TrafficStatsCardSentinelTest {
     fun `TrafficStatsCard LaunchedEffect выходит когда sessionStartMs lt eq 0 — нет idle recompose 1Hz`() {
         val card = source.substringAfter("private fun TrafficStatsCard(")
             .substringBefore("private fun ", missingDelimiterValue = source)
-        val effectBlock = card.substringAfter("LaunchedEffect(sessionStartMs)")
-            .substringBefore("}\n", missingDelimiterValue = card)
+        val shared = File(
+            System.getProperty("user.dir") ?: ".",
+            "../shared-ui/src/main/kotlin/ru/ozero/app/ui/components/HomeTrafficState.kt",
+        ).readText()
+        assertTrue(card.contains("rememberHomeTrafficState(sessionStartMs)"))
+        val effectBlock = shared.substringAfter("LaunchedEffect(sessionStartMs)")
+            .substringBefore("}\n", missingDelimiterValue = shared)
         assertTrue(
             effectBlock.contains("if (sessionStartMs <= 0L) return@LaunchedEffect"),
-            "LaunchedEffect обязан early-return при sessionStartMs<=0L — иначе 1Hz nowMs recompose " +
-                "крутится впустую вне активной сессии и жжёт батарею. Block:\n${effectBlock.take(400)}",
+            "Общий таймер должен останавливаться при отсутствии активной сессии: ${effectBlock.take(400)}",
         )
     }
 
