@@ -552,6 +552,16 @@ class DesktopGfVpnSettingsScreenTest {
     }
 
     @Test
+    fun unrecognizedCountryDoesNotHideItsRealNode() = runComposeUiTest {
+        val node = nodes[2].copy(countryCode = "ZZ")
+        var selection by mutableStateOf("auto")
+        setContent { Screen(GfVpnV2Settings(selection = selection), listOf(node), onSelect = { selection = it }) }
+        onNodeWithTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + "country:ZZ").assertDoesNotExist()
+        gfVpnNodeTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + node.key).performClick()
+        assertEquals(node.key, selection)
+    }
+
+    @Test
     fun largeCountryKeepsNodesLazyAndSelectable() = runComposeUiTest {
         val full = GfVpnShareLinks.parseAll(
             (1..100).joinToString("\n") { "trojan://pw@node$it.example:443#🇩🇪 Node$it" },
