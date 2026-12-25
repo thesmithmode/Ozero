@@ -35,10 +35,13 @@ class WindowsExternalVpnConflictTest {
         assertTrue(desktopRouteConflictTitle(prompt).contains("Work tunnel"))
         assertTrue(desktopRouteConflictTitle(prompt).contains("WireGuard Tunnel"))
         active = false
-        assertEquals(DesktopEngineStartOutcome.Started, handover.start(false, true) {
-            starts++
-            DesktopEngineStartOutcome.Started
-        })
+        assertEquals(
+            DesktopEngineStartOutcome.Started,
+            handover.start(false, true) {
+                starts++
+                DesktopEngineStartOutcome.Started
+            }
+        )
         assertEquals(1, starts)
     }
 
@@ -66,9 +69,12 @@ class WindowsExternalVpnConflictTest {
                 windows = { windows },
                 windowsExternalProbe = { error("Unexpected Windows probe") },
             )
-            assertEquals(DesktopEngineStartOutcome.Started, handover.start(false, systemVpn) {
-                DesktopEngineStartOutcome.Started
-            })
+            assertEquals(
+                DesktopEngineStartOutcome.Started,
+                handover.start(false, systemVpn) {
+                    DesktopEngineStartOutcome.Started
+                }
+            )
         }
     }
 
@@ -83,9 +89,12 @@ class WindowsExternalVpnConflictTest {
             windowsOwnerVerified = { true },
             windowsExternalProbe = { setOf(route) },
         )
-        assertEquals(DesktopEngineStartOutcome.Started, handover.start(false, true) {
-            DesktopEngineStartOutcome.Started
-        })
+        assertEquals(
+            DesktopEngineStartOutcome.Started,
+            handover.start(false, true) {
+                DesktopEngineStartOutcome.Started
+            }
+        )
     }
 
     @Test

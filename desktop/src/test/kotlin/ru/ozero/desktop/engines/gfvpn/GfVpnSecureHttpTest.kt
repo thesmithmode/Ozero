@@ -209,16 +209,12 @@ class GfVpnSecureHttpTest {
     @Test
     fun `HTTPS redirects cannot downgrade to HTTP`() {
         val transport = GfVpnSecureHttp(Duration.ofSeconds(1), 100)
-        val check = GfVpnSecureHttp::class.java.getDeclaredMethod(
-            "checkRedirectScheme", URI::class.java, URI::class.java,
-        )
-        check.isAccessible = true
         val secure = URI("https://source.example/")
-        check.invoke(transport, secure, URI("https://other.example/"))
-        val failure = assertThrows(java.lang.reflect.InvocationTargetException::class.java) {
-            check.invoke(transport, secure, URI("http://source.example/"))
+        transport.checkRedirectScheme(secure, URI("https://other.example/"))
+        val failure = assertThrows(IOException::class.java) {
+            transport.checkRedirectScheme(secure, URI("http://source.example/"))
         }
-        assertTrue(failure.cause is IOException)
+        assertEquals("Небезопасное перенаправление", failure.message)
     }
 
     @Test

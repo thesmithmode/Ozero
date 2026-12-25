@@ -1,8 +1,6 @@
 package ru.ozero.desktop.engines.tgwss
 
 import java.io.IOException
-import java.lang.reflect.Field
-import java.util.concurrent.atomic.AtomicReference
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
@@ -12,15 +10,17 @@ import okio.ByteString
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class TelegramWssProbeRaceTest {
     @Test
     fun `probe prefers the first binary winner and cancels all launched attempts`() {
-        val direct = RecordingFactory { throw IllegalStateException("direct transport unavailable") }
-        val fallback = RecordingFactory { socket ->
+        val order = mutableListOf<String>()
+        val direct = RecordingFactory({ order += "direct" }) {
+            throw IllegalStateException("direct transport unavailable")
+        }
+        val fallback = RecordingFactory({ order += "fallback" }) { socket ->
             socket.open("binary")
             socket.listener.onClosed(socket, 1000, "duplicate completion")
         }
@@ -34,7 +34,10 @@ class TelegramWssProbeRaceTest {
             assertNotNull(proxy.probeRemote(timeoutMs = 500))
             assertEquals(1, fallback.sessions.size)
             assertTrue(fallback.sessions.single().cancelled)
-            assertSame(fallback, preferredFactory(proxy))
+            assertEquals(listOf("direct", "fallback"), order)
+            order.clear()
+            assertNotNull(proxy.probeRemote(timeoutMs = 500))
+            assertEquals(listOf("fallback"), order)
         } finally {
             proxy.close()
         }
@@ -60,8 +63,9 @@ class TelegramWssProbeRaceTest {
 
     @Test
     fun `probe expires pending attempts and rejects a successful late callback`() {
-        val direct = RecordingFactory { }
-        val fallback = RecordingFactory { }
+        val order = mutableListOf<String>()
+        val direct = RecordingFactory({ order += "direct" }) { }
+        val fallback = RecordingFactory({ order += "fallback" }) { }
         val proxy = TelegramWssProxy(
             webSockets = direct,
             fallbackWebSockets = fallback,
@@ -76,7 +80,9 @@ class TelegramWssProbeRaceTest {
             assertTrue(fallback.sessions.all { it.cancelled })
 
             fallback.sessions.first().open("binary")
-            assertSame(direct, preferredFactory(proxy))
+            order.clear()
+            assertNull(proxy.probeRemote(timeoutMs = 0))
+            assertEquals("direct", order.first())
         } finally {
             proxy.close()
         }
@@ -93,17 +99,14 @@ class TelegramWssProbeRaceTest {
         assertTrue(factory.sessions.isEmpty())
     }
 
-    private fun preferredFactory(proxy: TelegramWssProxy): WebSocket.Factory {
-        val field: Field = TelegramWssProxy::class.java.getDeclaredField("preferred").apply { isAccessible = true }
-        return (field.get(proxy) as AtomicReference<*>).get() as WebSocket.Factory
-    }
-
     private class RecordingFactory(
+        private val onAttempt: () -> Unit = {},
         private val onCreate: (RecordingSocket) -> Unit,
     ) : WebSocket.Factory {
         val sessions = mutableListOf<RecordingSocket>()
 
         override fun newWebSocket(request: Request, listener: WebSocketListener): WebSocket {
+            onAttempt()
             val socket = RecordingSocket(request, listener)
             sessions += socket
             onCreate(socket)

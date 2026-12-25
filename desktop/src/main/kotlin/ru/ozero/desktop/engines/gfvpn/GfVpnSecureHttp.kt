@@ -101,7 +101,7 @@ internal class GfVpnSecureHttp(
         return nextUrl
     }
 
-    private fun checkRedirectScheme(target: URI, next: URI) {
+    internal fun checkRedirectScheme(target: URI, next: URI) {
         if (target.scheme.equals("https", true) && !next.scheme.equals("https", true)) {
             throw IOException("Небезопасное перенаправление")
         }

@@ -681,14 +681,14 @@ class FptnDesktopConnection private constructor(
         bypassLan: Boolean = false,
     ): RoutePlan = parseFptnRoutePlan(event, windows, bypassLan)
 
-    private fun readEvent(reader: BufferedReader, process: Process): JSONObject = readEvent(reader, process, false)
+    internal fun readEvent(reader: BufferedReader, process: Process): JSONObject = readEvent(reader, process, false)
 
     private fun readEvent(reader: BufferedReader, process: Process, automatic: Boolean): JSONObject =
         readFptnEvent(reader, process, automatic) { cancelConnectRequested }
 
-    private fun safeFailure(failure: Throwable): String = safeFptnFailure(failure)
+    internal fun safeFailure(failure: Throwable): String = safeFptnFailure(failure)
 
-    private fun errorForCode(code: Int): String = fptnErrorForCode(code)
+    internal fun errorForCode(code: Int): String = fptnErrorForCode(code)
 
     private fun stageRuntime(workspace: Path): Path = stageFptnRuntime(workspace, javaClass)
 
