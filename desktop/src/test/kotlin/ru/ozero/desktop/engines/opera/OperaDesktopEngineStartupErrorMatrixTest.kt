@@ -8,7 +8,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
@@ -158,6 +161,42 @@ class OperaDesktopEngineStartupErrorMatrixTest {
     }
 
     @Test
+    fun `early child exit drains final classified failure before retry decision`() {
+        val gate = CountDownLatch(1)
+        val message = "MAIN    : 2026/12/24 12:00:00 main.go:1909: CRITICAL " +
+            "All attempts for action \"anonymous registration\" have failed. Last error: " +
+            "API responded with error message: code=801, msg=\"fixture-secret\"\n"
+        val bytes = ByteArrayInputStream(message.toByteArray())
+        val delayed = object : InputStream() {
+            override fun read(): Int {
+                check(gate.await(5, TimeUnit.SECONDS))
+                return bytes.read()
+            }
+        }
+        val process = FakeProcess(delayed).apply { finish(9) }
+        val now = AtomicLong(0)
+        val events = CopyOnWriteArrayList<String>()
+        val runtime = OperaDesktopRuntime(
+            launch = { _, _ -> process },
+            reserveEphemeralPort = { 43_123 },
+            isSocks5Ready = { error("An exited process must not be probed") },
+            nanoTime = now::get,
+            sleep = {},
+            stopProcess = {
+                gate.countDown()
+                now.set(TimeUnit.SECONDS.toNanos(1))
+            },
+            isWindows = { true },
+            isSupportedPlatform = { true },
+            record = { _, messageText -> events += messageText },
+        )
+        assertThrows(IllegalStateException::class.java) { engine(runtime).start("{}") }
+        assertEquals(1, events.count { it == "startup stage=REGISTER category=API" })
+        assertTrue(events.any { "event=REGISTER_FAILED" in it })
+        assertFalse(events.any { "fixture-secret" in it || "801" in it })
+    }
+
+    @Test
     fun `readiness interruption is preserved and process workspace is cleaned`() {
         val process = FakeProcess()
         val interrupted = InterruptedException("probe interrupted")
@@ -265,13 +304,13 @@ class OperaDesktopEngineStartupErrorMatrixTest {
         record = record,
     )
 
-    private class FakeProcess : Process() {
+    private class FakeProcess(private val input: InputStream = ByteArrayInputStream(byteArrayOf())) : Process() {
         private val exit = CompletableFuture<Process>()
         private var alive = true
         private var code = 0
 
         override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
-        override fun getInputStream(): InputStream = ByteArrayInputStream(byteArrayOf())
+        override fun getInputStream(): InputStream = input
         override fun getErrorStream(): InputStream = ByteArrayInputStream(byteArrayOf())
         override fun waitFor(): Int = exitValue()
         override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = !alive

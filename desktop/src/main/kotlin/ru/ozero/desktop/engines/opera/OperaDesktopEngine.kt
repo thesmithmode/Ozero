@@ -86,7 +86,16 @@ class OperaDesktopEngine internal constructor(
                 null
             }
             val logger = DesktopEngineOutputLogger(id)
-            val reader = logger.drainProtocol(launched.inputStream, { observation?.finish() }) { line ->
+            val reader = logger.drainProtocol(
+                launched.inputStream,
+                {
+                    try {
+                        observation?.finish()
+                    } finally {
+                        diagnostics.finish()
+                    }
+                },
+            ) { line ->
                 observation?.accept(line)
                 diagnostics.accept(line)
             }

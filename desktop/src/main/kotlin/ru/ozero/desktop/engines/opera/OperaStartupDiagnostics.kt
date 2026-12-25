@@ -1,5 +1,6 @@
 package ru.ozero.desktop.engines.opera
 
+import java.util.EnumMap
 import java.util.EnumSet
 import java.util.concurrent.TimeUnit
 import ru.ozero.desktop.settings.DesktopLogStore.Level
@@ -38,10 +39,17 @@ internal class OperaStartupDiagnostics(
 
     private val started = nanoTime()
     private val seen = EnumSet.noneOf(Event::class.java)
+    private val failures = EnumMap<OperaBootstrapFailure.Stage, OperaBootstrapFailure.Observation>(
+        OperaBootstrapFailure.Stage::class.java,
+    )
+    private var exitCode: Int? = null
+    private var outputFinished = false
+    private var failureReported = false
 
     // The raw go-socks5 logger also writes to this stream, even at ERROR verbosity.
     fun accept(line: String) {
         if (!line.startsWith("MAIN    : ")) return
+        OperaBootstrapFailure.parse(line)?.let(::rememberFailure)
         val event = when (line.substringAfter(": INFO", "").trimStart()) {
             "Attempting action \"anonymous registration\", attempt #1..." -> Event.REGISTER
             "Attempting action \"device registration\", attempt #1..." -> Event.DEVICE_REGISTER
@@ -57,7 +65,9 @@ internal class OperaStartupDiagnostics(
         emit(event)
     }
 
+    @Synchronized
     fun exited(code: Int) {
+        exitCode = code
         val event = when (code) {
             9 -> Event.REGISTER_FAILED
             10 -> Event.DEVICE_REGISTER_FAILED
@@ -66,6 +76,33 @@ internal class OperaStartupDiagnostics(
             else -> Event.PROCESS_EXIT
         }
         emit(event, code)
+        reportFailureIfComplete()
+    }
+
+    @Synchronized
+    fun finish() {
+        outputFinished = true
+        reportFailureIfComplete()
+    }
+
+    @Synchronized
+    private fun rememberFailure(observation: OperaBootstrapFailure.Observation) {
+        val previous = failures[observation.stage]
+        if (previous?.terminal != true || observation.terminal) failures[observation.stage] = observation
+    }
+
+    private fun reportFailureIfComplete() {
+        if (!outputFinished || failureReported) return
+        val stage = when (exitCode) {
+            9 -> OperaBootstrapFailure.Stage.REGISTER
+            10 -> OperaBootstrapFailure.Stage.DEVICE_REGISTER
+            12 -> OperaBootstrapFailure.Stage.DISCOVER
+            else -> return
+        }
+        val failure = failures[stage] ?: return
+        val category = failure.category ?: return
+        failureReported = true
+        runCatching { record(Level.WARN, "startup stage=${failure.stage} category=$category") }
     }
 
     @Synchronized
