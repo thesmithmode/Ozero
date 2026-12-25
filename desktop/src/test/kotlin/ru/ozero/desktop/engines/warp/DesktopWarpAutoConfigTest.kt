@@ -88,6 +88,7 @@ class DesktopWarpAutoConfigTest {
         assertEquals("engage.cloudflareclient.com:4500", result.getOrThrow().profile.config.peerEndpoint)
         assertEquals(validConf, result.getOrThrow().rawIni)
         assertEquals(listOf("1/1"), progress)
+        assertEquals(DesktopWarpAutoConfig.PER_MIRROR_TIMEOUT_MS.toInt(), transport.calls.single().readTimeoutMs)
         assertEquals(
             DesktopWarpAutoConfig.requestBodyFor(transport.calls.single().url),
             transport.calls.single().body,
@@ -131,6 +132,7 @@ class DesktopWarpAutoConfigTest {
         ).getOrThrow()
 
         assertEquals(2, transport.calls.size)
+        assertEquals(75_000, transport.calls.first().readTimeoutMs)
         assertEquals("https://warp-gen.cyb-portal.org/api/warp", transport.calls.first().url)
         val body = JSONObject(transport.calls.first().body)
         assertEquals("computer", body.getString("deviceType"))
@@ -431,7 +433,7 @@ class DesktopWarpAutoConfigTest {
         private val ackResponses: List<Result<DesktopWarpHttpReply>> = emptyList(),
         private val ackDelayMs: Long = 0L,
     ) : DesktopWarpRegistrationTransport {
-        data class Call(val url: String, val body: String, val userAgent: String)
+        data class Call(val url: String, val body: String, val userAgent: String, val readTimeoutMs: Int)
         val calls = mutableListOf<Call>()
         val getCalls = mutableListOf<String>()
         private var responseIndex = 0
@@ -439,7 +441,7 @@ class DesktopWarpAutoConfigTest {
         private var ackIndex = 0
 
         override suspend fun postJson(url: String, body: String, userAgent: String): Result<String> {
-            calls += Call(url, body, userAgent)
+            calls += Call(url, body, userAgent, DesktopWarpAutoConfig.PER_MIRROR_TIMEOUT_MS.toInt())
             return result ?: responses.getOrNull(responseIndex++) ?: Result.failure(IOException("no fake response"))
         }
 
@@ -447,8 +449,9 @@ class DesktopWarpAutoConfigTest {
             url: String,
             body: String,
             userAgent: String,
+            readTimeoutMs: Int,
         ): Result<DesktopWarpHttpReply> {
-            calls += Call(url, body, userAgent)
+            calls += Call(url, body, userAgent, readTimeoutMs)
             return replyResponses.getOrNull(replyIndex++)
                 ?: (result ?: responses.getOrNull(responseIndex++) ?: Result.failure(IOException("no fake response")))
                     .map { DesktopWarpHttpReply(200, body = it) }

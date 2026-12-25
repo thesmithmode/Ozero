@@ -55,7 +55,12 @@ internal enum class DesktopWarpGeneratorPreset(
 internal fun interface DesktopWarpRegistrationTransport {
     suspend fun postJson(url: String, body: String, userAgent: String): Result<String>
 
-    suspend fun postJsonReply(url: String, body: String, userAgent: String): Result<DesktopWarpHttpReply> =
+    suspend fun postJsonReply(
+        url: String,
+        body: String,
+        userAgent: String,
+        readTimeoutMs: Int = 12_000,
+    ): Result<DesktopWarpHttpReply> =
         postJson(url, body, userAgent).map { DesktopWarpHttpReply(200, body = it) }
 
     suspend fun getReply(url: String, userAgent: String): Result<DesktopWarpHttpReply> =
@@ -124,6 +129,7 @@ internal class DesktopWarpAutoConfig(
                 CYBERPORTAL_API_URL,
                 cyberportalRequestBody(preset),
                 USER_AGENT,
+                CYBERPORTAL_TOTAL_BUDGET_MS.toInt(),
             ).getOrElse { return Result.failure(it) }
             val body = reply.body.orEmpty()
             val json = runCatching { JSONObject(body) }.getOrNull()
@@ -417,7 +423,7 @@ internal class UrlConnectionWarpRegistrationTransport(
     private val openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
 ) : DesktopWarpRegistrationTransport {
     override suspend fun postJson(url: String, body: String, userAgent: String): Result<String> =
-        postJsonReply(url, body, userAgent).mapCatching { reply ->
+        postJsonReply(url, body, userAgent, DEFAULT_TIMEOUT_MS).mapCatching { reply ->
             if (reply.status !in 200..299) throw IOException("WARP mirror returned HTTP ${reply.status}")
             reply.body.orEmpty()
         }
@@ -426,16 +432,18 @@ internal class UrlConnectionWarpRegistrationTransport(
         url: String,
         body: String,
         userAgent: String,
-    ): Result<DesktopWarpHttpReply> = request(url, "POST", body, userAgent)
+        readTimeoutMs: Int,
+    ): Result<DesktopWarpHttpReply> = request(url, "POST", body, userAgent, readTimeoutMs)
 
     override suspend fun getReply(url: String, userAgent: String): Result<DesktopWarpHttpReply> =
-        request(url, "GET", null, userAgent)
+        request(url, "GET", null, userAgent, DEFAULT_TIMEOUT_MS)
 
     private suspend fun request(
         url: String,
         method: String,
         body: String?,
         userAgent: String,
+        readTimeoutMs: Int,
     ): Result<DesktopWarpHttpReply> = suspendCancellableCoroutine { continuation ->
         val active = AtomicReference<HttpURLConnection?>()
         val context = continuation.context
@@ -446,7 +454,7 @@ internal class UrlConnectionWarpRegistrationTransport(
         }
         Dispatchers.IO.dispatch(context) {
             continuation.resume(runCatching {
-                requestBlocking(url, method, body, userAgent, context, active)
+                requestBlocking(url, method, body, userAgent, readTimeoutMs, context, active)
             })
         }
     }
@@ -456,6 +464,7 @@ internal class UrlConnectionWarpRegistrationTransport(
         method: String,
         body: String?,
         userAgent: String,
+        readTimeoutMs: Int,
         context: CoroutineContext,
         active: AtomicReference<HttpURLConnection?>,
     ): DesktopWarpHttpReply {
@@ -471,7 +480,7 @@ internal class UrlConnectionWarpRegistrationTransport(
                 val connection = openConnection(URL(target.toASCIIString()))
                 active.set(connection)
                 context.ensureActive()
-                configureRequest(connection, method, userAgent, body != null)
+                configureRequest(connection, method, userAgent, body != null, readTimeoutMs)
                 if (body != null) {
                     context.ensureActive()
                     connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
@@ -502,10 +511,11 @@ internal class UrlConnectionWarpRegistrationTransport(
         method: String,
         userAgent: String,
         hasBody: Boolean,
+        readTimeoutMs: Int,
     ) {
         connection.requestMethod = method
         connection.connectTimeout = DEFAULT_TIMEOUT_MS
-        connection.readTimeout = DEFAULT_TIMEOUT_MS
+        connection.readTimeout = readTimeoutMs.coerceIn(DEFAULT_TIMEOUT_MS, MAX_REQUEST_READ_TIMEOUT_MS)
         connection.instanceFollowRedirects = false
         connection.doOutput = hasBody
         connection.setRequestProperty("Content-Type", "application/json")
@@ -573,6 +583,7 @@ internal class UrlConnectionWarpRegistrationTransport(
 
     private companion object {
         const val DEFAULT_TIMEOUT_MS = 12_000
+        const val MAX_REQUEST_READ_TIMEOUT_MS = 75_000
         const val MAX_REDIRECTS = 3
         val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
     }

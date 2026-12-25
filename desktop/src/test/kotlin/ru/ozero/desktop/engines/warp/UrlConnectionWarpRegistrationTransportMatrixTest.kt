@@ -92,6 +92,18 @@ class UrlConnectionWarpRegistrationTransportMatrixTest {
     }
 
     @Test
+    fun `generator read timeout is extended while connect timeout stays bounded`() = runTest {
+        val connection = FakeConnection(
+            URL("https://warp-gen.cyb-portal.org/api/warp"),
+            response = "ok".toByteArray(),
+        )
+        UrlConnectionWarpRegistrationTransport { connection }
+            .postJsonReply(connection.url.toString(), "{}", "agent", 75_000).getOrThrow()
+        assertEquals(12_000, connection.connectTimeout)
+        assertEquals(75_000, connection.readTimeout)
+    }
+
+    @Test
     fun `public generator redirects cannot move acknowledgement query off origin`() = runTest {
         val first = FakeConnection(
             URL("https://warp-gen.cyb-portal.org/api/warp?ack=1&deliveryId=opaque"),
