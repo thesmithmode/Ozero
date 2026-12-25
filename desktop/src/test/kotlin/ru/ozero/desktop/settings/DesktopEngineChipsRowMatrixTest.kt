@@ -246,7 +246,12 @@ class DesktopEngineChipsRowMatrixTest {
 
         assertEquals(expected.map { it?.name }, selected)
         onAllNodesWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}UNKNOWN").assertCountEquals(0)
-        assertEquals(DesktopEngineOption.entries.size - 1, expected.size)
+        assertEquals(
+            listOf(null, "SINGBOX", "WARP", "BYEDPI", "URNETWORK", "FPTN", "OPERA", "GFVPN"),
+            expected.map { it?.name },
+        )
+        onAllNodesWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP").assertCountEquals(1)
+        onAllNodesWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}MASQUE").assertCountEquals(0)
         onAllNodesWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}TGWSS").assertCountEquals(0)
         onAllNodesWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}MASQUE").assertCountEquals(0)
         assertTrue(

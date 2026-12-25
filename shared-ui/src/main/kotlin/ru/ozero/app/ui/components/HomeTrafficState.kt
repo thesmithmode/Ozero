@@ -15,7 +15,7 @@ class HomeTrafficState internal constructor() {
     internal var nowMs by mutableLongStateOf(System.currentTimeMillis())
 
     fun sessionDurationMs(sessionStartMs: Long): Long =
-        if (sessionStartMs > 0L) nowMs - sessionStartMs else 0L
+        if (sessionStartMs > 0L) (nowMs - sessionStartMs).coerceAtLeast(0L) else 0L
 }
 
 @Composable

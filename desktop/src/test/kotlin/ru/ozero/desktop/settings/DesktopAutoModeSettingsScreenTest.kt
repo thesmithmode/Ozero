@@ -221,7 +221,7 @@ class DesktopAutoModeSettingsScreenTest {
             OzeroDesktopTheme {
                 Box(Modifier.size(900.dp, 900.dp)) {
                     DesktopAutoModeSettingsScreen(
-                        priority = listOf("REMOVED_ENGINE", DesktopEngineOption.SINGBOX.name),
+                        priority = listOf("REMOVED_ENGINE", DesktopEngineOption.SINGBOX.name, DesktopEngineOption.FPTN.name),
                         manualEngineId = null,
                         onMove = { id, delta -> moves += id to delta },
                         proxyChainEnabled = true,
@@ -231,11 +231,18 @@ class DesktopAutoModeSettingsScreenTest {
             }
         }
 
-        onNodeWithText("1. Sing-box").assertDoesNotExist()
-        onNodeWithText("2. Sing-box").assertIsDisplayed()
-        onAllNodesWithContentDescription("Выше")[0]
+        onNodeWithText("1. Sing-box").assertIsDisplayed()
+        onNodeWithText("2. FPTN").assertIsDisplayed()
+        onNodeWithText("3. FPTN").assertDoesNotExist()
+        onAllNodesWithContentDescription("Выше")[0].assertIsNotEnabled()
+        onAllNodesWithContentDescription("Ниже")[1].assertIsNotEnabled()
+        onAllNodesWithContentDescription("Ниже")[0]
             .assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
-        runOnIdle { assertEquals(listOf(DesktopEngineOption.SINGBOX.name to -1), moves) }
+        onAllNodesWithContentDescription("Выше")[1]
+            .assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        runOnIdle {
+            assertEquals(listOf(DesktopEngineOption.SINGBOX.name to 1, DesktopEngineOption.FPTN.name to -1), moves)
+        }
         onNode(isToggleable()).assertIsOn()
     }
 }
