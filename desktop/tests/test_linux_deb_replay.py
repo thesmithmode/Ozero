@@ -79,8 +79,9 @@ class LinuxDebReplayTest(unittest.TestCase):
             self.assertEqual(len(replay.helper_smoke.read_dns_calls(calls)), 5)
 
     def test_managed_route_plan_requires_explicit_handover_consent(self):
-        declined = replay.managed_route_plan(consent=False)
-        accepted = replay.managed_route_plan(consent=True)
+        namespace = "ozero-replay"
+        declined = replay.managed_route_plan(consent=False, namespace=namespace)
+        accepted = replay.managed_route_plan(consent=True, namespace=namespace)
 
         self.assertIs(declined["consentHandover"], False)
         self.assertIs(accepted["consentHandover"], True)
@@ -140,16 +141,16 @@ class LinuxDebReplayTest(unittest.TestCase):
     def test_installed_managed_handover_decline_failure_and_retry_are_ordered(self):
         source = inspect.getsource(replay.Replay.managed_handover)
         stages = (
-            "generic = broker.request(\"start\", generic_id, managed_route_plan(consent=True))",
+            "generic = broker.request(\"start\", generic_id, managed_route_plan(consent=True, namespace=namespace))",
             "assert_handover_declined(generic)",
             'managed_ip(namespace, "link", "add", "dev", MANAGED_INTERFACE, "type", "wireguard")',
-            'declined = broker.request("start", route_id, managed_route_plan(consent=False))',
+            'declined = broker.request("start", route_id, managed_route_plan(consent=False, namespace=namespace))',
             "assert_handover_declined(declined)",
             "fail_domain.touch()",
-            'failed = broker.request("start", route_id, managed_route_plan(consent=True))',
+            'failed = broker.request("start", route_id, managed_route_plan(consent=True, namespace=namespace))',
             "assert_dns_handover_failure(failed)",
             "fail_domain.unlink()",
-            'started = broker.request("start", route_id, managed_route_plan(consent=True))',
+            'started = broker.request("start", route_id, managed_route_plan(consent=True, namespace=namespace))',
             "Clean retry did not connect after managed handover DNS rollback",
             "managed VPN fixture was not restored after Ozero stopped",
         )

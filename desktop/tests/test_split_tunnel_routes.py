@@ -1413,6 +1413,7 @@ Link 7 (vpn0)
             request["interfaceName"],
             allow_managed_vpn_handover=False,
             on_handoff=mock.ANY,
+            expected_handover_identity=None,
             early_capture=True,
         )
 
