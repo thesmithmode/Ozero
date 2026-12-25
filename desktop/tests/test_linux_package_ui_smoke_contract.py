@@ -22,7 +22,16 @@ class LinuxPackageUiSmokeContractTest(unittest.TestCase):
         self.assertIn("layout.projectDirectory.dir(packageChecksSource)", build)
         self.assertIn("ORG_GRADLE_PROJECT_desktopPackageSmokes: 'true'", workflow)
         self.assertFalse(list(MAIN.parent.glob("*Smoke*.kt")))
-        self.assertGreaterEqual(len(list(SMOKE.parent.glob("*Smoke*.kt"))), 17)
+        required = {
+            "DesktopByeDpiPackageUiSmoke", "DesktopLinuxFirstLaunchSmoke", "DesktopLinuxPackageSmoke",
+            "DesktopWarpPackageSmoke", "DesktopWindowsPackageSmoke", "InstalledLinuxFptnPolicySmoke",
+            "InstalledLinuxGfVpnPolicySmoke", "InstalledLinuxGfVpnSmoke", "InstalledLinuxIpv6BlockSmoke",
+            "InstalledLinuxPolicyGroupsSmoke", "InstalledLinuxPolicyTunSmoke", "InstalledLinuxRetainedGuardSmoke",
+            "InstalledLinuxUrnetworkPreparationSmoke", "InstalledLinuxVpnHandoverSmoke",
+            "InstalledLinuxVpnLifecycleSmoke", "InstalledLinuxVpnSmokeEndpoints",
+        }
+        installed = {path.stem for path in SMOKE.parent.glob("*Smoke*.kt") if path.is_file()}
+        self.assertEqual(set(), required - installed)
         release = ROOT / "desktop/src/production/kotlin/ru/ozero/desktop/ReleasePackageChecks.kt"
         self.assertIn('error("Installed-package checks are only available in acceptance builds")',
                       release.read_text(encoding="utf-8"))

@@ -917,8 +917,18 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
             encoding="utf-8"
         )
 
-        project_property = "--project-prop 'kotlin.compiler.execution.strategy=in-process'"
-        self.assertEqual(workflow.count(project_property), 2)
+        strategy = "kotlin.compiler.execution.strategy=in-process"
+        expected = {
+            "windows-test-compile": ("compileTestKotlin compileTestJava", f"--project-prop {strategy}"),
+            "windows-tests": ("'gradlew.bat', '-p', 'desktop', 'test'", f"'--project-prop', '{strategy}'"),
+            "windows-package": ("packageDistributionForCurrentOS", f"--project-prop '{strategy}'"),
+        }
+        for job, (command, option) in expected.items():
+            with self.subTest(job=job):
+                block = workflow.split(f"\n  {job}:\n", 1)[1].split("\n  windows-", 1)[0]
+                step = next(part for part in block.split("\n      - name: ") if command in part)
+                self.assertIn(option, step)
+                self.assertIn("gradle-retry.sh", step)
         self.assertNotIn("-Pkotlin.compiler.execution.strategy=in-process", workflow)
 
 
