@@ -1,0 +1,115 @@
+package ru.ozero.shared.routingui
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class RoutingRegionSelectionTest {
+    @Test
+    fun `Russia uses bundled GeoIP and domain lists with direct routing`() {
+        val config = RoutingRegionSelection.select(RoutingConfig(), "RU", directAllowed = true)
+
+        val group = config.groups.single()
+        assertEquals("region-auto-ru", group.id)
+        assertEquals(RoutingGroupAction.Direct, group.action)
+        assertEquals(listOf("geoip:ru", "geosite:category-ru"), group.sources.ruleSets)
+        assertTrue(group.sources.remoteRuleSets.isEmpty())
+        assertEquals("ru", RoutingRegionSelection.selectedCountry(config))
+    }
+
+    @Test
+    fun `other selected countries use the verified Loyalsoldier GeoIP source`() {
+        val config = RoutingRegionSelection.select(RoutingConfig(), "CA", directAllowed = true)
+
+        val source = config.groups.single().sources.remoteRuleSets.single()
+        assertEquals("region-geoip-ca", source.id)
+        assertEquals("https://raw.githubusercontent.com/Loyalsoldier/geoip/release/srs/ca.srs", source.url)
+        assertEquals(RuleSetKind.IP, source.kind)
+        assertTrue(config.groups.single().sources.domains.isEmpty())
+    }
+
+    @Test
+    fun `Windows routes region matches through the current engine without enabling Direct`() {
+        val config = RoutingRegionSelection.select(RoutingConfig(), "US", directAllowed = false)
+
+        assertEquals(RoutingGroupAction.Auto, config.groups.single().action)
+        assertTrue(config.groups.single().enabled)
+        assertFalse(config.groups.single().action.kind == RoutingGroupActionKind.DIRECT)
+    }
+
+    @Test
+    fun `switch replaces an untouched region group and retains edited rules`() {
+        val untouched = RoutingRegionSelection.select(RoutingConfig(), "us", directAllowed = true)
+        val next = RoutingRegionSelection.select(untouched, "de", directAllowed = true)
+        assertEquals(listOf("region-auto-de"), next.groups.map { it.id })
+
+        val edited = untouched.copy(groups = untouched.groups.map { group ->
+            group.copy(
+                name = "My US rules",
+                sources = group.sources.copy(domainSuffixes = listOf("example.us")),
+            )
+        })
+        val withCustom = RoutingRegionSelection.select(edited, "de", directAllowed = true)
+        assertEquals(listOf("region-auto-us", "region-auto-de"), withCustom.groups.map { it.id })
+        assertEquals("My US rules", withCustom.groups.first().name)
+        assertEquals(listOf("example.us"), withCustom.groups.first().sources.domainSuffixes)
+        val afterClear = RoutingRegionSelection.select(edited, null, directAllowed = true)
+        assertEquals(edited.groups.single(), afterClear.groups.single())
+    }
+
+    @Test
+    fun `clearing removes only an untouched generated region group`() {
+        val config = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    "custom", "Custom", true, RoutingGroupAction.Block,
+                    RoutingGroupSources(domains = listOf("private.example")),
+                ),
+            ),
+        )
+        val selected = RoutingRegionSelection.select(config, "ru", directAllowed = true)
+        val cleared = RoutingRegionSelection.select(selected, null, directAllowed = true)
+
+        assertEquals(listOf("custom"), cleared.groups.map { it.id })
+        assertEquals(config.groups.single(), cleared.groups.single())
+    }
+
+    @Test
+    fun `manually edited region group is not treated as selected preset`() {
+        val generated = RoutingRegionSelection.select(RoutingConfig(), "CA", directAllowed = true)
+        val edited = generated.copy(groups = generated.groups.map { it.copy(name = "My CA rule") })
+
+        assertEquals(null, RoutingRegionSelection.selectedCountry(edited))
+        assertEquals(edited, RoutingRegionSelection.select(edited, null, directAllowed = true))
+    }
+
+    @Test
+    fun `selection reports group capacity and remote ID conflicts without throwing`() {
+        val full = RoutingConfig(groups = List(RoutingModelRules.MAX_GROUPS) { index ->
+            RoutingGroup(
+                "custom-$index", "Custom $index", true, RoutingGroupAction.Auto,
+                RoutingGroupSources(domains = listOf("host-$index.example")),
+            )
+        })
+        val atCapacity = RoutingRegionSelection.prepare(full, "US", directAllowed = true)
+        assertEquals(full, atCapacity.config)
+        assertTrue(atCapacity.error.orEmpty().contains("room"))
+
+        val conflictingRemote = RoutingConfig(groups = listOf(
+            RoutingGroup(
+                "existing", "Existing", true, RoutingGroupAction.Auto,
+                RoutingGroupSources(
+                    remoteRuleSets = listOf(
+                        RemoteRuleSet(
+                            "region-geoip-ca", "https://example.org/custom.srs", RuleSetKind.IP,
+                        ),
+                    ),
+                ),
+            ),
+        ))
+        val conflict = RoutingRegionSelection.prepare(conflictingRemote, "CA", directAllowed = true)
+        assertEquals(conflictingRemote, conflict.config)
+        assertTrue(conflict.error.orEmpty().contains("region-geoip-ca"))
+    }
+}

@@ -42,6 +42,7 @@ internal object DesktopStrings {
             val value = it[languageTag] ?: it.getValue("en")
             return if (args.isEmpty()) value else String.format(Locale.forLanguageTag(languageTag), value, *args)
         }
+        routingRegionLabels[name]?.let { labels -> return labels[languageTag] ?: labels.getValue("en") }
         val raw = qualifiers(languageTag).firstNotNullOfOrNull { table(it)[name] }
             ?: error("Android string resource is missing: $name")
         return if (args.isEmpty()) raw else String.format(Locale.forLanguageTag(languageTag), raw, *args)
@@ -116,6 +117,40 @@ internal object DesktopStrings {
         return result.toString()
     }
 }
+
+private val routingRegionLabels = mapOf(
+    "routing_region_title" to mapOf("ru" to "Регион", "en" to "Region"),
+    "routing_region_none" to mapOf("ru" to "Без региона", "en" to "No region"),
+    "routing_region_direct" to mapOf(
+        "ru" to "Напрямую (Direct)",
+        "en" to "Direct",
+    ),
+    "routing_region_vpn" to mapOf(
+        "ru" to "Через VPN",
+        "en" to "Via VPN",
+    ),
+    "routing_region_choose" to mapOf("ru" to "Выбрать", "en" to "Choose"),
+    "routing_region_dialog_title" to mapOf("ru" to "Выберите регион", "en" to "Choose a region"),
+    "routing_region_search_hint" to mapOf("ru" to "Страна или код ISO", "en" to "Country or ISO code"),
+    "routing_region_no_results" to mapOf("ru" to "Нет совпадений", "en" to "No matching countries"),
+    "routing_region_cancel" to mapOf("ru" to "Отмена", "en" to "Cancel"),
+    "routing_region_save_failed" to mapOf(
+        "ru" to "Не удалось сохранить правила маршрутизации.",
+        "en" to "Could not save the routing rules.",
+    ),
+    "routing_region_error_group_id" to mapOf(
+        "ru" to "Группа пользователя уже использует этот ID региона.",
+        "en" to "A user group already uses this region ID.",
+    ),
+    "routing_region_error_rule_set_id" to mapOf(
+        "ru" to "Другая группа уже использует ID списка правил.",
+        "en" to "Another group already uses this rule-set ID.",
+    ),
+    "routing_region_error_limit" to mapOf(
+        "ru" to "Нельзя добавить ещё одну группу маршрутизации.",
+        "en" to "There is no room for another routing group.",
+    ),
+)
 
 private val desktopLabelLanguages = listOf("ru", "en", "zh-CN", "es", "ar", "fr", "hi", "pt", "de", "ja")
 

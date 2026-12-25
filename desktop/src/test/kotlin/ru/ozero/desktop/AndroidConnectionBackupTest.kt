@@ -219,11 +219,17 @@ internal class AndroidConnectionBackupTest {
             groups = listOf(
                 RoutingGroup(
                     "any-app", "Apps or domain", true, RoutingGroupAction.Block,
-                    RoutingGroupSources(processNames = listOf("org.example.app"), domainSuffixes = listOf("example.org")),
+                    RoutingGroupSources(
+                        processNames = listOf("org.example.app"),
+                        domainSuffixes = listOf("example.org"),
+                    ),
                 ),
                 RoutingGroup(
                     "all-app", "Apps and domain", true, RoutingGroupAction.Direct,
-                    RoutingGroupSources(processNames = listOf("org.example.app"), domainSuffixes = listOf("direct.example")),
+                    RoutingGroupSources(
+                        processNames = listOf("org.example.app"),
+                        domainSuffixes = listOf("direct.example"),
+                    ),
                     matchAll = true,
                 ),
                 RoutingGroup(
@@ -232,17 +238,23 @@ internal class AndroidConnectionBackupTest {
                 ),
             ),
         )
-        val bytes = portableAndroidBackup(transform = { data ->
-            data.copy(settings = data.settings.copy(
-                routingConfigJson = ru.ozero.shared.routing.RoutingConfigCodec.toJson(policy),
-            ))
-        })
+        val bytes = portableAndroidBackup(
+            transform = { data ->
+                data.copy(
+                    settings = data.settings.copy(
+                        routingConfigJson = ru.ozero.shared.routing.RoutingConfigCodec.toJson(policy),
+                    ),
+                )
+            },
+        )
 
-        val restored = AndroidConnectionBackup.decode(
-            bytes,
-            DesktopBackupData(DesktopUserPreferences(languageTag = "en"), emptyList()),
-            setOf(BackupCategory.CORE),
-        ).data.routingConfig
+        val restored = checkNotNull(
+            AndroidConnectionBackup.decode(
+                bytes,
+                DesktopBackupData(DesktopUserPreferences(languageTag = "en"), emptyList()),
+                setOf(BackupCategory.CORE),
+            ).data.routingConfig,
+        )
 
         assertEquals(listOf("any-app", "domain"), restored.groups.map { it.id })
         assertTrue(restored.groups.first().sources.processNames.isEmpty())
@@ -266,9 +278,12 @@ internal class AndroidConnectionBackupTest {
         val existing = DesktopBackupData(DesktopUserPreferences(), emptyList(), routingConfig = existingPolicy)
         val restored = AndroidConnectionBackup.decode(bytes, existing, setOf(BackupCategory.CORE)).data
         assertEquals(setOf(BackupCategory.CORE), restored.categories)
-        assertEquals(policy, restored.routingConfig)
+        assertEquals(policy, checkNotNull(restored.routingConfig))
         val encrypted = DesktopBackupArchive.encrypt(restored, "fixture-password".toCharArray())
-        assertEquals(policy, DesktopBackupArchive.decrypt(encrypted, "fixture-password".toCharArray()).routingConfig)
+        assertEquals(
+            policy,
+            checkNotNull(DesktopBackupArchive.decrypt(encrypted, "fixture-password".toCharArray()).routingConfig),
+        )
     }
 
     @Test
@@ -278,7 +293,7 @@ internal class AndroidConnectionBackupTest {
         for (routing in listOf(null, "")) {
             val bytes = portableAndroidBackup { it.copy(settings = it.settings.copy(routingConfigJson = routing)) }
             val restored = AndroidConnectionBackup.decode(bytes, existing, setOf(BackupCategory.CORE))
-            assertEquals(policy, restored.data.routingConfig)
+            assertEquals(policy, checkNotNull(restored.data.routingConfig))
         }
         val unknown = JSONObject(DesktopRoutingConfigJson.toJson(policy)).put("future", true).toString()
         val bytes = portableAndroidBackup { it.copy(settings = it.settings.copy(routingConfigJson = unknown)) }
@@ -295,14 +310,18 @@ internal class AndroidConnectionBackupTest {
             ),
         )
         val appBytes = portableAndroidBackup {
-            it.copy(settings = it.settings.copy(routingConfigJson = DesktopRoutingConfigJson.toJson(appPolicy)))
+            it.copy(
+                settings = it.settings.copy(
+                    routingConfigJson = DesktopRoutingConfigJson.toJson(appPolicy),
+                ),
+            )
         }
         val appTransfer = AndroidConnectionBackup.decode(appBytes, existing, setOf(BackupCategory.CORE))
-        assertTrue(appTransfer.data.routingConfig.groups.isEmpty())
+        assertTrue(checkNotNull(appTransfer.data.routingConfig).groups.isEmpty())
         assertEquals(1, appTransfer.omittedRoutingGroups)
         // An unselected category cannot modify or reject the desktop policy.
         val unselected = AndroidConnectionBackup.decode(bytes, existing, setOf(BackupCategory.MASQUE))
-        assertEquals(policy, unselected.data.routingConfig)
+        assertEquals(policy, checkNotNull(unselected.data.routingConfig))
     }
 
     @Test

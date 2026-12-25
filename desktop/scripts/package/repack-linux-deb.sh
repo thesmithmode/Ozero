@@ -52,13 +52,14 @@ for source in "$helper_source" "$helper_assembler" "$hev_source" "$hev_sha256_so
 done
 python3 "$helper_assembler" --check || fail "generated Linux helper is stale"
 # Routing rule-sets (.srs) are packaged into /usr/lib/ozero/rulesets; fetch them once if not staged.
-if [[ ! -f "$rulesets_source/manifest.json" ]]; then
+if [[ ! -f "$rulesets_source/manifest.json" || ! -f "$rulesets_source/regions-manifest.json" ]]; then
   python3 "$rulesets_fetcher" --list "$rulesets_list" --output "$rulesets_source" || fail "could not fetch bundled rule-sets"
 fi
 python3 - "$rulesets_list" "$rulesets_source" <<'PY' || fail "bundled rule-sets do not match desktop/rulesets/bundled.txt"
 import hashlib
 import json
 import pathlib
+import re
 import sys
 
 listing = [line.split()[0] for line in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
@@ -74,6 +75,17 @@ for name in listing:
     data = path.read_bytes()
     if not data.startswith(b"SRS") or len(data) != manifest[name]["size"] or hashlib.sha256(data).hexdigest() != manifest[name]["sha256"]:
         raise SystemExit("rule-set does not match its manifest: " + name)
+regions = json.loads((source / "regions-manifest.json").read_text(encoding="utf-8"))
+expected_regions = {name for name in regions if re.fullmatch(r"region-geoip-[a-z]{2}\.srs", name)}
+if len(expected_regions) != 250 or expected_regions != set(regions):
+    raise SystemExit("regional rule-set manifest does not list exactly 250 country files")
+for name, metadata in regions.items():
+    path = source / name
+    if path.is_symlink() or not path.is_file():
+        raise SystemExit("regional rule-set is missing or a symlink: " + name)
+    data = path.read_bytes()
+    if not data.startswith(b"SRS") or len(data) != metadata.get("size") or hashlib.sha256(data).hexdigest() != metadata.get("sha256"):
+        raise SystemExit("regional rule-set does not match its manifest: " + name)
 PY
 [[ "$(<"$hev_sha256_source")" =~ ^[a-f0-9]{64}$ ]] || fail "HEV runtime checksum manifest is invalid"
 for tool in basename cc chmod cmp cp dpkg-deb find install mkdir mktemp mv pkg-config python3 rm touch; do
@@ -463,6 +475,11 @@ while read -r ruleset_name _; do
   install -m 0644 "$rulesets_source/$ruleset_name" "$package_root/usr/lib/ozero/rulesets/$ruleset_name"
 done < "$rulesets_list"
 install -m 0644 "$rulesets_source/manifest.json" "$package_root/usr/lib/ozero/rulesets/manifest.json"
+install -m 0644 "$rulesets_source/regions-manifest.json" "$package_root/usr/lib/ozero/rulesets/regions-manifest.json"
+for region_ruleset in "$rulesets_source"/region-geoip-??.srs; do
+  [[ -f "$region_ruleset" && ! -L "$region_ruleset" ]] || fail "regional rule-set is not a regular file: $region_ruleset"
+  install -m 0644 "$region_ruleset" "$package_root/usr/lib/ozero/rulesets/$(basename -- "$region_ruleset")"
+done
 update_control_after_staging
 find "$package_root" -exec touch -h -d "@$SOURCE_DATE_EPOCH" -- {} +
 
@@ -471,8 +488,9 @@ dpkg-deb --build --root-owner-group "${compression_options[@]}" "$package_root" 
 [[ -s "$candidate" ]] || fail "dpkg-deb did not produce a non-empty package"
 
 dpkg-deb --contents "$candidate" > "$scratch/contents.txt"
-python3 - "$scratch/contents.txt" <<'PY'
+python3 - "$scratch/contents.txt" "$rulesets_source/regions-manifest.json" <<'PY'
 from pathlib import Path
+import json
 import sys
 
 listing = Path(sys.argv[1]).read_text(encoding="utf-8", errors="strict").splitlines()
@@ -514,9 +532,15 @@ expected = {
     "./usr/share/polkit-1/actions/org.ozero.vpn.policy": ("-rw-r--r--", "root/root"),
     "./usr/lib/ozero/rulesets": ("drwxr-xr-x", "root/root"),
     "./usr/lib/ozero/rulesets/manifest.json": ("-rw-r--r--", "root/root"),
+    "./usr/lib/ozero/rulesets/regions-manifest.json": ("-rw-r--r--", "root/root"),
     "./usr/lib/ozero/rulesets/geosite-ru-blocked.srs": ("-rw-r--r--", "root/root"),
     "./usr/lib/ozero/rulesets/geoip-ru-blocked.srs": ("-rw-r--r--", "root/root"),
 }
+regions = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
+if len(regions) != 250:
+    raise SystemExit("unexpected regional rule-set count in package manifest")
+for name in regions:
+    expected[f"./usr/lib/ozero/rulesets/{name}"] = ("-rw-r--r--", "root/root")
 found = {path: [] for path in expected}
 for line in listing:
     fields = line.split()

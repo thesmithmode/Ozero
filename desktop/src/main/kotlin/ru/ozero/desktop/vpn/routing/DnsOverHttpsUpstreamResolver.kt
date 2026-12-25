@@ -23,9 +23,10 @@ internal class DnsOverHttpsUpstreamResolver(
     private val transactionId: () -> Int = { secureRandom.nextInt(1 shl 16) },
     socketFactory: SocketFactory? = null,
     ipv4Only: Boolean = false,
+    callTimeoutMillis: Long = 6_000L,
 ) : AutoCloseable {
     private val ownsClient = client == null
-    private val client = client ?: createPinnedClient(socketFactory, ipv4Only)
+    private val client = client ?: createPinnedClient(socketFactory, ipv4Only, callTimeoutMillis)
 
     override fun close() {
         if (!ownsClient) return
@@ -129,7 +130,11 @@ internal class DnsOverHttpsUpstreamResolver(
             ),
         )
 
-        internal fun createPinnedClient(socketFactory: SocketFactory? = null, ipv4Only: Boolean = false): OkHttpClient {
+        internal fun createPinnedClient(
+            socketFactory: SocketFactory? = null,
+            ipv4Only: Boolean = false,
+            callTimeoutMillis: Long = CALL_TIMEOUT_MILLIS,
+        ): OkHttpClient {
             return OkHttpClient.Builder()
                 .proxy(Proxy.NO_PROXY)
                 .dns(object : Dns {
@@ -143,7 +148,7 @@ internal class DnsOverHttpsUpstreamResolver(
                 })
                 .connectTimeout(CONNECT_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
                 .readTimeout(READ_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
-                .callTimeout(CALL_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+                .callTimeout(callTimeoutMillis, TimeUnit.MILLISECONDS)
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .retryOnConnectionFailure(false)

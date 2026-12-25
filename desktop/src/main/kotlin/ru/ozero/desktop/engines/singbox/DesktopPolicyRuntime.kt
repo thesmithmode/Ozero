@@ -356,7 +356,9 @@ internal class DesktopPolicyRuntime(
             val startupOutcome = try {
                 val stored = preparePolicyTargets(
                     targetFactories, liveTargets, startupResources, engineId,
-                    beforeStart = { loadCompatibleRoutingSnapshot(policyStore, bypassLan) },
+                    beforeStart = {
+                        loadCompatibleRoutingSnapshot(policyStore, bypassLan, ruleSetFiles)
+                    },
                     isCancelled = { cancelStartRequested },
                 )
                 require(liveTargets.first().engineId == engineId) {
@@ -759,8 +761,10 @@ private class PolicyRuntimeDiagnostics(private val lock: Any) {
 private fun loadCompatibleRoutingSnapshot(
     store: DesktopRoutingPolicyStore,
     bypassLan: Boolean,
+    ruleSetFiles: RoutingRuleSetFiles,
 ): DesktopRoutingPolicyStore.RoutingSnapshot = store.loadSnapshot().also {
     require(!invalidLinuxPolicyLanBypass(it.config, bypassLan)) { LAN_BYPASS_CONFLICT }
+    ruleSetFiles.prepare(it.config)
 }
 
 private fun checkRoutingUnchanged(

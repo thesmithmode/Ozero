@@ -1,5 +1,6 @@
 # Bundled sing-box rule-sets (file URL). Must match RuleSetCatalog.bundled; checked by RuleSetBundleManifestTest.
-# Source: runetfreedom/russia-v2ray-rules-dat (GPL-3.0), release branch.
+# Installer payload is vendored from runetfreedom/russia-v2ray-rules-dat commit 03694d9586efbdc52c640cc37b51a4d6c9e074dd (GPL-3.0).
+# Runtime daily refresh may read the corresponding release URL; staging does not fetch these URLs.
 geosite-ru-blocked.srs https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-ru-blocked.srs
 geoip-ru-blocked.srs https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geoip/geoip-ru-blocked.srs
 geoip-ru-blocked-community.srs https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geoip/geoip-ru-blocked-community.srs

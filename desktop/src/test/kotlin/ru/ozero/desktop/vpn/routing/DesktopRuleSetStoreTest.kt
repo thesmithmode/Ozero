@@ -10,7 +10,9 @@ import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.TimeUnit
+import okhttp3.Dns
 import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -20,7 +22,6 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import okhttp3.Dns
 import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
 import ru.ozero.shared.routingui.RemoteRuleSet
 import ru.ozero.shared.routingui.RoutingConfig
@@ -153,8 +154,11 @@ class DesktopRuleSetStoreTest {
             fetcher = { _, _ -> error("not used") },
             validatorFactory = { RuleSetValidator {} },
             resourceReader = { path ->
-                if (path == "/rulesets/${entry.fileName}") ByteArrayInputStream("SRSfixture test payload".toByteArray())
-                else null
+                if (path == "/rulesets/${entry.fileName}") {
+                    ByteArrayInputStream("SRSfixture test payload".toByteArray())
+                } else {
+                    null
+                }
             },
         )
 
@@ -188,8 +192,11 @@ class DesktopRuleSetStoreTest {
             fetcher = { _, _ -> error("not used") },
             validatorFactory = { RuleSetValidator {} },
             resourceReader = { path ->
-                if (path == "/rulesets/${entry.fileName}") ByteArrayInputStream("SRSfixture test payload".toByteArray())
-                else null
+                if (path == "/rulesets/${entry.fileName}") {
+                    ByteArrayInputStream("SRSfixture test payload".toByteArray())
+                } else {
+                    null
+                }
             },
         )
 
@@ -198,6 +205,76 @@ class DesktopRuleSetStoreTest {
         assertTrue(Path.of(checkNotNull(path)).fileName.toString().startsWith("bundled-"))
         assertTrue(Files.readString(Path.of(checkNotNull(path))).startsWith("SRSfixture"))
         assertEquals("SRSstale user cache", Files.readString(cache.resolve(entry.fileName)))
+    }
+
+    @Test
+    fun `selected country GeoIP can be prepared from the exact packaged resource without network`() {
+        val remote = RemoteRuleSet(
+            "region-geoip-ca",
+            "https://raw.githubusercontent.com/Loyalsoldier/geoip/release/srs/ca.srs",
+            RuleSetKind.IP,
+        )
+        val bytes = "SRSbundled Canada GeoIP".toByteArray()
+        val config = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    "region-ca", "Canada", true, RoutingGroupAction.Auto,
+                    RoutingGroupSources(remoteRuleSets = listOf(remote)),
+                ),
+            ),
+        )
+        val store = DesktopRuleSetStore(
+            root.resolve("ozero/rulesets"),
+            bundledDirectory = null,
+            fetcher = { _, _ -> error("packaged resource should prevent a network request") },
+            validatorFactory = { RuleSetValidator {} },
+            resourceReader = { path ->
+                if (path == "/rulesets/region-geoip-ca.srs") {
+                    ByteArrayInputStream(bytes)
+                } else {
+                    null
+                }
+            },
+        )
+
+        store.prepare(config)
+
+        val prepared = checkNotNull(store.remotePath(remote))
+        assertTrue(Path.of(prepared).fileName.toString().startsWith("bundled-"))
+        assertArrayEquals(bytes, Files.readAllBytes(Path.of(prepared)))
+        assertEquals(
+            RuleSetStatus.Source.PACKAGE,
+            store.status(config).single { it.title == remote.url }.source,
+        )
+    }
+
+    @Test
+    fun `packaged country GeoIP does not satisfy a different remote id or URL`() {
+        val packaged = RemoteRuleSet(
+            "region-geoip-ca",
+            "https://raw.githubusercontent.com/Loyalsoldier/geoip/release/srs/ca.srs",
+            RuleSetKind.IP,
+        )
+        val differentId = packaged.copy(id = "custom-ca")
+        val differentKind = packaged.copy(kind = RuleSetKind.DOMAIN)
+        val differentUrl = packaged.copy(url = "https://rules.example/ca.srs")
+        val store = DesktopRuleSetStore(
+            root.resolve("ozero/rulesets"),
+            bundledDirectory = null,
+            fetcher = { _, _ -> error("not used") },
+            validatorFactory = { RuleSetValidator {} },
+            resourceReader = { path ->
+                if (path == "/rulesets/region-geoip-ca.srs") {
+                    ByteArrayInputStream("SRSfixture".toByteArray())
+                } else {
+                    null
+                }
+            },
+        )
+
+        assertNull(store.remotePath(differentId))
+        assertNull(store.remotePath(differentKind))
+        assertNull(store.remotePath(differentUrl))
     }
 
     @Test
@@ -621,6 +698,100 @@ class DesktopRuleSetStoreTest {
         })
 
         assertThrows(UnknownHostException::class.java) { dns.lookup("rules.example") }
+    }
+
+    @Test
+    fun `startup preparation fetches and validates only enabled missing remote lists`() {
+        val requested = mutableListOf<String>()
+        val selected = RemoteRuleSet(
+            "region-geoip-ca", "https://rules.example/ca.srs", RuleSetKind.IP,
+        )
+        val disabled = RemoteRuleSet(
+            "region-geoip-us", "https://rules.example/us.srs", RuleSetKind.IP,
+        )
+        val config = RoutingConfig(groups = listOf(
+            RoutingGroup("region-ca", "Canada", true, RoutingGroupAction.Auto,
+                RoutingGroupSources(remoteRuleSets = listOf(selected))),
+            RoutingGroup("region-us", "United States", false, RoutingGroupAction.Auto,
+                RoutingGroupSources(remoteRuleSets = listOf(disabled))),
+        ))
+        val store = DesktopRuleSetStore(
+            root.resolve("ozero/rulesets"), bundledDirectory = null,
+            fetcher = { url, _ -> requested += url; "SRSvalidated".toByteArray() },
+            validatorFactory = { RuleSetValidator {} },
+        )
+
+        store.prepare(config)
+
+        assertEquals(listOf(selected.url), requested)
+        assertTrue(store.remotePath(selected) != null)
+        assertNull(store.remotePath(disabled))
+    }
+
+    @Test
+    fun `startup preparation fails closed when a selected rule-set cannot be downloaded`() {
+        val selected = RemoteRuleSet(
+            "region-geoip-ca", "https://rules.example/ca.srs", RuleSetKind.IP,
+        )
+        val config = RoutingConfig(groups = listOf(
+            RoutingGroup("region-ca", "Canada", true, RoutingGroupAction.Auto,
+                RoutingGroupSources(remoteRuleSets = listOf(selected))),
+        ))
+        var fail = true
+        val store = DesktopRuleSetStore(
+            root.resolve("ozero/rulesets"), bundledDirectory = null,
+            fetcher = { _, _ ->
+                if (fail) throw IOException("fixture network failure")
+                "SRSvalidated".toByteArray()
+            },
+            validatorFactory = { RuleSetValidator {} },
+        )
+
+        assertThrows(IOException::class.java) { store.prepare(config) }
+        assertNull(store.remotePath(selected))
+
+        Thread.currentThread().interrupt()
+        try {
+            assertThrows(IOException::class.java) { store.prepare(config) }
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted()
+        }
+        fail = false
+        store.prepare(config)
+        assertTrue(store.remotePath(selected) != null)
+    }
+
+    @Test
+    fun `startup preparation observes its total deadline and keeps successfully fetched progress`() {
+        val first = RemoteRuleSet("region-geoip-ca", "https://rules.example/ca.srs", RuleSetKind.IP)
+        val second = RemoteRuleSet("custom-next", "https://rules.example/next.srs", RuleSetKind.IP)
+        val config = RoutingConfig(groups = listOf(
+            RoutingGroup("region-ca", "Canada", true, RoutingGroupAction.Auto,
+                RoutingGroupSources(remoteRuleSets = listOf(first, second))),
+        ))
+        val requested = mutableListOf<String>()
+        val fetcher = object : RuleSetFetcher {
+            override fun fetch(url: String, maxBytes: Int): ByteArray = error("timeout overload expected")
+
+            override fun fetchWithTimeout(url: String, maxBytes: Int, timeoutMillis: Long): ByteArray {
+                requested += url
+                Thread.sleep(20)
+                return "SRSvalidated".toByteArray()
+            }
+        }
+        val store = DesktopRuleSetStore(
+            root.resolve("ozero/rulesets"), bundledDirectory = null,
+            fetcher = fetcher,
+            validatorFactory = { RuleSetValidator {} },
+            startupPrepareBudgetMillis = 5,
+        )
+
+        assertThrows(IOException::class.java) { store.prepare(config) }
+
+        assertEquals(listOf(first.url), requested)
+        assertTrue(store.remotePath(first) != null)
+        assertNull(store.remotePath(second))
     }
 
     /** Live: the real list from runetfreedom downloads, passes the checks and matches telegram.org in sing-box. */

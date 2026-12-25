@@ -1,10 +1,10 @@
 package ru.ozero.desktop.vpn.routing
 
-import java.io.InputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.InetAddress
-import java.net.URI
 import java.net.Proxy
+import java.net.URI
 import java.net.UnknownHostException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
@@ -16,67 +16,83 @@ import java.time.Duration
 import java.time.Instant
 import java.time.format.DateTimeParseException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import ru.ozero.desktop.engines.gfvpn.isPublicSourceAddress
 import org.json.JSONObject
+import ru.ozero.desktop.engines.gfvpn.isPublicSourceAddress
 import ru.ozero.shared.routingui.RemoteRuleSet
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RuleSetCatalog
 import ru.ozero.shared.routingui.RuleSetEntry
+import ru.ozero.shared.routingui.RuleSetKind
 
 /** Downloads one rule-set; the default goes over HTTPS with a bounded body. */
 fun interface RuleSetFetcher {
     @Throws(IOException::class)
     fun fetch(url: String, maxBytes: Int): ByteArray
 
+    @Throws(IOException::class)
+    fun fetchWithTimeout(url: String, maxBytes: Int, timeoutMillis: Long): ByteArray = fetch(url, maxBytes)
+
     companion object {
-        val Https = RuleSetFetcher { url, maxBytes ->
-            require(maxBytes in 1 until Int.MAX_VALUE) { "Rule-set size limit is invalid" }
-            val initial = url.toHttpUrlOrNull() ?: throw IllegalArgumentException("Invalid rule-set URL")
-            require(isSafeRuleSetUrl(initial)) { "Unsafe rule-set URL" }
-            DnsOverHttpsUpstreamResolver().use { resolver ->
-                var target = initial
-                val startedAt = System.nanoTime()
-                repeat(MAX_RULE_SET_REDIRECTS + 1) { redirectCount ->
-                    if (!isSafeRuleSetUrl(target)) throw IOException("Unsafe rule-set redirect")
-                    val remainingMillis = TimeUnit.NANOSECONDS.toMillis(
-                        MAX_RULE_SET_DOWNLOAD_NANOS - (System.nanoTime() - startedAt),
-                    )
-                    if (remainingMillis <= 0) throw IOException("Rule-set download timed out")
-                    val request = Request.Builder().url(target).header("User-Agent", "Ozero-Desktop-RuleSets/1")
-                        .get().build()
-                    val client = ruleSetHttpClient.newBuilder()
-                        .dns(publicRuleSetDns(resolver.asOkHttpDns()))
-                        .build()
-                    val call = client.newCall(request)
-                    call.timeout().timeout(remainingMillis, TimeUnit.MILLISECONDS)
-                    call.execute().use { response ->
-                        if (response.code in REDIRECT_CODES) {
-                            if (redirectCount == MAX_RULE_SET_REDIRECTS) {
-                                throw IOException("Too many rule-set redirects")
+        val Https = object : RuleSetFetcher {
+            override fun fetch(url: String, maxBytes: Int): ByteArray =
+                fetchWithTimeout(url, maxBytes, MAX_RULE_SET_REQUEST_MILLIS)
+
+            override fun fetchWithTimeout(url: String, maxBytes: Int, timeoutMillis: Long): ByteArray {
+                require(maxBytes in 1 until Int.MAX_VALUE) { "Rule-set size limit is invalid" }
+                require(timeoutMillis in 1..MAX_RULE_SET_REQUEST_MILLIS) { "Rule-set timeout is invalid" }
+                val initial = url.toHttpUrlOrNull() ?: throw IllegalArgumentException("Invalid rule-set URL")
+                require(isSafeRuleSetUrl(initial)) { "Unsafe rule-set URL" }
+                val dnsQueryTimeout = minOf(6_000L, timeoutMillis / 2).coerceAtLeast(1)
+                DnsOverHttpsUpstreamResolver(callTimeoutMillis = dnsQueryTimeout).use { resolver ->
+                    var target = initial
+                    val startedAt = System.nanoTime()
+                    val totalNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+                    repeat(MAX_RULE_SET_REDIRECTS + 1) { redirectCount ->
+                        if (!isSafeRuleSetUrl(target)) throw IOException("Unsafe rule-set redirect")
+                        val remainingMillis = TimeUnit.NANOSECONDS.toMillis(
+                            totalNanos - (System.nanoTime() - startedAt),
+                        )
+                        if (remainingMillis <= 0) throw IOException("Rule-set download timed out")
+                        val request = Request.Builder().url(target).header("User-Agent", "Ozero-Desktop-RuleSets/1")
+                            .get().build()
+                        val client = ruleSetHttpClient.newBuilder()
+                            .dns(publicRuleSetDns(resolver.asOkHttpDns()))
+                            .build()
+                        val call = client.newCall(request)
+                        call.timeout().timeout(remainingMillis, TimeUnit.MILLISECONDS)
+                        call.execute().use { response ->
+                            if (response.code in REDIRECT_CODES) {
+                                if (redirectCount == MAX_RULE_SET_REDIRECTS) {
+                                    throw IOException("Too many rule-set redirects")
+                                }
+                                val location = response.header("Location")
+                                    ?: throw IOException("Rule-set redirect has no location")
+                                target = response.request.url.resolve(location)
+                                    ?: throw IOException("Invalid rule-set redirect")
+                                if (!isSafeRuleSetUrl(target)) throw IOException("Unsafe rule-set redirect")
+                            } else {
+                                if (response.code != 200) {
+                                    throw IOException("Rule-set download failed: HTTP ${response.code}")
+                                }
+                                val body = response.body ?: throw IOException("Rule-set response has no body")
+                                if (body.contentLength() > maxBytes) {
+                                    throw IOException("Rule-set exceeds the size limit")
+                                }
+                                val bytes = body.byteStream().use { it.readNBytes(maxBytes + 1) }
+                                if (bytes.size > maxBytes) throw IOException("Rule-set exceeds the size limit")
+                                return bytes
                             }
-                            val location = response.header("Location")
-                                ?: throw IOException("Rule-set redirect has no location")
-                            target = response.request.url.resolve(location)
-                                ?: throw IOException("Invalid rule-set redirect")
-                            if (!isSafeRuleSetUrl(target)) throw IOException("Unsafe rule-set redirect")
-                        } else {
-                            if (response.code != 200) {
-                                throw IOException("Rule-set download failed: HTTP ${response.code}")
-                            }
-                            val body = response.body ?: throw IOException("Rule-set response has no body")
-                            if (body.contentLength() > maxBytes) throw IOException("Rule-set exceeds the size limit")
-                            val bytes = body.byteStream().use { it.readNBytes(maxBytes + 1) }
-                            if (bytes.size > maxBytes) throw IOException("Rule-set exceeds the size limit")
-                            return@RuleSetFetcher bytes
                         }
                     }
+                    throw IOException("Rule-set download failed")
                 }
-                throw IOException("Rule-set download failed")
             }
         }
     }
@@ -97,8 +113,20 @@ internal fun isSafeRuleSetUri(uri: URI): Boolean = uri.isAbsolute && uri.scheme.
     !uri.host.isNullOrBlank() && uri.userInfo == null && uri.fragment == null && uri.port in -1..65535 &&
     uri.port != 0 && isPublicRuleSetHost(uri.host)
 
-internal fun isSafeRuleSetUrl(url: HttpUrl): Boolean = url.isHttps && url.username.isEmpty() && url.password.isEmpty() &&
-    url.fragment == null && isPublicRuleSetHost(url.host)
+internal fun isSafeRuleSetUrl(url: HttpUrl): Boolean =
+    url.isHttps && url.username.isEmpty() && url.password.isEmpty() && url.fragment == null &&
+        isPublicRuleSetHost(url.host)
+
+private fun packagedRegionFileName(remote: RemoteRuleSet): String? {
+    if (remote.kind != RuleSetKind.IP) return null
+    val url = remote.url.toHttpUrlOrNull() ?: return null
+    if (!url.isHttps || url.host != "raw.githubusercontent.com" || url.port != 443 ||
+        url.username.isNotEmpty() || url.password.isNotEmpty() || url.query != null || url.fragment != null
+    ) return null
+    val code = Regex("/Loyalsoldier/geoip/release/srs/([a-z]{2})\\.srs").matchEntire(url.encodedPath)
+        ?.groupValues?.getOrNull(1) ?: return null
+    return "region-geoip-$code.srs".takeIf { remote.id == "region-geoip-$code" }
+}
 
 private fun isPublicRuleSetHost(hostname: String): Boolean {
     val host = hostname.removeSurrounding("[", "]")
@@ -119,8 +147,21 @@ private val ruleSetHttpClient = OkHttpClient.Builder()
     .build()
 
 private const val MAX_RULE_SET_REDIRECTS = 5
-private const val MAX_RULE_SET_DOWNLOAD_NANOS = 60_000_000_000L
+private const val MAX_RULE_SET_REQUEST_MILLIS = 60_000L
 private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
+
+private data class PackagedRegionRuleSet(val path: String?, val classpathResource: Boolean)
+
+private fun parseInstant(value: String): Instant? =
+    if (value.isEmpty()) {
+        null
+    } else {
+        try {
+            Instant.parse(value)
+        } catch (_: DateTimeParseException) {
+            null
+        }
+    }
 
 /** Validates a staged binary list before it can replace the cached version. */
 fun interface RuleSetValidator : AutoCloseable {
@@ -161,14 +202,18 @@ class DesktopRuleSetStore(
     private val fetcher: RuleSetFetcher = RuleSetFetcher.Https,
     private val validatorFactory: () -> RuleSetValidator = { SingboxRuleSetValidator() },
     private val remoteCacheLimit: Long = MAX_REMOTE_CACHE_BYTES,
-    private val clock: () -> Instant = Instant::now,
     private val resourceReader: (String) -> InputStream? = { resource ->
         DesktopRuleSetStore::class.java.getResourceAsStream(resource)
     },
+    private val startupPrepareBudgetMillis: Long = STARTUP_PREPARE_BUDGET_MS,
+    private val clock: () -> Instant = Instant::now,
 ) : RoutingRuleSetFiles {
     init {
         require(cacheDirectory.isAbsolute && cacheDirectory.normalize().endsWith(Path.of("ozero", "rulesets"))) {
             "The rule-set cache must be an absolute ozero/rulesets directory"
+        }
+        require(startupPrepareBudgetMillis in 1..STARTUP_PREPARE_BUDGET_MS) {
+            "The startup rule-set preparation budget is invalid"
         }
     }
 
@@ -182,8 +227,9 @@ class DesktopRuleSetStore(
     override fun remotePath(remote: RemoteRuleSet): String? {
         val fileName = remoteFileName(remote)
         val metadata = readState().optJSONObject(FILES)?.optJSONObject(fileName)
-        if (metadata?.optString("url") != remote.url) return null
-        return remoteCachePath(fileName, metadata)
+        val cached = metadata?.takeIf { it.optString("url") == remote.url }?.let { remoteCachePath(fileName, it) }
+        return cached
+            ?: packagedRegionRuleSet(remote, materializeClasspath = true)?.path
     }
 
     /** Time of the last refresh that downloaded at least one list, or null if none did (a failed refresh is retried). */
@@ -192,6 +238,48 @@ class DesktopRuleSetStore(
 
     @Synchronized
     fun isUpdateDue(): Boolean = lastUpdate()?.let { Duration.between(it, clock()) >= UPDATE_INTERVAL } ?: true
+
+    /** Ensure every enabled list has a validated file before policy startup can acquire routes. */
+    override fun prepare(config: RoutingConfig) {
+        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(startupPrepareBudgetMillis)
+        if (missingCatalogRuleSets(config).isEmpty() && missingRemote(config).isEmpty()) return
+        val lockWaitMillis = minOf(
+            STARTUP_CACHE_LOCK_WAIT_MS,
+            TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime()).coerceAtLeast(1),
+        )
+        val acquired = try {
+            REMOTE_CACHE_LOCK.tryLock(lockWaitMillis, TimeUnit.MILLISECONDS)
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw IOException("Routing rule-set preparation was cancelled while waiting for cache access.", interrupted)
+        }
+        if (!acquired) throw IOException("Routing rule-set preparation is busy; retry the connection.")
+        try {
+            if (Thread.currentThread().isInterrupted) {
+                throw IOException("Routing rule-set preparation was cancelled.")
+            }
+            // Another update may have filled the cache while startup waited for the lock.
+            val catalog = missingCatalogRuleSets(config)
+            val remote = missingRemote(config)
+            val toFetch = catalog.size + remote.size
+            if (toFetch > MAX_STARTUP_RULESET_DOWNLOADS) {
+                throw IOException("Too many missing routing rule-sets to prepare before connection.")
+            }
+            if (toFetch > 0) {
+                val wanted = catalog.map { it.cacheFileName to it.url } +
+                    remote.map { remoteFileName(it) to it.url }
+                updateFiles(wanted, advanceSchedule = false, deadlineNanos = deadlineNanos)
+            }
+            val unavailableCatalog = missingCatalogRuleSets(config).map(RuleSetEntry::id)
+            val unavailableRemote = missingRemote(config).map(RemoteRuleSet::id)
+            if (unavailableCatalog.isNotEmpty() || unavailableRemote.isNotEmpty()) {
+                val unavailable = (unavailableCatalog + unavailableRemote).joinToString(", ")
+                throw IOException("Required routing rule-sets could not be prepared: $unavailable")
+            }
+        } finally {
+            REMOTE_CACHE_LOCK.unlock()
+        }
+    }
 
     /** Lists a refresh downloads: every packaged list plus any other list or remote URL used by [config]. */
     fun wanted(config: RoutingConfig): List<Pair<String, String>> {
@@ -205,23 +293,24 @@ class DesktopRuleSetStore(
     }
 
     /** Downloads [wanted] lists; never removes a working file. */
-    @Synchronized
     fun update(config: RoutingConfig): RuleSetUpdateReport {
-        return synchronized(REMOTE_CACHE_LOCK) { updateFiles(wanted(config), advanceSchedule = true) }
+        return REMOTE_CACHE_LOCK.withLock { updateFiles(wanted(config), advanceSchedule = true) }
     }
 
     /** Fetch only active remote lists whose cached URL does not match the current definition. */
-    @Synchronized
     fun missingRemote(config: RoutingConfig): List<RemoteRuleSet> = config.enabledGroups
         .flatMap { it.sources.remoteRuleSets }.distinctBy { it.id }.filter { remotePath(it) == null }
 
-    @Synchronized
     fun updateMissingRemote(remotes: List<RemoteRuleSet>): RuleSetUpdateReport =
-        synchronized(REMOTE_CACHE_LOCK) {
+        REMOTE_CACHE_LOCK.withLock {
             updateFiles(remotes.map { remoteFileName(it) to it.url }, advanceSchedule = false)
         }
 
-    private fun updateFiles(wanted: List<Pair<String, String>>, advanceSchedule: Boolean): RuleSetUpdateReport {
+    private fun updateFiles(
+        wanted: List<Pair<String, String>>,
+        advanceSchedule: Boolean,
+        deadlineNanos: Long? = null,
+    ): RuleSetUpdateReport {
         Files.createDirectories(cacheDirectory)
         val state = readState()
         val files = state.optJSONObject(FILES) ?: JSONObject()
@@ -229,7 +318,21 @@ class DesktopRuleSetStore(
         val failed = linkedMapOf<String, String>()
         validatorFactory().use { validator ->
             wanted.forEach { (fileName, url) ->
-                updateFile(fileName, url, files, validator, updated, failed)
+                if (Thread.currentThread().isInterrupted) {
+                    failed[fileName] = "Rule-set preparation was cancelled."
+                } else {
+                    val remainingMillis = deadlineNanos?.let {
+                        TimeUnit.NANOSECONDS.toMillis(it - System.nanoTime())
+                    } ?: MAX_RULE_SET_REQUEST_MILLIS
+                    if (remainingMillis <= 0) {
+                        failed[fileName] = "Rule-set preparation deadline expired."
+                    } else {
+                        updateFile(
+                            fileName, url, files, validator, updated, failed,
+                            remainingMillis.coerceAtMost(MAX_RULE_SET_REQUEST_MILLIS),
+                        )
+                    }
+                }
             }
         }
         if (updated.isEmpty()) return RuleSetUpdateReport(updated, failed)
@@ -246,15 +349,19 @@ class DesktopRuleSetStore(
         validator: RuleSetValidator,
         updated: MutableList<String>,
         failed: MutableMap<String, String>,
+        timeoutMillis: Long,
     ) {
         try {
-            val bytes = fetcher.fetch(url, MAX_BYTES)
+            val bytes = fetcher.fetchWithTimeout(url, MAX_BYTES, timeoutMillis)
             if (bytes.size > MAX_BYTES) throw IOException("список больше ${MAX_BYTES / 1024 / 1024} МБ")
             if (!isRuleSet(bytes)) throw IOException("файл не является списком правил sing-box")
             val sha256 = sha256(bytes)
-            val target = cacheDirectory.resolve(
-                if (fileName.startsWith("remote-")) versionedRemoteName(fileName, sha256) else fileName
-            )
+            val targetName = if (fileName.startsWith("remote-")) {
+                versionedRemoteName(fileName, sha256)
+            } else {
+                fileName
+            }
+            val target = cacheDirectory.resolve(targetName)
             val previous = files.optJSONObject(fileName)
             val unchanged = previous?.optBoolean("validated", false) == true &&
                 previous.optString("sha256") == sha256 &&
@@ -263,7 +370,9 @@ class DesktopRuleSetStore(
                     it.readNBytes(MAX_BYTES + 1).contentEquals(bytes)
                 }
             if (!unchanged) {
-                if (fileName.startsWith("remote-")) checkRemoteCacheCapacity(bytes.size)
+                if (fileName.startsWith("remote-")) {
+                    checkRemoteCacheCapacity(bytes.size)
+                }
                 writeAtomically(target, bytes, validator::validate)
             }
             files.put(
@@ -287,53 +396,55 @@ class DesktopRuleSetStore(
     fun status(config: RoutingConfig): List<RuleSetStatus> {
         val files = readState().optJSONObject(FILES) ?: JSONObject()
         val used = config.groups.flatMap { it.sources.ruleSets }.toSet()
-        val catalog = RuleSetCatalog.entries.filter { it.bundled || it.id in used }.map { entry ->
-            status(
-                entry.cacheFileName, entry.title, files,
-                entry.takeIf {
-                    it.bundled
-                }?.let { bundledDirectory?.resolve(it.fileName) },
-                packagedResource = entry.bundled && hasBundledResource(entry),
-            )
-        }
-        val remote = config.groups.flatMap { it.sources.remoteRuleSets }.distinctBy { it.id }.map { remote ->
-            val fileName = remoteFileName(remote)
-            val metadata = files.optJSONObject(fileName)
-            status(fileName, remote.url, files, null, metadata?.optString("url") == remote.url)
-        }
-        return catalog + remote
-    }
-
-    private fun status(
-        fileName: String,
-        title: String,
-        files: JSONObject,
-        packaged: Path?,
-        cacheMatchesSource: Boolean = true,
-        packagedResource: Boolean = false,
-    ): RuleSetStatus {
-        val meta = files.optJSONObject(fileName)
-        val cached = if (cacheMatchesSource) {
-            if (fileName.startsWith("remote-")) {
-                remoteCachePath(fileName, meta)
-            } else {
-                catalogCachePath(fileName, meta)
-            }
-        } else {
-            null
-        }
-        return when {
+        fun row(
+            fileName: String,
+            title: String,
+            cached: String?,
+            metadata: JSONObject?,
+            packaged: Path?,
+            packagedResource: Boolean,
+        ): RuleSetStatus = when {
             cached != null -> RuleSetStatus(
-                fileName, title, RuleSetStatus.Source.CACHE,
-                meta?.optString("updatedAt")?.let(::parseInstant),
+                fileName,
+                title,
+                RuleSetStatus.Source.CACHE,
+                metadata?.optString("updatedAt")?.let(::parseInstant),
                 Files.size(Path.of(cached)),
-                meta?.optString("sha256")?.takeIf(String::isNotEmpty),
+                metadata?.optString("sha256")?.takeIf(String::isNotEmpty),
             )
             packaged != null && validFile(packaged) != null ->
                 RuleSetStatus(fileName, title, RuleSetStatus.Source.PACKAGE, null, Files.size(packaged), null)
             packagedResource -> RuleSetStatus(fileName, title, RuleSetStatus.Source.PACKAGE, null, null, null)
             else -> RuleSetStatus(fileName, title, RuleSetStatus.Source.MISSING, null, null, null)
         }
+
+        val catalog = RuleSetCatalog.entries.filter { it.bundled || it.id in used }.map { entry ->
+            val metadata = files.optJSONObject(entry.cacheFileName)
+            row(
+                entry.cacheFileName,
+                entry.title,
+                catalogCachePath(entry.cacheFileName, metadata),
+                metadata,
+                entry.takeIf { it.bundled }?.let { bundledDirectory?.resolve(it.fileName) },
+                entry.bundled && bundledResource(entry)?.let { it.size <= MAX_BYTES && isRuleSet(it) } == true,
+            )
+        }
+        val remote = config.groups.flatMap { it.sources.remoteRuleSets }.distinctBy { it.id }.map { remote ->
+            val fileName = remoteFileName(remote)
+            val metadata = files.optJSONObject(fileName)
+            val cached = metadata?.takeIf { it.optString("url") == remote.url }
+                ?.let { remoteCachePath(fileName, it) }
+            val packaged = packagedRegionRuleSet(remote, materializeClasspath = false)
+            row(
+                fileName,
+                remote.url,
+                cached,
+                metadata,
+                packaged?.path?.let { Path.of(it) },
+                packaged?.classpathResource == true,
+            )
+        }
+        return catalog + remote
     }
 
     private fun materializeBundledResource(entry: RuleSetEntry): String? {
@@ -355,8 +466,27 @@ class DesktopRuleSetStore(
         }
     }
 
-    private fun hasBundledResource(entry: RuleSetEntry): Boolean =
-        resourceReader("/rulesets/${entry.fileName}")?.use { true } == true
+    private fun packagedRegionRuleSet(remote: RemoteRuleSet, materializeClasspath: Boolean): PackagedRegionRuleSet? {
+        val fileName = packagedRegionFileName(remote) ?: return null
+        bundledDirectory?.let { validFile(it.resolve(fileName)) }?.let { return PackagedRegionRuleSet(it, false) }
+        val bytes = resourceReader("/rulesets/$fileName")?.use { it.readNBytes(MAX_BYTES + 1) } ?: return null
+        if (bytes.size > MAX_BYTES || !isRuleSet(bytes)) return null
+        if (!materializeClasspath) return PackagedRegionRuleSet(null, true)
+        return try {
+            val digest = sha256(bytes)
+            val target = cacheDirectory.resolve("bundled-$digest-$fileName")
+            val existing = validFile(target)
+            if (existing != null && Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS).use {
+                    it.readNBytes(MAX_BYTES + 1).contentEquals(bytes)
+                }
+            ) return PackagedRegionRuleSet(existing, true)
+            Files.createDirectories(cacheDirectory)
+            writeAtomically(target, bytes)
+            validFile(target)?.let { PackagedRegionRuleSet(it, true) }
+        } catch (_: IOException) {
+            null
+        }
+    }
 
     private fun bundledResource(entry: RuleSetEntry): ByteArray? =
         resourceReader("/rulesets/${entry.fileName}")?.use { it.readNBytes(MAX_BYTES + 1) }
@@ -394,17 +524,6 @@ class DesktopRuleSetStore(
         JSONObject()
     }
 
-    private fun parseInstant(value: String): Instant? =
-        if (value.isEmpty()) {
-            null
-        } else {
-            try {
-                Instant.parse(value)
-            } catch (_: DateTimeParseException) {
-                null
-            }
-        }
-
     private fun writeAtomically(target: Path, bytes: ByteArray, validate: (Path) -> Unit = {}) {
         val temporary = Files.createTempFile(cacheDirectory, ".rule-set-", ".srs")
         try {
@@ -423,8 +542,11 @@ class DesktopRuleSetStore(
     companion object {
         const val MAX_BYTES = 32 * 1024 * 1024
         internal const val MAX_REMOTE_CACHE_BYTES = 512L * 1024 * 1024
-        private val REMOTE_CACHE_LOCK = Any()
+        private val REMOTE_CACHE_LOCK = ReentrantLock()
+        private const val STARTUP_CACHE_LOCK_WAIT_MS = 5_000L
         const val REMOTE_CACHE_FULL_MESSAGE = "Кэш удалённых списков заполнен; обновление отложено."
+        private const val MAX_STARTUP_RULESET_DOWNLOADS = 8
+        private const val STARTUP_PREPARE_BUDGET_MS = 90_000L
         val UPDATE_INTERVAL: Duration = Duration.ofHours(24)
         const val LINUX_BUNDLED_DIRECTORY = "/usr/lib/ozero/rulesets"
         private const val STATE_FILE = "state.json"
@@ -471,3 +593,9 @@ class DesktopRuleSetStore(
             MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
     }
 }
+
+private fun DesktopRuleSetStore.missingCatalogRuleSets(config: RoutingConfig): List<RuleSetEntry> =
+    config.enabledGroups.flatMap { it.sources.ruleSets }.distinct().mapNotNull { id ->
+        val entry = RuleSetCatalog.find(id) ?: throw IOException("Unknown routing rule-set: $id")
+        entry.takeIf { catalogPath(it) == null }
+    }

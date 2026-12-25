@@ -6,7 +6,10 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
@@ -26,14 +29,153 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import java.util.Locale
 import ru.ozero.shared.routingui.DnsProvider
+import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingDnsMode
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupActionKind
 import ru.ozero.shared.routingui.RoutingModelRules
 import ru.ozero.shared.routingui.RoutingNetwork
+import ru.ozero.shared.routingui.RoutingRegionSelection
 import ru.ozero.shared.routingui.RuleSetCatalog
 import ru.ozero.shared.routingui.RuleSetEntry
+
+/** Shared country picker; selected rules remain ordinary editable routing groups. */
+@Composable
+fun RoutingRegionSelector(
+    config: RoutingConfig,
+    directAllowed: Boolean,
+    onChange: (RoutingConfig) -> Boolean,
+    localizedText: (String) -> String,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+    tag: String = "routing_region_selector",
+    languageTag: String = "",
+) {
+    val displayLocale = remember(languageTag) {
+        Locale.forLanguageTag(languageTag.ifBlank { Locale.getDefault().toLanguageTag() })
+    }
+    val countries = remember(languageTag) {
+        (Locale.getISOCountries().toSet() + "XK").map { code ->
+            val name = Locale("", code).getDisplayCountry(displayLocale).ifBlank { code }
+            code to name
+        }.sortedBy { it.second.lowercase(Locale.ROOT) }
+    }
+    val selectedCode = RoutingRegionSelection.selectedCountry(config)
+    val selectedName = countries.firstOrNull { it.first.equals(selectedCode, ignoreCase = true) }?.second
+    var dialogOpen by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var selectionError by remember { mutableStateOf<String?>(null) }
+    Card(modifier = modifier.fillMaxWidth().testTag(tag)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(localizedText("routing_region_title"), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    selectedName?.let { "$it ($selectedCode)" } ?: localizedText("routing_region_none"),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                if (selectedCode != null) {
+                    Text(
+                        localizedText(if (directAllowed) "routing_region_direct" else "routing_region_vpn"),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
+            TextButton(
+                enabled = enabled,
+                onClick = {
+                    query = ""
+                    selectionError = null
+                    dialogOpen = true
+                },
+                modifier = Modifier.testTag("$tag.open"),
+            ) { Text(localizedText("routing_region_choose")) }
+        }
+    }
+    if (dialogOpen) {
+        val normalizedQuery = query.trim()
+        val matches = countries.filter { (code, name) ->
+            normalizedQuery.isBlank() || code.contains(normalizedQuery, ignoreCase = true) ||
+                name.contains(normalizedQuery, ignoreCase = true)
+        }.sortedWith(
+            compareByDescending<Pair<String, String>> { it.first.equals(normalizedQuery, ignoreCase = true) }
+                .thenBy { it.second.lowercase(Locale.ROOT) },
+        )
+        Dialog(onDismissRequest = { dialogOpen = false }) {
+            Card(Modifier.fillMaxWidth().testTag("$tag.dialog")) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(localizedText("routing_region_dialog_title"), style = MaterialTheme.typography.titleMedium)
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = {
+                            query = it
+                            selectionError = null
+                        },
+                        label = { Text(localizedText("routing_region_search_hint")) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("$tag.search"),
+                    )
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                        items(matches, key = { it.first }) { (code, name) ->
+                            TextButton(
+                                enabled = enabled,
+                                onClick = {
+                                    val result = RoutingRegionSelection.prepare(config, code, directAllowed)
+                                    selectionError = result.error?.let(::localizedRegionError)
+                                    if (result.error == null) {
+                                        if (onChange(result.config)) {
+                                            dialogOpen = false
+                                        } else {
+                                            selectionError = "routing_region_save_failed"
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth().testTag("$tag.country.$code"),
+                            ) { Text("$name ($code)") }
+                        }
+                    }
+                    if (matches.isEmpty()) {
+                        Text(localizedText("routing_region_no_results"), style = MaterialTheme.typography.bodySmall)
+                    }
+                    selectionError?.let { Text(localizedText(it), color = MaterialTheme.colorScheme.error) }
+                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        TextButton(
+                            enabled = enabled,
+                            onClick = {
+                                val result = RoutingRegionSelection.prepare(config, null, directAllowed)
+                                selectionError = result.error?.let(::localizedRegionError)
+                                if (result.error == null) {
+                                    if (onChange(result.config)) {
+                                        dialogOpen = false
+                                    } else {
+                                        selectionError = "routing_region_save_failed"
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("$tag.clear"),
+                        ) { Text(localizedText("routing_region_none")) }
+                        TextButton(
+                            onClick = { dialogOpen = false },
+                            modifier = Modifier.testTag("$tag.cancel"),
+                        ) { Text(localizedText("routing_region_cancel")) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun localizedRegionError(message: String): String = when {
+    message.startsWith("A user group") -> "routing_region_error_group_id"
+    message.startsWith("A different rule-set") -> "routing_region_error_rule_set_id"
+    else -> "routing_region_error_limit"
+}
 
 /** Shared selectors for the ordered routing policy editor. */
 @OptIn(ExperimentalLayoutApi::class)

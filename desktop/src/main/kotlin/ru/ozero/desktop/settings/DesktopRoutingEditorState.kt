@@ -35,6 +35,8 @@ internal class DesktopRoutingEditorState(
     /** False while the stored file is unreadable; connecting is refused until a valid config is saved. */
     var valid: Boolean by mutableStateOf(true)
         private set
+    var saving: Boolean by mutableStateOf(false)
+        private set
 
     init {
         runCatching { store.loadConfig(osName) }
@@ -116,7 +118,13 @@ internal class DesktopRoutingEditorState(
             actionError = routingFailureMessage(it, INVALID_CHANGE)
             return false
         }
-        return runCatching { store.saveConfig(next) }.fold(
+        saving = true
+        val saveResult = try {
+            runCatching { store.saveConfig(next) }
+        } finally {
+            saving = false
+        }
+        return saveResult.fold(
             onSuccess = {
                 config = next
                 valid = true

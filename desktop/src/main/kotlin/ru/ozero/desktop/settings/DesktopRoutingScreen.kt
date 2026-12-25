@@ -51,6 +51,7 @@ import ru.ozero.shared.routing.RoutingGroupList
 import ru.ozero.shared.routing.RoutingGroupRow
 import ru.ozero.shared.routing.RoutingListField
 import ru.ozero.shared.routing.RoutingPolicyDefaults
+import ru.ozero.shared.routing.RoutingRegionSelector
 import ru.ozero.shared.routing.RoutingRulePreviewCard
 import ru.ozero.shared.routing.RoutingRulePreviewLabels
 import ru.ozero.shared.routing.RoutingTransferDialog
@@ -156,6 +157,7 @@ internal fun DesktopRoutingScreen(
     var editing by remember { mutableStateOf<DesktopRoutingGroupDraft?>(null) }
     var editingError by remember { mutableStateOf<String?>(null) }
     var importError by remember { mutableStateOf<String?>(null) }
+    val regionLanguageTag = LocalDesktopLanguageTag.current
     val editorNameField = remember { BringIntoViewRequester() }
     var editorOpenRequest by remember { mutableStateOf(0) }
     LaunchedEffect(editorOpenRequest) {
@@ -169,6 +171,14 @@ internal fun DesktopRoutingScreen(
     ) {
         RoutingScreenHeader(state, error, editingError, importError, selectedMode, onModeChange)
         DefaultRouteCard(state, availableEngineIds)
+        RoutingRegionSelector(
+            config = state.config,
+            directAllowed = state.directAllowed,
+            enabled = !state.saving,
+            onChange = state::applyImport,
+            languageTag = regionLanguageTag,
+            localizedText = { key -> DesktopStrings.get(key, regionLanguageTag) },
+        )
         SectionCard(desktopString("desktop_route_groups")) {
             val groups = state.config.groups
             RoutingGroupsHeading(groups.isEmpty())

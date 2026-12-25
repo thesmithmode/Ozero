@@ -1,5 +1,6 @@
 import hashlib
 import io
+import itertools
 import json
 from pathlib import Path
 import os
@@ -76,6 +77,14 @@ def stage_rulesets(source_desktop, desktop):
         (staged / name).write_bytes(data)
         manifest[name] = {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data), "url": url}
     (staged / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    regions = {}
+    country_codes = [a + b for a, b in itertools.product("abcdefghijklmnopqrstuvwxyz", repeat=2)][:250]
+    for code in country_codes:
+        name = f"region-geoip-{code}.srs"
+        data = b"SRS" + code.encode()
+        (staged / name).write_bytes(data)
+        regions[name] = {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+    (staged / "regions-manifest.json").write_text(json.dumps(regions), encoding="utf-8")
     return staged
 
 
@@ -233,12 +242,27 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                 contents = subprocess.run(
                     ["dpkg-deb", "--contents", str(package)], check=True, capture_output=True, text=True,
                 ).stdout
-                for name in ("manifest.json", "geosite-ru-blocked.srs", "geoip-telegram.srs"):
+                for name in (
+                    "manifest.json", "regions-manifest.json", "region-geoip-aa.srs",
+                    "geosite-ru-blocked.srs", "geoip-telegram.srs",
+                ):
                     self.assertIn("./usr/lib/ozero/rulesets/" + name, contents)
                 self.assertIn("./usr/libexec/ozero/ozero-auth-agent", contents)
                 self.assertIn("./usr/libexec/ozero/ozero-tray.py", contents)
                 self.assertIn("./opt/ozero/lib/Ozero.png", contents)
                 self.assertIn("./usr/libexec/ozero/ozero-net-helper", contents)
+                tampered_region = staged_rulesets / "region-geoip-aa.srs"
+                original_region = tampered_region.read_bytes()
+                tampered_region.write_bytes(original_region + b"x")
+                tampered_region_repack = subprocess.run(
+                    ["bash", str(scripts / "repack-linux-deb.sh")],
+                    env=package_environment,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertNotEqual(0, tampered_region_repack.returncode)
+                self.assertIn("regional rule-set does not match its manifest", tampered_region_repack.stderr)
+                tampered_region.write_bytes(original_region)
                 for name in (*FPTN_PACKAGE_MEMBERS, "SHA256SUMS", "provenance.json"):
                     row = next(line for line in contents.splitlines()
                                if line.endswith(" ./usr/libexec/ozero/fptn/" + name))

@@ -71,10 +71,12 @@ class DesktopRoutingScreenTest {
         processes: List<DesktopRunningProcess> = emptyList(),
         exported: MutableList<String> = mutableListOf(),
         modes: MutableList<DesktopSplitTunnelMode> = mutableListOf(),
+        width: Int = 1000,
+        height: Int = 700,
     ) {
         setContent {
             OzeroDesktopTheme {
-                Box(Modifier.size(1000.dp, 700.dp)) {
+                Box(Modifier.size(width.dp, height.dp)) {
                     DesktopRoutingScreen(
                         state = state,
                         availableEngineIds = listOf("warp", "masque"),
@@ -93,6 +95,36 @@ class DesktopRoutingScreenTest {
             }
         }
         waitForIdle()
+    }
+
+    @Test
+    fun `compact country picker searches and saves a country before closing`() = runComposeUiTest {
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        show(state, width = 360, height = 640)
+
+        onNodeWithTag("routing_region_selector.open").performScrollTo().performClick()
+        onNodeWithTag("routing_region_selector.search").performTextInput("CA")
+        onNodeWithTag("routing_region_selector.country.CA").performClick()
+        waitForIdle()
+
+        assertEquals("ca", ru.ozero.shared.routingui.RoutingRegionSelection.selectedCountry(state.config))
+        assertEquals(state.config, store().loadConfig())
+        onNodeWithTag("routing_region_selector.dialog").assertDoesNotExist()
+    }
+
+    @Test
+    fun `canceling country search leaves routing policy unchanged`() = runComposeUiTest {
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        show(state, width = 360, height = 640)
+        val before = state.config
+
+        onNodeWithTag("routing_region_selector.open").performScrollTo().performClick()
+        onNodeWithTag("routing_region_selector.search").performTextInput("CA")
+        onNodeWithTag("routing_region_selector.cancel").performClick()
+
+        assertEquals(before, state.config)
+        assertEquals(before, store().loadConfig())
+        onNodeWithTag("routing_region_selector.dialog").assertDoesNotExist()
     }
 
     private fun ComposeUiTest.field(label: String) = onNode(hasSetTextAction() and hasText(label))

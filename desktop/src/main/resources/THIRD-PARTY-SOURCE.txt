@@ -74,7 +74,8 @@ Pinned toolchains, source-lock dependency revisions, go.sum hashes, target-filte
 Dependency revisions are checked against the gitlinks in https://github.com/urnetwork/build/tree/fdcdc5a0ab8fda36acdb6a7861e50d0e6a338945. The SDK's local `connect` replacement uses the separately pinned compatible commit https://github.com/urnetwork/connect/tree/1520fafe560adc96264cf8e237ee886169a87eec because the build-lock `connect` gitlink has no `go.mod`; both pins are recorded in the per-target manifest. The older SDK submodule is not used.
 The library is built from source during the Linux and Windows desktop packaging workflows by desktop/scripts/native/urnetwork-sdk/stage.py. The C ABI library alone does not provide the daemon, authenticated session lifecycle, or tunnel/device integration and is not advertised as a working VPN engine.
 
-Country-selected GeoIP rule-sets (downloaded on demand; not bundled)
-Source repository and release data: https://github.com/Loyalsoldier/geoip/tree/59a496cc9dccc27246a0642106218d0defd6a7fe/srs
-Upstream license declaration: CC-BY-SA-4.0 and GPL-3.0; license notice: https://github.com/Loyalsoldier/geoip/blob/release/LICENSE
-Required attribution: This product includes GeoLite2 data created by MaxMind, available from https://www.maxmind.com
+Country GeoIP rule-sets (vendored as SRS, selected by region)
+Loyalsoldier/geoip commit: 59a496cc9dccc27246a0642106218d0defd6a7fe; upstream path: srs/<lowercase-ISO2>.srs; source: https://github.com/Loyalsoldier/geoip/tree/59a496cc9dccc27246a0642106218d0defd6a7fe/srs
+Existing Russian GeoIP/GeoSite rule-sets: runetfreedom/russia-v2ray-rules-dat commit 03694d9586efbdc52c640cc37b51a4d6c9e074dd; source: https://github.com/runetfreedom/russia-v2ray-rules-dat/tree/03694d9586efbdc52c640cc37b51a4d6c9e074dd/sing-box
+The deterministic archive and per-entry source manifest are in desktop/rulesets/vendor/region-rule-sets.zip. Verify desktop/rulesets/vendor/region-rule-sets.zip.sha256 before staging. Upstream commit, path, Git blob object ID, byte size and SHA-256 are recorded for each unmodified .srs file.
+Loyalsoldier/geoip declares CC-BY-SA-4.0 and GPL-3.0 for its sing-box rule-set data. The runetfreedom project is GPL-3.0. This product includes GeoLite2 data created by MaxMind, available from https://www.maxmind.com

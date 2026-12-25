@@ -3209,15 +3209,21 @@ jobs:
             $line = $_.Trim()
             if ($line -and -not $line.StartsWith('#')) { 'rulesets/' + ($line -split '\s+')[0] }
           })
-          foreach ($ruleSet in $expectedRuleSets) {
-            $found = $false
-            foreach ($jar in $jars) {
-              $archive = [System.IO.Compression.ZipFile]::OpenRead($jar.FullName)
-              try {
-                if ($null -ne $archive.GetEntry($ruleSet)) { $found = $true; break }
-              } finally { $archive.Dispose() }
+          $regions = Get-Content -LiteralPath 'desktop/src/main/resources/rulesets/regions-manifest.json' -Raw |
+            ConvertFrom-Json
+          $expectedRegionRuleSets = @($regions.PSObject.Properties.Name | ForEach-Object { 'rulesets/' + $_ })
+          if ($expectedRegionRuleSets.Count -ne 250) { throw 'Windows stage has an unexpected country GeoIP count.' }
+          $jarEntries = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+          foreach ($jar in $jars) {
+            $archive = [System.IO.Compression.ZipFile]::OpenRead($jar.FullName)
+            try {
+              foreach ($entry in $archive.Entries) { [void]$jarEntries.Add($entry.FullName) }
+            } finally { $archive.Dispose() }
+          }
+          foreach ($ruleSet in @($expectedRuleSets) + @($expectedRegionRuleSets)) {
+            if (-not $jarEntries.Contains($ruleSet)) {
+              throw "Windows app image is missing bundled rule-set: $ruleSet"
             }
-            if (-not $found) { throw "Windows app image is missing bundled rule-set: $ruleSet" }
           }
           $installers = @(Get-ChildItem -LiteralPath 'desktop/build/compose/binaries/main/exe' -Filter '*.exe' -File -ErrorAction Stop)
           if ($installers.Count -eq 0) { throw 'Compose did not produce a Windows EXE installer.' }
