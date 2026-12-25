@@ -24,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -34,6 +35,7 @@ import org.junit.jupiter.api.Timeout
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
+import ru.ozero.desktop.settings.DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG
 import ru.ozero.desktop.settings.DESKTOP_WARP_RUNTIME_TITLE
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopPreferencesStore
@@ -190,8 +192,10 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
                     }
                     if (destination == "gfVPN") {
                         onNodeWithText("Встроенное стороннее ядро работает с правами приложения.").assertExists()
+                        onNodeWithText("Выбрать сервер Cyberportal").assertIsDisplayed()
+                        onNodeWithTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG)
+                            .performScrollToNode(hasText("Добавьте ссылку на сервер или подписку."))
                         onNodeWithText("Добавьте ссылку на сервер или подписку.").assertIsDisplayed()
-                        onNodeWithText("Подключить gfVPN").assertIsNotEnabled()
                     }
                     if (destination == "DNS для TUN") {
                         onNodeWithText(

@@ -121,6 +121,34 @@ class DesktopGfVpnModesTest {
 
     @OptIn(ExperimentalTestApi::class)
     @Test
+    fun setupWithoutRuntimeCannotStartButStillOffersSourceConfiguration() = runComposeUiTest {
+        var catalogueRequests = 0
+        var starts = 0
+        setContent {
+            OzeroDesktopTheme {
+                DesktopGfVpnSettingsScreen(
+                    settings = GfVpnV2Settings(),
+                    nodes = emptyList(),
+                    latencies = emptyMap(),
+                    autoEnabled = false,
+                    state = ru.ozero.desktop.vpn.core.DesktopVpnController.State.STOPPED,
+                    runtimeSupported = false,
+                    actions = DesktopGfVpnActions(
+                        onLoadCyberportalPacks = { catalogueRequests++ },
+                        onQuickStart = { starts++ },
+                    ),
+                )
+            }
+        }
+        gfVpnText("Выбрать сервер Cyberportal").assertIsNotEnabled()
+        gfVpnText("Показать пакеты Cyberportal").assertIsEnabled().performClick()
+        onNodeWithTag("gfvpn-cyberportal-consent-confirm").performClick()
+        assertEquals(1, catalogueRequests)
+        assertEquals(0, starts)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
     fun allFourAndroidModeIdsCanBeChosenAndLockedAtPhoneWidth() = runComposeUiTest {
         var mode by mutableStateOf("auto")
         var enabled by mutableStateOf(true)
