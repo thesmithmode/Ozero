@@ -121,12 +121,28 @@ class AndroidPortableBackupBoundaryTest {
     }
 
     @Test
+    fun `saved strategy import reports invalid existing UI settings without throwing`() {
+        val invalid = previous.copy(
+            useUiMode = true,
+            uiSettings = ByeDpiUiSettings.DEFAULT.copy(
+                desyncMethod = ByeDpiUiSettings.DesyncMethod.FAKE,
+                fakeOffset = 1,
+            ),
+        )
+        val result = AndroidByeDpiBackup.restore(backup(saved = listOf(row("-s9", "imported", true))), invalid)
+        assertNull(result.settings)
+        assertEquals(1, result.skipped)
+    }
+
+    @Test
     fun `incompatible Android active settings leave desktop settings and import independent saved strategy`() {
         val unknownUi = JSONObject(ByeDpiUiSettings.DEFAULT.toJson()).put("futureField", true)
         listOf(
             JSONObject().put("bydpiUseUiMode", "true"),
             JSONObject().put("bydpiWinningArgs", "--ip 0.0.0.0"),
             JSONObject().put("bydpiUseUiMode", true).put("bydpiUiSettingsJson", unknownUi.toString()),
+            JSONObject().put("bydpiUseUiMode", true).put("bydpiUiSettingsJson", "{bad json"),
+            JSONObject().put("bydpiUseUiMode", true).put("bydpiWinningArgs", 42),
             JSONObject().put("hostsMode", "FUTURE_MODE"),
             JSONObject().put("hostsList", "http://not-a-host.example"),
             JSONObject().put("hostsMode", "WHITELIST").put("hostsList", ""),

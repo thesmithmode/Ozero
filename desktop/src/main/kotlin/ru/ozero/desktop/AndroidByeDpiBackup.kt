@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import org.json.JSONException
 import org.json.JSONObject
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopArguments
 import ru.ozero.desktop.settings.DesktopByeDpiHostsMode
@@ -26,6 +27,9 @@ internal object AndroidByeDpiBackup {
                 skipped++
                 previous
             } catch (_: IOException) {
+                skipped++
+                previous
+            } catch (_: JSONException) {
                 skipped++
                 previous
             }
@@ -65,6 +69,8 @@ internal object AndroidByeDpiBackup {
             current.copy(savedStrategies = updated).persistedJson()
             updated
         } catch (_: IOException) {
+            null
+        } catch (_: IllegalArgumentException) {
             null
         }
     }
