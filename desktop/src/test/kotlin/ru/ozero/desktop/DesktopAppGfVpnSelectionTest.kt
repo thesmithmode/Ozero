@@ -1,16 +1,21 @@
 package ru.ozero.desktop
 
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNode
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Path
 import org.junit.jupiter.api.AfterEach
@@ -67,12 +72,17 @@ class DesktopAppGfVpnSelectionTest {
                     } else {
                         openGfVpnSettings()
                     }
-                    val choice = onNodeWithTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + node.key)
+                    val list = onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+                    val autoTag = DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + "auto"
+                    val choiceTag = DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + node.key
+                    list.performScrollToNode(hasTestTag(autoTag))
+                    val choice = onNodeWithTag(choiceTag)
                     if (pass == 0) {
-                        onNodeWithTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + "auto").assertIsSelected()
+                        onNodeWithTag(autoTag).assertIsSelected()
                         choice.performSemanticsAction(SemanticsActions.OnClick)
                         settle()
                     }
+                    list.performScrollToNode(hasTestTag(choiceTag))
                     choice.assertIsSelected()
                     assertEquals(node.key, store.load().selection)
                     assertEquals("DE7", prefs.load().selectedServerId)
