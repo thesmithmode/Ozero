@@ -63,6 +63,26 @@ class NativePolicyGroupTest(unittest.TestCase):
             with read_files, read_state, self.assertRaises(helper.HelperError):
                 helper.validate_native_policy_group_start(1000, "urnetwork-tun", GROUP)
 
+    def test_warp_egress_joins_explicit_group_before_classifier_and_routes(self):
+        # At admission there is one active FPTN parent and no route lease.
+        read_files, read_state = self.journal({FPTN: self.fptn})
+        with read_files, read_state, mock.patch.object(helper, "native_parent_identity_current", return_value=True):
+            helper.validate_native_policy_group_start(1000, "warp", GROUP)
+            helper.ensure_no_route_lease()
+
+        # Only after both distinct parents are active may the classifier bind
+        # the exact complete group and reserve one Bridge table per parent.
+        states = {FPTN: self.fptn, WARP: self.warp}
+        read_files, read_state = self.journal(states)
+        with read_files, read_state, mock.patch.object(helper, "native_parent_identity_current", return_value=True):
+            parent_ids = [FPTN, WARP]
+            self.assertEqual(parent_ids, helper.validate_singbox_parent_group(parent_ids, 1000))
+            helper.validate_policy_group_route_plan(
+                {"parentUuids": parent_ids}, {"bridgeRouteTables": [20300, 20301]},
+            )
+            with self.assertRaises(helper.HelperError):
+                helper.validate_singbox_parent_group([FPTN], 1000)
+
     def test_parent_group_is_exact_and_rejects_missing_unrelated_and_different_group(self):
         read_files, read_state = self.journal(self.states)
         with read_files, read_state:

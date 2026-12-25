@@ -3156,22 +3156,13 @@ def validate_policy_group_route_plan(tunnel_state, plan):
         raise HelperError("Multiple Bridge tables require a grouped policy lease")
 
 
-def ensure_no_route_lease(policy_group_id=None, uid=None, allow_policy_egress=False):
-    route_states = [
-        state for lease_id in lease_files()
-        if (state := read_state(lease_id)) is not None and state["mode"] == "routes"
-    ]
-    if not route_states:
-        return
-    if (allow_policy_egress and isinstance(policy_group_id, str) and type(uid) is int
-            and len(route_states) == 1):
-        route = route_states[0]
-        parent = read_state(route.get("tunnelUuid")) if isinstance(route.get("tunnelUuid"), str) else None
-        if (route["uid"] == uid and route["phase"] == "active" and parent is not None
-                and parent["mode"] == "singbox-tun" and parent["uid"] == uid and parent["phase"] == "active"
-                and parent.get("policyGroupId") == policy_group_id and native_parent_identity_current(parent)):
-            return
-    raise HelperError("An Ozero route lease is already active")
+def ensure_no_route_lease():
+    # A running classifier has an immutable exact parent set and Bridge table
+    # allocation. Adding an egress afterwards is not an attached policy target.
+    for lease_id in lease_files():
+        state = read_state(lease_id)
+        if state is not None and state["mode"] == "routes":
+            raise HelperError("An Ozero route lease is already active")
 
 
 def ensure_tun_interface(interface_name, plan):
@@ -7713,9 +7704,7 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
     if os.path.lexists(socket_path):
         raise HelperError("The requested AmneziaWG UAPI socket already exists")
     plan = request["plan"]
-    ensure_no_route_lease(
-        request.get("policyGroupId"), uid, allow_policy_egress=plan["egressOnly"],
-    )
+    ensure_no_route_lease()
     state = {
         "version": STATE_VERSION,
         "uuid": lease_id,

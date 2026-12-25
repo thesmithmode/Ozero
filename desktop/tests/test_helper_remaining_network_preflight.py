@@ -184,22 +184,30 @@ class HelperRouteLeaseGuardTest(unittest.TestCase):
                 self.assertRaisesRegex(helper.HelperError, "route lease is already active"):
             helper.ensure_no_route_lease()
 
-    def test_warp_egress_can_join_only_its_active_policy_route_lease(self):
-        route = {"mode": "routes", "uid": 1000, "phase": "active", "tunnelUuid": "policy"}
-        policy = {
-            "uuid": "policy", "mode": "singbox-tun", "uid": 1000,
-            "phase": "active", "policyGroupId": "group-a",
-        }
-        states = {"routes": route, "policy": policy}
-        with mock.patch.object(helper, "lease_files", return_value=["routes", "policy"]), \
+    def test_warp_cannot_join_a_classifier_after_its_routes_are_active(self):
+        route_id = "11111111-1111-4111-8111-111111111111"
+        parent_id = "22222222-2222-4222-8222-222222222222"
+        policy_id = "33333333-3333-4333-8333-333333333333"
+        group_id = "44444444-4444-4444-8444-444444444444"
+        route = {"uuid": route_id, "mode": "routes", "uid": 1000,
+                 "phase": "active", "tunnelUuid": policy_id}
+        parent = {"uuid": parent_id, "mode": "fptn-tun", "uid": 1000,
+                  "phase": "active", "policyGroupId": group_id}
+        policy = {"uuid": policy_id, "mode": "singbox-tun", "uid": 1000,
+                  "phase": "active", "parentUuids": [parent_id]}
+        states = {route_id: route, policy_id: policy, parent_id: parent}
+        with mock.patch.object(helper, "lease_files", return_value=list(states)), \
                 mock.patch.object(helper, "read_state", side_effect=states.get), \
-                mock.patch.object(helper, "native_parent_identity_current", return_value=True):
-            helper.ensure_no_route_lease("group-a", 1000, allow_policy_egress=True)
-            for group, uid, egress in (("group-b", 1000, True), ("group-a", 1001, True),
-                                       ("group-a", 1000, False), (None, 1000, True)):
-                with self.subTest(group=group, uid=uid, egress=egress), \
-                        self.assertRaisesRegex(helper.HelperError, "route lease is already active"):
-                    helper.ensure_no_route_lease(group, uid, allow_policy_egress=egress)
+                mock.patch.object(helper, "native_parent_identity_current", return_value=True), \
+                mock.patch.object(helper.os.path, "lexists", return_value=False), \
+                mock.patch.object(helper, "write_state") as write_state:
+            request = {"policyGroupId": group_id, "interfaceName": "ozero123456789",
+                       "plan": {"egressOnly": True}}
+            with self.assertRaisesRegex(helper.HelperError, "tunnel session is already active"):
+                helper.start_warp_lease("55555555-5555-4555-8555-555555555555", 1000, 1000, request)
+            write_state.assert_not_called()
+            with self.assertRaisesRegex(helper.HelperError, "route lease is already active"):
+                helper.ensure_no_route_lease()
 
     def test_bridge_rule_lookup_normalizes_json_numbers_and_checks_table_or_priority(self):
         table = helper.BRIDGE_TABLE_INDEX_BASE
