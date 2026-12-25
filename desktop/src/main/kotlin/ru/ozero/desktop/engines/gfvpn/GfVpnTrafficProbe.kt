@@ -11,6 +11,7 @@ import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.X509TrustManager
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.ConnectionPool
 import okhttp3.Dns
 import okhttp3.Response
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -71,6 +72,9 @@ internal object GfVpnTrafficProbe {
                 return@any false
             }
             val builder = OkHttpClient.Builder()
+                // A cancelled HTTP/2 stream can release its socket after evictAll() has run.
+                // Each probe owns one call and never needs an idle connection.
+                .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
                 .socketFactory(sockets)
                 .proxy(Proxy.NO_PROXY)
                 .dns(object : Dns {

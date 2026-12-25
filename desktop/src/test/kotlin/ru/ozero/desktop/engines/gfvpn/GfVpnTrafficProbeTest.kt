@@ -7,6 +7,7 @@ import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.KeyStore
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -17,6 +18,7 @@ import javax.net.ssl.X509TrustManager
 import kotlin.concurrent.thread
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -230,7 +232,7 @@ class GfVpnTrafficProbeTest {
                     "https://127.0.0.1:${server.port}/trace", GfVpnTrafficProbe.Format.TRACE,
                 )
                 val trust = GfVpnTrafficProbe.TestTrust(tls.client.socketFactory, tls.manager)
-                server.enqueue(MockResponse().setBody("ip=8.8.8.8\nts=1\ncolo=AMS\n").setBodyDelay(5, TimeUnit.SECONDS))
+                server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
                 val failure = AtomicReference<Throwable?>()
                 val interrupted = AtomicBoolean(false)
                 val worker = thread {
@@ -243,12 +245,16 @@ class GfVpnTrafficProbeTest {
                         interrupted.set(Thread.currentThread().isInterrupted)
                     }
                 }
-                assertTrue(server.takeRequest(3, TimeUnit.SECONDS) != null)
-                worker.interrupt()
-                worker.join(2_000)
+                try {
+                    assertTrue(server.takeRequest(3, TimeUnit.SECONDS) != null)
+                } finally {
+                    worker.interrupt()
+                    worker.join(2_000)
+                }
                 assertFalse(worker.isAlive)
                 assertTrue(failure.get() is InterruptedException)
                 assertTrue(interrupted.get())
+                assertTrue(proxy.clientClosed.await(2, TimeUnit.SECONDS), "Cancelled HTTPS still owns the SOCKS socket")
                 assertEquals(1, server.requestCount)
             }
         }
@@ -265,7 +271,7 @@ class GfVpnTrafficProbeTest {
                     "https://127.0.0.1:${server.port}/trace", GfVpnTrafficProbe.Format.TRACE,
                 )
                 val trust = GfVpnTrafficProbe.TestTrust(tls.client.socketFactory, tls.manager)
-                server.enqueue(MockResponse().setBody("delayed").setBodyDelay(5, TimeUnit.SECONDS))
+                server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
                 val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(500)
                 assertFalse(
                     GfVpnTrafficProbe.verify(
@@ -281,6 +287,7 @@ class GfVpnTrafficProbeTest {
         private val listener = ServerSocket(0, 20, LOOPBACK)
         private val sockets = java.util.concurrent.ConcurrentHashMap.newKeySet<Socket>()
         val port: Int get() = listener.localPort
+        val clientClosed = CountDownLatch(1)
 
         @Volatile
         var lastAddressType: Int? = null
@@ -338,6 +345,10 @@ class GfVpnTrafficProbeTest {
                                 socket.getInputStream().copyTo(upstream.getOutputStream())
                             } catch (_: java.io.IOException) {
                                 // Either peer may close first.
+                            } finally {
+                                // Forward EOF so a waiting server also observes client cancellation.
+                                runCatching { upstream.shutdownOutput() }
+                                clientClosed.countDown()
                             }
                         }
                         upstream.getInputStream().copyTo(output)
