@@ -1,6 +1,7 @@
 package ru.ozero.app.ui.settings.engines
 
 import android.app.Application
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.test.assertIsDisplayed
@@ -31,20 +32,22 @@ class WarpEmptyActionsOptionsTest {
         val events = mutableListOf<String>()
         rule.setContent {
             OzeroTheme {
-                if (mode.intValue == 0) {
-                    WarpEmptyActions("Generate", "Import", { events += "generate" }, { events += "import" })
-                } else {
-                    WarpEmptyActions(
-                        generate = "Generate",
-                        importFile = "Import",
-                        onGenerate = { events += "generate" },
-                        onImport = { events += "import" },
-                        canGenerate = mode.intValue == 2,
-                        canImport = mode.intValue == 1,
-                        generateTag = "custom-generate",
-                        importTag = "custom-import",
-                        extraAction = { Text("Extra action") },
-                    )
+                Column {
+                    if (mode.intValue == 0) {
+                        WarpEmptyActions("Generate", "Import", { events += "generate" }, { events += "import" })
+                    } else {
+                        WarpEmptyActions(
+                            generate = "Generate",
+                            importFile = "Import",
+                            onGenerate = { events += "generate" },
+                            onImport = { events += "import" },
+                            canGenerate = mode.intValue == 2,
+                            canImport = mode.intValue == 1,
+                            generateTag = "custom-generate",
+                            importTag = "custom-import",
+                            extraAction = { Text("Extra action") },
+                        )
+                    }
                 }
             }
         }

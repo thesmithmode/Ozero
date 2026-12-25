@@ -84,6 +84,7 @@ class WarpProfileCardComparisonTest {
         assertEquals("123", draft.value.h4)
         rule.runOnIdle { saveComparisonScreenshot(view, bounds, "warp-editor-awg-360.png") }
     }
+
     @Test
     fun editorCanMaskPrivateKeyAndExplainUnavailableEndpointDns() {
         val draft = mutableStateOf(warpPresetComparisonDraft().copy(privateKey = "fixture"))
@@ -95,5 +96,4 @@ class WarpProfileCardComparisonTest {
         rule.onNodeWithTag("warp_edit_endpoint").performScrollTo().performTextReplacement("198.51.100.7:2408")
         assertEquals("198.51.100.7:2408", draft.value.endpoint)
     }
-
 }
