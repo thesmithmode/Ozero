@@ -11,7 +11,6 @@ import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
-import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.desktopGfVpnRuntimeNotice
 
 @OptIn(ExperimentalTestApi::class)
@@ -39,7 +38,6 @@ class DesktopSettingsDestinationPageTest {
 
     private fun SettingsDestination.guidance(): String = when (this) {
         SettingsDestination.GfVpn -> desktopGfVpnRuntimeNotice(GfVpnV2Runtime.bundled().supported, "ru")
-        SettingsDestination.TelegramWss -> DESKTOP_TGWSS_BLOCKER_UI
         SettingsDestination.Urnetwork -> error("Platform specific destination is excluded from this test")
         else -> "Для этого раздела доступен отдельный экран настроек."
     }

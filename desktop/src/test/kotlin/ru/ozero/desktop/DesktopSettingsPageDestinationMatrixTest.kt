@@ -51,11 +51,12 @@ class DesktopSettingsPageDestinationMatrixTest {
             "settings_warp_row",
             "settings_fptn_row",
             "settings_singbox_row",
-            "settings_tgwss_row",
             "settings_opera_row",
             "settings_gfvpn_row",
         ).map { onNodeWithTag(it) }
         onNodeWithTag("settings_masque_row").assertDoesNotExist()
+        onNodeWithTag("settings_tgwss_row").assertDoesNotExist()
+        onNodeWithText("Telegram WSS").assertDoesNotExist()
         val positions = engineRows.map { it.fetchSemanticsNode().positionInRoot.y }
         assertTrue(positions.zipWithNext().all { (first, second) -> first < second })
         engineRows.forEach { it.performScrollTo().assertIsDisplayed().performClick() }
@@ -76,7 +77,6 @@ class DesktopSettingsPageDestinationMatrixTest {
                     SettingsDestination.Warp,
                     SettingsDestination.Fptn,
                     SettingsDestination.Singbox,
-                    SettingsDestination.TelegramWss,
                     SettingsDestination.Opera,
                     SettingsDestination.GfVpn,
                     SettingsDestination.Dns,
@@ -123,7 +123,7 @@ class DesktopSettingsPageDestinationMatrixTest {
         waitForIdle()
         onNodeWithTag("desktop-settings-engine-gfvpn").assertIsNotEnabled()
         onNodeWithTag("desktop-settings-engine-warp").assertIsSelected()
-        onNodeWithTag("desktop-settings-engine-tgwss").assertIsNotEnabled()
+        onNodeWithTag("desktop-settings-engine-tgwss").assertDoesNotExist()
         onNodeWithText("Auto-режим").performScrollTo().assertIsDisplayed()
         onNodeWithText("Выбранный движок не маршрутизирует IPv6 через VPN", substring = true).assertExists()
         onNodeWithText("Preferences warning").performScrollTo().assertIsDisplayed()

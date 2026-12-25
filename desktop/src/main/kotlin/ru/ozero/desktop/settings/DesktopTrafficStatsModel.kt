@@ -68,6 +68,7 @@ internal object DesktopTrafficStatsModel {
     ): DesktopTrafficStats {
         val cutoff = timeframe.periodMs?.let { nowMs - it }
         val inTimeframe = allSessions.asSequence()
+            .filterNot { removedDesktopEngine(it.engineId) }
             .filter { it.status != DesktopSessionStatus.RUNNING && it.endedAt != null }
             .filter { cutoff == null || it.startedAt in cutoff..nowMs }
             .toList()

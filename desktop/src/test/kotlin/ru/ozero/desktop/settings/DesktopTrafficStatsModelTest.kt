@@ -10,6 +10,7 @@ class DesktopTrafficStatsModelTest {
         val now = 2_000_000_000_000L
         val sessions = listOf(
             session("1", "WARP", now - 1_000L, 100L, 40L),
+            session("legacy", "tgwss", now - 1_000L, 300L, 200L),
             session("2", "FPTN", now - 2L * 86_400_000L, 200L, 90L),
             session("3", "WARP", now - 45L * 86_400_000L, null, null),
             DesktopTrafficSession("4", "WARP", now - 1_000L, null, null, null, 0L, DesktopSessionStatus.RUNNING),

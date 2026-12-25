@@ -691,7 +691,7 @@ class DesktopBackupArchiveTest {
             restored.preferences.engineAutoPriority,
         )
         assertEquals(DesktopSplitTunnelMode.ALL, restored.preferences.splitTunnelMode)
-        assertTrue(restored.preferences.autoConnect)
+        assertFalse(restored.preferences.autoConnect)
         assertTrue(restored.preferences.desktopProxyChainEnabled)
         assertEquals(DEFAULT_FPTN_SNI_DOMAIN, restored.preferences.fptnSniDomain)
     }

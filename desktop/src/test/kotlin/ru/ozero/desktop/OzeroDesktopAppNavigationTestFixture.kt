@@ -16,7 +16,6 @@ import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
@@ -29,7 +28,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
-import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 
 @OptIn(ExperimentalTestApi::class)
@@ -160,11 +158,7 @@ internal abstract class OzeroDesktopAppNavigationTestFixture {
         assertEquals("WARP", DesktopPreferencesStore().load().manualEngineId)
         onNodeWithContentDescription("Подключить VPN").assertIsEnabled()
 
-        onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}TGWSS")
-            .assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
-        settle()
-        onNodeWithText(DESKTOP_TGWSS_BLOCKER_UI).assertIsDisplayed()
-        back()
+        onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}TGWSS").assertDoesNotExist()
         warpChip.assertIsSelected()
         assertEquals("WARP", DesktopPreferencesStore().load().manualEngineId)
     }

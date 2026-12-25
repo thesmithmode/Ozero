@@ -89,6 +89,7 @@ internal fun interface DesktopRoutingChecker {
 
 internal fun routingActionLabel(action: RoutingGroupAction, languageTag: String = "ru"): String {
     fun label(key: String) = DesktopStrings.get("desktop_route_$key", languageTag)
+    if (removedDesktopEngine(action.engineId)) return DesktopStrings.get("desktop_tray_unavailable", languageTag)
     return when (action.kind) {
         RoutingGroupActionKind.AUTO -> label("auto")
         RoutingGroupActionKind.ENGINE -> "${label("engine")} ${desktopEngineLabel(action.engineId.orEmpty())}"
@@ -345,7 +346,7 @@ private fun DefaultRouteCard(state: DesktopRoutingEditorState, availableEngineId
         val languageTag = LocalDesktopLanguageTag.current
         RoutingPolicyDefaults(
             config = state.config,
-            engines = availableEngineIds,
+            engines = availableEngineIds.filterNot(::removedDesktopEngine),
             transports = warpTransports,
             directAllowed = state.directAllowed,
             actionLabel = { routingActionLabel(it, languageTag) },
@@ -524,7 +525,7 @@ private fun GroupEditor(
     val languageTag = LocalDesktopLanguageTag.current
     RoutingGroupEditor(
         draft = draft,
-        availableEngineIds = availableEngineIds,
+        availableEngineIds = availableEngineIds.filterNot(::removedDesktopEngine),
         transports = warpTransports,
         directAllowed = directAllowed,
         onDraftChange = onDraftChange,

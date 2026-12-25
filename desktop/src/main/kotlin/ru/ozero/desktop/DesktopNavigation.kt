@@ -19,7 +19,6 @@ internal fun desktopHomeEngineSettingsDestination(engineId: String?): SettingsDe
     DesktopEngineOption.SINGBOX.name -> SettingsDestination.Singbox
     DesktopEngineOption.FPTN.name -> SettingsDestination.Fptn
     DesktopEngineOption.OPERA.name -> SettingsDestination.Opera
-    DesktopEngineOption.TGWSS.name -> SettingsDestination.TelegramWss
     DesktopEngineOption.MASQUE.name -> SettingsDestination.Masque
     DesktopEngineOption.GFVPN.name -> SettingsDestination.GfVpn
     else -> null
@@ -84,7 +83,6 @@ internal enum class SettingsDestination(val title: String, val titleKey: String?
 
     Masque("WARP 2 (MASQUE)", "masque_title"),
     Opera("Opera Proxy"),
-    TelegramWss("Telegram WSS"),
     Urnetwork("URnetwork", "urnetwork_settings_title"),
     Warp("WARP"),
     Singbox("Sing-box"),

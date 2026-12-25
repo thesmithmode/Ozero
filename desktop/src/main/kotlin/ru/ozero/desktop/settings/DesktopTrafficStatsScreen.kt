@@ -67,7 +67,7 @@ import java.util.Date
 import java.util.Locale
 
 private val ENGINE_ORDER =
-    listOf("BYEDPI", "URNETWORK", "WARP", "SINGBOX", "FPTN", "OPERA", "TGWSS", "MASQUE", "GFVPN")
+    listOf("BYEDPI", "URNETWORK", "WARP", "SINGBOX", "FPTN", "OPERA", "MASQUE", "GFVPN")
 
 internal const val DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG = "desktop-traffic-stats-list"
 
@@ -123,7 +123,7 @@ internal fun DesktopTrafficStatsScreen(
                 }
             }
         }
-        if (liveEngineId != null && !liveEngineId.equals("WARP", ignoreCase = true)) {
+        if (liveEngineId != null && !removedDesktopEngine(liveEngineId) && !liveEngineId.equals("WARP", ignoreCase = true)) {
             item {
                 TrafficInfoCard(
                     desktopString("desktop_stats_active_engine", liveEngineId.uppercase(Locale.ROOT)),

@@ -29,7 +29,7 @@ internal fun desktopHomeSelectedEngine(
     runtimeEngineId: String?,
     state: State,
 ): String? {
-    fun engine(id: String?) = EngineId.entries.firstOrNull { it.name == id }
+    fun engine(id: String?) = EngineId.entries.firstOrNull { it.name == id && it != EngineId.TGWSS }
     val manual = engine(manualEngineId)
     val runtime = engine(runtimeEngineId)
     if (runtime == null) return manual?.name

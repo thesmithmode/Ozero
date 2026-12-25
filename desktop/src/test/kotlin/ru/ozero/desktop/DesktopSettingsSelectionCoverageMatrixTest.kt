@@ -129,7 +129,8 @@ class DesktopSettingsSelectionCoverageMatrixTest {
             engineChoice.assertIsDisplayed().assert(hasText(engine.displayName))
             engineChoice.assertIsEnabled().performClick()
         }
-        DesktopEngineOption.entries.filter { it != DesktopEngineOption.MASQUE && it.name !in rows }.forEach { engine ->
+        onNodeWithTag("desktop-settings-engine-tgwss").assertDoesNotExist()
+        ru.ozero.desktop.settings.desktopVisibleEngines.filter { it.name !in rows }.forEach { engine ->
             val unavailableChoice = onNodeWithTag("desktop-settings-engine-${engine.name.lowercase()}")
             scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, unavailableChoice)
             unavailableChoice.assertIsDisplayed().assert(hasText(engine.displayName))

@@ -16,7 +16,7 @@ class DesktopSettingsValuePoliciesTest {
 
         assertEquals(DesktopEngineOption.SINGBOX, order[0])
         assertEquals(DesktopEngineOption.WARP, order[1])
-        assertEquals(DesktopEngineOption.entries.toSet() - DesktopEngineOption.MASQUE, order.toSet())
+        assertEquals(DesktopEngineOption.entries.toSet() - DesktopEngineOption.MASQUE - DesktopEngineOption.TGWSS, order.toSet())
         assertEquals(order.size, order.distinct().size)
     }
 

@@ -507,7 +507,7 @@ class DesktopHomeScreenTest {
     }
 
     @Test
-    fun `Telegram WSS opens its explanation without saving the gated engine`() = runComposeUiTest {
+    fun `removed Telegram WSS has no home shortcut`() = runComposeUiTest {
         val selected = mutableStateOf<String?>("WARP")
         val explanations = mutableListOf<String>()
         setContent {
@@ -518,9 +518,9 @@ class DesktopHomeScreenTest {
             )
         }
 
-        onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}TGWSS").performScrollTo().performClick()
+        onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}TGWSS").assertDoesNotExist()
         assertEquals("WARP", selected.value)
-        assertEquals(listOf("TGWSS"), explanations)
+        assertTrue(explanations.isEmpty())
     }
 
     @Test

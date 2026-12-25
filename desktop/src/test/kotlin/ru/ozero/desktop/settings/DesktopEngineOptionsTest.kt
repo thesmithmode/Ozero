@@ -45,10 +45,10 @@ class DesktopEngineOptionsTest {
         val prioritized = listOf(DesktopEngineOption.WARP, DesktopEngineOption.FPTN)
 
         val ordered = desktopManualEngineChipOrder(
-            listOf("WARP", "UNKNOWN", "FPTN", "WARP"),
+            listOf("TGWSS", "WARP", "UNKNOWN", "FPTN", "WARP"),
         )
 
-        val others = DesktopEngineOption.entries.filterNot { it in prioritized || it == DesktopEngineOption.MASQUE }
+        val others = DesktopEngineOption.entries.filterNot { it in prioritized || it == DesktopEngineOption.MASQUE || it == DesktopEngineOption.TGWSS }
         assertEquals(prioritized + others, ordered)
     }
 
@@ -69,7 +69,7 @@ class DesktopEngineOptionsTest {
     fun `no Auto priority still shows the manual engine catalog`() {
         val ordered = desktopManualEngineChipOrder(emptyList())
 
-        assertEquals(DesktopEngineOption.entries.filterNot { it == DesktopEngineOption.MASQUE }, ordered)
+        assertEquals(DesktopEngineOption.entries.filterNot { it == DesktopEngineOption.MASQUE || it == DesktopEngineOption.TGWSS }, ordered)
         val migrated = desktopManualEngineChipOrder(listOf("MASQUE", "SINGBOX", "WARP"))
         assertEquals(DesktopEngineOption.WARP, migrated.first())
         assertEquals(1, desktopManualEngineChipOrder(listOf("MASQUE", "WARP")).count { it == DesktopEngineOption.WARP })

@@ -13,7 +13,6 @@ import ru.ozero.desktop.engines.masque.MasqueProfile
 import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
 import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
-import ru.ozero.enginescore.settings.LegacyEngineMigration
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -349,13 +348,16 @@ internal object DesktopBackupArchive {
             }
         }
         val preferences = try {
-            val removedSelection = LegacyEngineMigration.isRemoved(preferencesJson.optString("manualEngineId")) ||
-                LegacyEngineMigration.isRemoved(preferencesJson.optString("lastEngineId"))
+            val removedLast = removedDesktopEngine(preferencesJson.optString("lastEngineId"))
+            val removedSelection = removedDesktopSelection(
+                preferencesJson.optString("manualEngineId"), preferencesJson.optString("lastEngineId"),
+                preferencesJson.optString("engineAutoPriority"),
+            )
             val manualEngineId = preferencesJson.optString("manualEngineId")
                 .takeIf { preferencesJson.has("manualEngineId") }
                 ?.let { engineId ->
                     when {
-                        engineId in DESKTOP_UNAVAILABLE_ENGINE_IDS || LegacyEngineMigration.isRemoved(engineId) -> null
+                        removedDesktopEngine(engineId) -> null
                         engineId in DESKTOP_SELECTABLE_ENGINE_IDS -> engineId
                         else -> throw IllegalArgumentException("Unsupported desktop engine")
                     }
@@ -366,22 +368,21 @@ internal object DesktopBackupArchive {
                 ?.let { priority ->
                     val hasUnsupported = priority.any {
                         it !in DESKTOP_SELECTABLE_ENGINE_IDS &&
-                            it !in DESKTOP_UNAVAILABLE_ENGINE_IDS &&
-                            !LegacyEngineMigration.isRemoved(it)
+                            !removedDesktopEngine(it)
                     }
                     if (hasUnsupported || priority.distinct().size != priority.size) {
                         throw IllegalArgumentException("Unsupported desktop engine priority")
                     }
-                    priority.filterNot { it in DESKTOP_UNAVAILABLE_ENGINE_IDS || LegacyEngineMigration.isRemoved(it) }
+                    priority.filterNot { removedDesktopEngine(it) }
                         .takeIf { it.isNotEmpty() } ?: DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
                 } ?: DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
             DesktopUserPreferences(
                 languageTag = preferencesJson.optString("languageTag").takeIf { preferencesJson.has("languageTag") },
                 lastTabId = preferencesJson.optString("lastTabId").takeIf { preferencesJson.has("lastTabId") },
                 lastEngineId = preferencesJson.optString("lastEngineId")
-                    .takeIf { !removedSelection && preferencesJson.has("lastEngineId") },
+                    .takeIf { !removedLast && preferencesJson.has("lastEngineId") },
                 selectedServerId = preferencesJson.optString("selectedServerId")
-                    .takeIf { !removedSelection && preferencesJson.has("selectedServerId") },
+                    .takeIf { !removedLast && preferencesJson.has("selectedServerId") },
                 fptnServerId = preferencesJson.optString("fptnServerId")
                     .takeIf { preferencesJson.has("fptnServerId") },
                 fptnSniDomain = preferencesJson.optString("fptnSniDomain", DEFAULT_FPTN_SNI_DOMAIN),

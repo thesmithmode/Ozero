@@ -15,7 +15,8 @@ class DesktopNavigationRoundTripTest {
                 state.selectDockTab(DesktopTab.Servers, engine.name)
 
                 assertEquals(DesktopTab.Settings, state.selectedTabState.value, "$source / $engine")
-                assertEquals(desktopHomeEngineSettingsDestination(engine.name), state.settingsDestinationState.value)
+                val expected = desktopHomeEngineSettingsDestination(engine.name) ?: SettingsDestination.AutoMode
+                assertEquals(expected, state.settingsDestinationState.value)
                 state.back()
 
                 assertEquals(source, state.selectedTabState.value, "$source / $engine")

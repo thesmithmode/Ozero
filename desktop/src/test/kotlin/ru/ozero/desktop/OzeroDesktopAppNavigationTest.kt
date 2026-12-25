@@ -34,7 +34,6 @@ import org.junit.jupiter.api.Timeout
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
-import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DESKTOP_WARP_RUNTIME_TITLE
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopPreferencesStore
@@ -170,7 +169,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
 
                 val destinations = listOf(
                     "Auto-режим", "ByeDPI args", "DNS для TUN", "FPTN", "gfVPN",
-                    "Opera Proxy", "Telegram WSS", "URnetwork", "WARP",
+                    "Opera Proxy", "URnetwork", "WARP",
                     "Sing-box", "Логи",
                     "Статистика трафика", "Экспорт / Импорт", "Язык", "О приложении",
                 )
@@ -494,34 +493,23 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
 
     @Test
     @Timeout(value = 180, unit = TimeUnit.SECONDS)
-    fun `unavailable engines reject manual selection but retain their home information routes`() {
-        val unavailable = listOf(
-            Triple(DesktopEngineOption.TGWSS.name, "Telegram WSS", DESKTOP_TGWSS_BLOCKER_UI),
-        )
-        DesktopPreferencesStore().save(DesktopUserPreferences())
+    fun `legacy Telegram shortcuts cannot open a desktop engine page`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopUserPreferences(manualEngineId = "TGWSS")
+        }
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
                 setContent { fixture.Content() }
                 settle()
-                for ((engineId, title, notice) in unavailable) {
-                    assertThrows(IllegalArgumentException::class.java) {
-                        DesktopUserPreferences(manualEngineId = engineId)
-                    }
-                    runOnIdle { fixture.navigationState.selectDockTab(DesktopTab.Servers, engineId) }
-                    settle()
-                    val titles = onAllNodes(hasText(title) and hasAnySibling(hasContentDescription("Назад")))
-                    titles.assertCountEquals(2)
-                    titles[0].assertIsDisplayed()
-                    titles[1].assertIsDisplayed()
-                    onNodeWithText(notice).assertIsDisplayed()
-                    back()
-                    onNode(hasText("Главная") and hasClickAction()).assertExists()
-                    assertTrue(onAllNodesWithText("Назад").fetchSemanticsNodes().isEmpty())
-                    onNodeWithContentDescription("Назад").assertDoesNotExist()
-                    assertEquals(DesktopTab.Home, fixture.navigationState.selectedTabState.value)
-                    assertEquals(null, DesktopPreferencesStore().load().manualEngineId)
-                }
+                onNodeWithText("Telegram WSS").assertDoesNotExist()
+                runOnIdle { fixture.navigationState.selectDockTab(DesktopTab.Servers, "TGWSS") }
+                settle()
+                onNodeWithText("Telegram WSS").assertDoesNotExist()
+                assertEquals(SettingsDestination.AutoMode, fixture.navigationState.settingsDestinationState.value)
+                back()
+                assertEquals(DesktopTab.Home, fixture.navigationState.selectedTabState.value)
+                assertEquals(null, DesktopPreferencesStore().load().manualEngineId)
             }
         }
     }

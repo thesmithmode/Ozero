@@ -34,6 +34,25 @@ class DesktopPreferencesStoreTest {
     }
 
     @Test
+    fun `retired Telegram selection never starts a fallback or loses other choices`() {
+        val file = temporaryDirectory.resolve("telegram.properties")
+        Files.writeString(
+            file,
+            "manualEngineId=TGWSS\nlastEngineId=OPERA\nselectedServerId=old\nautoConnect=true\n" +
+                "engineAutoPriority=OPERA,tgwss,FPTN\nipv6Enabled=true\n",
+        )
+        val loaded = DesktopPreferencesStore(file).load()
+        assertEquals(null, loaded.manualEngineId)
+        assertEquals("OPERA", loaded.lastEngineId)
+        assertEquals("old", loaded.selectedServerId)
+        assertFalse(loaded.autoConnect)
+        assertEquals(listOf("OPERA", "FPTN"), loaded.engineAutoPriority)
+        assertTrue(loaded.ipv6Enabled)
+        Files.writeString(file, "autoConnect=true\nengineAutoPriority=TGWSS\n")
+        assertFalse(DesktopPreferencesStore(file).load().autoConnect)
+    }
+
+    @Test
     fun `priority containing only removed engines falls back to the full default order`() {
         val file = temporaryDirectory.resolve("preferences.properties")
         Files.writeString(file, "engineAutoPriority=MasterDns\nipv6Enabled=true\n")

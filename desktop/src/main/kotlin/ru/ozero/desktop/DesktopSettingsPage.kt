@@ -28,7 +28,6 @@ import ru.ozero.desktop.settings.desktopEngineForSelection
 import ru.ozero.desktop.settings.desktopVisibleEngineId
 import ru.ozero.desktop.settings.desktopVisibleEngines
 import ru.ozero.desktop.settings.DesktopKillSwitchRow
-import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.LocalDesktopLanguageTag
 import ru.ozero.desktop.settings.desktopGfVpnRuntimeNotice
 import ru.ozero.desktop.settings.desktopLanguageLabelKey
@@ -162,7 +161,6 @@ internal fun desktopEngineRowUnavailableNote(
     languageTag: String = "ru",
 ): String? = when (destination) {
     SettingsDestination.GfVpn -> if (gfVpnSupported) null else desktopGfVpnRuntimeNotice(false, languageTag)
-    SettingsDestination.TelegramWss -> DesktopStrings.get("desktop_tg_unavailable_short", languageTag)
     else -> null
 }
 
@@ -191,14 +189,7 @@ private fun SettingsEngineDestinationsSection(gfVpnSupported: Boolean, onNavigat
             desktopString("settings_singbox_title"),
             desktopString("settings_singbox_summary"),
         ) { onNavigate(SettingsDestination.Singbox) },
-        telegramWss = EngineSettingsLink(
-            "Telegram WSS",
-            desktopString("tgwss_summary"),
-            note = desktopEngineRowUnavailableNote(
-                SettingsDestination.TelegramWss,
-                languageTag = LocalDesktopLanguageTag.current,
-            ),
-        ) { onNavigate(SettingsDestination.TelegramWss) },
+        telegramWss = null,
         opera = EngineSettingsLink(
             "Opera Proxy",
             desktopString("settings_opera_summary"),
@@ -311,7 +302,6 @@ internal fun SettingsDestinationPage(
             GfVpnV2Runtime.bundled().supported,
             LocalDesktopLanguageTag.current,
         )
-        SettingsDestination.TelegramWss -> desktopString("desktop_tg_unavailable")
         SettingsDestination.Urnetwork -> desktopUrnetworkRuntimeNotice(
             UrnetworkDesktopHostAdapter.isSupportedPlatform(),
         )

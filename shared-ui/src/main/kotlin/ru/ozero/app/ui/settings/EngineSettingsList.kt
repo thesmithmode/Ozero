@@ -17,7 +17,7 @@ internal fun EngineSettingsList(
     masque: EngineSettingsLink?,
     fptn: EngineSettingsLink,
     singbox: EngineSettingsLink,
-    telegramWss: EngineSettingsLink,
+    telegramWss: EngineSettingsLink?,
     opera: EngineSettingsLink,
     gfVpn: EngineSettingsLink,
 ) {
@@ -27,7 +27,7 @@ internal fun EngineSettingsList(
     if (masque != null) EngineLink("settings_masque_row", masque)
     EngineLink("settings_fptn_row", fptn)
     EngineLink("settings_singbox_row", singbox)
-    EngineLink("settings_tgwss_row", telegramWss)
+    if (telegramWss != null) EngineLink("settings_tgwss_row", telegramWss)
     EngineLink("settings_opera_row", opera)
     EngineLink("settings_gfvpn_row", gfVpn)
 }
