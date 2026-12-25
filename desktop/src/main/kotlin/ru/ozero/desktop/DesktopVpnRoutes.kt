@@ -20,6 +20,12 @@ private fun desktopLinuxRouteCommand(arguments: List<String>): String = BoundedP
     2_000_000,
 )
 
+private fun desktopWindowsRouteCommand(arguments: List<String>): String = BoundedProcessOutput.run(
+    { ProcessBuilder(arguments).redirectErrorStream(true).start() },
+    8_000,
+    2_000_000,
+)
+
 private fun desktopLinuxIpCommand(arguments: List<String>): List<String> {
     require(arguments.firstOrNull() == "ip") { "Unexpected Linux route command" }
     return listOf(DesktopVpnRoutes.linuxIpExecutable()) + arguments.drop(1)
@@ -124,7 +130,7 @@ internal object DesktopVpnRoutes {
     private fun linuxRouteLookup(arguments: List<String>): String {
         val output = BoundedProcessOutput.run(
             {
-                ProcessBuilder(linuxIpCommand(arguments)).redirectErrorStream(true).apply {
+                ProcessBuilder(desktopLinuxIpCommand(arguments)).redirectErrorStream(true).apply {
                     environment()["LC_ALL"] = "C"
                 }.start()
             },
@@ -223,7 +229,7 @@ internal object DesktopVpnRoutes {
 
     internal fun windows(
         ignoreKnownInterfaces: Boolean = true,
-        runCommand: (List<String>) -> String = ::command,
+        runCommand: (List<String>) -> String = ::desktopWindowsRouteCommand,
     ): Set<DesktopVpnRouteOwner> {
         val script = """
             [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()

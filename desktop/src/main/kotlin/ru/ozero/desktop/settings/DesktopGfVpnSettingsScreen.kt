@@ -134,6 +134,11 @@ private data class GfVpnSourceDraftCallbacks(
     val onApiKey: (String) -> Unit,
 )
 
+data class DesktopGfVpnCatalogState(
+    val packs: List<GfVpnCyberportalPack> = emptyList(),
+    val loading: Boolean = false,
+)
+
 @Composable
 fun DesktopGfVpnSettingsScreen(
     settings: GfVpnV2Settings,
@@ -150,8 +155,7 @@ fun DesktopGfVpnSettingsScreen(
     scrollState: LazyListState = rememberLazyListState(),
     showTitle: Boolean = true,
     runtimeSupported: Boolean = true,
-    cyberportalPacks: List<GfVpnCyberportalPack> = emptyList(),
-    cyberportalLoading: Boolean = false,
+    cyberportalCatalog: DesktopGfVpnCatalogState = DesktopGfVpnCatalogState(),
 ) {
     var manual by remember(settings.manualLinks) { mutableStateOf(settings.manualLinks) }
     var subscriptions by remember(settings.subscriptionUrls) {
@@ -208,8 +212,8 @@ fun DesktopGfVpnSettingsScreen(
             callbacks = callbacks,
             russian = russian,
             enabled = editingEnabled && !unsaved && pendingPublicSource == null,
-            packs = cyberportalPacks,
-            loading = cyberportalLoading,
+            packs = cyberportalCatalog.packs,
+            loading = cyberportalCatalog.loading,
             onLoadPacks = actions.onLoadCyberportalPacks?.let { { consentCyberportalVisible = true } },
             onSelectPack = { pack ->
                 val next = settings.copy(
@@ -245,7 +249,7 @@ fun DesktopGfVpnSettingsScreen(
     GfVpnCyberportalConsentOverlay(
         visible = consentCyberportalVisible,
         russian = russian,
-        loading = cyberportalLoading,
+        loading = cyberportalCatalog.loading,
         onDismiss = { consentCyberportalVisible = false },
         onConfirm = {
             consentCyberportalVisible = false

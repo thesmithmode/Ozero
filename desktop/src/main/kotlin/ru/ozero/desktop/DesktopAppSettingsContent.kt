@@ -27,9 +27,10 @@ import ru.ozero.desktop.settings.DesktopAboutScreen
 import ru.ozero.desktop.settings.DesktopAutoModeSettingsScreen
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopGfVpnActions
+import ru.ozero.desktop.settings.DesktopGfVpnCatalogState
+import ru.ozero.desktop.settings.DesktopGfVpnSettingsScreen
 import ru.ozero.desktop.settings.desktopMoveAutoChoice
 import ru.ozero.desktop.settings.desktopString
-import ru.ozero.desktop.settings.DesktopGfVpnSettingsScreen
 import ru.ozero.desktop.settings.DesktopLanguageScreen
 import ru.ozero.desktop.settings.DesktopLogExport
 import ru.ozero.desktop.settings.DesktopMasqueSettingsScreen
@@ -588,8 +589,7 @@ internal fun DesktopAppState.AppSettingsGfVpn(modifier: Modifier) {
         error = gfVpnError ?: proxyConnectionSnapshot.errorMessage
             .takeIf { gfVpnSessionActive || gfVpnSharedPolicyOwned } ?: gfVpnAutoRefreshError,
         busy = gfVpnBusy || desktopBackupRestoring,
-        cyberportalPacks = gfVpnPublicPacks,
-        cyberportalLoading = gfVpnPublicPacksLoading,
+        cyberportalCatalog = DesktopGfVpnCatalogState(gfVpnPublicPacks, gfVpnPublicPacksLoading),
         state = gfVpnConnectionState,
         operationPending = gfVpnOperationPending || gfVpnSharedPolicyOwned,
         actions = DesktopGfVpnActions(

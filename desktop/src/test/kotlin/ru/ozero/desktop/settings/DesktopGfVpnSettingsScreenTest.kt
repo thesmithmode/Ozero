@@ -517,8 +517,7 @@ class DesktopGfVpnSettingsScreenTest {
                     state = state,
                     operationPending = operationPending,
                     runtimeSupported = runtimeSupported,
-                    cyberportalPacks = cyberportalPacks,
-                    cyberportalLoading = cyberportalLoading,
+                    cyberportalCatalog = DesktopGfVpnCatalogState(cyberportalPacks, cyberportalLoading),
                     actions = DesktopGfVpnActions(
                         onSave = onSave,
                         onRefresh = onRefresh.takeUnless { autoRefreshPending },
