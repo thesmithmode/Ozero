@@ -19,7 +19,7 @@ private const val REGIONAL_INDICATOR_A = 0x1F1E6
 /** Preserve the source's keys and labels; only the country presentation is shared. */
 internal fun gfVpnCountryItems(
     countries: List<Pair<String, List<Pair<String, String>>>>,
-    locale: Locale = Locale.getDefault(),
+    locale: Locale = Locale.getDefault(Locale.Category.DISPLAY),
 ): List<GfVpnCountryItem> = countries.map { (code, choices) ->
     val iso = code.take(2)
     val flag = iso.map { String(Character.toChars(REGIONAL_INDICATOR_A + it.code - 'A'.code)) }
