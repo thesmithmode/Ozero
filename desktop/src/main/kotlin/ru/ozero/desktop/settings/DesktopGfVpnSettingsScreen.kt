@@ -778,6 +778,7 @@ private fun LazyListScope.gfVpnServerItems(
     item("server-heading") {
         Text(desktopString("desktop_servers_heading"), style = MaterialTheme.typography.titleMedium)
     }
+    item("fastest") { GfVpnModeCards(selection, enabled, onSelect) }
     if (nodes.isEmpty()) {
         item("empty") { Text(desktopString(emptyTextKey), style = MaterialTheme.typography.bodyMedium) }
         return
@@ -786,9 +787,6 @@ private fun LazyListScope.gfVpnServerItems(
         OutlinedButton(onClick = onMeasure, enabled = enabled, colors = desktopSurfaceOutlinedButtonColors()) {
             Text(desktopString("desktop_gfvpn_measure"))
         }
-    }
-    item("fastest") {
-        GfVpnOption(GfVpnNodeSelector.AUTO, desktopString("desktop_gfvpn_fastest"), selection, enabled, onSelect)
     }
     items(nodes.mapNotNull(GfVpnNode::country).distinct().sorted(), key = { "country:$it" }) { country ->
         GfVpnOption(

@@ -25,7 +25,8 @@ import ru.ozero.desktop.settings.DesktopPrivateFiles
  * gfVPN v2: runs the official Xray-core, hysteria2 or sing-box binary as a child process for one node
  * and publishes its authenticated loopback SOCKS5 listener for the policy TUN.
  *
- * Config: {"links":["vless://...", ...], "selection":"auto" | "country:XX" | "<node key>"}.
+ * Selection is auto, performance, reliability, a country or an exact node key.
+ * Cyberportal-only selection is filtered before the runtime receives the configuration.
  * With several candidates the fastest reachable node is started; on failure the next is tried.
  */
 class GfVpnV2Engine(
@@ -100,8 +101,18 @@ class GfVpnV2Engine(
         checkStartupNotInterrupted()
         if (candidates.isEmpty()) round.unreachable(selected)
         check(candidates.isNotEmpty()) { "Нет доступных серверов gfVPN для выбранного режима" }
-        val attempts =
-            ArrayDeque(round.prioritizeAttempts(candidateAttempts(candidates, reachableAddresses)).take(maxAttempts))
+        val ranked = if (selectedKey == GfVpnNodeSelector.RELIABILITY) {
+            attemptHistory.prioritizeCandidates(candidates)
+        } else {
+            candidates
+        }
+        val endpoints = candidateAttempts(ranked, reachableAddresses)
+        val ordered = if (selectedKey == GfVpnNodeSelector.RELIABILITY) {
+            distinctUpstreamsFirst(endpoints)
+        } else {
+            endpoints
+        }
+        val attempts = ArrayDeque(round.prioritizeAttempts(ordered).take(maxAttempts))
         var lastFailure: Exception? = null
         while (attempts.isNotEmpty()) {
             val (node, runtimeNode) = attempts.removeFirst()

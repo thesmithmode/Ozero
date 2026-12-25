@@ -43,12 +43,22 @@ class GfVpnTcpLatencyProbe(private val timeoutMs: Int = DEFAULT_TIMEOUT_MS) : Gf
 /** Selection "auto" picks the fastest reachable node; "country:XX" restricts to a country; otherwise a node key. */
 object GfVpnNodeSelector {
     const val AUTO: String = "auto"
+    const val PERFORMANCE = "performance"
+    const val RELIABILITY = "reliability"
+    const val WHITELIST = "whitelist-ru"
+    private const val FAST_RANK_TIMEOUT_MS = 1_500L
     private const val COUNTRY_PREFIX = "country:"
     private const val MAX_PARALLEL = 16
     private const val RANK_TIMEOUT_MS = 5_000L
 
+    internal fun isGroup(selection: String): Boolean =
+        selection.isBlank() || selection in GfVpnDesktopOptions.SERVER_MODES || selection.startsWith(COUNTRY_PREFIX)
+
+    /** The whitelist is resolved from the subscription provenance before reaching the runtime. */
+    internal fun runtimeSelection(selection: String) = if (selection == WHITELIST) RELIABILITY else selection
+
     fun filter(nodes: List<GfVpnNode>, selection: String): List<GfVpnNode> = when {
-        selection.isBlank() || selection == AUTO -> nodes
+        selection.isBlank() || selection == AUTO || selection == PERFORMANCE || selection == RELIABILITY -> nodes
         selection.startsWith(COUNTRY_PREFIX) -> {
             val code = GfVpnCountries.normalize(selection.removePrefix(COUNTRY_PREFIX))
             nodes.filter { code != null && it.country == code }
@@ -61,7 +71,7 @@ object GfVpnNodeSelector {
 
     /** An old endpoint key previously selected the first WireGuard variant in catalogue order. */
     internal fun canonicalSelection(nodes: List<GfVpnNode>, selection: String): String {
-        if (selection.isBlank() || selection == AUTO || selection.startsWith(COUNTRY_PREFIX)) return selection
+        if (isGroup(selection)) return selection
         return nodes.firstOrNull { it.key == selection }?.key
             ?: nodes.firstOrNull { it.protocol == GfVpnProtocol.WIREGUARD && it.legacyKey == selection }?.key
             ?: selection
@@ -145,7 +155,10 @@ object GfVpnNodeSelector {
 
     /** Measured reachable candidates first, followed by nodes the bounded probe could not finish. */
     fun candidates(nodes: List<GfVpnNode>, selection: String, probe: GfVpnLatencyProbe): List<GfVpnNode> =
-        candidatesWithin(nodes, selection, probe, RANK_TIMEOUT_MS)
+        candidatesWithin(
+            nodes, selection, probe,
+            if (selection == PERFORMANCE) FAST_RANK_TIMEOUT_MS else RANK_TIMEOUT_MS,
+        )
 
     internal fun candidatesWithin(
         nodes: List<GfVpnNode>,
@@ -158,4 +171,13 @@ object GfVpnNodeSelector {
         val snapshot = rankSnapshot(filtered, probe, timeoutMillis)
         return snapshot.reachable.map { it.first } + snapshot.unknown
     }
+}
+
+/** Try independent addresses before spending the retry budget on aliases of the same upstream. */
+internal fun distinctUpstreamsFirst(
+    attempts: List<Pair<GfVpnNode, GfVpnNode>>,
+): List<Pair<GfVpnNode, GfVpnNode>> {
+    val seen = mutableSetOf<String>()
+    val (first, duplicates) = attempts.partition { (_, endpoint) -> seen.add(endpoint.host) }
+    return first + duplicates
 }

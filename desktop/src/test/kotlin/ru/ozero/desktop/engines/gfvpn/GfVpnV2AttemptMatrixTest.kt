@@ -16,6 +16,41 @@ import org.junit.jupiter.api.io.TempDir
 
 class GfVpnV2AttemptMatrixTest {
     @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `reliable mode reserves attempts for independent IPs while fast mode follows latency`(@TempDir temp: Path) {
+        val id = "b831381d-6324-4d53-ad4f-8cda48b30811"
+        val links = (1..3).map { "vless://$id@node$it.example:443?security=tls#Node$it" }
+        val hosts = mapOf(
+            "node1.example" to listOf("192.0.2.1"),
+            "node2.example" to listOf("192.0.2.1"),
+            "node3.example" to listOf("192.0.2.3"),
+        )
+        fun attempts(mode: String): List<String> {
+            val observed = mutableListOf<String>()
+            val engine = GfVpnV2Engine(
+                binaries = { Path.of("/bin/true") },
+                workingRoot = temp,
+                maxAttempts = 2,
+                latencyProbe = GfVpnLatencyProbe { node -> node.name.last().digitToInt().toLong() },
+                ipv4Hosts = hosts,
+                processStarter = { builder ->
+                    val config = JSONObject(Files.readString(builder.directory().toPath().resolve("config.json")))
+                    observed += config.getJSONArray("outbounds").getJSONObject(0)
+                        .getJSONObject("settings").getJSONArray("vnext").getJSONObject(0).getString("address")
+                    throw IOException("Stop before connecting")
+                },
+            )
+            assertThrows(IllegalStateException::class.java) { engine.start(GfVpnV2Engine.configJson(links, mode)) }
+            assertNull(engine.activeNode)
+            assertTrue(Files.list(temp).use { it.findAny().isEmpty })
+            return observed
+        }
+        assertEquals(listOf("192.0.2.1", "192.0.2.1"), attempts("performance"))
+        assertEquals(listOf("192.0.2.1", "192.0.2.3"), attempts("reliability"))
+        assertTrue(attempts("whitelist-ru").isEmpty())
+    }
+
+    @Test
     fun `fully unreachable TCP window rotates candidates and success clears its recent failure`() {
         var time = 1L
         val history = GfVpnAttemptHistory { time }

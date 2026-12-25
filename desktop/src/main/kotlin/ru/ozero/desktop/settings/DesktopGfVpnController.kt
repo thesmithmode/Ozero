@@ -18,6 +18,7 @@ import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.engines.gfvpn.StagedGfVpnV2Engine
 import ru.ozero.desktop.engines.gfvpn.configuredGfVpnSources
 import ru.ozero.desktop.engines.gfvpn.ipv4Probe
+import ru.ozero.desktop.engines.gfvpn.isCyberportalSource
 import ru.ozero.desktop.engines.gfvpn.isPublicSourceAddress
 
 /** Everything the policy runtime needs to start gfVPN v2. */
@@ -77,11 +78,24 @@ class DesktopGfVpnController(
 
     private fun refreshBounded(settings: GfVpnV2Settings, ipv6Enabled: Boolean): GfVpnRefreshResult {
         val result = catalog.refresh(settings, clock(), ipv6Enabled)
+        return boundRefresh(settings, result)
+    }
+
+    private fun refreshBeforeStart(settings: GfVpnV2Settings, ipv6Enabled: Boolean): GfVpnRefreshResult {
+        if (settings.selection != GfVpnNodeSelector.WHITELIST) return refreshBounded(settings, ipv6Enabled)
+        val result = catalog.refresh(settings.cyberportalOnly(), clock(), ipv6Enabled)
+        val retained = settings.cachedLinks.filterNot { it.source.isCyberportalSource() }
+        // Only the selected catalogue was refreshed. Keep the schedule of unrelated sources intact.
+        val merged = settings.copy(
+            cachedLinks = retained + result.settings.cachedLinks,
+            lastRefreshIncomplete = settings.lastRefreshIncomplete || result.settings.lastRefreshIncomplete,
+        )
+        return boundRefresh(settings, result.copy(settings = merged))
+    }
+
+    private fun boundRefresh(settings: GfVpnV2Settings, result: GfVpnRefreshResult): GfVpnRefreshResult {
         val selection = settings.selection
-        val selectedLink = if (selection.isBlank() ||
-            selection == GfVpnNodeSelector.AUTO ||
-            selection.startsWith("country:")
-        ) {
+        val selectedLink = if (GfVpnNodeSelector.isGroup(selection)) {
             null
         } else {
             GfVpnNodeSelector.filter(catalog.nodes(result.settings), selection).firstOrNull()?.link
@@ -100,7 +114,7 @@ class DesktopGfVpnController(
     }
 
     fun measure(settings: GfVpnV2Settings, ipv6Enabled: Boolean = true): Map<String, Long?> {
-        val nodes = catalog.nodes(settings)
+        val nodes = catalog.startNodes(settings)
         val hosts = nodes.map { it.host }
         val resolved = if (ipv6Enabled) resolveDual(hosts) else resolveIpv4(hosts)
         val addresses = publicSourceSafeAddresses(settings, resolved)
@@ -115,7 +129,9 @@ class DesktopGfVpnController(
     /** Checks the same inputs as prepareStart without allocating a runtime workspace. */
     fun validateStart(settings: GfVpnV2Settings): Result<Unit> = runCatching {
         val bundled = supportedRuntime()
-        if (!needsInitialRefresh(settings, catalog.nodes(settings))) resolveStart(settings, bundled, ipv6Enabled = true)
+        if (!needsInitialRefresh(settings, catalog.startNodes(settings))) {
+            resolveStart(settings, bundled, ipv6Enabled = true)
+        }
         Unit
     }
 
@@ -125,14 +141,14 @@ class DesktopGfVpnController(
         ipv6Enabled: Boolean = true,
     ): Result<DesktopGfVpnStartPlan> = runCatching {
         val bundled = supportedRuntime()
-        val initialRefresh = if (needsInitialRefresh(settings, catalog.nodes(settings))) {
-            refreshBounded(settings, ipv6Enabled)
+        val initialRefresh = if (needsInitialRefresh(settings, catalog.startNodes(settings))) {
+            refreshBeforeStart(settings, ipv6Enabled)
         } else {
             null
         }
         val effective = initialRefresh?.settings ?: settings
         try {
-            if (initialRefresh?.errors?.isNotEmpty() == true && catalog.nodes(effective).isEmpty()) {
+            if (initialRefresh?.errors?.isNotEmpty() == true && catalog.startNodes(effective).isEmpty()) {
                 error("Не удалось загрузить серверы gfVPN. Проверьте подписку и сеть.")
             }
             val start = resolveStart(effective, bundled, ipv6Enabled)
@@ -169,10 +185,14 @@ class DesktopGfVpnController(
         bundled: GfVpnV2Runtime,
         ipv6Enabled: Boolean,
     ): StartConfiguration {
-        val nodes = catalog.nodes(settings)
+        val nodes = catalog.startNodes(settings)
+        check(nodes.isNotEmpty() || settings.selection != GfVpnNodeSelector.WHITELIST) {
+            "Добавьте пакет Cyberportal для режима белого списка."
+        }
         check(nodes.isNotEmpty()) { MISSING_NODES_MESSAGE }
         // Resolve old explicit IDs before removing unavailable transports; never change a manual selection.
-        val selection = GfVpnNodeSelector.canonicalSelection(nodes, settings.selection).ifBlank {
+        val mode = GfVpnNodeSelector.runtimeSelection(settings.selection)
+        val selection = GfVpnNodeSelector.canonicalSelection(nodes, mode).ifBlank {
             GfVpnNodeSelector.AUTO
         }
         val selected = GfVpnNodeSelector.filter(nodes, selection)
@@ -190,7 +210,7 @@ class DesktopGfVpnController(
     /** Limit untrusted public catalogs before both engine config generation and route planning. */
     private fun boundedCandidates(nodes: List<GfVpnNode>, selection: String): List<GfVpnNode> {
         val selected = GfVpnNodeSelector.filter(nodes, selection)
-        val ordered = if (selection == GfVpnNodeSelector.AUTO || selection.startsWith("country:")) {
+        val ordered = if (GfVpnNodeSelector.isGroup(selection)) {
             attemptHistory.prioritizeCandidates(selected)
         } else {
             selected
@@ -235,10 +255,18 @@ class DesktopGfVpnController(
 
 /** The home and engine settings must use exactly the same offline readiness rule. */
 internal fun hasGfVpnStartInput(settings: GfVpnV2Settings, nodes: List<GfVpnNode>): Boolean =
-    nodes.isNotEmpty() || needsInitialRefresh(settings, nodes)
+    if (settings.selection == GfVpnNodeSelector.WHITELIST) {
+        settings.subscriptionUrls.any(GfVpnPublicSource::isCyberportalPackUrl)
+    } else {
+        nodes.isNotEmpty() || needsInitialRefresh(settings, nodes)
+    }
 
 private fun needsInitialRefresh(settings: GfVpnV2Settings, nodes: List<GfVpnNode>): Boolean {
-    val configuredSources = configuredGfVpnSources(settings)
+    val configuredSources = if (settings.selection == GfVpnNodeSelector.WHITELIST) {
+        configuredGfVpnSources(settings.cyberportalOnly())
+    } else {
+        configuredGfVpnSources(settings)
+    }
     if (nodes.isEmpty()) return configuredSources.isNotEmpty()
     if (configuredSources.none { source -> settings.cachedLinks.none { it.source == source } }) return false
     // An explicitly selected, currently admitted manual or cached node can start
