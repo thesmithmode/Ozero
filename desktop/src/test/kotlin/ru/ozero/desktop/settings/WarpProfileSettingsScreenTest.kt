@@ -256,19 +256,9 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         click("Home WARP")
         assertTrue("select:first" in calls.events)
 
-        click("Переименовать", index = 1)
-        onNodeWithText("Переименовать профиль").assertIsDisplayed()
-        onNode(hasSetTextAction() and hasText("Travel WARP")).performTextReplacement("Roaming")
-        onNodeWithText("Сохранить").performClick()
-        waitForIdle()
-        assertTrue("rename:second:Roaming" in calls.events)
-
-        click("Переименовать", index = 0)
-        onNodeWithText("Отмена").performClick()
-        waitForIdle()
-
         click("Изменить", index = 1)
         onNodeWithText("Редактировать конфиг").assertIsDisplayed()
+        onNode(hasSetTextAction() and hasText("Travel WARP")).performTextReplacement("Roaming")
         onNode(hasSetTextAction() and hasText("1280")).performTextReplacement("1360")
         onNodeWithText("Сохранить").performClick()
         waitForIdle()
@@ -278,6 +268,7 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         waitForIdle()
         assertEquals(2, calls.edits.size)
         assertEquals("1360", calls.edits.last().mtu)
+        assertEquals("Roaming", calls.edits.last().name)
         assertEquals("second", calls.edits.last().slotId)
 
         click("Изменить", index = 0)
@@ -347,14 +338,14 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
 
     @Test
     fun `open WARP confirmations cannot change a busy or replaced profile`() = runComposeUiTest {
-        val calls = Calls()
+        val calls = Calls().apply { acceptEdit = true }
         val profile = slot("home", "Home", ipv6 = true)
         val initial = State(listOf(profile), profile.id, stopped)
         val update = render(initial, calls)
         val busy = initial.copy(snapshot = stopped.copy(operationPending = true))
         val replaced = initial.copy(profiles = listOf(slot("home", "Replacement", ipv6 = false)))
 
-        click("Переименовать")
+        click("Изменить")
         onNode(hasSetTextAction() and hasText("Home")).performTextReplacement("New name")
         update(busy)
         onNodeWithText("Сохранить").assertIsNotEnabled()
@@ -366,7 +357,7 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         update(initial)
         onNodeWithText("Сохранить").assertIsEnabled().performClick()
         waitForIdle()
-        assertEquals(listOf("rename:home:New name"), calls.events)
+        assertEquals("New name", calls.edits.single().name)
 
         click("Удалить")
         update(busy)
@@ -382,7 +373,7 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         update(initial)
         onNodeWithTag("warp_delete_confirmation").assertIsEnabled().performClick()
         waitForIdle()
-        assertEquals(listOf("rename:home:New name", "delete:home"), calls.events)
+        assertEquals(listOf("delete:home"), calls.events)
     }
 
     @Test
@@ -439,7 +430,7 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         onAllNodesWithTag("warp_import_button").assertCountEquals(0)
         onAllNodesWithTag("warp_generate_button").assertCountEquals(0)
         onNodeWithTag("warp_cancel_button").assertIsEnabled()
-        onNodeWithText("Переименовать").assertIsNotEnabled()
+        onNodeWithText("Изменить").assertIsNotEnabled()
         onNodeWithText("Изменить").assertIsNotEnabled()
         onNodeWithText("Удалить").assertIsNotEnabled()
         click("Отменить генерацию")
@@ -471,7 +462,7 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         )
         onNodeWithText("Туннель потерял handshake").assertIsDisplayed()
         onNodeWithTag(WARP_SELECTED_ENDPOINT_TEST_TAG).assertTextEquals("198.51.100.1:2408")
-        onNodeWithText("Переименовать").assertIsNotEnabled()
+        onNodeWithText("Изменить").assertIsNotEnabled()
         onNodeWithText("Отключить").assertIsEnabled()
         click("Отключить")
         assertTrue("disconnect" in calls.events)
@@ -634,7 +625,7 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         )
         onNodeWithText("Состояние: остановка").assertIsDisplayed()
         onNodeWithText("Отключение…").assertIsNotEnabled()
-        onNodeWithText("Переименовать").assertIsNotEnabled()
+        onNodeWithText("Изменить").assertIsNotEnabled()
         onNodeWithText("Импорт из файла .conf").assertIsNotEnabled()
     }
 

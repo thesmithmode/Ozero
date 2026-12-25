@@ -841,45 +841,26 @@ private fun WarpConfigSlotCard(
     onStartEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = OzeroPalette.Bg1,
-        ),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .selectable(selected = slot.isActive, onClick = onSetActive)
-                .padding(horizontal = 4.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RadioButton(
-                selected = slot.isActive,
-                onClick = null,
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(text = slot.name, style = MaterialTheme.typography.titleSmall)
+    WarpProfileCard(
+        name = slot.name,
+        endpoint = slot.config.peerEndpoint,
+        selected = slot.isActive,
+        onSelect = onSetActive,
+        detail = {
+            if (slot.endpointList.size > 1) {
                 Text(
-                    text = slot.config.peerEndpoint,
+                    text = stringResource(R.string.warp_endpoint_count, slot.endpointList.size),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.primary,
                 )
-                if (slot.endpointList.size > 1) {
-                    Text(
-                        text = stringResource(R.string.warp_endpoint_count, slot.endpointList.size),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
             }
-            IconButton(onClick = onStartEdit) {
-                Icon(Icons.Filled.Edit, contentDescription = null)
-            }
-            IconButton(onClick = onDelete) {
-                Icon(Icons.Filled.Delete, contentDescription = null)
-            }
+        },
+    ) {
+        IconButton(onClick = onStartEdit) {
+            Icon(Icons.Filled.Edit, contentDescription = null)
+        }
+        IconButton(onClick = onDelete) {
+            Icon(Icons.Filled.Delete, contentDescription = null)
         }
     }
 }

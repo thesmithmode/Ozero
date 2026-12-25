@@ -17,7 +17,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -50,13 +49,13 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineBreak
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import ru.ozero.app.ui.settings.engines.WarpEmptyCard
 import ru.ozero.app.ui.settings.engines.WarpEmptyActions
 import ru.ozero.app.ui.settings.engines.WarpHeader
+import ru.ozero.app.ui.settings.engines.WarpProfileCard
 import ru.ozero.desktop.LocalDesktopSessionStatus
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.SHARED_POLICY_ENGINE_MESSAGE
@@ -109,8 +108,6 @@ internal data class WarpProfileActions(
 )
 
 private class WarpProfileDialogs {
-    var renameTarget by mutableStateOf<DesktopWarpProfileSlot?>(null)
-    var renameValue by mutableStateOf("")
     var editTarget by mutableStateOf<DesktopWarpProfileSlot?>(null)
     var editDraft by mutableStateOf<WarpEditDraft?>(null)
     var editError by mutableStateOf<String?>(null)
@@ -352,10 +349,6 @@ private fun WarpProfileList(
                 selected = slot.id == selectedSlot?.id,
                 selectionEnabled = canManageProfiles,
                 onSelect = { actions.onSelect(slot.id) },
-                onRename = {
-                    dialogs.renameValue = slot.name
-                    dialogs.renameTarget = slot
-                },
                 onEdit = {
                     dialogs.editTarget = slot
                     dialogs.editDraft = draftFromConfig(slot.profile.config, slot.id, slot.name)
@@ -420,40 +413,6 @@ private fun WarpProfileDialogContent(
     canManageProfiles: Boolean,
     actions: WarpProfileActions,
 ) {
-    dialogs.renameTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { dialogs.renameTarget = null },
-            title = { Text(desktopString("desktop_warp_rename_profile")) },
-            text = {
-                Column {
-                    OutlinedTextField(
-                        value = dialogs.renameValue,
-                        onValueChange = { dialogs.renameValue = it.take(64) },
-                        singleLine = true,
-                        label = { Text(desktopString("warp_field_name")) },
-                    )
-                    if (target !in profiles) {
-                        Text(desktopString("desktop_warp_profile_changed"), color = MaterialTheme.colorScheme.error)
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = canManageProfiles && target in profiles && dialogs.renameValue.isNotBlank(),
-                    onClick = {
-                        actions.onRename(target.id, dialogs.renameValue)
-                        dialogs.renameTarget = null
-                    },
-                ) {
-                    Text(desktopString("warp_edit_save"))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { dialogs.renameTarget = null }) { Text(desktopString("warp_rename_cancel")) }
-            },
-        )
-    }
-
     dialogs.editDraft?.let { draft ->
         val editFailed = desktopString("desktop_warp_edit_failed")
         Dialog(
@@ -475,7 +434,7 @@ private fun WarpProfileDialogContent(
                             style = MaterialTheme.typography.titleLarge,
                         )
                         TextButton(
-                            enabled = canManageProfiles && profiles.any { it == dialogs.editTarget },
+                            enabled = canManageProfiles && draft.name.isNotBlank() && profiles.any { it == dialogs.editTarget },
                             onClick = {
                                 if (actions.onEdit(draft)) {
                                     dialogs.editDraft = null
@@ -866,46 +825,21 @@ private fun WarpProfileSlotCard(
     selected: Boolean,
     selectionEnabled: Boolean,
     onSelect: () -> Unit,
-    onRename: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     actionsEnabled: Boolean,
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.Bg1),
+    WarpProfileCard(
+        name = slot.name,
+        endpoint = slot.profile.config.peerEndpoint,
+        selected = selected,
+        onSelect = onSelect,
+        enabled = selectionEnabled,
+        role = Role.RadioButton,
+        containerColor = OzeroDesktopPalette.Bg1,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .selectable(
-                    selected = selected,
-                    enabled = selectionEnabled,
-                    onClick = onSelect,
-                    role = Role.RadioButton,
-                )
-                .padding(horizontal = 4.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RadioButton(selected = selected, onClick = null, enabled = selectionEnabled)
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = slot.name,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = slot.profile.config.peerEndpoint,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            WarpActionIcon(desktopString("warp_rename_title"), Icons.Filled.Edit, actionsEnabled, onRename)
-            WarpActionIcon(desktopString("desktop_route_edit"), Icons.Filled.Settings, actionsEnabled, onEdit)
-            WarpActionIcon(desktopString("desktop_route_delete"), Icons.Filled.Delete, actionsEnabled, onDelete)
-        }
+        WarpActionIcon(desktopString("desktop_route_edit"), Icons.Filled.Edit, actionsEnabled, onEdit)
+        WarpActionIcon(desktopString("desktop_route_delete"), Icons.Filled.Delete, actionsEnabled, onDelete)
     }
 }
 
