@@ -125,7 +125,7 @@ class MainTimelineRecoveryComposeTest {
         assertEquals(height.dp, size.bottom - size.top)
         val bounds = viewport.fetchSemanticsNode().boundsInRoot
         rule.runOnIdle {
-            saveComparisonScreenshot(view, bounds, "home-idle-360x${height}.png")
+            saveComparisonScreenshot(view, bounds, "home-idle-360x$height.png")
         }
         text(R.string.main_status_disconnected).assertIsDisplayed()
     }
