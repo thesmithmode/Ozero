@@ -1,5 +1,18 @@
 def remove_route_operation(operation, plan, dns_backend=None, link_index=None, owner=None, bridge_state=None,
                            dns_fingerprint=None):
+    if operation["kind"].startswith("early_"):
+        if link_index is None:
+            priority = {"early_bypass": EARLY_BYPASS_PRIORITY, "early_mark": EARLY_MARK_PRIORITY,
+                        "early_capture": EARLY_CAPTURE_PRIORITY, "early_reject": EARLY_REJECT_PRIORITY,
+                        "early_continue": EARLY_CONTINUE_PRIORITY}[operation["kind"]]
+            rules = query_ip_json(["-" + str(operation["family"]), "rule", "show"])
+            if (not isinstance(rules, list) or any(not isinstance(rule, dict) or route_rule_priority(rule) is None
+                                                   for rule in rules)
+                    or any(route_rule_priority(rule) == priority for rule in rules)):
+                raise HelperError("Early route ownership cannot be established; cleanup must be retried")
+            return
+        run_ip(early_local_rule_command(operation, "del"), allow_missing=True)
+        return
     if operation["kind"] == "bridge_return_guard":
         if operation not in planned_bridge_return_guards(plan):
             raise HelperError("The Bridge return guard is invalid")
@@ -177,6 +190,17 @@ def remove_route_operation(operation, plan, dns_backend=None, link_index=None, o
     run_ip(arguments, allow_missing=True)
 
 
+def bound_egress_parents(tunnel_state, uid):
+    interfaces = []
+    for parent_id in policy_parent_ids(tunnel_state):
+        parent = read_state(parent_id)
+        if (not parent or parent["uid"] != uid or parent["phase"] != "active"
+                or not native_policy_egress(parent) or not native_parent_identity_current(parent)):
+            raise HelperError("The bound IPv4 guard lost its original Bridge egress")
+        interfaces.append(parent["interfaceName"])
+    return interfaces
+
+
 def start_routes(lease_id, uid, plan, cancel_event=None, startup_guard_id=None):
     def check_cancelled(include_global=True):
         if (include_global and STOP_REQUESTED) or (cancel_event is not None and cancel_event.is_set()):
@@ -204,6 +228,11 @@ def start_routes(lease_id, uid, plan, cancel_event=None, startup_guard_id=None):
     if startup_guard_id is not None and plan["externalTunnel"] and policy_parent_ids(tunnel_state):
         raise HelperError("Startup protection requires a separately scoped native target")
     validate_policy_group_route_plan(tunnel_state, plan)
+    # Preserve the system-level LAN bypass on ordinary hosts. An earlier
+    # foreign lookup that routes LAN or CGNAT cannot be safely admitted in that
+    # mode because the bypass itself precedes classifier policy.
+    allow_early_capture = not (plan["externalTunnel"] and plan["interfaceName"] == POLICY_TUN_INTERFACE
+                               and plan["bypassLan"])
     ensure_tun_interface(plan["interfaceName"], plan)
     state = {
         "version": STATE_VERSION,
@@ -238,11 +267,15 @@ def start_routes(lease_id, uid, plan, cancel_event=None, startup_guard_id=None):
         check_cancelled(include_global=False)
         relay_state = find_owned_full_warp_relay(tunnel_state, uid)
         auxiliary_rules, _ = prepare_classifier_auxiliary_cleanup(tunnel_state)
-        validate_route_network_state(
+        capture_required = validate_route_network_state(
             plan["interfaceName"], allow_managed_vpn_handover=plan["consentHandover"], on_handoff=record_handoff,
+            early_capture=allow_early_capture,
+            **({"reject_foreign_lookups": True} if not allow_early_capture else {}),
             **({"owned_warp_relay": relay_state} if relay_state is not None else {}),
             **({"owned_classifier_auxiliary": auxiliary_rules} if auxiliary_rules else {}),
         )
+        if allow_early_capture and capture_required is True:
+            state["earlyLocalCapture"] = True
         check_cancelled(include_global=False)
     except HelperError as failure:
         if state_created:
@@ -263,7 +296,8 @@ def start_routes(lease_id, uid, plan, cancel_event=None, startup_guard_id=None):
             raise HelperError("The original tunnel link identity changed during route preflight")
         state["linkIndex"] = link_index
         write_state(state)
-        for operation in planned_route_operations(plan, guard_bridge_returns):
+        for operation in planned_route_operations(plan, guard_bridge_returns,
+                                                  early_capture=state.get("earlyLocalCapture", False)):
             check_cancelled()
             if operation["kind"] == "dns":
                 state["dnsBackend"] = warp_dns_backend()
@@ -271,6 +305,11 @@ def start_routes(lease_id, uid, plan, cancel_event=None, startup_guard_id=None):
             # kernel change but before the next state write, stop can still undo it.
             state["applied"].append(operation)
             write_state(state)
+            if operation["kind"] == "bound_egress":
+                parents = bound_egress_parents(tunnel_state, uid)
+                state["boundGuardFingerprint"] = apply_bound_egress(plan, state["uuid"], parents)
+                write_state(state)
+                continue
             try:
                 fingerprint = add_route_operation(operation, plan, state.get("dnsBackend"), state["linkIndex"], state["uuid"])
             except ResolvedNonExclusiveRoot:
@@ -523,7 +562,9 @@ def rollback_routes(state):
     cleanup_bridge_probe_lookups(state)
     while state["applied"]:
         operation = state["applied"][-1]
-        if operation["kind"] == "bridge_route_table" and state.get("bridgeReturnGuards") is True:
+        if operation["kind"] == "bound_egress":
+            remove_bound_egress(state)
+        elif operation["kind"] == "bridge_route_table" and state.get("bridgeReturnGuards") is True:
             remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"),
                                    state["uuid"], bridge_state=state)
         elif operation["kind"] == "dns" and state.get("dnsBackend") == "resolved-guarded":

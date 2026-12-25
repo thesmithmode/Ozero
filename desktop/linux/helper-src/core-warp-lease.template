@@ -1,10 +1,14 @@
 def apply_warp_routes(state, plan, cancel_event=None):
-    for operation in planned_route_operations(plan):
+    for operation in planned_route_operations(plan, early_capture=state.get("earlyLocalCapture", False)):
         if STOP_REQUESTED or (cancel_event is not None and cancel_event.is_set()):
             raise HelperError("WARP route setup was interrupted")
         state["applied"].append(operation)
         write_state(state)
-        add_route_operation(operation, plan, state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
+        if operation["kind"] == "bound_egress":
+            state["boundGuardFingerprint"] = apply_bound_egress(plan, state["uuid"])
+            write_state(state)
+        else:
+            add_route_operation(operation, plan, state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
 
 
 def rollback_warp_routes(state):
@@ -12,7 +16,10 @@ def rollback_warp_routes(state):
     write_state(state)
     while state["applied"]:
         operation = state["applied"][-1]
-        remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
+        if operation["kind"] == "bound_egress":
+            remove_bound_egress(state)
+        else:
+            remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
         state["applied"].pop()
         write_state(state)
 
@@ -315,12 +322,16 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
             state["handoffConnections"] = validate_handoff_connections(state["handoffConnections"])
             write_state(state)
 
-        validate_route_network_state(
+        capture_required = validate_route_network_state(
             interface_name,
             allow_managed_vpn_handover=request.get("consentHandover", False),
             on_handoff=record_handoff,
+            early_capture=True,
         )
 
+        if not plan["egressOnly"] and capture_required is True:
+            state["earlyLocalCapture"] = True
+            write_state(state)
         check_cancelled()
         apply_warp_routes(state, plan, cancel_event)
         check_cancelled()

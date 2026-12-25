@@ -42,6 +42,7 @@ RESOLVECTL_PATH = "/usr/bin/resolvectl"
 BUSCTL_PATH = "/usr/bin/busctl"
 NFT_PATH = "/usr/sbin/nft"
 NFT_DNS_TABLE = "ozero_dns"
+NFT_BOUND_TABLE = "ozero_bound_ipv4"
 SYSTEMD_RESOLVED_RUNTIME_FILES = ("/run/systemd/resolve/stub-resolv.conf", "/run/systemd/resolve/resolv.conf")
 RESOLV_CONF = "/etc/resolv.conf"
 NSSWITCH_CONF = "/etc/nsswitch.conf"
@@ -95,6 +96,13 @@ TGWSS_ROUTE_TABLE = 20281
 CLASSIFIER_IPV6_ROUTE_TABLE = 20282
 CLASSIFIER_IPV6_ROUTE_METRIC = 1024
 ROUTE_GUARD_METRIC = 32767
+# Fixed early local-output rules precede ordinary foreign policy routing.
+# Priorities below this range must be empty except for the kernel local rule.
+EARLY_BYPASS_PRIORITY = 100
+EARLY_MARK_PRIORITY = 101
+EARLY_CAPTURE_PRIORITY = 102
+EARLY_REJECT_PRIORITY = 103
+EARLY_CONTINUE_PRIORITY = 104
 BYPASS_PRIORITY = 10000
 MARK_PRIORITY = 10001
 TUNNEL_PRIORITY = 19000
@@ -105,6 +113,8 @@ BRIDGE_RULE_INDEX_BASE = 18000
 # On Linux the pinned Bridge probes IPv6 with RTM_GETROUTE 2000:: oif parent.
 # These private lookup slots service exactly that query; they are not egress routes.
 BRIDGE_PROBE_TABLE_BASE = 20310
+# New probe rules precede early local capture; old journals retain 17990.
+BRIDGE_PROBE_EARLY_RULE_BASE = 90
 BRIDGE_PROBE_RULE_BASE = 17990
 BRIDGE_PROBE_PROTOCOL = 243
 BRIDGE_PROBE_DESTINATION = "2000::/128"
@@ -2030,35 +2040,51 @@ def planned_bridge_return_guards(plan):
     return operations
 
 
-def planned_route_operations(plan, guard_bridge_returns=False):
+def planned_route_operations(plan, guard_bridge_returns=False, early_capture=False):
     if plan.get("egressOnly"):
         return []
+    fake_ip = ipaddress.ip_network(SINGBOX_FAKEIP_INET6_RANGE) if plan.get("policyFakeIpV6") else None
+    bypasses = []
+    for route in plan["bypassRoutes"]:
+        parsed = ipaddress.ip_network(route)
+        bypasses.append({"kind": "bypass_rule", "family": parsed.version, "value": route})
+    if plan.get("bypassLan"):
+        for route in lan_bypass_networks(plan["tunnelRoutes"]):
+            parsed = ipaddress.ip_network(route)
+            # Never let an explicit LAN exemption capture an IPv6 FakeIP.
+            if fake_ip and parsed.version == 6 and fake_ip.subnet_of(parsed):
+                bypasses.extend({"kind": "bypass_rule", "family": 6, "value": str(remaining)}
+                                for remaining in parsed.address_exclude(fake_ip))
+            else:
+                bypasses.append({"kind": "bypass_rule", "family": parsed.version, "value": route})
     # Remove all Bridge rules before removing the return guards on rollback.
     operations = planned_bridge_return_guards(plan) if guard_bridge_returns else []
     for table_index in plan["bridgeRouteTables"]:
         operations.append({"kind": "bridge_route_table", "value": table_index})
     for family in FAMILIES:
         operations.append({"kind": "guard_route", "family": family})
+    if early_capture:
+        operations.append({"kind": "bound_egress"})
+        # The unreachable defaults already exist. Install jump targets first and
+        # capture before usable routes, so rollback removes capture only after
+        # the usable routes and keeps its unreachable defaults until the end.
+        for family in FAMILIES:
+            operations.append({"kind": "early_continue", "family": family})
+        for bypass in bypasses:
+            operations.append({"kind": "early_bypass", "family": bypass["family"], "value": bypass["value"]})
+        for family in FAMILIES:
+            operations.append({"kind": "early_mark", "family": family, "value": FWMARK})
+            operations.append({"kind": "early_mark", "family": family, "value": TGWSS_FWMARK})
+        for family in FAMILIES:
+            operations.append({"kind": "early_reject", "family": family})
+        for family in FAMILIES:
+            operations.append({"kind": "early_capture", "family": family})
     for route in plan["tunnelRoutes"]:
         parsed = ipaddress.ip_network(route)
         operations.append({"kind": "tunnel_route", "family": parsed.version, "value": route})
-    fake_ip = ipaddress.ip_network(SINGBOX_FAKEIP_INET6_RANGE) if plan.get("policyFakeIpV6") else None
     if fake_ip and "2000::/3" in plan["tunnelRoutes"]:
         operations.append({"kind": "tunnel_route", "family": 6, "value": str(fake_ip)})
-    for route in plan["bypassRoutes"]:
-        parsed = ipaddress.ip_network(route)
-        operations.append({"kind": "bypass_rule", "family": parsed.version, "value": route})
-    if plan.get("bypassLan"):
-        for route in lan_bypass_networks(plan["tunnelRoutes"]):
-            parsed = ipaddress.ip_network(route)
-            # A main-table bypass takes priority over the tunnel. Keep the rest of
-            # the ULA space local. With IPv6 off the existing unreachable guard
-            # covers cached FakeIP addresses instead of forwarding them to the LAN.
-            if fake_ip and parsed.version == 6 and fake_ip.subnet_of(parsed):
-                for remaining in parsed.address_exclude(fake_ip):
-                    operations.append({"kind": "bypass_rule", "family": 6, "value": str(remaining)})
-            else:
-                operations.append({"kind": "bypass_rule", "family": parsed.version, "value": route})
+    operations.extend(bypasses)
     for family in FAMILIES:
         operations.append({"kind": "mark_rule", "family": family})
     for family in FAMILIES:
@@ -2090,103 +2116,17 @@ def planned_tgwss_route_operations(interface_name, full_fallback=False, ipv6_ena
     return operations
 
 
-def validate_bridge_host_state(value):
-    if not isinstance(value, dict) or value.get("phase") not in ("captured", "mutating", "restoring", "restored"):
-        raise HelperError("The Bridge host journal is invalid")
-    phase = value["phase"]
-    if set(value) != ({"sysctls", "phase", "restoreLinks", "restoreRedirects"} if phase == "restoring" else {"sysctls", "phase"}):
-        raise HelperError("The Bridge host journal is invalid")
-    records = require_list(value["sysctls"], 0, 3 * (MAX_BRIDGE_HOST_LINKS + 1) + 3,
-                           "The Bridge host journal is invalid")
-    identities = {}
-    seen = {}
-    for record in records:
-        if not isinstance(record, dict):
-            raise HelperError("The Bridge host journal is invalid")
-        kind, name, original = record.get("kind"), record.get("name"), record.get("original")
-        if kind in ("ipv4Forward", "ipv4AcceptRedirects"):
-            if set(record) != {"kind", "original"} or type(original) is not int or original not in (0, 1):
-                raise HelperError("The Bridge host journal is invalid")
-        elif kind in ("ipv4LinkForward", "ipv6Forward", "ipv6AcceptRa"):
-            if not isinstance(name, str) or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", name) is None:
-                raise HelperError("The Bridge host journal is invalid")
-            if type(original) is not int or original not in ((1,) if kind == "ipv6AcceptRa" else (0, 1)):
-                raise HelperError("The Bridge host journal is invalid")
-            fields = {"kind", "name", "original"}
-            if name in ("all", "default"):
-                if kind != "ipv6Forward" and name == "all":
-                    raise HelperError("The Bridge host journal is invalid")
-            else:
-                index = record.get("ifindex")
-                if name in (".", "..") or type(index) is not int or not 0 < index <= 2147483647:
-                    raise HelperError("The Bridge host journal is invalid")
-                if identities.setdefault(name, index) != index:
-                    raise HelperError("The Bridge host journal is invalid")
-                fields.add("ifindex")
-            if set(record) != fields:
-                raise HelperError("The Bridge host journal is invalid")
-        else:
-            raise HelperError("The Bridge host journal is invalid")
-        if (kind, name) in seen:
-            raise HelperError("The Bridge host journal is invalid")
-        seen[kind, name] = original
-    ipv4 = {(kind, name) for kind, name in seen if kind.startswith("ipv4")}
-    ipv6 = set(seen) - ipv4
-    if ("ipv4Forward", None) not in seen or ("ipv6Forward", "all") not in seen:
-        raise HelperError("The Bridge host journal is invalid")
-    if seen["ipv4Forward", None] == 0:
-        if ("ipv4LinkForward", "default") not in seen or ("ipv4AcceptRedirects", None) not in seen:
-            raise HelperError("The Bridge host journal is invalid")
-    elif ipv4 != {("ipv4Forward", None)}:
-        raise HelperError("The Bridge host journal is invalid")
-    if seen["ipv6Forward", "all"] == 0:
-        if ("ipv6Forward", "default") not in seen or any(
-            kind == "ipv6AcceptRa" and ("ipv6Forward", name) not in seen for kind, name in ipv6
-        ):
-            raise HelperError("The Bridge host journal is invalid")
-    elif ipv6 != {("ipv6Forward", "all")}:
-        raise HelperError("The Bridge host journal is invalid")
-    result = {"sysctls": records, "phase": phase}
-    if phase == "restoring":
-        restore_links = require_list(value["restoreLinks"], 0, 2 * (MAX_BRIDGE_HOST_LINKS + 1),
-                                     "The Bridge host journal is invalid")
-        allowed = {kind + ":" + name for (kind, name), original in seen.items()
-                   if kind in ("ipv4LinkForward", "ipv6Forward") and name != "all" and original == 1}
-        redirects = value["restoreRedirects"]
-        if (any(not isinstance(key, str) or key not in allowed for key in restore_links)
-                or len(set(restore_links)) != len(restore_links) or type(redirects) is not bool
-                or (redirects and seen.get(("ipv4AcceptRedirects", None)) != 0)):
-            raise HelperError("The Bridge host journal is invalid")
-        result.update(restoreLinks=restore_links, restoreRedirects=redirects)
-    return result
-
-
-def validate_bridge_probe_lookups(value, plan):
-    records = require_list(value, 1, len(plan["bridgeRouteTables"]), "The Bridge probe journal is invalid")
-    result = []
-    seen_parents, seen_names, seen_links = set(), set(), set()
-    previous_slot = -1
-    for record in records:
-        if not isinstance(record, dict) or set(record) != {"slot", "parentUuid", "interfaceName", "linkIndex", "applied"}:
-            raise HelperError("The Bridge probe journal is invalid")
-        slot, index, applied = record["slot"], record["linkIndex"], record["applied"]
-        name = validate_interface_name(record["interfaceName"])
-        parent = validate_uuid(record["parentUuid"])
-        if (
-            type(slot) is not int or not previous_slot < slot < len(plan["bridgeRouteTables"])
-            or type(index) is not int or not 0 < index <= 2147483647
-            or type(applied) is not int or not 0 <= applied <= 3
-            or name == POLICY_TUN_INTERFACE or parent in seen_parents or name in seen_names or index in seen_links
-        ):
-            raise HelperError("The Bridge probe journal is invalid")
-        if result and result[-1]["applied"] != 3 and applied != 0:
-            raise HelperError("The Bridge probe journal startup order is invalid")
-        seen_parents.add(parent)
-        seen_names.add(name)
-        seen_links.add(index)
-        previous_slot = slot
-        result.append(dict(record, parentUuid=parent, interfaceName=name))
-    return result
+def bound_guard_journal(value, early_capture, applied):
+    key = "boundGuardFingerprint"
+    if key not in value:
+        if early_capture and value["phase"] == "active":
+            raise HelperError("An active early guard requires its packet filter fingerprint")
+        return {}
+    fingerprint = value[key]
+    if (not early_capture or {"kind": "bound_egress"} not in applied
+            or not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint)):
+        raise HelperError("The early packet filter journal is invalid")
+    return {key: fingerprint}
 
 
 def validate_resolved_guard_journal(value, backend, has_dns):
@@ -2239,9 +2179,12 @@ def validate_route_state(value, lease_id):
     if not isinstance(value, dict):
         raise HelperError("The route lease state is invalid")
     guard_bridge_returns = value.get("bridgeReturnGuards", False)
+    early_capture = value.get("earlyLocalCapture", False)
+    if "earlyLocalCapture" in value and early_capture is not True:
+        raise HelperError("The early local route guard journal is invalid")
     if "bridgeReturnGuards" in value and guard_bridge_returns is not True:
         raise HelperError("The route lease Bridge guard journal is invalid")
-    allowed_fields = set(value) - {"bridgeReturnGuards", "bridgeHostState", "bridgeProbeLookups", "dnsResolvedGuard", "startupGuardUuid"}
+    allowed_fields = set(value) - {"bridgeReturnGuards", "bridgeHostState", "bridgeProbeLookups", "dnsResolvedGuard", "startupGuardUuid", "earlyLocalCapture", "boundGuardFingerprint"}
     if allowed_fields not in (old_fields, fields, handoff_fields, backend_fields, backend_fields | {"handoffConnections"}):
         raise HelperError("The route lease state is invalid")
     tunnel_uuid = value.get("tunnelUuid", value.get("hevUuid"))
@@ -2268,10 +2211,11 @@ def validate_route_state(value, lease_id):
     bridge_host = validate_bridge_host_state(value["bridgeHostState"]) if "bridgeHostState" in value else None
     if "bridgeProbeLookups" in value and not guard_bridge_returns:
         raise HelperError("The Bridge probe journal requires its guarded route lease")
-    bridge_probes = validate_bridge_probe_lookups(value["bridgeProbeLookups"], plan) if "bridgeProbeLookups" in value else None
+    bridge_probes = (validate_bridge_probe_lookups(value["bridgeProbeLookups"], plan, early_capture)
+                     if "bridgeProbeLookups" in value else None)
     if bridge_probes and any(record["parentUuid"] in (lease_id, tunnel_uuid) for record in bridge_probes):
         raise HelperError("The Bridge probe parent lease identity is invalid")
-    expected = planned_route_operations(plan, guard_bridge_returns)
+    expected = planned_route_operations(plan, guard_bridge_returns, early_capture)
     applied = value["applied"]
     if not isinstance(applied, list) or len(applied) > len(expected) or applied != expected[: len(applied)]:
         raise HelperError("The route lease state is invalid")
@@ -2294,6 +2238,8 @@ def validate_route_state(value, lease_id):
         "plan": plan,
         "applied": applied,
         **({"bridgeReturnGuards": True} if guard_bridge_returns else {}),
+        **({"earlyLocalCapture": True} if early_capture else {}),
+        **bound_guard_journal(value, early_capture, applied),
         **({"bridgeHostState": bridge_host} if bridge_host is not None else {}),
         **({"bridgeProbeLookups": bridge_probes} if bridge_probes is not None else {}),
     }
@@ -2600,7 +2546,7 @@ def validate_warp_state(value, lease_id):
     }
     backend_fields = fields | {"dnsBackend"}
     handoff_fields = fields | {"handoffConnections"}
-    if not isinstance(value, dict) or set(value) - {"dnsResolvedGuard"} not in (
+    if not isinstance(value, dict) or set(value) - {"dnsResolvedGuard", "earlyLocalCapture", "boundGuardFingerprint"} not in (
         fields, handoff_fields, backend_fields, backend_fields | {"handoffConnections"}
     ):
         raise HelperError("The WARP lease state is invalid")
@@ -2648,7 +2594,10 @@ def validate_warp_state(value, lease_id):
         raise HelperError("The WARP lease state is invalid")
     if (pid is None) != (start_ticks is None):
         raise HelperError("The WARP lease state is invalid")
-    expected = planned_route_operations(plan)
+    early_capture = value.get("earlyLocalCapture", False)
+    if "earlyLocalCapture" in value and (early_capture is not True or plan["egressOnly"]):
+        raise HelperError("The WARP early local route guard journal is invalid")
+    expected = planned_route_operations(plan, early_capture=early_capture)
     applied = value["applied"]
     if not isinstance(applied, list) or len(applied) > len(expected) or applied != expected[: len(applied)]:
         raise HelperError("The WARP lease state is invalid")
@@ -2662,6 +2611,8 @@ def validate_warp_state(value, lease_id):
         "uid": value["uid"],
         "mode": "warp",
         "phase": value["phase"],
+        **({"earlyLocalCapture": True} if early_capture else {}),
+        **bound_guard_journal(value, early_capture, applied),
         "interfaceName": interface_name,
         "socketName": value["socketName"],
         "pid": pid,
@@ -3583,7 +3534,15 @@ def cgnat_only_routes(routes, family):
     return True
 
 
-def inactive_early_lookup(rule, family):
+def inactive_early_lookup(rule, family, allow_routed=False, observed=None):
+    def accepted(routed):
+        if observed is not None:
+            # A foreign lookup can become active after this snapshot. Reserve
+            # the early guard whenever a permitted lookup exists, even if its
+            # table is empty or its default is currently suppressed.
+            observed.append(allow_routed or routed)
+        return True
+
     selector_keys = {
         "priority", "pref", "src", "dst", "iif", "oif", "fwmark", "fwmask",
         "uidrange", "ipproto", "sport", "dport", "tos", "protocol", "table", "lookup",
@@ -3608,6 +3567,7 @@ def inactive_early_lookup(rule, family):
             (ipaddress.ip_network("fc00::/7"), ipaddress.ip_network("fe80::/10"),
              ipaddress.ip_network("::1/128"), ipaddress.ip_network("ff00::/8"))
         )
+        routed = False
         for route in routes:
             if (not isinstance(route, dict) or route.get("type", "unicast") != "unicast"
                     or not isinstance(route.get("dst"), str)):
@@ -3623,10 +3583,21 @@ def inactive_early_lookup(rule, family):
                 return False
             if network.prefixlen == 0:
                 continue
-            if (not isinstance(route.get("dev"), str) or not route["dev"]
-                    or "gateway" in route or "via" in route
-                    or "nexthops" in route or "multipath" in route or "nhid" in route or "encap" in route):
+            # A specific route is not inert: only an already planned early
+            # local-output capture can keep it from bypassing the classifier.
+            if not allow_routed:
                 return False
+            routed = True
+            if (not isinstance(route.get("dev"), str) or not route["dev"]
+                    or "via" in route or "nexthops" in route or "multipath" in route
+                    or "nhid" in route or "encap" in route):
+                return False
+            if "gateway" in route:
+                try:
+                    if ipaddress.ip_address(route["gateway"]).version != family:
+                        return False
+                except (TypeError, ValueError):
+                    return False
             if not any(network.subnet_of(safe) for safe in safe_networks):
                 return False
             try:
@@ -3634,7 +3605,7 @@ def inactive_early_lookup(rule, family):
                     return False
             except HelperError:
                 return False
-        return True
+        return accepted(routed)
     if type(table) is not int and not (isinstance(table, str) and re.fullmatch(r"[0-9]{1,10}", table)):
         return False
     table = int(table)
@@ -3648,7 +3619,11 @@ def inactive_early_lookup(rule, family):
         routes = query_ip_json(
             ["-" + str(family), "route", "show", "table", str(table)], allow_missing=True
         )
-        return routes == [] or cgnat_only_routes(routes, family)
+        if routes == []:
+            return accepted(False)
+        if allow_routed and cgnat_only_routes(routes, family):
+            return accepted(True)
+        return False
     except HelperError:
         return False
     except ValueError:
@@ -4485,6 +4460,8 @@ def validate_route_network_state(
     owned_warp_relay=None,
     owned_classifier_auxiliary=(),
     before_tunnel=False,
+    early_capture=False,
+    reject_foreign_lookups=False,
     _handover_consumed=False,
 ):
     if before_tunnel and (interface_name is not None or allow_managed_vpn_handover or
@@ -4610,9 +4587,13 @@ def validate_route_network_state(
             owned_warp_relay=owned_warp_relay,
             owned_classifier_auxiliary=owned_classifier_auxiliary,
             before_tunnel=before_tunnel,
+            early_capture=early_capture,
+            reject_foreign_lookups=reject_foreign_lookups,
             _handover_consumed=True,
         )
 
+    needs_early_capture = False
+    low_priority_rule = False
     for family in FAMILIES:
         routes = query_ip_json(
             ["-" + str(family), "route", "show", "table", str(ROUTE_TABLE)],
@@ -4641,6 +4622,8 @@ def validate_route_network_state(
             if rule in remaining_auxiliary:
                 remaining_auxiliary.remove(rule)
                 continue
+            if priority <= EARLY_CONTINUE_PRIORITY and not is_standard_local_rule(rule, priority):
+                low_priority_rule = True
             if priority in reserved:
                 raise HelperError("An Ozero route rule priority is already in use")
             if priority < TUNNEL_PRIORITY and not is_standard_local_rule(rule, priority):
@@ -4651,7 +4634,15 @@ def validate_route_network_state(
                     table, device, owner = conflict
                     if report_conflict(table, device, owner):
                         return recheck_after_handover()
-                if inactive_early_lookup(rule, family) or inert_early_control_flow(rule, priority):
+                observed = []
+                if inactive_early_lookup(rule, family, allow_routed=early_capture, observed=observed):
+                    if reject_foreign_lookups:
+                        if unresolved_priority is None:
+                            unresolved_priority = priority
+                    else:
+                        needs_early_capture = needs_early_capture or any(observed)
+                    continue
+                if inert_early_control_flow(rule, priority):
                     continue
                 if unresolved_priority is None:
                     unresolved_priority = priority
@@ -4684,11 +4675,15 @@ def validate_route_network_state(
                 if report_conflict(table, device, owner):
                     return recheck_after_handover()
 
+    if needs_early_capture and low_priority_rule:
+        raise HelperError("An earlier routing rule conflicts with the local route guard")
+
     dns_device = conflicting_resolved_dns_tunnel(interface_name)
     if dns_device is not None:
         table, device, owner = dns_device
         if report_conflict(table, device, owner):
             return recheck_after_handover()
+    return needs_early_capture
 
 
 def routing_number(value):
@@ -4758,143 +4753,6 @@ def singbox_redirect_mark_present():
         ):
             return True
     return False
-
-
-def selected_full_tunnel_devices(uid, exclude_ozero=False):
-    links = query_ip_json(["-d", "link", "show"])
-    if not isinstance(links, list):
-        raise HelperError("The local link state could not be inspected")
-    tunnels = {
-        link["ifname"]
-        for link in links
-        if isinstance(link, dict)
-        and isinstance(link.get("ifname"), str)
-        and re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", link["ifname"])
-        and (not exclude_ozero or link["ifname"] not in {"ozero0", "ozero-fptn", "ozero-urnet", "ozero-sbox"})
-        and "UP" in link.get("flags", [])
-        and isinstance(link.get("linkinfo"), dict)
-        and link["linkinfo"].get("info_kind") in {"tun", "wireguard", "vti", "vti6", "xfrm", "ovpn"}
-    }
-    if not tunnels:
-        return set()
-    candidates = set()
-    for family, destinations, halves in (
-        (4, ("1.1.1.1", "149.112.112.112"), {"0.0.0.0/1", "128.0.0.0/1"}),
-        (6, ("2606:4700:4700::1111", "2620:fe::fe"), {"::/1", "8000::/1"}),
-    ):
-        routes = query_ip_json(["-" + str(family), "route", "show", "table", "all"])
-        if not isinstance(routes, list):
-            raise HelperError("The local route table could not be inspected")
-        prefixes = {}
-        for route in routes:
-            if not isinstance(route, dict):
-                continue
-            device = route.get("dev")
-            destination = route.get("dst")
-            if device in tunnels and isinstance(destination, str):
-                key = (device, str(route.get("table", "main")))
-                prefixes.setdefault(key, set()).add(destination)
-        eligible = {
-            device for (device, _), values in prefixes.items()
-            if values & {"default", "0.0.0.0/0", "::/0"} or halves <= values
-        }
-        if not eligible:
-            continue
-        selected = set()
-        missing_ipv6 = 0
-        for destination in destinations:
-            try:
-                lookup = query_ip_json(["-" + str(family), "route", "get", destination, "uid", str(uid)])
-            except UnreachableIpv6Observation:
-                if family != 6:
-                    raise
-                missing_ipv6 += 1
-                continue
-            if not isinstance(lookup, list) or not lookup or any(
-                not isinstance(row, dict) or not isinstance(row.get("dev"), str) for row in lookup
-            ):
-                raise HelperError("The local route table could not be inspected")
-            selected.update(row["dev"] for row in lookup)
-        if missing_ipv6 != len(destinations):
-            if missing_ipv6 or len(selected) != 1:
-                raise AmbiguousTunnelObservationError("The active tunnel route is ambiguous")
-            candidates.update(eligible & selected)
-        # Both unmarked IPv6 probes can have no route while a separate marked
-        # tunnel handles traffic. Always inspect marked ownership below.
-        # sing-tun can redirect local traffic in nftables before its marked
-        # policy lookup. An ordinary route get then still selects the uplink.
-        rules = query_ip_json(["-" + str(family), "rule", "show"])
-        marked_tables = redirect_mark_tables(rules)
-        marked_devices = {
-            device for (device, table), values in prefixes.items()
-            if routing_number(table) in marked_tables
-            and (values & {"default", "0.0.0.0/0", "::/0"} or halves <= values)
-        }
-        if not marked_devices:
-            continue
-        marked_selected = set()
-        for destination in destinations:
-            lookup = query_ip_json([
-                "-" + str(family), "route", "get", destination, "mark", "0x2023", "uid", str(uid),
-            ])
-            if not isinstance(lookup, list) or not lookup or any(
-                not isinstance(row, dict) or not isinstance(row.get("dev"), str)
-                or routing_number(row.get("table")) not in marked_tables for row in lookup
-            ):
-                raise HelperError("The marked tunnel route could not be inspected")
-            for row in lookup:
-                table = str(routing_number(row["table"]))
-                values = prefixes.get((row["dev"], table), set())
-                if not (values & {"default", "0.0.0.0/0", "::/0"} or halves <= values):
-                    raise AmbiguousTunnelObservationError("The marked tunnel route is ambiguous")
-                marked_selected.add(row["dev"])
-        if len(marked_selected) != 1 or not marked_selected <= marked_devices:
-            raise AmbiguousTunnelObservationError("The marked tunnel route is ambiguous")
-        if not singbox_redirect_mark_present():
-            raise HelperError("The marked tunnel redirect could not be verified")
-        candidates.update(marked_selected)
-    if len(candidates) > 1:
-        raise AmbiguousTunnelObservationError("The active tunnel owner is ambiguous")
-    return candidates
-
-
-def karing_preflight_route(uid):
-    try:
-        candidates = selected_full_tunnel_devices(uid, exclude_ozero=True)
-    except AmbiguousTunnelObservationError:
-        # This RPC only proves whether automatic Karing handover is possible.
-        # Do not turn ambiguity into authorization, or block normal helper
-        # route admission which reports the actual conflict.
-        return {}
-    if len(candidates) != 1:
-        return {}
-    device = next(iter(candidates))
-    owners = list(tunnel_fd_owners(device))
-    if (len(owners) != 1 or owners[0][1] not in {0, uid}
-            or owners[0][2].lower() not in {"karing", "karingservice", "karingservices"}
-            or not karing_executable_verified(owners[0])):
-        return {}
-    return {"interface": device, "owner": "karing"}
-
-
-def karing_executable_verified(owner, proc_root="/proc"):
-    pid, uid, name, start_ticks = owner
-    executable = os.path.join(proc_root, str(pid), "exe")
-    try:
-        target = os.readlink(executable)
-        identity = os.stat(executable)
-        if not (os.path.isabs(target) and os.path.basename(target).lower() == name.lower()
-                and stat.S_ISREG(identity.st_mode) and bool(identity.st_mode & 0o111)
-                and not identity.st_mode & 0o022):
-            return False
-        if target in {"/opt/karing/karing", "/opt/karing/karingService"}:
-            if not karing_packaged_executable_matches(executable, target, identity):
-                return False
-        elif identity.st_uid != uid:
-            return False
-        return proc_start_ticks(pid, proc_root) == start_ticks
-    except OSError:
-        return False
 
 
 def tunnel_fd_is_device(identity):
@@ -5034,6 +4892,387 @@ def describe_conflicting_tunnel(rule, family):
     return None
 
 
+def require_retained_guard_family(family, operations, relay, bridge_rules=(), allow_missing_tunnel_routes=False,
+                                  interface_name=POLICY_TUN_INTERFACE):
+    family_arg = "-" + str(family)
+    if allow_missing_tunnel_routes:
+        missing = require_retained_route_table(
+            family, ROUTE_TABLE, operations, "tunnel_route", interface_name,
+            allow_missing_tunnel_routes=True,
+        )
+    else:
+        missing = require_retained_route_table(family, ROUTE_TABLE, operations, "tunnel_route", interface_name)
+    # Numeric lookup tables avoid dependence on arbitrary local rt_tables aliases.
+    rules = query_ip_json(["-N", family_arg, "rule", "show"])
+    if not isinstance(rules, list):
+        raise HelperError("Network rules could not be inspected")
+    bypass = {obj["value"] for obj in operations if obj["kind"] == "bypass_rule" and obj["family"] == family}
+    seen_bypass = set()
+    mark_count, tunnel_count, relay_count = 0, 0, 0
+    relay_required = relay is not None and (family == 4 or relay.get("ipv6Enabled") is True)
+    fields = {"priority", "pref", "src", "table", "lookup"}
+    remaining_bridge_rules = list(bridge_rules)
+    early = [operation for operation in operations
+             if operation["kind"].startswith("early_") and operation["family"] == family]
+    remaining_early = list(early)
+    has_early_capture = any(operation["kind"] == "early_capture" for operation in early)
+    for rule in rules:
+        if not isinstance(rule, dict) or (priority := route_rule_priority(rule)) is None:
+            raise HelperError("Network rules could not be inspected")
+        if rule in remaining_bridge_rules:
+            remaining_bridge_rules.remove(rule)
+            continue
+        matches = [operation for operation in remaining_early if retained_early_local_rule_matches(rule, operation, family)]
+        if matches:
+            remaining_early.remove(matches[0])
+            continue
+        if priority <= EARLY_CONTINUE_PRIORITY and not is_standard_local_rule(rule, priority):
+            raise retained_policy_rule_changed(family, rule, priority)
+        table = rule.get("table", rule.get("lookup"))
+        if "table" in rule and "lookup" in rule and rule["table"] != rule["lookup"]:
+            raise HelperError("The original policy routing rule table changed")
+        main = table == "main" or parse_rule_integer(table) == 254
+        if priority == BYPASS_PRIORITY and not set(rule) - (fields | {"dst", "dstlen"}) and main:
+            try:
+                destination = retained_bypass_destination(rule, family)
+            except ValueError:
+                raise HelperError("The original bypass route guard changed") from None
+            if rule.get("src", "all") == "all" and destination in bypass and destination not in seen_bypass:
+                seen_bypass.add(destination)
+                continue
+        if priority == MARK_PRIORITY and main and not set(rule) - (fields | {"fwmark", "fwmask"}):
+            mark = rule.get("fwmark")
+            inline_mask = None
+            if isinstance(mark, str) and "/" in mark:
+                mark, inline_mask = mark.split("/", 1)
+            mask = rule.get("fwmask", inline_mask if inline_mask is not None else "0xffffffff")
+            if (
+                rule.get("src", "all") == "all" and parse_rule_integer(mark) == FWMARK
+                and parse_rule_integer(mask) == 0xffffffff
+                and (inline_mask is None or parse_rule_integer(inline_mask) == parse_rule_integer(mask))
+            ):
+                mark_count += 1
+                continue
+        if (
+            priority == TUNNEL_PRIORITY and not set(rule) - fields and rule.get("src", "all") == "all"
+            and parse_rule_integer(table) == ROUTE_TABLE
+        ):
+            tunnel_count += 1
+            continue
+        if priority in {BYPASS_PRIORITY, MARK_PRIORITY, TUNNEL_PRIORITY}:
+            raise retained_policy_rule_changed(family, rule, priority)
+        if priority == TGWSS_MARK_PRIORITY and relay_required and owned_tgwss_mark_rule(rule, family, relay):
+            relay_count += 1
+            continue
+        if priority < TUNNEL_PRIORITY and (
+            is_standard_local_rule(rule, priority)
+            or inactive_early_lookup(rule, family, allow_routed=has_early_capture) or inert_early_control_flow(rule, priority)
+        ):
+            continue
+        if priority <= TUNNEL_PRIORITY:
+            raise retained_policy_rule_changed(family, rule, priority)
+    if (remaining_bridge_rules or remaining_early or seen_bypass != bypass or mark_count != 1
+            or tunnel_count != 1 or relay_count != int(relay_required)):
+        raise HelperError("The original policy routing rules are incomplete")
+    return missing
+
+
+def find_tunnel_fd_owner(interface_name, proc_root="/proc"):
+    owners = list(itertools.islice(tunnel_fd_owners(interface_name, proc_root), 2))
+    if len(owners) > 1:
+        raise AmbiguousTunnelOwnerError("The tunnel owner is ambiguous")
+    return (owners[0][1], owners[0][2]) if len(owners) == 1 else None
+
+
+def wireguard_interfaces():
+    try:
+        validate_installed_executable(WG_PATH)
+        result = subprocess.run(
+            [WG_PATH, "show", "interfaces"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+        )
+    except MissingHelperDependency:
+        # WireGuard is integrated in Linux; NetworkManager can configure a
+        # kernel device even when the separate wg userspace binary is absent.
+        return kernel_wireguard_interfaces()
+    except (HelperError, OSError, subprocess.SubprocessError):
+        raise WireGuardObservationError("WireGuard interfaces could not be inspected") from None
+    if result.returncode != 0 or len(result.stdout) > 8192 or len(result.stderr) > 8192:
+        raise WireGuardObservationError("WireGuard interfaces could not be inspected")
+    try:
+        interfaces = result.stdout.decode("ascii", "strict").split()
+    except UnicodeDecodeError:
+        raise WireGuardObservationError("WireGuard returned invalid interface data") from None
+    if any(re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", name) is None for name in interfaces):
+        raise WireGuardObservationError("WireGuard returned invalid interface data")
+    return set(interfaces)
+
+
+def kernel_wireguard_interfaces():
+    try:
+        links = query_ip_json(["-d", "link", "show", "type", "wireguard"])
+    except HelperError as failure:
+        raise WireGuardObservationError("WireGuard interfaces could not be inspected") from failure
+    if not isinstance(links, list):
+        raise WireGuardObservationError("WireGuard returned invalid interface data")
+    names = set()
+    for link in links:
+        if (
+            not isinstance(link, dict) or not isinstance(link.get("ifname"), str)
+            or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", link["ifname"]) is None
+            or not isinstance(link.get("linkinfo"), dict) or link["linkinfo"].get("info_kind") != "wireguard"
+            or link["ifname"] in names
+        ):
+            raise WireGuardObservationError("WireGuard returned invalid interface data")
+        names.add(link["ifname"])
+    return names
+
+
+def validate_bridge_host_state(value):
+    if not isinstance(value, dict) or value.get("phase") not in ("captured", "mutating", "restoring", "restored"):
+        raise HelperError("The Bridge host journal is invalid")
+    phase = value["phase"]
+    if set(value) != ({"sysctls", "phase", "restoreLinks", "restoreRedirects"} if phase == "restoring" else {"sysctls", "phase"}):
+        raise HelperError("The Bridge host journal is invalid")
+    records = require_list(value["sysctls"], 0, 3 * (MAX_BRIDGE_HOST_LINKS + 1) + 3,
+                           "The Bridge host journal is invalid")
+    identities = {}
+    seen = {}
+    for record in records:
+        if not isinstance(record, dict):
+            raise HelperError("The Bridge host journal is invalid")
+        kind, name, original = record.get("kind"), record.get("name"), record.get("original")
+        if kind in ("ipv4Forward", "ipv4AcceptRedirects"):
+            if set(record) != {"kind", "original"} or type(original) is not int or original not in (0, 1):
+                raise HelperError("The Bridge host journal is invalid")
+        elif kind in ("ipv4LinkForward", "ipv6Forward", "ipv6AcceptRa"):
+            if not isinstance(name, str) or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", name) is None:
+                raise HelperError("The Bridge host journal is invalid")
+            if type(original) is not int or original not in ((1,) if kind == "ipv6AcceptRa" else (0, 1)):
+                raise HelperError("The Bridge host journal is invalid")
+            fields = {"kind", "name", "original"}
+            if name in ("all", "default"):
+                if kind != "ipv6Forward" and name == "all":
+                    raise HelperError("The Bridge host journal is invalid")
+            else:
+                index = record.get("ifindex")
+                if name in (".", "..") or type(index) is not int or not 0 < index <= 2147483647:
+                    raise HelperError("The Bridge host journal is invalid")
+                if identities.setdefault(name, index) != index:
+                    raise HelperError("The Bridge host journal is invalid")
+                fields.add("ifindex")
+            if set(record) != fields:
+                raise HelperError("The Bridge host journal is invalid")
+        else:
+            raise HelperError("The Bridge host journal is invalid")
+        if (kind, name) in seen:
+            raise HelperError("The Bridge host journal is invalid")
+        seen[kind, name] = original
+    ipv4 = {(kind, name) for kind, name in seen if kind.startswith("ipv4")}
+    ipv6 = set(seen) - ipv4
+    if ("ipv4Forward", None) not in seen or ("ipv6Forward", "all") not in seen:
+        raise HelperError("The Bridge host journal is invalid")
+    if seen["ipv4Forward", None] == 0:
+        if ("ipv4LinkForward", "default") not in seen or ("ipv4AcceptRedirects", None) not in seen:
+            raise HelperError("The Bridge host journal is invalid")
+    elif ipv4 != {("ipv4Forward", None)}:
+        raise HelperError("The Bridge host journal is invalid")
+    if seen["ipv6Forward", "all"] == 0:
+        if ("ipv6Forward", "default") not in seen or any(
+            kind == "ipv6AcceptRa" and ("ipv6Forward", name) not in seen for kind, name in ipv6
+        ):
+            raise HelperError("The Bridge host journal is invalid")
+    elif ipv6 != {("ipv6Forward", "all")}:
+        raise HelperError("The Bridge host journal is invalid")
+    result = {"sysctls": records, "phase": phase}
+    if phase == "restoring":
+        restore_links = require_list(value["restoreLinks"], 0, 2 * (MAX_BRIDGE_HOST_LINKS + 1),
+                                     "The Bridge host journal is invalid")
+        allowed = {kind + ":" + name for (kind, name), original in seen.items()
+                   if kind in ("ipv4LinkForward", "ipv6Forward") and name != "all" and original == 1}
+        redirects = value["restoreRedirects"]
+        if (any(not isinstance(key, str) or key not in allowed for key in restore_links)
+                or len(set(restore_links)) != len(restore_links) or type(redirects) is not bool
+                or (redirects and seen.get(("ipv4AcceptRedirects", None)) != 0)):
+            raise HelperError("The Bridge host journal is invalid")
+        result.update(restoreLinks=restore_links, restoreRedirects=redirects)
+    return result
+
+
+def validate_bridge_probe_lookups(value, plan, early_capture=False):
+    records = require_list(value, 1, len(plan["bridgeRouteTables"]), "The Bridge probe journal is invalid")
+    result = []
+    seen_parents, seen_names, seen_links = set(), set(), set()
+    previous_slot = -1
+    for record in records:
+        fields = {"slot", "parentUuid", "interfaceName", "linkIndex", "applied"}
+        if (not isinstance(record, dict) or set(record) != (fields | {"early"} if early_capture else fields)
+                or (early_capture and record["early"] is not True)):
+            raise HelperError("The Bridge probe journal is invalid")
+        slot, index, applied = record["slot"], record["linkIndex"], record["applied"]
+        name = validate_interface_name(record["interfaceName"])
+        parent = validate_uuid(record["parentUuid"])
+        if (
+            type(slot) is not int or not previous_slot < slot < len(plan["bridgeRouteTables"])
+            or type(index) is not int or not 0 < index <= 2147483647
+            or type(applied) is not int or not 0 <= applied <= 3
+            or name == POLICY_TUN_INTERFACE or parent in seen_parents or name in seen_names or index in seen_links
+        ):
+            raise HelperError("The Bridge probe journal is invalid")
+        if result and result[-1]["applied"] != 3 and applied != 0:
+            raise HelperError("The Bridge probe journal startup order is invalid")
+        seen_parents.add(parent)
+        seen_names.add(name)
+        seen_links.add(index)
+        previous_slot = slot
+        result.append(dict(record, parentUuid=parent, interfaceName=name))
+    return result
+
+
+def selected_full_tunnel_devices(uid, exclude_ozero=False):
+    links = query_ip_json(["-d", "link", "show"])
+    if not isinstance(links, list):
+        raise HelperError("The local link state could not be inspected")
+    tunnels = {
+        link["ifname"]
+        for link in links
+        if isinstance(link, dict)
+        and isinstance(link.get("ifname"), str)
+        and re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", link["ifname"])
+        and (not exclude_ozero or link["ifname"] not in {"ozero0", "ozero-fptn", "ozero-urnet", "ozero-sbox"})
+        and "UP" in link.get("flags", [])
+        and isinstance(link.get("linkinfo"), dict)
+        and link["linkinfo"].get("info_kind") in {"tun", "wireguard", "vti", "vti6", "xfrm", "ovpn"}
+    }
+    if not tunnels:
+        return set()
+    candidates = set()
+    for family, destinations, halves in (
+        (4, ("1.1.1.1", "149.112.112.112"), {"0.0.0.0/1", "128.0.0.0/1"}),
+        (6, ("2606:4700:4700::1111", "2620:fe::fe"), {"::/1", "8000::/1"}),
+    ):
+        routes = query_ip_json(["-" + str(family), "route", "show", "table", "all"])
+        if not isinstance(routes, list):
+            raise HelperError("The local route table could not be inspected")
+        prefixes = {}
+        for route in routes:
+            if not isinstance(route, dict):
+                continue
+            device = route.get("dev")
+            destination = route.get("dst")
+            if device in tunnels and isinstance(destination, str):
+                key = (device, str(route.get("table", "main")))
+                prefixes.setdefault(key, set()).add(destination)
+        eligible = {
+            device for (device, _), values in prefixes.items()
+            if values & {"default", "0.0.0.0/0", "::/0"} or halves <= values
+        }
+        if not eligible:
+            continue
+        selected = set()
+        missing_ipv6 = 0
+        for destination in destinations:
+            try:
+                lookup = query_ip_json(["-" + str(family), "route", "get", destination, "uid", str(uid)])
+            except UnreachableIpv6Observation:
+                if family != 6:
+                    raise
+                missing_ipv6 += 1
+                continue
+            if not isinstance(lookup, list) or not lookup or any(
+                not isinstance(row, dict) or not isinstance(row.get("dev"), str) for row in lookup
+            ):
+                raise HelperError("The local route table could not be inspected")
+            selected.update(row["dev"] for row in lookup)
+        if missing_ipv6 != len(destinations):
+            if missing_ipv6 or len(selected) != 1:
+                raise AmbiguousTunnelObservationError("The active tunnel route is ambiguous")
+            candidates.update(eligible & selected)
+        # Both unmarked IPv6 probes can have no route while a separate marked
+        # tunnel handles traffic. Always inspect marked ownership below.
+        # sing-tun can redirect local traffic in nftables before its marked
+        # policy lookup. An ordinary route get then still selects the uplink.
+        rules = query_ip_json(["-" + str(family), "rule", "show"])
+        marked_tables = redirect_mark_tables(rules)
+        marked_devices = {
+            device for (device, table), values in prefixes.items()
+            if routing_number(table) in marked_tables
+            and (values & {"default", "0.0.0.0/0", "::/0"} or halves <= values)
+        }
+        if not marked_devices:
+            continue
+        marked_selected = set()
+        for destination in destinations:
+            lookup = query_ip_json([
+                "-" + str(family), "route", "get", destination, "mark", "0x2023", "uid", str(uid),
+            ])
+            if not isinstance(lookup, list) or not lookup or any(
+                not isinstance(row, dict) or not isinstance(row.get("dev"), str)
+                or routing_number(row.get("table")) not in marked_tables for row in lookup
+            ):
+                raise HelperError("The marked tunnel route could not be inspected")
+            for row in lookup:
+                table = str(routing_number(row["table"]))
+                values = prefixes.get((row["dev"], table), set())
+                if not (values & {"default", "0.0.0.0/0", "::/0"} or halves <= values):
+                    raise AmbiguousTunnelObservationError("The marked tunnel route is ambiguous")
+                marked_selected.add(row["dev"])
+        if len(marked_selected) != 1 or not marked_selected <= marked_devices:
+            raise AmbiguousTunnelObservationError("The marked tunnel route is ambiguous")
+        if not singbox_redirect_mark_present():
+            raise HelperError("The marked tunnel redirect could not be verified")
+        candidates.update(marked_selected)
+    if len(candidates) > 1:
+        raise AmbiguousTunnelObservationError("The active tunnel owner is ambiguous")
+    return candidates
+
+
+def karing_preflight_route(uid):
+    try:
+        candidates = selected_full_tunnel_devices(uid, exclude_ozero=True)
+    except AmbiguousTunnelObservationError:
+        # This RPC only proves whether automatic Karing handover is possible.
+        # Do not turn ambiguity into authorization, or block normal helper
+        # route admission which reports the actual conflict.
+        return {}
+    if len(candidates) != 1:
+        return {}
+    device = next(iter(candidates))
+    owners = list(tunnel_fd_owners(device))
+    if (len(owners) != 1 or owners[0][1] not in {0, uid}
+            or owners[0][2].lower() not in {"karing", "karingservice", "karingservices"}
+            or not karing_executable_verified(owners[0])):
+        return {}
+    return {"interface": device, "owner": "karing"}
+
+
+def karing_executable_verified(owner, proc_root="/proc"):
+    pid, uid, name, start_ticks = owner
+    executable = os.path.join(proc_root, str(pid), "exe")
+    try:
+        target = os.readlink(executable)
+        identity = os.stat(executable)
+        if not (os.path.isabs(target) and os.path.basename(target).lower() == name.lower()
+                and stat.S_ISREG(identity.st_mode) and bool(identity.st_mode & 0o111)
+                and not identity.st_mode & 0o022):
+            return False
+        if target in {"/opt/karing/karing", "/opt/karing/karingService"}:
+            if not karing_packaged_executable_matches(executable, target, identity):
+                return False
+        elif identity.st_uid != uid:
+            return False
+        return proc_start_ticks(pid, proc_root) == start_ticks
+    except OSError:
+        return False
+
+
 def retained_bypass_destination(rule, family):
     # iprule JSON prints a plain dst and a separate dstlen for non-host rules;
     # other printers include the prefix in dst. Both must name the exact lease.
@@ -5110,136 +5349,69 @@ def retained_policy_rule_changed(family, rule, priority):
     )
 
 
-def require_retained_guard_family(family, operations, relay, bridge_rules=(), allow_missing_tunnel_routes=False,
-                                  interface_name=POLICY_TUN_INTERFACE):
-    family_arg = "-" + str(family)
-    if allow_missing_tunnel_routes:
-        missing = require_retained_route_table(
-            family, ROUTE_TABLE, operations, "tunnel_route", interface_name,
-            allow_missing_tunnel_routes=True,
-        )
-    else:
-        missing = require_retained_route_table(family, ROUTE_TABLE, operations, "tunnel_route", interface_name)
-    # Numeric lookup tables avoid dependence on arbitrary local rt_tables aliases.
-    rules = query_ip_json(["-N", family_arg, "rule", "show"])
+def retained_early_local_rule_matches(rule, operation, family):
+    """Match only one exact journalled early rule, including its selector and action."""
+    kind = operation["kind"]
+    priority = route_rule_priority(rule)
+    common = {"priority", "pref", "src"}
+    if rule.get("src", "all") != "all" or ("priority" in rule and "pref" in rule):
+        return False
+    if kind == "early_capture":
+        return (priority == EARLY_CAPTURE_PRIORITY and not set(rule) - (common | {"iif", "table", "lookup"})
+                and rule.get("iif") == "lo" and not ("table" in rule and "lookup" in rule)
+                and parse_rule_integer(rule.get("table", rule.get("lookup"))) == ROUTE_TABLE)
+    if kind == "early_reject":
+        # iproute2 -j -N renders FR_ACT_UNREACHABLE (linux/fib_rules.h) as "7".
+        return (priority == EARLY_REJECT_PRIORITY and not set(rule) - (common | {"iif", "action", "unreachable"})
+                and rule.get("iif") == "lo"
+                and ((rule.get("action") in ("unreachable", "7") and "unreachable" not in rule)
+                     or ("action" not in rule and "unreachable" in rule and rule["unreachable"] is None)))
+    if kind == "early_continue":
+        return (priority == EARLY_CONTINUE_PRIORITY and not set(rule) - (common | {"action", "nop"})
+                and ((rule.get("action") == "nop" and "nop" not in rule)
+                     or ("action" not in rule and "nop" in rule and rule["nop"] is None)))
+    if (rule.get("action") not in (None, "goto") or type(rule.get("goto")) is not int
+            or rule["goto"] != EARLY_CONTINUE_PRIORITY):
+        return False
+    if kind == "early_bypass":
+        if priority != EARLY_BYPASS_PRIORITY or set(rule) - (common | {"action", "goto", "dst", "dstlen"}):
+            return False
+        try:
+            return retained_bypass_destination(rule, family) == operation["value"]
+        except ValueError:
+            return False
+    if kind == "early_mark":
+        if priority != EARLY_MARK_PRIORITY or set(rule) - (common | {"action", "goto", "fwmark", "fwmask"}):
+            return False
+        mark = rule.get("fwmark")
+        inline_mask = None
+        if isinstance(mark, str) and "/" in mark:
+            mark, inline_mask = mark.split("/", 1)
+        mask = rule.get("fwmask", inline_mask if inline_mask is not None else "0xffffffff")
+        return (parse_rule_integer(mark) == operation["value"] and parse_rule_integer(mask) == 0xffffffff
+                and (inline_mask is None or parse_rule_integer(inline_mask) == parse_rule_integer(mask)))
+    return False
+
+
+def require_early_local_guard(plan, family, include_capture):
+    """Read back the exact early rules and reject colliding earlier policy rules."""
+    expected = [operation for operation in planned_route_operations(plan, early_capture=True)
+                if operation["kind"].startswith("early_") and operation["family"] == family
+                and (include_capture or operation["kind"] != "early_capture")]
+    rules = query_ip_json(["-N", "-" + str(family), "rule", "show"])
     if not isinstance(rules, list):
-        raise HelperError("Network rules could not be inspected")
-    bypass = {obj["value"] for obj in operations if obj["kind"] == "bypass_rule" and obj["family"] == family}
-    seen_bypass = set()
-    mark_count, tunnel_count, relay_count = 0, 0, 0
-    relay_required = relay is not None and (family == 4 or relay.get("ipv6Enabled") is True)
-    fields = {"priority", "pref", "src", "table", "lookup"}
-    remaining_bridge_rules = list(bridge_rules)
+        raise HelperError("The early local route guard could not be inspected")
     for rule in rules:
         if not isinstance(rule, dict) or (priority := route_rule_priority(rule)) is None:
-            raise HelperError("Network rules could not be inspected")
-        if rule in remaining_bridge_rules:
-            remaining_bridge_rules.remove(rule)
+            raise HelperError("The early local route guard could not be inspected")
+        if priority > EARLY_CONTINUE_PRIORITY or is_standard_local_rule(rule, priority):
             continue
-        table = rule.get("table", rule.get("lookup"))
-        if "table" in rule and "lookup" in rule and rule["table"] != rule["lookup"]:
-            raise HelperError("The original policy routing rule table changed")
-        main = table == "main" or parse_rule_integer(table) == 254
-        if priority == BYPASS_PRIORITY and not set(rule) - (fields | {"dst", "dstlen"}) and main:
-            try:
-                destination = retained_bypass_destination(rule, family)
-            except ValueError:
-                raise HelperError("The original bypass route guard changed") from None
-            if rule.get("src", "all") == "all" and destination in bypass and destination not in seen_bypass:
-                seen_bypass.add(destination)
-                continue
-        if priority == MARK_PRIORITY and main and not set(rule) - (fields | {"fwmark", "fwmask"}):
-            mark = rule.get("fwmark")
-            inline_mask = None
-            if isinstance(mark, str) and "/" in mark:
-                mark, inline_mask = mark.split("/", 1)
-            mask = rule.get("fwmask", inline_mask if inline_mask is not None else "0xffffffff")
-            if (
-                rule.get("src", "all") == "all" and parse_rule_integer(mark) == FWMARK
-                and parse_rule_integer(mask) == 0xffffffff
-                and (inline_mask is None or parse_rule_integer(inline_mask) == parse_rule_integer(mask))
-            ):
-                mark_count += 1
-                continue
-        if (
-            priority == TUNNEL_PRIORITY and not set(rule) - fields and rule.get("src", "all") == "all"
-            and parse_rule_integer(table) == ROUTE_TABLE
-        ):
-            tunnel_count += 1
-            continue
-        if priority in {BYPASS_PRIORITY, MARK_PRIORITY, TUNNEL_PRIORITY}:
-            raise retained_policy_rule_changed(family, rule, priority)
-        if priority == TGWSS_MARK_PRIORITY and relay_required and owned_tgwss_mark_rule(rule, family, relay):
-            relay_count += 1
-            continue
-        if priority < TUNNEL_PRIORITY and (
-            is_standard_local_rule(rule, priority)
-            or inactive_early_lookup(rule, family) or inert_early_control_flow(rule, priority)
-        ):
-            continue
-        if priority <= TUNNEL_PRIORITY:
-            raise retained_policy_rule_changed(family, rule, priority)
-    if remaining_bridge_rules or seen_bypass != bypass or mark_count != 1 or tunnel_count != 1 or relay_count != int(relay_required):
-        raise HelperError("The original policy routing rules are incomplete")
-    return missing
-
-
-def find_tunnel_fd_owner(interface_name, proc_root="/proc"):
-    owners = list(itertools.islice(tunnel_fd_owners(interface_name, proc_root), 2))
-    if len(owners) > 1:
-        raise AmbiguousTunnelOwnerError("The tunnel owner is ambiguous")
-    return (owners[0][1], owners[0][2]) if len(owners) == 1 else None
-
-
-def wireguard_interfaces():
-    try:
-        validate_installed_executable(WG_PATH)
-        result = subprocess.run(
-            [WG_PATH, "show", "interfaces"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=IP_TIMEOUT_SECONDS,
-            check=False,
-            close_fds=True,
-            env=SAFE_ENVIRONMENT,
-            shell=False,
-        )
-    except MissingHelperDependency:
-        # WireGuard is integrated in Linux; NetworkManager can configure a
-        # kernel device even when the separate wg userspace binary is absent.
-        return kernel_wireguard_interfaces()
-    except (HelperError, OSError, subprocess.SubprocessError):
-        raise WireGuardObservationError("WireGuard interfaces could not be inspected") from None
-    if result.returncode != 0 or len(result.stdout) > 8192 or len(result.stderr) > 8192:
-        raise WireGuardObservationError("WireGuard interfaces could not be inspected")
-    try:
-        interfaces = result.stdout.decode("ascii", "strict").split()
-    except UnicodeDecodeError:
-        raise WireGuardObservationError("WireGuard returned invalid interface data") from None
-    if any(re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", name) is None for name in interfaces):
-        raise WireGuardObservationError("WireGuard returned invalid interface data")
-    return set(interfaces)
-
-
-def kernel_wireguard_interfaces():
-    try:
-        links = query_ip_json(["-d", "link", "show", "type", "wireguard"])
-    except HelperError as failure:
-        raise WireGuardObservationError("WireGuard interfaces could not be inspected") from failure
-    if not isinstance(links, list):
-        raise WireGuardObservationError("WireGuard returned invalid interface data")
-    names = set()
-    for link in links:
-        if (
-            not isinstance(link, dict) or not isinstance(link.get("ifname"), str)
-            or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", link["ifname"]) is None
-            or not isinstance(link.get("linkinfo"), dict) or link["linkinfo"].get("info_kind") != "wireguard"
-            or link["ifname"] in names
-        ):
-            raise WireGuardObservationError("WireGuard returned invalid interface data")
-        names.add(link["ifname"])
-    return names
+        matches = [operation for operation in expected if retained_early_local_rule_matches(rule, operation, family)]
+        if len(matches) != 1:
+            raise HelperError("The early local route guard conflicts with another routing rule")
+        expected.remove(matches[0])
+    if expected:
+        raise HelperError("The early local route guard is incomplete")
 
 
 def bridge_return_routes(operation, *, owned_only=False, local=False):
@@ -5367,7 +5539,8 @@ def bridge_probe_table(record):
 
 
 def bridge_probe_priority(record):
-    return BRIDGE_PROBE_RULE_BASE + record["slot"]
+    base = BRIDGE_PROBE_EARLY_RULE_BASE if record.get("early") is True else BRIDGE_PROBE_RULE_BASE
+    return base + record["slot"]
 
 
 def bridge_probe_route_command(record, kind, verb):
@@ -5510,7 +5683,7 @@ def bridge_ipv6_link_addresses(interface_name, link_index):
     return ready
 
 
-def bridge_probe_descriptors(policy_state, bridge_interface):
+def bridge_probe_descriptors(policy_state, bridge_interface, early_capture=False):
     # The exact set of native Bridge interfaces was admitted by
     # validate_singbox_run_leases. No application-supplied lookup fields exist.
     if not any(ipaddress.ip_interface(address).version == 6 for address in policy_state["addresses"]):
@@ -5550,14 +5723,14 @@ def bridge_probe_descriptors(policy_state, bridge_interface):
         if parent.get("linkIndex") != link_index:
             raise HelperError("The original native Bridge probe link identity is unavailable; reconnect its target")
         result.append({"slot": slot, "parentUuid": parent["uuid"], "interfaceName": interface_name,
-                       "linkIndex": link_index, "applied": 0})
+                       "linkIndex": link_index, "applied": 0, **({"early": True} if early_capture else {})})
     return result
 
 
 def prepare_bridge_probe_lookups(route_state, policy_state, bridge_interface):
     if "bridgeProbeLookups" in route_state:
         raise HelperError("The policy already owns Bridge probe lookups")
-    records = bridge_probe_descriptors(policy_state, bridge_interface)
+    records = bridge_probe_descriptors(policy_state, bridge_interface, route_state.get("earlyLocalCapture", False))
     for record in records:
         require_bridge_probe_slot_empty(record)
     if not records:
@@ -5577,7 +5750,7 @@ def prepare_bridge_probe_lookups(route_state, policy_state, bridge_interface):
 
 
 def require_retained_bridge_probe_lookups(route_state, policy_state, bridge_interface):
-    expected = bridge_probe_descriptors(policy_state, bridge_interface)
+    expected = bridge_probe_descriptors(policy_state, bridge_interface, route_state.get("earlyLocalCapture", False))
     actual = route_state.get("bridgeProbeLookups", [])
     if [dict(record, applied=0) for record in actual] != expected:
         raise HelperError("The original native Bridge probe lookup ownership changed")
@@ -6157,7 +6330,33 @@ def retire_retained_bridge_resources(route_state, cleanup):
             raise HelperError("The original Bridge resources could not be retired underneath the guard")
 
 
+def early_local_rule_command(operation, action):
+    kind = operation["kind"]
+    family = "-" + str(operation["family"])
+    command = [family, "rule", action]
+    if kind == "early_continue":
+        return command + ["priority", str(EARLY_CONTINUE_PRIORITY), "nop"]
+    if kind == "early_bypass":
+        return command + ["priority", str(EARLY_BYPASS_PRIORITY), "to", operation["value"],
+                          "goto", str(EARLY_CONTINUE_PRIORITY)]
+    if kind == "early_mark":
+        return command + ["priority", str(EARLY_MARK_PRIORITY), "fwmark", str(operation["value"]) + "/0xffffffff",
+                          "goto", str(EARLY_CONTINUE_PRIORITY)]
+    if kind == "early_capture":
+        return command + ["priority", str(EARLY_CAPTURE_PRIORITY), "iif", "lo", "lookup", str(ROUTE_TABLE)]
+    if kind == "early_reject":
+        return command + ["priority", str(EARLY_REJECT_PRIORITY), "iif", "lo", "unreachable"]
+    raise HelperError("The early local route guard is invalid")
+
+
 def add_route_operation(operation, plan, dns_backend=None, link_index=None, owner=None):
+    if operation["kind"].startswith("early_"):
+        if operation["kind"] == "early_capture":
+            require_early_local_guard(plan, operation["family"], include_capture=False)
+        run_ip(early_local_rule_command(operation, "add"))
+        if operation["kind"] == "early_capture":
+            require_early_local_guard(plan, operation["family"], include_capture=True)
+        return
     if operation["kind"] == "bridge_return_guard":
         if operation not in planned_bridge_return_guards(plan):
             raise HelperError("The Bridge return guard is invalid")
@@ -6273,6 +6472,19 @@ def add_route_operation(operation, plan, dns_backend=None, link_index=None, owne
 
 def remove_route_operation(operation, plan, dns_backend=None, link_index=None, owner=None, bridge_state=None,
                            dns_fingerprint=None):
+    if operation["kind"].startswith("early_"):
+        if link_index is None:
+            priority = {"early_bypass": EARLY_BYPASS_PRIORITY, "early_mark": EARLY_MARK_PRIORITY,
+                        "early_capture": EARLY_CAPTURE_PRIORITY, "early_reject": EARLY_REJECT_PRIORITY,
+                        "early_continue": EARLY_CONTINUE_PRIORITY}[operation["kind"]]
+            rules = query_ip_json(["-" + str(operation["family"]), "rule", "show"])
+            if (not isinstance(rules, list) or any(not isinstance(rule, dict) or route_rule_priority(rule) is None
+                                                   for rule in rules)
+                    or any(route_rule_priority(rule) == priority for rule in rules)):
+                raise HelperError("Early route ownership cannot be established; cleanup must be retried")
+            return
+        run_ip(early_local_rule_command(operation, "del"), allow_missing=True)
+        return
     if operation["kind"] == "bridge_return_guard":
         if operation not in planned_bridge_return_guards(plan):
             raise HelperError("The Bridge return guard is invalid")
@@ -6450,6 +6662,17 @@ def remove_route_operation(operation, plan, dns_backend=None, link_index=None, o
     run_ip(arguments, allow_missing=True)
 
 
+def bound_egress_parents(tunnel_state, uid):
+    interfaces = []
+    for parent_id in policy_parent_ids(tunnel_state):
+        parent = read_state(parent_id)
+        if (not parent or parent["uid"] != uid or parent["phase"] != "active"
+                or not native_policy_egress(parent) or not native_parent_identity_current(parent)):
+            raise HelperError("The bound IPv4 guard lost its original Bridge egress")
+        interfaces.append(parent["interfaceName"])
+    return interfaces
+
+
 def start_routes(lease_id, uid, plan, cancel_event=None, startup_guard_id=None):
     def check_cancelled(include_global=True):
         if (include_global and STOP_REQUESTED) or (cancel_event is not None and cancel_event.is_set()):
@@ -6477,6 +6700,11 @@ def start_routes(lease_id, uid, plan, cancel_event=None, startup_guard_id=None):
     if startup_guard_id is not None and plan["externalTunnel"] and policy_parent_ids(tunnel_state):
         raise HelperError("Startup protection requires a separately scoped native target")
     validate_policy_group_route_plan(tunnel_state, plan)
+    # Preserve the system-level LAN bypass on ordinary hosts. An earlier
+    # foreign lookup that routes LAN or CGNAT cannot be safely admitted in that
+    # mode because the bypass itself precedes classifier policy.
+    allow_early_capture = not (plan["externalTunnel"] and plan["interfaceName"] == POLICY_TUN_INTERFACE
+                               and plan["bypassLan"])
     ensure_tun_interface(plan["interfaceName"], plan)
     state = {
         "version": STATE_VERSION,
@@ -6511,11 +6739,15 @@ def start_routes(lease_id, uid, plan, cancel_event=None, startup_guard_id=None):
         check_cancelled(include_global=False)
         relay_state = find_owned_full_warp_relay(tunnel_state, uid)
         auxiliary_rules, _ = prepare_classifier_auxiliary_cleanup(tunnel_state)
-        validate_route_network_state(
+        capture_required = validate_route_network_state(
             plan["interfaceName"], allow_managed_vpn_handover=plan["consentHandover"], on_handoff=record_handoff,
+            early_capture=allow_early_capture,
+            **({"reject_foreign_lookups": True} if not allow_early_capture else {}),
             **({"owned_warp_relay": relay_state} if relay_state is not None else {}),
             **({"owned_classifier_auxiliary": auxiliary_rules} if auxiliary_rules else {}),
         )
+        if allow_early_capture and capture_required is True:
+            state["earlyLocalCapture"] = True
         check_cancelled(include_global=False)
     except HelperError as failure:
         if state_created:
@@ -6536,7 +6768,8 @@ def start_routes(lease_id, uid, plan, cancel_event=None, startup_guard_id=None):
             raise HelperError("The original tunnel link identity changed during route preflight")
         state["linkIndex"] = link_index
         write_state(state)
-        for operation in planned_route_operations(plan, guard_bridge_returns):
+        for operation in planned_route_operations(plan, guard_bridge_returns,
+                                                  early_capture=state.get("earlyLocalCapture", False)):
             check_cancelled()
             if operation["kind"] == "dns":
                 state["dnsBackend"] = warp_dns_backend()
@@ -6544,6 +6777,11 @@ def start_routes(lease_id, uid, plan, cancel_event=None, startup_guard_id=None):
             # kernel change but before the next state write, stop can still undo it.
             state["applied"].append(operation)
             write_state(state)
+            if operation["kind"] == "bound_egress":
+                parents = bound_egress_parents(tunnel_state, uid)
+                state["boundGuardFingerprint"] = apply_bound_egress(plan, state["uuid"], parents)
+                write_state(state)
+                continue
             try:
                 fingerprint = add_route_operation(operation, plan, state.get("dnsBackend"), state["linkIndex"], state["uuid"])
             except ResolvedNonExclusiveRoot:
@@ -6796,7 +7034,9 @@ def rollback_routes(state):
     cleanup_bridge_probe_lookups(state)
     while state["applied"]:
         operation = state["applied"][-1]
-        if operation["kind"] == "bridge_route_table" and state.get("bridgeReturnGuards") is True:
+        if operation["kind"] == "bound_egress":
+            remove_bound_egress(state)
+        elif operation["kind"] == "bridge_route_table" and state.get("bridgeReturnGuards") is True:
             remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"),
                                    state["uuid"], bridge_state=state)
         elif operation["kind"] == "dns" and state.get("dnsBackend") == "resolved-guarded":
@@ -7080,19 +7320,28 @@ def nft_dns_redirect_present():
 
 
 def nft_dns_redirect_handle(owner, fingerprint_out=None, present_out=None):
+    return owned_nft_table_handle(NFT_DNS_TABLE, owner, fingerprint_out, present_out)
+
+
+def bound_egress_handle(owner, fingerprint_out=None, present_out=None):
+    return owned_nft_table_handle(NFT_BOUND_TABLE, owner, fingerprint_out, present_out)
+
+
+def owned_nft_table_handle(table_name, owner, fingerprint_out, present_out):
     if owner is None:
         return None
     expected = "ozero_" + validate_uuid(owner).replace("-", "")
     if not os.path.lexists(NFT_PATH):
         raise MissingHelperDependency("nft is unavailable")
-    result = run_nft(["-j", "list", "table", "inet", NFT_DNS_TABLE], stage="The DNS redirect could not be inspected")
+    label = "DNS redirect" if table_name == NFT_DNS_TABLE else "bound IPv4 guard"
+    result = run_nft(["-j", "list", "table", "inet", table_name], stage=f"The {label} could not be inspected")
     if result.returncode != 0:
         detail = nft_failure_detail(result)
         if "No such file or directory" in detail or "does not exist" in detail:
             if present_out is not None:
                 present_out.append(False)
             return None
-        raise DnsRedirectError(f"The DNS redirect could not be inspected: {detail}")
+        raise DnsRedirectError(f"The {label} could not be inspected: {detail}")
     try:
         entries = json.loads(result.stdout)["nftables"]
         if not isinstance(entries, list):
@@ -7103,12 +7352,12 @@ def nft_dns_redirect_handle(owner, fingerprint_out=None, present_out=None):
         marker = False
         for entry in entries:
             table = entry.get("table", {})
-            if (table.get("family") == "inet" and table.get("name") == NFT_DNS_TABLE
+            if (table.get("family") == "inet" and table.get("name") == table_name
                     and type(table.get("handle")) is int
                     and table["handle"] > 0):
                 handle = table["handle"]
             chain = entry.get("chain", {})
-            if (chain.get("family") == "inet" and chain.get("table") == NFT_DNS_TABLE
+            if (chain.get("family") == "inet" and chain.get("table") == table_name
                     and chain.get("name") == expected):
                 marker = True
         if handle is not None and marker and fingerprint_out is not None:
@@ -7118,7 +7367,7 @@ def nft_dns_redirect_handle(owner, fingerprint_out=None, present_out=None):
             fingerprint_out.append(hashlib.sha256(serialize_json(rules)).hexdigest())
         return handle if marker else None
     except (ValueError, KeyError, TypeError, AttributeError):
-        raise DnsRedirectError("The DNS redirect ownership could not be inspected") from None
+        raise DnsRedirectError(f"The {label} ownership could not be inspected") from None
 
 
 def apply_nft_dns_redirect(dns_servers, tunnel_ipv6=False, owner=None, interface_name="ozero0"):
@@ -7127,12 +7376,16 @@ def apply_nft_dns_redirect(dns_servers, tunnel_ipv6=False, owner=None, interface
 
 
 def apply_owned_dns_table(ruleset, owner):
+    return apply_owned_nft_table(NFT_DNS_TABLE, nft_dns_redirect_handle, ruleset, owner)
+
+
+def apply_owned_nft_table(table_name, inspect, ruleset, owner):
     if owner is None:
         raise DnsRedirectError("The DNS redirect lease identity is unavailable")
     owner = validate_uuid(owner)
     # Exclusive creation preserves any existing table owned by another process.
-    script = ("create table inet " + NFT_DNS_TABLE + "\n" + ruleset
-              + "add chain inet " + NFT_DNS_TABLE + " ozero_" + owner.replace("-", "") + "\n")
+    script = ("create table inet " + table_name + "\n" + ruleset
+              + "add chain inet " + table_name + " ozero_" + owner.replace("-", "") + "\n")
     result = run_nft(["-f", "-"], input_text=script)
     if result.returncode != 0:
         raise DnsRedirectError(
@@ -7140,19 +7393,23 @@ def apply_owned_dns_table(ruleset, owner):
             f"({nft_failure_detail(result)})"
         )
     fingerprints = []
-    if nft_dns_redirect_handle(owner, fingerprints) is None:
+    if inspect(owner, fingerprints) is None:
         raise DnsRedirectError("The DNS redirect could not be verified after nft applied it")
     return fingerprints[0]
 
 
 def remove_nft_dns_redirect(owner=None, expected_fingerprint=None):
+    remove_owned_nft_table(nft_dns_redirect_handle, owner, expected_fingerprint)
+
+
+def remove_owned_nft_table(inspect, owner, expected_fingerprint):
     if expected_fingerprint is None:
-        handle = nft_dns_redirect_handle(owner)
+        handle = inspect(owner)
         if handle is None:
             return
     else:
         fingerprints, present = [], []
-        handle = nft_dns_redirect_handle(owner, fingerprints, present)
+        handle = inspect(owner, fingerprints, present)
         if present == [False]:
             return  # Exact table is gone; cleanup is idempotent.
         if handle is None or fingerprints != [expected_fingerprint]:
@@ -7168,6 +7425,49 @@ def remove_nft_dns_redirect(owner=None, expected_fingerprint=None):
     raise DnsRedirectError(
         f"The DNS redirect could not be removed: nft exited with status {result.returncode} ({detail})"
     )
+
+
+def bound_egress_ruleset(plan, parent_interfaces=()):
+    # Linux can synthesize a direct IPv4 route for SO_BINDTODEVICE even
+    # after an unreachable RPDB action. Enforce the protected LAN and CGNAT
+    # destinations at LOCAL_OUT as well. Forwarded Bridge packets never hit it.
+    lines = [
+        "table inet " + NFT_BOUND_TABLE + " {",
+        "  chain bound_output {",
+        "    type filter hook output priority 100; policy accept;",
+        "    meta nfproto != ipv4 return",
+        '    meta oifname "lo" return',
+        f"    meta mark {{ {FWMARK}, {TGWSS_FWMARK} }} return",
+    ]
+    for interface in (plan["interfaceName"], *parent_interfaces):
+        lines.append(f'    meta oifname "{validate_interface_name(interface)}" return')
+    for op in planned_route_operations(plan):
+        if op["kind"] == "bypass_rule" and op["family"] == 4:
+            lines.append("    ip daddr " + str(ipaddress.ip_network(op["value"])) + " return")
+    lines.extend([
+        "    ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10 } drop",
+        "  }",
+        "}",
+    ])
+    return "\n".join(lines) + "\n"
+
+
+def apply_bound_egress(plan, owner, parent_interfaces=()):
+    rules = bound_egress_ruleset(plan, parent_interfaces)
+    return apply_owned_nft_table(NFT_BOUND_TABLE, bound_egress_handle, rules, owner)
+
+
+def remove_bound_egress(state):
+    remove_owned_nft_table(bound_egress_handle, state["uuid"], state.get("boundGuardFingerprint"))
+    state.pop("boundGuardFingerprint", None)
+
+
+def require_bound_egress(state):
+    if state.get("earlyLocalCapture"):
+        fingerprints = []
+        if (bound_egress_handle(state["uuid"], fingerprints) is None or
+                fingerprints != [state.get("boundGuardFingerprint")]):
+            raise HelperError("The original bound IPv4 packet guard changed")
 
 
 def tunnel_link_index(interface_name):
@@ -7451,12 +7751,16 @@ def revert_guarded_resolved_dns(state, interface_name):
 
 
 def apply_warp_routes(state, plan, cancel_event=None):
-    for operation in planned_route_operations(plan):
+    for operation in planned_route_operations(plan, early_capture=state.get("earlyLocalCapture", False)):
         if STOP_REQUESTED or (cancel_event is not None and cancel_event.is_set()):
             raise HelperError("WARP route setup was interrupted")
         state["applied"].append(operation)
         write_state(state)
-        add_route_operation(operation, plan, state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
+        if operation["kind"] == "bound_egress":
+            state["boundGuardFingerprint"] = apply_bound_egress(plan, state["uuid"])
+            write_state(state)
+        else:
+            add_route_operation(operation, plan, state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
 
 
 def rollback_warp_routes(state):
@@ -7464,7 +7768,10 @@ def rollback_warp_routes(state):
     write_state(state)
     while state["applied"]:
         operation = state["applied"][-1]
-        remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
+        if operation["kind"] == "bound_egress":
+            remove_bound_egress(state)
+        else:
+            remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
         state["applied"].pop()
         write_state(state)
 
@@ -7767,12 +8074,16 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
             state["handoffConnections"] = validate_handoff_connections(state["handoffConnections"])
             write_state(state)
 
-        validate_route_network_state(
+        capture_required = validate_route_network_state(
             interface_name,
             allow_managed_vpn_handover=request.get("consentHandover", False),
             on_handoff=record_handoff,
+            early_capture=True,
         )
 
+        if not plan["egressOnly"] and capture_required is True:
+            state["earlyLocalCapture"] = True
+            write_state(state)
         check_cancelled()
         apply_warp_routes(state, plan, cancel_event)
         check_cancelled()
@@ -9772,8 +10083,8 @@ def materialize_policy_direct_dns(config):
     """Do not let the nft redirect reflect our own fallback direct DNS back into the tunnel.
 
     Only the exact built-in public resolver is upgraded to its same-provider, authenticated
-    HTTPS endpoint. Incoming configurations, other providers, and protected engine DNS are
-    never granted a mark, process exemption, or an exception from packet filtering.
+    HTTPS endpoint. This upgrade does not exempt any traffic from packet filtering.
+    The trusted Direct mark is added separately, never to protected engine DNS.
     """
     servers = config.get("dns", {}).get("servers", [])
     legacy = {"type": "udp", "tag": "ozero-direct-dns", "server": "77.88.8.8", "server_port": 53}
@@ -9785,6 +10096,22 @@ def materialize_policy_direct_dns(config):
     }
 
 
+def materialize_policy_direct_mark(config):
+    """Mark only validated direct traffic; never mark a protected engine or Bridge.
+
+    This runs on the helper-owned copy after request validation. The caller
+    cannot supply routing marks: the request validator requires exact fields.
+    """
+    for outbound in config.get("outbounds", []):
+        if isinstance(outbound, dict) and outbound.get("type") == "direct":
+            outbound["routing_mark"] = FWMARK
+    servers = config.get("dns", {}).get("servers", [])
+    if len(servers) == 3:
+        direct_dns = servers[2]
+        if isinstance(direct_dns, dict) and "detour" not in direct_dns and "bind_interface" not in direct_dns:
+            direct_dns["routing_mark"] = FWMARK
+
+
 def materialize_singbox_rule_sets(config_json, uid, fingerprints=None):
     """Copy caller-owned rule-sets into sealed memfds and point the config at /dev/fd/N.
 
@@ -9794,6 +10121,7 @@ def materialize_singbox_rule_sets(config_json, uid, fingerprints=None):
     """
     config = json.loads(config_json)
     materialize_policy_direct_dns(config)
+    materialize_policy_direct_mark(config)
     if fingerprints is not None:
         # Include the effective DNS configuration, without generated memfd numbers.
         fingerprints.append(hashlib.sha256(serialize_json(config)).hexdigest())
@@ -11387,7 +11715,7 @@ def start_startup_guard(lease_id, uid):
     # Refuse a foreign VPN or unresolved earlier policy before the table can
     # disrupt its traffic. Handover itself is a separate explicitly consented
     # operation; the first guarded candidate cannot silently perform it here.
-    validate_route_network_state(None, before_tunnel=True)
+    validate_route_network_state(None, before_tunnel=True, early_capture=True)
     # Do not claim forwarding protection on a host with pre-existing nft flow
     # offload, which may bypass the ordinary FORWARD/POSTROUTING hooks.
     ruleset = run_nft(["-j", "list", "ruleset"], stage="The startup guard preflight failed")
@@ -11471,9 +11799,10 @@ def require_startup_classifier_ready(route_state, parent):
 
 def require_startup_route_guard(route_state):
     plan = route_state["plan"]
+    require_bound_egress(route_state)
     if (
         route_state["phase"] != "active" or plan["bridgeRouteTables"]
-        or route_state["applied"] != planned_route_operations(plan)
+        or route_state["applied"] != planned_route_operations(plan, early_capture=route_state.get("earlyLocalCapture", False))
         or not tunnel_link_matches(plan["interfaceName"], route_state.get("linkIndex"))
     ):
         raise HelperError("Startup handoff requires the complete original route guard")
@@ -12226,6 +12555,7 @@ def require_retained_classifier_guard(policy_tun_state, uid, bridge_interface=No
 
 
 def require_retained_dns_guard(route_state):
+    require_bound_egress(route_state)
     plan = route_state["plan"]
     servers = plan["dnsServers"]
     if not servers:

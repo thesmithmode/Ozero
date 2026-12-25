@@ -114,6 +114,26 @@ class FakeKernel:
 
 
 class BridgeProbeLookupTest(unittest.TestCase):
+    def test_early_policy_probe_precedes_capture_and_old_journals_keep_their_priority(self):
+        kernel = FakeKernel()
+        kernel.records = [dict(record(), early=True)]
+        state = route_state()
+        state["earlyLocalCapture"] = True
+        state["boundGuardFingerprint"] = "c" * 64
+        state["applied"] = helper.planned_route_operations(state["plan"], True, early_capture=True)
+        self.assertLess(helper.bridge_probe_priority(kernel.records[0]), helper.EARLY_CAPTURE_PRIORITY)
+        self.assertEqual(helper.BRIDGE_PROBE_RULE_BASE, helper.bridge_probe_priority(record()))
+        with kernel.patches():
+            helper.prepare_bridge_probe_lookups(state, {}, INTERFACE)
+            self.assertEqual(state, helper.validate_route_state(state, ROUTE))
+            self.assertEqual(kernel.rules[6], helper.require_retained_bridge_probe_lookups(state, {}, INTERFACE))
+            malformed = copy.deepcopy(state)
+            del malformed["bridgeProbeLookups"][0]["early"]
+            with self.assertRaises(helper.HelperError):
+                helper.validate_route_state(malformed, ROUTE)
+            helper.cleanup_bridge_probe_lookups(state)
+        self.assertFalse(kernel.rules[6])
+
     def test_three_slots_only_match_bound_local_probe_and_cleanup_reverse_order(self):
         kernel = FakeKernel()
         kernel.records = [record(), record(1, "ozero-fptn", 43, OTHER),

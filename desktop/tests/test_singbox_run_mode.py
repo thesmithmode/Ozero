@@ -193,7 +193,11 @@ class SingboxRunValidationTest(unittest.TestCase):
                 mock.patch.object(self.helper, "proc_start_ticks", return_value=99):
             self.helper.start_singbox_process(1000, 1000, validated["config"])
 
-        self.assertEqual(config, captured["config"])
+        # Only the helper may pin the Direct mark, and only on the sealed copy.
+        self.assertEqual(config, json.loads(validated["config"]))
+        sealed = copy.deepcopy(config)
+        sealed["outbounds"][1]["routing_mark"] = self.helper.FWMARK
+        self.assertEqual(sealed, captured["config"])
         self.assertNotIn("fixture-password", str(captured["arguments"]))
         with self.assertRaises(OSError):
             os.fstat(captured["descriptor"])

@@ -171,8 +171,8 @@ def materialize_policy_direct_dns(config):
     """Do not let the nft redirect reflect our own fallback direct DNS back into the tunnel.
 
     Only the exact built-in public resolver is upgraded to its same-provider, authenticated
-    HTTPS endpoint. Incoming configurations, other providers, and protected engine DNS are
-    never granted a mark, process exemption, or an exception from packet filtering.
+    HTTPS endpoint. This upgrade does not exempt any traffic from packet filtering.
+    The trusted Direct mark is added separately, never to protected engine DNS.
     """
     servers = config.get("dns", {}).get("servers", [])
     legacy = {"type": "udp", "tag": "ozero-direct-dns", "server": "77.88.8.8", "server_port": 53}
@@ -184,6 +184,22 @@ def materialize_policy_direct_dns(config):
     }
 
 
+def materialize_policy_direct_mark(config):
+    """Mark only validated direct traffic; never mark a protected engine or Bridge.
+
+    This runs on the helper-owned copy after request validation. The caller
+    cannot supply routing marks: the request validator requires exact fields.
+    """
+    for outbound in config.get("outbounds", []):
+        if isinstance(outbound, dict) and outbound.get("type") == "direct":
+            outbound["routing_mark"] = FWMARK
+    servers = config.get("dns", {}).get("servers", [])
+    if len(servers) == 3:
+        direct_dns = servers[2]
+        if isinstance(direct_dns, dict) and "detour" not in direct_dns and "bind_interface" not in direct_dns:
+            direct_dns["routing_mark"] = FWMARK
+
+
 def materialize_singbox_rule_sets(config_json, uid, fingerprints=None):
     """Copy caller-owned rule-sets into sealed memfds and point the config at /dev/fd/N.
 
@@ -193,6 +209,7 @@ def materialize_singbox_rule_sets(config_json, uid, fingerprints=None):
     """
     config = json.loads(config_json)
     materialize_policy_direct_dns(config)
+    materialize_policy_direct_mark(config)
     if fingerprints is not None:
         # Include the effective DNS configuration, without generated memfd numbers.
         fingerprints.append(hashlib.sha256(serialize_json(config)).hexdigest())

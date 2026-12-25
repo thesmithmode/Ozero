@@ -173,19 +173,28 @@ def nft_dns_redirect_present():
 
 
 def nft_dns_redirect_handle(owner, fingerprint_out=None, present_out=None):
+    return owned_nft_table_handle(NFT_DNS_TABLE, owner, fingerprint_out, present_out)
+
+
+def bound_egress_handle(owner, fingerprint_out=None, present_out=None):
+    return owned_nft_table_handle(NFT_BOUND_TABLE, owner, fingerprint_out, present_out)
+
+
+def owned_nft_table_handle(table_name, owner, fingerprint_out, present_out):
     if owner is None:
         return None
     expected = "ozero_" + validate_uuid(owner).replace("-", "")
     if not os.path.lexists(NFT_PATH):
         raise MissingHelperDependency("nft is unavailable")
-    result = run_nft(["-j", "list", "table", "inet", NFT_DNS_TABLE], stage="The DNS redirect could not be inspected")
+    label = "DNS redirect" if table_name == NFT_DNS_TABLE else "bound IPv4 guard"
+    result = run_nft(["-j", "list", "table", "inet", table_name], stage=f"The {label} could not be inspected")
     if result.returncode != 0:
         detail = nft_failure_detail(result)
         if "No such file or directory" in detail or "does not exist" in detail:
             if present_out is not None:
                 present_out.append(False)
             return None
-        raise DnsRedirectError(f"The DNS redirect could not be inspected: {detail}")
+        raise DnsRedirectError(f"The {label} could not be inspected: {detail}")
     try:
         entries = json.loads(result.stdout)["nftables"]
         if not isinstance(entries, list):
@@ -196,12 +205,12 @@ def nft_dns_redirect_handle(owner, fingerprint_out=None, present_out=None):
         marker = False
         for entry in entries:
             table = entry.get("table", {})
-            if (table.get("family") == "inet" and table.get("name") == NFT_DNS_TABLE
+            if (table.get("family") == "inet" and table.get("name") == table_name
                     and type(table.get("handle")) is int
                     and table["handle"] > 0):
                 handle = table["handle"]
             chain = entry.get("chain", {})
-            if (chain.get("family") == "inet" and chain.get("table") == NFT_DNS_TABLE
+            if (chain.get("family") == "inet" and chain.get("table") == table_name
                     and chain.get("name") == expected):
                 marker = True
         if handle is not None and marker and fingerprint_out is not None:
@@ -211,7 +220,7 @@ def nft_dns_redirect_handle(owner, fingerprint_out=None, present_out=None):
             fingerprint_out.append(hashlib.sha256(serialize_json(rules)).hexdigest())
         return handle if marker else None
     except (ValueError, KeyError, TypeError, AttributeError):
-        raise DnsRedirectError("The DNS redirect ownership could not be inspected") from None
+        raise DnsRedirectError(f"The {label} ownership could not be inspected") from None
 
 
 def apply_nft_dns_redirect(dns_servers, tunnel_ipv6=False, owner=None, interface_name="ozero0"):
@@ -220,12 +229,16 @@ def apply_nft_dns_redirect(dns_servers, tunnel_ipv6=False, owner=None, interface
 
 
 def apply_owned_dns_table(ruleset, owner):
+    return apply_owned_nft_table(NFT_DNS_TABLE, nft_dns_redirect_handle, ruleset, owner)
+
+
+def apply_owned_nft_table(table_name, inspect, ruleset, owner):
     if owner is None:
         raise DnsRedirectError("The DNS redirect lease identity is unavailable")
     owner = validate_uuid(owner)
     # Exclusive creation preserves any existing table owned by another process.
-    script = ("create table inet " + NFT_DNS_TABLE + "\n" + ruleset
-              + "add chain inet " + NFT_DNS_TABLE + " ozero_" + owner.replace("-", "") + "\n")
+    script = ("create table inet " + table_name + "\n" + ruleset
+              + "add chain inet " + table_name + " ozero_" + owner.replace("-", "") + "\n")
     result = run_nft(["-f", "-"], input_text=script)
     if result.returncode != 0:
         raise DnsRedirectError(
@@ -233,19 +246,23 @@ def apply_owned_dns_table(ruleset, owner):
             f"({nft_failure_detail(result)})"
         )
     fingerprints = []
-    if nft_dns_redirect_handle(owner, fingerprints) is None:
+    if inspect(owner, fingerprints) is None:
         raise DnsRedirectError("The DNS redirect could not be verified after nft applied it")
     return fingerprints[0]
 
 
 def remove_nft_dns_redirect(owner=None, expected_fingerprint=None):
+    remove_owned_nft_table(nft_dns_redirect_handle, owner, expected_fingerprint)
+
+
+def remove_owned_nft_table(inspect, owner, expected_fingerprint):
     if expected_fingerprint is None:
-        handle = nft_dns_redirect_handle(owner)
+        handle = inspect(owner)
         if handle is None:
             return
     else:
         fingerprints, present = [], []
-        handle = nft_dns_redirect_handle(owner, fingerprints, present)
+        handle = inspect(owner, fingerprints, present)
         if present == [False]:
             return  # Exact table is gone; cleanup is idempotent.
         if handle is None or fingerprints != [expected_fingerprint]:
@@ -261,6 +278,49 @@ def remove_nft_dns_redirect(owner=None, expected_fingerprint=None):
     raise DnsRedirectError(
         f"The DNS redirect could not be removed: nft exited with status {result.returncode} ({detail})"
     )
+
+
+def bound_egress_ruleset(plan, parent_interfaces=()):
+    # Linux can synthesize a direct IPv4 route for SO_BINDTODEVICE even
+    # after an unreachable RPDB action. Enforce the protected LAN and CGNAT
+    # destinations at LOCAL_OUT as well. Forwarded Bridge packets never hit it.
+    lines = [
+        "table inet " + NFT_BOUND_TABLE + " {",
+        "  chain bound_output {",
+        "    type filter hook output priority 100; policy accept;",
+        "    meta nfproto != ipv4 return",
+        '    meta oifname "lo" return',
+        f"    meta mark {{ {FWMARK}, {TGWSS_FWMARK} }} return",
+    ]
+    for interface in (plan["interfaceName"], *parent_interfaces):
+        lines.append(f'    meta oifname "{validate_interface_name(interface)}" return')
+    for op in planned_route_operations(plan):
+        if op["kind"] == "bypass_rule" and op["family"] == 4:
+            lines.append("    ip daddr " + str(ipaddress.ip_network(op["value"])) + " return")
+    lines.extend([
+        "    ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10 } drop",
+        "  }",
+        "}",
+    ])
+    return "\n".join(lines) + "\n"
+
+
+def apply_bound_egress(plan, owner, parent_interfaces=()):
+    rules = bound_egress_ruleset(plan, parent_interfaces)
+    return apply_owned_nft_table(NFT_BOUND_TABLE, bound_egress_handle, rules, owner)
+
+
+def remove_bound_egress(state):
+    remove_owned_nft_table(bound_egress_handle, state["uuid"], state.get("boundGuardFingerprint"))
+    state.pop("boundGuardFingerprint", None)
+
+
+def require_bound_egress(state):
+    if state.get("earlyLocalCapture"):
+        fingerprints = []
+        if (bound_egress_handle(state["uuid"], fingerprints) is None or
+                fingerprints != [state.get("boundGuardFingerprint")]):
+            raise HelperError("The original bound IPv4 packet guard changed")
 
 
 def tunnel_link_index(interface_name):

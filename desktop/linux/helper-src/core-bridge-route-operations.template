@@ -548,7 +548,33 @@ def retire_retained_bridge_resources(route_state, cleanup):
             raise HelperError("The original Bridge resources could not be retired underneath the guard")
 
 
+def early_local_rule_command(operation, action):
+    kind = operation["kind"]
+    family = "-" + str(operation["family"])
+    command = [family, "rule", action]
+    if kind == "early_continue":
+        return command + ["priority", str(EARLY_CONTINUE_PRIORITY), "nop"]
+    if kind == "early_bypass":
+        return command + ["priority", str(EARLY_BYPASS_PRIORITY), "to", operation["value"],
+                          "goto", str(EARLY_CONTINUE_PRIORITY)]
+    if kind == "early_mark":
+        return command + ["priority", str(EARLY_MARK_PRIORITY), "fwmark", str(operation["value"]) + "/0xffffffff",
+                          "goto", str(EARLY_CONTINUE_PRIORITY)]
+    if kind == "early_capture":
+        return command + ["priority", str(EARLY_CAPTURE_PRIORITY), "iif", "lo", "lookup", str(ROUTE_TABLE)]
+    if kind == "early_reject":
+        return command + ["priority", str(EARLY_REJECT_PRIORITY), "iif", "lo", "unreachable"]
+    raise HelperError("The early local route guard is invalid")
+
+
 def add_route_operation(operation, plan, dns_backend=None, link_index=None, owner=None):
+    if operation["kind"].startswith("early_"):
+        if operation["kind"] == "early_capture":
+            require_early_local_guard(plan, operation["family"], include_capture=False)
+        run_ip(early_local_rule_command(operation, "add"))
+        if operation["kind"] == "early_capture":
+            require_early_local_guard(plan, operation["family"], include_capture=True)
+        return
     if operation["kind"] == "bridge_return_guard":
         if operation not in planned_bridge_return_guards(plan):
             raise HelperError("The Bridge return guard is invalid")

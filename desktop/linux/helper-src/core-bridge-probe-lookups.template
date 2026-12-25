@@ -123,7 +123,8 @@ def bridge_probe_table(record):
 
 
 def bridge_probe_priority(record):
-    return BRIDGE_PROBE_RULE_BASE + record["slot"]
+    base = BRIDGE_PROBE_EARLY_RULE_BASE if record.get("early") is True else BRIDGE_PROBE_RULE_BASE
+    return base + record["slot"]
 
 
 def bridge_probe_route_command(record, kind, verb):
@@ -266,7 +267,7 @@ def bridge_ipv6_link_addresses(interface_name, link_index):
     return ready
 
 
-def bridge_probe_descriptors(policy_state, bridge_interface):
+def bridge_probe_descriptors(policy_state, bridge_interface, early_capture=False):
     # The exact set of native Bridge interfaces was admitted by
     # validate_singbox_run_leases. No application-supplied lookup fields exist.
     if not any(ipaddress.ip_interface(address).version == 6 for address in policy_state["addresses"]):
@@ -306,14 +307,14 @@ def bridge_probe_descriptors(policy_state, bridge_interface):
         if parent.get("linkIndex") != link_index:
             raise HelperError("The original native Bridge probe link identity is unavailable; reconnect its target")
         result.append({"slot": slot, "parentUuid": parent["uuid"], "interfaceName": interface_name,
-                       "linkIndex": link_index, "applied": 0})
+                       "linkIndex": link_index, "applied": 0, **({"early": True} if early_capture else {})})
     return result
 
 
 def prepare_bridge_probe_lookups(route_state, policy_state, bridge_interface):
     if "bridgeProbeLookups" in route_state:
         raise HelperError("The policy already owns Bridge probe lookups")
-    records = bridge_probe_descriptors(policy_state, bridge_interface)
+    records = bridge_probe_descriptors(policy_state, bridge_interface, route_state.get("earlyLocalCapture", False))
     for record in records:
         require_bridge_probe_slot_empty(record)
     if not records:
@@ -333,7 +334,7 @@ def prepare_bridge_probe_lookups(route_state, policy_state, bridge_interface):
 
 
 def require_retained_bridge_probe_lookups(route_state, policy_state, bridge_interface):
-    expected = bridge_probe_descriptors(policy_state, bridge_interface)
+    expected = bridge_probe_descriptors(policy_state, bridge_interface, route_state.get("earlyLocalCapture", False))
     actual = route_state.get("bridgeProbeLookups", [])
     if [dict(record, applied=0) for record in actual] != expected:
         raise HelperError("The original native Bridge probe lookup ownership changed")

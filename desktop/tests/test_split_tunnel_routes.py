@@ -188,7 +188,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
         connection = {"uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "type": "vpn", "device": "karing0"}
         events = []
 
-        def preflight(_interface_name, *, allow_managed_vpn_handover, on_handoff):
+        def preflight(_interface_name, *, allow_managed_vpn_handover, on_handoff, **_kwargs):
             self.assertTrue(allow_managed_vpn_handover)
             on_handoff(connection)
             events.append("deactivated")
@@ -674,7 +674,9 @@ class SplitTunnelRouteTest(unittest.TestCase):
                 mock.patch.object(helper, "query_ip_json", side_effect=query), \
                 mock.patch.object(helper, "describe_fakeip_address_conflict", return_value=None), \
                 mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None):
-            helper.validate_route_network_state("ozero-sbox")
+            with self.assertRaises(helper.ResidualRoutingPolicyError):
+                helper.validate_route_network_state("ozero-sbox")
+            helper.validate_route_network_state("ozero-sbox", early_capture=True)
 
     def test_fakeip_address_on_foreign_tunnel_is_reported_as_conflict(self):
         with (
@@ -1385,6 +1387,7 @@ Link 7 (vpn0)
             request["interfaceName"],
             allow_managed_vpn_handover=False,
             on_handoff=mock.ANY,
+            early_capture=True,
         )
 
     def test_failed_start_rollback_keeps_the_route_journal_for_retry(self):

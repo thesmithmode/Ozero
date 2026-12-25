@@ -362,7 +362,15 @@ def cgnat_only_routes(routes, family):
     return True
 
 
-def inactive_early_lookup(rule, family):
+def inactive_early_lookup(rule, family, allow_routed=False, observed=None):
+    def accepted(routed):
+        if observed is not None:
+            # A foreign lookup can become active after this snapshot. Reserve
+            # the early guard whenever a permitted lookup exists, even if its
+            # table is empty or its default is currently suppressed.
+            observed.append(allow_routed or routed)
+        return True
+
     selector_keys = {
         "priority", "pref", "src", "dst", "iif", "oif", "fwmark", "fwmask",
         "uidrange", "ipproto", "sport", "dport", "tos", "protocol", "table", "lookup",
@@ -387,6 +395,7 @@ def inactive_early_lookup(rule, family):
             (ipaddress.ip_network("fc00::/7"), ipaddress.ip_network("fe80::/10"),
              ipaddress.ip_network("::1/128"), ipaddress.ip_network("ff00::/8"))
         )
+        routed = False
         for route in routes:
             if (not isinstance(route, dict) or route.get("type", "unicast") != "unicast"
                     or not isinstance(route.get("dst"), str)):
@@ -402,10 +411,21 @@ def inactive_early_lookup(rule, family):
                 return False
             if network.prefixlen == 0:
                 continue
-            if (not isinstance(route.get("dev"), str) or not route["dev"]
-                    or "gateway" in route or "via" in route
-                    or "nexthops" in route or "multipath" in route or "nhid" in route or "encap" in route):
+            # A specific route is not inert: only an already planned early
+            # local-output capture can keep it from bypassing the classifier.
+            if not allow_routed:
                 return False
+            routed = True
+            if (not isinstance(route.get("dev"), str) or not route["dev"]
+                    or "via" in route or "nexthops" in route or "multipath" in route
+                    or "nhid" in route or "encap" in route):
+                return False
+            if "gateway" in route:
+                try:
+                    if ipaddress.ip_address(route["gateway"]).version != family:
+                        return False
+                except (TypeError, ValueError):
+                    return False
             if not any(network.subnet_of(safe) for safe in safe_networks):
                 return False
             try:
@@ -413,7 +433,7 @@ def inactive_early_lookup(rule, family):
                     return False
             except HelperError:
                 return False
-        return True
+        return accepted(routed)
     if type(table) is not int and not (isinstance(table, str) and re.fullmatch(r"[0-9]{1,10}", table)):
         return False
     table = int(table)
@@ -427,7 +447,11 @@ def inactive_early_lookup(rule, family):
         routes = query_ip_json(
             ["-" + str(family), "route", "show", "table", str(table)], allow_missing=True
         )
-        return routes == [] or cgnat_only_routes(routes, family)
+        if routes == []:
+            return accepted(False)
+        if allow_routed and cgnat_only_routes(routes, family):
+            return accepted(True)
+        return False
     except HelperError:
         return False
     except ValueError:

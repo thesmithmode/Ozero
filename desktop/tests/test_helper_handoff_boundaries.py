@@ -115,11 +115,24 @@ class RouteInspectionTest(unittest.TestCase):
             {"dst": "default", "dev": "eth0"},
             {"dst": "192.168.1.0/24", "dev": "eth0", "scope": "link"},
         ]), mock.patch.object(helper, "describe_tunnel_device", return_value=None):
-            self.assertTrue(helper.inactive_early_lookup(rule, 4))
+            self.assertFalse(helper.inactive_early_lookup(rule, 4))
+            self.assertTrue(helper.inactive_early_lookup(rule, 4, allow_routed=True))
         with mock.patch.object(helper, "query_ip_json", return_value=[
             {"dst": "0.0.0.0/1", "dev": "wg0"},
         ]), mock.patch.object(helper, "describe_tunnel_device", return_value=(52, "wg0", "wireguard")):
             self.assertFalse(helper.inactive_early_lookup(rule, 4))
+
+    def test_gateway_lan_is_admitted_only_with_an_early_capture(self):
+        rule = {"table": "main", "suppress_prefixlen": 0}
+        routes = [{"dst": "192.168.2.0/24", "dev": "eth0", "gateway": "192.168.1.1"}]
+        with mock.patch.object(helper, "query_ip_json", return_value=routes), \
+                mock.patch.object(helper, "describe_tunnel_device", return_value=None):
+            self.assertFalse(helper.inactive_early_lookup(rule, 4))
+            self.assertTrue(helper.inactive_early_lookup(rule, 4, allow_routed=True))
+        for gateway in ("invalid", "2001:db8::1", None):
+            with self.subTest(gateway=gateway), \
+                    mock.patch.object(helper, "query_ip_json", return_value=[dict(routes[0], gateway=gateway)]):
+                self.assertFalse(helper.inactive_early_lookup(rule, 4, allow_routed=True))
 
     def test_suppress_zero_fails_closed_on_malformed_or_unsafe_routes(self):
         rule = {"table": "main", "suppress_prefixlen": 0}
@@ -136,14 +149,15 @@ class RouteInspectionTest(unittest.TestCase):
             with self.subTest(routes=routes), \
                     mock.patch.object(helper, "query_ip_json", return_value=routes), \
                     mock.patch.object(helper, "describe_tunnel_device", return_value=None):
-                self.assertFalse(helper.inactive_early_lookup(rule, 4))
+                self.assertFalse(helper.inactive_early_lookup(rule, 4, allow_routed=True))
 
     def test_suppress_zero_accepts_ipv6_link_local_and_suppressed_numeric_default(self):
         rule = {"table": "main", "suppress_prefixlen": 0}
         with mock.patch.object(helper, "query_ip_json", return_value=[
             {"dst": "::/0", "gateway": "fe80::1"}, {"dst": "fe80::/64", "dev": "eth0"},
         ]), mock.patch.object(helper, "describe_tunnel_device", return_value=None):
-            self.assertTrue(helper.inactive_early_lookup(rule, 6))
+            self.assertFalse(helper.inactive_early_lookup(rule, 6))
+            self.assertTrue(helper.inactive_early_lookup(rule, 6, allow_routed=True))
         with mock.patch.object(helper, "query_ip_json", return_value=[
             {"dst": "0.0.0.0/0", "gateway": "192.168.1.1", "dev": "eth0"},
         ]):
@@ -156,7 +170,7 @@ class RouteInspectionTest(unittest.TestCase):
                      [{"ifname": "eth0", "linkinfo": {"info_kind": "wireguard"}}]):
             with self.subTest(link=link), mock.patch.object(helper, "query_ip_json", side_effect=[lan, link]), \
                     mock.patch.object(helper, "find_tunnel_fd_owner", return_value=None):
-                self.assertFalse(helper.inactive_early_lookup(rule, 4))
+                self.assertFalse(helper.inactive_early_lookup(rule, 4, allow_routed=True))
 
     def test_cgnat_requires_every_destination_to_be_inside_shared_address_space(self):
         route = {"dst": "100.65.10.2", "dev": "tailscale0"}

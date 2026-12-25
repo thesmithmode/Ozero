@@ -207,7 +207,7 @@ def start_startup_guard(lease_id, uid):
     # Refuse a foreign VPN or unresolved earlier policy before the table can
     # disrupt its traffic. Handover itself is a separate explicitly consented
     # operation; the first guarded candidate cannot silently perform it here.
-    validate_route_network_state(None, before_tunnel=True)
+    validate_route_network_state(None, before_tunnel=True, early_capture=True)
     # Do not claim forwarding protection on a host with pre-existing nft flow
     # offload, which may bypass the ordinary FORWARD/POSTROUTING hooks.
     ruleset = run_nft(["-j", "list", "ruleset"], stage="The startup guard preflight failed")
@@ -291,9 +291,10 @@ def require_startup_classifier_ready(route_state, parent):
 
 def require_startup_route_guard(route_state):
     plan = route_state["plan"]
+    require_bound_egress(route_state)
     if (
         route_state["phase"] != "active" or plan["bridgeRouteTables"]
-        or route_state["applied"] != planned_route_operations(plan)
+        or route_state["applied"] != planned_route_operations(plan, early_capture=route_state.get("earlyLocalCapture", False))
         or not tunnel_link_matches(plan["interfaceName"], route_state.get("linkIndex"))
     ):
         raise HelperError("Startup handoff requires the complete original route guard")

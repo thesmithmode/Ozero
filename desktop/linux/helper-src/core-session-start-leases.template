@@ -325,6 +325,7 @@ def require_retained_classifier_guard(policy_tun_state, uid, bridge_interface=No
 
 
 def require_retained_dns_guard(route_state):
+    require_bound_egress(route_state)
     plan = route_state["plan"]
     servers = plan["dnsServers"]
     if not servers:

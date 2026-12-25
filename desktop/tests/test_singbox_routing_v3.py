@@ -411,7 +411,34 @@ class RoutingV3ValidationTest(unittest.TestCase):
                     "type": "https", "tag": "ozero-direct-dns", "server": "77.88.8.8", "server_port": 443,
                     "path": "/dns-query", "tls": {"enabled": True, "server_name": "common.dot.dns.yandex.net"},
                 }
+            expected["outbounds"][1]["routing_mark"] = self.helper.FWMARK
+            expected["dns"]["servers"][2]["routing_mark"] = self.helper.FWMARK
             self.assertEqual(expected, parsed)
+
+    def test_direct_mark_is_helper_owned_and_never_applied_to_protected_targets(self):
+        for location in (lambda c: c["outbounds"][1], lambda c: c["dns"]["servers"][2]):
+            cfg = v3_config()
+            location(cfg)["routing_mark"] = self.helper.FWMARK
+            with self.assertRaises(self.helper.HelperError):
+                self.helper.validate_singbox_policy_config(cfg)
+        cfg = v3_config()
+        self.helper.validate_singbox_policy_config(cfg)
+        original_engine = copy.deepcopy(cfg["outbounds"][0])
+        original_block = copy.deepcopy(cfg["outbounds"][2])
+        protected_dns = copy.deepcopy(cfg["dns"]["servers"][1])
+        original_rules = copy.deepcopy(cfg["route"]["rules"])
+        cfg["route"].pop("rule_set", None)
+        with mock.patch.object(self.helper, "warp_dns_backend", return_value="nftables"):
+            prepared, fds = self.helper.materialize_singbox_rule_sets(json.dumps(cfg), 1000)
+        self.assertEqual([], fds)
+        result = json.loads(prepared)
+        self.assertEqual(original_engine, result["outbounds"][0])
+        self.assertEqual(original_block, result["outbounds"][2])
+        self.assertEqual(protected_dns, result["dns"]["servers"][1])
+        self.assertEqual(original_rules, result["route"]["rules"])
+        self.assertEqual(self.helper.FWMARK, result["outbounds"][1]["routing_mark"])
+        self.assertEqual(self.helper.FWMARK, result["dns"]["servers"][2]["routing_mark"])
+        self.assertNotIn("default_mark", result["route"])
 
     def test_custom_or_engine_dns_never_get_rewritten_as_the_default_direct_resolver(self):
         for index, changes in ((2, {"server": "192.0.2.42"}), (2, {"detour": "engine"}), (2, {"type": "tcp"})):

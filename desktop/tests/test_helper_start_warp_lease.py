@@ -271,6 +271,7 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
                 mock.patch.object(helper, "apply_warp_routes", apply_routes), \
                 mock.patch.object(helper, "apply_warp_dns", apply_dns), \
                 mock.patch.object(helper, "run_ip", side_effect=network), \
+                mock.patch.object(helper, "require_early_local_guard"), \
                 mock.patch.object(helper, "run_resolvectl", side_effect=resolve), \
                 mock.patch.object(helper.os.path, "exists", return_value=True), \
                 mock.patch.object(helper, "terminate_owned_process"), \
@@ -360,7 +361,7 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
         return _PreparedStart(stack, writes, listeners)
 
     @staticmethod
-    def record_handoff(_interface_name, allow_managed_vpn_handover, on_handoff):
+    def record_handoff(_interface_name, allow_managed_vpn_handover, on_handoff, **_kwargs):
         if allow_managed_vpn_handover:
             on_handoff({"uuid": "87654321-4321-4321-4321-cba987654321", "type": "vpn", "device": "tun0"})
 

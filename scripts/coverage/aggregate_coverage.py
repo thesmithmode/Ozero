@@ -53,6 +53,7 @@ CORE_PARTS = tuple(
         "route-conflict-inspection",
         "vpn-handover",
         "route-plan",
+        "route-observation-and-state",
         "bridge-probe-lookups",
         "bridge-route-operations",
         "tun-routes-and-dns",

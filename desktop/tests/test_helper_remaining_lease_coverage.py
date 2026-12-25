@@ -138,7 +138,7 @@ class HelperStartRoutesCoverageTest(unittest.TestCase):
         cancelled = threading.Event()
         cancelled.begin_rollback = lambda: True
 
-        def handoff_then_fail(_interface, allow_managed_vpn_handover, on_handoff):
+        def handoff_then_fail(_interface, allow_managed_vpn_handover, on_handoff, **_kwargs):
             on_handoff({"uuid": "vpn-id", "type": "vpn", "device": "tun9"})
             raise helper.HelperError("network conflict")
 
@@ -172,7 +172,7 @@ class HelperStartRoutesCoverageTest(unittest.TestCase):
         self.assertRegex(str(failure), "tables busy")
         calls[6].assert_not_called()
 
-        def handoff_then_fail(_interface, allow_managed_vpn_handover, on_handoff):
+        def handoff_then_fail(_interface, allow_managed_vpn_handover, on_handoff, **_kwargs):
             self.assertTrue(allow_managed_vpn_handover)
             on_handoff({"uuid": "vpn-id", "type": "vpn", "device": "tun9"})
             raise helper.HelperError("network conflict")
@@ -271,7 +271,8 @@ class HelperWarpLeaseCoverageTest(unittest.TestCase):
                 tun.assert_called_once_with("ozero0")
                 configure.assert_called_once_with("ozero0", self.request(egress_only)["profile"], process, None)
                 self.assertEqual(3, run_ip.call_count)
-                validate.assert_called_once_with("ozero0", allow_managed_vpn_handover=True, on_handoff=mock.ANY)
+                validate.assert_called_once_with("ozero0", allow_managed_vpn_handover=True, on_handoff=mock.ANY,
+                                                 early_capture=True)
                 routes.assert_called_once()
                 self.assertEqual(not egress_only, dns.called)
                 self.assertEqual([4] if egress_only else None, write.call_args.args[0].get("egressFamilies"))
@@ -344,7 +345,7 @@ class HelperWarpLeaseCoverageTest(unittest.TestCase):
     def test_start_warp_lease_journals_consented_handover_before_route_setup(self):
         handoff = {"uuid": "11111111-1111-4111-8111-111111111111", "type": "vpn", "device": "tun9"}
 
-        def report_handoff(_interface, allow_managed_vpn_handover, on_handoff):
+        def report_handoff(_interface, allow_managed_vpn_handover, on_handoff, **_kwargs):
             self.assertTrue(allow_managed_vpn_handover)
             on_handoff(handoff)
 

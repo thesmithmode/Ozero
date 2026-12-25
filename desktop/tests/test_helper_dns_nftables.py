@@ -470,14 +470,14 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
             ip("route", "add", "100.64.0.0/10", "dev", "tailscale0", "table", "52")
             ip("rule", "add", "pref", "5230", "lookup", "52")
             rules = {row["priority"]: row for row in helper.query_ip_json(["-4", "rule", "show"])}
-            lan = helper.inactive_early_lookup(rules[5200], 4)
-            mesh = helper.inactive_early_lookup(rules[5230], 4)
+            lan = helper.inactive_early_lookup(rules[5200], 4, allow_routed=True)
+            mesh = helper.inactive_early_lookup(rules[5230], 4, allow_routed=True)
             conflict = helper.describe_conflicting_tunnel(rules[5230], 4)
             ip("route", "add", "default", "dev", "tailscale0", "table", "52")
             exit_conflict = helper.describe_conflicting_tunnel(rules[5230], 4)
             ip("route", "add", "192.168.43.0/24", "via", "192.168.42.1")
             return {"ok": True, "lan": lan, "mesh": mesh, "conflict": conflict,
-                    "exit": exit_conflict, "gateway": helper.inactive_early_lookup(rules[5200], 4)}
+                    "exit": exit_conflict, "gateway": helper.inactive_early_lookup(rules[5200], 4, allow_routed=True)}
 
         result = self._in_netns(body)
         self.assertTrue(result.get("ok"), result)
@@ -485,7 +485,7 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
         self.assertTrue(result["mesh"], result)
         self.assertIsNone(result["conflict"], result)
         self.assertEqual(["52", "tailscale0"], result["exit"][:2], result)
-        self.assertFalse(result["gateway"], result)
+        self.assertTrue(result["gateway"], result)
 
     def test_lan_resolver_queries_are_redirected_to_the_tunnel_resolver_and_restored(self):
         def body():

@@ -42,6 +42,7 @@ RESOLVECTL_PATH = "/usr/bin/resolvectl"
 BUSCTL_PATH = "/usr/bin/busctl"
 NFT_PATH = "/usr/sbin/nft"
 NFT_DNS_TABLE = "ozero_dns"
+NFT_BOUND_TABLE = "ozero_bound_ipv4"
 SYSTEMD_RESOLVED_RUNTIME_FILES = ("/run/systemd/resolve/stub-resolv.conf", "/run/systemd/resolve/resolv.conf")
 RESOLV_CONF = "/etc/resolv.conf"
 NSSWITCH_CONF = "/etc/nsswitch.conf"
@@ -95,6 +96,13 @@ TGWSS_ROUTE_TABLE = 20281
 CLASSIFIER_IPV6_ROUTE_TABLE = 20282
 CLASSIFIER_IPV6_ROUTE_METRIC = 1024
 ROUTE_GUARD_METRIC = 32767
+# Fixed early local-output rules precede ordinary foreign policy routing.
+# Priorities below this range must be empty except for the kernel local rule.
+EARLY_BYPASS_PRIORITY = 100
+EARLY_MARK_PRIORITY = 101
+EARLY_CAPTURE_PRIORITY = 102
+EARLY_REJECT_PRIORITY = 103
+EARLY_CONTINUE_PRIORITY = 104
 BYPASS_PRIORITY = 10000
 MARK_PRIORITY = 10001
 TUNNEL_PRIORITY = 19000
@@ -105,6 +113,8 @@ BRIDGE_RULE_INDEX_BASE = 18000
 # On Linux the pinned Bridge probes IPv6 with RTM_GETROUTE 2000:: oif parent.
 # These private lookup slots service exactly that query; they are not egress routes.
 BRIDGE_PROBE_TABLE_BASE = 20310
+# New probe rules precede early local capture; old journals retain 17990.
+BRIDGE_PROBE_EARLY_RULE_BASE = 90
 BRIDGE_PROBE_RULE_BASE = 17990
 BRIDGE_PROBE_PROTOCOL = 243
 BRIDGE_PROBE_DESTINATION = "2000::/128"
@@ -308,6 +318,7 @@ class SessionCapacityError(HelperError):
 @@OZERO_HELPER_CORE_ROUTE_CONFLICT_INSPECTION@@
 @@OZERO_HELPER_CORE_VPN_HANDOVER@@
 @@OZERO_HELPER_CORE_ROUTE_PLAN@@
+@@OZERO_HELPER_CORE_ROUTE_OBSERVATION_AND_STATE@@
 @@OZERO_HELPER_CORE_BRIDGE_PROBE_LOOKUPS@@
 @@OZERO_HELPER_CORE_BRIDGE_ROUTE_OPERATIONS@@
 @@OZERO_HELPER_CORE_TUN_ROUTES_AND_DNS@@

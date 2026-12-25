@@ -152,7 +152,7 @@ class StartupGuardTest(unittest.TestCase):
 
     def test_wal_precedes_install_and_full_deny_only_kernel_readback(self):
         self.start()
-        self.preflight.assert_called_once_with(None, before_tunnel=True)
+        self.preflight.assert_called_once_with(None, before_tunnel=True, early_capture=True)
         self.assertEqual([row["guardStatus"] for row in self.writes], ["creating", "blocked"])
         self.require_blocked()
         rules = self.h["startup_guard_ruleset"](GUARD)

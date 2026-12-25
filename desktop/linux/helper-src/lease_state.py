@@ -12,35 +12,51 @@ def planned_bridge_return_guards(plan):
     return operations
 
 
-def planned_route_operations(plan, guard_bridge_returns=False):
+def planned_route_operations(plan, guard_bridge_returns=False, early_capture=False):
     if plan.get("egressOnly"):
         return []
+    fake_ip = ipaddress.ip_network(SINGBOX_FAKEIP_INET6_RANGE) if plan.get("policyFakeIpV6") else None
+    bypasses = []
+    for route in plan["bypassRoutes"]:
+        parsed = ipaddress.ip_network(route)
+        bypasses.append({"kind": "bypass_rule", "family": parsed.version, "value": route})
+    if plan.get("bypassLan"):
+        for route in lan_bypass_networks(plan["tunnelRoutes"]):
+            parsed = ipaddress.ip_network(route)
+            # Never let an explicit LAN exemption capture an IPv6 FakeIP.
+            if fake_ip and parsed.version == 6 and fake_ip.subnet_of(parsed):
+                bypasses.extend({"kind": "bypass_rule", "family": 6, "value": str(remaining)}
+                                for remaining in parsed.address_exclude(fake_ip))
+            else:
+                bypasses.append({"kind": "bypass_rule", "family": parsed.version, "value": route})
     # Remove all Bridge rules before removing the return guards on rollback.
     operations = planned_bridge_return_guards(plan) if guard_bridge_returns else []
     for table_index in plan["bridgeRouteTables"]:
         operations.append({"kind": "bridge_route_table", "value": table_index})
     for family in FAMILIES:
         operations.append({"kind": "guard_route", "family": family})
+    if early_capture:
+        operations.append({"kind": "bound_egress"})
+        # The unreachable defaults already exist. Install jump targets first and
+        # capture before usable routes, so rollback removes capture only after
+        # the usable routes and keeps its unreachable defaults until the end.
+        for family in FAMILIES:
+            operations.append({"kind": "early_continue", "family": family})
+        for bypass in bypasses:
+            operations.append({"kind": "early_bypass", "family": bypass["family"], "value": bypass["value"]})
+        for family in FAMILIES:
+            operations.append({"kind": "early_mark", "family": family, "value": FWMARK})
+            operations.append({"kind": "early_mark", "family": family, "value": TGWSS_FWMARK})
+        for family in FAMILIES:
+            operations.append({"kind": "early_reject", "family": family})
+        for family in FAMILIES:
+            operations.append({"kind": "early_capture", "family": family})
     for route in plan["tunnelRoutes"]:
         parsed = ipaddress.ip_network(route)
         operations.append({"kind": "tunnel_route", "family": parsed.version, "value": route})
-    fake_ip = ipaddress.ip_network(SINGBOX_FAKEIP_INET6_RANGE) if plan.get("policyFakeIpV6") else None
     if fake_ip and "2000::/3" in plan["tunnelRoutes"]:
         operations.append({"kind": "tunnel_route", "family": 6, "value": str(fake_ip)})
-    for route in plan["bypassRoutes"]:
-        parsed = ipaddress.ip_network(route)
-        operations.append({"kind": "bypass_rule", "family": parsed.version, "value": route})
-    if plan.get("bypassLan"):
-        for route in lan_bypass_networks(plan["tunnelRoutes"]):
-            parsed = ipaddress.ip_network(route)
-            # A main-table bypass takes priority over the tunnel. Keep the rest of
-            # the ULA space local. With IPv6 off the existing unreachable guard
-            # covers cached FakeIP addresses instead of forwarding them to the LAN.
-            if fake_ip and parsed.version == 6 and fake_ip.subnet_of(parsed):
-                for remaining in parsed.address_exclude(fake_ip):
-                    operations.append({"kind": "bypass_rule", "family": 6, "value": str(remaining)})
-            else:
-                operations.append({"kind": "bypass_rule", "family": parsed.version, "value": route})
+    operations.extend(bypasses)
     for family in FAMILIES:
         operations.append({"kind": "mark_rule", "family": family})
     for family in FAMILIES:
@@ -72,103 +88,17 @@ def planned_tgwss_route_operations(interface_name, full_fallback=False, ipv6_ena
     return operations
 
 
-def validate_bridge_host_state(value):
-    if not isinstance(value, dict) or value.get("phase") not in ("captured", "mutating", "restoring", "restored"):
-        raise HelperError("The Bridge host journal is invalid")
-    phase = value["phase"]
-    if set(value) != ({"sysctls", "phase", "restoreLinks", "restoreRedirects"} if phase == "restoring" else {"sysctls", "phase"}):
-        raise HelperError("The Bridge host journal is invalid")
-    records = require_list(value["sysctls"], 0, 3 * (MAX_BRIDGE_HOST_LINKS + 1) + 3,
-                           "The Bridge host journal is invalid")
-    identities = {}
-    seen = {}
-    for record in records:
-        if not isinstance(record, dict):
-            raise HelperError("The Bridge host journal is invalid")
-        kind, name, original = record.get("kind"), record.get("name"), record.get("original")
-        if kind in ("ipv4Forward", "ipv4AcceptRedirects"):
-            if set(record) != {"kind", "original"} or type(original) is not int or original not in (0, 1):
-                raise HelperError("The Bridge host journal is invalid")
-        elif kind in ("ipv4LinkForward", "ipv6Forward", "ipv6AcceptRa"):
-            if not isinstance(name, str) or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", name) is None:
-                raise HelperError("The Bridge host journal is invalid")
-            if type(original) is not int or original not in ((1,) if kind == "ipv6AcceptRa" else (0, 1)):
-                raise HelperError("The Bridge host journal is invalid")
-            fields = {"kind", "name", "original"}
-            if name in ("all", "default"):
-                if kind != "ipv6Forward" and name == "all":
-                    raise HelperError("The Bridge host journal is invalid")
-            else:
-                index = record.get("ifindex")
-                if name in (".", "..") or type(index) is not int or not 0 < index <= 2147483647:
-                    raise HelperError("The Bridge host journal is invalid")
-                if identities.setdefault(name, index) != index:
-                    raise HelperError("The Bridge host journal is invalid")
-                fields.add("ifindex")
-            if set(record) != fields:
-                raise HelperError("The Bridge host journal is invalid")
-        else:
-            raise HelperError("The Bridge host journal is invalid")
-        if (kind, name) in seen:
-            raise HelperError("The Bridge host journal is invalid")
-        seen[kind, name] = original
-    ipv4 = {(kind, name) for kind, name in seen if kind.startswith("ipv4")}
-    ipv6 = set(seen) - ipv4
-    if ("ipv4Forward", None) not in seen or ("ipv6Forward", "all") not in seen:
-        raise HelperError("The Bridge host journal is invalid")
-    if seen["ipv4Forward", None] == 0:
-        if ("ipv4LinkForward", "default") not in seen or ("ipv4AcceptRedirects", None) not in seen:
-            raise HelperError("The Bridge host journal is invalid")
-    elif ipv4 != {("ipv4Forward", None)}:
-        raise HelperError("The Bridge host journal is invalid")
-    if seen["ipv6Forward", "all"] == 0:
-        if ("ipv6Forward", "default") not in seen or any(
-            kind == "ipv6AcceptRa" and ("ipv6Forward", name) not in seen for kind, name in ipv6
-        ):
-            raise HelperError("The Bridge host journal is invalid")
-    elif ipv6 != {("ipv6Forward", "all")}:
-        raise HelperError("The Bridge host journal is invalid")
-    result = {"sysctls": records, "phase": phase}
-    if phase == "restoring":
-        restore_links = require_list(value["restoreLinks"], 0, 2 * (MAX_BRIDGE_HOST_LINKS + 1),
-                                     "The Bridge host journal is invalid")
-        allowed = {kind + ":" + name for (kind, name), original in seen.items()
-                   if kind in ("ipv4LinkForward", "ipv6Forward") and name != "all" and original == 1}
-        redirects = value["restoreRedirects"]
-        if (any(not isinstance(key, str) or key not in allowed for key in restore_links)
-                or len(set(restore_links)) != len(restore_links) or type(redirects) is not bool
-                or (redirects and seen.get(("ipv4AcceptRedirects", None)) != 0)):
-            raise HelperError("The Bridge host journal is invalid")
-        result.update(restoreLinks=restore_links, restoreRedirects=redirects)
-    return result
-
-
-def validate_bridge_probe_lookups(value, plan):
-    records = require_list(value, 1, len(plan["bridgeRouteTables"]), "The Bridge probe journal is invalid")
-    result = []
-    seen_parents, seen_names, seen_links = set(), set(), set()
-    previous_slot = -1
-    for record in records:
-        if not isinstance(record, dict) or set(record) != {"slot", "parentUuid", "interfaceName", "linkIndex", "applied"}:
-            raise HelperError("The Bridge probe journal is invalid")
-        slot, index, applied = record["slot"], record["linkIndex"], record["applied"]
-        name = validate_interface_name(record["interfaceName"])
-        parent = validate_uuid(record["parentUuid"])
-        if (
-            type(slot) is not int or not previous_slot < slot < len(plan["bridgeRouteTables"])
-            or type(index) is not int or not 0 < index <= 2147483647
-            or type(applied) is not int or not 0 <= applied <= 3
-            or name == POLICY_TUN_INTERFACE or parent in seen_parents or name in seen_names or index in seen_links
-        ):
-            raise HelperError("The Bridge probe journal is invalid")
-        if result and result[-1]["applied"] != 3 and applied != 0:
-            raise HelperError("The Bridge probe journal startup order is invalid")
-        seen_parents.add(parent)
-        seen_names.add(name)
-        seen_links.add(index)
-        previous_slot = slot
-        result.append(dict(record, parentUuid=parent, interfaceName=name))
-    return result
+def bound_guard_journal(value, early_capture, applied):
+    key = "boundGuardFingerprint"
+    if key not in value:
+        if early_capture and value["phase"] == "active":
+            raise HelperError("An active early guard requires its packet filter fingerprint")
+        return {}
+    fingerprint = value[key]
+    if (not early_capture or {"kind": "bound_egress"} not in applied
+            or not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint)):
+        raise HelperError("The early packet filter journal is invalid")
+    return {key: fingerprint}
 
 
 def validate_resolved_guard_journal(value, backend, has_dns):
@@ -221,9 +151,12 @@ def validate_route_state(value, lease_id):
     if not isinstance(value, dict):
         raise HelperError("The route lease state is invalid")
     guard_bridge_returns = value.get("bridgeReturnGuards", False)
+    early_capture = value.get("earlyLocalCapture", False)
+    if "earlyLocalCapture" in value and early_capture is not True:
+        raise HelperError("The early local route guard journal is invalid")
     if "bridgeReturnGuards" in value and guard_bridge_returns is not True:
         raise HelperError("The route lease Bridge guard journal is invalid")
-    allowed_fields = set(value) - {"bridgeReturnGuards", "bridgeHostState", "bridgeProbeLookups", "dnsResolvedGuard", "startupGuardUuid"}
+    allowed_fields = set(value) - {"bridgeReturnGuards", "bridgeHostState", "bridgeProbeLookups", "dnsResolvedGuard", "startupGuardUuid", "earlyLocalCapture", "boundGuardFingerprint"}
     if allowed_fields not in (old_fields, fields, handoff_fields, backend_fields, backend_fields | {"handoffConnections"}):
         raise HelperError("The route lease state is invalid")
     tunnel_uuid = value.get("tunnelUuid", value.get("hevUuid"))
@@ -250,10 +183,11 @@ def validate_route_state(value, lease_id):
     bridge_host = validate_bridge_host_state(value["bridgeHostState"]) if "bridgeHostState" in value else None
     if "bridgeProbeLookups" in value and not guard_bridge_returns:
         raise HelperError("The Bridge probe journal requires its guarded route lease")
-    bridge_probes = validate_bridge_probe_lookups(value["bridgeProbeLookups"], plan) if "bridgeProbeLookups" in value else None
+    bridge_probes = (validate_bridge_probe_lookups(value["bridgeProbeLookups"], plan, early_capture)
+                     if "bridgeProbeLookups" in value else None)
     if bridge_probes and any(record["parentUuid"] in (lease_id, tunnel_uuid) for record in bridge_probes):
         raise HelperError("The Bridge probe parent lease identity is invalid")
-    expected = planned_route_operations(plan, guard_bridge_returns)
+    expected = planned_route_operations(plan, guard_bridge_returns, early_capture)
     applied = value["applied"]
     if not isinstance(applied, list) or len(applied) > len(expected) or applied != expected[: len(applied)]:
         raise HelperError("The route lease state is invalid")
@@ -276,6 +210,8 @@ def validate_route_state(value, lease_id):
         "plan": plan,
         "applied": applied,
         **({"bridgeReturnGuards": True} if guard_bridge_returns else {}),
+        **({"earlyLocalCapture": True} if early_capture else {}),
+        **bound_guard_journal(value, early_capture, applied),
         **({"bridgeHostState": bridge_host} if bridge_host is not None else {}),
         **({"bridgeProbeLookups": bridge_probes} if bridge_probes is not None else {}),
     }
@@ -582,7 +518,7 @@ def validate_warp_state(value, lease_id):
     }
     backend_fields = fields | {"dnsBackend"}
     handoff_fields = fields | {"handoffConnections"}
-    if not isinstance(value, dict) or set(value) - {"dnsResolvedGuard"} not in (
+    if not isinstance(value, dict) or set(value) - {"dnsResolvedGuard", "earlyLocalCapture", "boundGuardFingerprint"} not in (
         fields, handoff_fields, backend_fields, backend_fields | {"handoffConnections"}
     ):
         raise HelperError("The WARP lease state is invalid")
@@ -630,7 +566,10 @@ def validate_warp_state(value, lease_id):
         raise HelperError("The WARP lease state is invalid")
     if (pid is None) != (start_ticks is None):
         raise HelperError("The WARP lease state is invalid")
-    expected = planned_route_operations(plan)
+    early_capture = value.get("earlyLocalCapture", False)
+    if "earlyLocalCapture" in value and (early_capture is not True or plan["egressOnly"]):
+        raise HelperError("The WARP early local route guard journal is invalid")
+    expected = planned_route_operations(plan, early_capture=early_capture)
     applied = value["applied"]
     if not isinstance(applied, list) or len(applied) > len(expected) or applied != expected[: len(applied)]:
         raise HelperError("The WARP lease state is invalid")
@@ -644,6 +583,8 @@ def validate_warp_state(value, lease_id):
         "uid": value["uid"],
         "mode": "warp",
         "phase": value["phase"],
+        **({"earlyLocalCapture": True} if early_capture else {}),
+        **bound_guard_journal(value, early_capture, applied),
         "interfaceName": interface_name,
         "socketName": value["socketName"],
         "pid": pid,

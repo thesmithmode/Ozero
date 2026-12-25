@@ -49,6 +49,40 @@ class HelperStateValidationTest(unittest.TestCase):
             with self.subTest(value=value), self.assertRaisesRegex(self.helper.HelperError, "state is invalid"):
                 self.helper.validate_state(value, self.lease_id)
 
+    def test_early_local_capture_journals_are_exact_and_old_journals_still_restore(self):
+        route_plan = self.helper.validate_routes_request(policy_request(False))
+        parent = "87654321-4321-4321-4321-cba987654321"
+        legacy = {"version": self.helper.STATE_VERSION, "uuid": self.lease_id, "uid": 1000,
+                  "tunnelUuid": parent, "mode": "routes", "phase": "starting", "plan": route_plan,
+                  "applied": self.helper.planned_route_operations(route_plan)}
+        self.assertNotIn("earlyLocalCapture", self.helper.validate_route_state(legacy, self.lease_id))
+        operations = self.helper.planned_route_operations(route_plan, early_capture=True)
+        kinds = [operation["kind"] for operation in operations]
+        self.assertLess(kinds.index("early_continue"), kinds.index("early_mark"))
+        self.assertLess(kinds.index("early_mark"), kinds.index("early_reject"))
+        self.assertLess(kinds.index("early_reject"), kinds.index("early_capture"))
+        self.assertLess(kinds.index("guard_route"), kinds.index("early_capture"))
+        self.assertLess(kinds.index("early_capture"), kinds.index("tunnel_route"))
+        current = dict(legacy, earlyLocalCapture=True, applied=operations)
+        self.assertTrue(self.helper.validate_route_state(current, self.lease_id)["earlyLocalCapture"])
+        for bad in (dict(current, earlyLocalCapture=False), dict(current, applied=operations[:-2] + operations[-1:]),
+                    {key: value for key, value in current.items() if key != "earlyLocalCapture"}):
+            with self.subTest(bad=bad), self.assertRaises(self.helper.HelperError):
+                self.helper.validate_route_state(bad, self.lease_id)
+        for length in (0, kinds.index("early_continue") + 1, kinds.index("early_capture") + 1):
+            partial = dict(current, applied=operations[:length])
+            self.assertEqual(partial["applied"], self.helper.validate_route_state(partial, self.lease_id)["applied"])
+
+        warp_plan = self.warp_plan()
+        validated = self.helper.validate_routes_request(warp_plan, allow_egress_only=True)
+        old_warp = self.warp_state(warp_plan)
+        self.assertNotIn("earlyLocalCapture", self.helper.validate_warp_state(old_warp, self.lease_id))
+        new_warp = dict(old_warp, earlyLocalCapture=True, boundGuardFingerprint="a" * 64,
+                        applied=self.helper.planned_route_operations(validated, early_capture=True))
+        self.assertTrue(self.helper.validate_warp_state(new_warp, self.lease_id)["earlyLocalCapture"])
+        with self.assertRaises(self.helper.HelperError):
+            self.helper.validate_warp_state(dict(new_warp, earlyLocalCapture=False), self.lease_id)
+
     def test_startup_guard_route_journal_owns_exact_local_policy_only(self):
         guard = "87654321-4321-4321-4321-cba987654321"
         parent = "fedcba98-7654-3210-1234-567890abcdef"
