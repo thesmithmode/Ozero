@@ -233,6 +233,10 @@ internal class SingboxPolicyTunRunner(
             }
             observeExit()
             currentState
+        } catch (rejected: UrnetworkPolicyStartRejected) {
+            // The SDK never published this target. Roll back in the same order as an
+            // unsuccessful classifier start, retaining the owner if any step fails.
+            failStartup("URnetwork egress startup failed.", rejected.cause)
         } catch (failure: Exception) {
             val pendingCleanup = (failure as? RouteConfigurationException)?.pendingCleanup
             if (pendingCleanup != null) routeLease = pendingCleanup
@@ -1035,6 +1039,8 @@ internal class PolicyTunTargetProxy private constructor(
     }
 }
 
+private class UrnetworkPolicyStartRejected(cause: Exception) : IOException("URnetwork startup rejected", cause)
+
 /** Wrapper for already-started WARP/FPTN/URnetwork targets whose interfaces are pinned by bridge. */
 internal class PolicyTunTargetBridge(
     private val outboundTarget: DesktopPolicyTunBridgeTarget,
@@ -1136,7 +1142,13 @@ internal class PolicyTunTargetBridge(
                 )
             },
             exit = target.exitSignal(),
-            startAfterRoutes = { bypassRoutes -> target.start(bypassRoutes) },
+            startAfterRoutes = { bypassRoutes ->
+                try {
+                    target.start(bypassRoutes, policyOwnsCleanup = true)
+                } catch (failure: Exception) {
+                    throw UrnetworkPolicyStartRejected(failure)
+                }
+            },
         )
     }
 }

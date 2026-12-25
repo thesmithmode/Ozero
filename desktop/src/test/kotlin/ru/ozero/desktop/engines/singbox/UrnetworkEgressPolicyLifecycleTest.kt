@@ -7,6 +7,7 @@ import java.util.concurrent.CompletionStage
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.urnetwork.UrnetworkControlPlaneEndpoint
@@ -19,6 +20,86 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 
 class UrnetworkEgressPolicyLifecycleTest {
+    @Test
+    fun `auth failure releases the policy TUN before the URnetwork lease and retries only unfinished cleanup`() {
+        for (failedStep in listOf(null, "routes", "device", "urnet")) {
+            val directory = Files.createTempDirectory("ozero-urnetwork-auth-test-")
+            val events = mutableListOf<String>()
+            val authFailure = IllegalStateException("URnetwork authentication request failed")
+            val tunnel = RecordingTunnel(events)
+            var deviceReleased = false
+            var retry = failedStep
+            fun release(step: String) {
+                events += "release:$step"
+                if (retry == step) {
+                    retry = null
+                    error("simulated cleanup failure")
+                }
+            }
+            val egress = UrnetworkDesktopEgressTarget(
+                metadata = metadata(),
+                tunnel = tunnel,
+                tunLease = AutoCloseable {
+                    check(deviceReleased) { "The policy TUN must be stopped before its egress target" }
+                    release("urnet")
+                },
+                sessionFactory = { _, _ ->
+                    events += "auth"
+                    throw authFailure
+                },
+            )
+            val target = PolicyTunTargetBridge.fromUrnetwork("urnetwork", egress, egress)
+            val runtime = DesktopPolicyRuntime(
+                policyStore = desktopPolicyTestStore(directory.resolve("routing.json")),
+                runnerFactory = {
+                    SingboxPolicyTunRunner(
+                        process = RecordingPolicyProcess(events),
+                        deviceFactory = PolicyTunDeviceLeaseFactory {
+                            AutoCloseable {
+                                release("device")
+                                deviceReleased = true
+                            }
+                        },
+                        routeFactory = PolicyTunRouteLeaseFactory { _, _ ->
+                            ResolvedPolicyTunRouteLease(AutoCloseable { release("routes") }, metadata().bypassRoutes)
+                        },
+                        privateDataDirectory = directory,
+                        interfaceProbe = PolicyTunInterfaceProbe { true },
+                    )
+                },
+            )
+            try {
+                val result = runtime.startTargets(
+                    targets = listOf(target), bypassLan = false, activeEngineId = "urnetwork",
+                ).get(5, TimeUnit.SECONDS) as DesktopProxyConnection.StartOutcome.Failed
+                assertSame(authFailure, result.failure?.cause)
+                assertSame(authFailure, egress.exitSignal().getNow(null))
+                assertTrue(authFailure.suppressed.isEmpty())
+                assertEquals(failedStep == null, result.cleanupComplete)
+                assertFalse(events.contains("policy:process-start"))
+                assertTrue(events.indexOf("policy:process-stop") in 1 until events.indexOf("release:routes"))
+                if (!deviceReleased) assertEquals(0, tunnel.closeCalls)
+                if (failedStep != null) {
+                    assertEquals(DesktopVpnController.State.FAILED, runtime.snapshot().state)
+                    assertTrue(runtime.snapshot().reservedEngineIds.contains("urnetwork"))
+                }
+                assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
+                assertEquals(DesktopVpnController.State.STOPPED, runtime.snapshot().state)
+                assertEquals(UrnetworkDesktopEgressTarget.State.STOPPED, egress.currentState)
+                val order = listOf("auth", "release:routes", "release:device", "urnet:tunnel-close", "release:urnet")
+                val expected = order.flatMap { if (it == "release:$failedStep") listOf(it, it) else listOf(it) }
+                assertEquals(expected, events.filterNot { it == "policy:process-stop" })
+                val settled = events.toList()
+                assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
+                egress.close()
+                assertEquals(settled, events)
+            } finally {
+                runtime.close()
+                directory.toFile().deleteRecursively()
+            }
+        }
+    }
+
     @Test
     fun `unexpected URnetwork egress exit fails policy and cleanup releases all owned layers`() {
         val directory = Files.createTempDirectory("ozero-urnetwork-policy-exit-test-")

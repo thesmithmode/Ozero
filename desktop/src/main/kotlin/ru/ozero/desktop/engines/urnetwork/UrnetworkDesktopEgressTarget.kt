@@ -115,7 +115,7 @@ internal class UrnetworkDesktopEgressTarget(
         return synchronized(stateLock) { result.takeIf { state == State.READY && session === active } }
     }
 
-    fun start(installedClassifierBypassRoutes: Collection<String>) {
+    fun start(installedClassifierBypassRoutes: Collection<String>, policyOwnsCleanup: Boolean = false) {
         require(installedClassifierBypassRoutes.containsAll(metadata.bypassRoutes)) {
             "The classifier route lease must protect every URnetwork control-plane endpoint"
         }
@@ -152,7 +152,9 @@ internal class UrnetworkDesktopEgressTarget(
                 if (priorCleanup != null) {
                     pendingStartupCleanup = SequentialStartupCleanup(listOfNotNull(priorCleanup, pendingStartupCleanup))
                 }
-                runCatching { closeOwned() }.onFailure(failure::addSuppressed)
+                // A policy TUN still depends on this lease. Only its runner can unwind
+                // routes and the classifier device before closing the underlying egress.
+                if (!policyOwnsCleanup) runCatching { closeOwned() }.onFailure(failure::addSuppressed)
             }
             exit.complete(failure)
             throw failure
