@@ -5,6 +5,10 @@ param(
     [switch]$Install
 )
 $ErrorActionPreference = 'Stop'
+# Native setup and PowerShell module discovery must not leak process environment
+# changes to a caller that builds several packages in the same session.
+$callerEnvironment = [Environment]::GetEnvironmentVariables('Process')
+try {
 if ($PublisherThumbprint -notmatch '^[A-Fa-f0-9]{40}$') { throw 'A publisher certificate thumbprint is required.' }
 $PublisherThumbprint = $PublisherThumbprint.ToUpperInvariant()
 $rootItem = Get-Item -LiteralPath $PackageRoot -Force -ErrorAction Stop
@@ -67,14 +71,18 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not initialize the Microsoft C++ environ
 # vcvars is loaded only for this invocation. Record every value we change,
 # including variables that did not previously exist, and restore it on all exits.
 $originalEnvironment = @{}
+$environmentBeforeVcvars = [Environment]::GetEnvironmentVariables('Process')
 try {
     foreach ($line in $lines) {
         if ($line -match '^([^=]+)=(.*)$') {
             $name = $Matches[1]
             $value = $Matches[2]
-            $previous = [Environment]::GetEnvironmentVariable($name, 'Process')
-            if ($previous -cne $value) {
-                if (-not $originalEnvironment.ContainsKey($name)) { $originalEnvironment[$name] = $previous }
+            $present = $environmentBeforeVcvars.Contains($name)
+            $previous = if ($present) { $environmentBeforeVcvars[$name] } else { $null }
+            if (-not $present -or $previous -cne $value) {
+                if (-not $originalEnvironment.ContainsKey($name)) {
+                    $originalEnvironment[$name] = @{ Present = $present; Value = $previous }
+                }
                 [Environment]::SetEnvironmentVariable($name, $value, 'Process')
             }
         }
@@ -113,7 +121,12 @@ try {
     }
 } finally {
     foreach ($name in $originalEnvironment.Keys) {
-        [Environment]::SetEnvironmentVariable($name, $originalEnvironment[$name], 'Process')
+        $previous = $originalEnvironment[$name]
+        if ($previous.Present) {
+            [Environment]::SetEnvironmentVariable($name, $previous.Value, 'Process')
+        } else {
+            Remove-Item -LiteralPath ("Env:" + $name) -ErrorAction SilentlyContinue
+        }
     }
 }
 Write-Output "Signed bootstrapper: $bootstrapper"
@@ -125,4 +138,24 @@ if ($Install) {
         throw "Signed service setup returned exit code $($installProcess.ExitCode)."
     }
     Write-Output 'Signed service setup installation completed.'
+}
+
+} finally {
+    # Restore all process variables, including any initialized by PowerShell modules.
+    # Removal is distinct from restoring an existing empty string.
+    $currentEnvironment = [Environment]::GetEnvironmentVariables('Process')
+    $environmentRestoreError = $null
+    foreach ($name in $currentEnvironment.Keys) {
+        if (-not $callerEnvironment.Contains($name)) {
+            try { Remove-Item -LiteralPath ("Env:" + $name) -ErrorAction Stop }
+            catch { if (-not $environmentRestoreError) { $environmentRestoreError = $_ } }
+        }
+    }
+    foreach ($name in $callerEnvironment.Keys) {
+        if (-not $currentEnvironment.Contains($name) -or $currentEnvironment[$name] -cne $callerEnvironment[$name]) {
+            try { [Environment]::SetEnvironmentVariable($name, $callerEnvironment[$name], 'Process') }
+            catch { if (-not $environmentRestoreError) { $environmentRestoreError = $_ } }
+        }
+    }
+    if ($environmentRestoreError) { throw 'Could not restore the bootstrapper caller environment.' }
 }

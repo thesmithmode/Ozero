@@ -53,11 +53,17 @@ function Invoke-CheckedBootstrapBuild([string]$PackageRoot, [string]$Thumbprint,
         & (Join-Path $PackageRoot 'Build-ServiceBootstrapper.ps1') -PackageRoot $PackageRoot -PublisherThumbprint $Thumbprint
     } catch { $failure = $_ } finally {
         $after = [Environment]::GetEnvironmentVariables('Process')
-        if ($before.Count -ne $after.Count) { throw 'Bootstrapper build changed the process environment.' }
-        foreach ($name in $before.Keys) {
-            if (-not $after.Contains($name) -or $before[$name] -cne $after[$name]) {
-                throw "Bootstrapper build did not restore process environment variable: $name"
+        $differentNames = @(
+            foreach ($name in (@($before.Keys) + @($after.Keys) | Select-Object -Unique)) {
+                if (-not $before.Contains($name) -or -not $after.Contains($name) -or $before[$name] -cne $after[$name]) {
+                    # Never print values or untrusted characters from an environment name.
+                    if ($name -match '^[A-Za-z_][A-Za-z0-9_()]{0,127}$') { $name }
+                    else { '<nonstandard-name>' }
+                }
             }
+        )
+        if ($differentNames.Count) {
+            throw ("Bootstrapper build did not restore process environment names: " + ($differentNames -join ', '))
         }
     }
     if ($ExpectCompileFailure) {
