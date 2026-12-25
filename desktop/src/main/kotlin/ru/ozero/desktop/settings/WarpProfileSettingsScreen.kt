@@ -429,7 +429,8 @@ private fun WarpProfileDialogContent(
                             style = MaterialTheme.typography.titleLarge,
                         )
                         TextButton(
-                            enabled = canManageProfiles && draft.name.isNotBlank() &&
+                            enabled = canManageProfiles &&
+                                draft.name.isNotBlank() &&
                                 profiles.any { it == dialogs.editTarget },
                             onClick = {
                                 if (actions.onEdit(draft)) {

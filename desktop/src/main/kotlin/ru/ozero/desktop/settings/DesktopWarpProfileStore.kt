@@ -79,14 +79,18 @@ internal class DesktopWarpProfileStore(
             DesktopWarpProfileResult.UnsupportedPeerConfiguration,
             DesktopWarpProfileResult.TooLarge -> throw IOException("Desktop WARP profile entry is invalid")
         }
-        val restored = if (version == FORMAT_VERSION) {
-            val metadata = item.optJSONObject("metadata") ?: throw IOException("Invalid WARP profile metadata")
-            DesktopWarpProfileMetadata.apply(profile, metadata)
-        } else {
-            profile
-        }
-
+        val restored = restoreProfileMetadata(profile, item, version)
         return DesktopWarpProfileSlot(id = id, name = name, profile = restored)
+    }
+
+    private fun restoreProfileMetadata(
+        profile: DesktopWarpProfile,
+        item: JSONObject,
+        version: Int?,
+    ): DesktopWarpProfile {
+        if (version != FORMAT_VERSION) return profile
+        val metadata = item.optJSONObject("metadata") ?: throw IOException("Invalid WARP profile metadata")
+        return DesktopWarpProfileMetadata.apply(profile, metadata)
     }
 
     @Throws(IOException::class)
