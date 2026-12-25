@@ -260,7 +260,9 @@ internal object WindowsNetworkServiceHost {
                     onStartupStage = ::recordStartupStage,
                 ).also { tunnelInterfaceName = it }
                 is WindowsNetworkBrokerProtocol.Request.StartHev -> {
-                    require(request.routePlan.warpTelegramRoutes.isEmpty()) { "Retired WARP scoped policy is unavailable" }
+                    require(request.routePlan.warpTelegramRoutes.isEmpty()) {
+                        "Retired WARP scoped policy is unavailable"
+                    }
                     leases.startHev(authenticatedCaller, request)
                 }
                 is WindowsNetworkBrokerProtocol.Request.AttachWarpPolicy ->

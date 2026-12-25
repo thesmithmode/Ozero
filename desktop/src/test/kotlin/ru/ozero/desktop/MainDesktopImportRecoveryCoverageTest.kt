@@ -29,7 +29,10 @@ internal class MainDesktopImportRecoveryCoverageTest : MainDesktopActionFixture(
                 DesktopWarpProfileResult.InvalidProfile
             },
             "Файл WARP .conf превышает допустимый размер." to { DesktopWarpProfileResult.TooLarge },
-            DesktopStrings.get("desktop_warp_unsupported_peer", DesktopStrings.resolveTag(desktop.userPreferences.languageTag)) to {
+            DesktopStrings.get(
+                "desktop_warp_unsupported_peer",
+                DesktopStrings.resolveTag(desktop.userPreferences.languageTag),
+            ) to {
                 DesktopWarpProfileResult.UnsupportedPeerConfiguration
             },
             "WARP .conf должен быть в кодировке UTF-8." to { throw CharacterCodingException() },
