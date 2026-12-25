@@ -33,6 +33,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.shared.routing.RoutingActionSelector
+import ru.ozero.shared.routing.RoutingConfigCodec
 import ru.ozero.shared.routing.RoutingGroupDraft
 import ru.ozero.shared.routing.RoutingGroupEditor
 import ru.ozero.shared.routing.RoutingGroupEditorTags
@@ -97,6 +98,49 @@ class SharedRoutingEditorComposeTest {
             assertEquals("us", RoutingRegionSelection.selectedCountry(config.value))
             assertEquals(RoutingGroupAction.Auto, config.value.groups.single().action)
             assertEquals(2, saved)
+        }
+    }
+
+    @Test
+    fun changingAndClearingRegionKeepsManualAndEditedRegionRulesAfterReload() {
+        val manual = RoutingGroup(
+            "manual", "Work", true, RoutingGroupAction.Block,
+            RoutingGroupSources(domains = listOf("private.example")),
+        )
+        val original = RoutingRegionSelection.select(RoutingConfig(groups = listOf(manual)), "US", directAllowed = true)
+        val editedRegion = original.groups.last().copy(name = "Custom US rules")
+        val config = mutableStateOf(original.copy(groups = listOf(manual, editedRegion)))
+        var stored = RoutingConfigCodec.toJson(config.value)
+        compose.setContent {
+            OzeroTheme {
+                RoutingRegionSelector(
+                    config.value,
+                    directAllowed = true,
+                    onChange = { next ->
+                        stored = RoutingConfigCodec.toJson(next)
+                        config.value = RoutingConfigCodec.fromJson(stored)
+                        true
+                    },
+                    localizedText = { it },
+                    tag = "region",
+                    languageTag = "en",
+                )
+            }
+        }
+
+        compose.onNodeWithTag("region.open").performClick()
+        compose.onNodeWithTag("region.search").performTextInput("CA")
+        compose.onNodeWithTag("region.country.CA").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(manual, editedRegion), config.value.groups.take(2))
+            assertEquals("ca", RoutingRegionSelection.selectedCountry(RoutingConfigCodec.fromJson(stored)))
+        }
+        compose.onNodeWithTag("region.open").performClick()
+        compose.onNodeWithTag("region.clear").performClick()
+        compose.runOnIdle {
+            val reloaded = RoutingConfigCodec.fromJson(stored)
+            assertEquals(listOf(manual, editedRegion), reloaded.groups)
+            assertEquals(null, RoutingRegionSelection.selectedCountry(reloaded))
         }
     }
 
