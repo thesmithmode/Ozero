@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -382,6 +383,7 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
 
         click("Изменить")
         onNodeWithTag("warp_edit_name").assertIsDisplayed()
+        assertTrue(onNodeWithTag("warp_edit_priv").fetchSemanticsNode().config.contains(SemanticsProperties.Password))
         onNodeWithTag("warp_edit_mtu").assertExists()
         onNodeWithTag("warp_dns_presets").assertExists()
         onNodeWithTag("warp_edit_dns").assertExists()
@@ -389,12 +391,16 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         onNodeWithText("отдельный DNS для адреса узла", substring = true).assertExists()
         onNodeWithTag("warp_tweaks_ep_engage_4500").performScrollTo().performClick()
         onNodeWithTag("warp_tweaks_awg_off").performScrollTo().performClick()
+        onNodeWithTag("warp_edit_pub").performScrollTo().performTextReplacement("fixture-public")
+        onNodeWithTag("warp_edit_h4").performScrollTo().performTextReplacement("123")
         onNodeWithText("Сохранить").performClick()
         waitForIdle()
 
         assertEquals(DnsPresets.ALL.first { it.id == "google" }.servers.joinToString(", "), calls.edits.single().dns)
         assertEquals("engage.cloudflareclient.com:4500", calls.edits.single().endpoint)
         assertEquals("0", calls.edits.single().jc)
+        assertEquals("fixture-public", calls.edits.single().publicKey)
+        assertEquals("123", calls.edits.single().h4)
     }
 
     @Test

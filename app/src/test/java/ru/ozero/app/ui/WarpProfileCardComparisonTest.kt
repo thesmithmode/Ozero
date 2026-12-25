@@ -9,6 +9,8 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -57,6 +59,26 @@ class WarpProfileCardComparisonTest {
         rule.runOnIdle { saveComparisonScreenshot(view, bounds, "warp-awg-presets-360.png") }
         rule.onNodeWithTag("warp_tweaks_awg_off").performClick()
         assertEquals("0", draft.value.jc)
+    }
+
+    @Test
+    fun editorFieldsAt360Dp() {
+        lateinit var view: View
+        val draft = mutableStateOf(warpPresetComparisonDraft().copy(privateKey = ""))
+        rule.setContent {
+            view = LocalView.current
+            WarpEditorComparisonFixture(draft, desktop = false)
+        }
+        val viewport = rule.onNodeWithTag("warp_editor_360").assertIsDisplayed()
+        val size = viewport.getUnclippedBoundsInRoot()
+        assertEquals(360.dp, size.right - size.left)
+        val bounds = viewport.fetchSemanticsNode().boundsInRoot
+        rule.runOnIdle { saveComparisonScreenshot(view, bounds, "warp-editor-interface-360.png") }
+        rule.onNodeWithTag("warp_edit_pub").performScrollTo().performTextReplacement("fixture-public")
+        assertEquals("fixture-public", draft.value.publicKey)
+        rule.onNodeWithTag("warp_edit_h4").performScrollTo().performTextReplacement("123")
+        assertEquals("123", draft.value.h4)
+        rule.runOnIdle { saveComparisonScreenshot(view, bounds, "warp-editor-awg-360.png") }
     }
 
 }

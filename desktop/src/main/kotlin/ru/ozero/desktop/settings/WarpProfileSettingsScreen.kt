@@ -25,7 +25,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,11 +49,11 @@ import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import ru.ozero.app.ui.settings.engines.WarpAwgPresetCard
-import ru.ozero.app.ui.settings.engines.WarpDnsPresetCard
 import ru.ozero.app.ui.settings.engines.WarpEmptyActions
 import ru.ozero.app.ui.settings.engines.WarpEmptyCard
-import ru.ozero.app.ui.settings.engines.WarpEndpointPresetCard
+import ru.ozero.app.ui.settings.engines.WarpEditorFields
+import ru.ozero.app.ui.settings.engines.WarpEditorLabels
+import ru.ozero.app.ui.settings.engines.WarpEditorPresentation
 import ru.ozero.app.ui.settings.engines.WarpHeader
 import ru.ozero.app.ui.settings.engines.WarpProfileCard
 import ru.ozero.desktop.LocalDesktopSessionStatus
@@ -544,6 +543,29 @@ private fun WarpInfoLinksDialog(
 
 @Composable
 private fun WarpDraftFields(draft: WarpEditDraft, onChange: (WarpEditDraft) -> Unit) {
+    val presentation = WarpEditorPresentation(
+        labels = WarpEditorLabels(
+            name = desktopString("warp_field_name"),
+            sectionInterface = desktopString("warp_section_interface"),
+            fieldPrivateKey = desktopString("warp_field_private_key"),
+            fieldPublicKey = desktopString("warp_field_public_key"),
+            fieldAddressV4 = desktopString("warp_field_address_v4"),
+            fieldAddressV6 = desktopString("warp_field_address_v6"),
+            fieldMtu = desktopString("warp_field_mtu"),
+            fieldDns = desktopString("warp_field_dns"),
+            tweaksEndpointSection = desktopString("warp_tweaks_endpoint_section"),
+            sectionPeer = desktopString("warp_section_peer"),
+            fieldEndpoint = desktopString("warp_field_endpoint"),
+            fieldPeerPublicKey = desktopString("warp_field_peer_public_key"),
+            fieldKeepalive = desktopString("warp_field_keepalive"),
+            tweaksAwgSection = desktopString("warp_tweaks_awg_section"),
+            sectionAwg = desktopString("warp_section_awg"),
+        ),
+        color = OzeroDesktopPalette.Bg1,
+        role = Role.RadioButton,
+        maskPrivateKey = true,
+        endpointNote = "На ПК нельзя выбрать отдельный DNS для адреса узла. Поле DNS выше относится к туннелю.",
+    )
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -551,84 +573,7 @@ private fun WarpDraftFields(draft: WarpEditDraft, onChange: (WarpEditDraft) -> U
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        WarpDraftField(desktopString("warp_field_name"), draft.name, "warp_edit_name") {
-            onChange(draft.copy(name = it))
-        }
-        WarpDraftSection(desktopString("warp_section_interface")) {
-            WarpDraftField(desktopString("warp_field_private_key"), draft.privateKey, "warp_edit_priv") {
-                onChange(draft.copy(privateKey = it))
-            }
-            WarpDraftField(desktopString("warp_field_public_key"), draft.publicKey, "warp_edit_pub") {
-                onChange(draft.copy(publicKey = it))
-            }
-            WarpDraftField(desktopString("warp_field_address_v4"), draft.addressV4, "warp_edit_addr4") {
-                onChange(draft.copy(addressV4 = it))
-            }
-            WarpDraftField(desktopString("warp_field_address_v6"), draft.addressV6, "warp_edit_addr6") {
-                onChange(draft.copy(addressV6 = it))
-            }
-            WarpDraftField(desktopString("warp_field_mtu"), draft.mtu, "warp_edit_mtu") {
-                onChange(draft.copy(mtu = it))
-            }
-        }
-        WarpDnsPresetCard(
-            draft, desktopString("warp_field_dns"), onChange, OzeroDesktopPalette.Bg1, Role.RadioButton,
-        )
-        WarpDraftField(desktopString("warp_field_dns"), draft.dns, "warp_edit_dns") {
-            onChange(draft.copy(dns = it))
-        }
-        WarpPeerFields(draft, onChange)
-        WarpAwgPresetCard(
-            draft, desktopString("warp_tweaks_awg_section"), onChange, OzeroDesktopPalette.Bg1, Role.RadioButton,
-        )
-        WarpDraftSection(desktopString("warp_section_awg")) {
-            WarpDraftField("Jc", draft.jc, "warp_edit_jc") {
-                onChange(draft.copy(jc = it))
-            }
-            WarpDraftField("Jmin", draft.jmin, "warp_edit_jmin") {
-                onChange(draft.copy(jmin = it))
-            }
-            WarpDraftField("Jmax", draft.jmax, "warp_edit_jmax") {
-                onChange(draft.copy(jmax = it))
-            }
-            WarpDraftField("S1", draft.s1, "warp_edit_s1") {
-                onChange(draft.copy(s1 = it))
-            }
-            WarpDraftField("S2", draft.s2, "warp_edit_s2") {
-                onChange(draft.copy(s2 = it))
-            }
-            WarpDraftField("H1", draft.h1, "warp_edit_h1") {
-                onChange(draft.copy(h1 = it))
-            }
-            WarpDraftField("H2", draft.h2, "warp_edit_h2") {
-                onChange(draft.copy(h2 = it))
-            }
-            WarpDraftField("H3", draft.h3, "warp_edit_h3") {
-                onChange(draft.copy(h3 = it))
-            }
-            WarpDraftField("H4", draft.h4, "warp_edit_h4") {
-                onChange(draft.copy(h4 = it))
-            }
-        }
-    }
-}
-
-@Composable
-private fun WarpDraftSection(
-    title: String,
-    content: @Composable () -> Unit,
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.Bg1),
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            content()
-        }
+        WarpEditorFields(draft, presentation, onChange)
     }
 }
 
@@ -787,22 +732,6 @@ private fun WarpActionIcon(label: String, icon: ImageVector, enabled: Boolean, o
 }
 
 @Composable
-private fun WarpDraftField(label: String, value: String, tag: String, onValueChange: (String) -> Unit) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        label = { Text(label) },
-        modifier = Modifier.fillMaxWidth().testTag(tag),
-        visualTransformation = if (tag == "warp_edit_priv") {
-            androidx.compose.ui.text.input.PasswordVisualTransformation()
-        } else {
-            androidx.compose.ui.text.input.VisualTransformation.None
-        },
-        singleLine = true,
-    )
-}
-
-@Composable
 private fun WarpSelectedProfileCard(slot: DesktopWarpProfileSlot) {
     val config = slot.profile.config
     Card(
@@ -952,27 +881,3 @@ private fun DesktopWarpConnection.Snapshot.statusLabel(sessionStatus: String?): 
 }
 
 private fun maskSecret(value: String): String = if (value.isBlank()) "—" else "••••••••"
-
-@Composable
-private fun WarpPeerFields(draft: WarpEditDraft, onChange: (WarpEditDraft) -> Unit) {
-    WarpEndpointPresetCard(
-        draft, desktopString("warp_tweaks_endpoint_section"), onChange, OzeroDesktopPalette.Bg1, Role.RadioButton,
-    )
-    WarpDraftSection(desktopString("warp_section_peer")) {
-        WarpDraftField(desktopString("warp_field_endpoint"), draft.endpoint, "warp_edit_endpoint") {
-            onChange(draft.copy(endpoint = it))
-        }
-        Text(
-            "На ПК нельзя выбрать отдельный DNS для адреса узла. Поле DNS выше относится к туннелю.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        WarpDraftField(desktopString("warp_field_peer_public_key"), draft.peerPublicKey, "warp_edit_peer_pub") {
-            onChange(draft.copy(peerPublicKey = it))
-        }
-        WarpDraftField(
-            desktopString("warp_field_keepalive"),
-            draft.keepalive,
-            "warp_edit_keepalive",
-        ) { onChange(draft.copy(keepalive = it)) }
-    }
-}

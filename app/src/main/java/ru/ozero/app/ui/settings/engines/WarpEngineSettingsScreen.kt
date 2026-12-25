@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -40,7 +39,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -62,7 +60,6 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -302,15 +299,7 @@ private fun WarpEditScreen(
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
             }
-            WarpTextField(
-                label = stringResource(R.string.warp_field_name),
-                value = draft.name,
-                onValueChange = { onDraftChange(draft.copy(name = it)) },
-                tag = "warp_edit_name",
-            )
-            WarpInterfaceSection(draft, onDraftChange)
-            WarpPeerSection(draft, onDraftChange)
-            WarpAwgSection(draft, onDraftChange)
+            WarpEditorFields(draft, androidWarpEditorPresentation(), onDraftChange)
             WarpDoHSection(
                 selected = draft.doHProvider,
                 onSelect = { onDraftChange(draft.copy(doHProvider = it)) },
@@ -320,156 +309,26 @@ private fun WarpEditScreen(
 }
 
 @Composable
-private fun WarpInterfaceSection(draft: WarpEditDraft, onDraftChange: (WarpEditDraft) -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = OzeroPalette.Bg1),
-    ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = stringResource(R.string.warp_section_interface),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            WarpTextField(
-                label = stringResource(R.string.warp_field_private_key),
-                value = draft.privateKey,
-                onValueChange = { onDraftChange(draft.copy(privateKey = it)) },
-                tag = "warp_edit_priv",
-            )
-            WarpTextField(
-                label = stringResource(R.string.warp_field_public_key),
-                value = draft.publicKey,
-                onValueChange = { onDraftChange(draft.copy(publicKey = it)) },
-                tag = "warp_edit_pub",
-            )
-            WarpTextField(
-                label = stringResource(R.string.warp_field_address_v4),
-                value = draft.addressV4,
-                onValueChange = { onDraftChange(draft.copy(addressV4 = it)) },
-                tag = "warp_edit_addr4",
-            )
-            WarpTextField(
-                label = stringResource(R.string.warp_field_address_v6),
-                value = draft.addressV6,
-                onValueChange = { onDraftChange(draft.copy(addressV6 = it)) },
-                tag = "warp_edit_addr6",
-            )
-            WarpTextField(
-                label = stringResource(R.string.warp_field_mtu),
-                value = draft.mtu,
-                onValueChange = { onDraftChange(draft.copy(mtu = it)) },
-                keyboardType = KeyboardType.Number,
-                tag = "warp_edit_mtu",
-            )
-        }
-    }
-    WarpDnsPresetCard(draft, stringResource(R.string.warp_field_dns), onDraftChange)
-    WarpTextField(
-        label = stringResource(R.string.warp_field_dns),
-        value = draft.dns,
-        onValueChange = { onDraftChange(draft.copy(dns = it)) },
-        tag = "warp_edit_dns",
-    )
-}
-
-@Composable
-private fun WarpPeerSection(draft: WarpEditDraft, onDraftChange: (WarpEditDraft) -> Unit) {
-    WarpEndpointPresetCard(draft, stringResource(R.string.warp_tweaks_endpoint_section), onDraftChange)
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = OzeroPalette.Bg1),
-    ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = stringResource(R.string.warp_section_peer),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            WarpTextField(
-                label = stringResource(R.string.warp_field_endpoint),
-                value = draft.endpoint,
-                onValueChange = { onDraftChange(draft.copy(endpoint = it)) },
-                tag = "warp_edit_endpoint",
-            )
-            WarpTextField(
-                label = stringResource(R.string.warp_field_peer_public_key),
-                value = draft.peerPublicKey,
-                onValueChange = { onDraftChange(draft.copy(peerPublicKey = it)) },
-                tag = "warp_edit_peer_pub",
-            )
-            WarpTextField(
-                label = stringResource(R.string.warp_field_keepalive),
-                value = draft.keepalive,
-                onValueChange = { onDraftChange(draft.copy(keepalive = it)) },
-                keyboardType = KeyboardType.Number,
-                tag = "warp_edit_keepalive",
-            )
-        }
-    }
-}
-
-@Composable
-private fun WarpAwgSection(draft: WarpEditDraft, onDraftChange: (WarpEditDraft) -> Unit) {
-    WarpAwgPresetCard(draft, stringResource(R.string.warp_tweaks_awg_section), onDraftChange)
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = OzeroPalette.Bg1),
-    ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = stringResource(R.string.warp_section_awg),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            WarpTextField(
-                label = "Jc", value = draft.jc,
-                onValueChange = { onDraftChange(draft.copy(jc = it)) },
-                keyboardType = KeyboardType.Number, tag = "warp_edit_jc",
-            )
-            WarpTextField(
-                label = "Jmin", value = draft.jmin,
-                onValueChange = { onDraftChange(draft.copy(jmin = it)) },
-                keyboardType = KeyboardType.Number, tag = "warp_edit_jmin",
-            )
-            WarpTextField(
-                label = "Jmax", value = draft.jmax,
-                onValueChange = { onDraftChange(draft.copy(jmax = it)) },
-                keyboardType = KeyboardType.Number, tag = "warp_edit_jmax",
-            )
-            WarpTextField(
-                label = "S1", value = draft.s1,
-                onValueChange = { onDraftChange(draft.copy(s1 = it)) },
-                keyboardType = KeyboardType.Number, tag = "warp_edit_s1",
-            )
-            WarpTextField(
-                label = "S2", value = draft.s2,
-                onValueChange = { onDraftChange(draft.copy(s2 = it)) },
-                keyboardType = KeyboardType.Number, tag = "warp_edit_s2",
-            )
-            WarpTextField(
-                label = "H1", value = draft.h1,
-                onValueChange = { onDraftChange(draft.copy(h1 = it)) },
-                keyboardType = KeyboardType.Number, tag = "warp_edit_h1",
-            )
-            WarpTextField(
-                label = "H2", value = draft.h2,
-                onValueChange = { onDraftChange(draft.copy(h2 = it)) },
-                keyboardType = KeyboardType.Number, tag = "warp_edit_h2",
-            )
-            WarpTextField(
-                label = "H3", value = draft.h3,
-                onValueChange = { onDraftChange(draft.copy(h3 = it)) },
-                keyboardType = KeyboardType.Number, tag = "warp_edit_h3",
-            )
-            WarpTextField(
-                label = "H4", value = draft.h4,
-                onValueChange = { onDraftChange(draft.copy(h4 = it)) },
-                keyboardType = KeyboardType.Number, tag = "warp_edit_h4",
-            )
-        }
-    }
-}
+private fun androidWarpEditorPresentation() = WarpEditorPresentation(
+    labels = WarpEditorLabels(
+        name = stringResource(R.string.warp_field_name),
+        sectionInterface = stringResource(R.string.warp_section_interface),
+        fieldPrivateKey = stringResource(R.string.warp_field_private_key),
+        fieldPublicKey = stringResource(R.string.warp_field_public_key),
+        fieldAddressV4 = stringResource(R.string.warp_field_address_v4),
+        fieldAddressV6 = stringResource(R.string.warp_field_address_v6),
+        fieldMtu = stringResource(R.string.warp_field_mtu),
+        fieldDns = stringResource(R.string.warp_field_dns),
+        tweaksEndpointSection = stringResource(R.string.warp_tweaks_endpoint_section),
+        sectionPeer = stringResource(R.string.warp_section_peer),
+        fieldEndpoint = stringResource(R.string.warp_field_endpoint),
+        fieldPeerPublicKey = stringResource(R.string.warp_field_peer_public_key),
+        fieldKeepalive = stringResource(R.string.warp_field_keepalive),
+        tweaksAwgSection = stringResource(R.string.warp_tweaks_awg_section),
+        sectionAwg = stringResource(R.string.warp_section_awg),
+    ),
+    color = OzeroPalette.Bg1,
+)
 
 @Composable
 private fun WarpDoHSection(
@@ -512,24 +371,6 @@ private fun WarpDoHSection(
             }
         }
     }
-}
-
-@Composable
-private fun WarpTextField(
-    label: String,
-    value: String,
-    onValueChange: (String) -> Unit,
-    keyboardType: KeyboardType = KeyboardType.Text,
-    tag: String = "",
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        label = { Text(label) },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-        modifier = Modifier.fillMaxWidth().testTag(tag),
-    )
 }
 
 @Composable
