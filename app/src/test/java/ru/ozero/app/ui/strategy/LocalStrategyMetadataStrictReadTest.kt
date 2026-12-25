@@ -28,10 +28,8 @@ internal class LocalStrategyMetadataStrictReadTest {
         assertEquals(listOf(domain), FileDomainListStore(directory.toFile()).loadForBackup())
         assertEquals(listOf(saved), FileSavedStrategyStore(directory.toFile()).loadForBackup())
         // Explicit JSON null is also a valid absent title in a legacy readable file.
-        Files.writeString(
-            directory.resolve("saved_strategies.json"),
-            """[{"id":"fixture","command":"fixture-metadata","name":null,"isPinned":true,"addedAt":1}]""",
-        )
+        val legacy = """[{"id":"fixture","command":"fixture-metadata","name":null,"isPinned":true,"addedAt":1}]"""
+        Files.write(directory.resolve("saved_strategies.json"), legacy.toByteArray(Charsets.UTF_8))
         assertEquals(listOf(saved), FileSavedStrategyStore(directory.toFile()).loadForBackup())
     }
 
@@ -65,7 +63,7 @@ internal class LocalStrategyMetadataStrictReadTest {
                 { FileSavedStrategyStore(directory.toFile()).loadForBackup() },
             )
         }
-        Files.writeString(file, raw)
+        Files.write(file, raw.toByteArray(Charsets.UTF_8))
         val before = Files.readAllBytes(file)
         val expected = if (fault.endsWith("-object")) IOException::class.java else IllegalArgumentException::class.java
         assertThrows(expected) { read() }

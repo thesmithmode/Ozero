@@ -130,7 +130,7 @@ internal class SavedStrategyCommittedMutationTest {
     fun `valid legacy collection remains editable and confirmed empty data accepts a new row`() {
         val file = directory.resolve("saved_strategies.json")
         val store = FileSavedStrategyStore(directory.toFile())
-        Files.writeString(file, """[{"id":"legacy","command":"fixture-legacy"}]""")
+        Files.write(file, """[{"id":"legacy","command":"fixture-legacy"}]""".toByteArray(Charsets.UTF_8))
 
         val renamed = store.rename("legacy", "Renamed legacy row")
         assertEquals(
@@ -139,7 +139,7 @@ internal class SavedStrategyCommittedMutationTest {
         )
         assertEquals(renamed, FileSavedStrategyStore(directory.toFile()).load())
 
-        Files.writeString(file, "[]")
+        Files.write(file, "[]".toByteArray(Charsets.UTF_8))
         val added = store.addWithName("New row", "fixture-new")
         assertEquals("New row", added.single().name)
         assertEquals(added, FileSavedStrategyStore(directory.toFile()).load())
