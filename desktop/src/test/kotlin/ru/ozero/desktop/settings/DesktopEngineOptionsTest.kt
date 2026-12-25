@@ -10,14 +10,14 @@ class DesktopEngineOptionsTest {
         assertEquals(
             listOf(
                 "BYEDPI", "URNETWORK", "WARP", "SINGBOX",
-                "FPTN", "OPERA", "TGWSS", "MASQUE", "GFVPN",
+                "FPTN", "OPERA", "MASQUE", "GFVPN",
             ),
             DesktopEngineOption.entries.map { it.name },
         )
         assertEquals(
             listOf(
                 "ByeDPI", "URnetwork", "WARP", "Sing-box",
-                "FPTN", "Opera Proxy", "Telegram WSS", "WARP 2 (MASQUE)", "gfVPN",
+                "FPTN", "Opera Proxy", "WARP 2 (MASQUE)", "gfVPN",
             ),
             DesktopEngineOption.entries.map { it.displayName },
         )
@@ -37,7 +37,7 @@ class DesktopEngineOptionsTest {
             DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY,
         )
         assertFalse(DesktopEngineOption.GFVPN.name in DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY)
-        assertFalse(DesktopEngineOption.TGWSS.name in DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY)
+        assertFalse("TGWSS" in DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY)
     }
 
     @Test
@@ -48,7 +48,7 @@ class DesktopEngineOptionsTest {
             listOf("TGWSS", "WARP", "UNKNOWN", "FPTN", "WARP"),
         )
 
-        val others = DesktopEngineOption.entries.filterNot { it in prioritized || it == DesktopEngineOption.MASQUE || it == DesktopEngineOption.TGWSS }
+        val others = DesktopEngineOption.entries.filterNot { it in prioritized || it == DesktopEngineOption.MASQUE }
         assertEquals(prioritized + others, ordered)
     }
 
@@ -69,7 +69,7 @@ class DesktopEngineOptionsTest {
     fun `no Auto priority still shows the manual engine catalog`() {
         val ordered = desktopManualEngineChipOrder(emptyList())
 
-        assertEquals(DesktopEngineOption.entries.filterNot { it == DesktopEngineOption.MASQUE || it == DesktopEngineOption.TGWSS }, ordered)
+        assertEquals(DesktopEngineOption.entries.filterNot { it == DesktopEngineOption.MASQUE }, ordered)
         val migrated = desktopManualEngineChipOrder(listOf("MASQUE", "SINGBOX", "WARP"))
         assertEquals(DesktopEngineOption.WARP, migrated.first())
         assertEquals(1, desktopManualEngineChipOrder(listOf("MASQUE", "WARP")).count { it == DesktopEngineOption.WARP })

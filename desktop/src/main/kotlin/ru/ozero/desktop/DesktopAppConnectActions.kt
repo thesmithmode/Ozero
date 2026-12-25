@@ -922,7 +922,6 @@ private fun DesktopAppState.cancelDesktopEngineOwner(engineId: String): Boolean 
             cancelDesktopStarts(policyRuntime::cancelConnect, urNetworkConnection::cancelConnect)
         DesktopEngineOption.SINGBOX.name ->
             cancelDesktopStarts(policyRuntime::cancelConnect, connection::cancelConnect)
-        DesktopEngineOption.TGWSS.name -> cancelDesktopTelegramStart(telegramWssRuntime, policyRuntime::cancelConnect)
         else -> policyRuntime.cancelConnect()
     }
 

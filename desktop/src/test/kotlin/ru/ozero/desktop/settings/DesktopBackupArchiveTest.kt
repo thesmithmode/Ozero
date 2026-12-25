@@ -649,7 +649,7 @@ class DesktopBackupArchiveTest {
         val password = "correct horse battery staple".toCharArray()
         val legacyPreferences = JSONObject()
             .put("autoConnect", false)
-            .put("manualEngineId", DesktopEngineOption.TGWSS.name)
+            .put("manualEngineId", "TGWSS")
             .put(
                 "engineAutoPriority",
                 listOf("WARP", "URNETWORK", "BYEDPI", "GFVPN", "TGWSS").joinToString(","),
@@ -677,7 +677,7 @@ class DesktopBackupArchiveTest {
         val password = "correct horse battery staple".toCharArray()
         val preferences = JSONObject()
             .put("autoConnect", true)
-            .put("manualEngineId", DesktopEngineOption.TGWSS.name)
+            .put("manualEngineId", "TGWSS")
             .put("engineAutoPriority", listOf("WARP", "GFVPN", "TGWSS").joinToString(","))
             .put("splitTunnelMode", "FUTURE_MODE")
             .put("desktopProxyChainEnabled", true)

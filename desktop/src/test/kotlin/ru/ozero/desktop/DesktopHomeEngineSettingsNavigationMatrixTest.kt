@@ -52,7 +52,7 @@ class DesktopHomeEngineSettingsNavigationMatrixTest {
             Arguments.of(DesktopEngineOption.SINGBOX.name, SettingsDestination.Singbox.name),
             Arguments.of(DesktopEngineOption.FPTN.name, SettingsDestination.Fptn.name),
             Arguments.of(DesktopEngineOption.OPERA.name, SettingsDestination.Opera.name),
-            Arguments.of(DesktopEngineOption.TGWSS.name, null),
+            Arguments.of("TGWSS", null),
             Arguments.of(DesktopEngineOption.MASQUE.name, SettingsDestination.Masque.name),
             Arguments.of(DesktopEngineOption.GFVPN.name, SettingsDestination.GfVpn.name),
         )

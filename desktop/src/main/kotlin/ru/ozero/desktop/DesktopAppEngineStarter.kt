@@ -87,9 +87,7 @@ internal fun DesktopAppState.desktopRoutingSetupFailure(
     }
     val linux = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
     val primary = desktopPolicyEngineIdForAttempt(engineId) ?: engineId.lowercase()
-    if ("tgwss" in requiredPolicyEngineIds(primary) &&
-        (!linux || !DESKTOP_TGWSS_RELEASE_READY)
-    ) {
+    if (primary == "tgwss" || "tgwss" in requiredPolicyEngineIds(primary)) {
         return DesktopStrings.get("desktop_tg_unavailable", DesktopStrings.resolveTag(userPreferences.languageTag))
     }
     val missingChainProfile = userPreferences.desktopProxyChainEnabled && !singboxConfiguredForStart
@@ -157,11 +155,10 @@ internal fun DesktopAppState.karingStartupSetupFailure(engineId: String): String
 
 internal fun DesktopAppState.karingPolicySetupFailure(engineId: String): String? = runCatching {
     val required = requiredPolicyEngineIds(engineId)
-    if ("tgwss" in required) {
-        configuredLinuxTelegramPolicyFactories(required, selectedWarpProfile, userPreferences.ipv6Enabled, false)
-    } else {
-        configuredProxyTargetFactories(required, setOf(engineId), userPreferences.ipv6Enabled)
+    require("tgwss" !in required) {
+        DesktopStrings.get("desktop_tg_unavailable", DesktopStrings.resolveTag(userPreferences.languageTag))
     }
+    configuredProxyTargetFactories(required, setOf(engineId), userPreferences.ipv6Enabled)
 }.exceptionOrNull()?.let { it.message ?: "Не удалось проверить конфигурацию маршрутизации." }
 
 internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() = { engineId, consent, profile ->
@@ -229,8 +226,6 @@ internal fun DesktopAppState.desktopPolicyEngineIdForAttempt(engineId: String): 
             shouldUseByeDpiSingboxChain(singboxConfiguredForStart, userPreferences.desktopProxyChainEnabled),
         standaloneByeDpiPolicySupported = engineId == DesktopEngineOption.BYEDPI.name &&
             usesLinuxStandaloneByeDpiPolicy(),
-        telegramWssPolicySupported = engineId == DesktopEngineOption.TGWSS.name &&
-            desktopEngineReadiness.isSupported(engineId),
     ).takeUnless { isWindowsStandaloneWarpAttempt(engineId) }
 
 internal fun DesktopAppState.startIdleDesktopEngineAttempt(
@@ -254,16 +249,6 @@ internal fun DesktopAppState.startIdleDesktopEngineAttempt(
     }
     val routingFailure = handoverFailure ?: desktopRoutingSetupFailure(engineId, warpProfileForAttempt)
     if (routingFailure != null) return failedBeforeStart(routingFailure)
-    val policyEngineId = desktopPolicyEngineIdForAttempt(engineId)
-    if (policyEngineId != null && "tgwss" in requiredPolicyEngineIds(policyEngineId)) {
-        return startLinuxTelegramWssPolicy(
-            warpProfileForAttempt ?: selectedWarpProfile,
-            consentHandover,
-            cancellation,
-            activeEngineId = policyEngineId,
-            handoverIdentity = handoverIdentity,
-        )
-    }
     if (isLinuxNativePolicyEngine(engineId) &&
         requiredPolicyEngineIds(engineId.lowercase()).count { it in LINUX_NATIVE_POLICY_ENGINES } > 1
     ) {
@@ -284,17 +269,6 @@ private fun DesktopAppState.startSingleDesktopEngine(
     DesktopEngineOption.URNETWORK.name -> startUrnetworkEngine(consentHandover, cancellation)
     DesktopEngineOption.WARP.name ->
         startWarpEngine(consentHandover, warpProfileForAttempt, cancellation, handoverRoute)
-    DesktopEngineOption.TGWSS.name -> {
-        val slot = warpProfileForAttempt ?: selectedWarpProfile
-        if (!DesktopEngineReadiness().isSupported(engineId)) {
-            val language = DesktopStrings.resolveTag(userPreferences.languageTag)
-            failedBeforeStart(DesktopStrings.get("desktop_tg_unavailable", language))
-        } else if (slot == null) {
-            failedBeforeStart("Импортируйте профиль WARP перед подключением.")
-        } else {
-            startLinuxTelegramWssPolicy(slot, consentHandover, cancellation)
-        }
-    }
     DesktopEngineOption.BYEDPI.name -> {
         if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
             userPreferences.desktopProxyChainEnabled

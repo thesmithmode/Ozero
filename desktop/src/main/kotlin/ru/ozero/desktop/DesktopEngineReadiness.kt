@@ -35,7 +35,6 @@ internal data class DesktopEngineReadiness(
         DesktopEngineOption.BYEDPI.name -> byeDpiSupported
         DesktopEngineOption.URNETWORK.name -> urNetworkSupported
         DesktopEngineOption.GFVPN.name -> gfVpnSupported
-        DesktopEngineOption.TGWSS.name -> DESKTOP_TGWSS_RELEASE_READY
         else -> DesktopEngineOption.entries.any { it.name == engineId }
     }
 

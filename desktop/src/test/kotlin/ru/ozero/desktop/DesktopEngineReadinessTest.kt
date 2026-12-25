@@ -66,7 +66,7 @@ class DesktopEngineReadinessTest {
 
         DesktopEngineOption.entries.forEach { engine ->
             assertEquals(
-                engine !in setOf(DesktopEngineOption.GFVPN, DesktopEngineOption.TGWSS),
+                engine != DesktopEngineOption.GFVPN,
                 readiness.isAvailable(engine.name),
                 engine.name,
             )
@@ -96,7 +96,7 @@ class DesktopEngineReadinessTest {
         listOf(DesktopEngineOption.WARP, DesktopEngineOption.BYEDPI, DesktopEngineOption.URNETWORK)
             .forEach { assertEquals(true, platformSupported.isSupported(it.name), it.name) }
         assertEquals(false, platformSupported.isSupported(DesktopEngineOption.GFVPN.name))
-        assertEquals(false, platformSupported.isSupported(DesktopEngineOption.TGWSS.name))
+        assertEquals(false, platformSupported.isSupported("TGWSS"))
     }
 
     @Test
@@ -116,7 +116,7 @@ class DesktopEngineReadinessTest {
         assertEquals(null, configured.setupMessage(DesktopEngineOption.SINGBOX.name))
         assertEquals(null, configured.setupMessage(DesktopEngineOption.WARP.name))
         assertEquals(null, configured.setupMessage(DesktopEngineOption.GFVPN.name))
-        assertEquals(null, configured.setupMessage(DesktopEngineOption.TGWSS.name))
+        assertEquals(null, configured.setupMessage("TGWSS"))
     }
 
     @Test

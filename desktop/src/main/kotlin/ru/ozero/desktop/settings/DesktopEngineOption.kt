@@ -29,7 +29,7 @@ val DESKTOP_SELECTABLE_ENGINE_IDS =
         ).distinct()
 
 val DESKTOP_UNAVAILABLE_ENGINE_IDS = setOf(
-    DesktopEngineOption.TGWSS.name,
+    "TGWSS",
 )
 
 internal fun removedDesktopEngine(id: String?): Boolean =

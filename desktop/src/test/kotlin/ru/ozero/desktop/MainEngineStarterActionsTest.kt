@@ -53,7 +53,6 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
             DesktopEngineOption.OPERA -> error("Automatic Opera is configured by default")
             DesktopEngineOption.MASQUE -> "Зарегистрируйте MASQUE-профиль перед подключением."
             DesktopEngineOption.BYEDPI -> "Offline ByeDPI"
-            DesktopEngineOption.TGWSS -> DESKTOP_TGWSS_BLOCKER_UI
             DesktopEngineOption.GFVPN -> if (desktop.gfVpnController.supported) {
                 DesktopGfVpnController.MISSING_NODES_MESSAGE
             } else {
@@ -70,7 +69,7 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
         desktop.userPreferences = desktop.userPreferences.copy(languageTag = language)
         val expected = DesktopStrings.get("desktop_tg_unavailable", language)
         assertNotEquals(DESKTOP_TGWSS_BLOCKER_UI, expected)
-        assertEquals(expected, failure(DesktopEngineOption.TGWSS.name))
+        assertEquals(expected, failure("TGWSS"))
         assertNull(desktop.activeEngineId)
     }
 
