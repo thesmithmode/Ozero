@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -52,8 +53,18 @@ class DesktopAppGfVpnSelectionTest {
 
     @Test
     fun `settings opens writable current catalogue and selection survives restart without changing legacy choice`() {
-        val link = "vless://b831381d-6324-4d53-ad4f-8cda48b30811@127.0.0.1:9#QA"
+        verifyRestart("Fixture", country = null)
+    }
+
+    @Test
+    fun `QA is Qatar and its exact server survives restart via the country dropdown`() {
+        verifyRestart("QA", country = "QA")
+    }
+
+    private fun verifyRestart(label: String, country: String?) {
+        val link = "vless://b831381d-6324-4d53-ad4f-8cda48b30811@127.0.0.1:9#$label"
         val node = GfVpnShareLinks.parse(link)
+        assertEquals(country, node.country)
         val store = DesktopGfVpnSettingsStore()
         store.save(GfVpnV2Settings(manualLinks = link))
         val prefs = DesktopPreferencesStore()
@@ -72,22 +83,45 @@ class DesktopAppGfVpnSelectionTest {
                     }
                     val autoTag = DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + "auto"
                     val choiceTag = DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + node.key
-                    val choice = onNodeWithTag(choiceTag)
                     if (pass == 0) {
                         scrollGfVpnToKey("fastest")
                         onNodeWithTag(autoTag).assertIsSelected()
                     }
-                    scrollGfVpnToKey("node:" + node.key)
-                    if (pass == 0) {
-                        choice.performSemanticsAction(SemanticsActions.OnClick)
-                        settle()
+                    if (country == null) {
+                        scrollGfVpnToKey("node:" + node.key)
+                        val choice = onNodeWithTag(choiceTag).assertIsDisplayed()
+                        if (pass == 0) {
+                            choice.performSemanticsAction(SemanticsActions.OnClick)
+                            settle()
+                        }
+                        choice.assertIsSelected()
+                    } else {
+                        verifyCountryChoice(country, choiceTag, label, pass == 0)
                     }
-                    choice.assertIsSelected()
                     assertEquals(node.key, store.load().selection)
                     assertEquals("DE7", prefs.load().selectedServerId)
                 }
             }
         }
+    }
+
+    private fun ComposeUiTest.verifyCountryChoice(country: String, choiceTag: String, label: String, firstRun: Boolean) {
+        scrollGfVpnToKey("country:$country")
+        val group = onNodeWithTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + "country:$country").assertIsDisplayed()
+        if (firstRun) {
+            group.performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+        }
+        group.assertIsSelected()
+        scrollGfVpnToKey("country-menu:$country")
+        if (firstRun) {
+            onNodeWithText("Любой сервер группы").assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            onNodeWithTag(choiceTag).assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+        }
+        // The closed dropdown displays the exact selection. Reopening after restart must not change it.
+        onNodeWithText("$label · vless").assertIsDisplayed()
     }
 
     private fun ComposeUiTest.scrollGfVpnToKey(key: String) {
@@ -101,13 +135,14 @@ class DesktopAppGfVpnSelectionTest {
     }
 
     private fun ComposeUiTest.openGfVpnSettings() {
-        onAllNodesWithText("Настройки").filterToOne(hasClickAction())
+        onAllNodesWithText("Настройки").filterToOne(hasClickAction() and isSelectable())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
         onNodeWithTag("settings_gfvpn_row")
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
-        onNodeWithText("Серверы").assertIsDisplayed()
+        onNodeWithText("gfVPN").assertIsDisplayed()
+        onNodeWithTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG).assertIsDisplayed()
     }
 
     private fun ComposeUiTest.settle() {
