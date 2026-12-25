@@ -157,6 +157,13 @@ class SharedRoutingEditorComposeTest {
         }
         compose.onNodeWithTag("region.open").performClick()
         compose.onNodeWithText("routing_region_windows_effect").assertExists()
+        compose.onNodeWithTag("region.cancel").performClick()
+
+        compose.runOnIdle { directAllowed.value = true }
+        compose.onNodeWithTag("region.open").performClick()
+        compose.onNodeWithText("routing_region_default_effect").assertDoesNotExist()
+        compose.onNodeWithText("routing_region_same_fallback").assertDoesNotExist()
+        compose.onNodeWithText("routing_region_windows_effect").assertDoesNotExist()
     }
 
     @Test
