@@ -12,6 +12,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.dp
 import javax.swing.SwingUtilities
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.DesktopRouteConflictPrompt
+import ru.ozero.desktop.vpn.core.DesktopVpnHandoverManager
 import ru.ozero.desktop.vpn.core.desktopRouteConflictInstructions
 import ru.ozero.desktop.vpn.core.desktopRouteConflictTitle
 
@@ -19,6 +21,7 @@ import ru.ozero.desktop.vpn.core.desktopRouteConflictTitle
 internal fun DesktopAppState.HandoverPromptDialog() {
     handoverPrompt?.let { prompt ->
         val retryGate = remember(prompt) { DesktopHandoverRetryGate() }
+        val automaticHandover = canAutomaticallyHandover(prompt)
 
         // A second click can be queued before Compose disables the buttons.
         fun canRespond() = handoverPrompt == prompt && !handoverRetryInProgress
@@ -32,7 +35,7 @@ internal fun DesktopAppState.HandoverPromptDialog() {
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(desktopRouteConflictInstructions(prompt))
+                    Text(desktopRouteConflictInstructions(prompt, automaticHandover))
                     handoverRetryError?.let {
                         Text(it, color = MaterialTheme.colorScheme.error)
                     }
@@ -45,7 +48,7 @@ internal fun DesktopAppState.HandoverPromptDialog() {
                         if (!retryGate.begin(canRespond())) return@Button
                         handoverRetryInProgress = true
                         handoverRetryError = null
-                        val retry = if (prompt.canAutomaticallyHandover) {
+                        val retry = if (canAutomaticallyHandover(prompt)) {
                             retryDesktopHandover(prompt)
                         } else {
                             retryDesktopManualHandover(prompt)
@@ -70,7 +73,7 @@ internal fun DesktopAppState.HandoverPromptDialog() {
                     Text(
                         when {
                             handoverRetryInProgress -> "Подключение…"
-                            prompt.canAutomaticallyHandover -> "Отключить и продолжить"
+                            automaticHandover -> "Отключить и продолжить"
                             else -> "Повторить"
                         },
                     )
@@ -85,3 +88,7 @@ internal fun DesktopAppState.HandoverPromptDialog() {
         )
     }
 }
+
+internal fun DesktopAppState.canAutomaticallyHandover(prompt: DesktopRouteConflictPrompt): Boolean =
+    prompt.canAutomaticallyHandover &&
+        (prompt.handoverManager == DesktopVpnHandoverManager.KARING || identityBoundPolicySupported(prompt.engineId))

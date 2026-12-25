@@ -13,7 +13,7 @@ class DesktopRouteConflictPromptTest {
         val platform = System.getProperty("os.name")
         val linux = platform.startsWith("Linux", ignoreCase = true)
         val windows = platform.startsWith("Windows", ignoreCase = true)
-        for (engine in listOf("FPTN", "URNETWORK", "BYEDPI")) {
+        for (engine in listOf("FPTN", "URNETWORK", "BYEDPI", "TGWSS")) {
             val prompt = DesktopRouteConflictPrompt(
                 engineId = engine,
                 interfaceName = "tun0",

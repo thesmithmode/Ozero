@@ -153,6 +153,15 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
     if (desktopBackupRestoring) {
         return@attempt CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
     }
+    if (consentHandover &&
+        confirmedOriginalRoute != null &&
+        confirmedOriginalRoute.handoverManager != "karing" &&
+        !identityBoundPolicySupported(engineId)
+    ) {
+        return@attempt failedBeforeStart(
+            "Правила маршрутизации изменились. Отключите конфликтующий VPN вручную и повторите подключение.",
+        )
+    }
     if (engineId == DesktopEngineOption.WARP.name && !warpCatalogUsable()) {
         // Do not treat a failed catalogue read as first use and silently replace the user's profiles.
         return@attempt failedBeforeStart(WARP_CATALOG_RECOVERY)
@@ -411,7 +420,8 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                         advance = { session, result ->
                             if (engineId == DesktopEngineOption.WARP.name && expectedPolicyEngineId == null) {
                                 val snapshot = warpConnection.snapshot()
-                                snapshot.sessionPresent && !snapshot.operationPending &&
+                                snapshot.sessionPresent &&
+                                    !snapshot.operationPending &&
                                     snapshot.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED
                             } else {
                                 DesktopEngineSessionVerifier.markVerified(
@@ -752,9 +762,11 @@ private fun DesktopAppState.desktopConnectAction(
         priority = priority,
         eligible = { candidate ->
             desktopEngineAvailable(candidate) &&
-                !(candidate == DesktopEngineOption.WARP.name &&
-                    System.getProperty("os.name").startsWith("Windows", ignoreCase = true) &&
-                    !isWindowsStandaloneWarpConfig(routingEditor.config)) &&
+                !(
+                    candidate == DesktopEngineOption.WARP.name &&
+                        System.getProperty("os.name").startsWith("Windows", ignoreCase = true) &&
+                        !isWindowsStandaloneWarpConfig(routingEditor.config)
+                    ) &&
                 (candidate != DesktopEngineOption.URNETWORK.name || userPreferences.urNetworkTermsAccepted)
         },
         allowFallback = manualEngineId == null,

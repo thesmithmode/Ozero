@@ -34,7 +34,7 @@ internal data class DesktopRouteConflictPrompt(
 internal fun desktopIdentityBoundHandoverSupported(engineId: String): Boolean = when {
     System.getProperty("os.name").startsWith("Windows", ignoreCase = true) -> true
     System.getProperty("os.name").startsWith("Linux", ignoreCase = true) ->
-        engineId.uppercase() in setOf("SINGBOX", "GFVPN", "WARP", "TGWSS", "OPERA", "MASQUE")
+        engineId.uppercase() in setOf("SINGBOX", "GFVPN", "WARP", "OPERA", "MASQUE")
     else -> false
 }
 
@@ -61,11 +61,19 @@ internal fun desktopRouteConflictTitle(prompt: DesktopRouteConflictPrompt): Stri
     if (prompt.adapterDescription != null && prompt.ownerName == null) append(" (владелец не подтверждён)")
 }
 
-internal fun desktopRouteConflictInstructions(prompt: DesktopRouteConflictPrompt): String {
-    if (!prompt.canAutomaticallyHandover) {
+internal fun desktopRouteConflictInstructions(
+    prompt: DesktopRouteConflictPrompt,
+    canAutomaticallyHandover: Boolean = prompt.canAutomaticallyHandover,
+): String {
+    if (!canAutomaticallyHandover) {
         val manager = prompt.handoverManager.displayName
-        return "Отключите конфликтующий VPN ($manager) в его приложении и повторите подключение. " +
+        val reason = if (prompt.canAutomaticallyHandover) {
+            "Ozero не может безопасно отключить VPN при текущих правилах маршрутизации."
+        } else {
             "Ozero не будет отключать неподтверждённый интерфейс."
+        }
+        return "Отключите конфликтующий VPN ($manager) в его приложении и повторите подключение. " +
+            reason
     }
     if (prompt.handoverManager == DesktopVpnHandoverManager.KARING) {
         return "Ozero может отправить Karing команду отключения VPN после вашего согласия. Karing останется запущенным."

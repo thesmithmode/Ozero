@@ -12,13 +12,32 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopRouteConflictPrompt
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 import ru.ozero.desktop.vpn.core.DesktopVpnHandoverManager
+import ru.ozero.shared.routingui.RoutingGroupAction
 
 @OptIn(ExperimentalTestApi::class)
 internal class MainEngineRetryContentTest : MainAppContentFixture() {
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `policy changes switch a confirmed helper handover to manual retry`() {
+        val prompt = DesktopRouteConflictPrompt(
+            "MASQUE", "tun0", null, DesktopVpnHandoverManager.NETWORK_MANAGER, testHandoverRoute,
+        )
+        content(configure = { handoverPrompt = prompt }) { state ->
+            onNodeWithText("Отключить и продолжить").assertIsEnabled()
+            runOnIdle { assertTrue(state.routingEditor.setFinal(RoutingGroupAction.engine("urnetwork"))) }
+            settle()
+            onNodeWithText("Отключить и продолжить").assertDoesNotExist()
+            onNodeWithText("Повторить").assertIsEnabled()
+            onNodeWithText("не может безопасно отключить", substring = true).assertExists()
+        }
+    }
+
     private fun DesktopAppState.cancelSwitchDuringCleanup() {
         switchSessionsByOwner["POLICY"] = DesktopEngineSwitch.Session(
             readState = {

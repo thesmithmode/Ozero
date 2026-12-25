@@ -36,10 +36,6 @@ private const val MASQUE_SETUP = "Зарегистрируйте MASQUE-проф
 private const val SINGBOX_SETUP = "Импортируйте профиль sing-box в настройках движка."
 private const val BYEDPI_CONFIG = "Параметры ByeDPI некорректны."
 private const val URNETWORK_TERMS = "Подтвердите условия URnetwork перед Auto-подключением."
-private const val WINDOWS_POLICY_WARP_UNSUPPORTED =
-    "Windows не поддерживает WARP внутри пользовательских правил маршрутизации. Уберите WARP из правил " +
-        "или выберите отдельный полный туннель WARP."
-
 internal const val LAN_BYPASS_CONFLICT = "Обход локальной сети несовместим с запретом прямого доступа к ней."
 
 private fun invalidLanBypass(config: RoutingConfig, bypassLan: Boolean): Boolean =
@@ -79,18 +75,7 @@ internal fun markedByeDpiPolicySetupFailure(config: RoutingConfig, bypassLan: Bo
 
 internal fun DesktopAppState.desktopRoutingSetupFailure(engineId: String): String? {
     if (!routingEditor.valid) return "Исправьте ошибки правил маршрутизации перед подключением."
-    if (isWindowsHost() && "warp" in requiredPolicyEngineIds(engineId.lowercase()) &&
-        !isWindowsStandaloneWarpAttempt(engineId)
-    ) {
-        return WINDOWS_POLICY_WARP_UNSUPPORTED
-    }
-    if (isWindowsHost() && invalidLanBypass(
-            routingEditor.config,
-            userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-        )
-    ) {
-        return LAN_BYPASS_CONFLICT
-    }
+    windowsRoutingSetupFailure(engineId)?.let { return it }
     if (invalidLinuxPolicyLanBypass(
             routingEditor.config, userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
         )
@@ -241,15 +226,6 @@ internal fun DesktopAppState.desktopPolicyEngineIdForAttempt(engineId: String): 
             desktopEngineReadiness.isSupported(engineId),
     ).takeUnless { isWindowsStandaloneWarpAttempt(engineId) }
 
-private fun isWindowsHost(): Boolean = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
-
-internal fun isWindowsStandaloneWarpConfig(config: RoutingConfig): Boolean =
-    config.enabledGroups.isEmpty() && config.finalAction == RoutingGroupAction.Auto &&
-        config.dnsProvider == DnsProvider.ENGINE
-
-private fun DesktopAppState.isWindowsStandaloneWarpAttempt(engineId: String): Boolean =
-    isWindowsHost() && engineId == DesktopEngineOption.WARP.name && isWindowsStandaloneWarpConfig(routingEditor.config)
-
 internal fun DesktopAppState.startIdleDesktopEngineAttempt(
     engineId: String,
     consentHandover: Boolean,
@@ -257,6 +233,15 @@ internal fun DesktopAppState.startIdleDesktopEngineAttempt(
     cancellation: DesktopEngineSwitch.Cancellation?,
     handoverRoute: DesktopVpnRouteOwner? = null,
 ): CompletableFuture<DesktopEngineStartOutcome> {
+    if (consentHandover &&
+        handoverRoute != null &&
+        handoverRoute.handoverManager != "karing" &&
+        !identityBoundPolicySupported(engineId)
+    ) {
+        return failedBeforeStart(
+            "Правила маршрутизации изменились. Отключите конфликтующий VPN вручную и повторите подключение.",
+        )
+    }
     val handoverIdentity = handoverRoute?.let { route ->
         route.handoverManager?.let { manager ->
             route.interfaceIndex?.let { index ->
