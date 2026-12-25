@@ -2,6 +2,7 @@ package ru.ozero.desktop
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.InternalComposeApi
 import androidx.compose.runtime.currentComposer
 import androidx.compose.runtime.tooling.CompositionData
 import androidx.compose.ui.semantics.SemanticsActions
@@ -54,7 +55,7 @@ import javax.swing.SwingUtilities
  * Renders the real desktop application root against a temporary user home and walks every
  * settings destination without starting a VPN session.
  */
-@OptIn(ExperimentalTestApi::class)
+@OptIn(ExperimentalTestApi::class, InternalComposeApi::class)
 internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixture() {
     @Test
     fun `header back returns settings links to settings then home`() {
