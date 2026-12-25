@@ -32,6 +32,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import ru.ozero.app.ui.settings.SettingsOptionCard
 import ru.ozero.app.ui.settings.SettingsToggle
+import ru.ozero.app.ui.settings.engines.GfVpnCountryCard
+import ru.ozero.app.ui.settings.engines.GfVpnCountryDropdown
+import ru.ozero.app.ui.settings.engines.gfVpnCountryItems
 import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
 import ru.ozero.desktop.engines.gfvpn.GfVpnCyberportalPack
 import ru.ozero.desktop.engines.gfvpn.GfVpnNode
@@ -42,6 +45,7 @@ import ru.ozero.desktop.engines.gfvpn.GfVpnRuntimeKind
 import ru.ozero.desktop.engines.gfvpn.GfVpnTcpLatencyProbe
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import java.util.Locale
 
 internal const val DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG = "desktop-gfvpn-settings-scroll"
 internal const val DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX = "desktop-gfvpn-node-"
@@ -177,7 +181,8 @@ fun DesktopGfVpnSettingsScreen(
     val editingEnabled = state == DesktopVpnController.State.STOPPED &&
         !feedback.operationPending &&
         !feedback.busy
-    val presentation = desktopGfVpnPresentation(state, LocalDesktopLanguageTag.current)
+    val languageTag = LocalDesktopLanguageTag.current
+    val presentation = desktopGfVpnPresentation(state, languageTag)
     val configured = hasGfVpnStartInput(settings, nodes)
     val russian = LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)
     val canConnect = runtimeSupported && !unsaved && editingEnabled
@@ -233,6 +238,7 @@ fun DesktopGfVpnSettingsScreen(
             nodes = nodes,
             emptyTextKey = if (configured) "desktop_gfvpn_load_source" else "desktop_gfvpn_add_source",
             latencies = latencies,
+            languageTag = languageTag,
             enabled = editingEnabled,
             onSelect = callbacks.onSelect,
             onMeasure = callbacks.onMeasure,
@@ -806,11 +812,24 @@ private fun DesktopGfVpnConnectionCard(
     }
 }
 
+private const val GFVPN_DROPDOWN_LIMIT = 40
+
+private fun desktopGfVpnNodeLabel(node: GfVpnNode, latencies: Map<String, Long?>, languageTag: String): String {
+    val latency = desktopGfVpnLatencyLabel(node, latencies, languageTag)?.let { " · $it" }.orEmpty()
+    val address = if (node.protocol == GfVpnProtocol.WIREGUARD) {
+        " · " + node.localAddresses.joinToString(", ")
+    } else {
+        ""
+    }
+    return node.label + " · " + node.protocol.scheme + address + latency
+}
+
 private fun LazyListScope.gfVpnServerItems(
     selection: String,
     nodes: List<GfVpnNode>,
     emptyTextKey: String,
     latencies: Map<String, Long?>,
+    languageTag: String,
     enabled: Boolean,
     onSelect: (String) -> Unit,
     onMeasure: () -> Unit,
@@ -828,23 +847,57 @@ private fun LazyListScope.gfVpnServerItems(
             Text(desktopString("desktop_gfvpn_measure"))
         }
     }
-    items(nodes.mapNotNull(GfVpnNode::country).distinct().sorted(), key = { "country:$it" }) { country ->
-        GfVpnOption(
-            "country:$country", desktopString("desktop_gfvpn_country_label", country), selection, enabled, onSelect,
-        )
+    // A malformed or missing country cannot become a country selection; its node stays directly selectable.
+    val groups = nodes.groupBy { node -> node.country?.takeIf { it.matches(Regex("[A-Z]{2}")) } }
+    val countries = gfVpnCountryItems(
+        groups.filterKeys { it != null }.map { (country, members) ->
+            requireNotNull(country) to members.map { it.key to desktopGfVpnNodeLabel(it, latencies, languageTag) }
+        },
+        Locale.forLanguageTag(languageTag),
+    )
+    val selectedCountry = if (selection.startsWith("country:")) {
+        selection.removePrefix("country:")
+    } else {
+        nodes.firstOrNull { it.key == selection }?.country
     }
-    items(nodes, key = { "node:" + it.key }) { node ->
-        val latency = desktopGfVpnLatencyLabel(node, latencies, LocalDesktopLanguageTag.current)?.let {
-            " · $it"
-        }.orEmpty()
-        val addressLabel = if (node.protocol == GfVpnProtocol.WIREGUARD) {
-            " · " + node.localAddresses.joinToString(", ")
-        } else {
-            ""
+    countries.forEach { country ->
+        val selected = country.code == selectedCountry
+        item("country:${country.code}") {
+            GfVpnCountryCard(
+                item = country,
+                selected = selected,
+                enabled = enabled,
+                label = desktopString(
+                    "gfvpn_country_entry", country.flag, country.name, country.choices.size,
+                ),
+                onSelect = { onSelect("country:$it") },
+                modifier = Modifier.testTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + "country:" + country.code),
+            )
         }
-        GfVpnOption(
-            node.key, node.label + " · " + node.protocol.scheme + addressLabel + latency, selection, enabled, onSelect,
-        )
+        if (selected && country.choices.size <= GFVPN_DROPDOWN_LIMIT) {
+            item("country-menu:${country.code}") {
+                GfVpnCountryDropdown(
+                    item = country,
+                    selection = if (selection == "country:${country.code}") country.code else selection,
+                    enabled = enabled,
+                    serverLabel = desktopString("gfvpn_server"),
+                    anyLabel = desktopString("gfvpn_any_server"),
+                    onSelect = { value -> onSelect(if (value == country.code) "country:$value" else value) },
+                    choiceModifier = { Modifier.testTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + it) },
+                )
+            }
+        } else if (selected) {
+            // Very large countries must remain virtualized in the surrounding LazyColumn.
+            item("country-menu:${country.code}") {
+                Text(desktopString("gfvpn_server"), style = MaterialTheme.typography.titleSmall)
+            }
+            items(groups[country.code].orEmpty(), key = { "node:" + it.key }) { node ->
+                GfVpnOption(node.key, desktopGfVpnNodeLabel(node, latencies, languageTag), selection, enabled, onSelect)
+            }
+        }
+    }
+    items(groups[null].orEmpty(), key = { "node:" + it.key }) { node ->
+        GfVpnOption(node.key, desktopGfVpnNodeLabel(node, latencies, languageTag), selection, enabled, onSelect)
     }
 }
 

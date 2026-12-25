@@ -33,13 +33,11 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.ozero.app.R
 import ru.ozero.app.ui.settings.SettingsDropdown
-import ru.ozero.app.ui.settings.SettingsOptionCard
 import ru.ozero.app.ui.settings.SettingsToggle
 import ru.ozero.enginegfvpn.GfVpnBundledSdk
 import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.settings.GfVpnOptions
 import ru.ozero.enginescore.settings.GfVpnServerCatalog
-import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -216,16 +214,6 @@ private fun GfVpnServerModes(
     )
 }
 
-private data class GfVpnCountryItem(
-    val code: String,
-    val iso: String,
-    val flag: String,
-    val name: String,
-    val groups: List<String>,
-)
-
-private const val REGIONAL_INDICATOR_A = 0x1F1E6
-
 @Composable
 private fun GfVpnServerSelectionList(
     options: GfVpnOptions,
@@ -233,21 +221,10 @@ private fun GfVpnServerSelectionList(
     update: ((GfVpnOptions) -> GfVpnOptions) -> Unit,
 ) {
     val countries = remember {
-        GfVpnServerCatalog.countries.map { (code, groups) ->
-            val iso = code.take(2)
-            val flag = iso.map { String(Character.toChars(REGIONAL_INDICATOR_A + it.code - 'A'.code)) }
-                .joinToString("")
-            GfVpnCountryItem(
-                code = code,
-                iso = iso,
-                flag = flag,
-                name = Locale("", iso).displayCountry,
-                groups = groups,
-            )
-        }.sortedWith(
-            compareByDescending<GfVpnCountryItem> { it.iso == "RU" }
-                .thenByDescending { it.groups.size }
-                .thenBy { it.name },
+        gfVpnCountryItems(
+            GfVpnServerCatalog.countries.map { (code, groups) ->
+                code to groups.map { it to it }
+            },
         )
     }
     val selectedCountry = GfVpnServerCatalog.countryFor(options.serverSelection)
@@ -258,19 +235,20 @@ private fun GfVpnServerSelectionList(
         } else {
             item.name
         }
-        val label = stringResource(R.string.gfvpn_country_entry, item.flag, title, item.groups.size)
-        SettingsOptionCard(
+        val label = stringResource(R.string.gfvpn_country_entry, item.flag, title, item.choices.size)
+        GfVpnCountryCard(
+            item = item,
             label = label,
             selected = selected,
             enabled = enabled,
-            onClick = { update { it.copy(serverSelection = item.code) } },
+            onSelect = { value -> update { it.copy(serverSelection = value) } },
         )
         if (selected) {
-            SettingsDropdown(
-                label = stringResource(R.string.gfvpn_server),
-                selected = options.serverSelection,
-                choices = listOf(item.code to stringResource(R.string.gfvpn_any_server)) +
-                    item.groups.map { it to it },
+            GfVpnCountryDropdown(
+                item = item,
+                selection = options.serverSelection,
+                serverLabel = stringResource(R.string.gfvpn_server),
+                anyLabel = stringResource(R.string.gfvpn_any_server),
                 enabled = enabled,
                 onSelect = { value -> update { it.copy(serverSelection = value) } },
             )

@@ -36,6 +36,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.app.ui.settings.engines.gfVpnCountryItems
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.gfvpn.GfVpnCachedLink
 import ru.ozero.desktop.engines.gfvpn.GfVpnCyberportalPack
@@ -44,6 +45,7 @@ import ru.ozero.desktop.engines.gfvpn.GfVpnShareLinks
 import ru.ozero.desktop.engines.gfvpn.GfVpnTcpLatencyProbe
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import java.util.Locale
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopGfVpnSettingsScreenTest {
@@ -53,6 +55,22 @@ class DesktopGfVpnSettingsScreenTest {
         "trojan://pw@x.example:443#Plain",
     )
     private val nodes = GfVpnShareLinks.parseAll(links.joinToString(separator = "\n"))
+
+    @Test
+    fun countryPresentationKeepsKeysAndSortsRussiaBeforeGroupSize() {
+        val countries = gfVpnCountryItems(
+            listOf(
+                "DE" to listOf("de-1" to "A", "de-2" to "B", "de-3" to "C"),
+                "RU" to listOf("ru-1" to "D"),
+                "NL" to listOf("nl-1" to "E", "nl-2" to "F"),
+            ),
+            Locale.forLanguageTag("ru"),
+        )
+        assertEquals(listOf("RU", "DE", "NL"), countries.map { it.code })
+        assertEquals("🇷🇺", countries.first().flag)
+        assertEquals("Россия", countries.first().name)
+        assertEquals(listOf("ru-1" to "D"), countries.first().choices)
+    }
 
     @Test
     fun presentationCoversEveryConnectionState() {
@@ -273,27 +291,35 @@ class DesktopGfVpnSettingsScreenTest {
     @Test
     fun serverListSelectsAutoCountryOrNodeAndMeasuresLatency() = runComposeUiTest {
         val selected = mutableListOf<String>()
+        var selection by mutableStateOf("auto")
         var measured = 0
         var connected = 0
         setContent {
             Screen(
-                GfVpnV2Settings(manualLinks = links.joinToString(separator = "\n"), selection = "auto"),
+                GfVpnV2Settings(manualLinks = links.joinToString(separator = "\n"), selection = selection),
                 nodes,
                 latencies = mapOf(nodes[0].key to 12L),
                 message = "Готово",
                 error = "Сбой источника",
-                onSelect = { selected += it },
+                onSelect = {
+                    selected += it
+                    selection = it
+                },
                 onMeasure = { measured++ },
                 onConnect = { connected++ },
             )
         }
         gfVpnNodeTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + "auto").assertIsSelected()
-        gfVpnText("Страна: DE").assertIsDisplayed()
-        gfVpnText("Страна: NL").assertIsDisplayed()
-        gfVpnText("🇩🇪 Berlin · trojan · 12 мс", substring = true).assertIsDisplayed()
+        gfVpnText("🇩🇪 Германия — серверов: 1").assertIsDisplayed()
+        gfVpnText("🇳🇱 Нидерланды — серверов: 1").assertIsDisplayed()
+        gfVpnNodeTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + "country:DE").performClick()
+        gfVpnText("Любой сервер группы").performClick()
+        onNodeWithTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + nodes[0].key).assertIsDisplayed().performClick()
+        gfVpnText("🇩🇪 Berlin · trojan · 12 мс", substring = true).assertIsDisplayed().performClick()
+        onNodeWithText("Любой сервер группы").assertIsDisplayed().performClick()
         gfVpnNodeTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + "country:NL").performClick()
         gfVpnNodeTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + nodes[2].key).performClick()
-        assertEquals(listOf("country:NL", nodes[2].key), selected)
+        assertEquals(listOf("country:DE", nodes[0].key, "country:DE", "country:NL", nodes[2].key), selected)
         gfVpnText("Проверить задержку").performClick()
         assertEquals(1, measured)
         gfVpnText("Подключить gfVPN").performClick()
@@ -523,6 +549,28 @@ class DesktopGfVpnSettingsScreenTest {
         // A source failure must be immediately visible at the controls, not
         // 1024 rows away at the connection status.
         onNodeWithText("Refresh failed").assertIsDisplayed()
+    }
+
+    @Test
+    fun largeCountryKeepsNodesLazyAndSelectable() = runComposeUiTest {
+        val full = GfVpnShareLinks.parseAll(
+            (1..100).joinToString("\n") { "trojan://pw@node$it.example:443#🇩🇪 Node$it" },
+        )
+        var selection by mutableStateOf("country:DE")
+        setContent {
+            Screen(
+                GfVpnV2Settings(selection = selection),
+                full,
+                onSelect = { selection = it },
+            )
+        }
+        val last = full.last()
+        val lastTag = DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + last.key
+        onNodeWithTag(lastTag).assertDoesNotExist()
+        onNodeWithTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("node:" + last.key)
+        onNodeWithTag(lastTag).assertIsDisplayed().performClick()
+        assertEquals(last.key, selection)
+        onNodeWithTag(lastTag).assertIsSelected()
     }
 
     private fun androidx.compose.ui.test.ComposeUiTest.setText(label: String, value: String) {
