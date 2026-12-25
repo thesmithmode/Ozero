@@ -110,7 +110,9 @@ class GfVpnV2Engine(
         )
         lifecycle("ranking completed")
         remainingMillis(deadline)
-        if (candidates.isEmpty()) round.unreachable(selected)
+        // Ranking retains unmeasured nodes. Only completed negative probes drop out.
+        // Even one reachable node must not pin an otherwise dead 128-node window on retry.
+        if (candidates.size < selected.size) round.unreachable(selected - candidates.toSet())
         check(candidates.isNotEmpty()) { "Нет доступных серверов gfVPN для выбранного режима" }
         val ranked = if (selectedKey == GfVpnNodeSelector.RELIABILITY) {
             attemptHistory.prioritizeCandidates(candidates)

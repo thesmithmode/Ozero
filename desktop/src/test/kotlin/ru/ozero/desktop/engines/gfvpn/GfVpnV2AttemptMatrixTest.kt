@@ -51,6 +51,32 @@ class GfVpnV2AttemptMatrixTest {
     }
 
     @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `mixed ranking rotates completed failures and preserves unmeasured candidates`(@TempDir temp: Path) {
+        val links = listOf("down", "reachable", "unknown", "later").map { "trojan://fixture@$it.example:443#$it" }
+        val nodes = links.map(GfVpnShareLinks::parse)
+        val history = GfVpnAttemptHistory()
+        val engine = GfVpnV2Engine(
+            binaries = { Path.of("/bin/true") },
+            workingRoot = temp,
+            maxAttempts = 1,
+            latencyProbe = GfVpnLatencyProbe { node ->
+                when (node.name) {
+                    "down" -> null
+                    "unknown" -> error("probe unavailable")
+                    else -> 1L
+                }
+            },
+            processStarter = { throw IOException("synthetic runtime failure") },
+        ).also { it.attemptHistory = history }
+
+        assertThrows(IllegalStateException::class.java) { engine.start(GfVpnV2Engine.configJson(links.take(3))) }
+
+        assertEquals(nodes.drop(2) + nodes.take(2), history.prioritizeCandidates(nodes))
+        assertTrue(Files.list(temp).use { it.findAny().isEmpty })
+    }
+
+    @Test
     fun `fully unreachable TCP window rotates candidates and success clears its recent failure`() {
         var time = 1L
         val history = GfVpnAttemptHistory { time }
